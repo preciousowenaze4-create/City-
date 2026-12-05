@@ -49,6 +49,14 @@ export interface WorldStats {
   activeZone: WorldZoneId;
 }
 
+export interface CameraPose {
+  x: number;
+  z: number;
+  camX: number;
+  camZ: number;
+  yaw: number;
+}
+
 export interface OpenWorldListeners {
   onStatsChange: (stats: WorldStats) => void;
   onContextLost: (lost: boolean) => void;
@@ -212,6 +220,16 @@ export class OpenWorldEngine {
     }
   }
 
+  private async compileSceneSafe(): Promise<void> {
+    if (this.isSoftwareGl) return;
+    await Promise.race([
+      this.renderer.compileAsync(this.scene, this.camera).catch(() => {
+        this.renderer.compile(this.scene, this.camera);
+      }),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+    ]);
+  }
+
   private async initAsyncAssets(): Promise<void> {
     try {
       // 1. Load fast local world GLBs first with real-time per-asset progress (5% -> 90%)
@@ -253,11 +271,12 @@ export class OpenWorldEngine {
         },
       );
 
-      if (!this.isSoftwareGl) {
-        await this.renderer.compileAsync(this.scene, this.camera);
-      }
+      await this.compileSceneSafe();
 
       if (this.disposed) return;
+      // Pre-warm GPU textures & buffers with 1 hidden frame so open-world entry starts at 60fps
+      this.renderer.render(this.scene, this.camera);
+
       this.loadProgress = 100;
       this.isLoaded = true;
       this.emitStats(true);
@@ -271,9 +290,7 @@ export class OpenWorldEngine {
           }
           this.seattle = circuit;
           this.scene.add(circuit.root);
-          if (!this.isSoftwareGl) {
-            await this.renderer.compileAsync(this.scene, this.camera);
-          }
+          await this.compileSceneSafe();
           if (this.disposed) return;
           this.circuitLoaded = true;
           this.emitStats(true);
@@ -295,9 +312,7 @@ export class OpenWorldEngine {
           }
           this.london = skyscrapers;
           this.scene.add(skyscrapers.root);
-          if (!this.isSoftwareGl) {
-            await this.renderer.compileAsync(this.scene, this.camera);
-          }
+          await this.compileSceneSafe();
           if (this.disposed) return;
           this.skyscrapersLoaded = true;
           this.emitStats(true);
@@ -403,6 +418,33 @@ export class OpenWorldEngine {
     return this.combinedCollider;
   }
 
+  public getCameraPose(out: CameraPose): CameraPose {
+    const dx = this.controls.target.x - this.camera.position.x;
+    const dz = this.controls.target.z - this.camera.position.z;
+    const lenSq = dx * dx + dz * dz;
+    let yaw = 0;
+    if (lenSq > 1e-4) {
+      yaw = Math.atan2(dx, -dz);
+    } else {
+      _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      yaw = Math.atan2(_forwardXZ.x, -_forwardXZ.z);
+    }
+    out.x = this.controls.target.x;
+    out.z = this.controls.target.z;
+    out.camX = this.camera.position.x;
+    out.camZ = this.camera.position.z;
+    out.yaw = yaw;
+    return out;
+  }
+
+  public getCircuitMapData(): {
+    roadTris: Float32Array;
+    wallTris: Float32Array;
+    triStride: number;
+  } | null {
+    return this.seattle ? this.seattle.getMapTriangles() : null;
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
@@ -454,6 +496,16 @@ export class OpenWorldEngine {
     if (zoneId === 'village') {
       this.weather = 'rainy';
     }
+    this.emitStats(true);
+  }
+
+  public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
+    this.unlockAudioOnGesture();
+    const groundY = Math.max(0, terrainHeightAt(x, z));
+    _camFlyTarget.set(x, groundY + 4, z);
+    _camFlyPos.set(x - distOffset * 0.55, groundY + heightOffset, z + distOffset * 0.85);
+    this.isFlying = true;
+    this.currentArea = describeCameraContext(x, z);
     this.emitStats(true);
   }
 

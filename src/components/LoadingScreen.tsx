@@ -290,22 +290,47 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const [displayProgress, setDisplayProgress] = useState(1);
   const [fadingOut, setFadingOut] = useState(false);
   const enteredRef = useRef(false);
+  const targetRef = useRef(1);
+  const loadedRef = useRef(false);
 
-  // Smooth real-time 1 -> 100 numeric counter synced to actual OpenWorldEngine loadProgress
+  targetRef.current = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
+  loadedRef.current = stats.loaded;
+
+  // Single uninterrupted 60fps real-time 1 -> 100 numeric counter synced via ref
   useEffect(() => {
     let rafId = 0;
+    let active = true;
+
     const step = () => {
+      if (!active) return;
+      let done = false;
+
       setDisplayProgress((prev) => {
-        const target = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
+        const target = targetRef.current;
+        if (prev >= 100 && loadedRef.current) {
+          done = true;
+          return 100;
+        }
         if (prev >= target) return prev;
         const jump = Math.max(1, Math.ceil((target - prev) * 0.25));
-        return Math.min(target, prev + jump);
+        const next = Math.min(target, prev + jump);
+        if (next >= 100 && loadedRef.current) {
+          done = true;
+        }
+        return next;
       });
-      rafId = requestAnimationFrame(step);
+
+      if (!done) {
+        rafId = requestAnimationFrame(step);
+      }
     };
+
     rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [stats.loaded, stats.loadProgress]);
+    return () => {
+      active = false;
+      cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Enter the open world immediately once 100 is reached
   useEffect(() => {
@@ -334,10 +359,10 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
       {/* 2. Top-Left Soft Dark Mask & Compact App Name (No extra box/dashboard) */}
       <div
-        className="pointer-events-none absolute top-0 left-0 z-10 h-[26%] w-[48%] max-w-md min-w-[240px]"
+        className="pointer-events-none absolute top-0 left-0 z-10 h-[28%] w-[46%] max-w-[520px] min-w-[260px]"
         style={{
           background:
-            'radial-gradient(ellipse at top left, rgba(5, 7, 12, 0.99) 0%, rgba(5, 7, 12, 0.95) 52%, rgba(5, 7, 12, 0) 86%)',
+            'radial-gradient(ellipse at top left, rgba(5, 7, 12, 0.995) 0%, rgba(5, 7, 12, 0.97) 58%, rgba(5, 7, 12, 0.78) 76%, rgba(5, 7, 12, 0) 96%)',
         }}
       />
       <div className="pointer-events-none absolute top-0 left-0 z-20 p-4 pt-safe sm:p-6">
@@ -348,10 +373,10 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
       {/* 3. Subtle Bottom Floor Fade covering only the lower floor edge below the car */}
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[31%]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[34%]"
         style={{
           background:
-            'linear-gradient(to top, rgba(4, 6, 10, 0.99) 0%, rgba(4, 6, 10, 0.95) 58%, rgba(4, 6, 10, 0.7) 78%, rgba(4, 6, 10, 0) 100%)',
+            'linear-gradient(to top, rgba(4, 6, 10, 0.995) 0%, rgba(4, 6, 10, 0.98) 64%, rgba(4, 6, 10, 0.85) 80%, rgba(4, 6, 10, 0) 100%)',
         }}
       />
 

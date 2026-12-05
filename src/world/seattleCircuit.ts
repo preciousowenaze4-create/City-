@@ -54,6 +54,11 @@ export interface WorldCollisionSystem {
 export interface SeattleCircuitHandle {
   root: THREE.Group;
   collider: WorldCollisionSystem;
+  getMapTriangles: () => {
+    roadTris: Float32Array;
+    wallTris: Float32Array;
+    triStride: number;
+  };
   updateLighting: (daylight: number, storm: number) => void;
   dispose: () => void;
 }
@@ -239,7 +244,7 @@ export async function loadSeattleCircuit(
         const tex = (m as THREE.MeshBasicMaterial).map;
         if (tex) {
           tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = Math.min(maxAnisotropy, 8);
+          tex.anisotropy = Math.min(maxAnisotropy, 4);
           tex.needsUpdate = true;
           disposables.push(tex);
         }
@@ -357,6 +362,9 @@ export async function loadSeattleCircuit(
   };
 
   for (let mIdx = 0; mIdx < sceneryMeshes.length; mIdx++) {
+    if (mIdx > 0 && mIdx % 10 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
     const mesh = sceneryMeshes[mIdx];
     const geo = mesh.geometry;
     const pos = geo.attributes.position;
@@ -734,6 +742,11 @@ export async function loadSeattleCircuit(
   return {
     root,
     collider,
+    getMapTriangles: () => ({
+      roadTris,
+      wallTris,
+      triStride: TRI_STRIDE,
+    }),
     updateLighting: (daylight: number, storm: number) => {
       if (
         Math.abs(daylight - lastDaylight) < 0.005 &&

@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
-import { WorldHud } from './components/WorldHud';
-import type { WeatherMode } from './world/buildAtmosphere';
+import { WorldMapHud } from './components/WorldMapHud';
 import {
   OpenWorldEngine,
-  type TimeMode,
   type WorldStats,
 } from './world/OpenWorldEngine';
 import type { WorldZoneId } from './world/worldLayout';
@@ -55,20 +53,8 @@ export default function App() {
     engineRef.current?.flyToZone(zone);
   }, []);
 
-  const handleSelectTimeMode = useCallback((mode: TimeMode) => {
-    engineRef.current?.setTimeMode(mode);
-  }, []);
-
-  const handleChangeTime = useCallback((hours: number) => {
-    engineRef.current?.setTimeOfDay(hours);
-  }, []);
-
-  const handleToggleWeather = useCallback((mode: WeatherMode) => {
-    engineRef.current?.setWeather(mode);
-  }, []);
-
-  const handleToggleVoices = useCallback(() => {
-    engineRef.current?.toggleVoices();
+  const handleSelectCoordinates = useCallback((x: number, z: number) => {
+    engineRef.current?.flyToCoordinates(x, z);
   }, []);
 
   const [loadingDismissed, setLoadingDismissed] = useState(false);
@@ -84,13 +70,11 @@ export default function App() {
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b1220]">
       <div ref={mountRef} className="h-full w-full" />
 
-      <WorldHud
+      <WorldMapHud
+        engineRef={engineRef}
         stats={stats}
         onSelectZone={handleSelectZone}
-        onSelectTimeMode={handleSelectTimeMode}
-        onChangeTime={handleChangeTime}
-        onToggleWeather={handleToggleWeather}
-        onToggleVoices={handleToggleVoices}
+        onSelectCoordinates={handleSelectCoordinates}
       />
 
       <PWAOverlay />
