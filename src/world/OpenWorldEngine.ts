@@ -15,8 +15,15 @@ import {
 import { loadWorldAssets, type WorldAssetBundle } from './glbAssetPool';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import {
+  loadSeattleCircuit,
+  type SeattleCircuitHandle,
+  type WorldCollisionSystem,
+} from './seattleCircuit';
+import {
   CAMERA_PRESETS,
   describeCameraContext,
+  SEATTLE_CIRCUIT_BOUNDS,
+  terrainHeightAt,
   type WorldZoneId,
 } from './worldLayout';
 
@@ -24,6 +31,7 @@ export type TimeMode = 'auto' | 'day' | 'sunset' | 'night';
 
 export interface WorldStats {
   loaded: boolean;
+  circuitLoaded: boolean;
   peopleCount: number;
   timeOfDay: number;
   timeMode: TimeMode;
@@ -60,9 +68,11 @@ export class OpenWorldEngine {
   private atmosphere: AtmosphereHandle;
   private roads: RoadAndTerrainHandle;
   private voices: AmbientVoicesEngine;
+  private maxAnisotropy: number;
   private assets: WorldAssetBundle | null = null;
   private cities: CitiesAndNatureHandle | null = null;
   private crowd: CrowdSystemHandle | null = null;
+  private seattle: SeattleCircuitHandle | null = null;
 
   private timeMode: TimeMode = 'auto';
   private timeOfDay = 10.5;
@@ -71,6 +81,7 @@ export class OpenWorldEngine {
   private currentArea = 'City 1';
   private peopleCount = 0;
   private isLoaded = false;
+  private circuitLoaded = false;
 
   // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
   private voicesDesired = true;
@@ -121,6 +132,7 @@ export class OpenWorldEngine {
     container.appendChild(this.renderer.domElement);
 
     const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    this.maxAnisotropy = maxAnisotropy;
 
     this.scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -184,6 +196,30 @@ export class OpenWorldEngine {
   };
 
   private async initAsyncAssets(): Promise<void> {
+    // Load local city GLBs and the remote Seattle Circuit GLB concurrently
+    const seattlePromise = loadSeattleCircuit(this.maxAnisotropy, this.isSoftwareGl)
+      .then((circuit) => {
+        if (this.disposed) {
+          circuit.dispose();
+          return;
+        }
+        this.seattle = circuit;
+        this.scene.add(circuit.root);
+        this.circuitLoaded = true;
+        if (!this.isSoftwareGl && this.cities) {
+          this.renderer.compile(this.scene, this.camera);
+        }
+        this.emitStats(true);
+      })
+      .catch((err) => {
+        if (this.disposed) return;
+        const msg =
+          err instanceof Error
+            ? `Seattle Circuit failed to load: ${err.message}`
+            : 'Seattle Circuit GLB failed to load.';
+        this.listeners.onError(msg);
+      });
+
     try {
       const assets = await loadWorldAssets();
       if (this.disposed) {
@@ -211,6 +247,7 @@ export class OpenWorldEngine {
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
+          onAtmosphereUpdate: this.seattle?.updateLighting,
         },
       );
 
@@ -219,12 +256,43 @@ export class OpenWorldEngine {
       }
 
       this.emitStats(true);
+      await seattlePromise;
     } catch (err) {
       if (this.disposed) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to load open-world GLB assets.';
       this.listeners.onError(msg);
     }
+  }
+
+  public getCollisionSystem(): WorldCollisionSystem {
+    if (this.seattle) {
+      return this.seattle.collider;
+    }
+    return {
+      isReady: () => false,
+      isInsideCircuit: (x: number, z: number, margin = 0) =>
+        x >= SEATTLE_CIRCUIT_BOUNDS.minX - margin &&
+        x <= SEATTLE_CIRCUIT_BOUNDS.maxX + margin &&
+        z >= SEATTLE_CIRCUIT_BOUNDS.minZ - margin &&
+        z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + margin,
+      getCircuitBounds: () => SEATTLE_CIRCUIT_BOUNDS,
+      sampleGroundHeight: (x: number, z: number) => ({
+        hit: false,
+        y: terrainHeightAt(x, z),
+        normalY: 1,
+        surface: 'terrain',
+      }),
+      resolveSphereCollision: (position: THREE.Vector3) => ({
+        collided: false,
+        hitCount: 0,
+        groundY: terrainHeightAt(position.x, position.z),
+        pushX: 0,
+        pushZ: 0,
+      }),
+      raycastCircuit: () => null,
+      getStats: () => ({ roadTriangles: 0, wallTriangles: 0, gridCells: 0 }),
+    };
   }
 
   private bindEvents(): void {
@@ -345,6 +413,7 @@ export class OpenWorldEngine {
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
+          onAtmosphereUpdate: this.seattle?.updateLighting,
         },
       );
     }
@@ -432,6 +501,17 @@ export class OpenWorldEngine {
 
     this.controls.update();
 
+    if (this.seattle) {
+      const ground = this.seattle.collider.sampleGroundHeight(
+        this.camera.position.x,
+        this.camera.position.z,
+        this.camera.position.y + 1.5,
+      );
+      if (this.camera.position.y < ground.y + 1.6) {
+        this.camera.position.y = ground.y + 1.6;
+      }
+    }
+
     if (!this.isUserInteracting && elapsed - this.lastUiEmit > 0.85) {
       this.lastUiEmit = elapsed;
       this.emitStats(false);
@@ -485,6 +565,7 @@ export class OpenWorldEngine {
     if (!force && this.disposed) return;
     this.listeners.onStatsChange({
       loaded: this.isLoaded,
+      circuitLoaded: this.circuitLoaded,
       peopleCount: this.peopleCount,
       timeOfDay: this.timeOfDay,
       timeMode: this.timeMode,
@@ -517,6 +598,7 @@ export class OpenWorldEngine {
     this.roads.dispose();
     this.cities?.dispose();
     this.crowd?.dispose();
+    this.seattle?.dispose();
     this.assets?.dispose();
     this.textures.dispose();
 

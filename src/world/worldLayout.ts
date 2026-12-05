@@ -4,6 +4,7 @@ export type WorldZoneId =
   | 'city1'
   | 'station'
   | 'city2'
+  | 'seattle'
   | 'city3'
   | 'state4'
   | 'race'
@@ -97,6 +98,27 @@ export const PLAYSTATION_BOUNDS = {
   d: 44,
 };
 
+// Seattle Circuit 3D Track & Real Paved City District (placed in cleared South-East City 2 + adjacent plateau)
+export const SEATTLE_CIRCUIT_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/gran_turismo_3_-_seattle_circuit.glb';
+
+export const SEATTLE_CIRCUIT_BOUNDS = {
+  minX: 562,
+  maxX: 1546,
+  minZ: 34,
+  maxZ: 662,
+  centerX: (562 + 1546) * 0.5,
+  centerZ: (34 + 662) * 0.5,
+};
+
+/**
+ * Cleared South-East section of City 2 (east of x = 548 avenue, south of z = 14 expressway)
+ * where existing houses/curbs are removed so Seattle Circuit connects cleanly.
+ */
+export function isInClearedCity2Section(x: number, z: number, margin = 0): boolean {
+  return x >= 548 - margin && x <= 1575 + margin && z >= 16 - margin && z <= 685 + margin;
+}
+
 // 4 Realistic Repair Garages (One inside each City / State)
 export interface GarageLocation {
   id: string;
@@ -151,6 +173,12 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'City 2',
     position: new THREE.Vector3(755, 42, -55),
     target: new THREE.Vector3(685, 5, -90),
+  },
+  {
+    id: 'seattle',
+    label: 'Seattle Circuit',
+    position: new THREE.Vector3(515, 78, 225),
+    target: new THREE.Vector3(960, 6, 330),
   },
   {
     id: 'city3',
@@ -238,15 +266,38 @@ export function terrainHeightAt(x: number, z: number): number {
     z <= FOOTBALL_STADIUM_BOUNDS.maxZ + 25;
   const inVillage =
     Math.hypot(x - RAINY_VILLAGE.centerX, z - RAINY_VILLAGE.centerZ) < RAINY_VILLAGE.radius + 35;
+  const inSeattle =
+    x >= SEATTLE_CIRCUIT_BOUNDS.minX - 40 &&
+    x <= SEATTLE_CIRCUIT_BOUNDS.maxX + 45 &&
+    z >= SEATTLE_CIRCUIT_BOUNDS.minZ - 35 &&
+    z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + 45;
 
-  if (inEWCorridor || inNSCorridor || inRace || inFootball || inVillage) {
+  if (inEWCorridor || inNSCorridor || inRace || inFootball || inVillage || inSeattle) {
     return 0;
   }
 
   // 3. Smooth rolling countryside hills outside urbanized zones
   const dxEW = Math.max(0, Math.abs(z) - 270);
   const dxNS = Math.max(0, Math.abs(x) - 270);
-  const distFromCore = Math.min(dxEW, dxNS);
+  const distGrid = Math.min(dxEW, dxNS);
+  const dxSeattle = Math.max(
+    0,
+    x < SEATTLE_CIRCUIT_BOUNDS.minX - 40
+      ? SEATTLE_CIRCUIT_BOUNDS.minX - 40 - x
+      : x > SEATTLE_CIRCUIT_BOUNDS.maxX + 45
+        ? x - (SEATTLE_CIRCUIT_BOUNDS.maxX + 45)
+        : 0,
+  );
+  const dzSeattle = Math.max(
+    0,
+    z < SEATTLE_CIRCUIT_BOUNDS.minZ - 35
+      ? SEATTLE_CIRCUIT_BOUNDS.minZ - 35 - z
+      : z > SEATTLE_CIRCUIT_BOUNDS.maxZ + 45
+        ? z - (SEATTLE_CIRCUIT_BOUNDS.maxZ + 45)
+        : 0,
+  );
+  const distFromSeattle = Math.hypot(dxSeattle, dzSeattle);
+  const distFromCore = Math.min(distGrid, distFromSeattle);
   const blend = THREE.MathUtils.clamp(distFromCore / 140, 0, 1);
 
   const hills =
@@ -326,6 +377,11 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     return true;
   }
 
+  // Seattle Circuit Zone (prevent trees/rocks/bushes from spawning inside circuit)
+  if (isInClearedCity2Section(x, z, margin + 8)) {
+    return true;
+  }
+
   // City Grid Roads
   const roadHalf = STREET_WIDTH * 0.5 + SIDEWALK_WIDTH + margin;
   const grids: Array<{ xr: readonly number[]; zr: readonly number[] }> = [
@@ -373,6 +429,14 @@ export function describeCameraContext(x: number, z: number): string {
   }
   if (Math.hypot(x - RACE_ARENA_BOUNDS.centerX, z - RACE_ARENA_BOUNDS.centerZ) < 180) {
     return 'Race Arena';
+  }
+  if (
+    x >= SEATTLE_CIRCUIT_BOUNDS.minX - 25 &&
+    x <= SEATTLE_CIRCUIT_BOUNDS.maxX + 25 &&
+    z >= SEATTLE_CIRCUIT_BOUNDS.minZ - 25 &&
+    z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + 25
+  ) {
+    return 'Seattle Circuit';
   }
   if (Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ) < 350) {
     return 'Blue Island';

@@ -11,9 +11,11 @@ import {
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
+  isInClearedCity2Section,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
+  SEATTLE_CIRCUIT_BOUNDS,
   SIDEWALK_WIDTH,
   STATE4_X_ROADS,
   STATE4_Z_ROADS,
@@ -355,6 +357,10 @@ export function buildRoadAndTerrain(
         const bcx = (bx1 + bx2) * 0.5;
         const bcz = (bz1 + bz2) * 0.5;
 
+        if (isInClearedCity2Section(bcx, bcz)) {
+          continue;
+        }
+
         // Skip block lawns where garages or PlayStation plaza sit (they use cobblestone/concrete yard)
         const isGarageOrPS =
           GARAGE_LOCATIONS.some((g) => Math.hypot(bcx - g.x, bcz - g.z) < 28) ||
@@ -383,12 +389,25 @@ export function buildRoadAndTerrain(
       }
     }
 
-    // E-W & N-S Streets
+    // E-W & N-S Streets (trim segments inside cleared Seattle Circuit zone cleanly)
+    const isCity2 = xRoads === CITY2_X_ROADS;
     const ewGeo = new THREE.PlaneGeometry(spanX, STREET_WIDTH);
     ewGeo.rotateX(-Math.PI / 2);
     disposables.push(ewGeo);
     for (const rz of zRoads) {
       if (rz === 0) continue;
+      if (isCity2 && rz > 16) {
+        // Connect only remaining West City 2 blocks (x=460..540) up to Seattle Circuit border (x=568)
+        const trimSpan = 568 - minX;
+        const trimGeo = new THREE.PlaneGeometry(trimSpan, STREET_WIDTH);
+        trimGeo.rotateX(-Math.PI / 2);
+        disposables.push(trimGeo);
+        const road = new THREE.Mesh(trimGeo, streetMatEW);
+        road.position.set(minX + trimSpan * 0.5, 0.12, rz);
+        road.receiveShadow = true;
+        root.add(road);
+        continue;
+      }
       const road = new THREE.Mesh(ewGeo, streetMatEW);
       road.position.set(midX, 0.12, rz);
       road.receiveShadow = true;
@@ -402,6 +421,20 @@ export function buildRoadAndTerrain(
     disposables.push(nsGeo);
     for (const rx of xRoads) {
       if (rx === 0) continue;
+      if (isCity2 && rx > 548) {
+        // Keep only the North City 2 section (z = -240..0) intact north of Seattle Circuit
+        const trimSpan = 0 - minZ;
+        const trimGeo = new THREE.PlaneGeometry(STREET_WIDTH, trimSpan);
+        trimGeo.rotateX(-Math.PI / 2);
+        const tUv = trimGeo.attributes.uv;
+        for (let i = 0; i < tUv.count; i++) tUv.setXY(i, tUv.getY(i), tUv.getX(i));
+        disposables.push(trimGeo);
+        const road = new THREE.Mesh(trimGeo, streetMatNS);
+        road.position.set(rx, 0.14, minZ + trimSpan * 0.5);
+        road.receiveShadow = true;
+        root.add(road);
+        continue;
+      }
       const road = new THREE.Mesh(nsGeo, streetMatNS);
       road.position.set(rx, 0.14, midZ);
       road.receiveShadow = true;
@@ -417,6 +450,7 @@ export function buildRoadAndTerrain(
 
     for (const rx of xRoads) {
       for (const rz of zRoads) {
+        if (isInClearedCity2Section(rx, rz)) continue;
         const isHwZ = rz === 0;
         const isHwX = rx === 0;
         const patchW = isHwX ? HIGHWAY_WIDTH : STREET_WIDTH;
@@ -915,6 +949,43 @@ export function buildRoadAndTerrain(
     root.add(gGroup);
   });
   disposables.push(stripeGeo, stripeMat);
+
+  // ============================================================================
+  // 12. SEATTLE CIRCUIT GROUND PAD & PAVED CONNECTORS TO CITY 2 & GRAND HIGHWAY
+  // ============================================================================
+  const scW = SEATTLE_CIRCUIT_BOUNDS.maxX - SEATTLE_CIRCUIT_BOUNDS.minX + 28;
+  const scD = SEATTLE_CIRCUIT_BOUNDS.maxZ - SEATTLE_CIRCUIT_BOUNDS.minZ + 28;
+  const scPadGeo = new THREE.PlaneGeometry(scW, scD);
+  scPadGeo.rotateX(-Math.PI / 2);
+  const scPadMat = new THREE.MeshStandardMaterial({
+    color: 0x2c3138,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const scPad = new THREE.Mesh(scPadGeo, scPadMat);
+  scPad.position.set(SEATTLE_CIRCUIT_BOUNDS.centerX, 0.08, SEATTLE_CIRCUIT_BOUNDS.centerZ);
+  scPad.receiveShadow = true;
+  root.add(scPad);
+
+  // Paved connector links between Grand Expressway (Z=0) / City 2 West (X=540) and Seattle Circuit
+  const scNorthLinkGeo = new THREE.PlaneGeometry(24, 52);
+  scNorthLinkGeo.rotateX(-Math.PI / 2);
+  [740, 1140].forEach((lx) => {
+    const link = new THREE.Mesh(scNorthLinkGeo, streetMatNS);
+    link.position.set(lx, 0.16, 28);
+    link.receiveShadow = true;
+    root.add(link);
+  });
+
+  const scWestLinkGeo = new THREE.PlaneGeometry(42, STREET_WIDTH);
+  scWestLinkGeo.rotateX(-Math.PI / 2);
+  [80, 160, 240, 480].forEach((lz) => {
+    const link = new THREE.Mesh(scWestLinkGeo, streetMatEW);
+    link.position.set(548, 0.16, lz);
+    link.receiveShadow = true;
+    root.add(link);
+  });
+  disposables.push(scPadGeo, scPadMat, scNorthLinkGeo, scWestLinkGeo);
 
   return {
     root,

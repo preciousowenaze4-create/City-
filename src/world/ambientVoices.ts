@@ -55,6 +55,11 @@ const ZONE_TOPICS: Record<string, string[]> = {
     'Respect the apex kerbs and keep your line smooth through the back straight.',
     'This Raid Circuit is huge, plenty of room for tandem drifts.',
   ],
+  'Seattle Circuit': [
+    'Watch those downtown railway crossings and uphill jumps along the Seattle waterfront.',
+    'Every corner of Seattle Circuit has crisp paved asphalt and real street barriers.',
+    'Once we roll a car onto that waterfront straightaway, you can really test the suspension.',
+  ],
   'Blue Island': [
     'Look at how clear the turquoise water gets right past the bridge.',
     'I moved out to the island so I could hear the ocean breeze every evening.',

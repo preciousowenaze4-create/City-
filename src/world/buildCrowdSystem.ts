@@ -11,6 +11,7 @@ import {
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
+  isInClearedCity2Section,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
@@ -274,6 +275,7 @@ export function buildCrowdSystem(
   const populateCityWalkers = (
     xRoads: readonly number[],
     zRoads: readonly number[],
+    skipSeattleArea = false,
   ) => {
     const minX = xRoads[0] + 6;
     const maxX = xRoads[xRoads.length - 1] - 6;
@@ -282,18 +284,29 @@ export function buildCrowdSystem(
 
     for (const rz of zRoads) {
       const swOff = (rz === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
+      if (skipSeattleArea && rz > 16) {
+        addSidewalkWalkers(minX, rz - swOff, 548, rz - swOff, 0.34, 8, seed++);
+        addSidewalkWalkers(minX, rz + swOff, 548, rz + swOff, 0.34, 8, seed++);
+        continue;
+      }
       addSidewalkWalkers(minX, rz - swOff, maxX, rz - swOff, 0.34, 20, seed++);
       addSidewalkWalkers(minX, rz + swOff, maxX, rz + swOff, 0.34, 20, seed++);
     }
     for (const rx of xRoads) {
       const swOff = (rx === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
+      if (skipSeattleArea && rx > 548) {
+        addSidewalkWalkers(rx - swOff, minZ, rx - swOff, -14, 0.34, 10, seed++);
+        addSidewalkWalkers(rx + swOff, minZ, rx + swOff, -14, 0.34, 10, seed++);
+        continue;
+      }
+      if (isInClearedCity2Section(rx, (minZ + maxZ) * 0.5)) continue;
       addSidewalkWalkers(rx - swOff, minZ, rx - swOff, maxZ, 0.34, 20, seed++);
       addSidewalkWalkers(rx + swOff, minZ, rx + swOff, maxZ, 0.34, 20, seed++);
     }
   };
 
   populateCityWalkers(CITY1_X_ROADS, CITY1_Z_ROADS);
-  populateCityWalkers(CITY2_X_ROADS, CITY2_Z_ROADS);
+  populateCityWalkers(CITY2_X_ROADS, CITY2_Z_ROADS, true);
   populateCityWalkers(CITY3_X_ROADS, CITY3_Z_ROADS);
   populateCityWalkers(STATE4_X_ROADS, STATE4_Z_ROADS);
 

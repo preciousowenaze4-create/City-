@@ -12,6 +12,7 @@ import {
   CITY3_Z_ROADS,
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
+  isInClearedCity2Section,
   isOnPavedSurface,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
@@ -702,8 +703,9 @@ export function buildCitiesAndStation(
         const cx = (bx1 + bx2) * 0.5;
         const cz = (bz1 + bz2) * 0.5;
 
-        // Skip blocks occupied by Garages, PlayStation Hub, or Overpass
+        // Skip blocks cleared for Seattle Circuit, Garages, PlayStation Hub, or Overpass
         if (
+          isInClearedCity2Section(cx, cz) ||
           GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28) ||
           Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28 ||
           Math.hypot(cx + 700, cz) < 24
@@ -819,6 +821,7 @@ export function buildCitiesAndStation(
       for (let zi = 0; zi < zRoads.length; zi++) {
         const rx = xRoads[xi];
         const rz = zRoads[zi];
+        if (isInClearedCity2Section(rx, rz)) continue;
         if ((xi + zi) % 2 === 0) {
           streetlightTransforms.push({
             x: rx + STREET_WIDTH * 0.5 + 1.5,

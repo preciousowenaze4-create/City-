@@ -123,7 +123,9 @@ export const WorldHud: React.FC<WorldHudProps> = ({
             {/* Header Row */}
             <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <span className="text-[11px] font-medium text-slate-400 truncate">
-                Swipe to orbit · Pinch zoom · Two-finger pan · 4 Cities, Garages, Stations, Stadium, Island &amp; Village
+                {stats.circuitLoaded
+                  ? 'Swipe to orbit · Pinch zoom · Two-finger pan · 4 Cities, Seattle Circuit, Garages, Stations, Stadium, Island & Village'
+                  : 'Swipe to orbit · Loading Seattle Circuit GLB...'}
               </span>
               <button
                 type="button"

@@ -14,6 +14,7 @@ export interface AtmosphereHandle {
       streetLampGlowMaterial: THREE.MeshStandardMaterial;
       stationGlowMaterial: THREE.MeshStandardMaterial;
       raceFloodMaterials: THREE.MeshStandardMaterial[];
+      onAtmosphereUpdate?: (daylight: number, storm: number) => void;
     },
   ) => void;
   dispose: () => void;
@@ -177,6 +178,7 @@ export function buildAtmosphere(
       streetLampGlowMaterial: THREE.MeshStandardMaterial;
       stationGlowMaterial: THREE.MeshStandardMaterial;
       raceFloodMaterials: THREE.MeshStandardMaterial[];
+      onAtmosphereUpdate?: (daylight: number, storm: number) => void;
     },
   ) => {
     const hNorm = ((hour % 24) + 24) % 24;
@@ -296,6 +298,7 @@ export function buildAtmosphere(
     for (let i = 0; i < cityMaterials.raceFloodMaterials.length; i++) {
       cityMaterials.raceFloodMaterials[i].emissiveIntensity = 0.12 + nightLights * 1.85;
     }
+    cityMaterials.onAtmosphereUpdate?.(daylight, storm);
   };
 
   return {
