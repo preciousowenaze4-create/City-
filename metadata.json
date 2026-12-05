@@ -1,0 +1,6 @@
+{
+  "name": "Grand Metro 3D Open World",
+  "description": "Expansive 3D open-world automotive city explorer featuring twin cities, a staffed 24/7 filling station, race arena, lush forest, walking crowds, and a live day/night cycle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

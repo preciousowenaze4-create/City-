@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#192338" />
+      <stop offset="100%" stop-color="#0b101b" />
+    </radialGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#dc2626" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <path d="M88 268 L148 192 Q186 168 256 168 L352 174 Q396 184 428 242 L438 282 L74 282 Z" fill="#b91c1c" />
+  <path d="M162 198 L252 178 L338 184 L378 228 L138 228 Z" fill="#0f172a" opacity="0.85" />
+  <circle cx="156" cy="284" r="42" fill="#090d16" stroke="#38bdf8" stroke-width="8" />
+  <circle cx="364" cy="284" r="42" fill="#090d16" stroke="#38bdf8" stroke-width="8" />
+  <rect x="76" y="346" width="360" height="8" rx="4" fill="url(#accent)" />
+  <text x="256" y="408" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-weight="800" font-size="48" letter-spacing="6">CITY</text>
+  <text x="256" y="454" text-anchor="middle" fill="#3b82f6" font-family="sans-serif" font-weight="800" font-size="42" letter-spacing="5">ONLINE</text>
+</svg>
