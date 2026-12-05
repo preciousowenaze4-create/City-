@@ -35,6 +35,7 @@ export type TimeMode = 'auto' | 'day' | 'sunset' | 'night';
 
 export interface WorldStats {
   loaded: boolean;
+  loadProgress: number;
   circuitLoaded: boolean;
   skyscrapersLoaded: boolean;
   peopleCount: number;
@@ -86,9 +87,11 @@ export class OpenWorldEngine {
   private activeZone: WorldZoneId = 'city1';
   private currentArea = 'City 1';
   private peopleCount = 0;
+  private loadProgress = 5;
   private isLoaded = false;
   private circuitLoaded = false;
   private skyscrapersLoaded = false;
+  private overlayVisible = true;
 
   // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
   private voicesDesired = true;
@@ -202,62 +205,30 @@ export class OpenWorldEngine {
     }
   };
 
+  public setOverlayVisible(visible: boolean): void {
+    this.overlayVisible = visible;
+    if (!visible) {
+      this.clock.getDelta();
+    }
+  }
+
   private async initAsyncAssets(): Promise<void> {
-    // Load local city GLBs, Seattle Circuit GLB, and London Skyscraper GLB concurrently
-    const seattlePromise = loadSeattleCircuit(this.maxAnisotropy, this.isSoftwareGl)
-      .then((circuit) => {
-        if (this.disposed) {
-          circuit.dispose();
-          return;
-        }
-        this.seattle = circuit;
-        this.scene.add(circuit.root);
-        this.circuitLoaded = true;
-        if (!this.isSoftwareGl && this.cities) {
-          this.renderer.compile(this.scene, this.camera);
-        }
-        this.emitStats(true);
-      })
-      .catch((err) => {
-        if (this.disposed) return;
-        const msg =
-          err instanceof Error
-            ? `Seattle Circuit failed to load: ${err.message}`
-            : 'Seattle Circuit GLB failed to load.';
-        this.listeners.onError(msg);
-      });
-
-    const londonPromise = loadLondonSkyscrapers(this.maxAnisotropy, this.isSoftwareGl)
-      .then((skyscrapers) => {
-        if (this.disposed) {
-          skyscrapers.dispose();
-          return;
-        }
-        this.london = skyscrapers;
-        this.scene.add(skyscrapers.root);
-        this.skyscrapersLoaded = true;
-        if (!this.isSoftwareGl && this.cities) {
-          this.renderer.compile(this.scene, this.camera);
-        }
-        this.emitStats(true);
-      })
-      .catch((err) => {
-        if (this.disposed) return;
-        const msg =
-          err instanceof Error
-            ? `London Skyscraper failed to load: ${err.message}`
-            : 'London Skyscraper GLB failed to load.';
-        this.listeners.onError(msg);
-      });
-
     try {
-      const assets = await loadWorldAssets();
+      // 1. Load fast local world GLBs first with real-time per-asset progress (5% -> 90%)
+      const assets = await loadWorldAssets((completed, total) => {
+        if (this.disposed) return;
+        this.loadProgress = 6 + Math.round((completed / total) * 84);
+        this.emitStats(true);
+      });
       if (this.disposed) {
         assets.dispose();
         return;
       }
 
       this.assets = assets;
+      this.loadProgress = 93;
+      this.emitStats(true);
+
       this.cities = buildCitiesAndStation(assets, this.textures, this.isSoftwareGl);
       this.scene.add(this.cities.root);
 
@@ -265,7 +236,8 @@ export class OpenWorldEngine {
       this.scene.add(this.crowd.root);
 
       this.peopleCount = this.crowd.totalPeopleCount;
-      this.isLoaded = true;
+      this.loadProgress = 97;
+      this.emitStats(true);
 
       this.atmosphere.update(
         this.timeOfDay,
@@ -282,10 +254,63 @@ export class OpenWorldEngine {
       );
 
       if (!this.isSoftwareGl) {
-        this.renderer.compile(this.scene, this.camera);
+        await this.renderer.compileAsync(this.scene, this.camera);
       }
 
+      if (this.disposed) return;
+      this.loadProgress = 100;
+      this.isLoaded = true;
       this.emitStats(true);
+
+      // 2. Stream large remote Seattle Circuit & London Skyscrapers cleanly without blocking world entry or causing lag
+      const seattlePromise = loadSeattleCircuit(this.maxAnisotropy, this.isSoftwareGl)
+        .then(async (circuit) => {
+          if (this.disposed) {
+            circuit.dispose();
+            return;
+          }
+          this.seattle = circuit;
+          this.scene.add(circuit.root);
+          if (!this.isSoftwareGl) {
+            await this.renderer.compileAsync(this.scene, this.camera);
+          }
+          if (this.disposed) return;
+          this.circuitLoaded = true;
+          this.emitStats(true);
+        })
+        .catch((err) => {
+          if (this.disposed) return;
+          const msg =
+            err instanceof Error
+              ? `Seattle Circuit failed to load: ${err.message}`
+              : 'Seattle Circuit GLB failed to load.';
+          this.listeners.onError(msg);
+        });
+
+      const londonPromise = loadLondonSkyscrapers(this.maxAnisotropy, this.isSoftwareGl)
+        .then(async (skyscrapers) => {
+          if (this.disposed) {
+            skyscrapers.dispose();
+            return;
+          }
+          this.london = skyscrapers;
+          this.scene.add(skyscrapers.root);
+          if (!this.isSoftwareGl) {
+            await this.renderer.compileAsync(this.scene, this.camera);
+          }
+          if (this.disposed) return;
+          this.skyscrapersLoaded = true;
+          this.emitStats(true);
+        })
+        .catch((err) => {
+          if (this.disposed) return;
+          const msg =
+            err instanceof Error
+              ? `London Skyscraper failed to load: ${err.message}`
+              : 'London Skyscraper GLB failed to load.';
+          this.listeners.onError(msg);
+        });
+
       await Promise.all([seattlePromise, londonPromise]);
     } catch (err) {
       if (this.disposed) return;
@@ -606,8 +631,11 @@ export class OpenWorldEngine {
       if (this.disposed) return;
       const dt = Math.min(this.clock.getDelta(), 0.05);
       const elapsed = this.clock.getElapsedTime();
-      this.stepSimulation(dt, elapsed);
-      this.renderer.render(this.scene, this.camera);
+
+      if (!this.overlayVisible) {
+        this.stepSimulation(dt, elapsed);
+        this.renderer.render(this.scene, this.camera);
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -617,7 +645,9 @@ export class OpenWorldEngine {
     };
 
     if (this.isSoftwareGl) {
-      this.renderer.render(this.scene, this.camera);
+      if (!this.overlayVisible) {
+        this.renderer.render(this.scene, this.camera);
+      }
       this.afterDraw(tick);
     } else {
       this.frameId = requestAnimationFrame(tick);
@@ -648,6 +678,7 @@ export class OpenWorldEngine {
     if (!force && this.disposed) return;
     this.listeners.onStatsChange({
       loaded: this.isLoaded,
+      loadProgress: this.loadProgress,
       circuitLoaded: this.circuitLoaded,
       skyscrapersLoaded: this.skyscrapersLoaded,
       peopleCount: this.peopleCount,

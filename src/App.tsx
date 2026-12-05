@@ -12,6 +12,7 @@ import type { WorldZoneId } from './world/worldLayout';
 
 const INITIAL_STATS: WorldStats = {
   loaded: false,
+  loadProgress: 1,
   circuitLoaded: false,
   skyscrapersLoaded: false,
   peopleCount: 0,
@@ -73,9 +74,10 @@ export default function App() {
   const [loadingDismissed, setLoadingDismissed] = useState(false);
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
+    engineRef.current?.setOverlayVisible(false);
     setTimeout(() => {
       setLoadingDismissed(true);
-    }, 750);
+    }, 360);
   }, []);
 
   return (

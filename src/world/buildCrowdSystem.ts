@@ -485,6 +485,10 @@ export function buildCrowdSystem(
     const slice = frameSlice & 3;
     frameSlice += 1;
 
+    if (!forceAll && (frameSlice & 1) === 1) {
+      return;
+    }
+
     for (let i = 0; i < count; i++) {
       const w = walkers[i];
       const dx = w.x2 - w.x1;

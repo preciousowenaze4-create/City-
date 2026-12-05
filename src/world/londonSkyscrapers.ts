@@ -168,7 +168,7 @@ function collectMaterialTextures(
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     if (tex) {
-      tex.anisotropy = Math.min(maxAnisotropy, 8);
+      tex.anisotropy = Math.min(maxAnisotropy, 4);
       tex.needsUpdate = true;
       disposables.add(tex);
     }
@@ -187,11 +187,12 @@ export async function loadLondonSkyscrapers(
   const disposableSet = new Set<{ dispose: () => void }>();
 
   // Prepare shared geometries, materials, and shadow flags once on the loaded model
+  // Keep castShadow off on high-poly glass/facade meshes (142k tris per copy!) and use a 12-tri shadow core proxy instead
   rawScene.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
-    mesh.castShadow = !isSoftwareGl;
-    mesh.receiveShadow = !isSoftwareGl;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     disposableSet.add(mesh.geometry);
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (let i = 0; i < mats.length; i++) {
@@ -254,6 +255,12 @@ export async function loadLondonSkyscrapers(
   const plinthGeo = new THREE.BoxGeometry(plinthW, 0.28, plinthD);
   const stepGeo = new THREE.BoxGeometry(stepW, 0.14, stepD);
   const bollardGeo = new THREE.CylinderGeometry(0.16, 0.19, 0.95, 8);
+  const shadowCoreGeo = new THREE.BoxGeometry(
+    Math.max(8, scaledSize.x * 0.56),
+    Math.max(20, scaledSize.y * 0.88),
+    Math.max(8, scaledSize.z * 0.56),
+  );
+  const shadowCoreMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
   disposableSet.add(plinthGraniteMat);
   disposableSet.add(stepSlateMat);
@@ -261,6 +268,8 @@ export async function loadLondonSkyscrapers(
   disposableSet.add(plinthGeo);
   disposableSet.add(stepGeo);
   disposableSet.add(bollardGeo);
+  disposableSet.add(shadowCoreGeo);
+  disposableSet.add(shadowCoreMat);
 
   const root = new THREE.Group();
   root.name = 'london-skyscrapers-root';
@@ -310,6 +319,15 @@ export async function loadLondonSkyscrapers(
     // Seat 4cm into the granite plinth top (0.28 - 0.04 = 0.24) for zero floating seam at any angle
     towerCopy.position.set(0, 0.24, 0);
     siteGroup.add(towerCopy);
+
+    // Lightweight 12-triangle hidden inner shadow-caster core so skyscraper casts crisp shadows with zero GPU lag
+    if (!isSoftwareGl) {
+      const shadowCore = new THREE.Mesh(shadowCoreGeo, shadowCoreMat);
+      shadowCore.position.set(0, scaledSize.y * 0.44 + 0.24, 0);
+      shadowCore.castShadow = true;
+      shadowCore.receiveShadow = false;
+      siteGroup.add(shadowCore);
+    }
 
     root.add(siteGroup);
     siteGroup.updateMatrixWorld(true);
@@ -362,16 +380,31 @@ export async function loadLondonSkyscrapers(
     }
   };
 
+  const _meshBox = new THREE.Box3();
+  const meshesToIndex: THREE.Mesh[] = [];
   for (let oIdx = 0; oIdx < siteCollidableObjects.length; oIdx++) {
     siteCollidableObjects[oIdx].traverse((obj) => {
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
-      const geo = mesh.geometry;
-      const pos = geo.attributes.position;
-      if (!pos) return;
-      const index = geo.index;
-      const mw = mesh.matrixWorld;
-      const triTotal = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+      _meshBox.setFromObject(mesh);
+      if (_meshBox.isEmpty() || _meshBox.max.y < 0.35 || _meshBox.min.y > 26) {
+        return;
+      }
+      meshesToIndex.push(mesh);
+    });
+  }
+
+  for (let mIdx = 0; mIdx < meshesToIndex.length; mIdx++) {
+    if (mIdx > 0 && mIdx % 6 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    const mesh = meshesToIndex[mIdx];
+    const geo = mesh.geometry;
+    const pos = geo.attributes.position;
+    if (!pos) continue;
+    const index = geo.index;
+    const mw = mesh.matrixWorld;
+    const triTotal = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
 
       for (let t = 0; t < triTotal; t++) {
         const i0 = index ? index.getX(t * 3) : t * 3;
@@ -419,9 +452,8 @@ export async function loadLondonSkyscrapers(
             Math.max(_triA.x, _triB.x, _triC.x),
             Math.max(_triA.z, _triB.z, _triC.z),
           );
-        }
       }
-    });
+    }
   }
 
   const wallTris = new Float32Array(wallTriData);

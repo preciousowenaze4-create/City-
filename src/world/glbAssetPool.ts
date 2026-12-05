@@ -141,14 +141,23 @@ function disposeHierarchy(obj: THREE.Object3D): void {
   });
 }
 
-export async function loadWorldAssets(): Promise<WorldAssetBundle> {
+export async function loadWorldAssets(
+  onProgress?: (completed: number, total: number) => void,
+): Promise<WorldAssetBundle> {
   const draco = new DRACOLoader();
   draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
 
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
 
-  const loadOne = (url: string) => loader.loadAsync(url);
+  const totalAssets = 26;
+  let completedAssets = 0;
+  const loadOne = async (url: string) => {
+    const gltf = await loader.loadAsync(url);
+    completedAssets += 1;
+    onProgress?.(completedAssets, totalAssets);
+    return gltf;
+  };
 
   const [
     houseGable,
