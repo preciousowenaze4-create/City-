@@ -193,7 +193,7 @@ export class OpenWorldEngine {
     this.startLoop();
   }
 
-  private unlockAudioOnGesture = (): void => {
+  public unlockAudioOnGesture = (): void => {
     if (this.voicesUnlocked) return;
     this.voicesUnlocked = true;
     if (this.voicesDesired) {

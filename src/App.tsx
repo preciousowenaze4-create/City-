@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
 import { WorldHud } from './components/WorldHud';
 import type { WeatherMode } from './world/buildAtmosphere';
@@ -69,6 +70,14 @@ export default function App() {
     engineRef.current?.toggleVoices();
   }, []);
 
+  const [loadingDismissed, setLoadingDismissed] = useState(false);
+  const handleEnterWorld = useCallback(() => {
+    engineRef.current?.unlockAudioOnGesture();
+    setTimeout(() => {
+      setLoadingDismissed(true);
+    }, 750);
+  }, []);
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b1220]">
       <div ref={mountRef} className="h-full w-full" />
@@ -84,17 +93,8 @@ export default function App() {
 
       <PWAOverlay />
 
-      {!stats.loaded && !errorMessage && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-[#0b1220]/75 p-6 text-center">
-          <div className="max-w-xs rounded-2xl border border-white/15 bg-slate-950/95 px-6 py-5 shadow-2xl">
-            <h1 className="font-display text-xl font-bold tracking-wider text-white uppercase">
-              City Online
-            </h1>
-            <p className="mt-2 text-xs text-slate-300">
-              Loading 4 cities, garages, filling stations, football stadium, PlayStation hub, blue island, rainy village, and 2,500+ citizens...
-            </p>
-          </div>
-        </div>
+      {!loadingDismissed && !errorMessage && (
+        <LoadingScreen stats={stats} onEnter={handleEnterWorld} />
       )}
 
       {contextLost && (
