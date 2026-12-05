@@ -13,6 +13,7 @@ import {
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   isInClearedCity2Section,
+  isLondonSkyscraperBlock,
   isOnPavedSurface,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
@@ -703,9 +704,10 @@ export function buildCitiesAndStation(
         const cx = (bx1 + bx2) * 0.5;
         const cz = (bz1 + bz2) * 0.5;
 
-        // Skip blocks cleared for Seattle Circuit, Garages, PlayStation Hub, or Overpass
+        // Skip blocks cleared for Seattle Circuit, London Skyscrapers, Garages, PlayStation Hub, or Showcase Pad
         if (
           isInClearedCity2Section(cx, cz) ||
+          isLondonSkyscraperBlock(cx, cz) ||
           GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28) ||
           Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28 ||
           Math.hypot(cx + 700, cz) < 24

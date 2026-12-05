@@ -12,6 +12,7 @@ import type { WorldZoneId } from './world/worldLayout';
 const INITIAL_STATS: WorldStats = {
   loaded: false,
   circuitLoaded: false,
+  skyscrapersLoaded: false,
   peopleCount: 0,
   timeOfDay: 10.5,
   timeMode: 'auto',

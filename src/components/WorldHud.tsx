@@ -123,9 +123,13 @@ export const WorldHud: React.FC<WorldHudProps> = ({
             {/* Header Row */}
             <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <span className="text-[11px] font-medium text-slate-400 truncate">
-                {stats.circuitLoaded
-                  ? 'Swipe to orbit · Pinch zoom · Two-finger pan · 4 Cities, Seattle Circuit, Garages, Stations, Stadium, Island & Village'
-                  : 'Swipe to orbit · Loading Seattle Circuit GLB...'}
+                {stats.circuitLoaded && stats.skyscrapersLoaded
+                  ? 'Swipe to orbit · Pinch zoom · Two-finger pan · 4 Cities, Seattle Circuit, Towers, Garages, Stations, Stadium, Island & Village'
+                  : !stats.circuitLoaded && !stats.skyscrapersLoaded
+                    ? 'Swipe to orbit · Streaming Seattle Circuit & London Skyscrapers...'
+                    : !stats.circuitLoaded
+                      ? 'Swipe to orbit · Streaming Seattle Circuit GLB...'
+                      : 'Swipe to orbit · Streaming London Skyscrapers GLB...'}
               </span>
               <button
                 type="button"

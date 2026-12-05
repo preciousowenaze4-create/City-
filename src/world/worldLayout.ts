@@ -119,6 +119,49 @@ export function isInClearedCity2Section(x: number, z: number, margin = 0): boole
   return x >= 548 - margin && x <= 1575 + margin && z >= 16 - margin && z <= 685 + margin;
 }
 
+// London Skyscraper Landmark (placed cleanly on 3 cleared residential blocks across City 1, City 2 & City 3)
+export const LONDON_SKYSCRAPER_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/free_london_skyscraper.glb';
+
+export interface SkyscraperSite {
+  id: string;
+  cityLabel: string;
+  cx: number;
+  cz: number;
+  rotY: number;
+}
+
+export const LONDON_SKYSCRAPER_SITES: readonly SkyscraperSite[] = [
+  {
+    id: 'london_city1',
+    cityLabel: 'City 1 Tower Plaza',
+    cx: -580,
+    cz: 120,
+    rotY: 0.28,
+  },
+  {
+    id: 'london_city2',
+    cityLabel: 'City 2 Tower Plaza',
+    cx: 500,
+    cz: -40,
+    rotY: Math.PI * 0.62,
+  },
+  {
+    id: 'london_city3',
+    cityLabel: 'City 3 Tower Plaza',
+    cx: 120,
+    cz: -640,
+    rotY: -Math.PI * 0.72,
+  },
+];
+
+export function isLondonSkyscraperBlock(x: number, z: number, margin = 0): boolean {
+  const halfBlock = 32.5 + margin;
+  return LONDON_SKYSCRAPER_SITES.some(
+    (s) => Math.abs(x - s.cx) <= halfBlock && Math.abs(z - s.cz) <= halfBlock,
+  );
+}
+
 // 4 Realistic Repair Garages (One inside each City / State)
 export interface GarageLocation {
   id: string;

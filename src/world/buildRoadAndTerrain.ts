@@ -12,6 +12,7 @@ import {
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
   isInClearedCity2Section,
+  isLondonSkyscraperBlock,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
@@ -361,19 +362,33 @@ export function buildRoadAndTerrain(
           continue;
         }
 
-        // Skip block lawns where garages or PlayStation plaza sit (they use cobblestone/concrete yard)
+        // Skip block lawns where garages, PlayStation Hub, or London Skyscrapers sit
         const isGarageOrPS =
           GARAGE_LOCATIONS.some((g) => Math.hypot(bcx - g.x, bcz - g.z) < 28) ||
           Math.hypot(bcx - PLAYSTATION_BOUNDS.centerX, bcz - PLAYSTATION_BOUNDS.centerZ) < 28;
+        const isSkyscraperPlaza = isLondonSkyscraperBlock(bcx, bcz);
 
         const curbGeo = new THREE.BoxGeometry(bw, 0.34, bd);
-        const curb = new THREE.Mesh(curbGeo, isGarageOrPS ? cobbleMat : blockCurbMat);
+        const curb = new THREE.Mesh(
+          curbGeo,
+          isGarageOrPS ? cobbleMat : isSkyscraperPlaza ? concreteMat : blockCurbMat,
+        );
         curb.position.set(bcx, 0.17, bcz);
         curb.receiveShadow = true;
         root.add(curb);
         disposables.push(curbGeo);
 
-        if (!isGarageOrPS) {
+        if (isSkyscraperPlaza) {
+          const innerW = bw - SIDEWALK_WIDTH * 1.4;
+          const innerD = bd - SIDEWALK_WIDTH * 1.4;
+          const plazaGeo = new THREE.PlaneGeometry(innerW, innerD);
+          plazaGeo.rotateX(-Math.PI / 2);
+          const plaza = new THREE.Mesh(plazaGeo, sidewalkMat);
+          plaza.position.set(bcx, 0.352, bcz);
+          plaza.receiveShadow = true;
+          root.add(plaza);
+          disposables.push(plazaGeo);
+        } else if (!isGarageOrPS) {
           const innerW = bw - SIDEWALK_WIDTH * 2;
           const innerD = bd - SIDEWALK_WIDTH * 2;
           if (innerW > 4 && innerD > 4) {
