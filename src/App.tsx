@@ -14,6 +14,8 @@ const INITIAL_STATS: WorldStats = {
   loadProgress: 1,
   circuitLoaded: false,
   skyscrapersLoaded: false,
+  districtsLoaded: 0,
+  districtsTotal: 7,
   peopleCount: 0,
   customModelCount: 0,
   timeOfDay: 16.85,

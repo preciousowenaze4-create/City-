@@ -14,6 +14,10 @@ import {
   buildRoadAndTerrain,
   type RoadAndTerrainHandle,
 } from './buildRoadAndTerrain';
+import {
+  streamCustomDistricts,
+  type CustomDistrictsHandle,
+} from './customDistrictAssets';
 import { loadWorldAssets, type WorldAssetBundle } from './glbAssetPool';
 import {
   loadLondonSkyscrapers,
@@ -27,6 +31,7 @@ import {
 } from './seattleCircuit';
 import {
   CAMERA_PRESETS,
+  CUSTOM_DISTRICTS,
   describeCameraContext,
   SEATTLE_CIRCUIT_BOUNDS,
   terrainHeightAt,
@@ -40,6 +45,8 @@ export interface WorldStats {
   loadProgress: number;
   circuitLoaded: boolean;
   skyscrapersLoaded: boolean;
+  districtsLoaded: number;
+  districtsTotal: number;
   peopleCount: number;
   customModelCount: number;
   timeOfDay: number;
@@ -91,6 +98,7 @@ export class OpenWorldEngine {
   private crowd: CrowdSystemHandle | null = null;
   private seattle: SeattleCircuitHandle | null = null;
   private london: LondonSkyscrapersHandle | null = null;
+  private customDistricts: CustomDistrictsHandle | null = null;
 
   private timeMode: TimeMode = 'golden';
   private timeOfDay = 16.85;
@@ -104,6 +112,7 @@ export class OpenWorldEngine {
   private isLoaded = false;
   private circuitLoaded = false;
   private skyscrapersLoaded = false;
+  private districtsLoaded = 0;
   private overlayVisible = true;
 
   // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
@@ -238,6 +247,22 @@ export class OpenWorldEngine {
 
   private async initAsyncAssets(): Promise<void> {
     try {
+      // Begin downloading & merging all 7 Supabase district GLBs immediately at app open
+      this.customDistricts = streamCustomDistricts({
+        maxAnisotropy: this.maxAnisotropy,
+        isSoftwareGl: this.isSoftwareGl,
+        onDistrictReady: () => {
+          if (this.disposed) return;
+          void this.compileSceneSafe();
+        },
+        onProgress: (loadedCount) => {
+          if (this.disposed) return;
+          this.districtsLoaded = loadedCount;
+          this.emitStats(true);
+        },
+      });
+      this.scene.add(this.customDistricts.root);
+
       // 1. Load fast local world GLBs first with real-time per-asset progress (5% -> 90%)
       const assets = await loadWorldAssets((completed, total) => {
         if (this.disposed) return;
@@ -879,6 +904,8 @@ export class OpenWorldEngine {
       loadProgress: this.loadProgress,
       circuitLoaded: this.circuitLoaded,
       skyscrapersLoaded: this.skyscrapersLoaded,
+      districtsLoaded: this.districtsLoaded,
+      districtsTotal: CUSTOM_DISTRICTS.length,
       peopleCount: this.peopleCount,
       customModelCount: this.customModelCount,
       timeOfDay: this.timeOfDay,
@@ -915,6 +942,7 @@ export class OpenWorldEngine {
     this.crowd?.dispose();
     this.seattle?.dispose();
     this.london?.dispose();
+    this.customDistricts?.dispose();
     this.assets?.dispose();
     this.textures.dispose();
 

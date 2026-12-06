@@ -7,15 +7,19 @@ import {
   CITY2_Z_ROADS,
   CITY3_X_ROADS,
   CITY3_Z_ROADS,
+  CUSTOM_DISTRICTS,
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
   isInClearedCity2Section,
+  isInClearedHouseZone,
+  isInCustomDistrict,
   isLondonSkyscraperBlock,
   LONDON_SKYSCRAPER_SITES,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
+  RESERVED_OPEN_LOTS,
   sanAndreasCoastRadius,
   SEATTLE_CIRCUIT_BOUNDS,
   STATE4_X_ROADS,
@@ -36,7 +40,8 @@ export type MapPinCategory =
   | 'island'
   | 'village'
   | 'gaming'
-  | 'tower';
+  | 'tower'
+  | 'district';
 
 export interface WorldMapLocation {
   id: string;
@@ -262,6 +267,16 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     z: LONDON_SKYSCRAPER_SITES[2].cz,
     targetZoom: 2.4,
   },
+  ...CUSTOM_DISTRICTS.map((d) => ({
+    id: d.id,
+    label: d.label.toUpperCase(),
+    category: 'district' as const,
+    color: d.pinColor,
+    x: d.centerX,
+    z: d.centerZ,
+    zoneId: d.id,
+    targetZoom: 1.95,
+  })),
 ];
 
 function fillWorldRect(
@@ -414,6 +429,13 @@ export function bakeWorldMapCanvas(
         const cz = (bz1 + bz2) * 0.5;
 
         if (isInClearedCity2Section(cx, cz)) continue;
+        if (isInCustomDistrict(cx, cz)) continue;
+
+        if (isInClearedHouseZone(cx, cz)) {
+          ctx.fillStyle = 'rgba(46, 68, 42, 0.44)';
+          fillWorldRect(ctx, cx, cz, bx2 - bx1, bz2 - bz1);
+          continue;
+        }
 
         ctx.fillStyle = 'rgba(22, 26, 32, 0.42)';
         fillWorldRect(ctx, cx, cz, bx2 - bx1, bz2 - bz1);
@@ -560,39 +582,74 @@ export function bakeWorldMapCanvas(
   }
 
   const drawCityGridRoads = (xRoads: readonly number[], zRoads: readonly number[]) => {
-    const minX = xRoads[0] - STREET_WIDTH * 0.5;
-    const maxX = xRoads[xRoads.length - 1] + STREET_WIDTH * 0.5;
-    const minZ = zRoads[0] - STREET_WIDTH * 0.5;
-    const maxZ = zRoads[zRoads.length - 1] + STREET_WIDTH * 0.5;
-    const midX = (minX + maxX) * 0.5;
-    const midZ = (minZ + maxZ) * 0.5;
     const isCity2 = xRoads === CITY2_X_ROADS;
 
     for (const rz of zRoads) {
       if (rz === 0) continue;
-      if (isCity2 && rz > 16) {
-        const trimSpan = 568 - minX;
-        fillWorldRect(ctx, minX + trimSpan * 0.5, rz, trimSpan, STREET_WIDTH);
-      } else {
-        fillWorldRect(ctx, midX, rz, maxX - minX, STREET_WIDTH);
+      for (let xi = 0; xi < xRoads.length - 1; xi++) {
+        const x1 = xRoads[xi];
+        const x2 = xRoads[xi + 1];
+        const mx = (x1 + x2) * 0.5;
+        if (isCity2 && rz > 16 && mx > 568) continue;
+        if (isInClearedCity2Section(mx, rz, -4)) continue;
+        if (isInCustomDistrict(mx, rz, -12)) continue;
+        fillWorldRect(ctx, mx, rz, x2 - x1 + STREET_WIDTH, STREET_WIDTH);
       }
     }
 
     for (const rx of xRoads) {
       if (rx === 0) continue;
-      if (isCity2 && rx > 548) {
-        const trimSpan = 0 - minZ;
-        fillWorldRect(ctx, rx, minZ + trimSpan * 0.5, STREET_WIDTH, trimSpan);
-      } else {
-        fillWorldRect(ctx, rx, midZ, STREET_WIDTH, maxZ - minZ);
+      for (let zi = 0; zi < zRoads.length - 1; zi++) {
+        const z1 = zRoads[zi];
+        const z2 = zRoads[zi + 1];
+        const mz = (z1 + z2) * 0.5;
+        if (isCity2 && rx > 548 && mz > 0) continue;
+        if (isInClearedCity2Section(rx, mz, -4)) continue;
+        if (isInCustomDistrict(rx, mz, -12)) continue;
+        fillWorldRect(ctx, rx, mz, STREET_WIDTH, z2 - z1 + STREET_WIDTH);
       }
     }
   };
+
+  // Custom Uploaded District Pads & Open Reserved Lots
+  CUSTOM_DISTRICTS.forEach((d) => {
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.52)';
+    fillWorldRect(
+      ctx,
+      (d.clearMinX + d.clearMaxX) * 0.5,
+      (d.clearMinZ + d.clearMaxZ) * 0.5,
+      d.clearMaxX - d.clearMinX - 8,
+      d.clearMaxZ - d.clearMinZ - 8,
+    );
+  });
+  RESERVED_OPEN_LOTS.forEach((lot) => {
+    ctx.strokeStyle = 'rgba(134, 239, 172, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(
+      worldToMapPx(lot.minX + 10),
+      worldToMapPx(lot.minZ + 10),
+      worldDistToMapPx(lot.maxX - lot.minX - 20),
+      worldDistToMapPx(lot.maxZ - lot.minZ - 20),
+    );
+  });
 
   drawCityGridRoads(CITY1_X_ROADS, CITY1_Z_ROADS);
   drawCityGridRoads(CITY2_X_ROADS, CITY2_Z_ROADS);
   drawCityGridRoads(CITY3_X_ROADS, CITY3_Z_ROADS);
   drawCityGridRoads(STATE4_X_ROADS, STATE4_Z_ROADS);
+
+  // Connecting Tar Roads for all 7 Custom GLB Districts
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
+  fillWorldRect(ctx, -540, -430, 16, 380); // Burger & Pizza south into City 1
+  fillWorldRect(ctx, -400, -600, 320, 16); // Burger & Pizza east into City 3
+  fillWorldRect(ctx, -860, -134, 160, 16); // Route 66 Diner widened front boulevard
+  fillWorldRect(ctx, -860, -107, 16, 56); // Route 66 Diner south spur
+  fillWorldRect(ctx, -370, 540, 260, 16); // Trailer Park east into State 4
+  fillWorldRect(ctx, -540, 400, 16, 320); // Trailer Park north into City 1
+  fillWorldRect(ctx, -48, 679, 112, 16); // State 4 Laundromat road bridge into X=0
+  fillWorldRect(ctx, 732, -130, 72, 16); // City 2 Laundromat entrance into X=700
+  fillWorldRect(ctx, 18, 895, 46, 16); // Taco Crossroads west into X=0
+  fillWorldRect(ctx, 148, 795, 16, 40); // Taco Crossroads north into Z=780
 
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     fillWorldRect(
@@ -781,6 +838,19 @@ export function drawMapIconBadge(
       ctx.lineTo(-r * 0.48, -r * 0.2);
       ctx.closePath();
       ctx.fill();
+      break;
+    }
+    case 'district': {
+      ctx.fillRect(-r * 0.72, -r * 0.2, r * 1.44, r * 0.92);
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.85, -r * 0.2);
+      ctx.lineTo(-r * 0.55, -r * 0.68);
+      ctx.lineTo(r * 0.55, -r * 0.68);
+      ctx.lineTo(r * 0.85, -r * 0.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillRect(-r * 0.25, r * 0.14, r * 0.5, r * 0.58);
       break;
     }
     case 'city':

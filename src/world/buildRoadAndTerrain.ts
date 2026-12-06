@@ -14,6 +14,7 @@ import {
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
   isInClearedCity2Section,
+  isInCustomDistrict,
   isLondonSkyscraperBlock,
   LA_PUERTA_CURVE_SAMPLES,
   PLAYSTATION_BOUNDS,
@@ -695,8 +696,6 @@ export function buildRoadAndTerrain(
     const maxZ = zRoads[zRoads.length - 1] + STREET_WIDTH * 0.5;
     const spanX = maxX - minX;
     const spanZ = maxZ - minZ;
-    const midX = (minX + maxX) * 0.5;
-    const midZ = (minZ + maxZ) * 0.5;
 
     for (let xi = 0; xi < xRoads.length - 1; xi++) {
       for (let zi = 0; zi < zRoads.length - 1; zi++) {
@@ -709,7 +708,7 @@ export function buildRoadAndTerrain(
         const bcx = (bx1 + bx2) * 0.5;
         const bcz = (bz1 + bz2) * 0.5;
 
-        if (isInClearedCity2Section(bcx, bcz)) {
+        if (isInClearedCity2Section(bcx, bcz) || isInCustomDistrict(bcx, bcz)) {
           continue;
         }
 
@@ -775,54 +774,52 @@ export function buildRoadAndTerrain(
       }
     }
 
-    // E-W & N-S Streets
+    // E-W & N-S Street Segments (skip segments passing strictly inside custom GLB districts)
     const isCity2 = xRoads === CITY2_X_ROADS;
-    const ewGeo = new THREE.PlaneGeometry(spanX, STREET_WIDTH);
-    ewGeo.rotateX(-Math.PI / 2);
-    disposables.push(ewGeo);
+    const ewSegLen = Math.abs(xRoads[1] - xRoads[0]) + STREET_WIDTH;
+    const ewSegGeo = new THREE.PlaneGeometry(ewSegLen, STREET_WIDTH);
+    ewSegGeo.rotateX(-Math.PI / 2);
+    const ewUv = ewSegGeo.attributes.uv;
+    for (let i = 0; i < ewUv.count; i++) {
+      ewUv.setX(i, ewUv.getX(i) * (ewSegLen / spanX));
+    }
+    disposables.push(ewSegGeo);
+
     for (const rz of zRoads) {
       if (rz === 0) continue;
-      if (isCity2 && rz > 16) {
-        const trimSpan = 568 - minX;
-        const trimGeo = new THREE.PlaneGeometry(trimSpan, STREET_WIDTH);
-        trimGeo.rotateX(-Math.PI / 2);
-        disposables.push(trimGeo);
-        const road = new THREE.Mesh(trimGeo, streetMatEW);
-        road.position.set(minX + trimSpan * 0.5, 0.14, rz);
+      for (let xi = 0; xi < xRoads.length - 1; xi++) {
+        const mx = (xRoads[xi] + xRoads[xi + 1]) * 0.5;
+        if (isCity2 && rz > 16 && mx > 568) continue;
+        if (isInClearedCity2Section(mx, rz, -4)) continue;
+        if (isInCustomDistrict(mx, rz, -12)) continue;
+        const road = new THREE.Mesh(ewSegGeo, streetMatEW);
+        road.position.set(mx, 0.14, rz);
         road.receiveShadow = true;
         root.add(road);
-        continue;
       }
-      const road = new THREE.Mesh(ewGeo, streetMatEW);
-      road.position.set(midX, 0.14, rz);
-      road.receiveShadow = true;
-      root.add(road);
     }
 
-    const nsGeo = new THREE.PlaneGeometry(STREET_WIDTH, spanZ);
-    nsGeo.rotateX(-Math.PI / 2);
-    const uv = nsGeo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i));
-    disposables.push(nsGeo);
+    const nsSegLen = Math.abs(zRoads[1] - zRoads[0]) + STREET_WIDTH;
+    const nsSegGeo = new THREE.PlaneGeometry(STREET_WIDTH, nsSegLen);
+    nsSegGeo.rotateX(-Math.PI / 2);
+    const uv = nsSegGeo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getY(i) * (nsSegLen / spanZ), uv.getX(i));
+    }
+    disposables.push(nsSegGeo);
+
     for (const rx of xRoads) {
       if (rx === 0) continue;
-      if (isCity2 && rx > 548) {
-        const trimSpan = 0 - minZ;
-        const trimGeo = new THREE.PlaneGeometry(STREET_WIDTH, trimSpan);
-        trimGeo.rotateX(-Math.PI / 2);
-        const tUv = trimGeo.attributes.uv;
-        for (let i = 0; i < tUv.count; i++) tUv.setXY(i, tUv.getY(i), tUv.getX(i));
-        disposables.push(trimGeo);
-        const road = new THREE.Mesh(trimGeo, streetMatNS);
-        road.position.set(rx, 0.16, minZ + trimSpan * 0.5);
+      for (let zi = 0; zi < zRoads.length - 1; zi++) {
+        const mz = (zRoads[zi] + zRoads[zi + 1]) * 0.5;
+        if (isCity2 && rx > 548 && mz > 0) continue;
+        if (isInClearedCity2Section(rx, mz, -4)) continue;
+        if (isInCustomDistrict(rx, mz, -12)) continue;
+        const road = new THREE.Mesh(nsSegGeo, streetMatNS);
+        road.position.set(rx, 0.16, mz);
         road.receiveShadow = true;
         root.add(road);
-        continue;
       }
-      const road = new THREE.Mesh(nsGeo, streetMatNS);
-      road.position.set(rx, 0.16, midZ);
-      road.receiveShadow = true;
-      root.add(road);
     }
 
     // Intersection patches & zebra crosswalks
@@ -835,6 +832,7 @@ export function buildRoadAndTerrain(
     for (const rx of xRoads) {
       for (const rz of zRoads) {
         if (isInClearedCity2Section(rx, rz)) continue;
+        if (isInCustomDistrict(rx, rz, -12)) continue;
         const isHwZ = rz === 0;
         const isHwX = rx === 0;
         const patchW = isHwX ? HIGHWAY_WIDTH : STREET_WIDTH + 4;
@@ -1381,6 +1379,83 @@ export function buildRoadAndTerrain(
     root.add(link);
   });
   disposables.push(scPadGeo, scPadMat, scNorthLinkGeo, scWestLinkGeo);
+
+  // ============================================================================
+  // 14. MATURE TAR ROAD CONNECTORS & WIDENED BOULEVARDS FOR CUSTOM DISTRICTS
+  // ============================================================================
+  const addTarConnector = (
+    cx: number,
+    cz: number,
+    len: number,
+    width: number,
+    orientation: 'ew' | 'ns',
+    y = 0.2,
+    withSidewalks = false,
+  ) => {
+    const geo = new THREE.PlaneGeometry(
+      orientation === 'ew' ? len : width,
+      orientation === 'ew' ? width : len,
+    );
+    geo.rotateX(-Math.PI / 2);
+    const uvAttr = geo.attributes.uv;
+    const uvLenFactor = Math.max(0.15, len / 480);
+    for (let i = 0; i < uvAttr.count; i++) {
+      const u = uvAttr.getX(i);
+      const v = uvAttr.getY(i);
+      if (orientation === 'ew') {
+        uvAttr.setXY(i, u * uvLenFactor, v);
+      } else {
+        uvAttr.setXY(i, v * uvLenFactor, u);
+      }
+    }
+    const mesh = new THREE.Mesh(geo, orientation === 'ew' ? streetMatEW : streetMatNS);
+    mesh.position.set(cx, y, cz);
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    disposables.push(geo);
+
+    if (withSidewalks) {
+      const swGeo = new THREE.BoxGeometry(
+        orientation === 'ew' ? len : 3.2,
+        0.34,
+        orientation === 'ew' ? 3.2 : len,
+      );
+      disposables.push(swGeo);
+      [-1, 1].forEach((side) => {
+        const sw = new THREE.Mesh(swGeo, sidewalkMat);
+        const offset = width * 0.5 + 1.6;
+        sw.position.set(
+          orientation === 'ew' ? cx : cx + side * offset,
+          y - 0.02,
+          orientation === 'ew' ? cz + side * offset : cz,
+        );
+        sw.receiveShadow = true;
+        root.add(sw);
+      });
+    }
+  };
+
+  // Burger & Pizza Plaza (-560, -620): south avenue to City 1 + east avenue to City 3
+  addTarConnector(-540, -430, 380, STREET_WIDTH, 'ns', 0.18, true);
+  addTarConnector(-400, -600, 320, STREET_WIDTH, 'ew', 0.17, true);
+
+  // Route 66 Diner (-860, -160): widen narrow 5.2m front road to full 16m boulevard + south link
+  addTarConnector(-860, -134, 160, STREET_WIDTH, 'ew', 0.24, true);
+  addTarConnector(-860, -107, 56, STREET_WIDTH, 'ns', 0.22, false);
+
+  // Trailer Park (-500, 560): full 16m entrance tar road north to City 1 + east to State 4
+  addTarConnector(-540, 400, 320, STREET_WIDTH, 'ns', 0.18, true);
+  addTarConnector(-370, 540, 260, STREET_WIDTH, 'ew', 0.19, true);
+
+  // State 4 Laundromat (-215, 675): bridge road gap east into X=0 Grand Expressway
+  addTarConnector(-48, 679, 112, STREET_WIDTH, 'ew', 0.24, true);
+
+  // City 2 Laundromat (850, -135): connect west driveway cleanly into X=700 City 2 avenue
+  addTarConnector(732, -130, 72, STREET_WIDTH, 'ew', 0.24, false);
+
+  // Taco Crossroads (128, 912): connect internal 2x2 crossroads into X=0 and Z=780
+  addTarConnector(18, 895, 46, STREET_WIDTH, 'ew', 0.24, false);
+  addTarConnector(148, 795, 40, STREET_WIDTH, 'ns', 0.24, false);
 
   return {
     root,

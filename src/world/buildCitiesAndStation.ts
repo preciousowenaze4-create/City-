@@ -12,9 +12,12 @@ import {
   CITY2_Z_ROADS,
   CITY3_X_ROADS,
   CITY3_Z_ROADS,
+  CUSTOM_DISTRICTS,
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   isInClearedCity2Section,
+  isInClearedHouseZone,
+  isInCustomDistrict,
   isLondonSkyscraperBlock,
   isOnPavedSurface,
   PLAYSTATION_BOUNDS,
@@ -686,6 +689,7 @@ export function buildCitiesAndStation(
 
         if (
           isInClearedCity2Section(cx, cz) ||
+          isInClearedHouseZone(cx, cz) ||
           isLondonSkyscraperBlock(cx, cz) ||
           GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28) ||
           Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28 ||
@@ -797,42 +801,53 @@ export function buildCitiesAndStation(
         const rx = xRoads[xi];
         const rz = zRoads[zi];
         if (isInClearedCity2Section(rx, rz)) continue;
+        if (isInCustomDistrict(rx, rz, -10)) continue;
 
         if ((xi + zi) % 2 === 0) {
           const px = rx + STREET_WIDTH * 0.5 + 1.8;
           const pz = rz + STREET_WIDTH * 0.5 + 1.8;
-          flutedPoleTransforms.push({
-            x: px,
-            y: 0.36,
-            z: pz,
-            rotY: Math.PI * 0.75,
-            scale: 1.0,
-          });
-          hydrantTransforms.push({
-            x: px + 1.15,
-            y: 0.36,
-            z: pz + 0.55,
-            rotY: 0,
-            scale: 1.0,
-          });
+          if (!isInCustomDistrict(px, pz, -2)) {
+            flutedPoleTransforms.push({
+              x: px,
+              y: 0.36,
+              z: pz,
+              rotY: Math.PI * 0.75,
+              scale: 1.0,
+            });
+            hydrantTransforms.push({
+              x: px + 1.15,
+              y: 0.36,
+              z: pz + 0.55,
+              rotY: 0,
+              scale: 1.0,
+            });
+          }
         }
 
         if (rz === 0 || rx === 0 || (xi % 2 === 1 && zi % 2 === 1)) {
-          trafficLightTransforms.push({
-            x: rx - STREET_WIDTH * 0.5 - 1.3,
-            y: 0.36,
-            z: rz - (rz === 0 ? 12.8 : STREET_WIDTH * 0.5 + 1.3),
-            rotY: 0,
-            scale: 1.0,
-          });
+          const tlx = rx - STREET_WIDTH * 0.5 - 1.3;
+          const tlz = rz - (rz === 0 ? 12.8 : STREET_WIDTH * 0.5 + 1.3);
+          if (!isInCustomDistrict(tlx, tlz, -2)) {
+            trafficLightTransforms.push({
+              x: tlx,
+              y: 0.36,
+              z: tlz,
+              rotY: 0,
+              scale: 1.0,
+            });
+          }
         } else if ((xi + zi) % 3 === 0) {
-          signStopTransforms.push({
-            x: rx + STREET_WIDTH * 0.5 + 1.4,
-            y: 0.36,
-            z: rz - STREET_WIDTH * 0.5 - 1.4,
-            rotY: 0,
-            scale: 1.0,
-          });
+          const sx = rx + STREET_WIDTH * 0.5 + 1.4;
+          const sz = rz - STREET_WIDTH * 0.5 - 1.4;
+          if (!isInCustomDistrict(sx, sz, -2)) {
+            signStopTransforms.push({
+              x: sx,
+              y: 0.36,
+              z: sz,
+              rotY: 0,
+              scale: 1.0,
+            });
+          }
         }
       }
     }
@@ -841,11 +856,15 @@ export function buildCitiesAndStation(
     for (let zi = 0; zi < zRoads.length; zi += 2) {
       const rz = zRoads[zi];
       if (rz === 0) continue;
-      const linePts: Array<[number, number, number]> = [];
+      let linePts: Array<[number, number, number]> = [];
       for (let xi = 0; xi < xRoads.length; xi++) {
         const rx = xRoads[xi] - STREET_WIDTH * 0.5 - 2.2;
         const pz = rz - STREET_WIDTH * 0.5 - 2.2;
-        if (isInClearedCity2Section(rx, pz)) continue;
+        if (isInClearedCity2Section(rx, pz) || isInCustomDistrict(rx, pz, -2)) {
+          if (linePts.length > 1) powerLinePolylines.push(linePts);
+          linePts = [];
+          continue;
+        }
         utilityPoleTransforms.push({ x: rx, y: 0.36, z: pz, rotY: Math.PI / 2, scale: 1.0 });
         linePts.push([rx, 0.36, pz]);
       }
@@ -1102,6 +1121,165 @@ export function buildCitiesAndStation(
   }
 
   // ============================================================================
+  // 7B. LUSH BUSHES, 3D TREES & FAN PALMS FOR CUSTOM GLB DISTRICTS & CONNECTOR ROADS
+  // ============================================================================
+  const isOnDistrictRoadSpur = (x: number, z: number): boolean =>
+    (Math.abs(x - -540) < 12.5 && z >= -625 && z <= -235) ||
+    (Math.abs(z - -600) < 12.5 && x >= -565 && x <= -235) ||
+    (Math.abs(z - -134) < 12.5 && x >= -945 && x <= -775) ||
+    (Math.abs(x - -860) < 12.5 && z >= -142 && z <= -75) ||
+    (Math.abs(x - -540) < 12.5 && z >= 235 && z <= 565) ||
+    (Math.abs(z - 540) < 12.5 && x >= -555 && x <= -235) ||
+    (Math.abs(z - 679) < 12.5 && x >= -105 && x <= 5) ||
+    (Math.abs(z - -130) < 12.5 && x >= 695 && x <= 770) ||
+    (Math.abs(z - 895) < 12.5 && x >= -5 && x <= 48) ||
+    (Math.abs(x - 148) < 12.5 && z >= 775 && z <= 825);
+
+  // Route 66 Diner: replace stripped cardboard Background_Trees with dense living 3D backdrop trees & palms
+  for (let i = 0; i < 14; i++) {
+    const t = i / 13;
+    const dx = THREE.MathUtils.lerp(-926, -794, t);
+    const dz = -214 + Math.sin(t * Math.PI) * 14;
+    glbTreeTransforms[i % glbTreeTransforms.length].push({
+      x: dx,
+      y: 0.2,
+      z: dz,
+      rotY: i * 1.1,
+      scale: 1.18 + (i % 3) * 0.18,
+    });
+    bushTransforms[i % bushTransforms.length].push({
+      x: dx + (i % 2 === 0 ? 3 : -3),
+      y: 0.2,
+      z: dz + 6,
+      rotY: i * 0.7,
+      scale: 1.45,
+    });
+    if (i % 3 === 0 && Math.abs(dx - -860) > 22) {
+      californiaPalmTransforms.push({
+        x: dx,
+        y: 0.2,
+        z: -145,
+        rotY: i * 0.9,
+        scale: 1.02,
+      });
+    }
+  }
+
+  // Roadside palms, streetlamps & lush shrubs along new Burger & Pizza and Trailer Park tar avenues
+  for (let z = -510; z <= -270; z += 40) {
+    californiaPalmTransforms.push(
+      { x: -553, y: 0.18, z, rotY: z * 0.1, scale: 1.04 },
+      { x: -527, y: 0.18, z, rotY: z * 0.15, scale: 1.08 },
+    );
+    bushTransforms[Math.abs(z) % bushTransforms.length].push(
+      { x: -555, y: 0.16, z: z + 14, rotY: z * 0.2, scale: 1.35 },
+      { x: -525, y: 0.16, z: z - 14, rotY: z * 0.3, scale: 1.35 },
+    );
+    flutedPoleTransforms.push({ x: -549.5, y: 0.32, z: z + 20, rotY: 0, scale: 1.0 });
+  }
+  for (let x = -390; x <= -270; x += 40) {
+    californiaPalmTransforms.push(
+      { x, y: 0.18, z: -613, rotY: x * 0.1, scale: 1.02 },
+      { x, y: 0.18, z: -587, rotY: x * 0.2, scale: 1.05 },
+    );
+    bushTransforms[Math.abs(x) % bushTransforms.length].push(
+      { x: x + 15, y: 0.16, z: -615, rotY: x * 0.2, scale: 1.3 },
+      { x: x - 15, y: 0.16, z: -585, rotY: x * 0.3, scale: 1.3 },
+    );
+  }
+  for (let z = 275; z <= 505; z += 42) {
+    californiaPalmTransforms.push(
+      { x: -553, y: 0.18, z, rotY: z * 0.12, scale: 1.04 },
+      { x: -527, y: 0.18, z, rotY: z * 0.18, scale: 1.08 },
+    );
+    bushTransforms[z % bushTransforms.length].push(
+      { x: -555, y: 0.16, z: z + 14, rotY: z * 0.2, scale: 1.4 },
+      { x: -525, y: 0.16, z: z - 14, rotY: z * 0.3, scale: 1.4 },
+    );
+    flutedPoleTransforms.push({ x: -549.5, y: 0.32, z: z + 18, rotY: 0, scale: 1.0 });
+  }
+  for (let x = -435; x <= -270; x += 42) {
+    californiaPalmTransforms.push(
+      { x, y: 0.18, z: 527, rotY: x * 0.1, scale: 1.02 },
+      { x, y: 0.18, z: 553, rotY: x * 0.2, scale: 1.06 },
+    );
+    bushTransforms[Math.abs(x) % bushTransforms.length].push(
+      { x: x + 14, y: 0.16, z: 525, rotY: x * 0.2, scale: 1.35 },
+      { x: x - 14, y: 0.16, z: 555, rotY: x * 0.3, scale: 1.35 },
+    );
+  }
+
+  const isNearCityGridRoad = (x: number, z: number): boolean => {
+    if (Math.abs(x) < 22 || Math.abs(z) < 22) return true;
+    const roadHalf = STREET_WIDTH * 0.5 + 3.5;
+    if (x >= -955 && x <= -445 && z >= -255 && z <= 255) {
+      if (CITY1_X_ROADS.some((rx) => Math.abs(x - rx) < roadHalf)) return true;
+      if (CITY1_Z_ROADS.some((rz) => Math.abs(z - rz) < roadHalf)) return true;
+    }
+    if (x >= 445 && x <= 955 && z >= -255 && z <= 255) {
+      if (CITY2_X_ROADS.some((rx) => Math.abs(x - rx) < roadHalf)) return true;
+      if (CITY2_Z_ROADS.some((rz) => Math.abs(z - rz) < roadHalf)) return true;
+    }
+    if (x >= -255 && x <= 255 && z >= 525 && z <= 1035) {
+      if (STATE4_X_ROADS.some((rx) => Math.abs(x - rx) < roadHalf)) return true;
+      if (STATE4_Z_ROADS.some((rz) => Math.abs(z - rz) < roadHalf)) return true;
+    }
+    return false;
+  };
+
+  // Framing bushes, palms & natural trees around the outer edges of all 7 Custom GLB Districts
+  CUSTOM_DISTRICTS.forEach((d, dIdx) => {
+    const w = d.clearMaxX - d.clearMinX;
+    const depth = d.clearMaxZ - d.clearMinZ;
+    const inset = d.id === 'diner' || d.id === 'laundry_props' ? 14 : 6;
+    const minX = d.clearMinX + inset;
+    const maxX = d.clearMaxX - inset;
+    const minZ = d.clearMinZ + inset;
+    const maxZ = d.clearMaxZ - inset;
+    const perimeterSteps = 14;
+    for (let s = 0; s < perimeterSteps; s++) {
+      const t = s / (perimeterSteps - 1);
+      const edgePoints: Array<[number, number, number]> = [
+        [THREE.MathUtils.lerp(minX + 4, maxX - 4, t), minZ, 0],
+        [THREE.MathUtils.lerp(minX + 4, maxX - 4, t), maxZ, Math.PI],
+        [minX, THREE.MathUtils.lerp(minZ + 6, maxZ - 6, t), Math.PI / 2],
+        [maxX, THREE.MathUtils.lerp(minZ + 6, maxZ - 6, t), -Math.PI / 2],
+      ];
+      edgePoints.forEach(([px, pz, rot], eIdx) => {
+        if (isOnDistrictRoadSpur(px, pz) || isNearCityGridRoad(px, pz)) return;
+        if (w > 220 && depth > 220 && s % 2 === 1) return;
+        const idxSum = dIdx * 31 + s * 7 + eIdx;
+        if (idxSum % 2 === 0) {
+          bushTransforms[idxSum % bushTransforms.length].push({
+            x: px,
+            y: 0.14,
+            z: pz,
+            rotY: rot + s * 0.5,
+            scale: 1.35 + (s % 3) * 0.18,
+          });
+        }
+        if (idxSum % 4 === 0) {
+          californiaPalmTransforms.push({
+            x: px,
+            y: 0.14,
+            z: pz,
+            rotY: s * 0.8 + eIdx,
+            scale: 0.96 + (s % 3) * 0.12,
+          });
+        } else if (d.id === 'trailer_park' && idxSum % 3 === 1) {
+          glbTreeTransforms[idxSum % glbTreeTransforms.length].push({
+            x: px,
+            y: 0.14,
+            z: pz,
+            rotY: s * 1.3,
+            scale: 1.15,
+          });
+        }
+      });
+    }
+  });
+
+  // ============================================================================
   // 8. INSTANCED DOWNTOWN SKYSCRAPERS
   // ============================================================================
   if (towerSpecs.length > 0) {
@@ -1162,7 +1340,7 @@ export function buildCitiesAndStation(
     const tx = (r1 * 2 - 1) * 2050;
     const tz = (r2 * 2 - 1) * 2050;
 
-    if (isOnPavedSurface(tx, tz, 6.0)) continue;
+    if (isOnPavedSurface(tx, tz, 6.0) || isInClearedHouseZone(tx, tz, 12)) continue;
     const inCity1 = tx >= -960 && tx <= -440 && tz >= -260 && tz <= 260;
     const inCity2 = tx >= 440 && tx <= 960 && tz >= -260 && tz <= 260;
     const inCity3 = tx >= -260 && tx <= 260 && tz >= -1020 && tz <= -500;

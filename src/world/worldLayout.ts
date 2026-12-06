@@ -2,6 +2,13 @@ import * as THREE from 'three';
 
 export type WorldZoneId =
   | 'vespucci'
+  | 'burgerpiz'
+  | 'diner'
+  | 'tacos'
+  | 'trailer_park'
+  | 'laundry'
+  | 'laundry_copy'
+  | 'laundry_props'
   | 'city1'
   | 'station'
   | 'city2'
@@ -301,12 +308,236 @@ export const RAINY_VILLAGE = {
   radius: 260,
 };
 
+// ============================================================================
+// USER-UPLOADED SUPABASE GLB NEIGHBORHOOD DISTRICTS (7 REAL-TIME DISTRICTS)
+// & RESERVED OPEN DEVELOPMENT LOTS FOR FUTURE UPLOADS
+// ============================================================================
+
+export interface CustomDistrictSpec {
+  id: WorldZoneId;
+  label: string;
+  url: string;
+  dedupeKey: string;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  rotY: number;
+  scale: number;
+  clearMinX: number;
+  clearMaxX: number;
+  clearMinZ: number;
+  clearMaxZ: number;
+  pinColor: string;
+}
+
+export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
+  {
+    id: 'burgerpiz',
+    label: 'Burger & Pizza Plaza',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/burgerpiz.glb',
+    dedupeKey: 'burgerpiz',
+    centerX: -560,
+    centerY: 0.46,
+    centerZ: -620,
+    rotY: 0,
+    scale: 1.12,
+    clearMinX: -825,
+    clearMaxX: -345,
+    clearMinZ: -770,
+    clearMaxZ: -445,
+    pinColor: '#f97316',
+  },
+  {
+    id: 'diner',
+    label: 'Route 66 Diner',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/diner.glb',
+    dedupeKey: 'diner',
+    centerX: -860,
+    centerY: 0.56,
+    centerZ: -160,
+    rotY: 0,
+    scale: 1.48,
+    clearMinX: -948,
+    clearMaxX: -772,
+    clearMinZ: -248,
+    clearMaxZ: -72,
+    pinColor: '#ef4444',
+  },
+  {
+    id: 'laundry_copy',
+    label: 'State 4 Laundromat',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry%20(1).glb',
+    dedupeKey: 'laundry_main',
+    centerX: -215,
+    centerY: 0.46,
+    centerZ: 675,
+    rotY: 0,
+    scale: 1.0,
+    clearMinX: -315,
+    clearMaxX: 25,
+    clearMinZ: 540,
+    clearMaxZ: 790,
+    pinColor: '#38bdf8',
+  },
+  {
+    id: 'laundry',
+    label: 'City 2 Laundromat',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry.glb',
+    dedupeKey: 'laundry_main',
+    centerX: 850,
+    centerY: 0.46,
+    centerZ: -135,
+    rotY: 0,
+    scale: 1.0,
+    clearMinX: 700,
+    clearMaxX: 1090,
+    clearMinZ: -270,
+    clearMaxZ: -15,
+    pinColor: '#0ea5e9',
+  },
+  {
+    id: 'laundry_props',
+    label: 'Westside Laundry & Props',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry_props.glb',
+    dedupeKey: 'laundry_props',
+    centerX: -848,
+    centerY: 0.46,
+    centerZ: 165,
+    rotY: 0,
+    scale: 1.25,
+    clearMinX: -950,
+    clearMaxX: -775,
+    clearMinZ: 75,
+    clearMaxZ: 248,
+    pinColor: '#06b6d4',
+  },
+  {
+    id: 'tacos',
+    label: 'Taco Crossroads',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/tacos.glb',
+    dedupeKey: 'tacos',
+    centerX: 128,
+    centerY: 0.46,
+    centerZ: 912,
+    rotY: 0,
+    scale: 1.12,
+    clearMinX: 10,
+    clearMaxX: 280,
+    clearMinZ: 775,
+    clearMaxZ: 1038,
+    pinColor: '#eab308',
+  },
+  {
+    id: 'trailer_park',
+    label: 'San Andreas Trailer Park',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/trailer_park.glb',
+    dedupeKey: 'trailer_park',
+    centerX: -500,
+    centerY: 1.05,
+    centerZ: 560,
+    rotY: 0,
+    scale: 1.32,
+    clearMinX: -585,
+    clearMaxX: -400,
+    clearMinZ: 465,
+    clearMaxZ: 705,
+    pinColor: '#22c55e',
+  },
+];
+
+// Clean open lots where old procedural houses were cleared to leave room for future uploads
+export const RESERVED_OPEN_LOTS: ReadonlyArray<{
+  id: string;
+  label: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}> = [
+  { id: 'open_city2_nw', label: 'Open City 2 Lot', minX: 460, maxX: 620, minZ: -240, maxZ: -80 },
+  { id: 'open_city3_ne', label: 'Open City 3 Lot', minX: 0, maxX: 240, minZ: -1000, maxZ: -840 },
+  { id: 'open_state4_sw', label: 'Open State 4 Lot', minX: -240, maxX: 0, minZ: 860, maxZ: 1020 },
+];
+
+export function isInCustomDistrict(x: number, z: number, margin = 0): boolean {
+  for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
+    const d = CUSTOM_DISTRICTS[i];
+    if (
+      x >= d.clearMinX - margin &&
+      x <= d.clearMaxX + margin &&
+      z >= d.clearMinZ - margin &&
+      z <= d.clearMaxZ + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isInClearedHouseZone(x: number, z: number, margin = 0): boolean {
+  if (isInCustomDistrict(x, z, margin)) return true;
+  for (let i = 0; i < RESERVED_OPEN_LOTS.length; i++) {
+    const lot = RESERVED_OPEN_LOTS[i];
+    if (
+      x >= lot.minX - margin &&
+      x <= lot.maxX + margin &&
+      z >= lot.minZ - margin &&
+      z <= lot.maxZ + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'vespucci',
     label: 'Vespucci Coast',
     position: new THREE.Vector3(-1355, 16, 285),
     target: new THREE.Vector3(-1435, 6, 85),
+  },
+  {
+    id: 'burgerpiz',
+    label: 'Burger & Pizza',
+    position: new THREE.Vector3(-485, 34, -505),
+    target: new THREE.Vector3(-560, 4, -610),
+  },
+  {
+    id: 'diner',
+    label: 'Route 66 Diner',
+    position: new THREE.Vector3(-810, 24, -85),
+    target: new THREE.Vector3(-860, 4, -162),
+  },
+  {
+    id: 'tacos',
+    label: 'Taco Crossroads',
+    position: new THREE.Vector3(45, 28, 840),
+    target: new THREE.Vector3(128, 3, 912),
+  },
+  {
+    id: 'trailer_park',
+    label: 'Trailer Park',
+    position: new THREE.Vector3(-410, 32, 650),
+    target: new THREE.Vector3(-480, 4, 575),
+  },
+  {
+    id: 'laundry',
+    label: 'City 2 Laundry',
+    position: new THREE.Vector3(775, 28, -65),
+    target: new THREE.Vector3(850, 4, -155),
+  },
+  {
+    id: 'laundry_copy',
+    label: 'State 4 Laundry',
+    position: new THREE.Vector3(-285, 28, 745),
+    target: new THREE.Vector3(-210, 4, 655),
+  },
+  {
+    id: 'laundry_props',
+    label: 'Laundry Plaza',
+    position: new THREE.Vector3(-795, 24, 225),
+    target: new THREE.Vector3(-848, 3, 165),
   },
   {
     id: 'city1',
@@ -452,7 +683,25 @@ export function terrainHeightAt(x: number, z: number): number {
     z >= SEATTLE_CIRCUIT_BOUNDS.minZ - 35 &&
     z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + 45;
 
-  if (inEWCorridor || inNSCorridor || inRace || inFootball || inVillage || inSeattle) {
+  if (
+    inEWCorridor ||
+    inNSCorridor ||
+    inRace ||
+    inFootball ||
+    inVillage ||
+    inSeattle ||
+    isInCustomDistrict(x, z, 36)
+  ) {
+    return 0;
+  }
+
+  // Keep connecting tar road corridors to Burger & Pizza Plaza and Trailer Park flat
+  if (
+    (x >= -565 && x <= -515 && z >= -640 && z <= -220) ||
+    (x >= -560 && x <= -220 && z >= -625 && z <= -575) ||
+    (x >= -565 && x <= -220 && z >= 520 && z <= 585) ||
+    (x >= -565 && x <= -515 && z >= 220 && z <= 585)
+  ) {
     return 0;
   }
 
@@ -575,6 +824,19 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     return true;
   }
 
+  // User-uploaded 7 Custom District Zones & Connecting Tar Road Spurs
+  if (isInCustomDistrict(x, z, margin + 6)) {
+    return true;
+  }
+  if (
+    (Math.abs(x - -540) <= 13 + margin && z >= -620 && z <= -240) ||
+    (Math.abs(z - -600) <= 13 + margin && x >= -560 && x <= -240) ||
+    (Math.abs(z - 540) <= 13 + margin && x >= -500 && x <= -240) ||
+    (Math.abs(x - -540) <= 13 + margin && z >= 240 && z <= 560)
+  ) {
+    return true;
+  }
+
   // City Grid Roads
   const roadHalf = STREET_WIDTH * 0.5 + SIDEWALK_WIDTH + margin;
   const grids: Array<{ xr: readonly number[]; zr: readonly number[] }> = [
@@ -636,6 +898,17 @@ export function describeCameraContext(x: number, z: number): string {
   }
   if (Math.hypot(x - RAINY_VILLAGE.centerX, z - RAINY_VILLAGE.centerZ) < 290) {
     return 'Rainy Village';
+  }
+  for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
+    const d = CUSTOM_DISTRICTS[i];
+    if (
+      x >= d.clearMinX &&
+      x <= d.clearMaxX &&
+      z >= d.clearMinZ &&
+      z <= d.clearMaxZ
+    ) {
+      return d.label;
+    }
   }
   if (x < -1020 && Math.abs(z) < 550) return 'Vespucci Coast';
   if (z < -950 && x < 200) return 'Vinewood Hills';
