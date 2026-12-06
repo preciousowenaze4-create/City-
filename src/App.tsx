@@ -20,8 +20,8 @@ const INITIAL_STATS: WorldStats = {
   voicesEnabled: false,
   voicesDesired: true,
   caption: null,
-  currentArea: 'City 1',
-  activeZone: 'city1',
+  currentArea: 'Spa-Francorchamps (2022)',
+  activeZone: 'spa2022',
 };
 
 export default function App() {

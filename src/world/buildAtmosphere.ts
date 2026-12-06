@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RAINY_VILLAGE } from './worldLayout';
 
 export type WeatherMode = 'clear' | 'rainy';
 
@@ -44,8 +43,8 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
 ): AtmosphereHandle {
-  // 1. Dynamic 24h Sky Dome Shader (expanded to match 3.6km world)
-  const skyGeo = new THREE.SphereGeometry(2100, 28, 18);
+  // 1. Dynamic 24h Sky Dome Shader (expanded to match 5.6km world)
+  const skyGeo = new THREE.SphereGeometry(4200, 28, 18);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -91,7 +90,7 @@ export function buildAtmosphere(
   for (let i = 0; i < starCount; i++) {
     const theta = (i * 2.39996) % (Math.PI * 2);
     const phi = Math.acos(0.15 + ((i * 0.6180339) % 0.85));
-    const r = 1950;
+    const r = 3900;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi);
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -138,7 +137,7 @@ export function buildAtmosphere(
   });
   const rainMesh = new THREE.LineSegments(rainGeo, rainMat);
   rainMesh.frustumCulled = false;
-  rainMesh.position.set(RAINY_VILLAGE.centerX, 0, RAINY_VILLAGE.centerZ);
+  rainMesh.visible = false;
   scene.add(rainMesh);
 
   // 4. Crisp Outdoor Sun/Moon Lighting Rig (Fast 1024x1024 shadow map with tight 135m frustum)
@@ -206,12 +205,7 @@ export function buildAtmosphere(
     const twilight = Math.max(0, 1 - Math.abs(sunElev) * 4.2);
     const night = 1 - daylight;
 
-    const distVillage = Math.hypot(
-      cameraPos.x - RAINY_VILLAGE.centerX,
-      cameraPos.z - RAINY_VILLAGE.centerZ,
-    );
-    const nearVillage = distVillage < 360;
-    const storm = weather === 'rainy' ? 1 : nearVillage ? 0.55 : 0;
+    const storm = weather === 'rainy' ? 1 : 0;
 
     _zenithColor.copy(_cNightZenith).lerp(_cDayZenith, daylight);
     if (twilight > 0.05) {
@@ -259,15 +253,11 @@ export function buildAtmosphere(
 
     rimLight.intensity = THREE.MathUtils.lerp(0.28, 0.38, daylight);
 
-    // Animate Rain Streaks ONLY when Weather is rainy or camera is near Rainy Village
-    const rainActive = weather === 'rainy' || distVillage < 460;
+    // Animate Rain Streaks when Weather is rainy
+    const rainActive = weather === 'rainy';
     rainMesh.visible = rainActive;
     if (rainActive) {
-      if (weather === 'rainy') {
-        rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
-      } else {
-        rainMesh.position.set(RAINY_VILLAGE.centerX, 0, RAINY_VILLAGE.centerZ);
-      }
+      rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
       const pos = rainGeo.attributes.position as THREE.BufferAttribute;
       const arr = pos.array as Float32Array;
       const dropSpeed = 58 * dt;

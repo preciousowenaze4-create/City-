@@ -7,85 +7,56 @@ export interface VoiceCaption {
 }
 
 const ZONE_TOPICS: Record<string, string[]> = {
-  'City 1': [
-    'Morning traffic looks clear along the main boulevard today.',
-    'You know, building something solid takes patience, step by step.',
-    'I am heading down to the central garage right after this coffee.',
-    'Nothing beats a quiet walk before the whole city wakes up.',
-    'Rent went up again downtown, so everyone is hustling twice as hard.',
+  'Spa-Francorchamps (2022)': [
+    'Look at the elevation sweeping up through Eau Rouge and Raidillon.',
+    'The new pit complex asphalt is silky smooth and ready for heavy grip.',
+    'Connecting the modern Spa layout straight into the Grand Highway makes touring effortless.',
   ],
-  'City 1 Garage': [
-    'Check the suspension bolts and tire pressure before we pull the next car onto the lift.',
-    'Honestly, working with your hands all day teaches you real discipline.',
-    'Keep those spare tires stacked by the bay door, a crew is bringing a drift build soon.',
-    'My brother says good mechanics are harder to find than fast drivers.',
-    'Once this engine cools down, we will flush the oil and test the brakes.',
+  'Spa-Francorchamps (1992)': [
+    'Classic 1992 Spa has that raw old-school bus stop chicane and long fast bends.',
+    'Keep a steady line down the Kemmel straight once you roll a build out here.',
   ],
-  'City 2 Garage': [
-    'We just finished tuning the exhaust on the last ride, bay two is wide open now.',
-    'Make sure the air hose reel locks back properly so nobody trips in the yard.',
-    'Life is funny, one day you are broke fixing rusty rims, next year you own the shop.',
+  'Nürburgring GP (2016)': [
+    'Turn one at Nürburgring GP has tons of room for late braking and clean overtakes.',
+    'Every curb and barrier on the 2016 GP loop is linked right to the west expressway.',
   ],
-  'City 3 Garage': [
-    'Bring the hydraulic jack over here, let us check the alignment.',
-    'Everyone near the stadium wants their car shining before tonight.',
+  'Shanghai Circuit (2018)': [
+    'That tightening spiral right out of Shanghai turn one tests front-end balance like nothing else.',
+    'The long back straight feeds right into the northeast coastal causeway toward Blue Island.',
   ],
-  'State 4 Garage': [
-    'State 4 drivers push their tires to the limit on that circuit, we stay busy all week.',
-    'Grab the torque wrench off the red chest and double check every lug nut.',
+  'Suzuka Circuit (2001)': [
+    'S-curves at Suzuka flow like nowhere else when you carry momentum smoothly.',
+    'The figure-eight overpass crossover sits cleanly above the south sector apron.',
   ],
-  'Filling Station': [
+  'Expansion Zone (Open Space)': [
+    'This wide open plateau is completely clear and ready for your upcoming uploads.',
+    'Nine hundred meters of paved staging space waiting for custom buildings or tracks.',
+  ],
+  '24/7 Filling Station': [
     'Pump three is ready, unleaded and super ninety-three are stocked for the whole weekend.',
     'People complain about fuel prices, then still floor it down the expressway.',
     'Long shifts at the station make you appreciate a calm evening breeze.',
-    'Tell the delivery truck to pull around the back apron near the drums.',
   ],
-  'Football Stadium': [
-    'Did you see that goal in the second half yesterday? The whole stand shook.',
-    'Fresh paint on the touchlines, the pitch is looking sharp for tonight.',
-    'Football brings every neighborhood together no matter how tough the week was.',
+  'East Filling Station': [
+    'Eastside pumps are open round the clock right off the main crossway.',
+    'Check tire pressure before heading east toward Shanghai or Suzuka.',
   ],
-  'PlayStation Hub': [
-    'Wait until you try the racing rig inside, the force feedback feels crazy.',
-    'We are running a weekend FIFA tournament in booth four if you want in.',
-    'After work, an hour with friends on PlayStation clears away all the stress.',
+  'West Repair Garage': [
+    'Check the suspension bolts and tire pressure before we pull the next ride onto the lift.',
+    'Keep those spare tires stacked by the bay door, a crew is bringing a custom build soon.',
   ],
-  'Race Arena': [
-    'Listen to those wide lanes, once cars hit the skidpad nobody leaves early.',
-    'Respect the apex kerbs and keep your line smooth through the back straight.',
-    'This Raid Circuit is huge, plenty of room for tandem drifts.',
-  ],
-  'Seattle Circuit': [
-    'Watch those downtown railway crossings and uphill jumps along the Seattle waterfront.',
-    'Every corner of Seattle Circuit has crisp paved asphalt and real street barriers.',
-    'Once we roll a car onto that waterfront straightaway, you can really test the suspension.',
+  'East Repair Garage': [
+    'We just finished tuning the exhaust on the last ride, bay two is wide open now.',
+    'Make sure the air hose reel locks back properly so nobody trips in the yard.',
   ],
   'Blue Island': [
     'Look at how clear the turquoise water gets right past the bridge.',
     'I moved out to the island so I could hear the ocean breeze every evening.',
     'Life slows down out here under the palms, no rush at all.',
   ],
-  'Rainy Village': [
-    'When the rainy season starts, the earth smells fresh and the crops grow fast.',
-    'Walk carefully near the puddles, the red mud gets slick after a heavy shower.',
-    'Out here in the village everyone knows their neighbor and looks out for each other.',
-    'Nothing sounds calmer than rain tapping on the tin roof while you rest.',
-  ],
-  'City 2': [
-    'Crossing the bridge to Blue Island at sunset is my favorite view in town.',
-    'Big city lights look incredible once the sun drops behind the towers.',
-  ],
-  'City 3': [
-    'Northside is growing fast, new houses and families moving in every month.',
-    'Let us walk past the stadium after dinner if the weather holds up.',
-  ],
-  'State 4': [
-    'State 4 has the widest avenues and straightest drag strips in the region.',
-    'Take time to enjoy where you are at, even while chasing bigger goals.',
-  ],
   'Grand Highway': [
-    'That new elevated overpass makes driving from City 1 to City 2 effortless.',
-    'Take a deep breath, stay focused, and keep moving forward in life.',
+    'That elevated overpass makes driving between circuits effortless.',
+    'Every track tie-road connects smoothly into the main highway corridor.',
   ],
 };
 
@@ -103,7 +74,7 @@ export class AmbientVoicesEngine {
   private noiseGain: GainNode | null = null;
   private noiseFilter: BiquadFilterNode | null = null;
   private timerId = 0;
-  private lastZone = 'City 1';
+  private lastZone = 'Spa-Francorchamps (2022)';
   private lastWeather: WeatherMode = 'clear';
   private usedLines = new Set<string>();
   private speakerCount = 0;
@@ -163,7 +134,7 @@ export class AmbientVoicesEngine {
       return;
     }
 
-    const inRain = weather === 'rainy' || this.lastZone === 'Rainy Village';
+    const inRain = weather === 'rainy';
     const nearOcean = this.lastZone === 'Blue Island';
     const targetGain = inRain ? 0.045 : nearOcean ? 0.028 : 0.012;
     const targetFreq = inRain ? 2100 : nearOcean ? 520 : 750;

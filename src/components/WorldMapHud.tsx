@@ -1,18 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Building2,
   Crosshair,
   Eye,
   EyeOff,
   Flag,
   Fuel,
-  Gamepad2,
-  Home,
   Minus,
   Navigation,
   Palmtree,
   Plus,
-  Trophy,
   Wrench,
   X,
 } from 'lucide-react';
@@ -37,34 +33,27 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: -700,
-  z: 0,
-  camX: -645,
-  camZ: 175,
+  x: 1050,
+  z: -560,
+  camX: 680,
+  camZ: -220,
   yaw: 0,
 };
 
 function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
   const cls = 'h-3 w-3 text-white';
   switch (category) {
+    case 'circuit':
+      return <Flag className={cls} />;
+    case 'expansion':
+      return <Plus className={cls} />;
     case 'fuel':
       return <Fuel className={cls} />;
     case 'garage':
       return <Wrench className={cls} />;
-    case 'race':
-      return <Flag className={cls} />;
-    case 'football':
-      return <Trophy className={cls} />;
     case 'island':
-      return <Palmtree className={cls} />;
-    case 'village':
-      return <Home className={cls} />;
-    case 'gaming':
-      return <Gamepad2 className={cls} />;
-    case 'tower':
-    case 'city':
     default:
-      return <Building2 className={cls} />;
+      return <Palmtree className={cls} />;
   }
 }
 
@@ -84,10 +73,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
-    centerX: -700,
-    centerZ: 0,
-    targetCenterX: -700,
-    targetCenterZ: 0,
+    centerX: 1050,
+    centerZ: -560,
+    targetCenterX: 1050,
+    targetCenterZ: -560,
     zoom: 1.0,
     targetZoom: 1.0,
     dragging: false,
@@ -98,11 +87,11 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake or refresh the offscreen 2048x2048 real-world map whenever Seattle Circuit finishes streaming
+  // Bake or refresh the offscreen 2048x2048 real-world map whenever circuits finish streaming
   useEffect(() => {
-    const circuitData = engineRef.current?.getCircuitMapData() ?? null;
-    bakedMapRef.current = bakeWorldMapCanvas(circuitData);
-  }, [engineRef, stats.circuitLoaded]);
+    const features = engineRef.current?.getCircuitMapFeatures() ?? null;
+    bakedMapRef.current = bakeWorldMapCanvas(features);
+  }, [engineRef, stats.circuitLoaded, stats.skyscrapersLoaded]);
 
   // Keyboard shortcuts: M toggles map, Escape closes map
   useEffect(() => {

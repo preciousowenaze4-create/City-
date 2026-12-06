@@ -4,26 +4,12 @@ import { buildInstancedFromGroup, type ModelTransform } from './instancingUtils'
 import type { WorldTextureSet } from './proceduralTextures';
 import {
   BLUE_ISLAND,
-  CITY1_X_ROADS,
-  CITY1_Z_ROADS,
-  CITY2_X_ROADS,
-  CITY2_Z_ROADS,
-  CITY3_X_ROADS,
-  CITY3_Z_ROADS,
-  FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
-  isInClearedCity2Section,
-  isLondonSkyscraperBlock,
   isOnPavedSurface,
-  PLAYSTATION_BOUNDS,
-  RACE_ARENA_BOUNDS,
-  RAINY_VILLAGE,
-  STATE4_X_ROADS,
-  STATE4_Z_ROADS,
   STATION2_BOUNDS,
   STATION_BOUNDS,
-  STREET_WIDTH,
   terrainHeightAt,
+  TIE_ROAD_CORRIDORS,
 } from './worldLayout';
 
 export interface CitiesAndNatureHandle {
@@ -497,81 +483,6 @@ function buildGarageCompound(
   return group;
 }
 
-function buildPlayStationLounge(
-  textures: WorldTextureSet,
-  isSoftwareGl: boolean,
-  disposables: Array<{ dispose: () => void }>,
-): THREE.Group {
-  const group = new THREE.Group();
-  group.position.set(PLAYSTATION_BOUNDS.centerX, 0.34, PLAYSTATION_BOUNDS.centerZ);
-
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.42,
-    metalness: 0.45,
-  });
-  const neonBlueMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x2563eb,
-    emissiveIntensity: 1.35,
-    roughness: 0.2,
-  });
-  const signMat = new THREE.MeshStandardMaterial({
-    map: textures.playstationSignMap,
-    emissiveMap: textures.playstationSignMap,
-    emissive: 0xffffff,
-    emissiveIntensity: 0.75,
-    roughness: 0.3,
-  });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x0284c7,
-    emissive: 0x1d4ed8,
-    emissiveIntensity: 0.55,
-    roughness: 0.15,
-    metalness: 0.3,
-  });
-
-  const mainGeo = new THREE.BoxGeometry(28, 9.5, 22);
-  const main = new THREE.Mesh(mainGeo, bodyMat);
-  main.position.set(0, 4.75, 0);
-  main.castShadow = !isSoftwareGl;
-  main.receiveShadow = true;
-  group.add(main);
-
-  // Glowing PS-Blue Roof Perimeter Trim
-  const trimGeo = new THREE.BoxGeometry(28.6, 0.55, 22.6);
-  const trim = new THREE.Mesh(trimGeo, neonBlueMat);
-  trim.position.set(0, 9.5, 0);
-  group.add(trim);
-
-  // Marquee Sign Front & Side
-  const signGeo = new THREE.PlaneGeometry(24, 3.6);
-  const sFront = new THREE.Mesh(signGeo, signMat);
-  sFront.position.set(0, 7.2, 11.05);
-  const sBack = new THREE.Mesh(signGeo, signMat);
-  sBack.position.set(0, 7.2, -11.05);
-  sBack.rotation.y = Math.PI;
-  group.add(sFront, sBack);
-
-  // Storefront Glass Gaming Lounge Windows
-  const winGeo = new THREE.PlaneGeometry(22, 4.0);
-  const winF = new THREE.Mesh(winGeo, glassMat);
-  winF.position.set(0, 2.4, 11.04);
-  group.add(winF);
-
-  disposables.push(
-    bodyMat,
-    neonBlueMat,
-    signMat,
-    glassMat,
-    mainGeo,
-    trimGeo,
-    signGeo,
-    winGeo,
-  );
-  return group;
-}
-
 export function buildCitiesAndStation(
   assets: WorldAssetBundle,
   textures: WorldTextureSet,
@@ -589,11 +500,6 @@ export function buildCitiesAndStation(
     metalness: 0.45,
     envMapIntensity: 0.42,
   });
-  const towerRoofMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.72,
-    metalness: 0.25,
-  });
   const streetLampGlowMaterial = new THREE.MeshStandardMaterial({
     color: 0xfffbeb,
     emissive: 0xfef08a,
@@ -608,7 +514,6 @@ export function buildCitiesAndStation(
   });
   disposables.push(
     towerMaterial,
-    towerRoofMat,
     streetLampGlowMaterial,
     stationGlowMaterial,
   );
@@ -635,44 +540,24 @@ export function buildCitiesAndStation(
     ),
   );
 
-  // 2. Four Detailed Repair Garages (City 1, City 2, City 3, State 4)
+  // 2. Central Highway Repair Garages
   GARAGE_LOCATIONS.forEach((g) => {
     root.add(
       buildGarageCompound(g.x, g.z, g.rotY, textures, isSoftwareGl, disposables),
     );
   });
 
-  // 3. PlayStation Gaming Lounge (City 1)
-  root.add(buildPlayStationLounge(textures, isSoftwareGl, disposables));
-
   // ============================================================================
-  // 4. POPULATE ALL 4 CITIES, BLUE ISLAND, RAINY VILLAGE, AND FENCES
+  // 3. HIGHWAY INFRASTRUCTURE, STREETLIGHTS, NATURAL FOLIAGE & BLUE ISLAND
   // ============================================================================
-  const houseTransforms: ModelTransform[][] = assets.houses.map(() => []);
-  const buildingTransforms: ModelTransform[][] = assets.buildings.map(() => []);
-  const villageHouseTransforms: ModelTransform[][] = assets.villageHouses.map(
-    () => [],
-  );
   const bushTransforms: ModelTransform[][] = assets.bushes.map(() => []);
   const glbTreeTransforms: ModelTransform[][] = assets.trees.map(() => []);
   const palmTransforms: ModelTransform[] = [];
   const rockTransforms: ModelTransform[] = [];
   const fenceUrbanTransforms: ModelTransform[] = [];
-  const fenceWoodTransforms: ModelTransform[] = [];
   const streetlightTransforms: ModelTransform[] = [];
   const trafficLightTransforms: ModelTransform[] = [];
-  const signStopTransforms: ModelTransform[] = [];
   const gasCanTransforms: ModelTransform[] = [];
-  const trashcanTransforms: ModelTransform[] = [];
-
-  const towerSpecs: Array<{
-    x: number;
-    z: number;
-    w: number;
-    h: number;
-    d: number;
-    tint: number;
-  }> = [];
 
   // Gas cans near Filling Stations & Garages
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
@@ -688,198 +573,40 @@ export function buildCitiesAndStation(
     );
   });
 
-  const populateCity = (
-    xRoads: readonly number[],
-    zRoads: readonly number[],
-    coreCenterX: number,
-    coreCenterZ: number,
-    seedOffset: number,
-  ) => {
-    for (let xi = 0; xi < xRoads.length - 1; xi++) {
-      for (let zi = 0; zi < zRoads.length - 1; zi++) {
-        const bx1 = xRoads[xi] + STREET_WIDTH * 0.5 + 5;
-        const bx2 = xRoads[xi + 1] - STREET_WIDTH * 0.5 - 5;
-        const bz1 = zRoads[zi] + STREET_WIDTH * 0.5 + 5;
-        const bz2 = zRoads[zi + 1] - STREET_WIDTH * 0.5 - 5;
-        const cx = (bx1 + bx2) * 0.5;
-        const cz = (bz1 + bz2) * 0.5;
-
-        // Skip blocks cleared for Seattle Circuit, London Skyscrapers, Garages, PlayStation Hub, or Showcase Pad
-        if (
-          isInClearedCity2Section(cx, cz) ||
-          isLondonSkyscraperBlock(cx, cz) ||
-          GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28) ||
-          Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28 ||
-          Math.hypot(cx + 700, cz) < 24
-        ) {
-          continue;
-        }
-
-        const blockHash =
-          Math.abs(Math.sin((xi + seedOffset) * 31.7 + zi * 73.1) * 9137.4) % 1;
-        const distCore = Math.hypot(cx - coreCenterX, cz - coreCenterZ);
-        const isCore = distCore < 165;
-
-        if (isCore && blockHash > 0.34) {
-          // Downtown Skyscraper Block (tall glass & steel towers)
-          const h1 = 30 + ((blockHash * 48) % 44);
-          const h2 = 24 + ((blockHash * 63) % 34);
-          const tints = [0xdbeafe, 0xe2e8f0, 0xf1f5f9, 0xcbd5e1];
-          towerSpecs.push({
-            x: cx - 10,
-            z: cz - 9,
-            w: 15.5,
-            h: h1,
-            d: 15.5,
-            tint: tints[(xi + zi) % tints.length],
-          });
-          towerSpecs.push({
-            x: cx + 10,
-            z: cz + 9,
-            w: 14.5,
-            h: h2,
-            d: 14.5,
-            tint: tints[(xi + zi + 1) % tints.length],
-          });
-
-          // Corner urban fences & ornamental trees/bushes
-          fenceUrbanTransforms.push(
-            { x: cx - 22, y: 0.34, z: cz + 22, rotY: 0, scale: 1.0 },
-            { x: cx + 22, y: 0.34, z: cz - 22, rotY: Math.PI / 2, scale: 1.0 },
-          );
-          bushTransforms[0].push(
-            { x: cx - 18, y: 0.34, z: cz + 18, rotY: 0.4, scale: 1.15 },
-            { x: cx + 18, y: 0.34, z: cz - 18, rotY: 1.4, scale: 1.15 },
-          );
-          trashcanTransforms.push({
-            x: cx - 24,
-            y: 0.34,
-            z: cz - 24,
-            rotY: 0,
-            scale: 1.0,
-          });
-        } else if (isCore || blockHash > 0.48) {
-          // Commercial / Mid-rise Apartment GLBs + Storefront Signs
-          const b1 = (xi + zi) % buildingTransforms.length;
-          const b2 = (xi + zi + 2) % buildingTransforms.length;
-          buildingTransforms[b1].push({
-            x: cx - 11,
-            y: 0.34,
-            z: cz,
-            rotY: zi % 2 === 0 ? Math.PI / 2 : -Math.PI / 2,
-            scale: 0.96 + blockHash * 0.16,
-          });
-          buildingTransforms[b2].push({
-            x: cx + 11,
-            y: 0.34,
-            z: cz,
-            rotY: zi % 2 === 0 ? -Math.PI / 2 : Math.PI / 2,
-            scale: 0.92 + blockHash * 0.18,
-          });
-          trashcanTransforms.push({
-            x: cx + 22,
-            y: 0.34,
-            z: cz + 22,
-            rotY: 0.8,
-            scale: 1.0,
-          });
-        } else {
-          // Residential GLB Houses + Trees + Fences + Corner Bushes
-          const spots: Array<[number, number, number]> = [
-            [cx - 12, cz - 12, 0],
-            [cx + 12, cz - 12, 0],
-            [cx - 12, cz + 12, Math.PI],
-            [cx + 12, cz + 12, Math.PI],
-          ];
-          spots.forEach(([hx, hz, hRot], sIdx) => {
-            houseTransforms[(xi * 3 + zi * 5 + sIdx) % houseTransforms.length].push({
-              x: hx,
-              y: 0.34,
-              z: hz,
-              rotY: hRot,
-              scale: 0.95 + ((sIdx * 0.05) % 0.14),
-            });
-            bushTransforms[(sIdx + xi) % bushTransforms.length].push({
-              x: hx + (sIdx % 2 === 0 ? 5.5 : -5.5),
-              y: 0.34,
-              z: hz + (hRot === 0 ? -6.2 : 6.2),
-              rotY: sIdx * 1.1,
-              scale: 1.0,
-            });
-          });
-          glbTreeTransforms[(xi + zi) % glbTreeTransforms.length].push({
-            x: cx,
-            y: 0.34,
-            z: cz,
-            rotY: blockHash * Math.PI * 2,
-            scale: 1.05,
-          });
-        }
-      }
-    }
-
-    // Streetlights, Traffic Signals & Stop Signs at Road Intersections
-    for (let xi = 0; xi < xRoads.length; xi++) {
-      for (let zi = 0; zi < zRoads.length; zi++) {
-        const rx = xRoads[xi];
-        const rz = zRoads[zi];
-        if (isInClearedCity2Section(rx, rz)) continue;
-        if ((xi + zi) % 2 === 0) {
-          streetlightTransforms.push({
-            x: rx + STREET_WIDTH * 0.5 + 1.5,
-            y: 0.34,
-            z: rz + STREET_WIDTH * 0.5 + 1.5,
-            rotY: Math.PI * 0.25,
-            scale: 1.0,
-          });
-        }
-        if (rz === 0 || rx === 0 || (xi % 2 === 1 && zi % 2 === 1)) {
-          trafficLightTransforms.push({
-            x: rx - STREET_WIDTH * 0.5 - 1.3,
-            y: 0.34,
-            z: rz - (rz === 0 ? 12.8 : STREET_WIDTH * 0.5 + 1.3),
-            rotY: 0,
-            scale: 1.0,
-          });
-        } else if ((xi + zi) % 3 === 0) {
-          signStopTransforms.push({
-            x: rx + STREET_WIDTH * 0.5 + 1.4,
-            y: 0.34,
-            z: rz - STREET_WIDTH * 0.5 - 1.4,
-            rotY: 0,
-            scale: 1.0,
-          });
-        }
-      }
-    }
-  };
-
-  populateCity(CITY1_X_ROADS, CITY1_Z_ROADS, -700, 0, 1);
-  populateCity(CITY2_X_ROADS, CITY2_Z_ROADS, 700, 0, 17);
-  populateCity(CITY3_X_ROADS, CITY3_Z_ROADS, 0, -760, 31);
-  populateCity(STATE4_X_ROADS, STATE4_Z_ROADS, 0, 780, 53);
-
-  // Expressway Streetlights & Continuous Urban Roadside Fences + Bushes along Highways!
-  for (let hx = -1580; hx <= 1580; hx += 48) {
+  // Grand Expressway Streetlights & Roadside Barriers/Bushes
+  for (let hx = -2200; hx <= 2200; hx += 64) {
     if (Math.abs(hx) < 120) continue; // Overpass clearance
     streetlightTransforms.push({ x: hx, y: 0.24, z: 0, rotY: Math.PI / 2, scale: 1.05 });
 
-    // Chain-link roadside fence + bushes flanking open expressway outside cities
-    if (Math.abs(hx) > 280 && (Math.abs(hx) < 430 || Math.abs(hx) > 970)) {
+    if (Math.abs(hx) > 280) {
       fenceUrbanTransforms.push(
         { x: hx, y: 0.2, z: -16.8, rotY: 0, scale: 1.35 },
         { x: hx, y: 0.2, z: 16.8, rotY: 0, scale: 1.35 },
       );
-      bushTransforms[Math.abs(hx) % bushTransforms.length].push(
-        { x: hx + 12, y: 0, z: -20, rotY: hx * 0.2, scale: 1.25 },
-        { x: hx - 12, y: 0, z: 20, rotY: hx * 0.3, scale: 1.25 },
-      );
+      if (!isOnPavedSurface(hx + 12, -21, 3)) {
+        bushTransforms[Math.abs(hx) % bushTransforms.length].push({
+          x: hx + 12,
+          y: 0,
+          z: -21,
+          rotY: hx * 0.2,
+          scale: 1.25,
+        });
+      }
+      if (!isOnPavedSurface(hx - 12, 21, 3)) {
+        bushTransforms[Math.abs(hx) % bushTransforms.length].push({
+          x: hx - 12,
+          y: 0,
+          z: 21,
+          rotY: hx * 0.3,
+          scale: 1.25,
+        });
+      }
     }
   }
-  for (let hz = -1480; hz <= 1480; hz += 48) {
+  for (let hz = -2200; hz <= 2200; hz += 64) {
     if (Math.abs(hz) < 120) continue;
     streetlightTransforms.push({ x: 0, y: 0.24, z: hz, rotY: 0, scale: 1.05 });
-    if (Math.abs(hz) > 280 && Math.abs(hz) < 490) {
+    if (Math.abs(hz) > 280) {
       fenceUrbanTransforms.push(
         { x: -16.8, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
         { x: 16.8, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
@@ -887,21 +614,33 @@ export function buildCitiesAndStation(
     }
   }
 
-  // Race Arena & Football Stadium Perimeter Chain-Link Fences
-  for (let fx = RACE_ARENA_BOUNDS.minX + 10; fx <= RACE_ARENA_BOUNDS.maxX - 10; fx += 12) {
-    fenceUrbanTransforms.push(
-      { x: fx, y: 0.08, z: RACE_ARENA_BOUNDS.maxZ - 2, rotY: 0, scale: 1.25 },
-    );
-  }
-  for (let fx = FOOTBALL_STADIUM_BOUNDS.minX + 10; fx <= FOOTBALL_STADIUM_BOUNDS.maxX - 10; fx += 12) {
-    fenceUrbanTransforms.push(
-      { x: fx, y: 0.2, z: FOOTBALL_STADIUM_BOUNDS.minZ + 4, rotY: 0, scale: 1.25 },
-      { x: fx, y: 0.2, z: FOOTBALL_STADIUM_BOUNDS.maxZ - 4, rotY: 0, scale: 1.25 },
-    );
-  }
+  // Tie-Road Junction Streetlights & Traffic Signals
+  TIE_ROAD_CORRIDORS.forEach((c) => {
+    if (c.w >= 4000 || c.d >= 4000) return;
+    if (c.w >= c.d) {
+      for (let lx = c.cx - c.w * 0.45; lx <= c.cx + c.w * 0.45; lx += 90) {
+        streetlightTransforms.push({ x: lx, y: 0.24, z: c.cz - 13.5, rotY: 0, scale: 1.0 });
+      }
+    } else {
+      for (let lz = c.cz - c.d * 0.45; lz <= c.cz + c.d * 0.45; lz += 90) {
+        streetlightTransforms.push({ x: c.cx + 13.5, y: 0.24, z: lz, rotY: Math.PI / 2, scale: 1.0 });
+      }
+    }
+  });
+
+  // Central Plaza Traffic Lights around Filling Stations
+  [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
+    trafficLightTransforms.push({
+      x: st.centerX - 48,
+      y: 0.24,
+      z: st.centerZ > 0 ? 13.5 : -13.5,
+      rotY: 0,
+      scale: 1.0,
+    });
+  });
 
   // ============================================================================
-  // 5. BLUE ISLAND PALMS, ROCKS & ISLAND HOUSES
+  // 4. BLUE ISLAND PALMS & COASTAL BOULDERS
   // ============================================================================
   for (let i = 0; i < 42; i++) {
     const ang = (i / 42) * Math.PI * 2;
@@ -916,136 +655,39 @@ export function buildCitiesAndStation(
       scale: 0.9 + (i % 4) * 0.14,
     });
     if (i % 3 === 0) {
+      const rx = BLUE_ISLAND.islandCenterX + Math.cos(ang + 0.1) * (r + 22);
+      const rz = BLUE_ISLAND.islandCenterZ + Math.sin(ang + 0.1) * (r + 22);
       rockTransforms.push({
-        x: BLUE_ISLAND.islandCenterX + Math.cos(ang + 0.1) * (r + 22),
-        y: terrainHeightAt(
-          BLUE_ISLAND.islandCenterX + Math.cos(ang + 0.1) * (r + 22),
-          BLUE_ISLAND.islandCenterZ + Math.sin(ang + 0.1) * (r + 22),
-        ),
-        z: BLUE_ISLAND.islandCenterZ + Math.sin(ang + 0.1) * (r + 22),
+        x: rx,
+        y: terrainHeightAt(rx, rz),
+        z: rz,
         rotY: ang,
         scale: 1.1 + (i % 3) * 0.4,
       });
     }
   }
-  // Island Villas inside Blue Island Ring Road
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    const hx = BLUE_ISLAND.islandCenterX + Math.cos(ang) * 65;
-    const hz = BLUE_ISLAND.islandCenterZ + Math.sin(ang) * 65;
-    houseTransforms[i % houseTransforms.length].push({
-      x: hx,
-      y: terrainHeightAt(hx, hz),
-      z: hz,
-      rotY: -ang + Math.PI / 2,
-      scale: 0.95,
-    });
-  }
 
   // ============================================================================
-  // 6. RAINY SEASON VILLAGE COTTAGES, WOODEN FENCES & LUSH FOLIAGE (-940, +740)
-  // ============================================================================
-  for (let i = 0; i < 24; i++) {
-    const ang = (i / 24) * Math.PI * 2;
-    const rad = 52 + (i % 3) * 48;
-    const vx = RAINY_VILLAGE.centerX + Math.cos(ang) * rad;
-    const vz = RAINY_VILLAGE.centerZ + Math.sin(ang) * rad;
-    if (isOnPavedSurface(vx, vz, 8)) continue;
-
-    villageHouseTransforms[i % villageHouseTransforms.length].push({
-      x: vx,
-      y: 0.09,
-      z: vz,
-      rotY: -ang + Math.PI / 2,
-      scale: 1.0 + (i % 2) * 0.12,
-    });
-    fenceWoodTransforms.push({
-      x: vx + Math.cos(ang) * 9,
-      y: 0.09,
-      z: vz + Math.sin(ang) * 9,
-      rotY: -ang,
-      scale: 1.2,
-    });
-    bushTransforms[i % bushTransforms.length].push({
-      x: vx + Math.sin(ang) * 7,
-      y: 0.09,
-      z: vz - Math.cos(ang) * 7,
-      rotY: ang,
-      scale: 1.3,
-    });
-  }
-
-  // ============================================================================
-  // 7. INSTANCED DOWNTOWN SKYSCRAPERS
-  // ============================================================================
-  if (towerSpecs.length > 0) {
-    const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const roofCap = new THREE.BoxGeometry(1.03, 0.9, 1.03);
-    const hvacGeo = new THREE.BoxGeometry(0.32, 2.0, 0.32);
-    const towerInst = new THREE.InstancedMesh(unitBox, towerMaterial, towerSpecs.length);
-    const roofInst = new THREE.InstancedMesh(roofCap, towerRoofMat, towerSpecs.length);
-    const hvacInst = new THREE.InstancedMesh(hvacGeo, towerRoofMat, towerSpecs.length);
-    towerInst.castShadow = !isSoftwareGl;
-    towerInst.receiveShadow = true;
-
-    const dummy = new THREE.Object3D();
-    const tint = new THREE.Color();
-    towerSpecs.forEach((t, i) => {
-      dummy.position.set(t.x, 0.34 + t.h * 0.5, t.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(t.w, t.h, t.d);
-      dummy.updateMatrix();
-      towerInst.setMatrixAt(i, dummy.matrix);
-      tint.setHex(t.tint);
-      towerInst.setColorAt(i, tint);
-
-      dummy.position.set(t.x, 0.34 + t.h + 0.45, t.z);
-      dummy.scale.set(t.w, 1, t.d);
-      dummy.updateMatrix();
-      roofInst.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(t.x + t.w * 0.15, 0.34 + t.h + 1.6, t.z - t.d * 0.12);
-      dummy.scale.set(t.w, 1, t.d);
-      dummy.updateMatrix();
-      hvacInst.setMatrixAt(i, dummy.matrix);
-    });
-    towerInst.instanceMatrix.needsUpdate = true;
-    if (towerInst.instanceColor) towerInst.instanceColor.needsUpdate = true;
-    roofInst.instanceMatrix.needsUpdate = true;
-    hvacInst.instanceMatrix.needsUpdate = true;
-    towerInst.computeBoundingSphere();
-    roofInst.computeBoundingSphere();
-    hvacInst.computeBoundingSphere();
-    root.add(towerInst, roofInst, hvacInst);
-    disposables.push(unitBox, roofCap, hvacGeo, towerInst, roofInst, hvacInst);
-  }
-
-  // ============================================================================
-  // 8. MASSIVE FOREST GROVES & ROADSIDE BUSHES ACROSS THE 3.6KM WORLD
+  // 5. NATURAL COUNTRYSIDE FOREST GROVES & ROADSIDE BUSHES (Clear of All Tracks)
   // ============================================================================
   const procTrunkTransforms: ModelTransform[] = [];
   const procCrownTransforms: ModelTransform[] = [];
   const foliagePalette = [0x2a5c24, 0x356b2b, 0x224b1e, 0x44752e, 0x315e27];
 
-  const totalForestSamples = 1800;
+  const totalForestSamples = 2000;
   for (let i = 0; i < totalForestSamples; i++) {
     const r1 = Math.abs(Math.sin(i * 12.9898 + 4.1414) * 43758.5453) % 1;
     const r2 = Math.abs(Math.sin(i * 78.233 + 1.928) * 29481.7123) % 1;
     const r3 = Math.abs(Math.sin(i * 45.164 + 8.311) * 19283.4129) % 1;
 
-    const tx = (r1 * 2 - 1) * 1650;
-    const tz = (r2 * 2 - 1) * 1550;
+    const tx = (r1 * 2 - 1) * 2450;
+    const tz = (r2 * 2 - 1) * 2450;
 
-    if (isOnPavedSurface(tx, tz, 6.0)) continue;
-    // Skip inside the 4 city rectangular blocks
-    const inCity1 = tx >= -960 && tx <= -440 && tz >= -260 && tz <= 260;
-    const inCity2 = tx >= 440 && tx <= 960 && tz >= -260 && tz <= 260;
-    const inCity3 = tx >= -260 && tx <= 260 && tz >= -1020 && tz <= -500;
-    const inState4 = tx >= -260 && tx <= 260 && tz >= 520 && tz <= 1040;
+    if (isOnPavedSurface(tx, tz, 14.0)) continue;
     const inOcean =
       Math.hypot(tx - BLUE_ISLAND.oceanCenterX, tz - BLUE_ISLAND.oceanCenterZ) <
-      BLUE_ISLAND.oceanRadius + 15;
-    if (inCity1 || inCity2 || inCity3 || inState4 || inOcean) continue;
+      BLUE_ISLAND.oceanRadius + 20;
+    if (inOcean) continue;
 
     const ty = terrainHeightAt(tx, tz);
     const scale = 1.05 + r3 * 0.85;
@@ -1091,23 +733,7 @@ export function buildCitiesAndStation(
     }
   }
 
-  // Emit all GPU Instanced GLB Batches (keep crisp shadows on buildings/houses, skip shadow passes on dense foliage)
-  houseTransforms.forEach((list, idx) =>
-    buildInstancedFromGroup(root, assets.houses[idx], list, !isSoftwareGl, true, disposables),
-  );
-  buildingTransforms.forEach((list, idx) =>
-    buildInstancedFromGroup(root, assets.buildings[idx], list, !isSoftwareGl, true, disposables),
-  );
-  villageHouseTransforms.forEach((list, idx) =>
-    buildInstancedFromGroup(
-      root,
-      assets.villageHouses[idx],
-      list,
-      !isSoftwareGl,
-      true,
-      disposables,
-    ),
-  );
+  // Emit all GPU Instanced GLB Batches
   glbTreeTransforms.forEach((list, idx) =>
     buildInstancedFromGroup(root, assets.trees[idx], list, false, false, disposables),
   );
@@ -1116,13 +742,10 @@ export function buildCitiesAndStation(
     buildInstancedFromGroup(root, assets.bushes[idx], list, false, false, disposables),
   );
   buildInstancedFromGroup(root, assets.fenceUrban, fenceUrbanTransforms, false, false, disposables);
-  buildInstancedFromGroup(root, assets.fenceWood, fenceWoodTransforms, false, false, disposables);
   buildInstancedFromGroup(root, assets.rockBoulder, rockTransforms, false, false, disposables);
   buildInstancedFromGroup(root, assets.streetlight, streetlightTransforms, false, false, disposables);
   buildInstancedFromGroup(root, assets.trafficLight, trafficLightTransforms, false, false, disposables);
-  buildInstancedFromGroup(root, assets.signStop, signStopTransforms, false, false, disposables);
   buildInstancedFromGroup(root, assets.gasCan, gasCanTransforms, false, false, disposables);
-  buildInstancedFromGroup(root, assets.trashcan, trashcanTransforms, false, false, disposables);
 
   // Glowing night caps atop streetlights
   if (streetlightTransforms.length > 0) {

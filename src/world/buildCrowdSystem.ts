@@ -2,24 +2,12 @@ import * as THREE from 'three';
 import { spawnSkinnedPerson, type WorldAssetBundle } from './glbAssetPool';
 import {
   BLUE_ISLAND,
-  CITY1_X_ROADS,
-  CITY1_Z_ROADS,
-  CITY2_X_ROADS,
-  CITY2_Z_ROADS,
-  CITY3_X_ROADS,
-  CITY3_Z_ROADS,
-  FOOTBALL_STADIUM_BOUNDS,
+  EXPANSION_ZONE_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
-  isInClearedCity2Section,
-  PLAYSTATION_BOUNDS,
-  RACE_ARENA_BOUNDS,
-  RAINY_VILLAGE,
-  STATE4_X_ROADS,
-  STATE4_Z_ROADS,
   STATION2_BOUNDS,
   STATION_BOUNDS,
-  STREET_WIDTH,
+  TIE_ROAD_CORRIDORS,
 } from './worldLayout';
 
 export interface CrowdSystemHandle {
@@ -205,37 +193,31 @@ export function buildCrowdSystem(
     spawnHeroWalker('walker', w1x, w1z, w2x, w2z, gy, 1.2);
   });
 
-  // PlayStation Gaming Lounge Visitors
+  // Expansion Zone Marshals & Crew
   spawnHeroWalker(
-    'casual',
-    PLAYSTATION_BOUNDS.centerX - 4,
-    PLAYSTATION_BOUNDS.centerZ + 13.5,
-    PLAYSTATION_BOUNDS.centerX - 4,
-    PLAYSTATION_BOUNDS.centerZ + 13.5,
-    0.35,
+    'worker',
+    EXPANSION_ZONE_BOUNDS.centerX - 18,
+    EXPANSION_ZONE_BOUNDS.maxZ - 14,
+    EXPANSION_ZONE_BOUNDS.centerX - 18,
+    EXPANSION_ZONE_BOUNDS.maxZ - 14,
+    0.25,
     0,
     true,
-    0,
+    0.2,
   );
   spawnHeroWalker(
     'walker',
-    PLAYSTATION_BOUNDS.centerX - 16,
-    PLAYSTATION_BOUNDS.centerZ + 15,
-    PLAYSTATION_BOUNDS.centerX + 16,
-    PLAYSTATION_BOUNDS.centerZ + 15,
-    0.35,
-    1.28,
+    EXPANSION_ZONE_BOUNDS.centerX - 60,
+    EXPANSION_ZONE_BOUNDS.maxZ - 26,
+    EXPANSION_ZONE_BOUNDS.centerX + 60,
+    EXPANSION_ZONE_BOUNDS.maxZ - 26,
+    0.25,
+    1.25,
   );
 
-  // Blue Island & Rainy Village Hero Residents
+  // Blue Island Residents
   spawnHeroWalker('casual', BLUE_ISLAND.islandCenterX + 8, BLUE_ISLAND.islandCenterZ + 12, BLUE_ISLAND.islandCenterX + 8, BLUE_ISLAND.islandCenterZ + 12, 2.4, 0, true, 0.5);
   spawnHeroWalker('walker', BLUE_ISLAND.islandCenterX - 40, BLUE_ISLAND.islandCenterZ + 106, BLUE_ISLAND.islandCenterX + 40, BLUE_ISLAND.islandCenterZ + 106, 2.4, 1.3);
-  spawnHeroWalker('walker', RAINY_VILLAGE.centerX - 50, RAINY_VILLAGE.centerZ - 10, RAINY_VILLAGE.centerX + 50, RAINY_VILLAGE.centerZ - 10, 0.12, 1.15);
-  spawnHeroWalker('walker', RAINY_VILLAGE.centerX + 10, RAINY_VILLAGE.centerZ - 55, RAINY_VILLAGE.centerX + 10, RAINY_VILLAGE.centerZ + 55, 0.12, 1.2);
-
-  // Football Stadium & Race Arena Marshals
-  spawnHeroWalker('worker', FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 42, FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 42, 0.22, 0, true, 0.4);
-  spawnHeroWalker('worker', RACE_ARENA_BOUNDS.centerX - 24, RACE_ARENA_BOUNDS.centerZ - 122, RACE_ARENA_BOUNDS.centerX - 24, RACE_ARENA_BOUNDS.centerZ - 122, 0.12, 0, true, 0.1);
 
   // ============================================================================
   // 2. 2,500+ GPU-INSTANCED ARTICULATED WALKING CITIZENS ACROSS ALL REGIONS
@@ -272,89 +254,36 @@ export function buildCrowdSystem(
   };
 
   let seed = 10;
-  const populateCityWalkers = (
-    xRoads: readonly number[],
-    zRoads: readonly number[],
-    skipSeattleArea = false,
-  ) => {
-    const minX = xRoads[0] + 6;
-    const maxX = xRoads[xRoads.length - 1] - 6;
-    const minZ = zRoads[0] + 6;
-    const maxZ = zRoads[zRoads.length - 1] - 6;
 
-    for (const rz of zRoads) {
-      const swOff = (rz === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
-      if (skipSeattleArea && rz > 16) {
-        addSidewalkWalkers(minX, rz - swOff, 548, rz - swOff, 0.34, 8, seed++);
-        addSidewalkWalkers(minX, rz + swOff, 548, rz + swOff, 0.34, 8, seed++);
-        continue;
-      }
-      addSidewalkWalkers(minX, rz - swOff, maxX, rz - swOff, 0.34, 20, seed++);
-      addSidewalkWalkers(minX, rz + swOff, maxX, rz + swOff, 0.34, 20, seed++);
+  // Grand E-W & N-S Expressway Sidewalk Crowds
+  const hwOff = HIGHWAY_WIDTH * 0.5 + 1.8;
+  addSidewalkWalkers(-1800, -hwOff, 1800, -hwOff, 0.32, 140, seed++);
+  addSidewalkWalkers(-1800, hwOff, 1800, hwOff, 0.32, 140, seed++);
+  addSidewalkWalkers(-hwOff, -1900, -hwOff, 1400, 0.32, 120, seed++);
+  addSidewalkWalkers(hwOff, -1900, hwOff, 1400, 0.32, 120, seed++);
+
+  // Tie-Road Sidewalk Spectators & Walkers
+  TIE_ROAD_CORRIDORS.forEach((c) => {
+    if (c.w >= 4000 || c.d >= 4000) return;
+    if (c.w >= c.d) {
+      addSidewalkWalkers(c.cx - c.w * 0.44, c.cz - hwOff, c.cx + c.w * 0.44, c.cz - hwOff, 0.26, 20, seed++);
+    } else {
+      addSidewalkWalkers(c.cx + hwOff, c.cz - c.d * 0.44, c.cx + hwOff, c.cz + c.d * 0.44, 0.26, 18, seed++);
     }
-    for (const rx of xRoads) {
-      const swOff = (rx === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
-      if (skipSeattleArea && rx > 548) {
-        addSidewalkWalkers(rx - swOff, minZ, rx - swOff, -14, 0.34, 10, seed++);
-        addSidewalkWalkers(rx + swOff, minZ, rx + swOff, -14, 0.34, 10, seed++);
-        continue;
-      }
-      if (isInClearedCity2Section(rx, (minZ + maxZ) * 0.5)) continue;
-      addSidewalkWalkers(rx - swOff, minZ, rx - swOff, maxZ, 0.34, 20, seed++);
-      addSidewalkWalkers(rx + swOff, minZ, rx + swOff, maxZ, 0.34, 20, seed++);
-    }
-  };
+  });
 
-  populateCityWalkers(CITY1_X_ROADS, CITY1_Z_ROADS);
-  populateCityWalkers(CITY2_X_ROADS, CITY2_Z_ROADS, true);
-  populateCityWalkers(CITY3_X_ROADS, CITY3_Z_ROADS);
-  populateCityWalkers(STATE4_X_ROADS, STATE4_Z_ROADS);
-
-  // Expressway Connector Sidewalk Crowds
-  addSidewalkWalkers(-450, -14, 450, -14, 0.32, 85, seed++);
-  addSidewalkWalkers(-450, 14, 450, 14, 0.32, 85, seed++);
-  addSidewalkWalkers(-14, -500, -14, 520, 0.32, 75, seed++);
-  addSidewalkWalkers(14, -500, 14, 520, 0.32, 75, seed++);
-
-  // Filling Stations, Football Stadium, Race Arena, PlayStation, Blue Island & Rainy Village Crowds
+  // Filling Stations, Expansion Zone Apron & Blue Island Crowds
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
-    addSidewalkWalkers(st.minX + 6, st.centerZ - 4, st.maxX - 6, st.centerZ - 4, 0.28, 18, seed++);
-    addSidewalkWalkers(st.minX + 6, st.centerZ + 18, st.maxX - 6, st.centerZ + 18, 0.28, 18, seed++);
+    addSidewalkWalkers(st.minX + 6, st.centerZ - 4, st.maxX - 6, st.centerZ - 4, 0.28, 20, seed++);
+    addSidewalkWalkers(st.minX + 6, st.centerZ + 18, st.maxX - 6, st.centerZ + 18, 0.28, 20, seed++);
   });
   addSidewalkWalkers(
-    FOOTBALL_STADIUM_BOUNDS.centerX - 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ - 44,
-    FOOTBALL_STADIUM_BOUNDS.centerX + 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ - 44,
-    0.22,
+    EXPANSION_ZONE_BOUNDS.minX + 40,
+    EXPANSION_ZONE_BOUNDS.maxZ - 24,
+    EXPANSION_ZONE_BOUNDS.maxX - 40,
+    EXPANSION_ZONE_BOUNDS.maxZ - 24,
+    0.25,
     45,
-    seed++,
-  );
-  addSidewalkWalkers(
-    FOOTBALL_STADIUM_BOUNDS.centerX - 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ + 44,
-    FOOTBALL_STADIUM_BOUNDS.centerX + 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ + 44,
-    0.22,
-    45,
-    seed++,
-  );
-  addSidewalkWalkers(
-    RACE_ARENA_BOUNDS.centerX - 50,
-    RACE_ARENA_BOUNDS.centerZ - 126,
-    RACE_ARENA_BOUNDS.centerX + 50,
-    RACE_ARENA_BOUNDS.centerZ - 126,
-    0.12,
-    50,
-    seed++,
-  );
-  addSidewalkWalkers(
-    RAINY_VILLAGE.centerX - 110,
-    RAINY_VILLAGE.centerZ - 9,
-    RAINY_VILLAGE.centerX + 110,
-    RAINY_VILLAGE.centerZ - 9,
-    0.12,
-    42,
     seed++,
   );
   addSidewalkWalkers(
@@ -603,7 +532,7 @@ export function buildCrowdSystem(
     }
   };
 
-  updateCrowdInternal(0.016, 0, -700, 0, true);
+  updateCrowdInternal(0.016, 0, 1050, -560, true);
 
   return {
     root,
