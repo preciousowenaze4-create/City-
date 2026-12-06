@@ -12,17 +12,21 @@ import {
   buildRoadAndTerrain,
   type RoadAndTerrainHandle,
 } from './buildRoadAndTerrain';
-import {
-  buildCircuitsManager,
-  type CircuitMapFeature,
-  type CircuitsManagerHandle,
-  type WorldCollisionSystem,
-} from './circuitsManager';
 import { loadWorldAssets, type WorldAssetBundle } from './glbAssetPool';
+import {
+  loadLondonSkyscrapers,
+  type LondonSkyscrapersHandle,
+} from './londonSkyscrapers';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
+import {
+  loadSeattleCircuit,
+  type SeattleCircuitHandle,
+  type WorldCollisionSystem,
+} from './seattleCircuit';
 import {
   CAMERA_PRESETS,
   describeCameraContext,
+  SEATTLE_CIRCUIT_BOUNDS,
   terrainHeightAt,
   type WorldZoneId,
 } from './worldLayout';
@@ -34,7 +38,6 @@ export interface WorldStats {
   loadProgress: number;
   circuitLoaded: boolean;
   skyscrapersLoaded: boolean;
-  loadedTracks: number;
   peopleCount: number;
   timeOfDay: number;
   timeMode: TimeMode;
@@ -83,7 +86,8 @@ export class OpenWorldEngine {
   private assets: WorldAssetBundle | null = null;
   private cities: CitiesAndNatureHandle | null = null;
   private crowd: CrowdSystemHandle | null = null;
-  private circuits: CircuitsManagerHandle | null = null;
+  private seattle: SeattleCircuitHandle | null = null;
+  private london: LondonSkyscrapersHandle | null = null;
 
   private timeMode: TimeMode = 'auto';
   private timeOfDay = 10.5;
@@ -95,7 +99,6 @@ export class OpenWorldEngine {
   private isLoaded = false;
   private circuitLoaded = false;
   private skyscrapersLoaded = false;
-  private loadedTracks = 0;
   private overlayVisible = true;
 
   // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
@@ -157,8 +160,8 @@ export class OpenWorldEngine {
     ).texture;
     pmremGenerator.dispose();
 
-    // Near=1.0, Far=6500 gives crisp depth precision across the full 6km map (zero Z-fighting!)
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 6500);
+    // Near=1.0, Far=3800 gives crisp depth precision across the full 3.6km map (zero Z-fighting!)
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 3800);
     const startPreset = CAMERA_PRESETS[0];
     this.camera.position.copy(startPreset.position);
 
@@ -170,7 +173,7 @@ export class OpenWorldEngine {
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 850;
+    this.controls.maxDistance = 680;
     this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
     this.controls.update();
@@ -264,7 +267,7 @@ export class OpenWorldEngine {
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
-          onAtmosphereUpdate: this.circuits ? (d, s) => this.circuits?.updateLighting(d, s) : undefined,
+          onAtmosphereUpdate: this.seattle?.updateLighting,
         },
       );
 
@@ -278,23 +281,52 @@ export class OpenWorldEngine {
       this.isLoaded = true;
       this.emitStats(true);
 
-      // 2. Stream London Skyscrapers, Seattle Circuit, then all 5 uploaded Hugging Face layouts sequentially
-      this.circuits = buildCircuitsManager(
-        this.maxAnisotropy,
-        this.isSoftwareGl,
-        (loaded, total, _name, info) => {
+      // 2. Stream large remote Seattle Circuit & London Skyscrapers cleanly without blocking world entry or causing lag
+      const seattlePromise = loadSeattleCircuit(this.maxAnisotropy, this.isSoftwareGl)
+        .then(async (circuit) => {
+          if (this.disposed) {
+            circuit.dispose();
+            return;
+          }
+          this.seattle = circuit;
+          this.scene.add(circuit.root);
+          await this.compileSceneSafe();
           if (this.disposed) return;
-          this.circuitLoaded = Boolean(info?.seattleReady || loaded > 0);
-          this.skyscrapersLoaded = Boolean(info?.skyscrapersReady || loaded >= total);
-          this.loadedTracks = loaded;
+          this.circuitLoaded = true;
           this.emitStats(true);
-        },
-      );
-      this.scene.add(this.circuits.root);
-      await this.compileSceneSafe();
-      if (!this.disposed) {
-        this.emitStats(true);
-      }
+        })
+        .catch((err) => {
+          if (this.disposed) return;
+          const msg =
+            err instanceof Error
+              ? `Seattle Circuit failed to load: ${err.message}`
+              : 'Seattle Circuit GLB failed to load.';
+          this.listeners.onError(msg);
+        });
+
+      const londonPromise = loadLondonSkyscrapers(this.maxAnisotropy, this.isSoftwareGl)
+        .then(async (skyscrapers) => {
+          if (this.disposed) {
+            skyscrapers.dispose();
+            return;
+          }
+          this.london = skyscrapers;
+          this.scene.add(skyscrapers.root);
+          await this.compileSceneSafe();
+          if (this.disposed) return;
+          this.skyscrapersLoaded = true;
+          this.emitStats(true);
+        })
+        .catch((err) => {
+          if (this.disposed) return;
+          const msg =
+            err instanceof Error
+              ? `London Skyscraper failed to load: ${err.message}`
+              : 'London Skyscraper GLB failed to load.';
+          this.listeners.onError(msg);
+        });
+
+      await Promise.all([seattlePromise, londonPromise]);
     } catch (err) {
       if (this.disposed) return;
       const msg =
@@ -303,29 +335,87 @@ export class OpenWorldEngine {
     }
   }
 
-  private fallbackCollider: WorldCollisionSystem = {
-    isReady: () => false,
-    isInsideCircuit: () => false,
-    getCircuitBounds: () => ({ minX: -2400, maxX: 2400, minZ: -2400, maxZ: 2400, centerX: 0, centerZ: 0 }),
-    sampleGroundHeight: (x: number, z: number) => ({
-      hit: false,
-      y: terrainHeightAt(x, z),
-      normalY: 1,
-      surface: 'terrain',
-    }),
-    resolveSphereCollision: (pos: THREE.Vector3) => ({
-      collided: false,
-      hitCount: 0,
-      groundY: terrainHeightAt(pos.x, pos.z),
-      pushX: 0,
-      pushZ: 0,
-    }),
-    raycastCircuit: () => null,
-    getStats: () => ({ roadTriangles: 0, wallTriangles: 0, gridCells: 0 }),
+  private combinedCollider: WorldCollisionSystem = {
+    isReady: () =>
+      Boolean(this.seattle?.collider.isReady() || this.london?.collider.isReady()),
+    isInsideCircuit: (x: number, z: number, margin = 0) =>
+      this.seattle
+        ? this.seattle.collider.isInsideCircuit(x, z, margin)
+        : x >= SEATTLE_CIRCUIT_BOUNDS.minX - margin &&
+          x <= SEATTLE_CIRCUIT_BOUNDS.maxX + margin &&
+          z >= SEATTLE_CIRCUIT_BOUNDS.minZ - margin &&
+          z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + margin,
+    getCircuitBounds: () => SEATTLE_CIRCUIT_BOUNDS,
+    sampleGroundHeight: (x: number, z: number, referenceY = 100) => {
+      if (this.seattle && this.seattle.collider.isInsideCircuit(x, z, 18)) {
+        return this.seattle.collider.sampleGroundHeight(x, z, referenceY);
+      }
+      if (this.london) {
+        const londonGround = this.london.collider.sampleGroundHeight(x, z, referenceY);
+        if (londonGround.hit) return londonGround;
+      }
+      return {
+        hit: false,
+        y: terrainHeightAt(x, z),
+        normalY: 1,
+        surface: 'terrain',
+      };
+    },
+    resolveSphereCollision: (
+      position: THREE.Vector3,
+      radius: number,
+      height = 1.6,
+      velocity?: THREE.Vector3,
+    ) => {
+      const seattleRes = this.seattle?.collider.resolveSphereCollision(
+        position,
+        radius,
+        height,
+        velocity,
+      );
+      const londonRes = this.london?.collider.resolveSphereCollision(
+        position,
+        radius,
+        height,
+        velocity,
+      );
+      const ground = this.combinedCollider.sampleGroundHeight(
+        position.x,
+        position.z,
+        position.y + 1.2,
+      );
+      return {
+        collided: Boolean(seattleRes?.collided || londonRes?.collided),
+        hitCount: (seattleRes?.hitCount ?? 0) + (londonRes?.hitCount ?? 0),
+        groundY: ground.y,
+        pushX: (seattleRes?.pushX ?? 0) + (londonRes?.pushX ?? 0),
+        pushZ: (seattleRes?.pushZ ?? 0) + (londonRes?.pushZ ?? 0),
+      };
+    },
+    raycastCircuit: (
+      origin: THREE.Vector3,
+      direction: THREE.Vector3,
+      maxDistance = 300,
+    ) => {
+      const sHit = this.seattle?.collider.raycastCircuit(origin, direction, maxDistance) ?? null;
+      const lHit = this.london?.collider.raycastCircuit(origin, direction, maxDistance) ?? null;
+      if (!sHit) return lHit;
+      if (!lHit) return sHit;
+      return sHit.distance <= lHit.distance ? sHit : lHit;
+    },
+    getStats: () => {
+      const s = this.seattle?.collider.getStats();
+      const l = this.london?.collider.getStats();
+      return {
+        roadTriangles: (s?.roadTriangles ?? 0) + (l?.roadTriangles ?? 0),
+        wallTriangles: (s?.wallTriangles ?? 0) + (l?.wallTriangles ?? 0),
+        gridCells: (s?.gridCells ?? 0) + (l?.gridCells ?? 0),
+      };
+    },
   };
 
   public getCollisionSystem(): WorldCollisionSystem {
-    return this.circuits?.collider ?? this.fallbackCollider;
+    return this.combinedCollider;
   }
 
   public getCameraPose(out: CameraPose): CameraPose {
@@ -347,20 +437,12 @@ export class OpenWorldEngine {
     return out;
   }
 
-  public getCircuitMapFeatures(): CircuitMapFeature[] {
-    return this.circuits ? this.circuits.getTrackMapFeatures() : [];
-  }
-
   public getCircuitMapData(): {
     roadTris: Float32Array;
     wallTris: Float32Array;
     triStride: number;
   } | null {
-    return {
-      roadTris: new Float32Array(0),
-      wallTris: new Float32Array(0),
-      triStride: 6,
-    };
+    return this.seattle ? this.seattle.getMapTriangles() : null;
   }
 
   private bindEvents(): void {
@@ -405,17 +487,15 @@ export class OpenWorldEngine {
 
   public flyToZone(zoneId: WorldZoneId): void {
     this.unlockAudioOnGesture();
-    this.circuits?.prioritizeTrack(zoneId);
     const preset = CAMERA_PRESETS.find((p) => p.id === zoneId);
     if (!preset) return;
     this.activeZone = zoneId;
-    if (zoneId === 'village') {
-      this.weather = 'rainy';
-    }
     _camFlyPos.copy(preset.position);
     _camFlyTarget.copy(preset.target);
     this.isFlying = true;
-    this.currentArea = preset.label;
+    if (zoneId === 'village') {
+      this.weather = 'rainy';
+    }
     this.emitStats(true);
   }
 
@@ -493,7 +573,7 @@ export class OpenWorldEngine {
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
-          onAtmosphereUpdate: this.circuits ? (d, s) => this.circuits?.updateLighting(d, s) : undefined,
+          onAtmosphereUpdate: this.seattle?.updateLighting,
         },
       );
     }
@@ -581,8 +661,8 @@ export class OpenWorldEngine {
 
     this.controls.update();
 
-    if (this.circuits) {
-      const ground = this.getCollisionSystem().sampleGroundHeight(
+    if (this.seattle || this.london) {
+      const ground = this.combinedCollider.sampleGroundHeight(
         this.camera.position.x,
         this.camera.position.z,
         this.camera.position.y + 1.5,
@@ -653,7 +733,6 @@ export class OpenWorldEngine {
       loadProgress: this.loadProgress,
       circuitLoaded: this.circuitLoaded,
       skyscrapersLoaded: this.skyscrapersLoaded,
-      loadedTracks: this.loadedTracks,
       peopleCount: this.peopleCount,
       timeOfDay: this.timeOfDay,
       timeMode: this.timeMode,
@@ -686,7 +765,8 @@ export class OpenWorldEngine {
     this.roads.dispose();
     this.cities?.dispose();
     this.crowd?.dispose();
-    this.circuits?.dispose();
+    this.seattle?.dispose();
+    this.london?.dispose();
     this.assets?.dispose();
     this.textures.dispose();
 

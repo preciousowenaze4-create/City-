@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Building2,
-  CloudRain,
   Crosshair,
   Eye,
   EyeOff,
   Flag,
   Fuel,
   Gamepad2,
+  Home,
   Minus,
   Navigation,
   Palmtree,
@@ -47,27 +47,24 @@ const DEFAULT_CAM_POSE: CameraPose = {
 function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
   const cls = 'h-3 w-3 text-white';
   switch (category) {
-    case 'city':
-    case 'tower':
-      return <Building2 className={cls} />;
-    case 'circuit':
-    case 'race':
-      return <Flag className={cls} />;
-    case 'expansion':
-      return <Plus className={cls} />;
     case 'fuel':
       return <Fuel className={cls} />;
     case 'garage':
       return <Wrench className={cls} />;
+    case 'race':
+      return <Flag className={cls} />;
     case 'football':
       return <Trophy className={cls} />;
+    case 'island':
+      return <Palmtree className={cls} />;
+    case 'village':
+      return <Home className={cls} />;
     case 'gaming':
       return <Gamepad2 className={cls} />;
-    case 'village':
-      return <CloudRain className={cls} />;
-    case 'island':
+    case 'tower':
+    case 'city':
     default:
-      return <Palmtree className={cls} />;
+      return <Building2 className={cls} />;
   }
 }
 
@@ -101,11 +98,11 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake or refresh the offscreen 2048x2048 real-world map whenever circuits/skyscrapers finish streaming
+  // Bake or refresh the offscreen 2048x2048 real-world map whenever Seattle Circuit finishes streaming
   useEffect(() => {
-    const features = engineRef.current?.getCircuitMapFeatures() ?? null;
-    bakedMapRef.current = bakeWorldMapCanvas(features);
-  }, [engineRef, stats.circuitLoaded, stats.skyscrapersLoaded, stats.loadedTracks]);
+    const circuitData = engineRef.current?.getCircuitMapData() ?? null;
+    bakedMapRef.current = bakeWorldMapCanvas(circuitData);
+  }, [engineRef, stats.circuitLoaded]);
 
   // Keyboard shortcuts: M toggles map, Escape closes map
   useEffect(() => {

@@ -13,7 +13,6 @@ const INITIAL_STATS: WorldStats = {
   loadProgress: 1,
   circuitLoaded: false,
   skyscrapersLoaded: false,
-  loadedTracks: 0,
   peopleCount: 0,
   timeOfDay: 10.5,
   timeMode: 'auto',

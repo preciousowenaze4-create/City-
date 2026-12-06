@@ -44,8 +44,8 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
 ): AtmosphereHandle {
-  // 1. Dynamic 24h Sky Dome Shader (expanded to match 5.6km world)
-  const skyGeo = new THREE.SphereGeometry(4200, 28, 18);
+  // 1. Dynamic 24h Sky Dome Shader (expanded to match 3.6km world)
+  const skyGeo = new THREE.SphereGeometry(2100, 28, 18);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -91,7 +91,7 @@ export function buildAtmosphere(
   for (let i = 0; i < starCount; i++) {
     const theta = (i * 2.39996) % (Math.PI * 2);
     const phi = Math.acos(0.15 + ((i * 0.6180339) % 0.85));
-    const r = 3900;
+    const r = 1950;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi);
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -259,7 +259,7 @@ export function buildAtmosphere(
 
     rimLight.intensity = THREE.MathUtils.lerp(0.28, 0.38, daylight);
 
-    // Animate Rain Streaks when Weather is rainy or camera is near Rainy Village
+    // Animate Rain Streaks ONLY when Weather is rainy or camera is near Rainy Village
     const rainActive = weather === 'rainy' || distVillage < 460;
     rainMesh.visible = rainActive;
     if (rainActive) {
