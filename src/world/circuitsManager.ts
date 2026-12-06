@@ -96,7 +96,7 @@ export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
     centerZ: SPA_1992_BOUNDS.centerZ,
     targetSpan: 780,
     rotY: 0.25,
-    yOffset: 0.25,
+    yOffset: 0.35,
     color: '#f43f5e',
   },
   {
@@ -108,7 +108,7 @@ export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
     centerZ: SUZUKA_BOUNDS.centerZ,
     targetSpan: 780,
     rotY: 0.38,
-    yOffset: 0.25,
+    yOffset: 0.35,
     color: '#10b981',
   },
   {
@@ -120,7 +120,7 @@ export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
     centerZ: NURBURGRING_BOUNDS.centerZ,
     targetSpan: 760,
     rotY: 0.12,
-    yOffset: 0.25,
+    yOffset: 0.35,
     color: '#0284c7',
   },
   {
@@ -132,7 +132,7 @@ export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
     centerZ: SHANGHAI_BOUNDS.centerZ,
     targetSpan: 780,
     rotY: -0.22,
-    yOffset: 0.25,
+    yOffset: 0.35,
     color: '#d97706',
   },
   {
@@ -144,7 +144,7 @@ export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
     centerZ: SPA_2022_BOUNDS.centerZ,
     targetSpan: 800,
     rotY: -0.15,
-    yOffset: 0.25,
+    yOffset: 0.35,
     color: '#e11d48',
   },
 ];
@@ -502,17 +502,43 @@ export function buildCircuitsManager(
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
 
+  const downscaleTextureSafe = (tex: THREE.Texture) => {
+    const img = tex.image as
+      | { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number }
+      | undefined;
+    if (!img) return;
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    const maxDim = isSoftwareGl ? 256 : 512;
+    if (w <= maxDim && h <= maxDim) return;
+    const scale = maxDim / Math.max(w, h);
+    const nw = Math.max(32, Math.round(w * scale));
+    const nh = Math.max(32, Math.round(h * scale));
+    const cvs = document.createElement('canvas');
+    cvs.width = nw;
+    cvs.height = nh;
+    const ctx = cvs.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img as CanvasImageSource, 0, 0, nw, nh);
+      tex.image = cvs;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.needsUpdate = true;
+    }
+  };
+
   const processLoadedObject = (
     objRoot: THREE.Object3D,
     maxSampleTrisPerObject: number,
     mapCollector?: { roadTris: number[]; wallTris: number[] },
+    allowCastShadow = false,
   ) => {
     const meshes: THREE.Mesh[] = [];
     let totalObjTris = 0;
     objRoot.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
-        mesh.castShadow = !isSoftwareGl;
+        mesh.castShadow = allowCastShadow && !isSoftwareGl;
         mesh.receiveShadow = !isSoftwareGl;
         disposables.push(mesh.geometry);
 
@@ -522,6 +548,9 @@ export function buildCircuitsManager(
           disposables.push(m);
           if ('map' in m && m.map) {
             const tex = m.map as THREE.Texture;
+            if (mesh.visible) {
+              downscaleTextureSafe(tex);
+            }
             tex.colorSpace = THREE.SRGBColorSpace;
             tex.anisotropy = Math.min(maxAnisotropy, 2);
             tex.needsUpdate = true;
@@ -535,6 +564,7 @@ export function buildCircuitsManager(
           }
         });
 
+        if (!mesh.visible) return;
         const geo = mesh.geometry;
         const pos = geo.attributes.position;
         if (pos) {
@@ -637,7 +667,7 @@ export function buildCircuitsManager(
         wrapper.add(clone);
         root.add(wrapper);
         wrapper.updateMatrixWorld(true);
-        processLoadedObject(wrapper, 8000);
+        processLoadedObject(wrapper, 8000, undefined, true);
       }
       skyscrapersReady = true;
       onProgress?.(loadedCount, totalCount, 'London Skyscrapers', {
@@ -676,7 +706,7 @@ export function buildCircuitsManager(
       wrapper.updateMatrixWorld(true);
 
       const mapCollector = { roadTris: [] as number[], wallTris: [] as number[] };
-      processLoadedObject(wrapper, 22000, mapCollector);
+      processLoadedObject(wrapper, 22000, mapCollector, false);
       mapFeatures.push({
         id: 'seattle',
         name: 'Seattle Circuit',
@@ -695,6 +725,92 @@ export function buildCircuitsManager(
     }
   };
 
+  /**
+   * Analyzes individual meshes of a track GLB so giant outer horizon/tree skirts
+   * (e.g. top-ext.001 or advert backdrops extending 2-3x beyond the track) don't
+   * shrink the actual circuit or push the pitlane/asphalt 20m up in the air.
+   */
+  const computeCoreTrackMetrics = (scene: THREE.Object3D) => {
+    const entries: Array<{
+      mesh: THREE.Mesh;
+      box: THREE.Box3;
+      spanXZ: number;
+      tris: number;
+      matName: string;
+    }> = [];
+
+    scene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const geo = mesh.geometry;
+      const pos = geo.attributes.position;
+      if (!pos) return;
+      const index = geo.index;
+      const tris = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+      geo.computeBoundingBox();
+      if (!geo.boundingBox) return;
+      const box = geo.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+      const size = box.getSize(new THREE.Vector3());
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      entries.push({
+        mesh,
+        box,
+        spanXZ: Math.max(size.x, size.z),
+        tris,
+        matName: mat?.name || '',
+      });
+    });
+
+    if (entries.length === 0) {
+      const fallback = new THREE.Box3().setFromObject(scene);
+      const size = fallback.getSize(new THREE.Vector3());
+      const center = fallback.getCenter(new THREE.Vector3());
+      return {
+        centerX: center.x,
+        centerZ: center.z,
+        spanXZ: Math.max(size.x, size.z, 1),
+        groundY: fallback.min.y,
+      };
+    }
+
+    const dense = entries.filter((e) => e.tris >= 800);
+    const sample = dense.length >= 4 ? dense : entries;
+    const sortedSpans = sample.map((e) => e.spanXZ).sort((a, b) => a - b);
+    const refSpan = sortedSpans[Math.floor(sortedSpans.length * 0.78)] || sortedSpans[sortedSpans.length - 1];
+
+    // Core circuit meshes exclude oversized distant backdrop skirts
+    const core = sample.filter(
+      (e) => e.spanXZ <= refSpan * 1.45 && !/top-ext/i.test(e.matName),
+    );
+    const activeCore = core.length > 0 ? core : sample;
+
+    const coreBox = new THREE.Box3();
+    const minYList: number[] = [];
+    for (const item of activeCore) {
+      coreBox.union(item.box);
+      minYList.push(item.box.min.y);
+    }
+    minYList.sort((a, b) => a - b);
+
+    // Hide huge outer backdrop skirts that would poke past the circuit sector into city streets
+    for (const item of entries) {
+      if (item.spanXZ > refSpan * 1.55 || (/top-ext/i.test(item.matName) && item.spanXZ > refSpan)) {
+        item.mesh.visible = false;
+      }
+    }
+
+    const coreSize = coreBox.getSize(new THREE.Vector3());
+    const coreCenter = coreBox.getCenter(new THREE.Vector3());
+    const groundY = minYList[Math.floor(minYList.length * 0.12)] ?? coreBox.min.y;
+
+    return {
+      centerX: coreCenter.x,
+      centerZ: coreCenter.z,
+      spanXZ: Math.max(coreSize.x, coreSize.z, 1),
+      groundY,
+    };
+  };
+
   // 3. Sequential Queue for the 5 Uploaded Hugging Face Tracks (supports click-to-prioritize)
   const pendingQueue: WorldTrackSpec[] = [...UPLOADED_TRACK_SPECS];
   const startedIds = new Set<string>();
@@ -709,20 +825,16 @@ export function buildCircuitsManager(
       const scene = gltf.scene;
       scene.updateMatrixWorld(true);
 
-      const rawBox = new THREE.Box3().setFromObject(scene);
-      const rawSize = rawBox.getSize(new THREE.Vector3());
-      const rawCenter = rawBox.getCenter(new THREE.Vector3());
-
-      const maxRawXZ = Math.max(rawSize.x, rawSize.z, 1);
-      const scale = spec.targetSpan / maxRawXZ;
+      const metrics = computeCoreTrackMetrics(scene);
+      const scale = spec.targetSpan / metrics.spanXZ;
 
       const wrapper = new THREE.Group();
       wrapper.name = spec.id;
       scene.scale.setScalar(scale);
       scene.position.set(
-        -rawCenter.x * scale,
-        spec.yOffset - rawBox.min.y * scale,
-        -rawCenter.z * scale,
+        -metrics.centerX * scale,
+        spec.yOffset - metrics.groundY * scale,
+        -metrics.centerZ * scale,
       );
 
       wrapper.rotation.y = spec.rotY;
@@ -732,7 +844,7 @@ export function buildCircuitsManager(
       wrapper.updateMatrixWorld(true);
 
       const mapCollector = { roadTris: [] as number[], wallTris: [] as number[] };
-      processLoadedObject(wrapper, 22000, mapCollector);
+      processLoadedObject(wrapper, 22000, mapCollector, false);
 
       mapFeatures.push({
         id: spec.id,
