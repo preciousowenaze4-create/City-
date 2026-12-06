@@ -13,6 +13,7 @@ const INITIAL_STATS: WorldStats = {
   loadProgress: 1,
   circuitLoaded: false,
   skyscrapersLoaded: false,
+  loadedTracks: 0,
   peopleCount: 0,
   timeOfDay: 10.5,
   timeMode: 'auto',
@@ -20,8 +21,8 @@ const INITIAL_STATS: WorldStats = {
   voicesEnabled: false,
   voicesDesired: true,
   caption: null,
-  currentArea: 'Spa-Francorchamps (2022)',
-  activeZone: 'spa2022',
+  currentArea: 'City 1',
+  activeZone: 'city1',
 };
 
 export default function App() {

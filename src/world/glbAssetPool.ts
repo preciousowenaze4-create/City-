@@ -9,6 +9,9 @@ export interface AnimatedPersonTemplate {
 }
 
 export interface WorldAssetBundle {
+  houses: THREE.Group[];
+  buildings: THREE.Group[];
+  villageHouses: THREE.Group[];
   trees: THREE.Group[];
   palmTree: THREE.Group;
   bushes: THREE.Group[];
@@ -147,7 +150,7 @@ export async function loadWorldAssets(
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
 
-  const totalAssets = 17;
+  const totalAssets = 26;
   let completedAssets = 0;
   const loadOne = async (url: string) => {
     const gltf = await loader.loadAsync(url);
@@ -157,6 +160,15 @@ export async function loadWorldAssets(
   };
 
   const [
+    houseGable,
+    houseBalcony,
+    houseSide,
+    bldg3,
+    bldg4,
+    bldg6,
+    storeSign2,
+    vilHouse1,
+    vilHouse2,
     treeCommon,
     treeOak,
     treeBirch,
@@ -175,6 +187,15 @@ export async function loadWorldAssets(
     workerGltf,
     casualGltf,
   ] = await Promise.all([
+    loadOne('/models/house_gable.glb'),
+    loadOne('/models/house_balcony.glb'),
+    loadOne('/models/house_side.glb'),
+    loadOne('/models/building_3story.glb'),
+    loadOne('/models/building_4story.glb'),
+    loadOne('/models/building_6story.glb'),
+    loadOne('/models/store_sign_2story.glb'),
+    loadOne('/models/village_house_1.glb'),
+    loadOne('/models/village_house_2.glb'),
     loadOne('/models/tree_common.glb'),
     loadOne('/models/tree_oak.glb'),
     loadOne('/models/tree_birch.glb'),
@@ -195,6 +216,24 @@ export async function loadWorldAssets(
   ]);
 
   draco.dispose();
+
+  const houses = [
+    normalizeStaticModel(houseGable.scene, 8.6),
+    normalizeStaticModel(houseBalcony.scene, 11.8),
+    normalizeStaticModel(houseSide.scene, 12.2),
+  ];
+
+  const buildings = [
+    normalizeStaticModel(bldg3.scene, 16.5),
+    normalizeStaticModel(bldg4.scene, 22.5),
+    normalizeStaticModel(bldg6.scene, 29.0),
+    normalizeStaticModel(storeSign2.scene, 12.4),
+  ];
+
+  const villageHouses = [
+    normalizeStaticModel(vilHouse1.scene, 7.6),
+    normalizeStaticModel(vilHouse2.scene, 8.2),
+  ];
 
   const trees = [
     normalizeStaticModel(treeCommon.scene, 10.6, 0.14),
@@ -235,6 +274,9 @@ export async function loadWorldAssets(
   );
 
   return {
+    houses,
+    buildings,
+    villageHouses,
     trees,
     palmTree: normPalm,
     bushes,
@@ -251,6 +293,9 @@ export async function loadWorldAssets(
     casualPerson,
     dispose: () => {
       [
+        ...houses,
+        ...buildings,
+        ...villageHouses,
         ...trees,
         normPalm,
         ...bushes,

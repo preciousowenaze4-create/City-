@@ -7,56 +7,95 @@ export interface VoiceCaption {
 }
 
 const ZONE_TOPICS: Record<string, string[]> = {
-  'Spa-Francorchamps (2022)': [
-    'Look at the elevation sweeping up through Eau Rouge and Raidillon.',
-    'The new pit complex asphalt is silky smooth and ready for heavy grip.',
-    'Connecting the modern Spa layout straight into the Grand Highway makes touring effortless.',
+  'City 1': [
+    'Welcome back to City 1. The main avenues and glass towers are packed today.',
+    'Check out the new London skyscraper standing tall on the City 1 block.',
+    'Head northwest if you want to enter straight onto classic 1992 Spa.',
   ],
-  'Spa-Francorchamps (1992)': [
-    'Classic 1992 Spa has that raw old-school bus stop chicane and long fast bends.',
-    'Keep a steady line down the Kemmel straight once you roll a build out here.',
+  'City 2': [
+    'City 2 Eastside is buzzing around the plaza and skyscrapers.',
+    'Seattle Circuit sits cleanly in the southeast pocket right off City 2.',
+    'Take the east bridge whenever you feel like cruising out to Blue Island.',
   ],
-  'Nürburgring GP (2016)': [
-    'Turn one at Nürburgring GP has tons of room for late braking and clean overtakes.',
-    'Every curb and barrier on the 2016 GP loop is linked right to the west expressway.',
+  'City 3': [
+    'City 3 north side is lively with commuters and stadium visitors.',
+    'From here you can head straight north into Nürburgring GP or the Expansion Zone.',
   ],
-  'Shanghai Circuit (2018)': [
-    'That tightening spiral right out of Shanghai turn one tests front-end balance like nothing else.',
-    'The long back straight feeds right into the northeast coastal causeway toward Blue Island.',
+  'State 4': [
+    'State 4 boulevards stay wide and clean all the way down to the Race Arena.',
+    'Both Spa 2022 and Shanghai connect directly off the State 4 crossways.',
   ],
-  'Suzuka Circuit (2001)': [
-    'S-curves at Suzuka flow like nowhere else when you carry momentum smoothly.',
-    'The figure-eight overpass crossover sits cleanly above the south sector apron.',
+  'City 1 Garage': [
+    'Check the suspension bolts and tire pressure before we pull the next ride onto the lift.',
+    'Keep those spare tires stacked by the bay door, a crew is bringing a custom build soon.',
   ],
-  'Expansion Zone (Open Space)': [
-    'This wide open plateau is completely clear and ready for your upcoming uploads.',
-    'Nine hundred meters of paved staging space waiting for custom buildings or tracks.',
+  'City 2 Garage': [
+    'We just finished tuning the exhaust on the last ride, bay two is wide open now.',
+    'Make sure the air hose reel locks back properly so nobody trips in the yard.',
   ],
-  '24/7 Filling Station': [
+  'City 3 Garage': [
+    'Fresh brake pads just arrived from downtown, ready for anyone touring the north circuits.',
+  ],
+  'State 4 Garage': [
+    'South bay alignment rack is calibrated and ready for your custom rides.',
+  ],
+  'Filling Station': [
     'Pump three is ready, unleaded and super ninety-three are stocked for the whole weekend.',
     'People complain about fuel prices, then still floor it down the expressway.',
     'Long shifts at the station make you appreciate a calm evening breeze.',
   ],
-  'East Filling Station': [
-    'Eastside pumps are open round the clock right off the main crossway.',
-    'Check tire pressure before heading east toward Shanghai or Suzuka.',
+  'Football Stadium': [
+    'What a match! Fans have been cheering non-stop since kickoff.',
+    'The floodlights over the pitch shine miles across the whole north district.',
   ],
-  'West Repair Garage': [
-    'Check the suspension bolts and tire pressure before we pull the next ride onto the lift.',
-    'Keep those spare tires stacked by the bay door, a crew is bringing a custom build soon.',
+  'PlayStation Hub': [
+    'Everyone is huddled around the big screens for tonight’s tournament.',
+    'Nothing beats chilling at the lounge after exploring every city block.',
   ],
-  'East Repair Garage': [
-    'We just finished tuning the exhaust on the last ride, bay two is wide open now.',
-    'Make sure the air hose reel locks back properly so nobody trips in the yard.',
+  'Race Arena': [
+    'The asphalt oval and pit lane are clean and ready for high-speed runs.',
+    'Nothing beats the roar of engines echoing across State 4.',
+  ],
+  'Seattle Circuit': [
+    'Seattle Circuit winds neatly through the City 2 district with full road collision.',
+    'Notice how cleanly the circuit curbs tie into the eastside avenues.',
+  ],
+  'Spa-Francorchamps (1992)': [
+    'Classic 1992 Spa connects directly into the northwest pocket of City 1.',
+    'Keep a smooth line through the bus stop chicane and long fast bends.',
+  ],
+  'Suzuka Circuit (2001)': [
+    'S-curves at Suzuka flow like nowhere else when you carry momentum smoothly.',
+    'Tire barriers and roadside greenery patch every entry gate cleanly.',
+  ],
+  'Nürburgring GP (2016)': [
+    'Turn one at Nürburgring GP has plenty of width for late braking and clean exits.',
+    'Every curb and barrier links smoothly into the north expressway.',
+  ],
+  'Shanghai Circuit (2018)': [
+    'That tightening spiral right out of Shanghai turn one tests front-end balance like nothing else.',
+    'The east connector feeds cleanly into the main highway corridor.',
+  ],
+  'Spa-Francorchamps (2022)': [
+    'Look at the elevation sweeping up through Eau Rouge and Raidillon.',
+    'Smooth asphalt tie-roads join the 2022 Spa complex straight back to City 1 and State 4.',
+  ],
+  'Expansion Zone': [
+    'Over one kilometer of clean flat tarmac completely open and ready for your next uploads.',
+    'Drop new circuits, houses, or custom models right here anytime.',
   ],
   'Blue Island': [
     'Look at how clear the turquoise water gets right past the bridge.',
     'I moved out to the island so I could hear the ocean breeze every evening.',
     'Life slows down out here under the palms, no rush at all.',
   ],
+  'Rainy Village': [
+    'Typical rainy evening in the village, smells like wet earth and pine.',
+    'Keep your umbrella close if you are walking past the wooden fences.',
+  ],
   'Grand Highway': [
-    'That elevated overpass makes driving between circuits effortless.',
-    'Every track tie-road connects smoothly into the main highway corridor.',
+    'That elevated overpass makes crossing between all four cities and circuits effortless.',
+    'Every tie-road connects smoothly into the main highway corridor.',
   ],
 };
 
@@ -74,7 +113,7 @@ export class AmbientVoicesEngine {
   private noiseGain: GainNode | null = null;
   private noiseFilter: BiquadFilterNode | null = null;
   private timerId = 0;
-  private lastZone = 'Spa-Francorchamps (2022)';
+  private lastZone = 'City 1';
   private lastWeather: WeatherMode = 'clear';
   private usedLines = new Set<string>();
   private speakerCount = 0;
@@ -134,7 +173,7 @@ export class AmbientVoicesEngine {
       return;
     }
 
-    const inRain = weather === 'rainy';
+    const inRain = weather === 'rainy' || this.lastZone === 'Rainy Village';
     const nearOcean = this.lastZone === 'Blue Island';
     const targetGain = inRain ? 0.045 : nearOcean ? 0.028 : 0.012;
     const targetFreq = inRain ? 2100 : nearOcean ? 520 : 750;
@@ -146,11 +185,12 @@ export class AmbientVoicesEngine {
 
   private initAudioBed(): void {
     try {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
       if (!this.audioCtx) {
         this.audioCtx = new Ctx();
-        // Gentle filtered ambient wind/rain/surf bed (no harsh oscillator buzz)
         const bufferSize = this.audioCtx.sampleRate * 2;
         const buffer = this.audioCtx.createBuffer(1, bufferSize, this.audioCtx.sampleRate);
         const data = buffer.getChannelData(0);
@@ -189,7 +229,7 @@ export class AmbientVoicesEngine {
   private pickLine(): string {
     const zonePool = ZONE_TOPICS[this.lastZone] ?? [];
     const weatherExtra =
-      this.lastWeather === 'rainy'
+      this.lastWeather === 'rainy' || this.lastZone === 'Rainy Village'
         ? [
             'Good thing the drainage holds up when the rain pours like this.',
             'Watch your step on the wet pavement, steady drives win every time.',

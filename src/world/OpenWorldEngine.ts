@@ -34,6 +34,7 @@ export interface WorldStats {
   loadProgress: number;
   circuitLoaded: boolean;
   skyscrapersLoaded: boolean;
+  loadedTracks: number;
   peopleCount: number;
   timeOfDay: number;
   timeMode: TimeMode;
@@ -87,13 +88,14 @@ export class OpenWorldEngine {
   private timeMode: TimeMode = 'auto';
   private timeOfDay = 10.5;
   private weather: WeatherMode = 'clear';
-  private activeZone: WorldZoneId = 'spa2022';
-  private currentArea = 'Spa-Francorchamps (2022)';
+  private activeZone: WorldZoneId = 'city1';
+  private currentArea = 'City 1';
   private peopleCount = 0;
   private loadProgress = 5;
   private isLoaded = false;
   private circuitLoaded = false;
   private skyscrapersLoaded = false;
+  private loadedTracks = 0;
   private overlayVisible = true;
 
   // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
@@ -155,8 +157,8 @@ export class OpenWorldEngine {
     ).texture;
     pmremGenerator.dispose();
 
-    // Near=1.0, Far=5600 gives crisp depth precision across the full 5.6km map (zero Z-fighting!)
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 5600);
+    // Near=1.0, Far=6500 gives crisp depth precision across the full 6km map (zero Z-fighting!)
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 6500);
     const startPreset = CAMERA_PRESETS[0];
     this.camera.position.copy(startPreset.position);
 
@@ -168,7 +170,7 @@ export class OpenWorldEngine {
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 680;
+    this.controls.maxDistance = 850;
     this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
     this.controls.update();
@@ -276,22 +278,21 @@ export class OpenWorldEngine {
       this.isLoaded = true;
       this.emitStats(true);
 
-      // 2. Stream all 5 uploaded circuit layouts & build Big Open Expansion Zone
+      // 2. Stream London Skyscrapers, Seattle Circuit, then all 5 uploaded Hugging Face layouts sequentially
       this.circuits = buildCircuitsManager(
         this.maxAnisotropy,
         this.isSoftwareGl,
-        (loaded, total, _name) => {
+        (loaded, total, _name, info) => {
           if (this.disposed) return;
-          this.circuitLoaded = loaded > 0;
-          this.skyscrapersLoaded = loaded >= total;
+          this.circuitLoaded = Boolean(info?.seattleReady || loaded > 0);
+          this.skyscrapersLoaded = Boolean(info?.skyscrapersReady || loaded >= total);
+          this.loadedTracks = loaded;
           this.emitStats(true);
         },
       );
       this.scene.add(this.circuits.root);
       await this.compileSceneSafe();
       if (!this.disposed) {
-        this.circuitLoaded = true;
-        this.skyscrapersLoaded = true;
         this.emitStats(true);
       }
     } catch (err) {
@@ -404,9 +405,13 @@ export class OpenWorldEngine {
 
   public flyToZone(zoneId: WorldZoneId): void {
     this.unlockAudioOnGesture();
+    this.circuits?.prioritizeTrack(zoneId);
     const preset = CAMERA_PRESETS.find((p) => p.id === zoneId);
     if (!preset) return;
     this.activeZone = zoneId;
+    if (zoneId === 'village') {
+      this.weather = 'rainy';
+    }
     _camFlyPos.copy(preset.position);
     _camFlyTarget.copy(preset.target);
     this.isFlying = true;
@@ -648,6 +653,7 @@ export class OpenWorldEngine {
       loadProgress: this.loadProgress,
       circuitLoaded: this.circuitLoaded,
       skyscrapersLoaded: this.skyscrapersLoaded,
+      loadedTracks: this.loadedTracks,
       peopleCount: this.peopleCount,
       timeOfDay: this.timeOfDay,
       timeMode: this.timeMode,

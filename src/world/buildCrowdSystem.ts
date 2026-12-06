@@ -2,11 +2,26 @@ import * as THREE from 'three';
 import { spawnSkinnedPerson, type WorldAssetBundle } from './glbAssetPool';
 import {
   BLUE_ISLAND,
+  CITY1_X_ROADS,
+  CITY1_Z_ROADS,
+  CITY2_X_ROADS,
+  CITY2_Z_ROADS,
+  CITY3_X_ROADS,
+  CITY3_Z_ROADS,
   EXPANSION_ZONE_BOUNDS,
+  FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
+  isInClearedCity1Section,
+  isInClearedCity2Section,
+  PLAYSTATION_BOUNDS,
+  RACE_ARENA_BOUNDS,
+  RAINY_VILLAGE,
+  STATE4_X_ROADS,
+  STATE4_Z_ROADS,
   STATION2_BOUNDS,
   STATION_BOUNDS,
+  STREET_WIDTH,
   TIE_ROAD_CORRIDORS,
 } from './worldLayout';
 
@@ -49,7 +64,6 @@ interface CrowdWalker {
 
 const _color = new THREE.Color();
 
-// Zero-allocation column-major Matrix4 writer for Ry(yaw) * Rx(tiltX) + scale(sx, sy, sz) + translate(tx, ty, tz)
 function writePartMatrix(
   arr: Float32Array,
   idx: number,
@@ -101,14 +115,10 @@ function writePartMatrix(
 
 export function buildCrowdSystem(
   assets: WorldAssetBundle,
-  isSoftwareGl: boolean,
+  _isSoftwareGl: boolean,
 ): CrowdSystemHandle {
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
-
-  // ============================================================================
-  // 1. HERO ANIMATED SKELETAL GLB PEOPLE (Mechanics, Attendants, Villagers, Gamers)
-  // ============================================================================
   const heroWalkers: HeroWalker[] = [];
 
   const spawnHeroWalker = (
@@ -163,7 +173,7 @@ export function buildCrowdSystem(
     });
   };
 
-  // Filling Station Workers & Attendants at BOTH 24/7 Stations
+  // Filling Stations, Garages, PlayStation Lounge, Stadium, Race Arena, Blue Island, Rainy Village & Expansion Zone
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     const sy = 0.28;
     const zPump = st.centerZ > 0 ? st.centerZ - 12 : st.centerZ + 12;
@@ -171,10 +181,8 @@ export function buildCrowdSystem(
     spawnHeroWalker('worker', st.centerX + 0.5, zPump, st.centerX + 0.5, zPump, sy, 0, true, -0.4);
     spawnHeroWalker('worker', st.centerX + 11, zPump, st.centerX + 11, zPump, sy, 0, true, 2.5);
     spawnHeroWalker('walker', st.centerX - 24, st.centerZ - 3, st.centerX + 24, st.centerZ - 3, sy, 1.3);
-    spawnHeroWalker('walker', st.centerX + 20, st.centerZ + 18, st.centerX - 20, st.centerZ + 18, sy, 1.25);
   });
 
-  // Mechanics standing near the Bays & walking in ALL 4 Garages (like IMG_5979!)
   GARAGE_LOCATIONS.forEach((g) => {
     const gy = 0.35;
     const cos = Math.cos(g.rotY);
@@ -193,37 +201,17 @@ export function buildCrowdSystem(
     spawnHeroWalker('walker', w1x, w1z, w2x, w2z, gy, 1.2);
   });
 
-  // Expansion Zone Marshals & Crew
-  spawnHeroWalker(
-    'worker',
-    EXPANSION_ZONE_BOUNDS.centerX - 18,
-    EXPANSION_ZONE_BOUNDS.maxZ - 14,
-    EXPANSION_ZONE_BOUNDS.centerX - 18,
-    EXPANSION_ZONE_BOUNDS.maxZ - 14,
-    0.25,
-    0,
-    true,
-    0.2,
-  );
-  spawnHeroWalker(
-    'walker',
-    EXPANSION_ZONE_BOUNDS.centerX - 60,
-    EXPANSION_ZONE_BOUNDS.maxZ - 26,
-    EXPANSION_ZONE_BOUNDS.centerX + 60,
-    EXPANSION_ZONE_BOUNDS.maxZ - 26,
-    0.25,
-    1.25,
-  );
-
-  // Blue Island Residents
+  spawnHeroWalker('casual', PLAYSTATION_BOUNDS.centerX - 4, PLAYSTATION_BOUNDS.centerZ + 13.5, PLAYSTATION_BOUNDS.centerX - 4, PLAYSTATION_BOUNDS.centerZ + 13.5, 0.35, 0, true, 0);
+  spawnHeroWalker('walker', PLAYSTATION_BOUNDS.centerX - 16, PLAYSTATION_BOUNDS.centerZ + 15, PLAYSTATION_BOUNDS.centerX + 16, PLAYSTATION_BOUNDS.centerZ + 15, 0.35, 1.28);
   spawnHeroWalker('casual', BLUE_ISLAND.islandCenterX + 8, BLUE_ISLAND.islandCenterZ + 12, BLUE_ISLAND.islandCenterX + 8, BLUE_ISLAND.islandCenterZ + 12, 2.4, 0, true, 0.5);
   spawnHeroWalker('walker', BLUE_ISLAND.islandCenterX - 40, BLUE_ISLAND.islandCenterZ + 106, BLUE_ISLAND.islandCenterX + 40, BLUE_ISLAND.islandCenterZ + 106, 2.4, 1.3);
+  spawnHeroWalker('walker', RAINY_VILLAGE.centerX - 50, RAINY_VILLAGE.centerZ - 10, RAINY_VILLAGE.centerX + 50, RAINY_VILLAGE.centerZ - 10, 0.14, 1.15);
+  spawnHeroWalker('worker', FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 42, FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 42, 0.22, 0, true, 0.4);
+  spawnHeroWalker('worker', RACE_ARENA_BOUNDS.centerX - 24, RACE_ARENA_BOUNDS.centerZ - 115, RACE_ARENA_BOUNDS.centerX - 24, RACE_ARENA_BOUNDS.centerZ - 115, 0.22, 0, true, 0.1);
+  spawnHeroWalker('worker', EXPANSION_ZONE_BOUNDS.centerX - 18, EXPANSION_ZONE_BOUNDS.maxZ - 12, EXPANSION_ZONE_BOUNDS.centerX - 18, EXPANSION_ZONE_BOUNDS.maxZ - 12, 0.22, 0, true, 0.2);
 
-  // ============================================================================
-  // 2. 2,500+ GPU-INSTANCED ARTICULATED WALKING CITIZENS ACROSS ALL REGIONS
-  // ============================================================================
+  // 2. GPU-Instanced Walking Citizens across ALL 4 cities, tie-roads, stations, stadium, village & island
   const walkers: CrowdWalker[] = [];
-
   const addSidewalkWalkers = (
     x1: number,
     z1: number,
@@ -254,51 +242,71 @@ export function buildCrowdSystem(
   };
 
   let seed = 10;
+  const populateCityWalkers = (
+    xRoads: readonly number[],
+    zRoads: readonly number[],
+    mode: 'city1' | 'city2' | 'none' = 'none',
+  ) => {
+    const minX = xRoads[0] + 6;
+    const maxX = xRoads[xRoads.length - 1] - 6;
+    const minZ = zRoads[0] + 6;
+    const maxZ = zRoads[zRoads.length - 1] - 6;
 
-  // Grand E-W & N-S Expressway Sidewalk Crowds
+    for (const rz of zRoads) {
+      const swOff = (rz === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
+      if (mode === 'city1' && rz < 45) {
+        addSidewalkWalkers(-760, rz - swOff, maxX, rz - swOff, 0.34, 10, seed++);
+        addSidewalkWalkers(-760, rz + swOff, maxX, rz + swOff, 0.34, 10, seed++);
+        continue;
+      }
+      if (mode === 'city2' && rz > 16) {
+        addSidewalkWalkers(minX, rz - swOff, 535, rz - swOff, 0.34, 8, seed++);
+        addSidewalkWalkers(minX, rz + swOff, 535, rz + swOff, 0.34, 8, seed++);
+        continue;
+      }
+      addSidewalkWalkers(minX, rz - swOff, maxX, rz - swOff, 0.34, 18, seed++);
+      addSidewalkWalkers(minX, rz + swOff, maxX, rz + swOff, 0.34, 18, seed++);
+    }
+    for (const rx of xRoads) {
+      const swOff = (rx === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
+      if (mode === 'city1' && isInClearedCity1Section(rx, (minZ + maxZ) * 0.5)) continue;
+      if (mode === 'city2' && isInClearedCity2Section(rx, (minZ + maxZ) * 0.5)) continue;
+      addSidewalkWalkers(rx - swOff, minZ, rx - swOff, maxZ, 0.34, 18, seed++);
+      addSidewalkWalkers(rx + swOff, minZ, rx + swOff, maxZ, 0.34, 18, seed++);
+    }
+  };
+
+  populateCityWalkers(CITY1_X_ROADS, CITY1_Z_ROADS, 'city1');
+  populateCityWalkers(CITY2_X_ROADS, CITY2_Z_ROADS, 'city2');
+  populateCityWalkers(CITY3_X_ROADS, CITY3_Z_ROADS);
+  populateCityWalkers(STATE4_X_ROADS, STATE4_Z_ROADS);
+
   const hwOff = HIGHWAY_WIDTH * 0.5 + 1.8;
-  addSidewalkWalkers(-1800, -hwOff, 1800, -hwOff, 0.32, 140, seed++);
-  addSidewalkWalkers(-1800, hwOff, 1800, hwOff, 0.32, 140, seed++);
-  addSidewalkWalkers(-hwOff, -1900, -hwOff, 1400, 0.32, 120, seed++);
-  addSidewalkWalkers(hwOff, -1900, hwOff, 1400, 0.32, 120, seed++);
+  addSidewalkWalkers(-450, -hwOff, 450, -hwOff, 0.32, 75, seed++);
+  addSidewalkWalkers(-450, hwOff, 450, hwOff, 0.32, 75, seed++);
+  addSidewalkWalkers(-hwOff, -520, -hwOff, 520, 0.32, 70, seed++);
+  addSidewalkWalkers(hwOff, -520, hwOff, 520, 0.32, 70, seed++);
 
-  // Tie-Road Sidewalk Spectators & Walkers
   TIE_ROAD_CORRIDORS.forEach((c) => {
-    if (c.w >= 4000 || c.d >= 4000) return;
+    if (c.w >= 3000 || c.d >= 3000) return;
     if (c.w >= c.d) {
-      addSidewalkWalkers(c.cx - c.w * 0.44, c.cz - hwOff, c.cx + c.w * 0.44, c.cz - hwOff, 0.26, 20, seed++);
+      addSidewalkWalkers(c.cx - c.w * 0.44, c.cz - hwOff, c.cx + c.w * 0.44, c.cz - hwOff, 0.26, 12, seed++);
     } else {
-      addSidewalkWalkers(c.cx + hwOff, c.cz - c.d * 0.44, c.cx + hwOff, c.cz + c.d * 0.44, 0.26, 18, seed++);
+      addSidewalkWalkers(c.cx + hwOff, c.cz - c.d * 0.44, c.cx + hwOff, c.cz + c.d * 0.44, 0.26, 12, seed++);
     }
   });
 
-  // Filling Stations, Expansion Zone Apron & Blue Island Crowds
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
-    addSidewalkWalkers(st.minX + 6, st.centerZ - 4, st.maxX - 6, st.centerZ - 4, 0.28, 20, seed++);
-    addSidewalkWalkers(st.minX + 6, st.centerZ + 18, st.maxX - 6, st.centerZ + 18, 0.28, 20, seed++);
+    addSidewalkWalkers(st.minX + 6, st.centerZ - 4, st.maxX - 6, st.centerZ - 4, 0.28, 18, seed++);
+    addSidewalkWalkers(st.minX + 6, st.centerZ + 18, st.maxX - 6, st.centerZ + 18, 0.28, 18, seed++);
   });
-  addSidewalkWalkers(
-    EXPANSION_ZONE_BOUNDS.minX + 40,
-    EXPANSION_ZONE_BOUNDS.maxZ - 24,
-    EXPANSION_ZONE_BOUNDS.maxX - 40,
-    EXPANSION_ZONE_BOUNDS.maxZ - 24,
-    0.25,
-    45,
-    seed++,
-  );
-  addSidewalkWalkers(
-    BLUE_ISLAND.islandCenterX - 95,
-    BLUE_ISLAND.islandCenterZ + 109,
-    BLUE_ISLAND.islandCenterX + 95,
-    BLUE_ISLAND.islandCenterZ + 109,
-    2.4,
-    36,
-    seed++,
-  );
+  addSidewalkWalkers(FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 44, FOOTBALL_STADIUM_BOUNDS.centerX + 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 44, 0.22, 42, seed++);
+  addSidewalkWalkers(RACE_ARENA_BOUNDS.centerX - 50, RACE_ARENA_BOUNDS.centerZ - 122, RACE_ARENA_BOUNDS.centerX + 50, RACE_ARENA_BOUNDS.centerZ - 122, 0.22, 42, seed++);
+  addSidewalkWalkers(RAINY_VILLAGE.centerX - 95, RAINY_VILLAGE.centerZ - 9, RAINY_VILLAGE.centerX + 95, RAINY_VILLAGE.centerZ - 9, 0.14, 36, seed++);
+  addSidewalkWalkers(BLUE_ISLAND.islandCenterX - 90, BLUE_ISLAND.islandCenterZ + 106, BLUE_ISLAND.islandCenterX + 90, BLUE_ISLAND.islandCenterZ + 106, 2.4, 34, seed++);
 
   const count = walkers.length;
 
-  // Articulated 7-part realistic human geometry
   const headGeo = new THREE.SphereGeometry(0.115, 10, 10);
   const hairGeo = new THREE.SphereGeometry(0.122, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
   const torsoGeo = new THREE.CapsuleGeometry(0.14, 0.34, 4, 8);
@@ -454,77 +462,17 @@ export function buildCrowdSystem(
       const swing = Math.sin(cycle) * 0.56;
       const bob = Math.abs(Math.sin(cycle)) * 0.035 * s;
 
-      writePartMatrix(headArr, i, px, w.y + 1.60 * s + bob, pz, cosY, sinY, 0, s, s, s);
+      writePartMatrix(headArr, i, px, w.y + 1.6 * s + bob, pz, cosY, sinY, 0, s, s, s);
       writePartMatrix(hairArr, i, px, w.y + 1.62 * s + bob, pz, cosY, sinY, 0, s, s, s);
-      writePartMatrix(
-        torsoArr,
-        i,
-        px,
-        w.y + 1.15 * s + bob,
-        pz,
-        cosY,
-        sinY,
-        0,
-        1.18 * s,
-        s,
-        0.78 * s,
-      );
+      writePartMatrix(torsoArr, i, px, w.y + 1.15 * s + bob, pz, cosY, sinY, 0, 1.18 * s, s, 0.78 * s);
 
       const armOff = 0.21 * s;
-      writePartMatrix(
-        armLArr,
-        i,
-        px + armOff * cosY,
-        w.y + 1.38 * s + bob,
-        pz - armOff * sinY,
-        cosY,
-        sinY,
-        -swing * 0.8,
-        s,
-        s,
-        s,
-      );
-      writePartMatrix(
-        armRArr,
-        i,
-        px - armOff * cosY,
-        w.y + 1.38 * s + bob,
-        pz + armOff * sinY,
-        cosY,
-        sinY,
-        swing * 0.8,
-        s,
-        s,
-        s,
-      );
+      writePartMatrix(armLArr, i, px + armOff * cosY, w.y + 1.38 * s + bob, pz - armOff * sinY, cosY, sinY, -swing * 0.8, s, s, s);
+      writePartMatrix(armRArr, i, px - armOff * cosY, w.y + 1.38 * s + bob, pz + armOff * sinY, cosY, sinY, swing * 0.8, s, s, s);
 
       const legOff = 0.095 * s;
-      writePartMatrix(
-        legLArr,
-        i,
-        px + legOff * cosY,
-        w.y + 0.82 * s + bob * 0.5,
-        pz - legOff * sinY,
-        cosY,
-        sinY,
-        swing,
-        s,
-        s,
-        s,
-      );
-      writePartMatrix(
-        legRArr,
-        i,
-        px - legOff * cosY,
-        w.y + 0.82 * s + bob * 0.5,
-        pz + legOff * sinY,
-        cosY,
-        sinY,
-        -swing,
-        s,
-        s,
-        s,
-      );
+      writePartMatrix(legLArr, i, px + legOff * cosY, w.y + 0.82 * s + bob * 0.5, pz - legOff * sinY, cosY, sinY, swing, s, s, s);
+      writePartMatrix(legRArr, i, px - legOff * cosY, w.y + 0.82 * s + bob * 0.5, pz + legOff * sinY, cosY, sinY, -swing, s, s, s);
     }
 
     for (let k = 0; k < allInst.length; k++) {
@@ -532,7 +480,7 @@ export function buildCrowdSystem(
     }
   };
 
-  updateCrowdInternal(0.016, 0, 1050, -560, true);
+  updateCrowdInternal(0.016, 0, -700, 0, true);
 
   return {
     root,

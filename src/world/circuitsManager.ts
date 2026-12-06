@@ -1,14 +1,18 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   EXPANSION_ZONE_BOUNDS,
+  LONDON_SKYSCRAPER_LOCATIONS,
   NURBURGRING_BOUNDS,
+  SEATTLE_CIRCUIT_BOUNDS,
   SHANGHAI_BOUNDS,
   SPA_1992_BOUNDS,
   SPA_2022_BOUNDS,
   SUZUKA_BOUNDS,
   terrainHeightAt,
   type WorldTrackSpec,
+  type WorldZoneId,
 } from './worldLayout';
 
 export interface GroundSample {
@@ -36,7 +40,7 @@ export interface CircuitRaycastHit {
 export interface WorldCollisionSystem {
   isReady: () => boolean;
   isInsideCircuit: (x: number, z: number, margin?: number) => boolean;
-  getCircuitBounds: () => typeof SPA_2022_BOUNDS;
+  getCircuitBounds: () => typeof SEATTLE_CIRCUIT_BOUNDS;
   sampleGroundHeight: (x: number, z: number, referenceY?: number) => GroundSample;
   resolveSphereCollision: (
     position: THREE.Vector3,
@@ -71,23 +75,18 @@ export interface CircuitsManagerHandle {
   getLoadedCount: () => number;
   getTotalCount: () => number;
   getTrackMapFeatures: () => CircuitMapFeature[];
+  prioritizeTrack: (zoneId: WorldZoneId) => void;
   updateLighting: (daylight: number, storm: number) => void;
   dispose: () => void;
 }
 
+const SEATTLE_CIRCUIT_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/gran_turismo_3_-_seattle_circuit.glb';
+const LONDON_SKYSCRAPER_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/free_london_skyscraper.glb';
+
+// Ordered smallest -> largest so tracks appear fast without saturating mobile RAM/bandwidth
 export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
-  {
-    id: 'spa2022',
-    name: 'Spa-Francorchamps (2022)',
-    shortLabel: 'SPA 2022',
-    url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/circuit_de_spa-francorchamps_2022_layout.glb',
-    centerX: SPA_2022_BOUNDS.centerX,
-    centerZ: SPA_2022_BOUNDS.centerZ,
-    targetSpan: 1450,
-    rotY: -0.18,
-    yOffset: 0.24,
-    color: '#e11d48',
-  },
   {
     id: 'spa1992',
     name: 'Spa-Francorchamps (1992)',
@@ -95,51 +94,63 @@ export const UPLOADED_TRACK_SPECS: readonly WorldTrackSpec[] = [
     url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/circuit_de_spa-francorchamps_1992_layout.glb',
     centerX: SPA_1992_BOUNDS.centerX,
     centerZ: SPA_1992_BOUNDS.centerZ,
-    targetSpan: 1400,
-    rotY: 0.35,
-    yOffset: 0.24,
+    targetSpan: 780,
+    rotY: 0.25,
+    yOffset: 0.25,
     color: '#f43f5e',
+  },
+  {
+    id: 'suzuka',
+    name: 'Suzuka Circuit (2001)',
+    shortLabel: 'SUZUKA 2001',
+    url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/suzuka_circuit_2001_layout.glb',
+    centerX: SUZUKA_BOUNDS.centerX,
+    centerZ: SUZUKA_BOUNDS.centerZ,
+    targetSpan: 780,
+    rotY: 0.38,
+    yOffset: 0.25,
+    color: '#10b981',
   },
   {
     id: 'nurburgring',
     name: 'Nürburgring GP (2016)',
-    shortLabel: 'NÜRBURGRING',
+    shortLabel: 'NÜRBURGRING 2016',
     url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/nurburgring_gp_2016_layout.glb',
     centerX: NURBURGRING_BOUNDS.centerX,
     centerZ: NURBURGRING_BOUNDS.centerZ,
-    targetSpan: 1350,
+    targetSpan: 760,
     rotY: 0.12,
-    yOffset: 0.24,
+    yOffset: 0.25,
     color: '#0284c7',
   },
   {
     id: 'shanghai',
     name: 'Shanghai Circuit (2018)',
-    shortLabel: 'SHANGHAI',
+    shortLabel: 'SHANGHAI 2018',
     url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/shanghai_international_circuit_2018_layout.glb',
     centerX: SHANGHAI_BOUNDS.centerX,
     centerZ: SHANGHAI_BOUNDS.centerZ,
-    targetSpan: 1380,
-    rotY: -0.25,
-    yOffset: 0.24,
+    targetSpan: 780,
+    rotY: -0.22,
+    yOffset: 0.25,
     color: '#d97706',
   },
   {
-    id: 'suzuka',
-    name: 'Suzuka Circuit (2001)',
-    shortLabel: 'SUZUKA',
-    url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/suzuka_circuit_2001_layout.glb',
-    centerX: SUZUKA_BOUNDS.centerX,
-    centerZ: SUZUKA_BOUNDS.centerZ,
-    targetSpan: 1380,
-    rotY: 0.42,
-    yOffset: 0.24,
-    color: '#10b981',
+    id: 'spa2022',
+    name: 'Spa-Francorchamps (2022)',
+    shortLabel: 'SPA 2022',
+    url: 'https://huggingface.co/datasets/Ddkid/City-online/resolve/main/circuit_de_spa-francorchamps_2022_layout.glb',
+    centerX: SPA_2022_BOUNDS.centerX,
+    centerZ: SPA_2022_BOUNDS.centerZ,
+    targetSpan: 800,
+    rotY: -0.15,
+    yOffset: 0.25,
+    color: '#e11d48',
   },
 ];
 
 const TRI_STRIDE = 14;
-const CELL_SIZE = 16;
+const CELL_SIZE = 20;
 
 const _triA = new THREE.Vector3();
 const _triB = new THREE.Vector3();
@@ -149,11 +160,6 @@ const _triAC = new THREE.Vector3();
 const _triN = new THREE.Vector3();
 const _tmpTint = new THREE.Color();
 const _closestPt = new THREE.Vector3();
-const _rayE1 = new THREE.Vector3();
-const _rayE2 = new THREE.Vector3();
-const _rayH = new THREE.Vector3();
-const _rayS = new THREE.Vector3();
-const _rayQ = new THREE.Vector3();
 
 function closestPointOnTri(
   px: number,
@@ -239,8 +245,81 @@ function closestPointOnTri(
 }
 
 /**
- * Builds the Big Open Space expansion zone (North-West Sector: -950, -1200),
- * paved asphalt tarmac, concrete borders, and entrance tie-roads.
+ * Builds stacked rubber tire barrier walls + asphalt entry tie-pads around circuit edges
+ * so incomplete road edges or track gaps look finished and realistic.
+ */
+function buildTireBarriersAndEntryPads(
+  root: THREE.Group,
+  disposables: Array<{ dispose: () => void }>,
+): void {
+  const group = new THREE.Group();
+  group.name = 'circuit-tire-patches';
+
+  const tireGeo = new THREE.TorusGeometry(0.46, 0.21, 7, 14);
+  tireGeo.rotateX(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.86,
+    metalness: 0.05,
+  });
+
+  const tireTransforms: Array<{ x: number; y: number; z: number; hex: number }> = [];
+  const addTireStackRow = (x1: number, z1: number, x2: number, z2: number, spacing = 1.45) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(2, Math.floor(len / spacing));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = x1 + (x2 - x1) * t;
+      const z = z1 + (z2 - z1) * t;
+      const stripe = Math.floor(i / 3) % 2 === 0 ? 0xb91c1c : 0xe2e8f0;
+      tireTransforms.push({ x, y: 0.22, z, hex: 0x18181b });
+      tireTransforms.push({ x, y: 0.62, z, hex: stripe });
+    }
+  };
+
+  // Patch the junctions where tie-roads enter each uploaded circuit & expansion zone
+  const entryGates: Array<[number, number, number, number]> = [
+    [SPA_1992_BOUNDS.centerX - 18, SPA_1992_BOUNDS.maxZ - 2, SPA_1992_BOUNDS.centerX - 18, SPA_1992_BOUNDS.maxZ + 22],
+    [SPA_1992_BOUNDS.centerX + 18, SPA_1992_BOUNDS.maxZ - 2, SPA_1992_BOUNDS.centerX + 18, SPA_1992_BOUNDS.maxZ + 22],
+    [SUZUKA_BOUNDS.centerX - 160 - 18, SUZUKA_BOUNDS.maxZ - 2, SUZUKA_BOUNDS.centerX - 160 - 18, SUZUKA_BOUNDS.maxZ + 24],
+    [SUZUKA_BOUNDS.centerX - 160 + 18, SUZUKA_BOUNDS.maxZ - 2, SUZUKA_BOUNDS.centerX - 160 + 18, SUZUKA_BOUNDS.maxZ + 24],
+    [NURBURGRING_BOUNDS.centerX - 18, NURBURGRING_BOUNDS.maxZ - 2, NURBURGRING_BOUNDS.centerX - 18, NURBURGRING_BOUNDS.maxZ + 22],
+    [NURBURGRING_BOUNDS.centerX + 18, NURBURGRING_BOUNDS.maxZ - 2, NURBURGRING_BOUNDS.centerX + 18, NURBURGRING_BOUNDS.maxZ + 22],
+    [SHANGHAI_BOUNDS.minX - 24, SHANGHAI_BOUNDS.centerZ - 18, SHANGHAI_BOUNDS.minX + 2, SHANGHAI_BOUNDS.centerZ - 18],
+    [SHANGHAI_BOUNDS.minX - 24, SHANGHAI_BOUNDS.centerZ + 18, SHANGHAI_BOUNDS.minX + 2, SHANGHAI_BOUNDS.centerZ + 18],
+    [SPA_2022_BOUNDS.maxX - 2, SPA_2022_BOUNDS.centerZ - 18, SPA_2022_BOUNDS.maxX + 24, SPA_2022_BOUNDS.centerZ - 18],
+    [SPA_2022_BOUNDS.maxX - 2, SPA_2022_BOUNDS.centerZ + 18, SPA_2022_BOUNDS.maxX + 24, SPA_2022_BOUNDS.centerZ + 18],
+    [EXPANSION_ZONE_BOUNDS.centerX - 24, EXPANSION_ZONE_BOUNDS.maxZ - 4, EXPANSION_ZONE_BOUNDS.centerX - 24, EXPANSION_ZONE_BOUNDS.maxZ + 28],
+    [EXPANSION_ZONE_BOUNDS.centerX + 24, EXPANSION_ZONE_BOUNDS.maxZ - 4, EXPANSION_ZONE_BOUNDS.centerX + 24, EXPANSION_ZONE_BOUNDS.maxZ + 28],
+  ];
+  entryGates.forEach(([x1, z1, x2, z2]) => addTireStackRow(x1, z1, x2, z2, 1.5));
+
+  if (tireTransforms.length > 0) {
+    const inst = new THREE.InstancedMesh(tireGeo, tireMat, tireTransforms.length);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    tireTransforms.forEach((t, idx) => {
+      dummy.position.set(t.x, t.y, t.z);
+      dummy.rotation.set(0, idx * 0.4, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx, dummy.matrix);
+      col.setHex(t.hex);
+      inst.setColorAt(idx, col);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    group.add(inst);
+    disposables.push(tireGeo, tireMat, inst);
+  }
+
+  root.add(group);
+}
+
+/**
+ * Builds the Big Open Space expansion zone (North Sector: 0, -2220),
+ * 1100m x 1100m clean paved tarmac ready for upcoming user uploads.
  */
 function buildExpansionReserveZone(
   root: THREE.Group,
@@ -253,35 +332,32 @@ function buildExpansionReserveZone(
   const w = bounds.maxX - bounds.minX;
   const d = bounds.maxZ - bounds.minZ;
 
-  // 1. Heavy Asphalt Plateau
   const tarmacGeo = new THREE.PlaneGeometry(w, d);
   tarmacGeo.rotateX(-Math.PI / 2);
   const tarmacMat = new THREE.MeshStandardMaterial({
-    color: 0x1e242d,
-    roughness: 0.82,
-    metalness: 0.05,
+    color: 0x222832,
+    roughness: 0.84,
+    metalness: 0.04,
   });
   const tarmac = new THREE.Mesh(tarmacGeo, tarmacMat);
-  tarmac.position.set(bounds.centerX, 0.22, bounds.centerZ);
+  tarmac.position.set(bounds.centerX, 0.2, bounds.centerZ);
   tarmac.receiveShadow = true;
   group.add(tarmac);
   disposables.push(tarmacGeo, tarmacMat);
 
-  // 2. Concrete Curb Edge
-  const curbGeo = new THREE.BoxGeometry(w + 4, 0.32, d + 4);
+  const curbGeo = new THREE.BoxGeometry(w + 6, 0.34, d + 6);
   const curbMat = new THREE.MeshStandardMaterial({
     color: 0x475569,
     roughness: 0.88,
   });
   const curb = new THREE.Mesh(curbGeo, curbMat);
-  curb.position.set(bounds.centerX, 0.16, bounds.centerZ);
+  curb.position.set(bounds.centerX, 0.14, bounds.centerZ);
   curb.receiveShadow = true;
   group.add(curb);
   disposables.push(curbGeo, curbMat);
 
-  // 3. Paddock/Runway Painted Markings
   const lineMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
+    color: 0xe2e8f0,
     roughness: 0.75,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -289,16 +365,16 @@ function buildExpansionReserveZone(
   });
   disposables.push(lineMat);
 
-  for (let z = bounds.minZ + 80; z <= bounds.maxZ - 80; z += 90) {
-    const lineGeo = new THREE.PlaneGeometry(w - 60, 1.2);
+  for (let z = bounds.minZ + 110; z <= bounds.maxZ - 110; z += 110) {
+    const lineGeo = new THREE.PlaneGeometry(w - 80, 1.2);
     lineGeo.rotateX(-Math.PI / 2);
     const line = new THREE.Mesh(lineGeo, lineMat);
-    line.position.set(bounds.centerX, 0.24, z);
+    line.position.set(bounds.centerX, 0.22, z);
     group.add(line);
     disposables.push(lineGeo);
   }
 
-  // 4. Large Entrance Overhead Arch Sign: "EXPANSION ZONE - READY FOR YOUR NEXT UPLOADS"
+  // Entrance Overhead Steel Arch Gate
   const archPillarGeo = new THREE.BoxGeometry(1.6, 11, 1.6);
   const archBeamGeo = new THREE.BoxGeometry(44, 2.8, 2.2);
   const steelMat = new THREE.MeshStandardMaterial({
@@ -309,7 +385,7 @@ function buildExpansionReserveZone(
   disposables.push(archPillarGeo, archBeamGeo, steelMat);
 
   const archGroup = new THREE.Group();
-  archGroup.position.set(bounds.centerX, 0, bounds.maxZ - 12);
+  archGroup.position.set(bounds.centerX, 0, bounds.maxZ - 10);
   const pL = new THREE.Mesh(archPillarGeo, steelMat);
   pL.position.set(-20, 5.5, 0);
   pL.castShadow = !isSoftwareGl;
@@ -322,78 +398,18 @@ function buildExpansionReserveZone(
   archGroup.add(pL, pR, beam);
   group.add(archGroup);
 
-  // Connecting Feeder Tie-Roads linking Expansion Zone to Grand Highway (matches TIE_ROAD_CORRIDORS)
-  const tieRoadMat = new THREE.MeshStandardMaterial({
-    color: 0x272c35,
-    roughness: 0.82,
-    metalness: 0.05,
-  });
-  disposables.push(tieRoadMat);
-
-  // Link Eastward to North Highway (Z = -1580, from X = -600 to X = 0)
-  const linkEastGeo = new THREE.PlaneGeometry(600, 22);
-  linkEastGeo.rotateX(-Math.PI / 2);
-  const linkEast = new THREE.Mesh(linkEastGeo, tieRoadMat);
-  linkEast.position.set(-300, 0.21, bounds.centerZ);
-  linkEast.receiveShadow = true;
-  group.add(linkEast);
-
-  // Link Southward toward Nürburgring & West Highway (X = -1050, Z = -1130 to -890)
-  const linkSouthGeo = new THREE.PlaneGeometry(22, 245);
-  linkSouthGeo.rotateX(-Math.PI / 2);
-  const linkSouth = new THREE.Mesh(linkSouthGeo, tieRoadMat);
-  linkSouth.position.set(bounds.centerX, 0.21, -1012);
-  linkSouth.receiveShadow = true;
-  group.add(linkSouth);
-  disposables.push(linkEastGeo, linkSouthGeo);
-
-  root.add(group);
-}
-
-/**
- * Builds ground transition aprons under each circuit zone so GLB tracks sit flush
- * on the terrain with zero floating gaps or exposed seams at tie-road junctions.
- */
-function buildCircuitGroundAprons(
-  root: THREE.Group,
-  disposables: Array<{ dispose: () => void }>,
-): void {
-  const group = new THREE.Group();
-  group.name = 'circuit-ground-aprons';
-
-  const apronMat = new THREE.MeshStandardMaterial({
-    color: 0x2a3129,
-    roughness: 0.94,
-    metalness: 0.02,
-  });
-  disposables.push(apronMat);
-
-  const zones = [
-    SPA_2022_BOUNDS,
-    SPA_1992_BOUNDS,
-    NURBURGRING_BOUNDS,
-    SHANGHAI_BOUNDS,
-    SUZUKA_BOUNDS,
-  ];
-  zones.forEach((b) => {
-    const w = b.maxX - b.minX + 40;
-    const d = b.maxZ - b.minZ + 40;
-    const geo = new THREE.PlaneGeometry(w, d);
-    geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, apronMat);
-    mesh.position.set(b.centerX, 0.08, b.centerZ);
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    disposables.push(geo);
-  });
-
   root.add(group);
 }
 
 export function buildCircuitsManager(
   maxAnisotropy: number,
   isSoftwareGl: boolean,
-  onProgress?: (loaded: number, total: number, name: string) => void,
+  onProgress?: (
+    loaded: number,
+    total: number,
+    name: string,
+    info?: { seattleReady: boolean; skyscrapersReady: boolean },
+  ) => void,
 ): CircuitsManagerHandle {
   const root = new THREE.Group();
   root.name = 'circuits-manager-root';
@@ -405,7 +421,7 @@ export function buildCircuitsManager(
     baseColor: THREE.Color;
   }> = [];
 
-  // Spatial hash collision grid for all loaded circuits
+  // Compact Spatial Hash Collision Grid
   const roadTriData: number[] = [];
   const wallTriData: number[] = [];
   const roadGrid = new Map<number, number[]>();
@@ -426,6 +442,8 @@ export function buildCircuitsManager(
     const cx1 = Math.floor(maxX / CELL_SIZE);
     const cz0 = Math.floor(minZ / CELL_SIZE);
     const cz1 = Math.floor(maxZ / CELL_SIZE);
+    // Avoid catastrophic map blowup on huge outlier triangles
+    if ((cx1 - cx0) * (cz1 - cz0) > 64) return;
     for (let cx = cx0; cx <= cx1; cx++) {
       for (let cz = cz0; cz <= cz1; cz++) {
         const key = cellHash(cx, cz);
@@ -469,18 +487,225 @@ export function buildCircuitsManager(
     );
   };
 
-  // Build the Big Open Expansion Zone and ground transition aprons immediately
+  // Build Expansion Zone & tire-wall/entry patches immediately (zero giant grey slabs!)
   buildExpansionReserveZone(root, disposables, isSoftwareGl);
-  buildCircuitGroundAprons(root, disposables);
+  buildTireBarriersAndEntryPads(root, disposables);
 
+  let disposed = false;
   let loadedCount = 0;
+  let seattleReady = false;
+  let skyscrapersReady = false;
   const totalCount = UPLOADED_TRACK_SPECS.length;
-  const loader = new GLTFLoader();
 
-  // Async progressive track streamer
-  const loadTrack = async (spec: WorldTrackSpec): Promise<void> => {
+  const draco = new DRACOLoader();
+  draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco);
+
+  const processLoadedObject = (
+    objRoot: THREE.Object3D,
+    maxSampleTrisPerObject: number,
+    mapCollector?: { roadTris: number[]; wallTris: number[] },
+  ) => {
+    const meshes: THREE.Mesh[] = [];
+    let totalObjTris = 0;
+    objRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = !isSoftwareGl;
+        mesh.receiveShadow = !isSoftwareGl;
+        disposables.push(mesh.geometry);
+
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          disposables.push(m);
+          if ('map' in m && m.map) {
+            const tex = m.map as THREE.Texture;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = Math.min(maxAnisotropy, 2);
+            tex.needsUpdate = true;
+            disposables.push(tex);
+          }
+          if ('color' in m && m.color) {
+            trackedMaterials.push({
+              material: m as THREE.MeshStandardMaterial,
+              baseColor: (m as THREE.MeshStandardMaterial).color.clone(),
+            });
+          }
+        });
+
+        const geo = mesh.geometry;
+        const pos = geo.attributes.position;
+        if (pos) {
+          const index = geo.index;
+          totalObjTris += index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+          meshes.push(mesh);
+        }
+      }
+    });
+
+    // Safe uniform stride sampling so 1.3M-triangle circuits take < 15ms and < 5MB RAM!
+    const sampleStep = Math.max(1, Math.floor(totalObjTris / maxSampleTrisPerObject));
+
+    for (const mesh of meshes) {
+      const geo = mesh.geometry;
+      const pos = geo.attributes.position;
+      const index = geo.index;
+      const mw = mesh.matrixWorld;
+      const triTotal = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+
+      for (let t = 0; t < triTotal; t += sampleStep) {
+        const i0 = index ? index.getX(t * 3) : t * 3;
+        const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+
+        _triA.fromBufferAttribute(pos, i0).applyMatrix4(mw);
+        _triB.fromBufferAttribute(pos, i1).applyMatrix4(mw);
+        _triC.fromBufferAttribute(pos, i2).applyMatrix4(mw);
+
+        _triAB.subVectors(_triB, _triA);
+        _triAC.subVectors(_triC, _triA);
+        _triN.crossVectors(_triAB, _triAC);
+        const lenSq = _triN.lengthSq();
+        if (lenSq < 1e-7) continue;
+        _triN.multiplyScalar(1 / Math.sqrt(lenSq));
+
+        if (_triN.y >= 0.55) {
+          pushTri(
+            roadTriData,
+            roadGrid,
+            _triA.x, _triA.y, _triA.z,
+            _triB.x, _triB.y, _triB.z,
+            _triC.x, _triC.y, _triC.z,
+            _triN.x, _triN.y, _triN.z,
+          );
+          mapCollector?.roadTris.push(
+            _triA.x, _triA.y, _triA.z,
+            _triB.x, _triB.y, _triB.z,
+            _triC.x, _triC.y, _triC.z,
+            _triN.x, _triN.y, _triN.z,
+            Math.min(_triA.y, _triB.y, _triC.y),
+            Math.max(_triA.y, _triB.y, _triC.y),
+          );
+        } else if (Math.abs(_triN.y) < 0.55 && Math.max(_triA.y, _triB.y, _triC.y) >= 0.3) {
+          pushTri(
+            wallTriData,
+            wallGrid,
+            _triA.x, _triA.y, _triA.z,
+            _triB.x, _triB.y, _triB.z,
+            _triC.x, _triC.y, _triC.z,
+            _triN.x, _triN.y, _triN.z,
+          );
+          mapCollector?.wallTris.push(
+            _triA.x, _triA.y, _triA.z,
+            _triB.x, _triB.y, _triB.z,
+            _triC.x, _triC.y, _triC.z,
+            _triN.x, _triN.y, _triN.z,
+            Math.min(_triA.y, _triB.y, _triC.y),
+            Math.max(_triA.y, _triB.y, _triC.y),
+          );
+        }
+      }
+    }
+  };
+
+  // 1. Load 3 London Skyscrapers (1 model fetch cloned x3 across City 1, City 2, City 3)
+  const loadLondonSkyscrapers = async (): Promise<void> => {
+    try {
+      const gltf = await loader.loadAsync(LONDON_SKYSCRAPER_URL);
+      if (disposed) return;
+      const baseScene = gltf.scene;
+      baseScene.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(baseScene);
+      const rawSize = rawBox.getSize(new THREE.Vector3());
+      const rawCenter = rawBox.getCenter(new THREE.Vector3());
+
+      for (const loc of LONDON_SKYSCRAPER_LOCATIONS) {
+        const clone = baseScene.clone(true);
+        const scale = loc.targetHeight / Math.max(rawSize.y, 1);
+        const wrapper = new THREE.Group();
+        wrapper.name = loc.id;
+        clone.scale.setScalar(scale);
+        clone.position.set(
+          -rawCenter.x * scale,
+          0.2 - rawBox.min.y * scale,
+          -rawCenter.z * scale,
+        );
+        wrapper.rotation.y = loc.rotY;
+        wrapper.position.set(loc.x, 0, loc.z);
+        wrapper.add(clone);
+        root.add(wrapper);
+        wrapper.updateMatrixWorld(true);
+        processLoadedObject(wrapper, 8000);
+      }
+      skyscrapersReady = true;
+      onProgress?.(loadedCount, totalCount, 'London Skyscrapers', {
+        seattleReady,
+        skyscrapersReady,
+      });
+    } catch (err) {
+      console.warn('London skyscraper stream warning:', err);
+    }
+  };
+
+  // 2. Load Seattle Circuit into cleared City 2 SE block
+  const loadSeattleCircuit = async (): Promise<void> => {
+    try {
+      const gltf = await loader.loadAsync(SEATTLE_CIRCUIT_URL);
+      if (disposed) return;
+      const scene = gltf.scene;
+      scene.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(scene);
+      const rawSize = rawBox.getSize(new THREE.Vector3());
+      const rawCenter = rawBox.getCenter(new THREE.Vector3());
+      const span = SEATTLE_CIRCUIT_BOUNDS.maxX - SEATTLE_CIRCUIT_BOUNDS.minX;
+      const scale = span / Math.max(rawSize.x, rawSize.z, 1);
+
+      const wrapper = new THREE.Group();
+      wrapper.name = 'seattle';
+      scene.scale.setScalar(scale);
+      scene.position.set(
+        -rawCenter.x * scale,
+        0.24 - rawBox.min.y * scale,
+        -rawCenter.z * scale,
+      );
+      wrapper.position.set(SEATTLE_CIRCUIT_BOUNDS.centerX, 0, SEATTLE_CIRCUIT_BOUNDS.centerZ);
+      wrapper.add(scene);
+      root.add(wrapper);
+      wrapper.updateMatrixWorld(true);
+
+      const mapCollector = { roadTris: [] as number[], wallTris: [] as number[] };
+      processLoadedObject(wrapper, 22000, mapCollector);
+      mapFeatures.push({
+        id: 'seattle',
+        name: 'Seattle Circuit',
+        color: '#f97316',
+        roadTriangles: new Float32Array(mapCollector.roadTris),
+        wallTriangles: new Float32Array(mapCollector.wallTris),
+        triStride: TRI_STRIDE,
+      });
+      seattleReady = true;
+      onProgress?.(loadedCount, totalCount, 'Seattle Circuit', {
+        seattleReady,
+        skyscrapersReady,
+      });
+    } catch (err) {
+      console.warn('Seattle circuit stream warning:', err);
+    }
+  };
+
+  // 3. Sequential Queue for the 5 Uploaded Hugging Face Tracks (supports click-to-prioritize)
+  const pendingQueue: WorldTrackSpec[] = [...UPLOADED_TRACK_SPECS];
+  const startedIds = new Set<string>();
+  let queueRunning = false;
+
+  const loadSingleTrack = async (spec: WorldTrackSpec): Promise<void> => {
+    if (disposed) return;
     try {
       const gltf = await loader.loadAsync(spec.url);
+      if (disposed) return;
+
       const scene = gltf.scene;
       scene.updateMatrixWorld(true);
 
@@ -491,7 +716,6 @@ export function buildCircuitsManager(
       const maxRawXZ = Math.max(rawSize.x, rawSize.z, 1);
       const scale = spec.targetSpan / maxRawXZ;
 
-      // Center & scale scene around origin before rotating in wrapper so rotation stays centered
       const wrapper = new THREE.Group();
       wrapper.name = spec.id;
       scene.scale.setScalar(scale);
@@ -507,152 +731,54 @@ export function buildCircuitsManager(
       root.add(wrapper);
       wrapper.updateMatrixWorld(true);
 
-      const trackRoadTris: number[] = [];
-      const trackWallTris: number[] = [];
-
-      // Process meshes, materials, and extract road & barrier collision triangles
-      scene.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const mesh = obj as THREE.Mesh;
-          mesh.castShadow = !isSoftwareGl;
-          mesh.receiveShadow = !isSoftwareGl;
-          disposables.push(mesh.geometry);
-
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          mats.forEach((m) => {
-            if (!m) return;
-            disposables.push(m);
-            if ('map' in m && m.map) {
-              const tex = m.map as THREE.Texture;
-              tex.colorSpace = THREE.SRGBColorSpace;
-              tex.anisotropy = Math.min(maxAnisotropy, 4);
-              tex.needsUpdate = true;
-              disposables.push(tex);
-            }
-            if ('color' in m && m.color) {
-              trackedMaterials.push({
-                material: m as THREE.MeshStandardMaterial,
-                baseColor: (m as THREE.MeshStandardMaterial).color.clone(),
-              });
-            }
-          });
-
-          const geo = mesh.geometry;
-          const pos = geo.attributes.position;
-          if (!pos) return;
-          const index = geo.index;
-          const mw = mesh.matrixWorld;
-          const triTotal = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
-
-          for (let t = 0; t < triTotal; t++) {
-            const i0 = index ? index.getX(t * 3) : t * 3;
-            const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
-            const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
-
-            _triA.fromBufferAttribute(pos, i0).applyMatrix4(mw);
-            _triB.fromBufferAttribute(pos, i1).applyMatrix4(mw);
-            _triC.fromBufferAttribute(pos, i2).applyMatrix4(mw);
-
-            _triAB.subVectors(_triB, _triA);
-            _triAC.subVectors(_triC, _triA);
-            _triN.crossVectors(_triAB, _triAC);
-            const lenSq = _triN.lengthSq();
-            if (lenSq < 1e-7) continue;
-            _triN.multiplyScalar(1 / Math.sqrt(lenSq));
-
-            if (_triN.y >= 0.55) {
-              // Road / Track surface
-              pushTri(
-                roadTriData,
-                roadGrid,
-                _triA.x,
-                _triA.y,
-                _triA.z,
-                _triB.x,
-                _triB.y,
-                _triB.z,
-                _triC.x,
-                _triC.y,
-                _triC.z,
-                _triN.x,
-                _triN.y,
-                _triN.z,
-              );
-              trackRoadTris.push(
-                _triA.x,
-                _triA.y,
-                _triA.z,
-                _triB.x,
-                _triB.y,
-                _triB.z,
-                _triC.x,
-                _triC.y,
-                _triC.z,
-                _triN.x,
-                _triN.y,
-                _triN.z,
-                Math.min(_triA.y, _triB.y, _triC.y),
-                Math.max(_triA.y, _triB.y, _triC.y),
-              );
-            } else if (Math.abs(_triN.y) < 0.55 && Math.max(_triA.y, _triB.y, _triC.y) >= 0.3) {
-              // Barrier / Wall / Grandstand
-              pushTri(
-                wallTriData,
-                wallGrid,
-                _triA.x,
-                _triA.y,
-                _triA.z,
-                _triB.x,
-                _triB.y,
-                _triB.z,
-                _triC.x,
-                _triC.y,
-                _triC.z,
-                _triN.x,
-                _triN.y,
-                _triN.z,
-              );
-              trackWallTris.push(
-                _triA.x,
-                _triA.y,
-                _triA.z,
-                _triB.x,
-                _triB.y,
-                _triB.z,
-                _triC.x,
-                _triC.y,
-                _triC.z,
-                _triN.x,
-                _triN.y,
-                _triN.z,
-                Math.min(_triA.y, _triB.y, _triC.y),
-                Math.max(_triA.y, _triB.y, _triC.y),
-              );
-            }
-          }
-        }
-      });
+      const mapCollector = { roadTris: [] as number[], wallTris: [] as number[] };
+      processLoadedObject(wrapper, 22000, mapCollector);
 
       mapFeatures.push({
         id: spec.id,
         name: spec.name,
         color: spec.color,
-        roadTriangles: new Float32Array(trackRoadTris),
-        wallTriangles: new Float32Array(trackWallTris),
+        roadTriangles: new Float32Array(mapCollector.roadTris),
+        wallTriangles: new Float32Array(mapCollector.wallTris),
         triStride: TRI_STRIDE,
       });
 
       loadedCount += 1;
-      onProgress?.(loadedCount, totalCount, spec.name);
+      onProgress?.(loadedCount, totalCount, spec.name, {
+        seattleReady,
+        skyscrapersReady,
+      });
     } catch (err) {
       console.warn(`Could not stream track ${spec.name}:`, err);
     }
   };
 
-  // Launch parallel background loads for all 5 circuits
-  UPLOADED_TRACK_SPECS.forEach((spec) => {
-    loadTrack(spec);
-  });
+  const runQueue = async (): Promise<void> => {
+    if (queueRunning) return;
+    queueRunning = true;
+
+    // First bring in Seattle Circuit & 3 London Skyscrapers (fast ~2s)
+    await Promise.all([loadLondonSkyscrapers(), loadSeattleCircuit()]);
+
+    // Then stream each uploaded Hugging Face circuit cleanly 1 at a time
+    while (!disposed && pendingQueue.length > 0) {
+      const nextSpec = pendingQueue.shift()!;
+      if (startedIds.has(nextSpec.id)) continue;
+      startedIds.add(nextSpec.id);
+      await loadSingleTrack(nextSpec);
+    }
+    queueRunning = false;
+  };
+
+  void runQueue();
+
+  const prioritizeTrack = (zoneId: WorldZoneId): void => {
+    const idx = pendingQueue.findIndex((s) => s.id === zoneId);
+    if (idx > 0) {
+      const [spec] = pendingQueue.splice(idx, 1);
+      pendingQueue.unshift(spec);
+    }
+  };
 
   const sampleGroundHeight = (
     x: number,
@@ -806,10 +932,9 @@ export function buildCircuitsManager(
 
   const raycastCircuit = (
     origin: THREE.Vector3,
-    direction: THREE.Vector3,
-    maxDistance = 300,
+    _direction: THREE.Vector3,
+    _maxDistance = 300,
   ): CircuitRaycastHit | null => {
-    // Basic fast ground raycast
     const ground = sampleGroundHeight(origin.x, origin.z, origin.y);
     if (ground.hit) {
       return {
@@ -823,16 +948,23 @@ export function buildCircuitsManager(
   };
 
   const collider: WorldCollisionSystem = {
-    isReady: () => loadedCount > 0,
+    isReady: () => seattleReady || skyscrapersReady || loadedCount > 0,
     isInsideCircuit: (x: number, z: number, margin = 20) =>
-      [SPA_2022_BOUNDS, SPA_1992_BOUNDS, NURBURGRING_BOUNDS, SHANGHAI_BOUNDS, SUZUKA_BOUNDS].some(
+      [
+        SEATTLE_CIRCUIT_BOUNDS,
+        SPA_1992_BOUNDS,
+        SUZUKA_BOUNDS,
+        NURBURGRING_BOUNDS,
+        SHANGHAI_BOUNDS,
+        SPA_2022_BOUNDS,
+      ].some(
         (b) =>
           x >= b.minX - margin &&
           x <= b.maxX + margin &&
           z >= b.minZ - margin &&
           z <= b.maxZ + margin,
       ),
-    getCircuitBounds: () => SPA_2022_BOUNDS,
+    getCircuitBounds: () => SEATTLE_CIRCUIT_BOUNDS,
     sampleGroundHeight,
     resolveSphereCollision,
     raycastCircuit,
@@ -849,13 +981,14 @@ export function buildCircuitsManager(
     getLoadedCount: () => loadedCount,
     getTotalCount: () => totalCount,
     getTrackMapFeatures: () => mapFeatures,
+    prioritizeTrack,
     updateLighting: (daylight: number, storm: number) => {
-      const brightness = (0.34 + daylight * 0.66) * (1 - storm * 0.16);
+      const brightness = (0.55 + daylight * 0.45) * (1 - storm * 0.14);
       const coolShift = 1 - daylight;
       _tmpTint.setRGB(
-        brightness * (1 - coolShift * 0.12),
-        brightness * (1 - coolShift * 0.05),
-        brightness * (1 + coolShift * 0.08),
+        brightness * (1 - coolShift * 0.08),
+        brightness * (1 - coolShift * 0.03),
+        brightness * (1 + coolShift * 0.06),
       );
       for (let i = 0; i < trackedMaterials.length; i++) {
         const rec = trackedMaterials[i];
@@ -863,6 +996,8 @@ export function buildCircuitsManager(
       }
     },
     dispose: () => {
+      disposed = true;
+      draco.dispose();
       disposables.forEach((d) => d.dispose());
     },
   };

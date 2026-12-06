@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Building2,
+  CloudRain,
   Crosshair,
   Eye,
   EyeOff,
   Flag,
   Fuel,
+  Gamepad2,
   Minus,
   Navigation,
   Palmtree,
   Plus,
+  Trophy,
   Wrench,
   X,
 } from 'lucide-react';
@@ -33,17 +37,21 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: 1050,
-  z: -560,
-  camX: 680,
-  camZ: -220,
+  x: -700,
+  z: 0,
+  camX: -645,
+  camZ: 175,
   yaw: 0,
 };
 
 function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
   const cls = 'h-3 w-3 text-white';
   switch (category) {
+    case 'city':
+    case 'tower':
+      return <Building2 className={cls} />;
     case 'circuit':
+    case 'race':
       return <Flag className={cls} />;
     case 'expansion':
       return <Plus className={cls} />;
@@ -51,6 +59,12 @@ function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
       return <Fuel className={cls} />;
     case 'garage':
       return <Wrench className={cls} />;
+    case 'football':
+      return <Trophy className={cls} />;
+    case 'gaming':
+      return <Gamepad2 className={cls} />;
+    case 'village':
+      return <CloudRain className={cls} />;
     case 'island':
     default:
       return <Palmtree className={cls} />;
@@ -73,10 +87,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
-    centerX: 1050,
-    centerZ: -560,
-    targetCenterX: 1050,
-    targetCenterZ: -560,
+    centerX: -700,
+    centerZ: 0,
+    targetCenterX: -700,
+    targetCenterZ: 0,
     zoom: 1.0,
     targetZoom: 1.0,
     dragging: false,
@@ -87,11 +101,11 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake or refresh the offscreen 2048x2048 real-world map whenever circuits finish streaming
+  // Bake or refresh the offscreen 2048x2048 real-world map whenever circuits/skyscrapers finish streaming
   useEffect(() => {
     const features = engineRef.current?.getCircuitMapFeatures() ?? null;
     bakedMapRef.current = bakeWorldMapCanvas(features);
-  }, [engineRef, stats.circuitLoaded, stats.skyscrapersLoaded]);
+  }, [engineRef, stats.circuitLoaded, stats.skyscrapersLoaded, stats.loadedTracks]);
 
   // Keyboard shortcuts: M toggles map, Escape closes map
   useEffect(() => {
