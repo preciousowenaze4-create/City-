@@ -10,6 +10,7 @@ import {
 
 export interface CustomDistrictsHandle {
   root: THREE.Group;
+  waitUntilReady: Promise<void>;
   dispose: () => void;
 }
 
@@ -18,6 +19,7 @@ export interface StreamCustomDistrictsOptions {
   isSoftwareGl: boolean;
   onDistrictReady: (id: WorldZoneId, group: THREE.Group) => void;
   onProgress?: (loadedCount: number, totalCount: number) => void;
+  onByteProgress?: (loadedBytes: number, totalBytes: number) => void;
   onDistrictError?: (id: WorldZoneId, error: Error) => void;
 }
 
@@ -30,6 +32,16 @@ interface PreparedDistrictTemplate {
     receiveShadow: boolean;
   }>;
 }
+
+// Known exact byte sizes for the 6 unique Supabase district GLBs so 1..100 progress is smooth even if lengthComputable is false
+const EXPECTED_BYTES: Record<string, number> = {
+  burgerpiz: 11_956_532,
+  diner: 9_355_968,
+  laundry_main: 7_861_200,
+  laundry_props: 6_311_948,
+  tacos: 12_084_892,
+  trailer_park: 19_554_384,
+};
 
 function getHierarchicalName(obj: THREE.Object3D): string {
   const parts: string[] = [];
@@ -55,7 +67,6 @@ function shouldSkipMesh(
     if (/^terrain\.00[12]|\/terrain\.00[12]|cables_black/i.test(fullName)) {
       return true;
     }
-    // Strip any far-off terrain spikes/cables extending beyond the park core
     const center = worldBox.getCenter(new THREE.Vector3());
     const size = worldBox.getSize(new THREE.Vector3());
     if (
@@ -85,7 +96,6 @@ function sanitizeAndCollectMaterial(
     transmissionMap?: THREE.Texture | null;
   };
 
-  // Convert expensive KHR_materials_transmission glass into zero-lag reflective alpha glass
   if ('transmission' in std && typeof std.transmission === 'number' && std.transmission > 0) {
     std.transmission = 0;
     std.transparent = true;
@@ -163,26 +173,67 @@ function flipWindingAndNormals(nonIdx: THREE.BufferGeometry): void {
   swapAttr(nonIdx.attributes.color);
 }
 
+function toFloat32Attribute(
+  attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  targetSize: number,
+  start = 0,
+  end = attr.count,
+): THREE.Float32BufferAttribute {
+  const count = Math.max(0, end - start);
+  const out = new Float32Array(count * targetSize);
+  for (let i = 0; i < count; i++) {
+    const srcIdx = start + i;
+    const base = i * targetSize;
+    out[base] = attr.getX(srcIdx);
+    if (targetSize >= 2) out[base + 1] = attr.getY(srcIdx);
+    if (targetSize >= 3) out[base + 2] = attr.getZ(srcIdx);
+    if (targetSize >= 4) out[base + 3] = attr.getW(srcIdx);
+  }
+  return new THREE.Float32BufferAttribute(out, targetSize);
+}
+
+function normalizeGeometryAttributes(
+  geo: THREE.BufferGeometry,
+  uvSize: number,
+  colorSize: number,
+): void {
+  const attrNames = Object.keys(geo.attributes);
+  for (let i = 0; i < attrNames.length; i++) {
+    const key = attrNames[i];
+    if (key === 'position' || key === 'normal') continue;
+    if (key === 'uv' && uvSize > 0) continue;
+    if (key === 'color' && colorSize > 0) continue;
+    geo.deleteAttribute(key);
+  }
+
+  const pos = geo.attributes.position;
+  if (pos) {
+    geo.setAttribute('position', toFloat32Attribute(pos, 3));
+  }
+  const norm = geo.attributes.normal;
+  if (norm) {
+    geo.setAttribute('normal', toFloat32Attribute(norm, 3));
+  }
+  if (uvSize > 0 && geo.attributes.uv) {
+    geo.setAttribute('uv', toFloat32Attribute(geo.attributes.uv, 2));
+  }
+  if (colorSize > 0 && geo.attributes.color) {
+    geo.setAttribute('color', toFloat32Attribute(geo.attributes.color, colorSize));
+  }
+}
+
 function prepareBakedGeometry(
   sourceGeo: THREE.BufferGeometry,
   worldMatrix: THREE.Matrix4,
-  keepUv: boolean,
-  keepColor: boolean,
+  uvSize: number,
+  colorSize: number,
 ): THREE.BufferGeometry | null {
   if (!sourceGeo.attributes.position || sourceGeo.attributes.position.count === 0) {
     return null;
   }
 
   const nonIdx = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
-  // Strip any incompatible optional attributes before merging
-  const attrNames = Object.keys(nonIdx.attributes);
-  for (let i = 0; i < attrNames.length; i++) {
-    const key = attrNames[i];
-    if (key === 'position' || key === 'normal') continue;
-    if (key === 'uv' && keepUv) continue;
-    if (key === 'color' && keepColor) continue;
-    nonIdx.deleteAttribute(key);
-  }
+  normalizeGeometryAttributes(nonIdx, uvSize, colorSize);
 
   nonIdx.applyMatrix4(worldMatrix);
   if (worldMatrix.determinant() < 0) {
@@ -200,8 +251,9 @@ async function loadAndMergeTemplate(
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   disposables: Set<{ dispose: () => void }>,
+  onDownloadProgress?: (evt: ProgressEvent<EventTarget>) => void,
 ): Promise<PreparedDistrictTemplate> {
-  const gltf = await loader.loadAsync(spec.url);
+  const gltf = await loader.loadAsync(spec.url, onDownloadProgress);
   const rawScene = gltf.scene;
   rawScene.updateMatrixWorld(true);
 
@@ -225,7 +277,7 @@ async function loadAndMergeTemplate(
   });
 
   for (let i = 0; i < meshes.length; i++) {
-    if (i > 0 && i % 120 === 0) {
+    if (i > 0 && i % 140 === 0) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
     }
 
@@ -245,10 +297,9 @@ async function loadAndMergeTemplate(
     const primaryMat = mats[0];
     if (!primaryMat) continue;
 
-    // Handle multi-material sub-meshes via groups if present, otherwise fast whole-mesh path
     const geo = mesh.geometry;
-    const hasUv = Boolean(geo.attributes.uv);
-    const hasColor = Boolean(geo.attributes.color);
+    const uvSize = geo.attributes.uv ? 2 : 0;
+    const colorSize = geo.attributes.color ? geo.attributes.color.itemSize : 0;
 
     if (mats.length > 1 && geo.groups.length > 0 && geo.index) {
       const nonIdxFull = geo.toNonIndexed();
@@ -262,38 +313,33 @@ async function loadAndMergeTemplate(
         if (end <= start) continue;
 
         const subGeo = new THREE.BufferGeometry();
-        const posArr = (nonIdxFull.attributes.position.array as Float32Array).slice(
-          start * 3,
-          end * 3,
+        subGeo.setAttribute(
+          'position',
+          toFloat32Attribute(nonIdxFull.attributes.position, 3, start, end),
         );
-        subGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
         if (nonIdxFull.attributes.normal) {
-          const normArr = (nonIdxFull.attributes.normal.array as Float32Array).slice(
-            start * 3,
-            end * 3,
+          subGeo.setAttribute(
+            'normal',
+            toFloat32Attribute(nonIdxFull.attributes.normal, 3, start, end),
           );
-          subGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
         }
-        if (hasUv && nonIdxFull.attributes.uv) {
-          const uvArr = (nonIdxFull.attributes.uv.array as Float32Array).slice(
-            start * 2,
-            end * 2,
+        if (uvSize > 0 && nonIdxFull.attributes.uv) {
+          subGeo.setAttribute(
+            'uv',
+            toFloat32Attribute(nonIdxFull.attributes.uv, 2, start, end),
           );
-          subGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
         }
-        if (hasColor && nonIdxFull.attributes.color) {
-          const stride = nonIdxFull.attributes.color.itemSize;
-          const colArr = (nonIdxFull.attributes.color.array as Float32Array).slice(
-            start * stride,
-            end * stride,
+        if (colorSize > 0 && nonIdxFull.attributes.color) {
+          subGeo.setAttribute(
+            'color',
+            toFloat32Attribute(nonIdxFull.attributes.color, colorSize, start, end),
           );
-          subGeo.setAttribute('color', new THREE.BufferAttribute(colArr, stride));
         }
-        const baked = prepareBakedGeometry(subGeo, mesh.matrixWorld, hasUv, hasColor);
+        const baked = prepareBakedGeometry(subGeo, mesh.matrixWorld, uvSize, colorSize);
         subGeo.dispose();
         if (!baked) continue;
 
-        const key = `${mat.uuid}|${hasUv ? 1 : 0}|${hasColor ? 1 : 0}|${isGroundOrRoad ? 1 : 0}`;
+        const key = `${mat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
         let bucket = buckets.get(key);
         if (!bucket) {
           bucket = { material: mat, geos: [], isGroundOrRoad };
@@ -304,9 +350,9 @@ async function loadAndMergeTemplate(
       nonIdxFull.dispose();
     } else {
       sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, disposables);
-      const baked = prepareBakedGeometry(geo, mesh.matrixWorld, hasUv, hasColor);
+      const baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
-      const key = `${primaryMat.uuid}|${hasUv ? 1 : 0}|${hasColor ? 1 : 0}|${isGroundOrRoad ? 1 : 0}`;
+      const key = `${primaryMat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
       let bucket = buckets.get(key);
       if (!bucket) {
         bucket = { material: primaryMat, geos: [], isGroundOrRoad };
@@ -324,41 +370,49 @@ async function loadAndMergeTemplate(
 
   for (const bucket of buckets.values()) {
     if (bucket.geos.length === 0) continue;
-    const merged =
-      bucket.geos.length === 1
-        ? bucket.geos[0]
-        : mergeGeometries(bucket.geos, false);
 
-    if (bucket.geos.length > 1) {
-      bucket.geos.forEach((g) => g.dispose());
-    }
-    if (!merged) continue;
-
-    merged.computeBoundingBox();
-    merged.computeBoundingSphere();
-    if (merged.boundingBox) {
-      box.copy(merged.boundingBox);
-      box.getSize(size);
+    let finalGeos: THREE.BufferGeometry[];
+    if (bucket.geos.length === 1) {
+      finalGeos = [bucket.geos[0]];
     } else {
-      size.set(0, 0, 0);
+      const merged = mergeGeometries(bucket.geos, false);
+      if (merged) {
+        bucket.geos.forEach((g) => g.dispose());
+        finalGeos = [merged];
+      } else {
+        // Fallback so zero meshes are ever dropped if attributes differ unexpectedly
+        finalGeos = bucket.geos;
+      }
     }
 
-    disposables.add(merged);
+    for (let j = 0; j < finalGeos.length; j++) {
+      const partGeo = finalGeos[j];
+      partGeo.computeBoundingBox();
+      partGeo.computeBoundingSphere();
+      if (partGeo.boundingBox) {
+        box.copy(partGeo.boundingBox);
+        box.getSize(size);
+      } else {
+        size.set(0, 0, 0);
+      }
 
-    const height = size.y;
-    const maxHoriz = Math.max(size.x, size.z);
-    const castShadow =
-      !isSoftwareGl &&
-      !bucket.isGroundOrRoad &&
-      height >= 1.8 &&
-      maxHoriz < 140;
+      disposables.add(partGeo);
 
-    parts.push({
-      geometry: merged,
-      material: bucket.material,
-      castShadow,
-      receiveShadow: true,
-    });
+      const height = size.y;
+      const maxHoriz = Math.max(size.x, size.z);
+      const castShadow =
+        !isSoftwareGl &&
+        !bucket.isGroundOrRoad &&
+        height >= 1.8 &&
+        maxHoriz < 140;
+
+      parts.push({
+        geometry: partGeo,
+        material: bucket.material,
+        castShadow,
+        receiveShadow: true,
+      });
+    }
   }
 
   return { spec, parts };
@@ -370,8 +424,6 @@ function addLocalEdgeCompletionProps(
   disposables: Set<{ dispose: () => void }>,
 ): void {
   if (dedupeKey === 'laundry_main') {
-    // Bridge the 14m road gap between Terrain_Road_0 (x=119.5) and Terrain.001_Road_0 (x=133.7)
-    // and widen Terrain.001_Road_0 from 7.9m to 14.8m
     const roadMat = new THREE.MeshStandardMaterial({
       color: 0x393d44,
       roughness: 0.84,
@@ -404,7 +456,6 @@ function addLocalEdgeCompletionProps(
     disposables.add(bridgeGeo);
     disposables.add(curbGeo);
   } else if (dedupeKey === 'diner') {
-    // Extend Diner's front Asphalt_02 apron laterally so it meets the full city block cleanly
     const apronMat = new THREE.MeshStandardMaterial({
       color: 0x3f434a,
       roughness: 0.84,
@@ -420,7 +471,6 @@ function addLocalEdgeCompletionProps(
     disposables.add(apronMat);
     disposables.add(apronGeo);
   } else if (dedupeKey === 'laundry_props') {
-    // Mature grass border pad under outer apron where flat Background cards were removed
     const grassMat = new THREE.MeshStandardMaterial({
       color: 0x627747,
       roughness: 0.92,
@@ -464,8 +514,14 @@ function instantiateDistrictGroup(
 export function streamCustomDistricts(
   options: StreamCustomDistrictsOptions,
 ): CustomDistrictsHandle {
-  const { maxAnisotropy, isSoftwareGl, onDistrictReady, onProgress, onDistrictError } =
-    options;
+  const {
+    maxAnisotropy,
+    isSoftwareGl,
+    onDistrictReady,
+    onProgress,
+    onByteProgress,
+    onDistrictError,
+  } = options;
   const root = new THREE.Group();
   root.name = 'custom_supabase_districts';
   const disposables = new Set<{ dispose: () => void }>();
@@ -477,32 +533,88 @@ export function streamCustomDistricts(
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
 
-  // Group districts by dedupeKey so identical GLBs (laundry.glb & laundry (1).glb) download once
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
+  const loadedBytesByKey = new Map<string, number>();
+  const totalBytesByKey = new Map<string, number>();
+
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const spec = CUSTOM_DISTRICTS[i];
     let list = specsByKey.get(spec.dedupeKey);
     if (!list) {
       list = [];
       specsByKey.set(spec.dedupeKey, list);
+      loadedBytesByKey.set(spec.dedupeKey, 0);
+      totalBytesByKey.set(spec.dedupeKey, EXPECTED_BYTES[spec.dedupeKey] ?? 10_000_000);
     }
     list.push(spec);
   }
 
+  const emitBytes = () => {
+    if (disposed || !onByteProgress) return;
+    let loaded = 0;
+    let total = 0;
+    loadedBytesByKey.forEach((v) => {
+      loaded += v;
+    });
+    totalBytesByKey.forEach((v) => {
+      total += v;
+    });
+    onByteProgress(loaded, Math.max(total, 1));
+  };
+
   let completedCount = 0;
   const totalCount = CUSTOM_DISTRICTS.length;
 
-  const loadPromises = Array.from(specsByKey.values()).map(async (groupSpecs) => {
-    const primarySpec = groupSpecs[0];
+  const loadWithRetry = async (
+    primarySpec: CustomDistrictSpec,
+  ): Promise<PreparedDistrictTemplate> => {
+    const key = primarySpec.dedupeKey;
+    const handleProgress = (evt: ProgressEvent<EventTarget>) => {
+      if (disposed) return;
+      const expected = totalBytesByKey.get(key) ?? 10_000_000;
+      const totalForKey = evt.lengthComputable && evt.total > 0 ? evt.total : expected;
+      totalBytesByKey.set(key, totalForKey);
+      // Reserve 8% of each asset's byte budget for DRACO decode + geometry baking
+      const clampedLoaded = Math.min(totalForKey * 0.92, evt.loaded * 0.92);
+      const prev = loadedBytesByKey.get(key) ?? 0;
+      if (clampedLoaded > prev) {
+        loadedBytesByKey.set(key, clampedLoaded);
+        emitBytes();
+      }
+    };
+
     try {
-      const template = await loadAndMergeTemplate(
+      return await loadAndMergeTemplate(
         primarySpec,
         loader,
         maxAnisotropy,
         isSoftwareGl,
         disposables,
+        handleProgress,
       );
+    } catch {
+      if (disposed) throw new Error('Disposed');
+      await new Promise<void>((r) => window.setTimeout(r, 350));
+      return loadAndMergeTemplate(
+        primarySpec,
+        loader,
+        maxAnisotropy,
+        isSoftwareGl,
+        disposables,
+        handleProgress,
+      );
+    }
+  };
+
+  const loadPromises = Array.from(specsByKey.values()).map(async (groupSpecs) => {
+    const primarySpec = groupSpecs[0];
+    const key = primarySpec.dedupeKey;
+    try {
+      const template = await loadWithRetry(primarySpec);
       if (disposed) return;
+
+      loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
+      emitBytes();
 
       for (let i = 0; i < groupSpecs.length; i++) {
         if (disposed) return;
@@ -514,20 +626,26 @@ export function streamCustomDistricts(
         onProgress?.(completedCount, totalCount);
       }
     } catch (err) {
+      // Never block world entry if a single remote asset fails after retry
+      loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
+      emitBytes();
       const error =
         err instanceof Error ? err : new Error(`Failed loading ${primarySpec.label}`);
       for (let i = 0; i < groupSpecs.length; i++) {
+        completedCount += 1;
         onDistrictError?.(groupSpecs[i].id, error);
+        onProgress?.(completedCount, totalCount);
       }
     }
   });
 
-  Promise.allSettled(loadPromises).finally(() => {
+  const waitUntilReady = Promise.allSettled(loadPromises).then(() => {
     draco.dispose();
   });
 
   return {
     root,
+    waitUntilReady,
     dispose: () => {
       disposed = true;
       disposables.forEach((d) => d.dispose());

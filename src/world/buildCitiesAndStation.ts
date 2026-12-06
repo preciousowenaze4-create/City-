@@ -15,10 +15,8 @@ import {
   CUSTOM_DISTRICTS,
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
-  isInClearedCity2Section,
   isInClearedHouseZone,
   isInCustomDistrict,
-  isLondonSkyscraperBlock,
   isOnPavedSurface,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
@@ -688,9 +686,7 @@ export function buildCitiesAndStation(
         const cz = (bz1 + bz2) * 0.5;
 
         if (
-          isInClearedCity2Section(cx, cz) ||
           isInClearedHouseZone(cx, cz) ||
-          isLondonSkyscraperBlock(cx, cz) ||
           GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28) ||
           Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28 ||
           Math.hypot(cx + 700, cz) < 24
@@ -800,7 +796,6 @@ export function buildCitiesAndStation(
       for (let zi = 0; zi < zRoads.length; zi++) {
         const rx = xRoads[xi];
         const rz = zRoads[zi];
-        if (isInClearedCity2Section(rx, rz)) continue;
         if (isInCustomDistrict(rx, rz, -10)) continue;
 
         if ((xi + zi) % 2 === 0) {
@@ -860,7 +855,7 @@ export function buildCitiesAndStation(
       for (let xi = 0; xi < xRoads.length; xi++) {
         const rx = xRoads[xi] - STREET_WIDTH * 0.5 - 2.2;
         const pz = rz - STREET_WIDTH * 0.5 - 2.2;
-        if (isInClearedCity2Section(rx, pz) || isInCustomDistrict(rx, pz, -2)) {
+        if (isInCustomDistrict(rx, pz, -2)) {
           if (linePts.length > 1) powerLinePolylines.push(linePts);
           linePts = [];
           continue;

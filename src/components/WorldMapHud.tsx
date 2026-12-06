@@ -12,6 +12,7 @@ import {
   Navigation,
   Palmtree,
   Plus,
+  Store,
   Trophy,
   Wrench,
   X,
@@ -61,6 +62,8 @@ function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
       return <Home className={cls} />;
     case 'gaming':
       return <Gamepad2 className={cls} />;
+    case 'district':
+      return <Store className={cls} />;
     case 'tower':
     case 'city':
     default:
@@ -98,11 +101,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake or refresh the offscreen 2048x2048 real-world map whenever Seattle Circuit finishes streaming
+  // Bake the offscreen 2048x2048 real-world map once on mount
   useEffect(() => {
-    const circuitData = engineRef.current?.getCircuitMapData() ?? null;
-    bakedMapRef.current = bakeWorldMapCanvas(circuitData);
-  }, [engineRef, stats.circuitLoaded]);
+    bakedMapRef.current = bakeWorldMapCanvas();
+  }, []);
 
   // Keyboard shortcuts: M toggles map, Escape closes map (ignored while typing)
   useEffect(() => {

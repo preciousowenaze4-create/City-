@@ -12,7 +12,6 @@ export type WorldZoneId =
   | 'city1'
   | 'station'
   | 'city2'
-  | 'seattle'
   | 'city3'
   | 'state4'
   | 'race'
@@ -214,64 +213,6 @@ export const PLAYSTATION_BOUNDS = {
   w: 44,
   d: 44,
 };
-
-export const SEATTLE_CIRCUIT_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/gran_turismo_3_-_seattle_circuit.glb';
-
-export const SEATTLE_CIRCUIT_BOUNDS = {
-  minX: 562,
-  maxX: 1546,
-  minZ: 34,
-  maxZ: 662,
-  centerX: (562 + 1546) * 0.5,
-  centerZ: (34 + 662) * 0.5,
-};
-
-export function isInClearedCity2Section(x: number, z: number, margin = 0): boolean {
-  return x >= 548 - margin && x <= 1575 + margin && z >= 16 - margin && z <= 685 + margin;
-}
-
-export const LONDON_SKYSCRAPER_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/free_london_skyscraper.glb';
-
-export interface SkyscraperSite {
-  id: string;
-  cityLabel: string;
-  cx: number;
-  cz: number;
-  rotY: number;
-}
-
-export const LONDON_SKYSCRAPER_SITES: readonly SkyscraperSite[] = [
-  {
-    id: 'london_city1',
-    cityLabel: 'City 1 Tower Plaza',
-    cx: -580,
-    cz: 120,
-    rotY: 0.28,
-  },
-  {
-    id: 'london_city2',
-    cityLabel: 'City 2 Tower Plaza',
-    cx: 500,
-    cz: -40,
-    rotY: Math.PI * 0.62,
-  },
-  {
-    id: 'london_city3',
-    cityLabel: 'City 3 Tower Plaza',
-    cx: 120,
-    cz: -640,
-    rotY: -Math.PI * 0.72,
-  },
-];
-
-export function isLondonSkyscraperBlock(x: number, z: number, margin = 0): boolean {
-  const halfBlock = 32.5 + margin;
-  return LONDON_SKYSCRAPER_SITES.some(
-    (s) => Math.abs(x - s.cx) <= halfBlock && Math.abs(z - s.cz) <= halfBlock,
-  );
-}
 
 export interface GarageLocation {
   id: string;
@@ -492,6 +433,12 @@ export function isInClearedHouseZone(x: number, z: number, margin = 0): boolean 
 
 export const CAMERA_PRESETS: CameraPreset[] = [
   {
+    id: 'diner',
+    label: 'Route 66 Diner',
+    position: new THREE.Vector3(-772, 32, -48),
+    target: new THREE.Vector3(-858, 4, -158),
+  },
+  {
     id: 'vespucci',
     label: 'Vespucci Coast',
     position: new THREE.Vector3(-1355, 16, 285),
@@ -502,12 +449,6 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'Burger & Pizza',
     position: new THREE.Vector3(-485, 34, -505),
     target: new THREE.Vector3(-560, 4, -610),
-  },
-  {
-    id: 'diner',
-    label: 'Route 66 Diner',
-    position: new THREE.Vector3(-810, 24, -85),
-    target: new THREE.Vector3(-860, 4, -162),
   },
   {
     id: 'tacos',
@@ -562,12 +503,6 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'Vinewood Hills',
     position: new THREE.Vector3(-560, 62, -930),
     target: new THREE.Vector3(-340, 14, -1140),
-  },
-  {
-    id: 'seattle',
-    label: 'Seattle Circuit',
-    position: new THREE.Vector3(515, 78, 225),
-    target: new THREE.Vector3(960, 6, 330),
   },
   {
     id: 'city3',
@@ -677,11 +612,6 @@ export function terrainHeightAt(x: number, z: number): number {
     z <= FOOTBALL_STADIUM_BOUNDS.maxZ + 25;
   const inVillage =
     Math.hypot(x - RAINY_VILLAGE.centerX, z - RAINY_VILLAGE.centerZ) < RAINY_VILLAGE.radius + 35;
-  const inSeattle =
-    x >= SEATTLE_CIRCUIT_BOUNDS.minX - 40 &&
-    x <= SEATTLE_CIRCUIT_BOUNDS.maxX + 45 &&
-    z >= SEATTLE_CIRCUIT_BOUNDS.minZ - 35 &&
-    z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + 45;
 
   if (
     inEWCorridor ||
@@ -689,7 +619,6 @@ export function terrainHeightAt(x: number, z: number): number {
     inRace ||
     inFootball ||
     inVillage ||
-    inSeattle ||
     isInCustomDistrict(x, z, 36)
   ) {
     return 0;
@@ -819,11 +748,6 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     return true;
   }
 
-  // Seattle Circuit Zone
-  if (isInClearedCity2Section(x, z, margin + 8)) {
-    return true;
-  }
-
   // User-uploaded 7 Custom District Zones & Connecting Tar Road Spurs
   if (isInCustomDistrict(x, z, margin + 6)) {
     return true;
@@ -884,14 +808,6 @@ export function describeCameraContext(x: number, z: number): string {
   }
   if (Math.hypot(x - RACE_ARENA_BOUNDS.centerX, z - RACE_ARENA_BOUNDS.centerZ) < 180) {
     return 'Race Arena';
-  }
-  if (
-    x >= SEATTLE_CIRCUIT_BOUNDS.minX - 25 &&
-    x <= SEATTLE_CIRCUIT_BOUNDS.maxX + 25 &&
-    z >= SEATTLE_CIRCUIT_BOUNDS.minZ - 25 &&
-    z <= SEATTLE_CIRCUIT_BOUNDS.maxZ + 25
-  ) {
-    return 'Seattle Circuit';
   }
   if (Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ) < 350) {
     return 'Blue Island';

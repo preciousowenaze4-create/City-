@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EnvironmentDock } from './components/EnvironmentDock';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
 import { WorldMapHud } from './components/WorldMapHud';
@@ -12,20 +11,17 @@ import type { WorldZoneId } from './world/worldLayout';
 const INITIAL_STATS: WorldStats = {
   loaded: false,
   loadProgress: 1,
-  circuitLoaded: false,
-  skyscrapersLoaded: false,
   districtsLoaded: 0,
   districtsTotal: 7,
   peopleCount: 0,
-  customModelCount: 0,
   timeOfDay: 16.85,
   timeMode: 'golden',
   weather: 'clear',
   voicesEnabled: false,
   voicesDesired: true,
   caption: null,
-  currentArea: 'Vespucci Coast',
-  activeZone: 'vespucci',
+  currentArea: 'Route 66 Diner',
+  activeZone: 'diner',
 };
 
 export default function App() {
@@ -79,12 +75,6 @@ export default function App() {
         stats={stats}
         onSelectZone={handleSelectZone}
         onSelectCoordinates={handleSelectCoordinates}
-      />
-
-      <EnvironmentDock
-        engineRef={engineRef}
-        stats={stats}
-        onSelectZone={handleSelectZone}
       />
 
       <PWAOverlay />

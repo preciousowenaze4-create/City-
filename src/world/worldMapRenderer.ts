@@ -11,17 +11,13 @@ import {
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
-  isInClearedCity2Section,
   isInClearedHouseZone,
   isInCustomDistrict,
-  isLondonSkyscraperBlock,
-  LONDON_SKYSCRAPER_SITES,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
   RESERVED_OPEN_LOTS,
   sanAndreasCoastRadius,
-  SEATTLE_CIRCUIT_BOUNDS,
   STATE4_X_ROADS,
   STATE4_Z_ROADS,
   STATION2_BOUNDS,
@@ -145,16 +141,6 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     targetZoom: 2.35,
   },
   {
-    id: 'seattle',
-    label: 'SEATTLE CIRCUIT',
-    category: 'race',
-    color: '#dc2626',
-    x: SEATTLE_CIRCUIT_BOUNDS.centerX,
-    z: SEATTLE_CIRCUIT_BOUNDS.centerZ,
-    zoneId: 'seattle',
-    targetZoom: 1.4,
-  },
-  {
     id: 'race',
     label: 'RACE ARENA',
     category: 'race',
@@ -240,33 +226,6 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     z: GARAGE_LOCATIONS[3].z,
     targetZoom: 2.45,
   },
-  {
-    id: 'tower1',
-    label: 'CITY 1 TOWER',
-    category: 'tower',
-    color: '#64748b',
-    x: LONDON_SKYSCRAPER_SITES[0].cx,
-    z: LONDON_SKYSCRAPER_SITES[0].cz,
-    targetZoom: 2.4,
-  },
-  {
-    id: 'tower2',
-    label: 'CITY 2 TOWER',
-    category: 'tower',
-    color: '#64748b',
-    x: LONDON_SKYSCRAPER_SITES[1].cx,
-    z: LONDON_SKYSCRAPER_SITES[1].cz,
-    targetZoom: 2.4,
-  },
-  {
-    id: 'tower3',
-    label: 'CITY 3 TOWER',
-    category: 'tower',
-    color: '#64748b',
-    x: LONDON_SKYSCRAPER_SITES[2].cx,
-    z: LONDON_SKYSCRAPER_SITES[2].cz,
-    targetZoom: 2.4,
-  },
   ...CUSTOM_DISTRICTS.map((d) => ({
     id: d.id,
     label: d.label.toUpperCase(),
@@ -302,13 +261,7 @@ function fillWorldRect(
   }
 }
 
-export function bakeWorldMapCanvas(
-  circuitData: {
-    roadTris: Float32Array;
-    wallTris: Float32Array;
-    triStride: number;
-  } | null,
-): HTMLCanvasElement {
+export function bakeWorldMapCanvas(): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = MAP_CANVAS_SIZE;
   canvas.height = MAP_CANVAS_SIZE;
@@ -428,7 +381,6 @@ export function bakeWorldMapCanvas(
         const cx = (bx1 + bx2) * 0.5;
         const cz = (bz1 + bz2) * 0.5;
 
-        if (isInClearedCity2Section(cx, cz)) continue;
         if (isInCustomDistrict(cx, cz)) continue;
 
         if (isInClearedHouseZone(cx, cz)) {
@@ -440,7 +392,6 @@ export function bakeWorldMapCanvas(
         ctx.fillStyle = 'rgba(22, 26, 32, 0.42)';
         fillWorldRect(ctx, cx, cz, bx2 - bx1, bz2 - bz1);
 
-        if (isLondonSkyscraperBlock(cx, cz)) continue;
         if (GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28)) continue;
         if (Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28) {
           continue;
@@ -475,11 +426,6 @@ export function bakeWorldMapCanvas(
   drawCityBlocksAndHouses(CITY2_X_ROADS, CITY2_Z_ROADS, 700, 0, 17);
   drawCityBlocksAndHouses(CITY3_X_ROADS, CITY3_Z_ROADS, 0, -760, 31);
   drawCityBlocksAndHouses(STATE4_X_ROADS, STATE4_Z_ROADS, 0, 780, 53);
-
-  ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
-  LONDON_SKYSCRAPER_SITES.forEach((site) => {
-    fillWorldRect(ctx, site.cx, site.cz, 50, 50, -site.rotY);
-  });
 
   GARAGE_LOCATIONS.forEach((g) => {
     ctx.fillStyle = 'rgba(30, 36, 44, 0.78)';
@@ -525,41 +471,7 @@ export function bakeWorldMapCanvas(
     fillWorldRect(ctx, vx, vz, 10, 10, ang);
   }
 
-  // 3. Streamed Seattle Circuit Buildings & Roads
-  if (circuitData) {
-    const { wallTris, roadTris, triStride } = circuitData;
-    ctx.fillStyle = 'rgba(12, 16, 22, 0.85)';
-    ctx.beginPath();
-    for (let o = 0; o < wallTris.length; o += triStride) {
-      if (wallTris[o + 13] < 3.0) continue;
-      ctx.moveTo(worldToMapPx(wallTris[o]), worldToMapPx(wallTris[o + 2]));
-      ctx.lineTo(worldToMapPx(wallTris[o + 3]), worldToMapPx(wallTris[o + 5]));
-      ctx.lineTo(worldToMapPx(wallTris[o + 6]), worldToMapPx(wallTris[o + 8]));
-      ctx.closePath();
-    }
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
-    ctx.beginPath();
-    for (let o = 0; o < roadTris.length; o += triStride) {
-      ctx.moveTo(worldToMapPx(roadTris[o]), worldToMapPx(roadTris[o + 2]));
-      ctx.lineTo(worldToMapPx(roadTris[o + 3]), worldToMapPx(roadTris[o + 5]));
-      ctx.lineTo(worldToMapPx(roadTris[o + 6]), worldToMapPx(roadTris[o + 8]));
-      ctx.closePath();
-    }
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
-    ctx.lineWidth = worldDistToMapPx(14);
-    ctx.strokeRect(
-      worldToMapPx(SEATTLE_CIRCUIT_BOUNDS.minX + 40),
-      worldToMapPx(SEATTLE_CIRCUIT_BOUNDS.minZ + 40),
-      worldDistToMapPx(SEATTLE_CIRCUIT_BOUNDS.maxX - SEATTLE_CIRCUIT_BOUNDS.minX - 80),
-      worldDistToMapPx(SEATTLE_CIRCUIT_BOUNDS.maxZ - SEATTLE_CIRCUIT_BOUNDS.minZ - 80),
-    );
-  }
-
-  // 4. Crisp White Roads, Curved Boulevards, Highways, Bridges, Race Oval & Connectors
+  // 3. Crisp White Roads, Curved Boulevards, Highways, Bridges, Race Oval & Connectors
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
   fillWorldRect(ctx, 0, 0, 3300, HIGHWAY_WIDTH);
   fillWorldRect(ctx, 0, 0, HIGHWAY_WIDTH, 3100);
@@ -582,16 +494,12 @@ export function bakeWorldMapCanvas(
   }
 
   const drawCityGridRoads = (xRoads: readonly number[], zRoads: readonly number[]) => {
-    const isCity2 = xRoads === CITY2_X_ROADS;
-
     for (const rz of zRoads) {
       if (rz === 0) continue;
       for (let xi = 0; xi < xRoads.length - 1; xi++) {
         const x1 = xRoads[xi];
         const x2 = xRoads[xi + 1];
         const mx = (x1 + x2) * 0.5;
-        if (isCity2 && rz > 16 && mx > 568) continue;
-        if (isInClearedCity2Section(mx, rz, -4)) continue;
         if (isInCustomDistrict(mx, rz, -12)) continue;
         fillWorldRect(ctx, mx, rz, x2 - x1 + STREET_WIDTH, STREET_WIDTH);
       }
@@ -603,8 +511,6 @@ export function bakeWorldMapCanvas(
         const z1 = zRoads[zi];
         const z2 = zRoads[zi + 1];
         const mz = (z1 + z2) * 0.5;
-        if (isCity2 && rx > 548 && mz > 0) continue;
-        if (isInClearedCity2Section(rx, mz, -4)) continue;
         if (isInCustomDistrict(rx, mz, -12)) continue;
         fillWorldRect(ctx, rx, mz, STREET_WIDTH, z2 - z1 + STREET_WIDTH);
       }
@@ -660,8 +566,6 @@ export function bakeWorldMapCanvas(
       16,
     );
   });
-  [740, 1140].forEach((lx) => fillWorldRect(ctx, lx, 28, 22, 48));
-  [80, 160, 240, 480].forEach((lz) => fillWorldRect(ctx, 548, lz, 42, STREET_WIDTH));
   fillWorldRect(ctx, 270, FOOTBALL_STADIUM_BOUNDS.centerZ, 66, 16);
 
   fillWorldRect(ctx, 535, BLUE_ISLAND.bridgeZ, 590, 18);

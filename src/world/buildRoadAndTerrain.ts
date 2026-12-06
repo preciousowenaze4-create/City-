@@ -13,15 +13,12 @@ import {
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
-  isInClearedCity2Section,
   isInCustomDistrict,
-  isLondonSkyscraperBlock,
   LA_PUERTA_CURVE_SAMPLES,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
   sanAndreasCoastRadius,
-  SEATTLE_CIRCUIT_BOUNDS,
   SIDEWALK_WIDTH,
   STATE4_X_ROADS,
   STATE4_Z_ROADS,
@@ -708,38 +705,28 @@ export function buildRoadAndTerrain(
         const bcx = (bx1 + bx2) * 0.5;
         const bcz = (bz1 + bz2) * 0.5;
 
-        if (isInClearedCity2Section(bcx, bcz) || isInCustomDistrict(bcx, bcz)) {
+        if (isInCustomDistrict(bcx, bcz)) {
           continue;
         }
 
         const isGarageOrPS =
           GARAGE_LOCATIONS.some((g) => Math.hypot(bcx - g.x, bcz - g.z) < 28) ||
           Math.hypot(bcx - PLAYSTATION_BOUNDS.centerX, bcz - PLAYSTATION_BOUNDS.centerZ) < 28;
-        const isSkyscraperPlaza = isLondonSkyscraperBlock(bcx, bcz);
 
         // Rounded-corner extruded sidewalk block (radius 7.5m — no harsh sharp corners!)
         const cornerR = 7.5;
         const curbGeo = buildRoundedBlockGeometry(bw, bd, cornerR, 0.36);
         const curb = new THREE.Mesh(
           curbGeo,
-          isGarageOrPS ? cobbleMat : isSkyscraperPlaza ? concreteMat : blockCurbMat,
+          isGarageOrPS ? cobbleMat : blockCurbMat,
         );
         curb.position.set(bcx, 0.0, bcz);
         curb.receiveShadow = true;
         root.add(curb);
         disposables.push(curbGeo);
 
-        // Rounded inner lawn or plaza
-        if (isSkyscraperPlaza) {
-          const innerW = bw - SIDEWALK_WIDTH * 1.4;
-          const innerD = bd - SIDEWALK_WIDTH * 1.4;
-          const plazaGeo = buildRoundedInnerPlaneGeometry(innerW, innerD, 5.2);
-          const plaza = new THREE.Mesh(plazaGeo, sidewalkMat);
-          plaza.position.set(bcx, 0.37, bcz);
-          plaza.receiveShadow = true;
-          root.add(plaza);
-          disposables.push(plazaGeo);
-        } else if (!isGarageOrPS) {
+        // Rounded inner lawn
+        if (!isGarageOrPS) {
           const innerW = bw - SIDEWALK_WIDTH * 2;
           const innerD = bd - SIDEWALK_WIDTH * 2;
           if (innerW > 4 && innerD > 4) {
@@ -775,7 +762,6 @@ export function buildRoadAndTerrain(
     }
 
     // E-W & N-S Street Segments (skip segments passing strictly inside custom GLB districts)
-    const isCity2 = xRoads === CITY2_X_ROADS;
     const ewSegLen = Math.abs(xRoads[1] - xRoads[0]) + STREET_WIDTH;
     const ewSegGeo = new THREE.PlaneGeometry(ewSegLen, STREET_WIDTH);
     ewSegGeo.rotateX(-Math.PI / 2);
@@ -789,8 +775,6 @@ export function buildRoadAndTerrain(
       if (rz === 0) continue;
       for (let xi = 0; xi < xRoads.length - 1; xi++) {
         const mx = (xRoads[xi] + xRoads[xi + 1]) * 0.5;
-        if (isCity2 && rz > 16 && mx > 568) continue;
-        if (isInClearedCity2Section(mx, rz, -4)) continue;
         if (isInCustomDistrict(mx, rz, -12)) continue;
         const road = new THREE.Mesh(ewSegGeo, streetMatEW);
         road.position.set(mx, 0.14, rz);
@@ -812,8 +796,6 @@ export function buildRoadAndTerrain(
       if (rx === 0) continue;
       for (let zi = 0; zi < zRoads.length - 1; zi++) {
         const mz = (zRoads[zi] + zRoads[zi + 1]) * 0.5;
-        if (isCity2 && rx > 548 && mz > 0) continue;
-        if (isInClearedCity2Section(rx, mz, -4)) continue;
         if (isInCustomDistrict(rx, mz, -12)) continue;
         const road = new THREE.Mesh(nsSegGeo, streetMatNS);
         road.position.set(rx, 0.16, mz);
@@ -831,7 +813,6 @@ export function buildRoadAndTerrain(
 
     for (const rx of xRoads) {
       for (const rz of zRoads) {
-        if (isInClearedCity2Section(rx, rz)) continue;
         if (isInCustomDistrict(rx, rz, -12)) continue;
         const isHwZ = rz === 0;
         const isHwX = rx === 0;
@@ -1345,43 +1326,7 @@ export function buildRoadAndTerrain(
   disposables.push(stripeGeo, stripeMat);
 
   // ============================================================================
-  // 13. SEATTLE CIRCUIT GROUND PAD & PAVED CONNECTORS
-  // ============================================================================
-  const scW = SEATTLE_CIRCUIT_BOUNDS.maxX - SEATTLE_CIRCUIT_BOUNDS.minX + 28;
-  const scD = SEATTLE_CIRCUIT_BOUNDS.maxZ - SEATTLE_CIRCUIT_BOUNDS.minZ + 28;
-  const scPadGeo = new THREE.PlaneGeometry(scW, scD);
-  scPadGeo.rotateX(-Math.PI / 2);
-  const scPadMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3138,
-    roughness: 0.88,
-    metalness: 0.04,
-  });
-  const scPad = new THREE.Mesh(scPadGeo, scPadMat);
-  scPad.position.set(SEATTLE_CIRCUIT_BOUNDS.centerX, 0.08, SEATTLE_CIRCUIT_BOUNDS.centerZ);
-  scPad.receiveShadow = true;
-  root.add(scPad);
-
-  const scNorthLinkGeo = new THREE.PlaneGeometry(24, 52);
-  scNorthLinkGeo.rotateX(-Math.PI / 2);
-  [740, 1140].forEach((lx) => {
-    const link = new THREE.Mesh(scNorthLinkGeo, streetMatNS);
-    link.position.set(lx, 0.16, 28);
-    link.receiveShadow = true;
-    root.add(link);
-  });
-
-  const scWestLinkGeo = new THREE.PlaneGeometry(42, STREET_WIDTH);
-  scWestLinkGeo.rotateX(-Math.PI / 2);
-  [80, 160, 240, 480].forEach((lz) => {
-    const link = new THREE.Mesh(scWestLinkGeo, streetMatEW);
-    link.position.set(548, 0.16, lz);
-    link.receiveShadow = true;
-    root.add(link);
-  });
-  disposables.push(scPadGeo, scPadMat, scNorthLinkGeo, scWestLinkGeo);
-
-  // ============================================================================
-  // 14. MATURE TAR ROAD CONNECTORS & WIDENED BOULEVARDS FOR CUSTOM DISTRICTS
+  // 13. MATURE TAR ROAD CONNECTORS & WIDENED BOULEVARDS FOR CUSTOM DISTRICTS
   // ============================================================================
   const addTarConnector = (
     cx: number,
