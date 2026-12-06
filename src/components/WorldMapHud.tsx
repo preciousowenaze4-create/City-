@@ -37,10 +37,10 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: -700,
-  z: 0,
-  camX: -645,
-  camZ: 175,
+  x: -1435,
+  z: 85,
+  camX: -1355,
+  camZ: 285,
   yaw: 0,
 };
 
@@ -84,10 +84,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
-    centerX: -700,
-    centerZ: 0,
-    targetCenterX: -700,
-    targetCenterZ: 0,
+    centerX: -1435,
+    centerZ: 85,
+    targetCenterX: -1435,
+    targetCenterZ: 85,
     zoom: 1.0,
     targetZoom: 1.0,
     dragging: false,
@@ -104,9 +104,19 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     bakedMapRef.current = bakeWorldMapCanvas(circuitData);
   }, [engineRef, stats.circuitLoaded]);
 
-  // Keyboard shortcuts: M toggles map, Escape closes map
+  // Keyboard shortcuts: M toggles map, Escape closes map (ignored while typing)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.key === 'm' || e.key === 'M') {
         setMapOpen((prev) => !prev);
       } else if (e.key === 'Escape') {

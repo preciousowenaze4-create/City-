@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export type WorldZoneId =
+  | 'vespucci'
   | 'city1'
   | 'station'
   | 'city2'
@@ -11,7 +12,8 @@ export type WorldZoneId =
   | 'football'
   | 'island'
   | 'village'
-  | 'playstation';
+  | 'playstation'
+  | 'vinewood';
 
 export interface CameraPreset {
   id: WorldZoneId;
@@ -20,21 +22,22 @@ export interface CameraPreset {
   target: THREE.Vector3;
 }
 
-export const WORLD_HALF_EXTENT = 1800; // 3.6 km x 3.6 km expansive open world
+// Massive 5.6 km x 5.6 km San Andreas Coastal Island surrounded by Pacific Ocean
+export const WORLD_HALF_EXTENT = 2800;
 
 export const HIGHWAY_WIDTH = 24;
-export const STREET_WIDTH = 15;
-export const SIDEWALK_WIDTH = 3.6;
+export const STREET_WIDTH = 16;
+export const SIDEWALK_WIDTH = 4.2;
 
 // ============================================================================
 // MAJOR CITY ROAD GRIDS (4 FULL CITIES / STATES)
 // ============================================================================
 
-// City 1 (Metro West & Central Garage #1) centered around (-700, 0)
+// City 1 (Vespucci West & Central Garage #1) centered around (-700, 0)
 export const CITY1_X_ROADS = [-940, -860, -780, -700, -620, -540, -460] as const;
 export const CITY1_Z_ROADS = [-240, -160, -80, 0, 80, 160, 240] as const;
 
-// City 2 (East Skyline & Garage #2) centered around (+700, 0)
+// City 2 (Downtown East & Garage #2) centered around (+700, 0)
 export const CITY2_X_ROADS = [460, 540, 620, 700, 780, 860, 940] as const;
 export const CITY2_Z_ROADS = [-240, -160, -80, 0, 80, 160, 240] as const;
 
@@ -47,10 +50,121 @@ export const STATE4_X_ROADS = [-240, -160, -80, 0, 80, 160, 240] as const;
 export const STATE4_Z_ROADS = [540, 620, 700, 780, 860, 940, 1020] as const;
 
 // ============================================================================
+// SWEEPING CURVED LOS SANTOS BOULEVARDS & COASTAL FREEWAY LOOPS
+// ============================================================================
+
+// Vespucci / Del Perro Curved Coastal Boulevard (sweeping curves + beach townhouses)
+export const VESPUCCI_BOULEVARD_POINTS: ReadonlyArray<[number, number]> = [
+  [-940, -240],
+  [-1160, -340],
+  [-1390, -220],
+  [-1460, 0],
+  [-1410, 240],
+  [-1260, 440],
+  [-1020, 490],
+  [-760, 390],
+  [-580, 260],
+  [-460, 240],
+];
+
+// La Puerta Curved Inner Freeway Beltway (sweeping S-curves + concrete retaining walls)
+export const LA_PUERTA_LOOP_POINTS: ReadonlyArray<[number, number]> = [
+  [-360, -140],
+  [-220, -330],
+  [0, -390],
+  [240, -340],
+  [370, -160],
+  [380, 120],
+  [260, 340],
+  [0, 390],
+  [-250, 330],
+  [-360, 140],
+];
+
+// Vinewood Hills Scenic Curved Parkway (North / Northwest rolling foothills)
+export const VINEWOOD_PARKWAY_POINTS: ReadonlyArray<[number, number]> = [
+  [-940, -240],
+  [-1060, -520],
+  [-960, -820],
+  [-680, -1060],
+  [-340, -1180],
+  [0, -1120],
+  [340, -1140],
+  [660, -980],
+  [820, -680],
+  [780, -360],
+  [700, -240],
+];
+
+// Southern San Andreas Coastal Highway (connects Rainy Village -> South Harbor -> East Coast)
+export const SOUTH_COAST_HIGHWAY_POINTS: ReadonlyArray<[number, number]> = [
+  [-1260, 440],
+  [-1360, 740],
+  [-1220, 1060],
+  [-860, 1260],
+  [-420, 1320],
+  [0, 1240],
+  [440, 1260],
+  [840, 1080],
+  [1120, 780],
+  [1240, 440],
+];
+
+export interface CurvedRoadSample {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+}
+
+function sampleCurvePoints(
+  pts: ReadonlyArray<[number, number]>,
+  closed: boolean,
+  segments: number,
+): CurvedRoadSample[] {
+  const vecs = pts.map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const curve = new THREE.CatmullRomCurve3(vecs, closed, 'catmullrom', 0.5);
+  const out: CurvedRoadSample[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const p = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t);
+    out.push({ x: p.x, z: p.z, tx: tan.x, tz: tan.z });
+  }
+  return out;
+}
+
+export const VESPUCCI_CURVE_SAMPLES = sampleCurvePoints(VESPUCCI_BOULEVARD_POINTS, false, 140);
+export const LA_PUERTA_CURVE_SAMPLES = sampleCurvePoints(LA_PUERTA_LOOP_POINTS, true, 140);
+export const VINEWOOD_CURVE_SAMPLES = sampleCurvePoints(VINEWOOD_PARKWAY_POINTS, false, 140);
+export const SOUTH_COAST_CURVE_SAMPLES = sampleCurvePoints(SOUTH_COAST_HIGHWAY_POINTS, false, 140);
+
+export const ALL_CURVED_ROADS = [
+  { id: 'vespucci', width: 17, sidewalk: 4.4, samples: VESPUCCI_CURVE_SAMPLES, hasRedCurb: true, hasMedian: true },
+  { id: 'lapuerta', width: 20, sidewalk: 3.6, samples: LA_PUERTA_CURVE_SAMPLES, hasRedCurb: false, hasMedian: true },
+  { id: 'vinewood', width: 15, sidewalk: 3.4, samples: VINEWOOD_CURVE_SAMPLES, hasRedCurb: true, hasMedian: false },
+  { id: 'southcoast', width: 18, sidewalk: 3.8, samples: SOUTH_COAST_CURVE_SAMPLES, hasRedCurb: false, hasMedian: true },
+] as const;
+
+export function distanceToCurveSamples(
+  x: number,
+  z: number,
+  samples: readonly CurvedRoadSample[],
+): number {
+  let minD2 = Infinity;
+  for (let i = 0; i < samples.length; i++) {
+    const dx = x - samples[i].x;
+    const dz = z - samples[i].z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minD2) minD2 = d2;
+  }
+  return Math.sqrt(minD2);
+}
+
+// ============================================================================
 // SPECIAL DISTRICTS, GARAGES, STATIONS & LANDMARKS
 // ============================================================================
 
-// Main Highway 24/7 Filling Station Plaza (between City 1 and Central Overpass)
 export const STATION_BOUNDS = {
   centerX: -220,
   centerZ: -52,
@@ -60,7 +174,6 @@ export const STATION_BOUNDS = {
   maxZ: -18,
 };
 
-// State 4 / East Express Filling Station #2
 export const STATION2_BOUNDS = {
   centerX: 220,
   centerZ: 52,
@@ -70,7 +183,6 @@ export const STATION2_BOUNDS = {
   maxZ: 86,
 };
 
-// Race & Drift Arena ("Raid Circuit") — South of Highway beside State 4
 export const RACE_ARENA_BOUNDS = {
   centerX: 390,
   centerZ: 480,
@@ -80,7 +192,6 @@ export const RACE_ARENA_BOUNDS = {
   maxZ: 620,
 };
 
-// Full 3D Football Stadium (East side of City 3 North)
 export const FOOTBALL_STADIUM_BOUNDS = {
   centerX: 390,
   centerZ: -760,
@@ -90,7 +201,6 @@ export const FOOTBALL_STADIUM_BOUNDS = {
   maxZ: -665,
 };
 
-// PlayStation Gaming Lounge & Cyber Plaza (in City 1 Midtown)
 export const PLAYSTATION_BOUNDS = {
   centerX: -580,
   centerZ: -120,
@@ -98,7 +208,6 @@ export const PLAYSTATION_BOUNDS = {
   d: 44,
 };
 
-// Seattle Circuit 3D Track & Real Paved City District (placed in cleared South-East City 2 + adjacent plateau)
 export const SEATTLE_CIRCUIT_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/gran_turismo_3_-_seattle_circuit.glb';
 
@@ -111,15 +220,10 @@ export const SEATTLE_CIRCUIT_BOUNDS = {
   centerZ: (34 + 662) * 0.5,
 };
 
-/**
- * Cleared South-East section of City 2 (east of x = 548 avenue, south of z = 14 expressway)
- * where existing houses/curbs are removed so Seattle Circuit connects cleanly.
- */
 export function isInClearedCity2Section(x: number, z: number, margin = 0): boolean {
   return x >= 548 - margin && x <= 1575 + margin && z >= 16 - margin && z <= 685 + margin;
 }
 
-// London Skyscraper Landmark (placed cleanly on 3 cleared residential blocks across City 1, City 2 & City 3)
 export const LONDON_SKYSCRAPER_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/free_london_skyscraper.glb';
 
@@ -162,7 +266,6 @@ export function isLondonSkyscraperBlock(x: number, z: number, margin = 0): boole
   );
 }
 
-// 4 Realistic Repair Garages (One inside each City / State)
 export interface GarageLocation {
   id: string;
   cityLabel: string;
@@ -200,6 +303,12 @@ export const RAINY_VILLAGE = {
 
 export const CAMERA_PRESETS: CameraPreset[] = [
   {
+    id: 'vespucci',
+    label: 'Vespucci Coast',
+    position: new THREE.Vector3(-1355, 16, 285),
+    target: new THREE.Vector3(-1435, 6, 85),
+  },
+  {
     id: 'city1',
     label: 'City 1',
     position: new THREE.Vector3(-645, 38, 175),
@@ -216,6 +325,12 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'City 2',
     position: new THREE.Vector3(755, 42, -55),
     target: new THREE.Vector3(685, 5, -90),
+  },
+  {
+    id: 'vinewood',
+    label: 'Vinewood Hills',
+    position: new THREE.Vector3(-560, 62, -930),
+    target: new THREE.Vector3(-340, 14, -1140),
   },
   {
     id: 'seattle',
@@ -268,19 +383,32 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 ];
 
 /**
- * Deterministic 3.6km terrain heightfield:
- * - Urban grids, highways, race arena, football field, and village road stay flat at y=0
- * - Northeast ocean basin dips below y=-7 for deep blue water while Blue Island rises smoothly above water
- * - Outer countryside rises into dramatic rolling hills and valleys
+ * Organic San Andreas coastal landmass radius (meters from center).
+ * Outside this perimeter lies sandy beach sloping into the surrounding Pacific Ocean.
+ */
+export function sanAndreasCoastRadius(x: number, z: number): number {
+  const ang = Math.atan2(z, x);
+  return (
+    1840 +
+    Math.sin(ang * 3 + 0.5) * 140 +
+    Math.cos(ang * 5 - 1.1) * 85 +
+    Math.sin(ang * 2 + 2.2) * 110
+  );
+}
+
+/**
+ * Deterministic 5.6km San Andreas Island terrain heightfield:
+ * - Outer Pacific Ocean drops to y = -12m around the entire island perimeter
+ * - Sandy beaches ring the San Andreas coastline & Blue Island
+ * - Cities, curved coastal boulevards, highways, Seattle Circuit, stations, stadium & race arena stay flat
+ * - Northern & Western Vinewood / Chiliad ridges rise into golden California hills
  */
 export function terrainHeightAt(x: number, z: number): number {
   // 1. Northeast Blue Island & Surrounding Ocean Basin
   const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
   if (distOcean < BLUE_ISLAND.oceanRadius) {
-    // Keep causeway road corridor approach on the west slightly shallow
     const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
     if (distIsland < BLUE_ISLAND.islandRadius) {
-      // Island rises cleanly above water (y = +1.8m flat center, sloping down into sandy shore)
       const shoreT = THREE.MathUtils.clamp((BLUE_ISLAND.islandRadius - distIsland) / 38, 0, 1);
       const interiorBump =
         Math.sin(x * 0.025) * Math.cos(z * 0.025) * 1.4 * Math.max(0, 1 - distIsland / 120);
@@ -294,7 +422,16 @@ export function terrainHeightAt(x: number, z: number): number {
     return THREE.MathUtils.lerp(0, -8.5, basinT);
   }
 
-  // 2. Keep all 4 cities, highway corridors, stations, stadium, race arena & village hub flat
+  // 2. Outer Pacific Ocean surrounding the entire San Andreas Island
+  const radial = Math.hypot(x, z);
+  const coastR = sanAndreasCoastRadius(x, z);
+  if (radial > coastR - 60) {
+    // Keep east-west / north-south highway end piers slightly elevated until near coast edge
+    const coastDepth = THREE.MathUtils.clamp((radial - (coastR - 60)) / 180, 0, 1);
+    return THREE.MathUtils.lerp(0, -12.5, coastDepth);
+  }
+
+  // 3. Keep all 4 cities, highway corridors, stations, stadium, race arena, village & Seattle Circuit flat
   const inEWCorridor = Math.abs(x) <= 1650 && Math.abs(z) <= 270;
   const inNSCorridor = Math.abs(z) <= 1550 && Math.abs(x) <= 270;
   const inRace =
@@ -319,49 +456,54 @@ export function terrainHeightAt(x: number, z: number): number {
     return 0;
   }
 
-  // 3. Smooth rolling countryside hills outside urbanized zones
+  // Flatten terrain smoothly beneath all curved Los Santos boulevards & coastal highways
+  let minCurveDist = Infinity;
+  for (const cr of ALL_CURVED_ROADS) {
+    const d = distanceToCurveSamples(x, z, cr.samples);
+    if (d < minCurveDist) minCurveDist = d;
+  }
+  if (minCurveDist < 34) {
+    return 0;
+  }
+
+  // 4. Dramatic San Andreas / Vinewood Foothills (flattening near coast & roads)
   const dxEW = Math.max(0, Math.abs(z) - 270);
   const dxNS = Math.max(0, Math.abs(x) - 270);
   const distGrid = Math.min(dxEW, dxNS);
-  const dxSeattle = Math.max(
-    0,
-    x < SEATTLE_CIRCUIT_BOUNDS.minX - 40
-      ? SEATTLE_CIRCUIT_BOUNDS.minX - 40 - x
-      : x > SEATTLE_CIRCUIT_BOUNDS.maxX + 45
-        ? x - (SEATTLE_CIRCUIT_BOUNDS.maxX + 45)
-        : 0,
-  );
-  const dzSeattle = Math.max(
-    0,
-    z < SEATTLE_CIRCUIT_BOUNDS.minZ - 35
-      ? SEATTLE_CIRCUIT_BOUNDS.minZ - 35 - z
-      : z > SEATTLE_CIRCUIT_BOUNDS.maxZ + 45
-        ? z - (SEATTLE_CIRCUIT_BOUNDS.maxZ + 45)
-        : 0,
-  );
-  const distFromSeattle = Math.hypot(dxSeattle, dzSeattle);
-  const distFromCore = Math.min(distGrid, distFromSeattle);
-  const blend = THREE.MathUtils.clamp(distFromCore / 140, 0, 1);
+  const distFromCurve = Math.max(0, minCurveDist - 34);
+  const distFromCore = Math.min(distGrid, distFromCurve);
+  const blend = THREE.MathUtils.clamp(distFromCore / 130, 0, 1);
 
+  // Coastline taper so hills drop cleanly toward golden beaches
+  const coastTaper = THREE.MathUtils.clamp((coastR - 70 - radial) / 220, 0, 1);
+
+  const northBias = z < -250 ? 1.45 : 0.9;
   const hills =
-    Math.sin(x * 0.0085) * Math.cos(z * 0.009) * 26 +
-    Math.sin(x * 0.021 + 1.4) * Math.sin(z * 0.019) * 11 +
-    22;
+    (Math.sin(x * 0.0055) * Math.cos(z * 0.0062) * 34 +
+      Math.sin(x * 0.014 + 1.4) * Math.sin(z * 0.013) * 16 +
+      32) *
+    northBias;
 
-  return Math.max(0, hills * blend * blend);
+  return Math.max(0, hills * blend * blend * coastTaper);
 }
 
 /**
- * Checks whether (x, z) falls inside any road, sidewalk, garage, station, stadium, arena, or ocean water.
+ * Checks whether (x, z) falls inside any road, curved boulevard, sidewalk, garage, station, stadium, arena, or ocean water.
  */
 export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
-  // Blue Island ocean water (skip tree/house placement in deep water)
+  // Outer Pacific Ocean surrounding San Andreas Island
+  const radial = Math.hypot(x, z);
+  const coastR = sanAndreasCoastRadius(x, z);
+  if (radial > coastR - 62 - margin) {
+    return true;
+  }
+
+  // Blue Island ocean water
   const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
   const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
   if (distOcean < BLUE_ISLAND.oceanRadius && distIsland > BLUE_ISLAND.islandRadius - 18) {
     return true;
   }
-  // Island ring road
   if (Math.abs(distIsland - 110) < 12 + margin) return true;
   if (
     z >= BLUE_ISLAND.bridgeZ - 14 - margin &&
@@ -370,6 +512,14 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     x <= 1220
   ) {
     return true;
+  }
+
+  // Curved Los Santos Boulevards & Highways
+  for (const cr of ALL_CURVED_ROADS) {
+    const roadHalf = cr.width * 0.5 + cr.sidewalk + margin;
+    if (distanceToCurveSamples(x, z, cr.samples) <= roadHalf) {
+      return true;
+    }
   }
 
   // Grand East-West Expressway (Z = 0)
@@ -420,7 +570,7 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     return true;
   }
 
-  // Seattle Circuit Zone (prevent trees/rocks/bushes from spawning inside circuit)
+  // Seattle Circuit Zone
   if (isInClearedCity2Section(x, z, margin + 8)) {
     return true;
   }
@@ -445,7 +595,7 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     }
   }
 
-  // Rainy Village connecting road from City 1 south (-700, 240 -> -940, 740)
+  // Rainy Village connecting road
   if (x <= -600 && x >= -1180 && z >= 220 && z <= 960) {
     if (Math.abs(z - RAINY_VILLAGE.centerZ) <= 12 + margin) return true;
     if (Math.abs(x - RAINY_VILLAGE.centerX) <= 12 + margin) return true;
@@ -487,9 +637,11 @@ export function describeCameraContext(x: number, z: number): string {
   if (Math.hypot(x - RAINY_VILLAGE.centerX, z - RAINY_VILLAGE.centerZ) < 290) {
     return 'Rainy Village';
   }
+  if (x < -1020 && Math.abs(z) < 550) return 'Vespucci Coast';
+  if (z < -950 && x < 200) return 'Vinewood Hills';
   if (x < -380 && Math.abs(z) < 340) return 'City 1';
   if (x > 380 && Math.abs(z) < 340) return 'City 2';
   if (z < -420) return 'City 3';
   if (z > 420) return 'State 4';
-  return 'Grand Highway';
+  return 'La Puerta Freeway';
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WorldTextureSet } from './proceduralTextures';
 import {
+  ALL_CURVED_ROADS,
   BLUE_ISLAND,
   CITY1_X_ROADS,
   CITY1_Z_ROADS,
@@ -8,14 +9,17 @@ import {
   CITY2_Z_ROADS,
   CITY3_X_ROADS,
   CITY3_Z_ROADS,
+  type CurvedRoadSample,
   FOOTBALL_STADIUM_BOUNDS,
   GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
   isInClearedCity2Section,
   isLondonSkyscraperBlock,
+  LA_PUERTA_CURVE_SAMPLES,
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
+  sanAndreasCoastRadius,
   SEATTLE_CIRCUIT_BOUNDS,
   SIDEWALK_WIDTH,
   STATE4_X_ROADS,
@@ -34,6 +38,109 @@ export interface RoadAndTerrainHandle {
   dispose: () => void;
 }
 
+function buildRoundedBlockGeometry(
+  w: number,
+  d: number,
+  radius: number,
+  height: number,
+): THREE.BufferGeometry {
+  const r = Math.min(radius, w * 0.35, d * 0.35);
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hd);
+  shape.lineTo(hw - r, -hd);
+  shape.absarc(hw - r, -hd + r, r, -Math.PI / 2, 0, false);
+  shape.lineTo(hw, hd - r);
+  shape.absarc(hw - r, hd - r, r, 0, Math.PI / 2, false);
+  shape.lineTo(-hw + r, hd);
+  shape.absarc(-hw + r, hd - r, r, Math.PI / 2, Math.PI, false);
+  shape.lineTo(-hw, -hd + r);
+  shape.absarc(-hw + r, -hd + r, r, Math.PI, Math.PI * 1.5, false);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: height,
+    bevelEnabled: false,
+    curveSegments: 6,
+  });
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+function buildRoundedInnerPlaneGeometry(
+  w: number,
+  d: number,
+  radius: number,
+): THREE.BufferGeometry {
+  const r = Math.min(radius, w * 0.35, d * 0.35);
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hd);
+  shape.lineTo(hw - r, -hd);
+  shape.absarc(hw - r, -hd + r, r, -Math.PI / 2, 0, false);
+  shape.lineTo(hw, hd - r);
+  shape.absarc(hw - r, hd - r, r, 0, Math.PI / 2, false);
+  shape.lineTo(-hw + r, hd);
+  shape.absarc(-hw + r, hd - r, r, Math.PI / 2, Math.PI, false);
+  shape.lineTo(-hw, -hd + r);
+  shape.absarc(-hw + r, -hd + r, r, Math.PI, Math.PI * 1.5, false);
+
+  const geo = new THREE.ShapeGeometry(shape, 6);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+function buildRibbonStripGeometry(
+  samples: readonly CurvedRoadSample[],
+  offsetLeft: number,
+  offsetRight: number,
+  yLeft: number,
+  yRight: number,
+  uvRepeatPerMeter: number,
+  closed = false,
+): THREE.BufferGeometry {
+  const count = samples.length;
+  const ringCount = closed ? count : count;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  let accumDist = 0;
+  for (let i = 0; i < ringCount; i++) {
+    const s = samples[i];
+    if (i > 0) {
+      const prev = samples[i - 1];
+      accumDist += Math.hypot(s.x - prev.x, s.z - prev.z);
+    }
+    const len = Math.hypot(s.tx, s.tz) || 1;
+    // Right normal in XZ plane
+    const nx = -s.tz / len;
+    const nz = s.tx / len;
+
+    const lx = s.x + nx * offsetLeft;
+    const lz = s.z + nz * offsetLeft;
+    const rx = s.x + nx * offsetRight;
+    const rz = s.z + nz * offsetRight;
+
+    positions.push(lx, yLeft, lz, rx, yRight, rz);
+    const v = accumDist * uvRepeatPerMeter;
+    uvs.push(0, v, 1, v);
+
+    if (i < ringCount - 1) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function buildRoadAndTerrain(
   textures: WorldTextureSet,
   isSoftwareGl: boolean,
@@ -43,19 +150,20 @@ export function buildRoadAndTerrain(
   const raceFloodMaterials: THREE.MeshStandardMaterial[] = [];
 
   // ============================================================================
-  // 1. CONTINUOUS 3.6km x 3.6km TERRAIN (Earthy Grass + Blue Island Sandy Shore)
+  // 1. CONTINUOUS 5.6km x 5.6km SAN ANDREAS ISLAND TERRAIN & SANDY BEACHES
   // ============================================================================
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
     WORLD_HALF_EXTENT * 2,
-    180,
-    180,
+    220,
+    220,
   );
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   const colorArray = new Float32Array(posAttr.count * 3);
   const cGrass = new THREE.Color(0xffffff);
-  const cSand = new THREE.Color(0xdcc38e);
+  const cHillDry = new THREE.Color(0xcab67f);
+  const cSand = new THREE.Color(0xe6cf9a);
   const cWetVillage = new THREE.Color(0x7c715c);
   const tmpCol = new THREE.Color();
 
@@ -66,7 +174,21 @@ export function buildRoadAndTerrain(
     posAttr.setY(i, y);
 
     tmpCol.copy(cGrass);
-    // Golden sandy coastline around Blue Island & ocean perimeter
+
+    // Golden California chaparral hillsides on elevated Vinewood ridges
+    if (y > 6) {
+      const hillT = THREE.MathUtils.clamp((y - 6) / 35, 0, 0.72);
+      tmpCol.lerp(cHillDry, hillT);
+    }
+
+    // Golden sandy coastline around entire San Andreas Island & Blue Island
+    const radial = Math.hypot(x, z);
+    const coastR = sanAndreasCoastRadius(x, z);
+    if (radial > coastR - 115) {
+      const beachT = THREE.MathUtils.clamp((radial - (coastR - 115)) / 65, 0, 1);
+      tmpCol.lerp(cSand, beachT * 0.94);
+    }
+
     const distIsland = Math.hypot(
       x - BLUE_ISLAND.islandCenterX,
       z - BLUE_ISLAND.islandCenterZ,
@@ -79,7 +201,7 @@ export function buildRoadAndTerrain(
       (distIsland > BLUE_ISLAND.islandRadius - 36 && distIsland < BLUE_ISLAND.islandRadius + 15) ||
       (distOcean > BLUE_ISLAND.oceanRadius - 42 && distOcean < BLUE_ISLAND.oceanRadius + 12)
     ) {
-      tmpCol.lerp(cSand, 0.85);
+      tmpCol.lerp(cSand, 0.88);
     }
 
     // Damp earthy mud tint in Rainy Season Village
@@ -99,9 +221,9 @@ export function buildRoadAndTerrain(
   const terrainMat = new THREE.MeshStandardMaterial({
     map: textures.grassTerrain,
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.92,
     metalness: 0.02,
-    envMapIntensity: 0.14,
+    envMapIntensity: 0.16,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
@@ -109,67 +231,115 @@ export function buildRoadAndTerrain(
   disposables.push(terrainGeo, terrainMat);
 
   // ============================================================================
-  // 2. SHARED CRISP MATERIALS (Strict vertical gap + polygonOffset -> ZERO BLINKING)
+  // 2. SHARED GTA LOS SANTOS MATERIALS
   // ============================================================================
   const highwayMatEW = new THREE.MeshStandardMaterial({
     map: textures.highwayAsphalt,
     roughness: 0.78,
-    metalness: 0.05,
-    envMapIntensity: 0.22,
+    metalness: 0.04,
+    envMapIntensity: 0.24,
   });
   const highwayTexNS = textures.highwayAsphalt.clone();
   highwayTexNS.needsUpdate = true;
   const highwayMatNS = new THREE.MeshStandardMaterial({
     map: highwayTexNS,
     roughness: 0.78,
-    metalness: 0.05,
-    envMapIntensity: 0.22,
+    metalness: 0.04,
+    envMapIntensity: 0.24,
   });
 
   const streetMatEW = new THREE.MeshStandardMaterial({
     map: textures.streetAsphalt,
     roughness: 0.8,
-    metalness: 0.05,
-    envMapIntensity: 0.2,
+    metalness: 0.04,
+    envMapIntensity: 0.22,
   });
   const streetTexNS = textures.streetAsphalt.clone();
   streetTexNS.needsUpdate = true;
   const streetMatNS = new THREE.MeshStandardMaterial({
     map: streetTexNS,
     roughness: 0.8,
-    metalness: 0.05,
-    envMapIntensity: 0.2,
+    metalness: 0.04,
+    envMapIntensity: 0.22,
+  });
+
+  const curvedRoadMat = new THREE.MeshStandardMaterial({
+    map: textures.curvedStreetAsphalt,
+    roughness: 0.78,
+    metalness: 0.04,
+    envMapIntensity: 0.24,
   });
 
   const sidewalkTex = textures.sidewalkTile.clone();
-  sidewalkTex.repeat.set(45, 1);
+  sidewalkTex.repeat.set(36, 1);
   sidewalkTex.needsUpdate = true;
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: sidewalkTex,
     roughness: 0.86,
-    metalness: 0.04,
-    envMapIntensity: 0.18,
+    metalness: 0.03,
+    envMapIntensity: 0.2,
   });
+
+  const curvedSidewalkMat = new THREE.MeshStandardMaterial({
+    map: textures.sidewalkTile,
+    roughness: 0.86,
+    metalness: 0.03,
+    envMapIntensity: 0.2,
+  });
+
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x717882,
-    roughness: 0.85,
-    metalness: 0.06,
+    color: 0xc2b39a,
+    roughness: 0.84,
+    metalness: 0.04,
+    envMapIntensity: 0.2,
+  });
+
+  const redCurbMat = new THREE.MeshStandardMaterial({
+    color: 0xb92b27,
+    roughness: 0.76,
+    metalness: 0.04,
+    envMapIntensity: 0.16,
+  });
+
+  const tactilePadMat = new THREE.MeshStandardMaterial({
+    map: textures.tactileYellowPad,
+    roughness: 0.68,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const latticeWallMat = new THREE.MeshStandardMaterial({
+    map: textures.retainingLattice,
+    roughness: 0.86,
+    metalness: 0.03,
+    envMapIntensity: 0.16,
+  });
+
+  const lowerWallMat = new THREE.MeshStandardMaterial({
+    map: textures.retainingLowerWall,
+    roughness: 0.84,
+    metalness: 0.03,
     envMapIntensity: 0.18,
   });
+
   const steelDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
+    color: 0x28303b,
     roughness: 0.42,
-    metalness: 0.76,
-    envMapIntensity: 0.38,
+    metalness: 0.72,
+    envMapIntensity: 0.4,
   });
+
   const interPatchMat = new THREE.MeshStandardMaterial({
-    color: 0x353b43,
+    color: 0x45484e,
     roughness: 0.82,
-    metalness: 0.05,
+    metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+
   const crosswalkMat = new THREE.MeshStandardMaterial({
     map: textures.crosswalk,
     roughness: 0.76,
@@ -178,11 +348,36 @@ export function buildRoadAndTerrain(
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
+
   const cobbleMat = new THREE.MeshStandardMaterial({
     map: textures.cobblestoneYard,
     roughness: 0.84,
     metalness: 0.05,
     envMapIntensity: 0.2,
+  });
+
+  const blockCurbMat = new THREE.MeshStandardMaterial({
+    map: textures.sidewalkTile,
+    color: 0xd6c6ad,
+    roughness: 0.86,
+    metalness: 0.03,
+    envMapIntensity: 0.18,
+  });
+
+  const blockLawnMat = new THREE.MeshStandardMaterial({
+    map: textures.grassTerrain,
+    color: 0x99ab64,
+    roughness: 0.92,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
+  });
+
+  const medianGrassMat = new THREE.MeshStandardMaterial({
+    map: textures.grassTerrain,
+    color: 0x8ea44c,
+    roughness: 0.9,
+    metalness: 0.02,
+    envMapIntensity: 0.15,
   });
 
   disposables.push(
@@ -192,19 +387,28 @@ export function buildRoadAndTerrain(
     streetMatEW,
     streetTexNS,
     streetMatNS,
+    curvedRoadMat,
     sidewalkTex,
     sidewalkMat,
+    curvedSidewalkMat,
     concreteMat,
+    redCurbMat,
+    tactilePadMat,
+    latticeWallMat,
+    lowerWallMat,
     steelDarkMat,
     interPatchMat,
     crosswalkMat,
     cobbleMat,
+    blockCurbMat,
+    blockLawnMat,
+    medianGrassMat,
   );
 
   // ============================================================================
-  // 3. GRAND CROSS-MAP EXPRESSWAYS (3.3km E-W + 3.1km N-S + ELEVATED OVERPASS!)
+  // 3. GRAND CROSS-MAP EXPRESSWAYS + LA PUERTA ELEVATED FREEWAY & RETAINING WALLS
   // ============================================================================
-  const ewHwLength = 3300;
+  const ewHwLength = 3400;
   const ewHwGeo = new THREE.PlaneGeometry(ewHwLength, HIGHWAY_WIDTH);
   ewHwGeo.rotateX(-Math.PI / 2);
   const ewHw = new THREE.Mesh(ewHwGeo, highwayMatEW);
@@ -212,7 +416,7 @@ export function buildRoadAndTerrain(
   ewHw.receiveShadow = true;
   root.add(ewHw);
 
-  const nsHwLength = 3100;
+  const nsHwLength = 3200;
   const nsHwGeo = new THREE.PlaneGeometry(HIGHWAY_WIDTH, nsHwLength);
   nsHwGeo.rotateX(-Math.PI / 2);
   const nsUv = nsHwGeo.attributes.uv;
@@ -225,15 +429,21 @@ export function buildRoadAndTerrain(
   root.add(nsHw);
   disposables.push(ewHwGeo, nsHwGeo);
 
-  // Raised concrete sidewalks & jersey barriers along Expressways
-  const hwSidewalkGeo = new THREE.BoxGeometry(ewHwLength, 0.32, SIDEWALK_WIDTH);
+  // Warm Tan Concrete Sidewalks + Grass Verge Strips along Expressways
+  const hwSidewalkGeo = new THREE.BoxGeometry(ewHwLength, 0.34, SIDEWALK_WIDTH);
+  const hwGrassStripGeo = new THREE.BoxGeometry(ewHwLength, 0.28, 3.2);
   [-1, 1].forEach((side) => {
     const sw = new THREE.Mesh(hwSidewalkGeo, sidewalkMat);
-    sw.position.set(0, 0.16, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH * 0.5));
+    sw.position.set(0, 0.17, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH * 0.5));
     sw.receiveShadow = true;
     root.add(sw);
+
+    const gs = new THREE.Mesh(hwGrassStripGeo, medianGrassMat);
+    gs.position.set(0, 0.14, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH + 1.6));
+    gs.receiveShadow = true;
+    root.add(gs);
   });
-  disposables.push(hwSidewalkGeo);
+  disposables.push(hwSidewalkGeo, hwGrassStripGeo);
 
   const jerseyGeo = new THREE.BoxGeometry(1, 0.85, 0.72);
   disposables.push(jerseyGeo);
@@ -254,15 +464,14 @@ export function buildRoadAndTerrain(
     root.add(bar);
   }
 
-  // Massive Elevated Concrete Highway Overpass & Steel Truss Bridge (Over X=0, Z=0 like IMG_5980!)
+  // Elevated Concrete Freeway Overpass with Angled Support Ribs & Terraced Retaining Walls (IMG_6044!)
   const overpassGroup = new THREE.Group();
-  const deckGeo = new THREE.BoxGeometry(110, 1.4, 22);
-  const rampGeo = new THREE.BoxGeometry(92, 1.3, 22);
+  const deckGeo = new THREE.BoxGeometry(126, 1.5, 22);
+  const rampGeo = new THREE.BoxGeometry(96, 1.35, 22);
   const pierGeo = new THREE.CylinderGeometry(1.4, 1.7, 10.5, 12);
-  const trussChordGeo = new THREE.BoxGeometry(72, 0.9, 0.9);
-  const trussPostGeo = new THREE.BoxGeometry(0.7, 6.2, 0.7);
-  const railGeo = new THREE.BoxGeometry(110, 1.1, 0.45);
-  disposables.push(deckGeo, rampGeo, pierGeo, trussChordGeo, trussPostGeo, railGeo);
+  const ribGeo = new THREE.BoxGeometry(1.1, 3.4, 24.5);
+  const railGeo = new THREE.BoxGeometry(126, 1.25, 0.6);
+  disposables.push(deckGeo, rampGeo, pierGeo, ribGeo, railGeo);
 
   const mainDeck = new THREE.Mesh(deckGeo, highwayMatEW);
   mainDeck.position.set(0, 10.8, 0);
@@ -270,29 +479,35 @@ export function buildRoadAndTerrain(
   mainDeck.receiveShadow = true;
   overpassGroup.add(mainDeck);
 
-  // Guardrails on bridge deck
-  [-10.6, 10.6].forEach((rz) => {
+  // Angled concrete bridge ribs beneath elevated freeway deck (just like IMG_6044!)
+  for (let rx = -54; rx <= 54; rx += 13.5) {
+    const rib = new THREE.Mesh(ribGeo, concreteMat);
+    rib.position.set(rx, 9.2, 0);
+    rib.castShadow = !isSoftwareGl;
+    overpassGroup.add(rib);
+  }
+
+  [-10.7, 10.7].forEach((rz) => {
     const r = new THREE.Mesh(railGeo, concreteMat);
-    r.position.set(0, 11.9, rz);
+    r.position.set(0, 12.0, rz);
+    r.castShadow = !isSoftwareGl;
     overpassGroup.add(r);
   });
 
-  // East & West Sloped Approach Ramps
   const westRamp = new THREE.Mesh(rampGeo, highwayMatEW);
-  westRamp.position.set(-99, 5.65, 0);
-  westRamp.rotation.z = 0.114;
+  westRamp.position.set(-108, 5.6, 0);
+  westRamp.rotation.z = 0.112;
   westRamp.castShadow = !isSoftwareGl;
   westRamp.receiveShadow = true;
 
   const eastRamp = new THREE.Mesh(rampGeo, highwayMatEW);
-  eastRamp.position.set(99, 5.65, 0);
-  eastRamp.rotation.z = -0.114;
+  eastRamp.position.set(108, 5.6, 0);
+  eastRamp.rotation.z = -0.112;
   eastRamp.castShadow = !isSoftwareGl;
   eastRamp.receiveShadow = true;
   overpassGroup.add(westRamp, eastRamp);
 
-  // Heavy Concrete Support Piers flanking the North-South Avenue below
-  [-46, -24, 24, 46].forEach((px) => {
+  [-50, -25, 25, 50].forEach((px) => {
     [-7.5, 7.5].forEach((pz) => {
       const pier = new THREE.Mesh(pierGeo, concreteMat);
       pier.position.set(px, 5.2, pz);
@@ -302,36 +517,173 @@ export function buildRoadAndTerrain(
     });
   });
 
-  // Steel Overhead Truss Frame on the Overpass
-  [-10.4, 10.4].forEach((tz) => {
-    const topChord = new THREE.Mesh(trussChordGeo, steelDarkMat);
-    topChord.position.set(0, 17.5, tz);
-    overpassGroup.add(topChord);
-    for (let tx = -32; tx <= 32; tx += 16) {
-      const post = new THREE.Mesh(trussPostGeo, steelDarkMat);
-      post.position.set(tx, 14.3, tz);
-      overpassGroup.add(post);
-    }
+  // Two-Tier Concrete + Terracotta Lattice Retaining Walls flanking the Central Freeway Approach (IMG_6044!)
+  const lowWallGeo = new THREE.BoxGeometry(118, 4.4, 2.2);
+  const latticeWallGeo = new THREE.BoxGeometry(118, 4.8, 2.0);
+  const wallCapGeo = new THREE.BoxGeometry(119, 0.45, 2.6);
+  disposables.push(lowWallGeo, latticeWallGeo, wallCapGeo);
+
+  [-26, 26].forEach((wz) => {
+    const sign = Math.sign(wz);
+    const lowW = new THREE.Mesh(lowWallGeo, lowerWallMat);
+    lowW.position.set(-96, 2.2, wz);
+    lowW.castShadow = !isSoftwareGl;
+    lowW.receiveShadow = true;
+
+    const capL = new THREE.Mesh(wallCapGeo, concreteMat);
+    capL.position.set(-96, 4.5, wz);
+
+    const upW = new THREE.Mesh(latticeWallGeo, latticeWallMat);
+    upW.position.set(-96, 6.9, wz + sign * 2.2);
+    upW.castShadow = !isSoftwareGl;
+    upW.receiveShadow = true;
+
+    overpassGroup.add(lowW, capL, upW);
   });
+
   root.add(overpassGroup);
 
   // ============================================================================
-  // 4. BUILD ALL 4 CITY ROAD GRIDS (Zero Z-Fighting Raised Block Curbs)
+  // 4. SWEEPING CURVED LOS SANTOS BOULEVARDS, RED CURBS, MEDIANS & RETAINING WALLS
   // ============================================================================
-  const blockCurbMat = new THREE.MeshStandardMaterial({
-    color: 0x7c838d,
-    roughness: 0.88,
-    metalness: 0.03,
-    envMapIntensity: 0.14,
+  ALL_CURVED_ROADS.forEach((cr) => {
+    const halfW = cr.width * 0.5;
+    const swOuter = halfW + cr.sidewalk;
+    const closed = cr.id === 'lapuerta';
+
+    // Curved Road Asphalt Ribbon
+    const roadGeo = buildRibbonStripGeometry(
+      cr.samples,
+      -halfW,
+      halfW,
+      0.21,
+      0.21,
+      0.045,
+      closed,
+    );
+    const roadMesh = new THREE.Mesh(roadGeo, curvedRoadMat);
+    roadMesh.receiveShadow = true;
+    root.add(roadMesh);
+    disposables.push(roadGeo);
+
+    // Raised Warm-Tan Concrete Sidewalk Ribbons (Left & Right)
+    const leftSwGeo = buildRibbonStripGeometry(
+      cr.samples,
+      -swOuter,
+      -halfW,
+      0.44,
+      0.44,
+      0.16,
+      closed,
+    );
+    const rightSwGeo = buildRibbonStripGeometry(
+      cr.samples,
+      halfW,
+      swOuter,
+      0.44,
+      0.44,
+      0.16,
+      closed,
+    );
+    const leftSw = new THREE.Mesh(leftSwGeo, curvedSidewalkMat);
+    leftSw.receiveShadow = true;
+    const rightSw = new THREE.Mesh(rightSwGeo, curvedSidewalkMat);
+    rightSw.receiveShadow = true;
+    root.add(leftSw, rightSw);
+    disposables.push(leftSwGeo, rightSwGeo);
+
+    // Vertical Concrete or Red-Painted Curb Edges
+    const curbMatUsed = cr.hasRedCurb ? redCurbMat : concreteMat;
+    const leftCurbGeo = buildRibbonStripGeometry(
+      cr.samples,
+      -halfW - 0.35,
+      -halfW,
+      0.46,
+      0.19,
+      0.1,
+      closed,
+    );
+    const rightCurbGeo = buildRibbonStripGeometry(
+      cr.samples,
+      halfW,
+      halfW + 0.35,
+      0.19,
+      0.46,
+      0.1,
+      closed,
+    );
+    root.add(new THREE.Mesh(leftCurbGeo, curbMatUsed), new THREE.Mesh(rightCurbGeo, curbMatUsed));
+    disposables.push(leftCurbGeo, rightCurbGeo);
+
+    // Green Roadside Grass Median Strips (exact match to IMG_6044 foreground!)
+    if (cr.hasMedian) {
+      const medL = buildRibbonStripGeometry(
+        cr.samples,
+        -swOuter - 3.2,
+        -swOuter,
+        0.38,
+        0.41,
+        0.08,
+        closed,
+      );
+      const medR = buildRibbonStripGeometry(
+        cr.samples,
+        swOuter,
+        swOuter + 3.2,
+        0.41,
+        0.38,
+        0.08,
+        closed,
+      );
+      const mMeshL = new THREE.Mesh(medL, medianGrassMat);
+      mMeshL.receiveShadow = true;
+      const mMeshR = new THREE.Mesh(medR, medianGrassMat);
+      mMeshR.receiveShadow = true;
+      root.add(mMeshL, mMeshR);
+      disposables.push(medL, medR);
+    }
   });
-  const blockLawnMat = new THREE.MeshStandardMaterial({
-    map: textures.grassTerrain,
-    color: 0xaab598,
-    roughness: 0.94,
-    metalness: 0.02,
-    envMapIntensity: 0.12,
-  });
-  disposables.push(blockCurbMat, blockLawnMat);
+
+  // Curved Concrete Retaining Walls & Upper Lattice Walls along La Puerta Freeway Loop (IMG_6044!)
+  const lpLowGeo = buildRibbonStripGeometry(
+    LA_PUERTA_CURVE_SAMPLES,
+    -18.0,
+    -17.2,
+    4.6,
+    0.2,
+    0.05,
+    true,
+  );
+  const lpUpGeo = buildRibbonStripGeometry(
+    LA_PUERTA_CURVE_SAMPLES,
+    -20.5,
+    -19.6,
+    8.2,
+    4.6,
+    0.05,
+    true,
+  );
+  const lpLow = new THREE.Mesh(lpLowGeo, lowerWallMat);
+  lpLow.castShadow = !isSoftwareGl;
+  lpLow.receiveShadow = true;
+  const lpUp = new THREE.Mesh(lpUpGeo, latticeWallMat);
+  lpUp.castShadow = !isSoftwareGl;
+  lpUp.receiveShadow = true;
+  root.add(lpLow, lpUp);
+  disposables.push(lpLowGeo, lpUpGeo);
+
+  // ============================================================================
+  // 5. ROUNDED-CORNER CITY BLOCKS, RED CORNER CURBS & YELLOW TACTILE PADS (IMG_6043!)
+  // ============================================================================
+  const tactilePadGeo = new THREE.PlaneGeometry(3.2, 2.2);
+  tactilePadGeo.rotateX(-Math.PI / 2);
+  const cornerRedRingGeo = new THREE.RingGeometry(7.2, 7.9, 10, 1, 0, Math.PI / 2);
+  cornerRedRingGeo.rotateX(-Math.PI / 2);
+  disposables.push(tactilePadGeo, cornerRedRingGeo);
+
+  const tactileMatrices: THREE.Matrix4[] = [];
+  const redCornerMatrices: THREE.Matrix4[] = [];
+  const _dummy = new THREE.Object3D();
 
   const buildCityGrid = (
     xRoads: readonly number[],
@@ -346,7 +698,6 @@ export function buildRoadAndTerrain(
     const midX = (minX + maxX) * 0.5;
     const midZ = (minZ + maxZ) * 0.5;
 
-    // Raised block sidewalks & inner lawns (top at y = 0.36, well above street y = 0.14..0.18)
     for (let xi = 0; xi < xRoads.length - 1; xi++) {
       for (let zi = 0; zi < zRoads.length - 1; zi++) {
         const bx1 = xRoads[xi] + STREET_WIDTH * 0.5;
@@ -362,29 +713,30 @@ export function buildRoadAndTerrain(
           continue;
         }
 
-        // Skip block lawns where garages, PlayStation Hub, or London Skyscrapers sit
         const isGarageOrPS =
           GARAGE_LOCATIONS.some((g) => Math.hypot(bcx - g.x, bcz - g.z) < 28) ||
           Math.hypot(bcx - PLAYSTATION_BOUNDS.centerX, bcz - PLAYSTATION_BOUNDS.centerZ) < 28;
         const isSkyscraperPlaza = isLondonSkyscraperBlock(bcx, bcz);
 
-        const curbGeo = new THREE.BoxGeometry(bw, 0.34, bd);
+        // Rounded-corner extruded sidewalk block (radius 7.5m — no harsh sharp corners!)
+        const cornerR = 7.5;
+        const curbGeo = buildRoundedBlockGeometry(bw, bd, cornerR, 0.36);
         const curb = new THREE.Mesh(
           curbGeo,
           isGarageOrPS ? cobbleMat : isSkyscraperPlaza ? concreteMat : blockCurbMat,
         );
-        curb.position.set(bcx, 0.17, bcz);
+        curb.position.set(bcx, 0.0, bcz);
         curb.receiveShadow = true;
         root.add(curb);
         disposables.push(curbGeo);
 
+        // Rounded inner lawn or plaza
         if (isSkyscraperPlaza) {
           const innerW = bw - SIDEWALK_WIDTH * 1.4;
           const innerD = bd - SIDEWALK_WIDTH * 1.4;
-          const plazaGeo = new THREE.PlaneGeometry(innerW, innerD);
-          plazaGeo.rotateX(-Math.PI / 2);
+          const plazaGeo = buildRoundedInnerPlaneGeometry(innerW, innerD, 5.2);
           const plaza = new THREE.Mesh(plazaGeo, sidewalkMat);
-          plaza.position.set(bcx, 0.352, bcz);
+          plaza.position.set(bcx, 0.37, bcz);
           plaza.receiveShadow = true;
           root.add(plaza);
           disposables.push(plazaGeo);
@@ -392,19 +744,38 @@ export function buildRoadAndTerrain(
           const innerW = bw - SIDEWALK_WIDTH * 2;
           const innerD = bd - SIDEWALK_WIDTH * 2;
           if (innerW > 4 && innerD > 4) {
-            const lawnGeo = new THREE.PlaneGeometry(innerW, innerD);
-            lawnGeo.rotateX(-Math.PI / 2);
+            const lawnGeo = buildRoundedInnerPlaneGeometry(innerW, innerD, 4.5);
             const lawn = new THREE.Mesh(lawnGeo, blockLawnMat);
-            lawn.position.set(bcx, 0.365, bcz);
+            lawn.position.set(bcx, 0.375, bcz);
             lawn.receiveShadow = true;
             root.add(lawn);
             disposables.push(lawnGeo);
           }
         }
+
+        // Red-painted rounded corner curbs & bright yellow ADA tactile pads (IMG_6043!)
+        const corners: Array<{ cx: number; cz: number; rot: number; padOx: number; padOz: number }> = [
+          { cx: bx1 + cornerR, cz: bz1 + cornerR, rot: Math.PI, padOx: -4.2, padOz: -4.2 },
+          { cx: bx2 - cornerR, cz: bz1 + cornerR, rot: Math.PI / 2, padOx: 4.2, padOz: -4.2 },
+          { cx: bx2 - cornerR, cz: bz2 - cornerR, rot: 0, padOx: 4.2, padOz: 4.2 },
+          { cx: bx1 + cornerR, cz: bz2 - cornerR, rot: -Math.PI / 2, padOx: -4.2, padOz: 4.2 },
+        ];
+        corners.forEach((c) => {
+          _dummy.position.set(c.cx, 0.378, c.cz);
+          _dummy.rotation.set(0, c.rot, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          redCornerMatrices.push(_dummy.matrix.clone());
+
+          _dummy.position.set(c.cx + c.padOx, 0.382, c.cz + c.padOz);
+          _dummy.rotation.set(0, c.rot + Math.PI / 4, 0);
+          _dummy.updateMatrix();
+          tactileMatrices.push(_dummy.matrix.clone());
+        });
       }
     }
 
-    // E-W & N-S Streets (trim segments inside cleared Seattle Circuit zone cleanly)
+    // E-W & N-S Streets
     const isCity2 = xRoads === CITY2_X_ROADS;
     const ewGeo = new THREE.PlaneGeometry(spanX, STREET_WIDTH);
     ewGeo.rotateX(-Math.PI / 2);
@@ -412,19 +783,18 @@ export function buildRoadAndTerrain(
     for (const rz of zRoads) {
       if (rz === 0) continue;
       if (isCity2 && rz > 16) {
-        // Connect only remaining West City 2 blocks (x=460..540) up to Seattle Circuit border (x=568)
         const trimSpan = 568 - minX;
         const trimGeo = new THREE.PlaneGeometry(trimSpan, STREET_WIDTH);
         trimGeo.rotateX(-Math.PI / 2);
         disposables.push(trimGeo);
         const road = new THREE.Mesh(trimGeo, streetMatEW);
-        road.position.set(minX + trimSpan * 0.5, 0.12, rz);
+        road.position.set(minX + trimSpan * 0.5, 0.14, rz);
         road.receiveShadow = true;
         root.add(road);
         continue;
       }
       const road = new THREE.Mesh(ewGeo, streetMatEW);
-      road.position.set(midX, 0.12, rz);
+      road.position.set(midX, 0.14, rz);
       road.receiveShadow = true;
       root.add(road);
     }
@@ -437,7 +807,6 @@ export function buildRoadAndTerrain(
     for (const rx of xRoads) {
       if (rx === 0) continue;
       if (isCity2 && rx > 548) {
-        // Keep only the North City 2 section (z = -240..0) intact north of Seattle Circuit
         const trimSpan = 0 - minZ;
         const trimGeo = new THREE.PlaneGeometry(STREET_WIDTH, trimSpan);
         trimGeo.rotateX(-Math.PI / 2);
@@ -445,19 +814,19 @@ export function buildRoadAndTerrain(
         for (let i = 0; i < tUv.count; i++) tUv.setXY(i, tUv.getY(i), tUv.getX(i));
         disposables.push(trimGeo);
         const road = new THREE.Mesh(trimGeo, streetMatNS);
-        road.position.set(rx, 0.14, minZ + trimSpan * 0.5);
+        road.position.set(rx, 0.16, minZ + trimSpan * 0.5);
         road.receiveShadow = true;
         root.add(road);
         continue;
       }
       const road = new THREE.Mesh(nsGeo, streetMatNS);
-      road.position.set(rx, 0.14, midZ);
+      road.position.set(rx, 0.16, midZ);
       road.receiveShadow = true;
       root.add(road);
     }
 
-    // Clean intersection patches & zebra crosswalks
-    const interGeo = new THREE.PlaneGeometry(STREET_WIDTH, STREET_WIDTH);
+    // Intersection patches & zebra crosswalks
+    const interGeo = new THREE.PlaneGeometry(STREET_WIDTH + 4, STREET_WIDTH + 4);
     interGeo.rotateX(-Math.PI / 2);
     const cwGeo = new THREE.PlaneGeometry(STREET_WIDTH - 1.5, 3.4);
     cwGeo.rotateX(-Math.PI / 2);
@@ -468,26 +837,26 @@ export function buildRoadAndTerrain(
         if (isInClearedCity2Section(rx, rz)) continue;
         const isHwZ = rz === 0;
         const isHwX = rx === 0;
-        const patchW = isHwX ? HIGHWAY_WIDTH : STREET_WIDTH;
-        const patchD = isHwZ ? HIGHWAY_WIDTH : STREET_WIDTH;
+        const patchW = isHwX ? HIGHWAY_WIDTH : STREET_WIDTH + 4;
+        const patchD = isHwZ ? HIGHWAY_WIDTH : STREET_WIDTH + 4;
         const patch = new THREE.Mesh(interGeo, interPatchMat);
-        patch.scale.set(patchW / STREET_WIDTH, 1, patchD / STREET_WIDTH);
-        patch.position.set(rx, isHwZ || isHwX ? 0.255 : 0.16, rz);
+        patch.scale.set(patchW / (STREET_WIDTH + 4), 1, patchD / (STREET_WIDTH + 4));
+        patch.position.set(rx, isHwZ || isHwX ? 0.255 : 0.175, rz);
         patch.receiveShadow = true;
         root.add(patch);
 
         if (!isHwZ && !isHwX) {
-          const offset = STREET_WIDTH * 0.5 + 1.8;
+          const offset = STREET_WIDTH * 0.5 + 3.2;
           const cwN = new THREE.Mesh(cwGeo, crosswalkMat);
-          cwN.position.set(rx, 0.18, rz - offset);
+          cwN.position.set(rx, 0.19, rz - offset);
           const cwS = new THREE.Mesh(cwGeo, crosswalkMat);
-          cwS.position.set(rx, 0.18, rz + offset);
+          cwS.position.set(rx, 0.19, rz + offset);
           const cwE = new THREE.Mesh(cwGeo, crosswalkMat);
           cwE.rotation.y = Math.PI / 2;
-          cwE.position.set(rx + offset, 0.18, rz);
+          cwE.position.set(rx + offset, 0.19, rz);
           const cwW = new THREE.Mesh(cwGeo, crosswalkMat);
           cwW.rotation.y = Math.PI / 2;
-          cwW.position.set(rx - offset, 0.18, rz);
+          cwW.position.set(rx - offset, 0.19, rz);
           root.add(cwN, cwS, cwE, cwW);
         }
       }
@@ -499,8 +868,25 @@ export function buildRoadAndTerrain(
   buildCityGrid(CITY3_X_ROADS, CITY3_Z_ROADS);
   buildCityGrid(STATE4_X_ROADS, STATE4_Z_ROADS);
 
+  if (redCornerMatrices.length > 0) {
+    const redInst = new THREE.InstancedMesh(cornerRedRingGeo, redCurbMat, redCornerMatrices.length);
+    redCornerMatrices.forEach((m, i) => redInst.setMatrixAt(i, m));
+    redInst.instanceMatrix.needsUpdate = true;
+    redInst.computeBoundingSphere();
+    root.add(redInst);
+    disposables.push(redInst);
+  }
+  if (tactileMatrices.length > 0) {
+    const tacInst = new THREE.InstancedMesh(tactilePadGeo, tactilePadMat, tactileMatrices.length);
+    tactileMatrices.forEach((m, i) => tacInst.setMatrixAt(i, m));
+    tacInst.instanceMatrix.needsUpdate = true;
+    tacInst.computeBoundingSphere();
+    root.add(tacInst);
+    disposables.push(tacInst);
+  }
+
   // ============================================================================
-  // 5. EMPTY CAR SPAWN SHOWCASE PAD (City 1 Center Plaza, Ready for Future Car GLB)
+  // 6. EMPTY CAR SPAWN SHOWCASE PAD (Ready when user requests a car later)
   // ============================================================================
   const padGeo = new THREE.CircleGeometry(8.5, 40);
   padGeo.rotateX(-Math.PI / 2);
@@ -519,7 +905,7 @@ export function buildRoadAndTerrain(
   disposables.push(padGeo, padMat);
 
   // ============================================================================
-  // 6. TWO 24/7 FILLING STATION FORECOURT APRONS & TARRED DRIVEWAYS
+  // 7. TWO 24/7 FILLING STATION FORECOURT APRONS & TARRED DRIVEWAYS
   // ============================================================================
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     const stW = st.maxX - st.minX;
@@ -544,7 +930,7 @@ export function buildRoadAndTerrain(
   });
 
   // ============================================================================
-  // 7. AGGRESSIVE RACE & DRIFT ARENA ("RAID CIRCUIT") — ZERO Z-FIGHTING!
+  // 8. RACE & DRIFT ARENA ("RAID CIRCUIT")
   // ============================================================================
   const raW = RACE_ARENA_BOUNDS.maxX - RACE_ARENA_BOUNDS.minX;
   const raD = RACE_ARENA_BOUNDS.maxZ - RACE_ARENA_BOUNDS.minZ;
@@ -555,7 +941,7 @@ export function buildRoadAndTerrain(
   infieldGeo.rotateX(-Math.PI / 2);
   const infieldMat = new THREE.MeshStandardMaterial({
     map: textures.grassTerrain,
-    color: 0x9aa688,
+    color: 0x9aa668,
     roughness: 0.92,
     metalness: 0.02,
   });
@@ -565,7 +951,6 @@ export function buildRoadAndTerrain(
   root.add(infield);
   disposables.push(infieldGeo, infieldMat);
 
-  // Connecting road from State 4 avenue into Race Arena
   const raLinkGeo = new THREE.PlaneGeometry(46, 18);
   raLinkGeo.rotateX(-Math.PI / 2);
   const raLink = new THREE.Mesh(raLinkGeo, streetMatEW);
@@ -574,7 +959,6 @@ export function buildRoadAndTerrain(
   root.add(raLink);
   disposables.push(raLinkGeo);
 
-  // Sweeping Wide Oval Asphalt Circuit (Outer 106x118, Inner 80x92 -> 26m wide track!)
   const trackShape = new THREE.Shape();
   trackShape.absellipse(0, 0, 108, 120, 0, Math.PI * 2, false, 0);
   const trackHole = new THREE.Path();
@@ -587,7 +971,6 @@ export function buildRoadAndTerrain(
   trackMesh.receiveShadow = true;
   root.add(trackMesh);
 
-  // Red & white FIA rumble kerbs (cleanly offset at y = 0.24 + polygonOffset)
   const kerbShape = new THREE.Shape();
   kerbShape.absellipse(0, 0, 82.6, 94.6, 0, Math.PI * 2, false, 0);
   const kerbHole = new THREE.Path();
@@ -606,7 +989,6 @@ export function buildRoadAndTerrain(
   kerbMesh.position.set(raX, 0.24, raZ);
   root.add(kerbMesh);
 
-  // Inner Drag Strip & Drift Skidpad (spaced apart inside infield -> zero overlap!)
   const dragGeo = new THREE.PlaneGeometry(132, 18);
   dragGeo.rotateX(-Math.PI / 2);
   const dragMesh = new THREE.Mesh(dragGeo, highwayMatEW);
@@ -622,7 +1004,6 @@ export function buildRoadAndTerrain(
   root.add(driftMesh);
   disposables.push(trackGeo, kerbGeo, kerbMat, dragGeo, driftGeo);
 
-  // Start/Finish Gantry + Spectator Grandstand + 4 Floodlight Towers at Race Arena
   const raPillarGeo = new THREE.BoxGeometry(1.1, 10, 1.1);
   const raBannerGeo = new THREE.BoxGeometry(1.6, 2.6, 28);
   const raBannerMat = new THREE.MeshStandardMaterial({
@@ -640,7 +1021,6 @@ export function buildRoadAndTerrain(
   raGantry.add(p1, p2, sp);
   root.add(raGantry);
 
-  // Race Bleachers
   const standStepMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
     roughness: 0.72,
@@ -671,7 +1051,7 @@ export function buildRoadAndTerrain(
   disposables.push(raPillarGeo, raBannerGeo, raBannerMat, standStepMat, standRoofMat, rRoofGeo);
 
   // ============================================================================
-  // 8. FULL 3D FOOTBALL STADIUM & PITCH (City 3 East)
+  // 9. FOOTBALL STADIUM & PITCH
   // ============================================================================
   const fbX = FOOTBALL_STADIUM_BOUNDS.centerX;
   const fbZ = FOOTBALL_STADIUM_BOUNDS.centerZ;
@@ -693,14 +1073,12 @@ export function buildRoadAndTerrain(
   pitch.receiveShadow = true;
   root.add(pitch);
 
-  // Connecting road from City 3 (x=240, z=-760) to Football Stadium
   const fbRoadGeo = new THREE.PlaneGeometry(66, 16);
   fbRoadGeo.rotateX(-Math.PI / 2);
   const fbRoad = new THREE.Mesh(fbRoadGeo, streetMatEW);
   fbRoad.position.set(270, 0.15, fbZ);
   root.add(fbRoad);
 
-  // 3D Football Goalposts & Nets at both ends
   const postMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
     roughness: 0.3,
@@ -732,7 +1110,6 @@ export function buildRoadAndTerrain(
     root.add(goal);
   });
 
-  // 4-sided Football Stadium Stands
   const fbStandSides = [
     { x: 0, z: -56, w: 120, ry: 0 },
     { x: 0, z: 56, w: 120, ry: Math.PI },
@@ -772,7 +1149,6 @@ export function buildRoadAndTerrain(
     netGeo,
   );
 
-  // Floodlight Masts (for both Race Arena & Football Stadium)
   const mastGeo = new THREE.CylinderGeometry(0.28, 0.45, 20, 8);
   const floodHeadGeo = new THREE.BoxGeometry(4.2, 1.4, 0.7);
   const floodMat = new THREE.MeshStandardMaterial({
@@ -807,15 +1183,15 @@ export function buildRoadAndTerrain(
   });
 
   // ============================================================================
-  // 9. BLUE ISLAND OCEAN WATER SHADER + CAUSEWAY BRIDGE + ISLAND RING ROAD
+  // 10. FULL PACIFIC OCEAN SURROUNDING THE SAN ANDREAS ISLAND + BLUE ISLAND BAY
   // ============================================================================
-  const waterGeo = new THREE.CircleGeometry(BLUE_ISLAND.oceanRadius - 8, 64);
-  waterGeo.rotateX(-Math.PI / 2);
+  const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.2, WORLD_HALF_EXTENT * 2.2);
+  oceanGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uShallow: { value: new THREE.Color(0x06b6d4) },
-      uDeep: { value: new THREE.Color(0x0369a1) },
+      uShallow: { value: new THREE.Color(0x0ea5e9) },
+      uDeep: { value: new THREE.Color(0x074b78) },
       uIslandPos: {
         value: new THREE.Vector2(BLUE_ISLAND.islandCenterX, BLUE_ISLAND.islandCenterZ),
       },
@@ -837,29 +1213,44 @@ export function buildRoadAndTerrain(
       uniform float uIslandRadius;
       varying vec3 vWorldPos;
 
+      float sanAndreasRadius(vec2 p) {
+        float ang = atan(p.y, p.x);
+        return 1840.0 + sin(ang * 3.0 + 0.5) * 140.0 + cos(ang * 5.0 - 1.1) * 85.0 + sin(ang * 2.0 + 2.2) * 110.0;
+      }
+
       void main() {
-        float dist = length(vWorldPos.xz - uIslandPos);
-        float shallowMask = 1.0 - smoothstep(uIslandRadius - 20.0, uIslandRadius + 95.0, dist);
-        float w1 = sin(vWorldPos.x * 0.14 + uTime * 1.4) * cos(vWorldPos.z * 0.13 - uTime * 1.1);
-        float w2 = sin((vWorldPos.x + vWorldPos.z) * 0.28 + uTime * 2.1);
+        float distBlue = length(vWorldPos.xz - uIslandPos);
+        float shallowBlue = 1.0 - smoothstep(uIslandRadius - 20.0, uIslandRadius + 95.0, distBlue);
+
+        float coastR = sanAndreasRadius(vWorldPos.xz);
+        float distCoast = length(vWorldPos.xz) - coastR;
+        float shallowMain = 1.0 - smoothstep(-60.0, 140.0, distCoast);
+
+        float shallowMask = max(shallowBlue, shallowMain);
+
+        float w1 = sin(vWorldPos.x * 0.11 + uTime * 1.45) * cos(vWorldPos.z * 0.10 - uTime * 1.15);
+        float w2 = sin((vWorldPos.x + vWorldPos.z) * 0.24 + uTime * 2.1);
         float wave = (w1 + w2 * 0.5) * 0.5;
         vec3 col = mix(uDeep, uShallow, shallowMask);
-        col += vec3(0.14, 0.22, 0.25) * smoothstep(0.42, 0.72, wave);
-        // Subtle foam near shore
-        float foam = smoothstep(uIslandRadius + 6.0, uIslandRadius - 12.0, dist) *
-                     step(0.15, sin(dist * 0.8 - uTime * 2.5));
-        col = mix(col, vec3(0.88, 0.97, 1.0), foam * 0.45);
-        gl_FragColor = vec4(col, 0.92);
+        col += vec3(0.16, 0.24, 0.28) * smoothstep(0.4, 0.72, wave);
+
+        float foamBlue = smoothstep(uIslandRadius + 8.0, uIslandRadius - 12.0, distBlue) *
+                         step(0.18, sin(distBlue * 0.75 - uTime * 2.4));
+        float foamMain = smoothstep(40.0, -55.0, distCoast) *
+                         step(0.18, sin(distCoast * 0.65 - uTime * 2.4));
+        float foam = max(foamBlue, foamMain);
+        col = mix(col, vec3(0.92, 0.97, 1.0), foam * 0.42);
+        gl_FragColor = vec4(col, 0.94);
       }
     `,
     transparent: true,
   });
-  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
-  waterMesh.position.set(BLUE_ISLAND.oceanCenterX, -0.35, BLUE_ISLAND.oceanCenterZ);
+  const waterMesh = new THREE.Mesh(oceanGeo, waterMat);
+  waterMesh.position.set(0, -0.45, 0);
   root.add(waterMesh);
-  disposables.push(waterGeo, waterMat);
+  disposables.push(oceanGeo, waterMat);
 
-  // Connector Highway + Steel Arch Causeway Bridge from City 3 East (240, -760) to Blue Island
+  // Blue Island Connector Highway & Steel Arch Causeway Bridge
   const approachGeo = new THREE.PlaneGeometry(590, 18);
   approachGeo.rotateX(-Math.PI / 2);
   const approachMesh = new THREE.Mesh(approachGeo, highwayMatEW);
@@ -867,7 +1258,6 @@ export function buildRoadAndTerrain(
   approachMesh.receiveShadow = true;
   root.add(approachMesh);
 
-  // Causeway Bridge Deck spanning ocean gap (x = 815 .. 1045)
   const bridgeLen = 235;
   const bridgeDeckGeo = new THREE.BoxGeometry(bridgeLen, 1.2, 18);
   const bridgeDeck = new THREE.Mesh(bridgeDeckGeo, highwayMatEW);
@@ -876,7 +1266,6 @@ export function buildRoadAndTerrain(
   bridgeDeck.receiveShadow = true;
   root.add(bridgeDeck);
 
-  // Bridge piers & blue steel arches
   const bPierGeo = new THREE.CylinderGeometry(1.1, 1.3, 11, 10);
   const archGeo = new THREE.TorusGeometry(32, 0.7, 8, 28, Math.PI);
   for (let bx = 835; bx <= 1025; bx += 46) {
@@ -892,7 +1281,6 @@ export function buildRoadAndTerrain(
     root.add(arch);
   });
 
-  // Island Ring Road at y = 2.45 (above island core y=2.2)
   const islandRingShape = new THREE.Shape();
   islandRingShape.absellipse(0, 0, 118, 118, 0, Math.PI * 2, false, 0);
   const islandRingHole = new THREE.Path();
@@ -904,22 +1292,16 @@ export function buildRoadAndTerrain(
   islandRing.position.set(BLUE_ISLAND.islandCenterX, 2.38, BLUE_ISLAND.islandCenterZ);
   islandRing.receiveShadow = true;
   root.add(islandRing);
-  disposables.push(
-    approachGeo,
-    bridgeDeckGeo,
-    bPierGeo,
-    archGeo,
-    islandRingGeo,
-  );
+  disposables.push(approachGeo, bridgeDeckGeo, bPierGeo, archGeo, islandRingGeo);
 
   // ============================================================================
-  // 10. RAINY SEASON VILLAGE GROUND & WET MUDDY ROADS (-940, +740)
+  // 11. RAINY SEASON VILLAGE GROUND & WET MUDDY ROADS
   // ============================================================================
   const vilPadGeo = new THREE.CircleGeometry(RAINY_VILLAGE.radius, 48);
   vilPadGeo.rotateX(-Math.PI / 2);
   const vilPadMat = new THREE.MeshStandardMaterial({
     map: textures.wetVillageGround,
-    roughness: 0.24, // Wet rain-soaked glistening puddles!
+    roughness: 0.24,
     metalness: 0.14,
     envMapIntensity: 0.42,
   });
@@ -928,7 +1310,6 @@ export function buildRoadAndTerrain(
   vilPad.receiveShadow = true;
   root.add(vilPad);
 
-  // Village Road connecting from City 1 south (-700, 240) to Rainy Village (-940, 740)
   const vilRoadNSGeo = new THREE.PlaneGeometry(14, 680);
   vilRoadNSGeo.rotateX(-Math.PI / 2);
   const vilRoadNS = new THREE.Mesh(vilRoadNSGeo, streetMatNS);
@@ -941,7 +1322,7 @@ export function buildRoadAndTerrain(
   disposables.push(vilPadGeo, vilPadMat, vilRoadNSGeo, vilRoadEWGeo);
 
   // ============================================================================
-  // 11. PAINTED RED/WHITE GARAGE BAY STRIPES ON EACH OF THE 4 GARAGE YARDS
+  // 12. PAINTED RED/WHITE GARAGE BAY STRIPES
   // ============================================================================
   const stripeGeo = new THREE.PlaneGeometry(24, 0.55);
   stripeGeo.rotateX(-Math.PI / 2);
@@ -954,7 +1335,7 @@ export function buildRoadAndTerrain(
   });
   GARAGE_LOCATIONS.forEach((g) => {
     const gGroup = new THREE.Group();
-    gGroup.position.set(g.x, 0.355, g.z);
+    gGroup.position.set(g.x, 0.375, g.z);
     gGroup.rotation.y = g.rotY;
     const s1 = new THREE.Mesh(stripeGeo, stripeMat);
     s1.position.set(0, 0, 11);
@@ -966,7 +1347,7 @@ export function buildRoadAndTerrain(
   disposables.push(stripeGeo, stripeMat);
 
   // ============================================================================
-  // 12. SEATTLE CIRCUIT GROUND PAD & PAVED CONNECTORS TO CITY 2 & GRAND HIGHWAY
+  // 13. SEATTLE CIRCUIT GROUND PAD & PAVED CONNECTORS
   // ============================================================================
   const scW = SEATTLE_CIRCUIT_BOUNDS.maxX - SEATTLE_CIRCUIT_BOUNDS.minX + 28;
   const scD = SEATTLE_CIRCUIT_BOUNDS.maxZ - SEATTLE_CIRCUIT_BOUNDS.minZ + 28;
@@ -982,7 +1363,6 @@ export function buildRoadAndTerrain(
   scPad.receiveShadow = true;
   root.add(scPad);
 
-  // Paved connector links between Grand Expressway (Z=0) / City 2 West (X=540) and Seattle Circuit
   const scNorthLinkGeo = new THREE.PlaneGeometry(24, 52);
   scNorthLinkGeo.rotateX(-Math.PI / 2);
   [740, 1140].forEach((lx) => {

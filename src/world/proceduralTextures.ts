@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export interface WorldTextureSet {
   highwayAsphalt: THREE.CanvasTexture;
   streetAsphalt: THREE.CanvasTexture;
+  curvedStreetAsphalt: THREE.CanvasTexture;
   crosswalk: THREE.CanvasTexture;
   sidewalkTile: THREE.CanvasTexture;
   cobblestoneYard: THREE.CanvasTexture;
@@ -10,7 +11,13 @@ export interface WorldTextureSet {
   wetVillageGround: THREE.CanvasTexture;
   footballTurf: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
+  palmBark: THREE.CanvasTexture;
   concreteWall: THREE.CanvasTexture;
+  retainingLattice: THREE.CanvasTexture;
+  retainingLowerWall: THREE.CanvasTexture;
+  stuccoWall: THREE.CanvasTexture;
+  clayRoofTiles: THREE.CanvasTexture;
+  tactileYellowPad: THREE.CanvasTexture;
   corrugatedMetal: THREE.CanvasTexture;
   towerFacadeMap: THREE.CanvasTexture;
   towerWindowEmissive: THREE.CanvasTexture;
@@ -51,35 +58,50 @@ function paintRealisticAsphalt(
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, w, h);
 
-  // Gritty stone mineral aggregate grain
-  for (let i = 0; i < 42000; i++) {
+  // Sun-baked stone mineral aggregate grain + warm dust speckles
+  for (let i = 0; i < 46000; i++) {
     const x = (i * 7919) % w;
     const y = (i * 104729) % h;
-    const mod = (i * 31) % 5;
+    const mod = (i * 31) % 6;
     ctx.fillStyle =
       mod === 0
-        ? 'rgba(255, 255, 255, 0.065)'
+        ? 'rgba(245, 232, 210, 0.06)'
         : mod === 1
-          ? 'rgba(200, 210, 220, 0.04)'
-          : 'rgba(0, 0, 0, 0.14)';
+          ? 'rgba(200, 208, 218, 0.045)'
+          : mod === 2
+            ? 'rgba(130, 110, 88, 0.05)'
+            : 'rgba(12, 14, 18, 0.14)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle longitudinal tire-wear grooves & dark rubber paths
-  const tireStrips = [0.15, 0.25, 0.36, 0.45, 0.55, 0.64, 0.75, 0.85];
+  // Warm sun-baked gutter dust near curbs (matching GTA Vespucci streets)
+  const topDust = ctx.createLinearGradient(0, 0, 0, h * 0.12);
+  topDust.addColorStop(0, 'rgba(155, 132, 102, 0.36)');
+  topDust.addColorStop(1, 'rgba(155, 132, 102, 0)');
+  ctx.fillStyle = topDust;
+  ctx.fillRect(0, 0, w, h * 0.12);
+
+  const botDust = ctx.createLinearGradient(0, h * 0.88, 0, h);
+  botDust.addColorStop(0, 'rgba(155, 132, 102, 0)');
+  botDust.addColorStop(1, 'rgba(155, 132, 102, 0.36)');
+  ctx.fillStyle = botDust;
+  ctx.fillRect(0, h * 0.88, w, h * 0.12);
+
+  // Tire-wear grooves
+  const tireStrips = [0.18, 0.32, 0.68, 0.82];
   for (const frac of tireStrips) {
-    const grad = ctx.createLinearGradient(0, h * (frac - 0.03), 0, h * (frac + 0.03));
-    grad.addColorStop(0, 'rgba(12, 15, 20, 0)');
-    grad.addColorStop(0.5, 'rgba(12, 15, 20, 0.24)');
-    grad.addColorStop(1, 'rgba(12, 15, 20, 0)');
+    const grad = ctx.createLinearGradient(0, h * (frac - 0.04), 0, h * (frac + 0.04));
+    grad.addColorStop(0, 'rgba(14, 16, 20, 0)');
+    grad.addColorStop(0.5, 'rgba(14, 16, 20, 0.22)');
+    grad.addColorStop(1, 'rgba(14, 16, 20, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, h * (frac - 0.03), w, h * 0.06);
+    ctx.fillRect(0, h * (frac - 0.04), w, h * 0.08);
   }
 
-  // Subtle tar crack lines for weathered street grit
-  ctx.strokeStyle = 'rgba(10, 12, 15, 0.32)';
-  ctx.lineWidth = 1.5;
-  for (let c = 0; c < 10; c++) {
+  // Tar repair cracks
+  ctx.strokeStyle = 'rgba(14, 16, 20, 0.38)';
+  ctx.lineWidth = 1.6;
+  for (let c = 0; c < 12; c++) {
     let cx = (c * 193) % w;
     let cy = (c * 317) % h;
     ctx.beginPath();
@@ -96,23 +118,21 @@ function paintRealisticAsphalt(
 export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const all: THREE.Texture[] = [];
 
-  // 1. Grand 4-Lane Expressway Asphalt (CPM-inspired light weathered tar + double yellow + white dashes)
+  // 1. Grand 4-Lane Expressway Asphalt
   const hwCanvas = document.createElement('canvas');
   hwCanvas.width = 1024;
   hwCanvas.height = 1024;
   const hwCtx = hwCanvas.getContext('2d')!;
-  paintRealisticAsphalt(hwCtx, 1024, 1024, '#363b42');
+  paintRealisticAsphalt(hwCtx, 1024, 1024, '#43464b');
 
-  hwCtx.fillStyle = '#e5e7eb';
+  hwCtx.fillStyle = '#ede8dc';
   hwCtx.fillRect(0, 26, 1024, 12);
   hwCtx.fillRect(0, 986, 1024, 12);
 
-  // Double gold-yellow centerline
   hwCtx.fillStyle = '#eab308';
   hwCtx.fillRect(0, 492, 1024, 14);
   hwCtx.fillRect(0, 518, 1024, 14);
 
-  // Dashed lane dividers
   hwCtx.fillStyle = '#f8fafc';
   for (let x = 20; x < 1024; x += 128) {
     hwCtx.fillRect(x, 256, 68, 10);
@@ -121,50 +141,92 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const highwayAsphalt = finalizeTexture(hwCanvas, anisotropy, 68, 1);
   all.push(highwayAsphalt);
 
-  // 2. City Avenue Asphalt
+  // 2. Los Santos Street Asphalt (double-yellow centerlines like IMG_6043!)
   const stCanvas = document.createElement('canvas');
   stCanvas.width = 512;
   stCanvas.height = 512;
   const stCtx = stCanvas.getContext('2d')!;
-  paintRealisticAsphalt(stCtx, 512, 512, '#3a4048');
+  paintRealisticAsphalt(stCtx, 512, 512, '#494c51');
 
-  stCtx.fillStyle = 'rgba(241, 245, 249, 0.9)';
-  stCtx.fillRect(0, 16, 512, 8);
-  stCtx.fillRect(0, 488, 512, 8);
+  stCtx.fillStyle = 'rgba(235, 228, 214, 0.72)';
+  stCtx.fillRect(0, 18, 512, 6);
+  stCtx.fillRect(0, 488, 512, 6);
 
-  stCtx.fillStyle = '#facc15';
-  for (let x = 14; x < 512; x += 64) {
-    stCtx.fillRect(x, 250, 34, 12);
-  }
+  // Double gold-yellow center lines
+  stCtx.fillStyle = '#eab308';
+  stCtx.fillRect(0, 245, 512, 7);
+  stCtx.fillRect(0, 260, 512, 7);
+
+  // Subtle turn lane arrow on every repeat
+  stCtx.fillStyle = 'rgba(234, 179, 8, 0.78)';
+  stCtx.beginPath();
+  stCtx.moveTo(160, 140);
+  stCtx.lineTo(220, 140);
+  stCtx.lineTo(220, 126);
+  stCtx.lineTo(260, 150);
+  stCtx.lineTo(220, 174);
+  stCtx.lineTo(220, 160);
+  stCtx.lineTo(160, 160);
+  stCtx.closePath();
+  stCtx.fill();
+
   const streetAsphalt = finalizeTexture(stCanvas, anisotropy, 18, 1);
   all.push(streetAsphalt);
+
+  // 2b. Curved Boulevard Asphalt (V = longitudinal along curve, U = across road width)
+  const cvCanvas = document.createElement('canvas');
+  cvCanvas.width = 512;
+  cvCanvas.height = 512;
+  const cvCtx = cvCanvas.getContext('2d')!;
+  cvCtx.save();
+  cvCtx.translate(256, 256);
+  cvCtx.rotate(Math.PI / 2);
+  cvCtx.translate(-256, -256);
+  cvCtx.drawImage(stCanvas, 0, 0);
+  cvCtx.restore();
+  const curvedStreetAsphalt = finalizeTexture(cvCanvas, anisotropy, 1, 1);
+  all.push(curvedStreetAsphalt);
 
   // 3. Pedestrian Zebra Crosswalk
   const cwCanvas = document.createElement('canvas');
   cwCanvas.width = 256;
   cwCanvas.height = 256;
   const cwCtx = cwCanvas.getContext('2d')!;
-  cwCtx.fillStyle = '#383e46';
+  cwCtx.fillStyle = '#474a4f';
   cwCtx.fillRect(0, 0, 256, 256);
-  cwCtx.fillStyle = '#f1f5f9';
+  cwCtx.fillStyle = '#ede8dc';
   for (let y = 12; y < 256; y += 42) {
     cwCtx.fillRect(24, y, 208, 22);
   }
   const crosswalk = finalizeTexture(cwCanvas, anisotropy, 1, 1);
   all.push(crosswalk);
 
-  // 4. Concrete Sidewalk Paving Slabs
+  // 4. Sun-Baked California Concrete Sidewalk Paving Slabs (warm sand-tan concrete!)
   const swCanvas = document.createElement('canvas');
   swCanvas.width = 512;
   swCanvas.height = 512;
   const swCtx = swCanvas.getContext('2d')!;
-  swCtx.fillStyle = '#8b9199';
+  swCtx.fillStyle = '#c9b79c';
   swCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 9000; i++) {
-    swCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)';
+  for (let i = 0; i < 12000; i++) {
+    swCtx.fillStyle =
+      i % 3 === 0
+        ? 'rgba(255, 246, 228, 0.08)'
+        : i % 3 === 1
+          ? 'rgba(110, 92, 68, 0.09)'
+          : 'rgba(80, 68, 52, 0.06)';
     swCtx.fillRect((i * 4999) % 512, (i * 8821) % 512, 2, 2);
   }
-  swCtx.strokeStyle = 'rgba(35, 40, 48, 0.42)';
+  // Subtle sidewalk grime patches & leaf specks
+  for (let p = 0; p < 18; p++) {
+    const gx = (p * 173 + 30) % 480;
+    const gy = (p * 257 + 25) % 480;
+    swCtx.fillStyle = 'rgba(92, 78, 58, 0.14)';
+    swCtx.beginPath();
+    swCtx.ellipse(gx, gy, 18 + (p % 15), 10 + (p % 10), p * 0.7, 0, Math.PI * 2);
+    swCtx.fill();
+  }
+  swCtx.strokeStyle = 'rgba(72, 60, 44, 0.45)';
   swCtx.lineWidth = 3;
   for (let p = 0; p <= 512; p += 64) {
     swCtx.beginPath();
@@ -179,7 +241,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const sidewalkTile = finalizeTexture(swCanvas, anisotropy, 1, 1);
   all.push(sidewalkTile);
 
-  // 5. Garage Cobblestone Yard Texture (CPM Garage look like IMG_5979!)
+  // 5. Garage Cobblestone Yard Texture
   const cbCanvas = document.createElement('canvas');
   cbCanvas.width = 512;
   cbCanvas.height = 512;
@@ -193,13 +255,10 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     for (let col = -1; col < 512 / stoneW + 1; col++) {
       const hash = Math.abs(Math.sin(row * 31.7 + col * 71.3) * 9137) % 1;
       const shade = Math.floor(118 + hash * 42);
-      const warm = Math.floor(shade - 6);
-      const cool = Math.floor(shade - 16);
-      cbCtx.fillStyle = `rgb(${shade},${warm},${cool})`;
+      cbCtx.fillStyle = `rgb(${shade},${shade - 6},${shade - 16})`;
       cbCtx.fillRect(col * stoneW + offset + 2, row * stoneH + 2, stoneW - 4, stoneH - 4);
     }
   }
-  // Gritty oil/tire grime & fallen autumn leaf flecks
   for (let i = 0; i < 650; i++) {
     const lx = (i * 499) % 512;
     const ly = (i * 911) % 512;
@@ -209,33 +268,32 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const cobblestoneYard = finalizeTexture(cbCanvas, anisotropy, 8, 8);
   all.push(cobblestoneYard);
 
-  // 6. Rich Earthy Olive-Moss Countryside Grass (NOT flat cartoon pastel green!)
+  // 6. Sun-Baked California Coastal & Chaparral Grass (matching IMG_6044 median!)
   const grCanvas = document.createElement('canvas');
   grCanvas.width = 512;
   grCanvas.height = 512;
   const grCtx = grCanvas.getContext('2d')!;
-  grCtx.fillStyle = '#384b26';
+  grCtx.fillStyle = '#5b6b33';
   grCtx.fillRect(0, 0, 512, 512);
-  // Natural soil/moss blotches
-  for (let i = 0; i < 320; i++) {
+  for (let i = 0; i < 360; i++) {
     const bx = (i * 353) % 512;
     const by = (i * 617) % 512;
     grCtx.fillStyle =
       i % 3 === 0
-        ? 'rgba(72, 62, 40, 0.24)'
+        ? 'rgba(116, 102, 58, 0.28)'
         : i % 3 === 1
-          ? 'rgba(42, 66, 28, 0.3)'
-          : 'rgba(84, 98, 46, 0.22)';
+          ? 'rgba(64, 88, 34, 0.34)'
+          : 'rgba(128, 134, 58, 0.24)';
     grCtx.beginPath();
     grCtx.arc(bx, by, 14 + (i % 18), 0, Math.PI * 2);
     grCtx.fill();
   }
-  const grassBlades = ['#465e2d', '#2e411e', '#576832', '#3f4f26', '#615938'];
-  for (let i = 0; i < 24000; i++) {
+  const grassBlades = ['#647936', '#465824', '#7a883f', '#53642b', '#877847'];
+  for (let i = 0; i < 26000; i++) {
     grCtx.fillStyle = grassBlades[i % grassBlades.length];
     grCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 4);
   }
-  const grassTerrain = finalizeTexture(grCanvas, anisotropy, 160, 160);
+  const grassTerrain = finalizeTexture(grCanvas, anisotropy, 220, 220);
   all.push(grassTerrain);
 
   // 7. Rainy Season Mud & Wet Earth Texture
@@ -250,7 +308,6 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
       i % 4 === 0 ? '#2b2219' : i % 4 === 1 ? '#4b3d2d' : 'rgba(54, 72, 44, 0.45)';
     wvCtx.fillRect((i * 5413) % 512, (i * 9377) % 512, 3, 3);
   }
-  // Rain puddles
   for (let p = 0; p < 14; p++) {
     const px = (p * 137 + 40) % 440;
     const py = (p * 223 + 40) % 440;
@@ -262,7 +319,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const wetVillageGround = finalizeTexture(wvCanvas, anisotropy, 14, 14);
   all.push(wetVillageGround);
 
-  // 8. Regulation Football Stadium Turf with Crisp Lines
+  // 8. Regulation Football Stadium Turf
   const fbCanvas = document.createElement('canvas');
   fbCanvas.width = 1024;
   fbCanvas.height = 640;
@@ -273,9 +330,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   }
   fbCtx.strokeStyle = '#f8fafc';
   fbCtx.lineWidth = 6;
-  // Touchlines
   fbCtx.strokeRect(36, 32, 952, 576);
-  // Halfway line & center circle
   fbCtx.beginPath();
   fbCtx.moveTo(512, 32);
   fbCtx.lineTo(512, 608);
@@ -283,7 +338,6 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   fbCtx.beginPath();
   fbCtx.arc(512, 320, 74, 0, Math.PI * 2);
   fbCtx.stroke();
-  // Penalty areas
   fbCtx.strokeRect(36, 175, 132, 290);
   fbCtx.strokeRect(856, 175, 132, 290);
   fbCtx.strokeRect(36, 245, 52, 150);
@@ -293,7 +347,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   footballTurf.wrapT = THREE.ClampToEdgeWrapping;
   all.push(footballTurf);
 
-  // 9. Tree Bark
+  // 9. Tree Bark & Ringed California Palm Trunk Bark (matching IMG_6043 foreground palm!)
   const bkCanvas = document.createElement('canvas');
   bkCanvas.width = 256;
   bkCanvas.height = 512;
@@ -307,14 +361,33 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const bark = finalizeTexture(bkCanvas, anisotropy, 2, 3);
   all.push(bark);
 
-  // 10. Concrete Wall & Corrugated Metal Workshop Siding
+  const pbCanvas = document.createElement('canvas');
+  pbCanvas.width = 256;
+  pbCanvas.height = 512;
+  const pbCtx = pbCanvas.getContext('2d')!;
+  pbCtx.fillStyle = '#8b7b6b';
+  pbCtx.fillRect(0, 0, 256, 512);
+  for (let y = 0; y < 512; y += 16) {
+    pbCtx.fillStyle = y % 32 === 0 ? '#655649' : '#9c8c7a';
+    pbCtx.fillRect(0, y, 256, 10);
+    pbCtx.fillStyle = '#3d332b';
+    pbCtx.fillRect(0, y + 10, 256, 4);
+  }
+  for (let i = 0; i < 320; i++) {
+    pbCtx.fillStyle = i % 2 === 0 ? 'rgba(42,35,29,0.3)' : 'rgba(220,210,195,0.22)';
+    pbCtx.fillRect((i * 53) % 256, (i * 89) % 512, 8, 5);
+  }
+  const palmBark = finalizeTexture(pbCanvas, anisotropy, 1, 7);
+  all.push(palmBark);
+
+  // 10. Concrete Wall, Terracotta Lattice Retaining Wall & Weathered Mural Lower Wall (IMG_6044!)
   const ccCanvas = document.createElement('canvas');
   ccCanvas.width = 256;
   ccCanvas.height = 256;
   const ccCtx = ccCanvas.getContext('2d')!;
-  ccCtx.fillStyle = '#b4bac4';
+  ccCtx.fillStyle = '#c4baa8';
   ccCtx.fillRect(0, 0, 256, 256);
-  ccCtx.strokeStyle = 'rgba(55,62,74,0.32)';
+  ccCtx.strokeStyle = 'rgba(72,64,54,0.34)';
   ccCtx.lineWidth = 2;
   for (let y = 0; y <= 256; y += 64) {
     ccCtx.beginPath();
@@ -324,6 +397,104 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   }
   const concreteWall = finalizeTexture(ccCanvas, anisotropy, 2, 4);
   all.push(concreteWall);
+
+  // Stamped Terracotta Concrete Lattice Retaining Wall (IMG_6044 upper wall!)
+  const rlCanvas = document.createElement('canvas');
+  rlCanvas.width = 256;
+  rlCanvas.height = 256;
+  const rlCtx = rlCanvas.getContext('2d')!;
+  rlCtx.fillStyle = '#b98862';
+  rlCtx.fillRect(0, 0, 256, 256);
+  const cell = 32;
+  for (let y = 0; y < 256; y += cell) {
+    const off = ((y / cell) % 2) * (cell * 0.5);
+    for (let x = -cell; x < 256 + cell; x += cell) {
+      rlCtx.fillStyle = '#4e3222';
+      rlCtx.beginPath();
+      rlCtx.moveTo(x + off + cell * 0.5, y + 4);
+      rlCtx.lineTo(x + off + cell - 4, y + cell * 0.5);
+      rlCtx.lineTo(x + off + cell * 0.5, y + cell - 4);
+      rlCtx.lineTo(x + off + 4, y + cell * 0.5);
+      rlCtx.closePath();
+      rlCtx.fill();
+    }
+  }
+  const retainingLattice = finalizeTexture(rlCanvas, anisotropy, 16, 2);
+  all.push(retainingLattice);
+
+  // Lower Freeway Concrete Wall with weathered vertical streaks & urban poster/mural patches (IMG_6044!)
+  const lwCanvas = document.createElement('canvas');
+  lwCanvas.width = 512;
+  lwCanvas.height = 256;
+  const lwCtx = lwCanvas.getContext('2d')!;
+  lwCtx.fillStyle = '#cfbfa7';
+  lwCtx.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 6500; i++) {
+    lwCtx.fillStyle = i % 2 === 0 ? 'rgba(90,78,62,0.08)' : 'rgba(255,245,230,0.08)';
+    lwCtx.fillRect((i * 4111) % 512, (i * 7333) % 256, 3, 2);
+  }
+  const posterCols = ['#2a2926', '#7c2d12', '#1e3a5f', '#3f3f46', '#713f12'];
+  for (let p = 0; p < 5; p++) {
+    const px = 28 + p * 98;
+    const py = 54 + (p % 2) * 18;
+    lwCtx.fillStyle = posterCols[p];
+    lwCtx.fillRect(px, py, 56, 92);
+    lwCtx.fillStyle = 'rgba(235, 224, 204, 0.72)';
+    lwCtx.fillRect(px + 6, py + 8, 44, 18);
+    lwCtx.fillRect(px + 10, py + 34, 36, 46);
+  }
+  const retainingLowerWall = finalizeTexture(lwCanvas, anisotropy, 12, 1);
+  all.push(retainingLowerWall);
+
+  // Coastal Stucco Plaster Wall (Neutral light warm plaster for vertex/material tinting)
+  const stcCanvas = document.createElement('canvas');
+  stcCanvas.width = 256;
+  stcCanvas.height = 256;
+  const stcCtx = stcCanvas.getContext('2d')!;
+  stcCtx.fillStyle = '#f2ede4';
+  stcCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 7500; i++) {
+    stcCtx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.06)';
+    stcCtx.fillRect((i * 3917) % 256, (i * 6823) % 256, 3, 2);
+  }
+  const stuccoWall = finalizeTexture(stcCanvas, anisotropy, 2, 2);
+  all.push(stuccoWall);
+
+  // Terracotta Clay Barrel Roof Tiles
+  const rtCanvas = document.createElement('canvas');
+  rtCanvas.width = 256;
+  rtCanvas.height = 256;
+  const rtCtx = rtCanvas.getContext('2d')!;
+  rtCtx.fillStyle = '#a84b2c';
+  rtCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 24) {
+    rtCtx.fillStyle = 'rgba(42, 16, 8, 0.28)';
+    rtCtx.fillRect(0, y + 20, 256, 4);
+    for (let x = 0; x < 256; x += 20) {
+      rtCtx.fillStyle = (x + y) % 40 === 0 ? '#bd5a38' : '#963f22';
+      rtCtx.fillRect(x + 2, y + 2, 16, 18);
+    }
+  }
+  const clayRoofTiles = finalizeTexture(rtCanvas, anisotropy, 3, 3);
+  all.push(clayRoofTiles);
+
+  // Bright Yellow ADA Tactile Curb Ramp Pad (IMG_6043 corner!)
+  const tyCanvas = document.createElement('canvas');
+  tyCanvas.width = 128;
+  tyCanvas.height = 128;
+  const tyCtx = tyCanvas.getContext('2d')!;
+  tyCtx.fillStyle = '#eab308';
+  tyCtx.fillRect(0, 0, 128, 128);
+  tyCtx.fillStyle = '#ca8a04';
+  for (let y = 8; y < 128; y += 16) {
+    for (let x = 8; x < 128; x += 16) {
+      tyCtx.beginPath();
+      tyCtx.arc(x, y, 4, 0, Math.PI * 2);
+      tyCtx.fill();
+    }
+  }
+  const tactileYellowPad = finalizeTexture(tyCanvas, anisotropy, 1, 1);
+  all.push(tactileYellowPad);
 
   const cmCanvas = document.createElement('canvas');
   cmCanvas.width = 256;
@@ -384,7 +555,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const towerWindowEmissive = finalizeTexture(emCanvas, anisotropy, 1, 2);
   all.push(towerFacadeMap, towerWindowEmissive);
 
-  // 12. Filling Station Canopy Sign, Price Pylon & Pump Dashboard Display
+  // 12. Filling Station Sign, Price Pylon & Pump Dashboard
   const fsCanvas = document.createElement('canvas');
   fsCanvas.width = 1024;
   fsCanvas.height = 192;
@@ -440,7 +611,6 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   stationPriceMap.wrapT = THREE.ClampToEdgeWrapping;
   all.push(stationPriceMap);
 
-  // Digital Fuel Dispenser Dashboard Screen (close-up realism at pumps!)
   const pdCanvas = document.createElement('canvas');
   pdCanvas.width = 512;
   pdCanvas.height = 512;
@@ -449,7 +619,6 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   pdCtx.fillRect(0, 0, 512, 512);
   pdCtx.fillStyle = '#1e293b';
   pdCtx.fillRect(24, 24, 464, 464);
-  // Digital LCD panels
   pdCtx.fillStyle = '#064e3b';
   pdCtx.fillRect(48, 48, 416, 110);
   pdCtx.fillStyle = '#34d399';
@@ -457,7 +626,6 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   pdCtx.fillText('$42.80', 68, 108);
   pdCtx.font = '600 22px monospace';
   pdCtx.fillText('12.26 GAL  ·  READY', 68, 144);
-  // Grade selector keypad buttons
   const grades = [
     { label: '87', col: '#16a34a' },
     { label: '91', col: '#d97706' },
@@ -472,7 +640,6 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     pdCtx.font = '700 32px sans-serif';
     pdCtx.fillText(g.label, gx + 18, 268);
   });
-  // Card reader & safety badge
   pdCtx.fillStyle = '#090d16';
   pdCtx.fillRect(48, 340, 220, 116);
   pdCtx.fillStyle = '#f59e0b';
@@ -483,7 +650,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const pumpDashboardMap = finalizeTexture(pdCanvas, anisotropy, 1, 1);
   all.push(pumpDashboardMap);
 
-  // 13. PlayStation Gaming Lounge Neon Sign & Garage Workshop Sign
+  // 13. PlayStation Lounge & Garage Signs
   const psCanvas = document.createElement('canvas');
   psCanvas.width = 1024;
   psCanvas.height = 256;
@@ -520,7 +687,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const garageSignMap = finalizeTexture(gsCanvas, anisotropy, 1, 1);
   all.push(garageSignMap);
 
-  // 14. Race Circuit Kerbs & Checkered Banner
+  // 14. Race Circuit Kerbs & Banner
   const kbCanvas = document.createElement('canvas');
   kbCanvas.width = 512;
   kbCanvas.height = 128;
@@ -545,7 +712,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const raceFinishMap = finalizeTexture(fnCanvas, anisotropy, 1, 1);
   all.push(raceFinishMap);
 
-  // 15. Garage Spawn Pad (City 1 Plaza)
+  // 15. Garage Spawn Pad
   const padCanvas = document.createElement('canvas');
   padCanvas.width = 512;
   padCanvas.height = 512;
@@ -576,6 +743,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   return {
     highwayAsphalt,
     streetAsphalt,
+    curvedStreetAsphalt,
     crosswalk,
     sidewalkTile,
     cobblestoneYard,
@@ -583,7 +751,13 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     wetVillageGround,
     footballTurf,
     bark,
+    palmBark,
     concreteWall,
+    retainingLattice,
+    retainingLowerWall,
+    stuccoWall,
+    clayRoofTiles,
+    tactileYellowPad,
     corrugatedMetal,
     towerFacadeMap,
     towerWindowEmissive,

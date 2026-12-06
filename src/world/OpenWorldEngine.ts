@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { AmbientVoicesEngine, type VoiceCaption } from './ambientVoices';
 import { buildAtmosphere, type AtmosphereHandle, type WeatherMode } from './buildAtmosphere';
 import {
@@ -31,7 +33,7 @@ import {
   type WorldZoneId,
 } from './worldLayout';
 
-export type TimeMode = 'auto' | 'day' | 'sunset' | 'night';
+export type TimeMode = 'auto' | 'golden' | 'day' | 'sunset' | 'night';
 
 export interface WorldStats {
   loaded: boolean;
@@ -39,6 +41,7 @@ export interface WorldStats {
   circuitLoaded: boolean;
   skyscrapersLoaded: boolean;
   peopleCount: number;
+  customModelCount: number;
   timeOfDay: number;
   timeMode: TimeMode;
   weather: WeatherMode;
@@ -89,12 +92,14 @@ export class OpenWorldEngine {
   private seattle: SeattleCircuitHandle | null = null;
   private london: LondonSkyscrapersHandle | null = null;
 
-  private timeMode: TimeMode = 'auto';
-  private timeOfDay = 10.5;
+  private timeMode: TimeMode = 'golden';
+  private timeOfDay = 16.85;
   private weather: WeatherMode = 'clear';
-  private activeZone: WorldZoneId = 'city1';
-  private currentArea = 'City 1';
+  private activeZone: WorldZoneId = 'vespucci';
+  private currentArea = 'Vespucci Coast';
   private peopleCount = 0;
+  private customModelsGroup = new THREE.Group();
+  private customModelCount = 0;
   private loadProgress = 5;
   private isLoaded = false;
   private circuitLoaded = false;
@@ -136,12 +141,12 @@ export class OpenWorldEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 1.16;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -160,8 +165,8 @@ export class OpenWorldEngine {
     ).texture;
     pmremGenerator.dispose();
 
-    // Near=1.0, Far=3800 gives crisp depth precision across the full 3.6km map (zero Z-fighting!)
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 3800);
+    // Near=1.0, Far=6500 covers the 5.6km San Andreas island + Pacific Ocean horizon cleanly
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 6500);
     const startPreset = CAMERA_PRESETS[0];
     this.camera.position.copy(startPreset.position);
 
@@ -173,7 +178,7 @@ export class OpenWorldEngine {
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 680;
+    this.controls.maxDistance = 950;
     this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
     this.controls.update();
@@ -197,6 +202,7 @@ export class OpenWorldEngine {
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
     this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl);
     this.scene.add(this.roads.root);
+    this.scene.add(this.customModelsGroup);
 
     this.bindEvents();
     this.emitStats(true);
@@ -266,6 +272,7 @@ export class OpenWorldEngine {
           towerMaterial: this.cities.towerMaterial,
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
+          windowGlowMaterial: this.cities.windowGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
           onAtmosphereUpdate: this.seattle?.updateLighting,
         },
@@ -469,6 +476,16 @@ export class OpenWorldEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
     this.keys[e.code] = true;
   };
 
@@ -512,7 +529,8 @@ export class OpenWorldEngine {
   public setTimeMode(mode: TimeMode): void {
     this.unlockAudioOnGesture();
     this.timeMode = mode;
-    if (mode === 'day') this.timeOfDay = 12.5;
+    if (mode === 'golden') this.timeOfDay = 16.85;
+    else if (mode === 'day') this.timeOfDay = 12.5;
     else if (mode === 'sunset') this.timeOfDay = 17.85;
     else if (mode === 'night') this.timeOfDay = 22.5;
     this.emitStats(true);
@@ -534,6 +552,133 @@ export class OpenWorldEngine {
     this.voicesDesired = !this.voicesDesired;
     this.voicesUnlocked = true;
     this.voices.setEnabled(this.voicesDesired);
+    this.emitStats(true);
+  }
+
+  public normalizeGithubGlbUrl(rawUrl: string): string {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      throw new Error('Paste a GitHub .glb or .gltf file URL first.');
+    }
+    if (trimmed.startsWith('/models/')) {
+      return trimmed;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('Enter a valid https:// GitHub or raw model URL.');
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Only http(s) URLs or local /models/ paths are supported.');
+    }
+    // Convert github.com/<owner>/<repo>/blob/<branch>/<path> -> raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>
+    if (parsed.hostname === 'github.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length >= 5 && (parts[2] === 'blob' || parts[2] === 'raw')) {
+        const owner = parts[0];
+        const repo = parts[1];
+        const branchAndPath = parts.slice(3).join('/');
+        return `https://raw.githubusercontent.com/${owner}/${repo}/${branchAndPath}`;
+      }
+    }
+    return parsed.toString();
+  }
+
+  public async importGithubGlbAtView(
+    rawUrl: string,
+    targetHeightMeters = 10,
+  ): Promise<{ name: string; x: number; z: number }> {
+    const resolvedUrl = this.normalizeGithubGlbUrl(rawUrl);
+    const draco = new DRACOLoader();
+    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+    loader.setCrossOrigin('anonymous');
+
+    try {
+      const gltf = await loader.loadAsync(resolvedUrl);
+      if (this.disposed) {
+        return { name: 'Disposed', x: 0, z: 0 };
+      }
+      const root = gltf.scene;
+      root.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.castShadow = !this.isSoftwareGl;
+          mesh.receiveShadow = true;
+        }
+      });
+
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const clampedHeight = Math.max(2, Math.min(70, targetHeightMeters));
+      const scale = clampedHeight / Math.max(size.y, 0.05);
+      root.scale.multiplyScalar(scale);
+      root.updateMatrixWorld(true);
+
+      const scaledBox = new THREE.Box3().setFromObject(root);
+      const center = scaledBox.getCenter(new THREE.Vector3());
+      const wrapper = new THREE.Group();
+      root.position.x -= center.x;
+      root.position.z -= center.z;
+      root.position.y -= scaledBox.min.y;
+      wrapper.add(root);
+
+      const spawnX = this.controls.target.x;
+      const spawnZ = this.controls.target.z;
+      const groundY = Math.max(0.05, terrainHeightAt(spawnX, spawnZ));
+      wrapper.position.set(spawnX, groundY, spawnZ);
+
+      const faceYaw = Math.atan2(
+        this.camera.position.x - spawnX,
+        this.camera.position.z - spawnZ,
+      );
+      wrapper.rotation.y = faceYaw;
+
+      this.customModelsGroup.add(wrapper);
+      this.customModelCount += 1;
+      await this.compileSceneSafe();
+      this.emitStats(true);
+
+      const fileName =
+        resolvedUrl.split('/').pop()?.split('?')[0] || 'Custom Model';
+      return { name: fileName, x: Math.round(spawnX), z: Math.round(spawnZ) };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load GLB.';
+      throw new Error(
+        `Could not load GLB (${msg}). Make sure it points directly to a public .glb file.`,
+      );
+    } finally {
+      draco.dispose();
+    }
+  }
+
+  public clearCustomModels(): void {
+    const disposeObject = (obj: THREE.Object3D) => {
+      obj.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const m = child as THREE.Mesh;
+          m.geometry?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach((mat) => {
+            if (!mat) return;
+            const std = mat as THREE.MeshStandardMaterial;
+            std.map?.dispose();
+            std.normalMap?.dispose();
+            std.roughnessMap?.dispose();
+            mat.dispose();
+          });
+        }
+      });
+    };
+    while (this.customModelsGroup.children.length > 0) {
+      const child = this.customModelsGroup.children[0];
+      this.customModelsGroup.remove(child);
+      disposeObject(child);
+    }
+    this.customModelCount = 0;
     this.emitStats(true);
   }
 
@@ -572,6 +717,7 @@ export class OpenWorldEngine {
           towerMaterial: this.cities.towerMaterial,
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
+          windowGlowMaterial: this.cities.windowGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
           onAtmosphereUpdate: this.seattle?.updateLighting,
         },
@@ -734,6 +880,7 @@ export class OpenWorldEngine {
       circuitLoaded: this.circuitLoaded,
       skyscrapersLoaded: this.skyscrapersLoaded,
       peopleCount: this.peopleCount,
+      customModelCount: this.customModelCount,
       timeOfDay: this.timeOfDay,
       timeMode: this.timeMode,
       weather: this.weather,
@@ -759,6 +906,7 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.clearCustomModels();
     this.voices.dispose();
     this.controls.dispose();
     this.atmosphere.dispose();

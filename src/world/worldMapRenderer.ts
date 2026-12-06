@@ -1,4 +1,5 @@
 import {
+  ALL_CURVED_ROADS,
   BLUE_ISLAND,
   CITY1_X_ROADS,
   CITY1_Z_ROADS,
@@ -15,6 +16,7 @@ import {
   PLAYSTATION_BOUNDS,
   RACE_ARENA_BOUNDS,
   RAINY_VILLAGE,
+  sanAndreasCoastRadius,
   SEATTLE_CIRCUIT_BOUNDS,
   STATE4_X_ROADS,
   STATE4_Z_ROADS,
@@ -59,6 +61,16 @@ export function worldDistToMapPx(meters: number): number {
 
 export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
   {
+    id: 'vespucci',
+    label: 'VESPUCCI COAST',
+    category: 'city',
+    color: '#0ea5e9',
+    x: -1410,
+    z: 80,
+    zoneId: 'vespucci',
+    targetZoom: 1.75,
+  },
+  {
     id: 'city1',
     label: 'CITY 1',
     category: 'city',
@@ -66,7 +78,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: -700,
     z: 0,
     zoneId: 'city1',
-    targetZoom: 1.55,
+    targetZoom: 1.6,
   },
   {
     id: 'city2',
@@ -76,7 +88,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: 700,
     z: -100,
     zoneId: 'city2',
-    targetZoom: 1.55,
+    targetZoom: 1.6,
   },
   {
     id: 'city3',
@@ -86,7 +98,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: 0,
     z: -760,
     zoneId: 'city3',
-    targetZoom: 1.55,
+    targetZoom: 1.6,
   },
   {
     id: 'state4',
@@ -96,6 +108,16 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: 0,
     z: 780,
     zoneId: 'state4',
+    targetZoom: 1.6,
+  },
+  {
+    id: 'vinewood',
+    label: 'VINEWOOD HILLS',
+    category: 'island',
+    color: '#f59e0b',
+    x: -340,
+    z: -1160,
+    zoneId: 'vinewood',
     targetZoom: 1.55,
   },
   {
@@ -125,7 +147,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: SEATTLE_CIRCUIT_BOUNDS.centerX,
     z: SEATTLE_CIRCUIT_BOUNDS.centerZ,
     zoneId: 'seattle',
-    targetZoom: 1.35,
+    targetZoom: 1.4,
   },
   {
     id: 'race',
@@ -135,7 +157,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: RACE_ARENA_BOUNDS.centerX,
     z: RACE_ARENA_BOUNDS.centerZ,
     zoneId: 'race',
-    targetZoom: 1.95,
+    targetZoom: 2.0,
   },
   {
     id: 'football',
@@ -155,7 +177,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: BLUE_ISLAND.islandCenterX,
     z: BLUE_ISLAND.islandCenterZ,
     zoneId: 'island',
-    targetZoom: 1.45,
+    targetZoom: 1.5,
   },
   {
     id: 'village',
@@ -165,7 +187,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: RAINY_VILLAGE.centerX,
     z: RAINY_VILLAGE.centerZ,
     zoneId: 'village',
-    targetZoom: 1.75,
+    targetZoom: 1.8,
   },
   {
     id: 'playstation',
@@ -265,11 +287,6 @@ function fillWorldRect(
   }
 }
 
-/**
- * Bakes the real 3.6km x 3.6km open-world roads, city blocks, houses, skyscrapers,
- * stations, garages, stadium, race oval, island, village, and streamed Seattle Circuit
- * triangles onto a single sharp transparent 2048x2048 offscreen canvas.
- */
 export function bakeWorldMapCanvas(
   circuitData: {
     roadTris: Float32Array;
@@ -283,9 +300,31 @@ export function bakeWorldMapCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  ctx.clearRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
+  // Surrounding Pacific Ocean backdrop
+  ctx.fillStyle = 'rgba(12, 74, 110, 0.42)';
+  ctx.fillRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
 
-  // 1. Ocean Bay, Blue Island & Rainy Village Ground Tints
+  // San Andreas Main Island Landmass silhouette + sandy shoreline
+  ctx.beginPath();
+  const coastSteps = 180;
+  for (let i = 0; i <= coastSteps; i++) {
+    const a = (i / coastSteps) * Math.PI * 2;
+    const ux = Math.cos(a);
+    const uz = Math.sin(a);
+    const r = sanAndreasCoastRadius(ux * 1000, uz * 1000) - 45;
+    const px = worldToMapPx(ux * r);
+    const py = worldToMapPx(uz * r);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(38, 44, 40, 0.84)';
+  ctx.fill();
+  ctx.lineWidth = worldDistToMapPx(36);
+  ctx.strokeStyle = 'rgba(214, 184, 128, 0.58)';
+  ctx.stroke();
+
+  // 1. Blue Island Ocean Bay & Island Ground Tints
   const oceanX = worldToMapPx(BLUE_ISLAND.oceanCenterX);
   const oceanY = worldToMapPx(BLUE_ISLAND.oceanCenterZ);
   const oceanR = worldDistToMapPx(BLUE_ISLAND.oceanRadius);
@@ -295,7 +334,7 @@ export function bakeWorldMapCanvas(
 
   ctx.beginPath();
   ctx.arc(oceanX, oceanY, oceanR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(14, 116, 144, 0.36)';
+  ctx.fillStyle = 'rgba(14, 116, 144, 0.44)';
   ctx.fill();
   ctx.lineWidth = 2;
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
@@ -303,7 +342,7 @@ export function bakeWorldMapCanvas(
 
   ctx.beginPath();
   ctx.arc(islandX, islandY, islandR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(42, 54, 48, 0.68)';
+  ctx.fillStyle = 'rgba(42, 54, 48, 0.78)';
   ctx.fill();
   ctx.lineWidth = 2.5;
   ctx.strokeStyle = 'rgba(220, 195, 142, 0.72)';
@@ -357,7 +396,7 @@ export function bakeWorldMapCanvas(
     RACE_ARENA_BOUNDS.maxZ - RACE_ARENA_BOUNDS.minZ,
   );
 
-  // 2. Dark City Block Pads & Individual Houses / Skyscrapers (matching buildCitiesAndStation.ts)
+  // 2. Dark City Block Pads & Individual Houses / Skyscrapers
   const drawCityBlocksAndHouses = (
     xRoads: readonly number[],
     zRoads: readonly number[],
@@ -376,7 +415,6 @@ export function bakeWorldMapCanvas(
 
         if (isInClearedCity2Section(cx, cz)) continue;
 
-        // Subtle block curb pad
         ctx.fillStyle = 'rgba(22, 26, 32, 0.42)';
         fillWorldRect(ctx, cx, cz, bx2 - bx1, bz2 - bz1);
 
@@ -393,22 +431,19 @@ export function bakeWorldMapCanvas(
         const isCore = distCore < 165;
 
         if (isCore && blockHash > 0.34) {
-          // Downtown Skyscraper Footprints
           ctx.fillStyle = 'rgba(10, 14, 20, 0.85)';
           fillWorldRect(ctx, cx - 10, cz - 9, 16, 16);
           fillWorldRect(ctx, cx + 10, cz + 9, 15, 15);
         } else if (isCore || blockHash > 0.48) {
-          // Commercial / Apartment Buildings
           ctx.fillStyle = 'rgba(15, 20, 27, 0.82)';
           fillWorldRect(ctx, cx - 11, cz, 14, 20);
           fillWorldRect(ctx, cx + 11, cz, 14, 20);
         } else {
-          // 4 Individual Residential Houses per Block
           ctx.fillStyle = 'rgba(18, 24, 32, 0.84)';
-          fillWorldRect(ctx, cx - 12, cz - 12, 11, 11);
-          fillWorldRect(ctx, cx + 12, cz - 12, 11, 11);
-          fillWorldRect(ctx, cx - 12, cz + 12, 11, 11);
-          fillWorldRect(ctx, cx + 12, cz + 12, 11, 11);
+          fillWorldRect(ctx, cx - 14, cz - 14, 14, 14);
+          fillWorldRect(ctx, cx + 14, cz - 14, 14, 14);
+          fillWorldRect(ctx, cx - 14, cz + 14, 14, 14);
+          fillWorldRect(ctx, cx + 14, cz + 14, 14, 14);
         }
       }
     }
@@ -419,7 +454,6 @@ export function bakeWorldMapCanvas(
   drawCityBlocksAndHouses(CITY3_X_ROADS, CITY3_Z_ROADS, 0, -760, 31);
   drawCityBlocksAndHouses(STATE4_X_ROADS, STATE4_Z_ROADS, 0, 780, 53);
 
-  // Special District Building Footprints (Garages, Filling Stations, PlayStation, London Towers, Island & Village Houses)
   ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
   LONDON_SKYSCRAPER_SITES.forEach((site) => {
     fillWorldRect(ctx, site.cx, site.cz, 50, 50, -site.rotY);
@@ -469,13 +503,13 @@ export function bakeWorldMapCanvas(
     fillWorldRect(ctx, vx, vz, 10, 10, ang);
   }
 
-  // 3. Real Streamed Seattle Circuit Buildings (dark charcoal walls) & Roads (white)
+  // 3. Streamed Seattle Circuit Buildings & Roads
   if (circuitData) {
     const { wallTris, roadTris, triStride } = circuitData;
     ctx.fillStyle = 'rgba(12, 16, 22, 0.85)';
     ctx.beginPath();
     for (let o = 0; o < wallTris.length; o += triStride) {
-      if (wallTris[o + 13] < 3.0) continue; // Only tall structures / stands / towers
+      if (wallTris[o + 13] < 3.0) continue;
       ctx.moveTo(worldToMapPx(wallTris[o]), worldToMapPx(wallTris[o + 2]));
       ctx.lineTo(worldToMapPx(wallTris[o + 3]), worldToMapPx(wallTris[o + 5]));
       ctx.lineTo(worldToMapPx(wallTris[o + 6]), worldToMapPx(wallTris[o + 8]));
@@ -483,7 +517,6 @@ export function bakeWorldMapCanvas(
     }
     ctx.fill();
 
-    // Seattle Circuit Apron border
     ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
     ctx.beginPath();
     for (let o = 0; o < roadTris.length; o += triStride) {
@@ -494,7 +527,6 @@ export function bakeWorldMapCanvas(
     }
     ctx.fill();
   } else {
-    // Clean Seattle Circuit placeholder loop until GLB streams in
     ctx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
     ctx.lineWidth = worldDistToMapPx(14);
     ctx.strokeRect(
@@ -505,14 +537,28 @@ export function bakeWorldMapCanvas(
     );
   }
 
-  // 4. Crisp White Roads, Highways, Bridges, Race Oval & Connectors
+  // 4. Crisp White Roads, Curved Boulevards, Highways, Bridges, Race Oval & Connectors
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-
-  // Grand E-W & N-S Expressways
   fillWorldRect(ctx, 0, 0, 3300, HIGHWAY_WIDTH);
   fillWorldRect(ctx, 0, 0, HIGHWAY_WIDTH, 3100);
 
-  // City Grid Roads (accurately trimmed for Seattle Circuit in City 2 SE)
+  // Curved San Andreas Boulevards & Freeway Loops
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const cr of ALL_CURVED_ROADS) {
+    ctx.beginPath();
+    cr.samples.forEach((pt, idx) => {
+      const px = worldToMapPx(pt.x);
+      const py = worldToMapPx(pt.z);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    if (cr.id === 'lapuerta') ctx.closePath();
+    ctx.lineWidth = worldDistToMapPx(cr.width);
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.stroke();
+  }
+
   const drawCityGridRoads = (xRoads: readonly number[], zRoads: readonly number[]) => {
     const minX = xRoads[0] - STREET_WIDTH * 0.5;
     const maxX = xRoads[xRoads.length - 1] + STREET_WIDTH * 0.5;
@@ -548,7 +594,6 @@ export function bakeWorldMapCanvas(
   drawCityGridRoads(CITY3_X_ROADS, CITY3_Z_ROADS);
   drawCityGridRoads(STATE4_X_ROADS, STATE4_Z_ROADS);
 
-  // Filling Station Driveways & Seattle Circuit Connectors
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     fillWorldRect(
       ctx,
@@ -560,11 +605,8 @@ export function bakeWorldMapCanvas(
   });
   [740, 1140].forEach((lx) => fillWorldRect(ctx, lx, 28, 22, 48));
   [80, 160, 240, 480].forEach((lz) => fillWorldRect(ctx, 548, lz, 42, STREET_WIDTH));
-
-  // Football Stadium Road
   fillWorldRect(ctx, 270, FOOTBALL_STADIUM_BOUNDS.centerZ, 66, 16);
 
-  // Blue Island Approach Highway, Bridge Deck & Circular Ring Road
   fillWorldRect(ctx, 535, BLUE_ISLAND.bridgeZ, 590, 18);
   fillWorldRect(ctx, 930, BLUE_ISLAND.bridgeZ, 235, 18);
 
@@ -574,11 +616,9 @@ export function bakeWorldMapCanvas(
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.95)';
   ctx.stroke();
 
-  // Rainy Village Crossroads
   fillWorldRect(ctx, -940, 580, 14, 680);
   fillWorldRect(ctx, -940, 740, 460, 14);
 
-  // Race Arena Link, Oval Track, Drag Strip & Drift Skidpad
   fillWorldRect(ctx, 245, 540, 46, 18);
   fillWorldRect(ctx, RACE_ARENA_BOUNDS.centerX, RACE_ARENA_BOUNDS.centerZ - 42, 132, 18);
 
@@ -610,9 +650,6 @@ export function bakeWorldMapCanvas(
   return canvas;
 }
 
-/**
- * Draws crisp vector icon badges on Canvas2D (matching Image 2 & Image 3 circular map pins).
- */
 export function drawMapIconBadge(
   ctx: CanvasRenderingContext2D,
   category: MapPinCategory,
@@ -633,7 +670,6 @@ export function drawMapIconBadge(
     ctx.stroke();
   }
 
-  // Drop shadow + colored badge disc + crisp white rim
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
   ctx.fillStyle = color;
@@ -650,7 +686,6 @@ export function drawMapIconBadge(
 
   switch (category) {
     case 'fuel': {
-      // Gas pump icon
       ctx.fillRect(-r * 0.55, -r * 0.72, r * 0.82, r * 1.44);
       ctx.fillStyle = color;
       ctx.fillRect(-r * 0.36, -r * 0.52, r * 0.44, r * 0.38);
@@ -664,7 +699,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'garage': {
-      // Wrench / house roof icon
       ctx.beginPath();
       ctx.moveTo(-r * 0.85, -r * 0.1);
       ctx.lineTo(0, -r * 0.82);
@@ -680,7 +714,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'race': {
-      // Checkered flag
       ctx.lineWidth = Math.max(1.4, radius * 0.14);
       ctx.beginPath();
       ctx.moveTo(-r * 0.55, r * 0.8);
@@ -693,7 +726,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'football': {
-      // Pitch / ball emblem
       ctx.lineWidth = Math.max(1.2, radius * 0.12);
       ctx.strokeRect(-r * 0.75, -r * 0.5, r * 1.5, r * 1.0);
       ctx.beginPath();
@@ -706,7 +738,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'island': {
-      // Island wave + palm arc
       ctx.lineWidth = Math.max(1.4, radius * 0.14);
       ctx.beginPath();
       ctx.arc(0, r * 0.45, r * 0.75, Math.PI, 0);
@@ -718,7 +749,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'village': {
-      // Village pitched roof + raindrop
       ctx.beginPath();
       ctx.moveTo(-r * 0.8, r * 0.05);
       ctx.lineTo(0, -r * 0.7);
@@ -732,7 +762,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'gaming': {
-      // Gamepad silhouette
       ctx.beginPath();
       ctx.roundRect(-r * 0.85, -r * 0.45, r * 1.7, r * 0.9, r * 0.38);
       ctx.fill();
@@ -744,7 +773,6 @@ export function drawMapIconBadge(
       break;
     }
     case 'tower': {
-      // Skyscraper spire
       ctx.beginPath();
       ctx.moveTo(0, -r * 0.92);
       ctx.lineTo(r * 0.48, -r * 0.2);
@@ -757,7 +785,6 @@ export function drawMapIconBadge(
     }
     case 'city':
     default: {
-      // Skyline buildings
       ctx.fillRect(-r * 0.75, -r * 0.25, r * 0.44, r * 1.0);
       ctx.fillRect(-r * 0.22, -r * 0.78, r * 0.46, r * 1.53);
       ctx.fillRect(r * 0.32, -r * 0.05, r * 0.44, r * 0.8);
@@ -768,9 +795,6 @@ export function drawMapIconBadge(
   ctx.restore();
 }
 
-/**
- * Draws the dark directional arrow chevron with crisp white border (like IMG_6003 / IMG_6004).
- */
 export function drawPlayerArrow(
   ctx: CanvasRenderingContext2D,
   x: number,
