@@ -89,10 +89,11 @@ const EXPECTED_BYTES: Record<string, number> = {
   terrain: 33_784_404,
 };
 
-// Priority boot zone (~31.5 MB total) loads on 1%..100% so app opens fast; all other districts stream silently in background
+// Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly
 const BOOT_DEDUPE_KEYS = new Set<string>([
   'diner',
   'nfs_garage',
+  'cobalt_loft',
   'street_city_8',
   'tunnel_road',
   'laundry_props',
@@ -286,6 +287,7 @@ function sanitizeAndCollectMaterial(
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   isMobile: boolean,
+  isIOS: boolean,
   disposables: Set<{ dispose: () => void }>,
 ): THREE.Material {
   disposables.add(mat);
@@ -310,15 +312,15 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = 0.28;
   }
 
-  const maxColorDim = isSoftwareGl || isMobile ? 512 : 1024;
-  const maxDataDim = isSoftwareGl || isMobile ? 256 : 512;
+  const maxColorDim = isSoftwareGl || isIOS ? 256 : isMobile ? 384 : 1024;
+  const maxDataDim = isSoftwareGl || isIOS ? 128 : isMobile ? 192 : 512;
 
   const colorTextures = [std.map, std.emissiveMap];
   for (let i = 0; i < colorTextures.length; i++) {
     const tex = colorTextures[i];
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
-      tex.anisotropy = Math.min(maxAnisotropy, isMobile ? 2 : 8);
+      tex.anisotropy = isIOS ? 1 : Math.min(maxAnisotropy, isMobile ? 2 : 8);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.needsUpdate = true;
@@ -343,7 +345,7 @@ function sanitizeAndCollectMaterial(
     const tex = dataTextures[i];
     if (tex) {
       downscaleTextureIfOversized(tex, maxDataDim);
-      tex.anisotropy = Math.min(maxAnisotropy, 2);
+      tex.anisotropy = isIOS ? 1 : Math.min(maxAnisotropy, 2);
       tex.needsUpdate = true;
       disposables.add(tex);
     }
@@ -486,14 +488,21 @@ function parseGltfAsync(loader: GLTFLoader, buffer: ArrayBuffer): Promise<GLTF> 
 
 async function parseAndBakeTemplate(
   spec: CustomDistrictSpec,
-  buffer: ArrayBuffer,
+  bufferHolder: { buf: ArrayBuffer | null },
   loader: GLTFLoader,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   isMobile: boolean,
+  isIOS: boolean,
 ): Promise<PreparedDistrictTemplate> {
   const disposables = new Set<{ dispose: () => void }>();
-  const gltf = await parseGltfAsync(loader, buffer);
+  let raw = bufferHolder.buf;
+  bufferHolder.buf = null;
+  if (!raw) {
+    throw new Error(`Missing GLB buffer for ${spec.label}`);
+  }
+  const gltf = await parseGltfAsync(loader, raw);
+  raw = null;
   const rawScene = gltf.scene;
   rawScene.updateMatrixWorld(true);
 
@@ -582,7 +591,7 @@ async function parseAndBakeTemplate(
       for (let g = 0; g < geo.groups.length; g++) {
         const grp = geo.groups[g];
         const mat = mats[grp.materialIndex ?? 0] ?? primaryMat;
-        sanitizeAndCollectMaterial(mat, maxAnisotropy, isSoftwareGl, isMobile, disposables);
+        sanitizeAndCollectMaterial(mat, maxAnisotropy, isSoftwareGl, isMobile, isIOS, disposables);
         const start = grp.start;
         const end = Math.min(idxCount, grp.start + grp.count);
         if (end <= start) continue;
@@ -638,7 +647,7 @@ async function parseAndBakeTemplate(
       }
       nonIdxFull.dispose();
     } else {
-      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, isMobile, disposables);
+      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, isMobile, isIOS, disposables);
       let baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
       if (spec.dedupeKey === 'london_city') {
@@ -960,10 +969,10 @@ export function streamCustomDistricts(
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
 
-  // Platform-safe skyline pre-mounting so cities appear before you get near without overflowing iPhone GPU/RAM
-  const MOUNT_RADIUS = isIOS ? 1750 : isMobile || isSoftwareGl ? 2100 : 4200;
-  const UNLOAD_RADIUS = isIOS ? 2200 : isMobile || isSoftwareGl ? 2600 : 5400;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 8 : isMobile || isSoftwareGl ? 11 : 40;
+  // Mount ALL 46 districts across the entire map with zero black pads or 8-10 house cap
+  const MOUNT_RADIUS = 6000;
+  const UNLOAD_RADIUS = 7500;
+  const MAX_ACTIVE_DISTRICTS = CUSTOM_DISTRICTS.length;
 
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
   const bootLoadedBytesByKey = new Map<string, number>();
@@ -972,31 +981,10 @@ export function streamCustomDistricts(
   const downloadedUrls = new Set<string>();
   const activeInstances = new Map<WorldZoneId, ActiveDistrictInstance>();
   const activeTemplates = new Map<string, PreparedDistrictTemplate>();
-  const placeholderPads = new Map<WorldZoneId, THREE.Mesh>();
   const mountingPromises = new Map<string, Promise<PreparedDistrictTemplate | null>>();
   let latestFocusX = initialFocusX;
   let latestFocusZ = initialFocusZ;
   let initialReadyDone = false;
-
-  // Lightweight CPM curbed foundation pads visible only while a distant building district is still downloading
-  const padMat = new THREE.MeshStandardMaterial({
-    color: 0x2c313a,
-    roughness: 0.88,
-    metalness: 0.04,
-    envMapIntensity: 0.14,
-  });
-  const sharedPadGeo = new THREE.PlaneGeometry(1, 1);
-  sharedPadGeo.rotateX(-Math.PI / 2);
-
-  const SKIP_PAD_KEYS = new Set([
-    'american_road',
-    'forest_night_road',
-    'road_hub',
-    'road_1',
-    'tunnel_road',
-    'terrain',
-    'forest_mountains',
-  ]);
 
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const spec = CUSTOM_DISTRICTS[i];
@@ -1010,23 +998,6 @@ export function streamCustomDistricts(
       }
     }
     list.push(spec);
-
-    // Place lightweight plaza pad so no empty grass sits under unmounted building districts
-    if (!SKIP_PAD_KEYS.has(spec.dedupeKey)) {
-      const pw = Math.max(24, spec.clearMaxX - spec.clearMinX - 8);
-      const pd = Math.max(24, spec.clearMaxZ - spec.clearMinZ - 8);
-      const pad = new THREE.Mesh(sharedPadGeo, padMat);
-      pad.name = `pad_${spec.id}`;
-      pad.scale.set(pw, 1, pd);
-      pad.position.set(
-        (spec.clearMinX + spec.clearMaxX) * 0.5,
-        0.16,
-        (spec.clearMinZ + spec.clearMaxZ) * 0.5,
-      );
-      pad.receiveShadow = true;
-      root.add(pad);
-      placeholderPads.set(spec.id, pad);
-    }
   }
 
   const emitPaused = () => {
@@ -1047,18 +1018,12 @@ export function streamCustomDistricts(
     onByteProgress(loaded, Math.max(total, 1));
   };
 
-  const setPlaceholderVisible = (id: WorldZoneId, visible: boolean) => {
-    const pad = placeholderPads.get(id);
-    if (pad) pad.visible = visible;
-  };
-
   const disposeInstance = (id: WorldZoneId) => {
     const inst = activeInstances.get(id);
     if (!inst) return;
     root.remove(inst.group);
     inst.localDisposables.forEach((d) => d.dispose());
     activeInstances.delete(id);
-    setPlaceholderVisible(id, true);
 
     const key = inst.spec.dedupeKey;
     let stillUsed = false;
@@ -1093,7 +1058,12 @@ export function streamCustomDistricts(
 
   let parseChain: Promise<void> = Promise.resolve();
   const enqueueParse = <T>(task: () => Promise<T>): Promise<T> => {
-    const next = parseChain.then(task, task);
+    const runTask = async () => {
+      const result = await task();
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 4));
+      return result;
+    };
+    const next = parseChain.then(runTask, runTask);
     parseChain = next.then(
       () => undefined,
       () => undefined,
@@ -1116,26 +1086,28 @@ export function streamCustomDistricts(
         inFlight = (async (): Promise<PreparedDistrictTemplate | null> => {
           try {
             const expected = EXPECTED_BYTES[key] ?? 10_000_000;
-            let buffer: ArrayBuffer | null =
-              preloadedBuffer ??
-              (await fetchGlbWithProgress(spec.url, {
-                expectedBytes: expected,
-                signal: abortController.signal,
-                allowOfflineSkip: true,
-              }));
-            if (!buffer || disposed) return null;
-            const parsedBuffer = buffer;
-            buffer = null;
+            const bufferHolder: { buf: ArrayBuffer | null } = {
+              buf:
+                preloadedBuffer ??
+                (await fetchGlbWithProgress(spec.url, {
+                  expectedBytes: expected,
+                  signal: abortController.signal,
+                  allowOfflineSkip: true,
+                })),
+            };
+            if (!bufferHolder.buf || disposed) return null;
             const prepared = await enqueueParse(() =>
               parseAndBakeTemplate(
                 spec,
-                parsedBuffer,
+                bufferHolder,
                 loader,
                 maxAnisotropy,
                 isSoftwareGl,
                 isMobile,
+                isIOS,
               ),
             );
+            bufferHolder.buf = null;
             if (disposed) {
               prepared.disposables.forEach((d) => d.dispose());
               return null;
@@ -1173,38 +1145,38 @@ export function streamCustomDistricts(
     const inst = instantiateDistrictGroup(spec, tpl);
     root.add(inst.group);
     activeInstances.set(spec.id, inst);
-    setPlaceholderVisible(spec.id, false);
     onDistrictReady(spec.id, inst.group);
+  };
+
+  let mountPumpRunning = false;
+  const mountDownloadedClosestFirst = async () => {
+    if (mountPumpRunning || disposed) return;
+    mountPumpRunning = true;
+    try {
+      while (!disposed) {
+        const pending = CUSTOM_DISTRICTS.filter(
+          (spec) => downloadedUrls.has(spec.url) && !activeInstances.has(spec.id),
+        ).sort(
+          (a, b) =>
+            distToSpecBounds(a, latestFocusX, latestFocusZ) -
+            distToSpecBounds(b, latestFocusX, latestFocusZ),
+        );
+        if (pending.length === 0) break;
+        const nextSpec = pending[0];
+        await ensureMountedFromCache(nextSpec);
+      }
+    } finally {
+      mountPumpRunning = false;
+    }
   };
 
   const updateStreaming = (focusX: number, focusZ: number) => {
     latestFocusX = focusX;
     latestFocusZ = focusZ;
     if (disposed || !initialReadyDone) return;
-
-    const desired = wantMountedSet(focusX, focusZ);
-
-    const toRemove: WorldZoneId[] = [];
-    activeInstances.forEach((inst, id) => {
-      const d = distToSpecBounds(inst.spec, focusX, focusZ);
-      if (d > UNLOAD_RADIUS || (!desired.has(id) && activeInstances.size > MAX_ACTIVE_DISTRICTS)) {
-        toRemove.push(id);
-      }
-    });
-    for (let i = 0; i < toRemove.length; i++) {
-      disposeInstance(toRemove[i]);
-    }
-
-    desired.forEach((id) => {
-      if (!activeInstances.has(id)) {
-        const spec = CUSTOM_DISTRICTS.find((d) => d.id === id);
-        if (spec) void ensureMountedFromCache(spec);
-      }
-    });
+    void mountDownloadedClosestFirst();
   };
 
-  // Phase 1 (Boot): download ONLY nearby starting districts (~53 MB) so 1%->100% opens fast
-  // Phase 2 (Background): silently download & cache the rest (~600 MB) into IndexedDB with priority on flyToZone!
   const initialDesired = wantMountedSet(initialFocusX, initialFocusZ);
   const allGroups = Array.from(specsByKey.values());
   const bootGroups = allGroups
@@ -1226,7 +1198,7 @@ export function streamCustomDistricts(
   const totalCount = CUSTOM_DISTRICTS.length;
   let bootCursor = 0;
   const BOOT_WORKER_COUNT = isIOS ? 2 : isMobile ? 3 : 5;
-  const WORKER_COUNT = isSoftwareGl ? 2 : isIOS ? 1 : isMobile ? 2 : 6;
+  const WORKER_COUNT = isSoftwareGl ? 2 : isIOS ? 2 : isMobile ? 3 : 6;
 
   const markGroupDone = (groupSpecs: CustomDistrictSpec[]) => {
     for (let i = 0; i < groupSpecs.length; i++) {
@@ -1245,29 +1217,30 @@ export function streamCustomDistricts(
       const expected = bootTotalBytesByKey.get(key) ?? 10_000_000;
 
       try {
-        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
-          expectedBytes: expected,
-          signal: abortController.signal,
-          allowOfflineSkip: true,
-          onProgress: (loaded, total) => {
-            if (disposed) return;
-            const totalForKey = total > 0 ? total : expected;
-            bootTotalBytesByKey.set(key, totalForKey);
-            const nextLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
-            const prev = bootLoadedBytesByKey.get(key) ?? 0;
-            if (nextLoaded > prev) {
-              bootLoadedBytesByKey.set(key, nextLoaded);
-              emitBootBytes();
-            }
-          },
-        });
+        const bufferHolder: { buf: ArrayBuffer | null } = {
+          buf: await fetchGlbWithProgress(primarySpec.url, {
+            expectedBytes: expected,
+            signal: abortController.signal,
+            allowOfflineSkip: true,
+            onProgress: (loaded, total) => {
+              if (disposed) return;
+              const totalForKey = total > 0 ? total : expected;
+              bootTotalBytesByKey.set(key, totalForKey);
+              const nextLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
+              const prev = bootLoadedBytesByKey.get(key) ?? 0;
+              if (nextLoaded > prev) {
+                bootLoadedBytesByKey.set(key, nextLoaded);
+                emitBootBytes();
+              }
+            },
+          }),
+        };
         if (disposed) return;
 
         pausedKeys.delete(key);
         emitPaused();
 
-        if (!buffer) {
-          // Offline on first launch: enter world immediately and queue for automatic background download when online
+        if (!bufferHolder.buf) {
           backgroundQueue.push(groupSpecs);
           bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
           emitBootBytes();
@@ -1275,19 +1248,18 @@ export function streamCustomDistricts(
         }
 
         downloadedUrls.add(primarySpec.url);
-        const parsedBuffer = buffer;
-        buffer = null;
-
         const tpl = await enqueueParse(() =>
           parseAndBakeTemplate(
             primarySpec,
-            parsedBuffer,
+            bufferHolder,
             loader,
             maxAnisotropy,
             isSoftwareGl,
             isMobile,
+            isIOS,
           ),
         );
+        bufferHolder.buf = null;
         if (disposed) {
           tpl.disposables.forEach((d) => d.dispose());
           return;
@@ -1300,7 +1272,6 @@ export function streamCustomDistricts(
             const inst = instantiateDistrictGroup(spec, tpl);
             root.add(inst.group);
             activeInstances.set(spec.id, inst);
-            setPlaceholderVisible(spec.id, false);
             onDistrictReady(spec.id, inst.group);
           }
         }
@@ -1338,7 +1309,6 @@ export function streamCustomDistricts(
 
   const runBackgroundWorker = async () => {
     while (!disposed && backgroundQueue.length > 0) {
-      // Pick closest pending district to player's live camera focus
       backgroundQueue.sort((a, b) => {
         const dA = Math.min(...a.map((s) => distToSpecBounds(s, latestFocusX, latestFocusZ)));
         const dB = Math.min(...b.map((s) => distToSpecBounds(s, latestFocusX, latestFocusZ)));
@@ -1351,38 +1321,26 @@ export function streamCustomDistricts(
 
       const key = primarySpec.dedupeKey;
       const expected = EXPECTED_BYTES[key] ?? 15_000_000;
-      const preDesired = wantMountedSet(latestFocusX, latestFocusZ);
-      const neededImmediately = groupSpecs.some((spec) => preDesired.has(spec.id));
 
       try {
-        let buffer: ArrayBuffer | null = neededImmediately
-          ? await fetchGlbWithProgress(primarySpec.url, {
-              expectedBytes: expected,
-              signal: abortController.signal,
-            })
-          : await fetchGlbWithProgress(primarySpec.url, {
-              expectedBytes: expected,
-              signal: abortController.signal,
-              skipReturnBuffer: true,
-            });
+        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
+          expectedBytes: expected,
+          signal: abortController.signal,
+        });
         if (disposed) return;
 
         downloadedUrls.add(primarySpec.url);
         markGroupDone(groupSpecs);
 
-        const desired = wantMountedSet(latestFocusX, latestFocusZ);
-        let mountedAny = false;
         for (let i = 0; i < groupSpecs.length; i++) {
           const spec = groupSpecs[i];
-          if (desired.has(spec.id) && !activeInstances.has(spec.id)) {
-            mountedAny = true;
-            await ensureMountedFromCache(spec, buffer ?? undefined);
+          const passBuf = i === 0 ? buffer : null;
+          if (i === 0) buffer = null;
+          if (!activeInstances.has(spec.id)) {
+            await ensureMountedFromCache(spec, passBuf ?? undefined);
           }
         }
         buffer = null;
-        if (!mountedAny) {
-          updateStreaming(latestFocusX, latestFocusZ);
-        }
       } catch (err) {
         if (disposed) return;
         const error =
@@ -1397,20 +1355,45 @@ export function streamCustomDistricts(
     if (!targetSpec) return;
     latestFocusX = targetSpec.centerX;
     latestFocusZ = targetSpec.centerZ;
+    // Immediately move target district key to the front of backgroundQueue if not yet downloaded
+    const qIdx = backgroundQueue.findIndex((grp) => grp[0].dedupeKey === targetSpec.dedupeKey);
+    if (qIdx > 0) {
+      const [grp] = backgroundQueue.splice(qIdx, 1);
+      backgroundQueue.unshift(grp);
+    }
     updateStreaming(targetSpec.centerX, targetSpec.centerZ);
   };
 
   const bootWorkerPromises = Array.from({ length: BOOT_WORKER_COUNT }, () => runBootWorker());
-  const waitUntilReady = Promise.allSettled(bootWorkerPromises).then(() => {
+  const waitUntilReady = Promise.all([
+    Promise.allSettled(bootWorkerPromises),
+    hydratePreCachedKeys,
+  ]).then(async () => {
+    if (disposed) return;
     initialReadyDone = true;
     pausedKeys.clear();
     emitPaused();
-    void hydratePreCachedKeys.then(() => {
-      if (!disposed) updateStreaming(latestFocusX, latestFocusZ);
-    });
-    // Kick off fast parallel background downloads right after player enters
-    for (let w = 0; w < WORKER_COUNT; w++) {
-      void runBackgroundWorker();
+
+    // If returning on Home Screen PWA with cached IndexedDB GLBs, pre-mount nearest 8 cached districts before revealing world
+    const nearestCached = CUSTOM_DISTRICTS.filter(
+      (spec) => downloadedUrls.has(spec.url) && !activeInstances.has(spec.id),
+    )
+      .sort(
+        (a, b) =>
+          distToSpecBounds(a, latestFocusX, latestFocusZ) -
+          distToSpecBounds(b, latestFocusX, latestFocusZ),
+      )
+      .slice(0, 8);
+    for (let i = 0; i < nearestCached.length; i++) {
+      if (disposed) break;
+      await ensureMountedFromCache(nearestCached[i]);
+    }
+
+    if (!disposed) {
+      void mountDownloadedClosestFirst();
+      for (let w = 0; w < WORKER_COUNT; w++) {
+        void runBackgroundWorker();
+      }
     }
   });
 
@@ -1423,9 +1406,6 @@ export function streamCustomDistricts(
       disposed = true;
       abortController.abort();
       draco.dispose();
-      sharedPadGeo.dispose();
-      padMat.dispose();
-      placeholderPads.clear();
       Array.from(activeInstances.keys()).forEach(disposeInstance);
       activeTemplates.forEach((tpl) => {
         tpl.disposables.forEach((d) => d.dispose());

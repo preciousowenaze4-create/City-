@@ -246,35 +246,31 @@ export function buildCitiesAndStation(
   // Trimmed Expressway Streetlights, Barriers & Roadside Palms (within -980..1130 & -1000..1020)
   for (let hx = -980; hx <= 1130; hx += 48) {
     if (Math.abs(hx) < 120) continue;
-    flutedPoleTransforms.push({ x: hx, y: 0.24, z: -14.5, rotY: -Math.PI / 2, scale: 1.05 });
-    flutedPoleTransforms.push({ x: hx, y: 0.24, z: 14.5, rotY: Math.PI / 2, scale: 1.05 });
+    flutedPoleTransforms.push({ x: hx, y: 0.24, z: -20.5, rotY: -Math.PI / 2, scale: 1.05 });
+    flutedPoleTransforms.push({ x: hx, y: 0.24, z: 20.5, rotY: Math.PI / 2, scale: 1.05 });
 
-    if (!isInCustomDistrict(hx, -20, 4) && !isInCustomDistrict(hx, 20, 4)) {
+    if (!isInCustomDistrict(hx, -24, 4) && !isInCustomDistrict(hx, 24, 4)) {
       fenceUrbanTransforms.push(
-        { x: hx, y: 0.2, z: -18.5, rotY: 0, scale: 1.35 },
-        { x: hx, y: 0.2, z: 18.5, rotY: 0, scale: 1.35 },
-      );
-      bushTransforms[Math.abs(hx) % bushTransforms.length].push(
-        { x: hx + 12, y: 0, z: -21, rotY: hx * 0.2, scale: 1.25 },
-        { x: hx - 12, y: 0, z: 21, rotY: hx * 0.3, scale: 1.25 },
+        { x: hx, y: 0.2, z: -22.5, rotY: 0, scale: 1.35 },
+        { x: hx, y: 0.2, z: 22.5, rotY: 0, scale: 1.35 },
       );
       if (Math.abs(hx) % 96 === 0) {
         californiaPalmTransforms.push(
-          { x: hx, y: 0, z: -23, rotY: hx * 0.1, scale: 1.08 },
-          { x: hx, y: 0, z: 23, rotY: hx * 0.2, scale: 1.04 },
+          { x: hx, y: 0, z: -25.5, rotY: hx * 0.1, scale: 1.08 },
+          { x: hx, y: 0, z: 25.5, rotY: hx * 0.2, scale: 1.04 },
         );
       }
     }
   }
   for (let hz = -1000; hz <= 1020; hz += 48) {
     if (Math.abs(hz) < 120) continue;
-    if (!isInCustomDistrict(-14.5, hz, 4)) {
-      flutedPoleTransforms.push({ x: -14.5, y: 0.24, z: hz, rotY: 0, scale: 1.05 });
+    if (!isInCustomDistrict(-20.5, hz, 4)) {
+      flutedPoleTransforms.push({ x: -20.5, y: 0.24, z: hz, rotY: 0, scale: 1.05 });
     }
     if (Math.abs(hz) > 220 && Math.abs(hz) < 420) {
       fenceUrbanTransforms.push(
-        { x: -18.5, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
-        { x: 18.5, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
+        { x: -22.5, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
+        { x: 22.5, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
       );
     }
   }
@@ -286,12 +282,12 @@ export function buildCitiesAndStation(
     [700, 0],
     [0, -600],
     [0, 540],
-    [0, 740],
-    [-860, 0],
+    [0, 735],
+    [-885, 0],
   ];
   keySignals.forEach(([sx, sz]) => {
-    trafficLightTransforms.push({ x: sx - 13, y: 0.28, z: sz - 13, rotY: 0, scale: 1.0 });
-    signStopTransforms.push({ x: sx + 13, y: 0.28, z: sz + 13, rotY: Math.PI, scale: 1.0 });
+    trafficLightTransforms.push({ x: sx - 19, y: 0.28, z: sz - 19, rotY: 0, scale: 1.0 });
+    signStopTransforms.push({ x: sx + 19, y: 0.28, z: sz + 19, rotY: Math.PI, scale: 1.0 });
   });
 
   // ============================================================================
@@ -326,26 +322,11 @@ export function buildCitiesAndStation(
   // ============================================================================
   // 3. REAL SUPABASE DISTRICT TREES, PALMS, STREETLAMPS & CONNECTOR AVENUE PROPS
   // ============================================================================
-  // Route 66 Diner living 3D backdrop trees & palms
-  for (let i = 0; i < 14; i++) {
-    const t = i / 13;
-    const dx = THREE.MathUtils.lerp(-926, -794, t);
-    const dz = -214 + Math.sin(t * Math.PI) * 14;
-    glbTreeTransforms[i % glbTreeTransforms.length].push({
-      x: dx,
-      y: 0.2,
-      z: dz,
-      rotY: i * 1.1,
-      scale: 1.18 + (i % 3) * 0.18,
-    });
-    bushTransforms[i % bushTransforms.length].push({
-      x: dx + (i % 2 === 0 ? 3 : -3),
-      y: 0.2,
-      z: dz + 6,
-      rotY: i * 0.7,
-      scale: 1.45,
-    });
-    if (i % 3 === 0 && Math.abs(dx - -860) > 22) {
+  // Route 66 Diner living 3D backdrop palms
+  for (let i = 0; i < 10; i++) {
+    const t = i / 9;
+    const dx = THREE.MathUtils.lerp(-950, -820, t);
+    if (Math.abs(dx - -885) > 22) {
       californiaPalmTransforms.push({
         x: dx,
         y: 0.2,
@@ -361,56 +342,52 @@ export function buildCitiesAndStation(
   for (let z = -560; z <= 520; z += 48) {
     if (Math.abs(z) < 42 || isInCustomDistrict(-540, z, 0)) continue;
     californiaPalmTransforms.push(
-      { x: -553, y: 0.18, z, rotY: z * 0.1, scale: 1.04 },
-      { x: -527, y: 0.18, z, rotY: z * 0.15, scale: 1.08 },
+      { x: -556, y: 0.18, z, rotY: z * 0.1, scale: 1.04 },
+      { x: -524, y: 0.18, z, rotY: z * 0.15, scale: 1.08 },
     );
-    bushTransforms[Math.abs(z) % bushTransforms.length].push(
-      { x: -555, y: 0.16, z: z + 14, rotY: z * 0.2, scale: 1.35 },
-      { x: -525, y: 0.16, z: z - 14, rotY: z * 0.3, scale: 1.35 },
-    );
-    flutedPoleTransforms.push({ x: -549.5, y: 0.32, z: z + 20, rotY: 0, scale: 1.0 });
-    utilityPoleTransforms.push({ x: -552, y: 0.24, z, rotY: 0, scale: 1.0 });
-    westsideWirePts.push([-552, 0.24, z]);
+    flutedPoleTransforms.push({ x: -554.5, y: 0.32, z: z + 20, rotY: 0, scale: 1.0 });
+    utilityPoleTransforms.push({ x: -556, y: 0.24, z, rotY: 0, scale: 1.0 });
+    westsideWirePts.push([-556, 0.24, z]);
   }
   if (westsideWirePts.length > 1) powerLinePolylines.push(westsideWirePts);
 
   // Burger & Pizza -> Central Road Hub avenue (-400..-190, -600)
   for (let x = -460; x <= -200; x += 48) {
     californiaPalmTransforms.push(
-      { x, y: 0.18, z: -613, rotY: x * 0.1, scale: 1.02 },
-      { x, y: 0.18, z: -587, rotY: x * 0.2, scale: 1.05 },
+      { x, y: 0.18, z: -616, rotY: x * 0.1, scale: 1.02 },
+      { x, y: 0.18, z: -584, rotY: x * 0.2, scale: 1.05 },
     );
-    flutedPoleTransforms.push({ x: x + 12, y: 0.32, z: -611, rotY: -Math.PI / 2, scale: 1.0 });
+    flutedPoleTransforms.push({ x: x + 12, y: 0.32, z: -614, rotY: -Math.PI / 2, scale: 1.0 });
   }
 
   // Trailer Park -> Tunnel Road avenue (-480..-260, 540)
   for (let x = -460; x <= -270; x += 48) {
     californiaPalmTransforms.push(
-      { x, y: 0.18, z: 527, rotY: x * 0.1, scale: 1.02 },
-      { x, y: 0.18, z: 553, rotY: x * 0.2, scale: 1.06 },
+      { x, y: 0.18, z: 524, rotY: x * 0.1, scale: 1.02 },
+      { x, y: 0.18, z: 556, rotY: x * 0.2, scale: 1.06 },
     );
-    flutedPoleTransforms.push({ x: x + 10, y: 0.32, z: 529, rotY: -Math.PI / 2, scale: 1.0 });
+    flutedPoleTransforms.push({ x: x + 10, y: 0.32, z: 526, rotY: -Math.PI / 2, scale: 1.0 });
   }
 
   // East Metro Corridor, Forest Valley & Outer City Connectors
-  for (let z = 30; z <= 480; z += 45) {
-    flutedPoleTransforms.push({ x: 1070, y: 0.22, z, rotY: 0, scale: 1.04 });
-    californiaPalmTransforms.push({ x: 1093, y: 0.2, z: z + 20, rotY: z * 0.2, scale: 1.04 });
+  for (let z = 30; z <= 540; z += 45) {
+    flutedPoleTransforms.push({ x: 1065, y: 0.22, z, rotY: 0, scale: 1.04 });
+    californiaPalmTransforms.push({ x: 1096, y: 0.2, z: z + 20, rotY: z * 0.2, scale: 1.04 });
   }
   for (let z = 840; z <= 1075; z += 42) {
-    flutedPoleTransforms.push({ x: -950, y: 0.2, z, rotY: 0, scale: 1.0 });
+    flutedPoleTransforms.push({ x: -955, y: 0.2, z, rotY: 0, scale: 1.0 });
     glbTreeTransforms[Math.abs(z) % glbTreeTransforms.length].push(
-      { x: -956, y: 0.14, z: z + 14, rotY: z * 0.2, scale: 1.18 },
-      { x: -924, y: 0.14, z: z - 12, rotY: z * 0.3, scale: 1.22 },
+      { x: -960, y: 0.14, z: z + 14, rotY: z * 0.2, scale: 1.18 },
+      { x: -920, y: 0.14, z: z - 12, rotY: z * 0.3, scale: 1.22 },
     );
   }
-  for (let x = 1110; x <= 1320; x += 50) {
-    flutedPoleTransforms.push({ x, y: 0.22, z: 569, rotY: -Math.PI / 2, scale: 1.04 });
-    californiaPalmTransforms.push({ x: x + 22, y: 0.2, z: 593, rotY: x * 0.2, scale: 1.06 });
+  for (let x = 1070; x <= 1250; x += 50) {
+    flutedPoleTransforms.push({ x, y: 0.22, z: 565, rotY: -Math.PI / 2, scale: 1.04 });
+    californiaPalmTransforms.push({ x: x + 22, y: 0.2, z: 596, rotY: x * 0.2, scale: 1.06 });
   }
-  for (let z = 1245; z <= 1350; z += 45) {
-    flutedPoleTransforms.push({ x: -331, y: 0.22, z, rotY: 0, scale: 1.04 });
-    californiaPalmTransforms.push({ x: -308, y: 0.2, z: z + 15, rotY: z * 0.2, scale: 1.06 });
+  for (let z = 1170; z <= 1280; z += 45) {
+    flutedPoleTransforms.push({ x: -360, y: 0.22, z, rotY: 0, scale: 1.04 });
+    californiaPalmTransforms.push({ x: -330, y: 0.2, z: z + 15, rotY: z * 0.2, scale: 1.06 });
   }
 
   // Framing bushes, palms & streetlights around building GLB districts (skip roads/terrains)
@@ -517,7 +494,12 @@ export function buildCitiesAndStation(
     if (inOcean) continue;
 
     const ty = terrainHeightAt(tx, tz);
-    if (ty < 0.1) continue;
+    // Keep random forest trees/bushes ONLY on outer hills/mountains & scenic natural zones, NOT on urban tar city floor
+    const nearScenicPark =
+      (Math.abs(tx - -940) < 165 && Math.abs(tz - 740) < 130) ||
+      (Math.abs(tx - -820) < 220 && Math.abs(tz - -1380) < 220) ||
+      (Math.abs(tx - -834) < 280 && Math.abs(tz - 1120) < 95);
+    if (ty < 3.6 && !nearScenicPark) continue;
 
     const scale = 1.05 + r3 * 0.85;
     const rotY = r1 * Math.PI * 2;

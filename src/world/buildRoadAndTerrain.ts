@@ -89,10 +89,21 @@ export function buildRoadAndTerrain(
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   const colorArray = new Float32Array(posAttr.count * 3);
-  const cGrass = new THREE.Color(0xffffff);
+  const groundMixArray = new Float32Array(posAttr.count);
+  const cWhite = new THREE.Color(0xffffff);
   const cHillDry = new THREE.Color(0xcab67f);
   const cSand = new THREE.Color(0xe6cf9a);
   const tmpCol = new THREE.Color();
+
+  // Scenic parks & mountain zones that keep natural grass instead of urban tar floor
+  const scenicGrassZones: Array<[number, number, number, number]> = [
+    [-940, 740, 145, 110], // Southwest Forest Valley
+    [-820, -1380, 195, 195], // Northwest Mountain Ridge
+    [-380, -820, 62, 62], // Pine Garden Washitsu
+    [-834, 1120, 260, 72], // Night Forest Parkway
+    [120, -975, 85, 85], // Northside Cider House
+    [165, -1165, 95, 95], // Vinewood Maple Estate
+  ];
 
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
@@ -100,7 +111,21 @@ export function buildRoadAndTerrain(
     const y = terrainHeightAt(x, z);
     posAttr.setY(i, y);
 
-    tmpCol.copy(cGrass);
+    tmpCol.copy(cWhite);
+
+    let groundMix = 0;
+    if (y > 2.2) {
+      groundMix = Math.max(groundMix, THREE.MathUtils.clamp((y - 2.2) / 9.5, 0, 1));
+    }
+
+    for (let s = 0; s < scenicGrassZones.length; s++) {
+      const [sx, sz, rx, rz] = scenicGrassZones[s];
+      const normDist = Math.hypot((x - sx) / rx, (z - sz) / rz);
+      if (normDist < 1.25) {
+        const parkMix = THREE.MathUtils.clamp(1 - (normDist - 0.8) / 0.45, 0, 1);
+        groundMix = Math.max(groundMix, parkMix);
+      }
+    }
 
     if (y > 6) {
       const hillT = THREE.MathUtils.clamp((y - 6) / 35, 0, 0.72);
@@ -109,7 +134,8 @@ export function buildRoadAndTerrain(
 
     const radial = Math.hypot(x, z);
     const coastR = sanAndreasCoastRadius(x, z);
-    if (radial > coastR - 115) {
+    if (radial > coastR - 135) {
+      groundMix = 1;
       const beachT = THREE.MathUtils.clamp((radial - (coastR - 115)) / 65, 0, 1);
       tmpCol.lerp(cSand, beachT * 0.94);
     }
@@ -122,27 +148,61 @@ export function buildRoadAndTerrain(
       x - BLUE_ISLAND.oceanCenterX,
       z - BLUE_ISLAND.oceanCenterZ,
     );
+    if (distIsland < BLUE_ISLAND.islandRadius + 18) {
+      groundMix = 1;
+    }
     if (
       (distIsland > BLUE_ISLAND.islandRadius - 36 && distIsland < BLUE_ISLAND.islandRadius + 15) ||
       (distOcean > BLUE_ISLAND.oceanRadius - 42 && distOcean < BLUE_ISLAND.oceanRadius + 12)
     ) {
+      groundMix = 1;
       tmpCol.lerp(cSand, 0.88);
     }
 
+    groundMixArray[i] = groundMix;
     colorArray[i * 3] = tmpCol.r;
     colorArray[i * 3 + 1] = tmpCol.g;
     colorArray[i * 3 + 2] = tmpCol.b;
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
+  terrainGeo.setAttribute('aGroundMix', new THREE.BufferAttribute(groundMixArray, 1));
   terrainGeo.computeVertexNormals();
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: textures.grassTerrain,
     vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.02,
-    envMapIntensity: 0.16,
+    roughness: 0.9,
+    metalness: 0.03,
+    envMapIntensity: 0.18,
   });
+  terrainMat.customProgramCacheKey = () => 'terrain-tar-grass-v1';
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTarMap = { value: textures.urbanTarFloor };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute float aGroundMix;
+        varying float vGroundMix;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vGroundMix = aGroundMix;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uTarMap;
+        varying float vGroundMix;`,
+      )
+      .replace(
+        'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
+        `vec4 sampledTarColor = texture2D( uTarMap, vMapUv );
+        vec4 sampledDiffuseColor = mix( sampledTarColor, texture2D( map, vMapUv ), clamp( vGroundMix, 0.0, 1.0 ) );`,
+      );
+  };
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   root.add(terrain);
@@ -286,19 +346,13 @@ export function buildRoadAndTerrain(
   disposables.push(ewHwGeo, nsHwGeo);
 
   const hwSidewalkGeo = new THREE.BoxGeometry(ewHwLength, 0.34, SIDEWALK_WIDTH);
-  const hwGrassStripGeo = new THREE.BoxGeometry(ewHwLength, 0.28, 3.2);
   [-1, 1].forEach((side) => {
     const sw = new THREE.Mesh(hwSidewalkGeo, sidewalkMat);
     sw.position.set(ewHwCenterX, 0.17, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH * 0.5));
     sw.receiveShadow = true;
     root.add(sw);
-
-    const gs = new THREE.Mesh(hwGrassStripGeo, medianGrassMat);
-    gs.position.set(ewHwCenterX, 0.14, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH + 1.6));
-    gs.receiveShadow = true;
-    root.add(gs);
   });
-  disposables.push(hwSidewalkGeo, hwGrassStripGeo);
+  disposables.push(hwSidewalkGeo);
 
   const jerseyGeo = new THREE.BoxGeometry(1, 0.85, 0.72);
   disposables.push(jerseyGeo);
@@ -690,49 +744,54 @@ export function buildRoadAndTerrain(
   addTarConnector(-540, 290, 580, STREET_WIDTH, 'ns', 0.19, true);
   addTarConnector(-370, 540, 340, STREET_WIDTH, 'ew', 0.19, true);
 
-  // Route 66 Diner (-860, -160), NFS Garage (-740, -120), Cobalt Loft (-660, -120), Detective Office (-580, -120)
-  addTarConnector(-700, -90, 360, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(-860, -45, 90, STREET_WIDTH, 'ns', 0.21, false);
+  // Route 66 Diner (-885, -160), NFS Garage (-740, -120), Cobalt Loft (-660, -120), Detective Office (-580, -120)
+  addTarConnector(-715, -90, 390, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(-885, -45, 90, STREET_WIDTH, 'ns', 0.21, false);
 
   // Westside Modern Loft (-660, 120) & Northside Russian Apartments (-650, 315)
   addTarConnector(-650, 210, 220, STREET_WIDTH, 'ns', 0.2, true);
   addTarConnector(-650, 60, 120, STREET_WIDTH, 'ns', 0.2, false);
 
-  // East Midtown (Art Gallery 540,-160, Detective East 660,-120, Warhammer 680,-35, Laundry 850,-135, Downtown 785,135, Shard 500,200)
-  addTarConnector(660, -70, 320, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(660, -35, 70, STREET_WIDTH, 'ns', 0.2, false);
+  // East Midtown (Art Gallery 540,-160, Detective East 660,-120, Warhammer 675,-45, Laundry 895,-135, Downtown 785,135, Shard 480,215, American Hwy 710,-465)
+  addTarConnector(710, -70, 420, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(675, -35, 70, STREET_WIDTH, 'ns', 0.2, false);
+  addTarConnector(895, -40, 80, STREET_WIDTH, 'ns', 0.2, false);
   addTarConnector(540, -70, 140, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(500, 100, 200, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(480, 108, 215, STREET_WIDTH, 'ns', 0.2, true);
   addTarConnector(785, 65, 130, STREET_WIDTH, 'ns', 0.2, false);
+  addTarConnector(710, -230, 260, STREET_WIDTH, 'ns', 0.2, true);
 
-  // North Metro Corridor (City Road Hub 0,-760, Procedural City 5 410,-760, Pine Garden -380,-820, Cider House 120,-935)
-  addTarConnector(210, -760, 160, STREET_WIDTH, 'ew', 0.21, true);
+  // North Metro Corridor (City Road Hub 0,-760, Procedural City 5 380,-775, Pine Garden -380,-820, Cider House 120,-975)
+  addTarConnector(200, -760, 180, STREET_WIDTH, 'ew', 0.21, true);
   addTarConnector(-380, -700, 200, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(410, -980, 240, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(380, -970, 220, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(120, -980, 220, STREET_WIDTH, 'ns', 0.2, true);
 
-  // Southside Corridor (Tunnel Road 1&2 -> Procedural City 3 390,480 -> Laundry Copy -215,675 -> Grand Road 0,740 -> Tacos 128,912 -> Industrial 520,840)
+  // Southside Corridor (Tunnel Road 1&2 -> Procedural City 3 390,480 -> Laundry Copy -285,675 -> Grand Road 110,735 -> Tacos 140,920 -> Industrial 520,840)
   addTarConnector(205, 480, 180, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(-48, 679, 112, STREET_WIDTH, 'ew', 0.24, true);
-  addTarConnector(18, 895, 46, STREET_WIDTH, 'ew', 0.24, false);
+  addTarConnector(55, 735, 130, STREET_WIDTH, 'ew', 0.22, true);
+  addTarConnector(-140, 715, 290, STREET_WIDTH, 'ew', 0.22, true);
+  addTarConnector(140, 825, 190, STREET_WIDTH, 'ns', 0.22, true);
   addTarConnector(355, 840, 240, STREET_WIDTH, 'ew', 0.21, true);
   addTarConnector(440, 670, 220, STREET_WIDTH, 'ns', 0.2, true);
 
-  // East Metro (Emerald Metro 1240,260, American Crossroads 920,620, Hong Kong 1420,580)
+  // East Metro (Emerald Metro 1240,260, American Crossroads 955,640, Hong Kong 1270,580)
   addTarConnector(1050, 260, 220, STREET_WIDTH, 'ew', 0.21, true);
   addTarConnector(1080, 130, 260, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1080, 390, 260, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1200, 580, 280, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(1080, 410, 300, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(1010, 640, 150, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(1160, 580, 240, STREET_WIDTH, 'ew', 0.21, true);
 
   // Outer Scenic Districts (Forest Mountains, Night Forest Parkway, Asian City, San Francisco, Scenic Terrain, Courtyard, NYC, London, Maple Estate)
   addTarConnector(-940, 960, 320, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-580, 1120, 140, STREET_WIDTH, 'ew', 0.2, false);
+  addTarConnector(-530, 1120, 220, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-345, 1215, 170, STREET_WIDTH, 'ns', 0.21, true);
   addTarConnector(-970, -765, 95, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(-1320, -1030, 150, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(-1380, -1040, 220, STREET_WIDTH, 'ns', 0.21, true);
   addTarConnector(-820, -1200, 160, STREET_WIDTH, 'ns', 0.2, true);
   addTarConnector(-1352, 60, 195, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(-320, 1298, 135, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(420, -1155, 130, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(180, -1175, 90, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(480, -1140, 150, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(165, -1135, 90, STREET_WIDTH, 'ns', 0.21, true);
 
   return {
     root,

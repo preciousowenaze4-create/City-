@@ -554,7 +554,7 @@ export class OpenWorldEngine {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
     }
 
-    // Wide skyline visibility culling (>3600m) so cities render before you get near them
+    // Wide skyline visibility across entire 5.6km island so every district stays visible
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
@@ -564,10 +564,7 @@ export class OpenWorldEngine {
         if (!child.name.startsWith('district_')) continue;
         const dx = child.position.x - cx;
         const dz = child.position.z - cz;
-        const maxDistSq =
-          child.name === 'district_san_francisco' || child.name === 'district_london_city'
-            ? 4200 * 4200
-            : 3600 * 3600;
+        const maxDistSq = 5800 * 5800;
         child.visible = dx * dx + dz * dz <= maxDistSq;
       }
     }

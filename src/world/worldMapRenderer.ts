@@ -223,47 +223,50 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   fillWorldRect(ctx, -355, -600, 390, STREET_WIDTH);
   fillWorldRect(ctx, -540, 290, STREET_WIDTH, 580);
   fillWorldRect(ctx, -370, 540, 340, STREET_WIDTH);
-  fillWorldRect(ctx, -700, -90, 360, STREET_WIDTH);
-  fillWorldRect(ctx, -860, -45, STREET_WIDTH, 90);
+  fillWorldRect(ctx, -715, -90, 390, STREET_WIDTH);
+  fillWorldRect(ctx, -885, -45, STREET_WIDTH, 90);
   fillWorldRect(ctx, -650, 210, STREET_WIDTH, 220);
   fillWorldRect(ctx, -650, 60, STREET_WIDTH, 120);
 
-  fillWorldRect(ctx, 660, -70, 320, STREET_WIDTH);
-  fillWorldRect(ctx, 660, -35, STREET_WIDTH, 70);
+  fillWorldRect(ctx, 710, -70, 420, STREET_WIDTH);
+  fillWorldRect(ctx, 675, -35, STREET_WIDTH, 70);
+  fillWorldRect(ctx, 895, -40, STREET_WIDTH, 80);
   fillWorldRect(ctx, 540, -70, STREET_WIDTH, 140);
-  fillWorldRect(ctx, 500, 100, STREET_WIDTH, 200);
+  fillWorldRect(ctx, 480, 108, STREET_WIDTH, 215);
   fillWorldRect(ctx, 785, 65, STREET_WIDTH, 130);
+  fillWorldRect(ctx, 710, -230, STREET_WIDTH, 260);
 
-  fillWorldRect(ctx, 210, -760, 160, STREET_WIDTH);
+  fillWorldRect(ctx, 200, -760, 180, STREET_WIDTH);
   fillWorldRect(ctx, -380, -700, STREET_WIDTH, 200);
-  fillWorldRect(ctx, 410, -980, STREET_WIDTH, 240);
-  fillWorldRect(ctx, 0, -760, 280, 20); // Central City Road Network spine
+  fillWorldRect(ctx, 380, -970, STREET_WIDTH, 220);
+  fillWorldRect(ctx, 120, -980, STREET_WIDTH, 220);
+  fillWorldRect(ctx, 0, -760, 280, STREET_WIDTH); // Central City Road Network spine
 
   fillWorldRect(ctx, -60, 480, 340, STREET_WIDTH); // La Puerta Tunnel Road
   fillWorldRect(ctx, 205, 480, 180, STREET_WIDTH); // Tunnel -> Proc City 3
-  fillWorldRect(ctx, 0, 740, 220, STREET_WIDTH); // Grand Highway Boulevard
-  fillWorldRect(ctx, -48, 679, 112, STREET_WIDTH);
-  fillWorldRect(ctx, 18, 895, 46, STREET_WIDTH);
+  fillWorldRect(ctx, 55, 735, 130, STREET_WIDTH); // Grand Highway Boulevard -> N-S Highway
+  fillWorldRect(ctx, -140, 715, 290, STREET_WIDTH); // Laundry Copy -> Grand Highway
+  fillWorldRect(ctx, 140, 825, STREET_WIDTH, 190); // Grand Highway -> Tacos
   fillWorldRect(ctx, 355, 840, 240, STREET_WIDTH);
   fillWorldRect(ctx, 440, 670, STREET_WIDTH, 220);
 
   fillWorldRect(ctx, 1050, 260, 220, STREET_WIDTH);
   fillWorldRect(ctx, 1080, 130, STREET_WIDTH, 260);
-  fillWorldRect(ctx, 1080, 390, STREET_WIDTH, 260);
-  fillWorldRect(ctx, 920, 620, 260, 18);
-  fillWorldRect(ctx, 920, 620, 18, 260);
-  fillWorldRect(ctx, 1200, 580, 280, STREET_WIDTH);
+  fillWorldRect(ctx, 1080, 410, STREET_WIDTH, 300);
+  fillWorldRect(ctx, 1010, 640, 150, STREET_WIDTH);
+  fillWorldRect(ctx, 1160, 580, 240, STREET_WIDTH);
 
   fillWorldRect(ctx, -940, 960, STREET_WIDTH, 320);
   fillWorldRect(ctx, -790, 1120, 560, STREET_WIDTH);
+  fillWorldRect(ctx, -530, 1120, 220, STREET_WIDTH);
+  fillWorldRect(ctx, -345, 1215, STREET_WIDTH, 170);
   fillWorldRect(ctx, -970, -765, STREET_WIDTH, 95);
-  fillWorldRect(ctx, -1320, -1030, STREET_WIDTH, 150);
+  fillWorldRect(ctx, -1380, -1040, STREET_WIDTH, 220);
   fillWorldRect(ctx, -820, -1200, STREET_WIDTH, 160);
-  fillWorldRect(ctx, 650, -440, 18, 340, 0.35);
-  fillWorldRect(ctx, 640, 430, 18, 340, -2.4);
-  fillWorldRect(ctx, -320, 1298, STREET_WIDTH, 135);
-  fillWorldRect(ctx, 420, -1155, STREET_WIDTH, 130);
-  fillWorldRect(ctx, 180, -1175, STREET_WIDTH, 90);
+  fillWorldRect(ctx, 710, -465, STREET_WIDTH, 340, 0.35);
+  fillWorldRect(ctx, 640, 430, STREET_WIDTH, 340, -2.4);
+  fillWorldRect(ctx, 480, -1140, STREET_WIDTH, 150);
+  fillWorldRect(ctx, 165, -1135, STREET_WIDTH, 90);
   fillWorldRect(ctx, -1352, 60, 195, STREET_WIDTH);
 
   return canvas;

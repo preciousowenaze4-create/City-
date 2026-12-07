@@ -61,9 +61,9 @@ export interface CameraPreset {
 // Massive 5.6 km x 5.6 km San Andreas Coastal Island surrounded by Pacific Ocean
 export const WORLD_HALF_EXTENT = 2800;
 
-export const HIGHWAY_WIDTH = 22;
-export const STREET_WIDTH = 16;
-export const SIDEWALK_WIDTH = 3.8;
+export const HIGHWAY_WIDTH = 34;
+export const STREET_WIDTH = 26;
+export const SIDEWALK_WIDTH = 4.2;
 
 // ============================================================================
 // SWEEPING CURVED GTA / CPM LOS SANTOS BOULEVARDS & COASTAL FREEWAY LOOPS
@@ -165,11 +165,11 @@ export const BAYFRONT_CURVE_SAMPLES = sampleCurvePoints(BAYFRONT_PARKWAY_POINTS,
 export const SOUTH_COAST_CURVE_SAMPLES = sampleCurvePoints(SOUTH_COAST_HIGHWAY_POINTS, false, 160);
 
 export const ALL_CURVED_ROADS = [
-  { id: 'vespucci', width: 17, sidewalk: 4.2, samples: VESPUCCI_CURVE_SAMPLES, hasMedian: true },
-  { id: 'lapuerta', width: 19, sidewalk: 3.4, samples: LA_PUERTA_CURVE_SAMPLES, hasMedian: true },
-  { id: 'vinewood', width: 15, sidewalk: 3.2, samples: VINEWOOD_CURVE_SAMPLES, hasMedian: false },
-  { id: 'bayfront', width: 17, sidewalk: 3.8, samples: BAYFRONT_CURVE_SAMPLES, hasMedian: true },
-  { id: 'southcoast', width: 18, sidewalk: 3.6, samples: SOUTH_COAST_CURVE_SAMPLES, hasMedian: true },
+  { id: 'vespucci', width: 26, sidewalk: 4.4, samples: VESPUCCI_CURVE_SAMPLES, hasMedian: false },
+  { id: 'lapuerta', width: 28, sidewalk: 3.8, samples: LA_PUERTA_CURVE_SAMPLES, hasMedian: false },
+  { id: 'vinewood', width: 24, sidewalk: 3.6, samples: VINEWOOD_CURVE_SAMPLES, hasMedian: false },
+  { id: 'bayfront', width: 25, sidewalk: 4.0, samples: BAYFRONT_CURVE_SAMPLES, hasMedian: false },
+  { id: 'southcoast', width: 26, sidewalk: 4.0, samples: SOUTH_COAST_CURVE_SAMPLES, hasMedian: false },
 ] as const;
 
 export function distanceToCurveSamples(
@@ -258,14 +258,14 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Route 66 Diner',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/diner.glb',
     dedupeKey: 'diner',
-    centerX: -860,
+    centerX: -885,
     centerY: 0.52,
     centerZ: -160,
     rotY: 0,
     scale: 1.48,
     centerMode: 'none',
-    clearMinX: -948,
-    clearMaxX: -772,
+    clearMinX: -973,
+    clearMaxX: -797,
     clearMinZ: -248,
     clearMaxZ: -72,
     pinColor: '#ef4444',
@@ -275,14 +275,14 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'State 4 Laundromat',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry%20(1).glb',
     dedupeKey: 'laundry_main',
-    centerX: -215,
+    centerX: -285,
     centerY: 0.42,
     centerZ: 675,
     rotY: 0,
     scale: 1.0,
     centerMode: 'none',
-    clearMinX: -315,
-    clearMaxX: 25,
+    clearMinX: -385,
+    clearMaxX: -45,
     clearMinZ: 540,
     clearMaxZ: 790,
     pinColor: '#38bdf8',
@@ -292,15 +292,15 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'City 2 Laundromat',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry.glb',
     dedupeKey: 'laundry_main',
-    centerX: 850,
+    centerX: 895,
     centerY: 0.42,
     centerZ: -135,
     rotY: 0,
     scale: 1.0,
     centerMode: 'none',
-    clearMinX: 700,
-    clearMaxX: 1090,
-    clearMinZ: -270,
+    clearMinX: 745,
+    clearMaxX: 1135,
+    clearMinZ: -265,
     clearMaxZ: -15,
     pinColor: '#0ea5e9',
   },
@@ -326,16 +326,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Taco Crossroads',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/tacos.glb',
     dedupeKey: 'tacos',
-    centerX: 128,
+    centerX: 140,
     centerY: 0.42,
-    centerZ: 912,
+    centerZ: 920,
     rotY: 0,
     scale: 1.12,
     centerMode: 'none',
-    clearMinX: 10,
-    clearMaxX: 280,
-    clearMinZ: 775,
-    clearMaxZ: 1038,
+    clearMinX: 22,
+    clearMaxX: 292,
+    clearMinZ: 783,
+    clearMaxZ: 1046,
     pinColor: '#eab308',
   },
   {
@@ -362,17 +362,17 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'San Francisco Bay',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/car_driving_simulator_sf_-_san_francisco.glb',
     dedupeKey: 'san_francisco',
-    centerX: -1460,
+    centerX: -1410,
     centerY: 0.28,
-    centerZ: -1280,
+    centerZ: -1210,
     rotY: 0,
     scale: 0.5,
     centerMode: 'sfCore',
     groundY: 42.0,
-    clearMinX: -1780,
-    clearMaxX: -1150,
-    clearMinZ: -1580,
-    clearMaxZ: -970,
+    clearMinX: -1730,
+    clearMaxX: -1100,
+    clearMinZ: -1510,
+    clearMaxZ: -900,
     pinColor: '#f43f5e',
   },
   {
@@ -449,16 +449,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'North Skyline Tower',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
     dedupeKey: 'city_building',
-    centerX: -195,
+    centerX: -245,
     centerY: 0.26,
-    centerZ: -585,
+    centerZ: -575,
     rotY: Math.PI / 2,
     scale: 0.32,
     centerMode: 'bboxMinY',
-    clearMinX: -245,
-    clearMaxX: -145,
-    clearMinZ: -640,
-    clearMaxZ: -530,
+    clearMinX: -295,
+    clearMaxX: -195,
+    clearMinZ: -630,
+    clearMaxZ: -520,
     pinColor: '#8b5cf6',
   },
   {
@@ -503,14 +503,14 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     dedupeKey: 'cider_house',
     centerX: 120,
     centerY: 0.34,
-    centerZ: -935,
+    centerZ: -975,
     rotY: 0,
     scale: 4.8,
     centerMode: 'bboxMinY',
     clearMinX: 55,
     clearMaxX: 185,
-    clearMinZ: -1000,
-    clearMaxZ: -870,
+    clearMinZ: -1040,
+    clearMaxZ: -910,
     pinColor: '#d97706',
   },
   {
@@ -518,17 +518,17 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'American Crossroads',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road_intersection.glb',
     dedupeKey: 'american_intersection',
-    centerX: 920,
+    centerX: 955,
     centerY: 0.24,
-    centerZ: 620,
+    centerZ: 640,
     rotY: 0,
     scale: 0.055,
     centerMode: 'bboxZeroY',
     groundY: 0.5,
-    clearMinX: 780,
-    clearMaxX: 1060,
-    clearMinZ: 480,
-    clearMaxZ: 760,
+    clearMinX: 815,
+    clearMaxX: 1095,
+    clearMinZ: 500,
+    clearMaxZ: 780,
     pinColor: '#3b82f6',
   },
   {
@@ -536,16 +536,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'American Hill Highway',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
     dedupeKey: 'american_road',
-    centerX: 650,
+    centerX: 710,
     centerY: 0.28,
-    centerZ: -440,
+    centerZ: -465,
     rotY: 0.35,
     scale: 0.055,
     centerMode: 'bboxMinY',
-    clearMinX: 500,
-    clearMaxX: 800,
-    clearMinZ: -640,
-    clearMaxZ: -250,
+    clearMinX: 560,
+    clearMaxX: 860,
+    clearMinZ: -645,
+    clearMaxZ: -285,
     pinColor: '#0284c7',
   },
   {
@@ -677,16 +677,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'London Shard Skyscraper',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/free_london_skyscraper.glb',
     dedupeKey: 'free_london_skyscraper',
-    centerX: 500,
+    centerX: 480,
     centerY: 0.32,
-    centerZ: 200,
+    centerZ: 215,
     rotY: 0,
     scale: 0.72,
     centerMode: 'bboxMinY',
-    clearMinX: 468,
-    clearMaxX: 532,
-    clearMinZ: 168,
-    clearMaxZ: 232,
+    clearMinX: 448,
+    clearMaxX: 512,
+    clearMinZ: 183,
+    clearMaxZ: 247,
     pinColor: '#6366f1',
   },
   {
@@ -728,16 +728,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Vinewood Maple Estate',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/maple_lantern_house.glb',
     dedupeKey: 'maple_lantern',
-    centerX: 180,
+    centerX: 165,
     centerY: 0.28,
-    centerZ: -1280,
+    centerZ: -1165,
     rotY: 0,
     scale: 0.72,
     centerMode: 'bboxMinY',
-    clearMinX: 115,
-    clearMaxX: 245,
-    clearMinZ: -1345,
-    clearMaxZ: -1215,
+    clearMinX: 100,
+    clearMaxX: 230,
+    clearMinZ: -1230,
+    clearMaxZ: -1100,
     pinColor: '#f59e0b',
   },
   {
@@ -745,14 +745,14 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Hong Kong Metro',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/full_gameready_city_buildings_iii_hongkong.glb',
     dedupeKey: 'hongkong',
-    centerX: 1420,
+    centerX: 1270,
     centerY: 0.24,
     centerZ: 580,
     rotY: 0,
     scale: 1.45,
     centerMode: 'bboxMinY',
-    clearMinX: 1330,
-    clearMaxX: 1510,
+    clearMinX: 1180,
+    clearMaxX: 1360,
     clearMinZ: 495,
     clearMaxZ: 665,
     pinColor: '#e11d48',
@@ -762,16 +762,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'New York City',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/new_york_city.glb',
     dedupeKey: 'new_york_city',
-    centerX: -320,
+    centerX: -345,
     centerY: 0.24,
-    centerZ: 1460,
+    centerZ: 1135,
     rotY: 0,
     scale: 1.05,
     centerMode: 'bboxMinY',
-    clearMinX: -460,
-    clearMaxX: -180,
-    clearMinZ: 1345,
-    clearMaxZ: 1575,
+    clearMinX: -485,
+    clearMaxX: -205,
+    clearMinZ: 1020,
+    clearMaxZ: 1250,
     pinColor: '#2563eb',
   },
   {
@@ -779,17 +779,17 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'London City',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/london_city.glb',
     dedupeKey: 'london_city',
-    centerX: 480,
+    centerX: 515,
     centerY: 0.26,
-    centerZ: -1420,
+    centerZ: -1290,
     rotY: 0,
     scale: 0.36,
     centerMode: 'londonCore',
     groundY: -7.5,
-    clearMinX: 330,
-    clearMaxX: 630,
-    clearMinZ: -1650,
-    clearMaxZ: -1190,
+    clearMinX: 365,
+    clearMaxX: 665,
+    clearMinZ: -1520,
+    clearMaxZ: -1060,
     pinColor: '#059669',
   },
 
@@ -850,16 +850,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Warhammer Studio Loft',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/warhammer_painting_studio_bedroom.glb',
     dedupeKey: 'warhammer',
-    centerX: 680,
+    centerX: 675,
     centerY: 0.32,
-    centerZ: -35,
+    centerZ: -45,
     rotY: 0,
     scale: 4.5,
     centerMode: 'bboxMinY',
-    clearMinX: 654,
-    clearMaxX: 706,
-    clearMinZ: -60,
-    clearMaxZ: -10,
+    clearMinX: 649,
+    clearMaxX: 701,
+    clearMinZ: -70,
+    clearMaxZ: -20,
     pinColor: '#6366f1',
   },
   {
@@ -918,16 +918,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Grand Highway Boulevard',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road__1_.glb',
     dedupeKey: 'road_1',
-    centerX: 0,
+    centerX: 110,
     centerY: 0.22,
-    centerZ: 740,
+    centerZ: 735,
     rotY: 0,
     scale: 0.042,
     centerMode: 'bboxMinY',
-    clearMinX: -116,
-    clearMaxX: 116,
-    clearMinZ: 716,
-    clearMaxZ: 764,
+    clearMinX: -6,
+    clearMaxX: 226,
+    clearMinZ: 711,
+    clearMaxZ: 759,
     pinColor: '#475569',
   },
   {
@@ -969,16 +969,16 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'North Metro District',
     url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/procedural_city_5.glb',
     dedupeKey: 'proc_city_5',
-    centerX: 410,
+    centerX: 380,
     centerY: 0.24,
-    centerZ: -760,
+    centerZ: -775,
     rotY: 0,
     scale: 1.08,
     centerMode: 'bboxMinY',
-    clearMinX: 264,
-    clearMaxX: 556,
-    clearMinZ: -900,
-    clearMaxZ: -620,
+    clearMinX: 234,
+    clearMaxX: 526,
+    clearMinZ: -915,
+    clearMaxZ: -635,
     pinColor: '#ef4444',
   },
   {
@@ -1053,8 +1053,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'diner',
     label: 'Route 66 Diner',
-    position: new THREE.Vector3(-772, 32, -48),
-    target: new THREE.Vector3(-858, 4, -158),
+    position: new THREE.Vector3(-797, 32, -48),
+    target: new THREE.Vector3(-883, 4, -158),
   },
   {
     id: 'nfs_garage',
@@ -1089,8 +1089,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'grand_road_boulevard',
     label: 'Grand Highway Boulevard',
-    position: new THREE.Vector3(-140, 46, 845),
-    target: new THREE.Vector3(0, 6, 740),
+    position: new THREE.Vector3(-30, 46, 840),
+    target: new THREE.Vector3(110, 6, 735),
   },
   {
     id: 'tunnel_road_1',
@@ -1101,8 +1101,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'procedural_city_5',
     label: 'North Metro District',
-    position: new THREE.Vector3(210, 96, -570),
-    target: new THREE.Vector3(410, 22, -760),
+    position: new THREE.Vector3(180, 96, -585),
+    target: new THREE.Vector3(380, 22, -775),
   },
   {
     id: 'procedural_city_3',
@@ -1125,8 +1125,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'warhammer_studio',
     label: 'Warhammer Studio Loft',
-    position: new THREE.Vector3(735, 24, 22),
-    target: new THREE.Vector3(680, 4, -35),
+    position: new THREE.Vector3(730, 24, 12),
+    target: new THREE.Vector3(675, 4, -45),
   },
   {
     id: 'detective_office_east',
@@ -1161,32 +1161,32 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'free_london_skyscraper',
     label: 'London Shard Skyscraper',
-    position: new THREE.Vector3(415, 76, 290),
-    target: new THREE.Vector3(500, 38, 200),
+    position: new THREE.Vector3(395, 76, 305),
+    target: new THREE.Vector3(480, 38, 215),
   },
   {
     id: 'hongkong',
     label: 'Hong Kong Metro',
-    position: new THREE.Vector3(1275, 82, 710),
-    target: new THREE.Vector3(1420, 22, 580),
+    position: new THREE.Vector3(1125, 82, 710),
+    target: new THREE.Vector3(1270, 22, 580),
   },
   {
     id: 'new_york_city',
     label: 'New York City',
-    position: new THREE.Vector3(-140, 108, 1620),
-    target: new THREE.Vector3(-320, 24, 1460),
+    position: new THREE.Vector3(-165, 108, 1295),
+    target: new THREE.Vector3(-345, 24, 1135),
   },
   {
     id: 'london_city',
     label: 'London City',
-    position: new THREE.Vector3(240, 118, -1180),
-    target: new THREE.Vector3(480, 20, -1420),
+    position: new THREE.Vector3(275, 118, -1050),
+    target: new THREE.Vector3(515, 20, -1290),
   },
   {
     id: 'maple_lantern',
     label: 'Vinewood Maple Estate',
-    position: new THREE.Vector3(95, 38, -1195),
-    target: new THREE.Vector3(180, 6, -1280),
+    position: new THREE.Vector3(80, 38, -1080),
+    target: new THREE.Vector3(165, 6, -1165),
   },
   {
     id: 'industrial_study',
@@ -1197,8 +1197,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'san_francisco',
     label: 'San Francisco Bay',
-    position: new THREE.Vector3(-1210, 125, -940),
-    target: new THREE.Vector3(-1460, 16, -1260),
+    position: new THREE.Vector3(-1160, 125, -870),
+    target: new THREE.Vector3(-1410, 16, -1190),
   },
   {
     id: 'asian_city',
@@ -1233,20 +1233,20 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cider_house',
     label: 'Northside Cider House',
-    position: new THREE.Vector3(72, 22, -870),
-    target: new THREE.Vector3(120, 5, -935),
+    position: new THREE.Vector3(72, 22, -910),
+    target: new THREE.Vector3(120, 5, -975),
   },
   {
     id: 'american_intersection',
     label: 'American Crossroads',
-    position: new THREE.Vector3(780, 75, 760),
-    target: new THREE.Vector3(920, 4, 620),
+    position: new THREE.Vector3(815, 75, 780),
+    target: new THREE.Vector3(955, 4, 640),
   },
   {
     id: 'american_road_1',
     label: 'American Hill Highway',
-    position: new THREE.Vector3(510, 58, -280),
-    target: new THREE.Vector3(650, 8, -440),
+    position: new THREE.Vector3(570, 58, -305),
+    target: new THREE.Vector3(710, 8, -465),
   },
   {
     id: 'forest_road_2',
@@ -1269,8 +1269,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'tacos',
     label: 'Taco Crossroads',
-    position: new THREE.Vector3(45, 28, 840),
-    target: new THREE.Vector3(128, 3, 912),
+    position: new THREE.Vector3(57, 28, 848),
+    target: new THREE.Vector3(140, 3, 920),
   },
   {
     id: 'trailer_park',
@@ -1281,14 +1281,14 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'laundry',
     label: 'City 2 Laundry',
-    position: new THREE.Vector3(775, 28, -65),
-    target: new THREE.Vector3(850, 4, -155),
+    position: new THREE.Vector3(820, 28, -65),
+    target: new THREE.Vector3(895, 4, -155),
   },
   {
     id: 'laundry_copy',
     label: 'State 4 Laundry',
-    position: new THREE.Vector3(-285, 28, 745),
-    target: new THREE.Vector3(-210, 4, 655),
+    position: new THREE.Vector3(-355, 28, 745),
+    target: new THREE.Vector3(-280, 4, 655),
   },
   {
     id: 'laundry_props',
@@ -1359,14 +1359,15 @@ export function terrainHeightAt(x: number, z: number): number {
     (x >= -560 && x <= -150 && z >= -625 && z <= -575) ||
     (x >= -565 && x <= -200 && z >= 460 && z <= 585) ||
     (x >= -565 && x <= -515 && z >= 18 && z <= 585) ||
+    (x >= -905 && x <= -520 && z >= -110 && z <= -65) ||
+    (x >= 520 && x <= 1110 && z >= -100 && z <= 285) ||
     (x >= 910 && x <= 1260 && z >= -25 && z <= 290) ||
-    (x >= -1090 && x <= -580 && z >= 720 && z <= 1240) ||
-    (x >= 1220 && x <= 1450 && z >= 555 && z <= 610) ||
-    (x >= -360 && x <= -290 && z >= 1230 && z <= 1380) ||
-    (x >= 160 && x <= 460 && z >= -1310 && z <= -1080) ||
-    (x >= 100 && x <= 510 && z >= 460 && z <= 865) ||
-    (x >= -1420 && x <= -1245 && z >= 35 && z <= 85) ||
-    (x >= -680 && x <= -620 && z >= 120 && z <= 325)
+    (x >= -1090 && x <= -290 && z >= 720 && z <= 1340) ||
+    (x >= 940 && x <= 1290 && z >= 550 && z <= 615) ||
+    (x >= 100 && x <= 510 && z >= -1210 && z <= -735) ||
+    (x >= 100 && x <= 510 && z >= 460 && z <= 940) ||
+    (x >= -1450 && x <= -1245 && z >= 35 && z <= 85) ||
+    (x >= -680 && x <= -620 && z >= 40 && z <= 325)
   ) {
     return 0;
   }
@@ -1439,20 +1440,31 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     return true;
   }
   if (
-    (Math.abs(x - -540) <= 13 + margin && z >= -620 && z <= 560) ||
-    (Math.abs(z - -600) <= 13 + margin && x >= -560 && x <= -150) ||
-    (Math.abs(z - 540) <= 13 + margin && x >= -540 && x <= -200) ||
-    (Math.abs(x - 1080) <= 13 + margin && z >= 0 && z <= 520) ||
-    (Math.abs(z - 260) <= 13 + margin && x >= 940 && x <= 1160) ||
-    (Math.abs(z - 580) <= 13 + margin && x >= 1060 && x <= 1340) ||
-    (Math.abs(x - -320) <= 13 + margin && z >= 1230 && z <= 1365) ||
-    (Math.abs(x - 180) <= 13 + margin && z >= -1220 && z <= -1130) ||
-    (Math.abs(x - 420) <= 13 + margin && z >= -1220 && z <= -1090) ||
-    (Math.abs(z - 840) <= 13 + margin && x >= 240 && x <= 470) ||
-    (Math.abs(z - 60) <= 13 + margin && x >= -1450 && x <= -1255) ||
-    (Math.abs(z - 480) <= 13 + margin && x >= 110 && x <= 300) ||
-    (Math.abs(x - -940) <= 13 + margin && z >= 800 && z <= 1120) ||
-    (Math.abs(x - -650) <= 13 + margin && z >= 140 && z <= 300)
+    (Math.abs(x - -540) <= 18 + margin && z >= -620 && z <= 560) ||
+    (Math.abs(z - -600) <= 18 + margin && x >= -560 && x <= -150) ||
+    (Math.abs(z - 540) <= 18 + margin && x >= -540 && x <= -200) ||
+    (Math.abs(z - -90) <= 18 + margin && x >= -900 && x <= -520) ||
+    (Math.abs(x - -885) <= 18 + margin && z >= -95 && z <= 0) ||
+    (Math.abs(z - -70) <= 18 + margin && x >= 500 && x <= 920) ||
+    (Math.abs(x - 895) <= 18 + margin && z >= -80 && z <= 0) ||
+    (Math.abs(x - 480) <= 18 + margin && z >= 0 && z <= 215) ||
+    (Math.abs(x - 710) <= 18 + margin && z >= -360 && z <= -100) ||
+    (Math.abs(x - 1080) <= 18 + margin && z >= 0 && z <= 580) ||
+    (Math.abs(z - 260) <= 18 + margin && x >= 940 && x <= 1160) ||
+    (Math.abs(z - 580) <= 18 + margin && x >= 1040 && x <= 1280) ||
+    (Math.abs(x - -345) <= 18 + margin && z >= 1135 && z <= 1300) ||
+    (Math.abs(z - 1120) <= 18 + margin && x >= -640 && x <= -420) ||
+    (Math.abs(x - 165) <= 18 + margin && z >= -1180 && z <= -1090) ||
+    (Math.abs(x - 120) <= 18 + margin && z >= -1090 && z <= -870) ||
+    (Math.abs(x - 480) <= 18 + margin && z >= -1215 && z <= -1065) ||
+    (Math.abs(x - 380) <= 18 + margin && z >= -1080 && z <= -860) ||
+    (Math.abs(z - 735) <= 18 + margin && x >= -240 && x <= 110) ||
+    (Math.abs(x - 140) <= 18 + margin && z >= 735 && z <= 920) ||
+    (Math.abs(z - 840) <= 18 + margin && x >= 240 && x <= 470) ||
+    (Math.abs(z - 60) <= 18 + margin && x >= -1450 && x <= -1255) ||
+    (Math.abs(z - 480) <= 18 + margin && x >= -230 && x <= 300) ||
+    (Math.abs(x - -940) <= 18 + margin && z >= 800 && z <= 1120) ||
+    (Math.abs(x - -650) <= 18 + margin && z >= 0 && z <= 320)
   ) {
     return true;
   }

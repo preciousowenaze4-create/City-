@@ -8,6 +8,7 @@ export interface WorldTextureSet {
   sidewalkTile: THREE.CanvasTexture;
   cobblestoneYard: THREE.CanvasTexture;
   grassTerrain: THREE.CanvasTexture;
+  urbanTarFloor: THREE.CanvasTexture;
   wetVillageGround: THREE.CanvasTexture;
   footballTurf: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
@@ -295,6 +296,53 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   }
   const grassTerrain = finalizeTexture(grCanvas, anisotropy, 220, 220);
   all.push(grassTerrain);
+
+  // 6b. Real Tar Road / Tarmac Asphalt Ground Texture (floors city floor instead of green grass)
+  const tarCanvas = document.createElement('canvas');
+  tarCanvas.width = 512;
+  tarCanvas.height = 512;
+  const tarCtx = tarCanvas.getContext('2d')!;
+  tarCtx.fillStyle = '#383c42';
+  tarCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 42000; i++) {
+    const x = (i * 7919) % 512;
+    const y = (i * 104729) % 512;
+    const mod = (i * 29) % 7;
+    tarCtx.fillStyle =
+      mod === 0
+        ? 'rgba(215, 220, 228, 0.08)'
+        : mod === 1
+          ? 'rgba(165, 172, 180, 0.06)'
+          : mod === 2
+            ? 'rgba(110, 104, 94, 0.06)'
+            : 'rgba(16, 18, 22, 0.16)';
+    tarCtx.fillRect(x, y, 2, 2);
+  }
+  // Subtle paving seam lines and weathered asphalt tire tracks
+  tarCtx.strokeStyle = 'rgba(22, 24, 28, 0.34)';
+  tarCtx.lineWidth = 1.5;
+  for (let c = 0; c < 10; c++) {
+    let cx = (c * 197) % 512;
+    let cy = (c * 311) % 512;
+    tarCtx.beginPath();
+    tarCtx.moveTo(cx, cy);
+    for (let s = 0; s < 5; s++) {
+      cx += ((s * 47 + c * 19) % 54) - 22;
+      cy += ((s * 31 + c * 23) % 42) - 21;
+      tarCtx.lineTo(cx, cy);
+    }
+    tarCtx.stroke();
+  }
+  for (let lane = 0.25; lane <= 0.75; lane += 0.5) {
+    const g = tarCtx.createLinearGradient(0, 512 * (lane - 0.08), 0, 512 * (lane + 0.08));
+    g.addColorStop(0, 'rgba(18, 20, 24, 0)');
+    g.addColorStop(0.5, 'rgba(18, 20, 24, 0.18)');
+    g.addColorStop(1, 'rgba(18, 20, 24, 0)');
+    tarCtx.fillStyle = g;
+    tarCtx.fillRect(0, 512 * (lane - 0.08), 512, 512 * 0.16);
+  }
+  const urbanTarFloor = finalizeTexture(tarCanvas, anisotropy, 220, 220);
+  all.push(urbanTarFloor);
 
   // 7. Rainy Season Mud & Wet Earth Texture
   const wvCanvas = document.createElement('canvas');
@@ -748,6 +796,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     sidewalkTile,
     cobblestoneYard,
     grassTerrain,
+    urbanTarFloor,
     wetVillageGround,
     footballTurf,
     bark,
