@@ -12,18 +12,9 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: [
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-          'assets/aistudio/IMG_6001_062a0fc4.jpeg',
-          'draco/draco_decoder.js',
-          'draco/draco_decoder.wasm',
-          'draco/draco_wasm_wrapper.js',
-        ],
+        registerType: 'prompt',
+        includeManifestIcons: false,
+        includeAssets: ['assets/aistudio/IMG_6001_062a0fc4.jpeg'],
         manifest: {
           id: '/',
           name: 'City Online',
@@ -58,8 +49,6 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          skipWaiting: true,
-          clientsClaim: true,
           cleanupOutdatedCaches: true,
           navigateFallback: '/index.html',
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
@@ -108,25 +97,10 @@ export default defineConfig(() => {
                 },
               },
             },
-            {
-              urlPattern: /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'supabase-glb-cache',
-                expiration: {
-                  maxEntries: 64,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

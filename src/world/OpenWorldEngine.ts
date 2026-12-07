@@ -84,9 +84,14 @@ export class OpenWorldEngine {
   private crowd: CrowdSystemHandle | null = null;
   private customDistricts: CustomDistrictsHandle | null = null;
 
-  private isMobile =
+  private isIOS =
     typeof navigator !== 'undefined' &&
-    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  private isMobile =
+    this.isIOS ||
+    (typeof navigator !== 'undefined' &&
+      /Mobi|Android/i.test(navigator.userAgent));
   private timeMode: TimeMode = 'day';
   private timeOfDay = 12.5;
   private weather: WeatherMode = 'clear';
@@ -98,6 +103,9 @@ export class OpenWorldEngine {
   private isLoaded = false;
   private districtsLoaded = 0;
   private overlayVisible = true;
+  private isPageHidden = typeof document !== 'undefined' ? document.hidden : false;
+  private isContextLost = false;
+  private envRT: THREE.WebGLRenderTarget | null = null;
 
   // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
   private voicesDesired = true;
@@ -135,9 +143,7 @@ export class OpenWorldEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2),
-    );
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = this.isMobile
       ? THREE.PCFShadowMap
@@ -154,10 +160,10 @@ export class OpenWorldEngine {
 
     this.scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(
-      new RoomEnvironment(),
-      0.04,
-    ).texture;
+    const roomEnv = new RoomEnvironment();
+    this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRT.texture;
+    roomEnv.dispose();
     pmremGenerator.dispose();
 
     // Near=1.0, Far=7000 covers the 5.6km San Andreas island + Pacific Ocean horizon cleanly
@@ -204,6 +210,14 @@ export class OpenWorldEngine {
     this.emitStats(true);
     void this.initAsyncAssets();
     this.startLoop();
+  }
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    if (this.isIOS) return Math.min(dpr, 1.15);
+    if (this.isMobile) return Math.min(dpr, 1.35);
+    return Math.min(dpr, 2);
   }
 
   public unlockAudioOnGesture = (): void => {
@@ -318,8 +332,10 @@ export class OpenWorldEngine {
       await this.compileSceneSafe();
       if (this.disposed) return;
 
-      // Pre-warm GPU textures & buffers with 1 hidden frame so everything renders at once at 60fps
-      this.renderer.render(this.scene, this.camera);
+      // Pre-warm GPU textures & buffers with 1 hidden frame when active in foreground
+      if (!this.isPageHidden && !this.isContextLost) {
+        this.renderer.render(this.scene, this.camera);
+      }
 
       this.connectionPaused = false;
       this.loadProgress = 100;
@@ -356,12 +372,45 @@ export class OpenWorldEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('pagehide', this.handlePageHide);
+    window.addEventListener('pageshow', this.handlePageShow);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.unlockAudioOnGesture);
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
+
+  private handleVisibilityChange = (): void => {
+    if (this.disposed) return;
+    this.isPageHidden = document.hidden;
+    if (this.isPageHidden) {
+      this.stopLoop();
+    } else if (!this.isContextLost) {
+      this.clock.getDelta();
+      if (!this.frameId) {
+        this.startLoop();
+      }
+    }
+  };
+
+  private handlePageHide = (): void => {
+    if (this.disposed) return;
+    this.isPageHidden = true;
+    this.stopLoop();
+  };
+
+  private handlePageShow = (): void => {
+    if (this.disposed) return;
+    this.isPageHidden = typeof document !== 'undefined' ? document.hidden : false;
+    if (!this.isPageHidden && !this.isContextLost) {
+      this.clock.getDelta();
+      if (!this.frameId) {
+        this.startLoop();
+      }
+    }
+  };
 
   private handleResize = (): void => {
     if (this.disposed) return;
@@ -370,9 +419,7 @@ export class OpenWorldEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2),
-    );
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -395,11 +442,18 @@ export class OpenWorldEngine {
 
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
+    this.isContextLost = true;
+    this.stopLoop();
     this.listeners.onContextLost(true);
   };
 
   private handleContextRestored = (): void => {
+    this.isContextLost = false;
     this.listeners.onContextLost(false);
+    if (!this.disposed && !this.isPageHidden && !this.frameId) {
+      this.clock.getDelta();
+      this.startLoop();
+    }
   };
 
   public flyToZone(zoneId: WorldZoneId): void {
@@ -611,9 +665,18 @@ export class OpenWorldEngine {
     }
   }
 
+  private stopLoop(): void {
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.frameId = 0;
+  }
+
   private startLoop(): void {
+    if (this.disposed || this.isPageHidden || this.isContextLost) return;
+
     const tick = () => {
-      if (this.disposed) return;
+      this.frameId = 0;
+      if (this.disposed || this.isPageHidden || this.isContextLost) return;
       const dt = Math.min(this.clock.getDelta(), 0.05);
       const elapsed = this.clock.getElapsedTime();
 
@@ -681,12 +744,14 @@ export class OpenWorldEngine {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.frameId);
-    clearTimeout(this.frameId);
+    this.stopLoop();
 
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('pagehide', this.handlePageHide);
+    window.removeEventListener('pageshow', this.handlePageShow);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.unlockAudioOnGesture);
@@ -702,6 +767,8 @@ export class OpenWorldEngine {
     this.customDistricts?.dispose();
     this.assets?.dispose();
     this.textures.dispose();
+    this.envRT?.dispose();
+    this.scene.environment = null;
 
     this.renderer.dispose();
     if (dom.parentNode === this.container) {

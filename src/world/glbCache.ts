@@ -73,6 +73,38 @@ async function idbPut(url: string, buffer: ArrayBuffer): Promise<void> {
   });
 }
 
+async function idbHas(url: string): Promise<boolean> {
+  const db = await openCacheDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).count(url);
+      req.onsuccess = () => resolve(Number(req.result) > 0);
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export async function hasCachedGlb(url: string): Promise<boolean> {
+  if (await idbHas(url)) return true;
+
+  if (typeof caches !== 'undefined') {
+    try {
+      const match = await caches.match(url);
+      if (match && match.ok) {
+        return true;
+      }
+    } catch {
+      // Ignore CacheStorage access errors
+    }
+  }
+
+  return false;
+}
+
 export async function getCachedGlb(url: string): Promise<ArrayBuffer | null> {
   const fromIdb = await idbGet(url);
   if (fromIdb) return fromIdb;
@@ -143,6 +175,7 @@ export interface FetchGlbOptions {
   expectedBytes: number;
   signal?: AbortSignal;
   allowOfflineSkip?: boolean;
+  skipReturnBuffer?: boolean;
   onProgress?: (loadedBytes: number, totalBytes: number) => void;
   onConnectionStateChange?: (paused: boolean) => void;
 }
@@ -153,7 +186,7 @@ export interface FetchGlbOptions {
  */
 export async function fetchGlbWithProgress(
   url: string,
-  options: FetchGlbOptions & { allowOfflineSkip: true },
+  options: FetchGlbOptions & ({ allowOfflineSkip: true } | { skipReturnBuffer: true }),
 ): Promise<ArrayBuffer | null>;
 export async function fetchGlbWithProgress(
   url: string,
@@ -167,18 +200,29 @@ export async function fetchGlbWithProgress(
     expectedBytes,
     signal,
     allowOfflineSkip = false,
+    skipReturnBuffer = false,
     onProgress,
     onConnectionStateChange,
   } = options;
 
-  const cached = await getCachedGlb(url);
-  if (cached) {
-    onConnectionStateChange?.(false);
-    onProgress?.(cached.byteLength, cached.byteLength);
-    return cached;
+  if (skipReturnBuffer) {
+    const alreadyCached = await hasCachedGlb(url);
+    if (alreadyCached) {
+      onConnectionStateChange?.(false);
+      onProgress?.(expectedBytes, expectedBytes);
+      return null;
+    }
+  } else {
+    const cached = await getCachedGlb(url);
+    if (cached) {
+      onConnectionStateChange?.(false);
+      onProgress?.(cached.byteLength, cached.byteLength);
+      return cached;
+    }
   }
 
   let chunks: Uint8Array[] = [];
+  let directBuf: Uint8Array | null = null;
   let received = 0;
   let total = expectedBytes;
 
@@ -225,28 +269,50 @@ export async function fetchGlbWithProgress(
         if (match) {
           total = Number(match[1]) || total;
         }
+        if (directBuf) {
+          chunks = received > 0 ? [directBuf.slice(0, received)] : [];
+          directBuf = null;
+        }
       } else {
         chunks = [];
+        directBuf = null;
         received = 0;
         const headerLen = Number(res.headers.get('content-length') || 0);
-        if (headerLen > 0) total = headerLen;
+        if (headerLen > 0) {
+          total = headerLen;
+          if (headerLen <= 90_000_000 && res.body) {
+            directBuf = new Uint8Array(headerLen);
+          }
+        }
       }
 
       onConnectionStateChange?.(false);
 
       if (!res.body) {
         const buf = await res.arrayBuffer();
-        const combined = new Uint8Array(received + buf.byteLength);
-        let offset = 0;
-        for (let i = 0; i < chunks.length; i++) {
-          combined.set(chunks[i], offset);
-          offset += chunks[i].byteLength;
+        let out: ArrayBuffer;
+        if (received === 0) {
+          out = buf;
+        } else {
+          const combined = new Uint8Array(received + buf.byteLength);
+          let offset = 0;
+          if (directBuf) {
+            combined.set(directBuf.subarray(0, received), 0);
+            offset = received;
+            directBuf = null;
+          } else {
+            for (let i = 0; i < chunks.length; i++) {
+              combined.set(chunks[i], offset);
+              offset += chunks[i].byteLength;
+              chunks[i] = new Uint8Array(0);
+            }
+          }
+          combined.set(new Uint8Array(buf), offset);
+          out = combined.buffer;
         }
-        combined.set(new Uint8Array(buf), offset);
-        const out = combined.buffer;
         onProgress?.(out.byteLength, Math.max(total, out.byteLength));
         await idbPut(url, out);
-        return out;
+        return skipReturnBuffer ? null : out;
       }
 
       const reader = res.body.getReader();
@@ -259,7 +325,16 @@ export async function fetchGlbWithProgress(
           break;
         }
         if (value && value.byteLength > 0) {
-          chunks.push(value);
+          if (directBuf) {
+            if (received + value.byteLength <= directBuf.byteLength) {
+              directBuf.set(value, received);
+            } else {
+              chunks = [directBuf.slice(0, received), value];
+              directBuf = null;
+            }
+          } else {
+            chunks.push(value);
+          }
           received += value.byteLength;
           onConnectionStateChange?.(false);
           onProgress?.(received, Math.max(total, received));
@@ -283,17 +358,28 @@ export async function fetchGlbWithProgress(
     }
   }
 
-  const merged = new Uint8Array(received);
-  let offset = 0;
-  for (let i = 0; i < chunks.length; i++) {
-    merged.set(chunks[i], offset);
-    offset += chunks[i].byteLength;
+  let buffer: ArrayBuffer;
+  if (directBuf) {
+    buffer = (
+      received === directBuf.byteLength
+        ? directBuf.buffer
+        : directBuf.slice(0, received).buffer
+    ) as ArrayBuffer;
+    directBuf = null;
+  } else {
+    const merged = new Uint8Array(received);
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      merged.set(chunks[i], offset);
+      offset += chunks[i].byteLength;
+      chunks[i] = new Uint8Array(0);
+    }
+    chunks = [];
+    buffer = merged.buffer;
   }
-  chunks = [];
 
-  const buffer = merged.buffer;
   onConnectionStateChange?.(false);
   onProgress?.(buffer.byteLength, Math.max(total, buffer.byteLength));
   await idbPut(url, buffer);
-  return buffer;
+  return skipReturnBuffer ? null : buffer;
 }

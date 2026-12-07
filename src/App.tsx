@@ -68,7 +68,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0b1220]">
+    <div className="fixed inset-0 h-full w-full overflow-hidden bg-[#0b1220]">
       <div ref={mountRef} className="h-full w-full" />
 
       <WorldMapHud

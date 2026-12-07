@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fetchGlbWithProgress, getCachedGlb } from './glbCache';
+import { fetchGlbWithProgress, hasCachedGlb } from './glbCache';
 import {
   CUSTOM_DISTRICTS,
   type CustomDistrictSpec,
@@ -318,7 +318,7 @@ function sanitizeAndCollectMaterial(
     const tex = colorTextures[i];
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
-      tex.anisotropy = Math.min(maxAnisotropy, isMobile ? 4 : 8);
+      tex.anisotropy = Math.min(maxAnisotropy, isMobile ? 2 : 8);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.needsUpdate = true;
@@ -667,6 +667,38 @@ async function parseAndBakeTemplate(
   }
 
   sourceGeos.forEach((g) => g.dispose());
+  rawScene.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (let k = 0; k < mats.length; k++) {
+        const mat = mats[k];
+        if (!mat || disposables.has(mat)) continue;
+        const texKeys = [
+          'map',
+          'emissiveMap',
+          'normalMap',
+          'roughnessMap',
+          'metalnessMap',
+          'aoMap',
+          'bumpMap',
+          'alphaMap',
+          'clearcoatMap',
+          'clearcoatRoughnessMap',
+          'clearcoatNormalMap',
+          'specularColorMap',
+          'transmissionMap',
+        ] as const;
+        for (let t = 0; t < texKeys.length; t++) {
+          const tex = (mat as unknown as Record<string, THREE.Texture | null | undefined>)[texKeys[t]];
+          if (tex && !disposables.has(tex)) {
+            tex.dispose();
+          }
+        }
+        mat.dispose();
+      }
+    }
+  });
 
   let offsetX = 0;
   let offsetY = 0;
@@ -908,9 +940,13 @@ export function streamCustomDistricts(
     onDistrictError,
   } = options;
 
-  const isMobile =
+  const isIOS =
     typeof navigator !== 'undefined' &&
-    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const isMobile =
+    isIOS ||
+    (typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent));
 
   const root = new THREE.Group();
   root.name = 'custom_supabase_districts';
@@ -924,10 +960,10 @@ export function streamCustomDistricts(
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
 
-  // Wide skyline pre-mounting so cities & buildings appear automatically before you get near them
-  const MOUNT_RADIUS = isMobile || isSoftwareGl ? 3000 : 4500;
-  const UNLOAD_RADIUS = isMobile || isSoftwareGl ? 3800 : 5600;
-  const MAX_ACTIVE_DISTRICTS = isMobile || isSoftwareGl ? 26 : 46;
+  // Platform-safe skyline pre-mounting so cities appear before you get near without overflowing iPhone GPU/RAM
+  const MOUNT_RADIUS = isIOS ? 1750 : isMobile || isSoftwareGl ? 2100 : 4200;
+  const UNLOAD_RADIUS = isIOS ? 2200 : isMobile || isSoftwareGl ? 2600 : 5400;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 8 : isMobile || isSoftwareGl ? 11 : 40;
 
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
   const bootLoadedBytesByKey = new Map<string, number>();
@@ -1189,8 +1225,8 @@ export function streamCustomDistricts(
   let completedCount = 0;
   const totalCount = CUSTOM_DISTRICTS.length;
   let bootCursor = 0;
-  const BOOT_WORKER_COUNT = 5;
-  const WORKER_COUNT = isSoftwareGl ? 3 : isMobile ? 4 : 6;
+  const BOOT_WORKER_COUNT = isIOS ? 2 : isMobile ? 3 : 5;
+  const WORKER_COUNT = isSoftwareGl ? 2 : isIOS ? 1 : isMobile ? 2 : 6;
 
   const markGroupDone = (groupSpecs: CustomDistrictSpec[]) => {
     for (let i = 0; i < groupSpecs.length; i++) {
@@ -1288,20 +1324,14 @@ export function streamCustomDistricts(
     }
   };
 
-  // Pre-register and eagerly mount any already-cached districts in the background without delaying initial entry
+  // Pre-register already-cached districts with a zero-RAM IndexedDB key check
   const hydratePreCachedKeys = Promise.all(
     backgroundQueue.map(async (groupSpecs) => {
       const primary = groupSpecs[0];
-      const cached = await getCachedGlb(primary.url);
+      const cached = await hasCachedGlb(primary.url);
       if (cached && !disposed) {
         downloadedUrls.add(primary.url);
         markGroupDone(groupSpecs);
-        const desired = wantMountedSet(latestFocusX, latestFocusZ);
-        for (let i = 0; i < groupSpecs.length; i++) {
-          if (desired.has(groupSpecs[i].id)) {
-            void ensureMountedFromCache(groupSpecs[i], cached);
-          }
-        }
       }
     }),
   );
@@ -1321,11 +1351,20 @@ export function streamCustomDistricts(
 
       const key = primarySpec.dedupeKey;
       const expected = EXPECTED_BYTES[key] ?? 15_000_000;
+      const preDesired = wantMountedSet(latestFocusX, latestFocusZ);
+      const neededImmediately = groupSpecs.some((spec) => preDesired.has(spec.id));
+
       try {
-        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
-          expectedBytes: expected,
-          signal: abortController.signal,
-        });
+        let buffer: ArrayBuffer | null = neededImmediately
+          ? await fetchGlbWithProgress(primarySpec.url, {
+              expectedBytes: expected,
+              signal: abortController.signal,
+            })
+          : await fetchGlbWithProgress(primarySpec.url, {
+              expectedBytes: expected,
+              signal: abortController.signal,
+              skipReturnBuffer: true,
+            });
         if (disposed) return;
 
         downloadedUrls.add(primarySpec.url);
@@ -1337,7 +1376,7 @@ export function streamCustomDistricts(
           const spec = groupSpecs[i];
           if (desired.has(spec.id) && !activeInstances.has(spec.id)) {
             mountedAny = true;
-            await ensureMountedFromCache(spec, buffer);
+            await ensureMountedFromCache(spec, buffer ?? undefined);
           }
         }
         buffer = null;
