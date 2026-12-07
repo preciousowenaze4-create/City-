@@ -2,23 +2,8 @@ import * as THREE from 'three';
 import { spawnSkinnedPerson, type WorldAssetBundle } from './glbAssetPool';
 import {
   BLUE_ISLAND,
-  CITY1_X_ROADS,
-  CITY1_Z_ROADS,
-  CITY2_X_ROADS,
-  CITY2_Z_ROADS,
-  CITY3_X_ROADS,
-  CITY3_Z_ROADS,
-  FOOTBALL_STADIUM_BOUNDS,
-  GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
-  PLAYSTATION_BOUNDS,
-  RACE_ARENA_BOUNDS,
-  RAINY_VILLAGE,
-  STATE4_X_ROADS,
-  STATE4_Z_ROADS,
-  STATION2_BOUNDS,
-  STATION_BOUNDS,
-  STREET_WIDTH,
+  VESPUCCI_CURVE_SAMPLES,
 } from './worldLayout';
 
 export interface CrowdSystemHandle {
@@ -60,7 +45,6 @@ interface CrowdWalker {
 
 const _color = new THREE.Color();
 
-// Zero-allocation column-major Matrix4 writer for Ry(yaw) * Rx(tiltX) + scale(sx, sy, sz) + translate(tx, ty, tz)
 function writePartMatrix(
   arr: Float32Array,
   idx: number,
@@ -112,13 +96,13 @@ function writePartMatrix(
 
 export function buildCrowdSystem(
   assets: WorldAssetBundle,
-  isSoftwareGl: boolean,
+  _isSoftwareGl: boolean,
 ): CrowdSystemHandle {
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
   // ============================================================================
-  // 1. HERO ANIMATED SKELETAL GLB PEOPLE (Mechanics, Attendants, Villagers, Gamers)
+  // 1. HERO ANIMATED SKELETAL GLB PEOPLE AROUND REAL SUPABASE GLB DISTRICTS
   // ============================================================================
   const heroWalkers: HeroWalker[] = [];
 
@@ -174,70 +158,39 @@ export function buildCrowdSystem(
     });
   };
 
-  // Filling Station Workers & Attendants at BOTH 24/7 Stations
-  [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
-    const sy = 0.28;
-    const zPump = st.centerZ > 0 ? st.centerZ - 12 : st.centerZ + 12;
-    spawnHeroWalker('worker', st.centerX - 11, zPump, st.centerX - 11, zPump, sy, 0, true, 0.3);
-    spawnHeroWalker('worker', st.centerX + 0.5, zPump, st.centerX + 0.5, zPump, sy, 0, true, -0.4);
-    spawnHeroWalker('worker', st.centerX + 11, zPump, st.centerX + 11, zPump, sy, 0, true, 2.5);
-    spawnHeroWalker('walker', st.centerX - 24, st.centerZ - 3, st.centerX + 24, st.centerZ - 3, sy, 1.3);
-    spawnHeroWalker('walker', st.centerX + 20, st.centerZ + 18, st.centerX - 20, st.centerZ + 18, sy, 1.25);
-  });
+  // Route 66 Diner & NFS Garage Mechanics & Patrons
+  spawnHeroWalker('casual', -860, -122, -860, -122, 0.34, 0, true, 0.2);
+  spawnHeroWalker('walker', -910, -125, -805, -125, 0.34, 1.25);
+  spawnHeroWalker('worker', -746, -86, -746, -86, 0.34, 0, true, 0.4);
+  spawnHeroWalker('worker', -734, -86, -734, -86, 0.34, 0, true, -0.3);
 
-  // Mechanics standing near the Bays & walking in ALL 4 Garages (like IMG_5979!)
-  GARAGE_LOCATIONS.forEach((g) => {
-    const gy = 0.35;
-    const cos = Math.cos(g.rotY);
-    const sin = Math.sin(g.rotY);
-    const toWorld = (lx: number, lz: number): [number, number] => [
-      g.x + lx * cos + lz * sin,
-      g.z - lx * sin + lz * cos,
-    ];
-    const [m1x, m1z] = toWorld(-2.4, -7.2);
-    const [m2x, m2z] = toWorld(6.5, -7.2);
-    const [w1x, w1z] = toWorld(-14, -1);
-    const [w2x, w2z] = toWorld(14, -1);
+  // Private Detective Office & Westside Commercial Row
+  spawnHeroWalker('casual', -580, -86, -580, -86, 0.34, 0, true, 0.15);
+  spawnHeroWalker('walker', -550, -60, -490, -60, 0.3, 1.2);
+  spawnHeroWalker('walker', -549, -220, -549, -60, 0.32, 1.3);
 
-    spawnHeroWalker('worker', m1x, m1z, m1x, m1z, gy, 0, true, g.rotY + 0.25);
-    spawnHeroWalker('worker', m2x, m2z, m2x, m2z, gy, 0, true, g.rotY - 0.3);
-    spawnHeroWalker('walker', w1x, w1z, w2x, w2z, gy, 1.2);
-  });
+  // Northside Russian Apartments & Trailer Park
+  spawnHeroWalker('casual', -650, 272, -650, 272, 0.3, 0, true, Math.PI);
+  spawnHeroWalker('walker', -690, 276, -610, 276, 0.3, 1.18);
+  spawnHeroWalker('walker', -540, 490, -440, 490, 0.3, 1.22);
 
-  // PlayStation Gaming Lounge Visitors
-  spawnHeroWalker(
-    'casual',
-    PLAYSTATION_BOUNDS.centerX - 4,
-    PLAYSTATION_BOUNDS.centerZ + 13.5,
-    PLAYSTATION_BOUNDS.centerX - 4,
-    PLAYSTATION_BOUNDS.centerZ + 13.5,
-    0.35,
-    0,
-    true,
-    0,
-  );
-  spawnHeroWalker(
-    'walker',
-    PLAYSTATION_BOUNDS.centerX - 16,
-    PLAYSTATION_BOUNDS.centerZ + 15,
-    PLAYSTATION_BOUNDS.centerX + 16,
-    PLAYSTATION_BOUNDS.centerZ + 15,
-    0.35,
-    1.28,
-  );
+  // East Detective Bureau, Warhammer Studio & Civic Art Gallery
+  spawnHeroWalker('casual', 660, -86, 660, -86, 0.34, 0, true, -0.2);
+  spawnHeroWalker('walker', 640, -62, 700, -62, 0.32, 1.24);
+  spawnHeroWalker('casual', 540, -94, 540, -94, 0.34, 0, true, 0.3);
 
-  // Blue Island & Rainy Village Hero Residents
+  // North Metro District, Pine Garden & Southside Metro
+  spawnHeroWalker('walker', 340, -635, 480, -635, 0.28, 1.25);
+  spawnHeroWalker('casual', -380, -782, -380, -782, 0.3, 0, true, 0.1);
+  spawnHeroWalker('walker', 320, 382, 460, 382, 0.28, 1.25);
+
+  // Southwest Forest Valley & Blue Island Residents
+  spawnHeroWalker('walker', -985, 810, -895, 810, 0.18, 1.15);
   spawnHeroWalker('casual', BLUE_ISLAND.islandCenterX + 8, BLUE_ISLAND.islandCenterZ + 12, BLUE_ISLAND.islandCenterX + 8, BLUE_ISLAND.islandCenterZ + 12, 2.4, 0, true, 0.5);
   spawnHeroWalker('walker', BLUE_ISLAND.islandCenterX - 40, BLUE_ISLAND.islandCenterZ + 106, BLUE_ISLAND.islandCenterX + 40, BLUE_ISLAND.islandCenterZ + 106, 2.4, 1.3);
-  spawnHeroWalker('walker', RAINY_VILLAGE.centerX - 50, RAINY_VILLAGE.centerZ - 10, RAINY_VILLAGE.centerX + 50, RAINY_VILLAGE.centerZ - 10, 0.12, 1.15);
-  spawnHeroWalker('walker', RAINY_VILLAGE.centerX + 10, RAINY_VILLAGE.centerZ - 55, RAINY_VILLAGE.centerX + 10, RAINY_VILLAGE.centerZ + 55, 0.12, 1.2);
-
-  // Football Stadium & Race Arena Marshals
-  spawnHeroWalker('worker', FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 42, FOOTBALL_STADIUM_BOUNDS.centerX - 58, FOOTBALL_STADIUM_BOUNDS.centerZ - 42, 0.22, 0, true, 0.4);
-  spawnHeroWalker('worker', RACE_ARENA_BOUNDS.centerX - 24, RACE_ARENA_BOUNDS.centerZ - 122, RACE_ARENA_BOUNDS.centerX - 24, RACE_ARENA_BOUNDS.centerZ - 122, 0.12, 0, true, 0.1);
 
   // ============================================================================
-  // 2. 2,500+ GPU-INSTANCED ARTICULATED WALKING CITIZENS ACROSS ALL REGIONS
+  // 2. GPU-INSTANCED ARTICULATED WALKING CITIZENS ACROSS ALL REAL GLB DISTRICTS
   // ============================================================================
   const walkers: CrowdWalker[] = [];
 
@@ -271,79 +224,22 @@ export function buildCrowdSystem(
   };
 
   let seed = 10;
-  const populateCityWalkers = (
-    xRoads: readonly number[],
-    zRoads: readonly number[],
-  ) => {
-    const minX = xRoads[0] + 6;
-    const maxX = xRoads[xRoads.length - 1] - 6;
-    const minZ = zRoads[0] + 6;
-    const maxZ = zRoads[zRoads.length - 1] - 6;
 
-    for (const rz of zRoads) {
-      const swOff = (rz === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
-      addSidewalkWalkers(minX, rz - swOff, maxX, rz - swOff, 0.34, 20, seed++);
-      addSidewalkWalkers(minX, rz + swOff, maxX, rz + swOff, 0.34, 20, seed++);
-    }
-    for (const rx of xRoads) {
-      const swOff = (rx === 0 ? HIGHWAY_WIDTH : STREET_WIDTH) * 0.5 + 1.8;
-      addSidewalkWalkers(rx - swOff, minZ, rx - swOff, maxZ, 0.34, 20, seed++);
-      addSidewalkWalkers(rx + swOff, minZ, rx + swOff, maxZ, 0.34, 20, seed++);
-    }
-  };
+  // Trimmed Expressway Sidewalk Crowds
+  const swOffset = HIGHWAY_WIDTH * 0.5 + 2.0;
+  addSidewalkWalkers(-960, -swOffset, 1110, -swOffset, 0.34, 95, seed++);
+  addSidewalkWalkers(-960, swOffset, 1110, swOffset, 0.34, 95, seed++);
+  addSidewalkWalkers(-swOffset, -980, -swOffset, 1000, 0.34, 85, seed++);
+  addSidewalkWalkers(swOffset, -980, swOffset, 1000, 0.34, 85, seed++);
 
-  populateCityWalkers(CITY1_X_ROADS, CITY1_Z_ROADS);
-  populateCityWalkers(CITY2_X_ROADS, CITY2_Z_ROADS);
-  populateCityWalkers(CITY3_X_ROADS, CITY3_Z_ROADS);
-  populateCityWalkers(STATE4_X_ROADS, STATE4_Z_ROADS);
+  // Vespucci Coastal Promenade Walkers
+  for (let i = 0; i < VESPUCCI_CURVE_SAMPLES.length - 12; i += 12) {
+    const a = VESPUCCI_CURVE_SAMPLES[i];
+    const b = VESPUCCI_CURVE_SAMPLES[i + 10];
+    addSidewalkWalkers(a.x + 10, a.z + 10, b.x + 10, b.z + 10, 0.44, 14, seed++);
+  }
 
-  // Expressway Connector Sidewalk Crowds
-  addSidewalkWalkers(-450, -14, 450, -14, 0.32, 85, seed++);
-  addSidewalkWalkers(-450, 14, 450, 14, 0.32, 85, seed++);
-  addSidewalkWalkers(-14, -500, -14, 520, 0.32, 75, seed++);
-  addSidewalkWalkers(14, -500, 14, 520, 0.32, 75, seed++);
-
-  // Filling Stations, Football Stadium, Race Arena, PlayStation, Blue Island & Rainy Village Crowds
-  [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
-    addSidewalkWalkers(st.minX + 6, st.centerZ - 4, st.maxX - 6, st.centerZ - 4, 0.28, 18, seed++);
-    addSidewalkWalkers(st.minX + 6, st.centerZ + 18, st.maxX - 6, st.centerZ + 18, 0.28, 18, seed++);
-  });
-  addSidewalkWalkers(
-    FOOTBALL_STADIUM_BOUNDS.centerX - 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ - 44,
-    FOOTBALL_STADIUM_BOUNDS.centerX + 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ - 44,
-    0.22,
-    45,
-    seed++,
-  );
-  addSidewalkWalkers(
-    FOOTBALL_STADIUM_BOUNDS.centerX - 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ + 44,
-    FOOTBALL_STADIUM_BOUNDS.centerX + 58,
-    FOOTBALL_STADIUM_BOUNDS.centerZ + 44,
-    0.22,
-    45,
-    seed++,
-  );
-  addSidewalkWalkers(
-    RACE_ARENA_BOUNDS.centerX - 50,
-    RACE_ARENA_BOUNDS.centerZ - 126,
-    RACE_ARENA_BOUNDS.centerX + 50,
-    RACE_ARENA_BOUNDS.centerZ - 126,
-    0.12,
-    50,
-    seed++,
-  );
-  addSidewalkWalkers(
-    RAINY_VILLAGE.centerX - 110,
-    RAINY_VILLAGE.centerZ - 9,
-    RAINY_VILLAGE.centerX + 110,
-    RAINY_VILLAGE.centerZ - 9,
-    0.12,
-    42,
-    seed++,
-  );
+  // Blue Island Coastal Walkers
   addSidewalkWalkers(
     BLUE_ISLAND.islandCenterX - 95,
     BLUE_ISLAND.islandCenterZ + 109,
@@ -354,7 +250,17 @@ export function buildCrowdSystem(
     seed++,
   );
 
-  // New City234 District Sidewalk Crowds (Gallery, Metros, Chinatown, San Francisco, Skyline Towers, Forest Trail)
+  // Original 7 Supabase Neighborhoods
+  addSidewalkWalkers(-920, -124, -790, -124, 0.34, 24, seed++); // Route 66 Diner
+  addSidewalkWalkers(-890, 220, -795, 220, 0.34, 20, seed++); // Laundry Props
+  addSidewalkWalkers(-690, -592, -420, -592, 0.24, 28, seed++); // Burger & Pizza
+  addSidewalkWalkers(-550, -580, -550, 520, 0.3, 64, seed++); // Westside Boulevard
+  addSidewalkWalkers(-575, 530, -415, 530, 0.24, 28, seed++); // Trailer Park
+  addSidewalkWalkers(-295, 672, -135, 672, 0.3, 22, seed++); // State 4 Laundromat
+  addSidewalkWalkers(760, -122, 920, -122, 0.3, 22, seed++); // City 2 Laundromat
+  addSidewalkWalkers(40, 888, 220, 888, 0.3, 22, seed++); // Taco Crossroads
+
+  // Existing City234 Districts
   addSidewalkWalkers(495, -108, 585, -108, 0.36, 22, seed++);
   addSidewalkWalkers(485, -210, 485, -110, 0.36, 16, seed++);
   addSidewalkWalkers(82, -870, 158, -870, 0.36, 14, seed++);
@@ -368,8 +274,6 @@ export function buildCrowdSystem(
   addSidewalkWalkers(-1520, -1180, -1380, -1180, 0.28, 34, seed++);
   addSidewalkWalkers(820, 608, 1020, 608, 0.26, 22, seed++);
   addSidewalkWalkers(-1020, 1092, -640, 1092, 0.24, 24, seed++);
-
-  // Latest 10 City234 District Crowds (NFS Garage, Lofts, Shard, Hong Kong, New York, London, Estates)
   addSidewalkWalkers(-775, -83, -705, -83, 0.36, 16, seed++);
   addSidewalkWalkers(-695, -83, -625, -83, 0.36, 16, seed++);
   addSidewalkWalkers(-695, 157, -625, 157, 0.36, 16, seed++);
@@ -381,9 +285,23 @@ export function buildCrowdSystem(
   addSidewalkWalkers(-450, 1342, -190, 1342, 0.26, 38, seed++);
   addSidewalkWalkers(340, -1188, 620, -1188, 0.26, 38, seed++);
 
+  // Latest 14 City234 Placements (Detectives, Street City 8, Warhammer, Russian Apt, Pine Garden, Proc Cities, Roads & Valleys)
+  addSidewalkWalkers(-610, -83, -550, -83, 0.34, 18, seed++); // Detective Office West
+  addSidewalkWalkers(630, -83, 690, -83, 0.34, 18, seed++); // Detective Office East
+  addSidewalkWalkers(-555, -60, -485, -60, 0.3, 24, seed++); // Street City Buildings 8
+  addSidewalkWalkers(645, -62, 715, -62, 0.32, 18, seed++); // Warhammer Studio Loft
+  addSidewalkWalkers(-705, 276, -595, 276, 0.3, 26, seed++); // Russian Apartments
+  addSidewalkWalkers(-415, -782, -345, -782, 0.28, 16, seed++); // Pine Garden Washitsu
+  addSidewalkWalkers(-140, -648, 140, -648, 0.24, 30, seed++); // Central City Road Network
+  addSidewalkWalkers(-105, 722, 105, 722, 0.24, 24, seed++); // Grand Highway Boulevard
+  addSidewalkWalkers(-220, 462, 100, 462, 0.24, 26, seed++); // La Puerta Tunnel Road
+  addSidewalkWalkers(280, -628, 540, -628, 0.26, 36, seed++); // North Metro District (proc_city_5)
+  addSidewalkWalkers(300, 380, 480, 380, 0.26, 34, seed++); // Southside Metro (proc_city_3)
+  addSidewalkWalkers(-1020, 812, -860, 812, 0.18, 22, seed++); // Southwest Forest Valley
+  addSidewalkWalkers(-920, -1215, -720, -1215, 0.16, 20, seed++); // Northwest Mountain Ridge
+
   const count = walkers.length;
 
-  // Articulated 7-part realistic human geometry
   const headGeo = new THREE.SphereGeometry(0.115, 10, 10);
   const hairGeo = new THREE.SphereGeometry(0.122, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
   const torsoGeo = new THREE.CapsuleGeometry(0.14, 0.34, 4, 8);
@@ -617,7 +535,7 @@ export function buildCrowdSystem(
     }
   };
 
-  updateCrowdInternal(0.016, 0, -700, 0, true);
+  updateCrowdInternal(0.016, 0, -858, -158, true);
 
   return {
     root,

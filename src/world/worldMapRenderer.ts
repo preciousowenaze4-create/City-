@@ -1,27 +1,9 @@
 import {
   ALL_CURVED_ROADS,
   BLUE_ISLAND,
-  CITY1_X_ROADS,
-  CITY1_Z_ROADS,
-  CITY2_X_ROADS,
-  CITY2_Z_ROADS,
-  CITY3_X_ROADS,
-  CITY3_Z_ROADS,
   CUSTOM_DISTRICTS,
-  FOOTBALL_STADIUM_BOUNDS,
-  GARAGE_LOCATIONS,
   HIGHWAY_WIDTH,
-  isInClearedHouseZone,
-  isInCustomDistrict,
-  PLAYSTATION_BOUNDS,
-  RACE_ARENA_BOUNDS,
-  RAINY_VILLAGE,
-  RESERVED_OPEN_LOTS,
   sanAndreasCoastRadius,
-  STATE4_X_ROADS,
-  STATE4_Z_ROADS,
-  STATION2_BOUNDS,
-  STATION_BOUNDS,
   STREET_WIDTH,
   WORLD_HALF_EXTENT,
   type WorldZoneId,
@@ -72,46 +54,6 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     targetZoom: 1.75,
   },
   {
-    id: 'city1',
-    label: 'CITY 1',
-    category: 'city',
-    color: '#2563eb',
-    x: -700,
-    z: 0,
-    zoneId: 'city1',
-    targetZoom: 1.6,
-  },
-  {
-    id: 'city2',
-    label: 'CITY 2',
-    category: 'city',
-    color: '#2563eb',
-    x: 700,
-    z: -100,
-    zoneId: 'city2',
-    targetZoom: 1.6,
-  },
-  {
-    id: 'city3',
-    label: 'CITY 3',
-    category: 'city',
-    color: '#2563eb',
-    x: 0,
-    z: -760,
-    zoneId: 'city3',
-    targetZoom: 1.6,
-  },
-  {
-    id: 'state4',
-    label: 'STATE 4',
-    category: 'city',
-    color: '#2563eb',
-    x: 0,
-    z: 780,
-    zoneId: 'state4',
-    targetZoom: 1.6,
-  },
-  {
     id: 'vinewood',
     label: 'VINEWOOD HILLS',
     category: 'island',
@@ -122,45 +64,6 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     targetZoom: 1.55,
   },
   {
-    id: 'station1',
-    label: 'FILLING STATION',
-    category: 'fuel',
-    color: '#0284c7',
-    x: STATION_BOUNDS.centerX,
-    z: STATION_BOUNDS.centerZ,
-    zoneId: 'station',
-    targetZoom: 2.35,
-  },
-  {
-    id: 'station2',
-    label: 'EAST STATION',
-    category: 'fuel',
-    color: '#0284c7',
-    x: STATION2_BOUNDS.centerX,
-    z: STATION2_BOUNDS.centerZ,
-    targetZoom: 2.35,
-  },
-  {
-    id: 'race',
-    label: 'RACE ARENA',
-    category: 'race',
-    color: '#ef4444',
-    x: RACE_ARENA_BOUNDS.centerX,
-    z: RACE_ARENA_BOUNDS.centerZ,
-    zoneId: 'race',
-    targetZoom: 2.0,
-  },
-  {
-    id: 'football',
-    label: 'FOOTBALL FIELD',
-    category: 'football',
-    color: '#16a34a',
-    x: FOOTBALL_STADIUM_BOUNDS.centerX,
-    z: FOOTBALL_STADIUM_BOUNDS.centerZ,
-    zoneId: 'football',
-    targetZoom: 2.15,
-  },
-  {
     id: 'island',
     label: 'BLUE ISLAND',
     category: 'island',
@@ -169,62 +72,6 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     z: BLUE_ISLAND.islandCenterZ,
     zoneId: 'island',
     targetZoom: 1.5,
-  },
-  {
-    id: 'village',
-    label: 'RAINY VILLAGE',
-    category: 'village',
-    color: '#10b981',
-    x: RAINY_VILLAGE.centerX,
-    z: RAINY_VILLAGE.centerZ,
-    zoneId: 'village',
-    targetZoom: 1.8,
-  },
-  {
-    id: 'playstation',
-    label: 'PLAYSTATION HUB',
-    category: 'gaming',
-    color: '#6366f1',
-    x: PLAYSTATION_BOUNDS.centerX,
-    z: PLAYSTATION_BOUNDS.centerZ,
-    zoneId: 'playstation',
-    targetZoom: 2.5,
-  },
-  {
-    id: 'garage1',
-    label: 'CITY 1 GARAGE',
-    category: 'garage',
-    color: '#d97706',
-    x: GARAGE_LOCATIONS[0].x,
-    z: GARAGE_LOCATIONS[0].z,
-    targetZoom: 2.45,
-  },
-  {
-    id: 'garage2',
-    label: 'CITY 2 GARAGE',
-    category: 'garage',
-    color: '#d97706',
-    x: GARAGE_LOCATIONS[1].x,
-    z: GARAGE_LOCATIONS[1].z,
-    targetZoom: 2.45,
-  },
-  {
-    id: 'garage3',
-    label: 'CITY 3 GARAGE',
-    category: 'garage',
-    color: '#d97706',
-    x: GARAGE_LOCATIONS[2].x,
-    z: GARAGE_LOCATIONS[2].z,
-    targetZoom: 2.45,
-  },
-  {
-    id: 'garage4',
-    label: 'STATE 4 GARAGE',
-    category: 'garage',
-    color: '#d97706',
-    x: GARAGE_LOCATIONS[3].x,
-    z: GARAGE_LOCATIONS[3].z,
-    targetZoom: 2.45,
   },
   ...CUSTOM_DISTRICTS.map((d) => ({
     id: d.id,
@@ -292,7 +139,7 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(214, 184, 128, 0.58)';
   ctx.stroke();
 
-  // 1. Blue Island Ocean Bay & Island Ground Tints
+  // Blue Island Ocean Bay & Island Ground Tints
   const oceanX = worldToMapPx(BLUE_ISLAND.oceanCenterX);
   const oceanY = worldToMapPx(BLUE_ISLAND.oceanCenterZ);
   const oceanR = worldDistToMapPx(BLUE_ISLAND.oceanRadius);
@@ -316,133 +163,31 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(220, 195, 142, 0.72)';
   ctx.stroke();
 
-  // Rainy Village perimeter tint
-  ctx.beginPath();
-  ctx.arc(
-    worldToMapPx(RAINY_VILLAGE.centerX),
-    worldToMapPx(RAINY_VILLAGE.centerZ),
-    worldDistToMapPx(RAINY_VILLAGE.radius),
-    0,
-    Math.PI * 2,
-  );
-  ctx.fillStyle = 'rgba(26, 40, 32, 0.42)';
-  ctx.fill();
+  // Real GLB District & Mountain/Forest Footprints
+  const TERRAIN_KEYS = new Set(['terrain', 'forest_mountains']);
+  const ROAD_KEYS = new Set(['american_road', 'american_intersection', 'road_hub', 'road_1', 'tunnel_road', 'forest_night_road']);
 
-  // Football Stadium Pitch & Stands Footprint
-  ctx.fillStyle = 'rgba(22, 27, 34, 0.72)';
-  fillWorldRect(
-    ctx,
-    FOOTBALL_STADIUM_BOUNDS.centerX,
-    FOOTBALL_STADIUM_BOUNDS.centerZ,
-    176,
-    186,
-  );
-  ctx.fillStyle = 'rgba(22, 163, 74, 0.65)';
-  fillWorldRect(
-    ctx,
-    FOOTBALL_STADIUM_BOUNDS.centerX,
-    FOOTBALL_STADIUM_BOUNDS.centerZ,
-    118,
-    76,
-  );
-  ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
-  ctx.lineWidth = 1.6;
-  ctx.strokeRect(
-    worldToMapPx(FOOTBALL_STADIUM_BOUNDS.centerX - 59),
-    worldToMapPx(FOOTBALL_STADIUM_BOUNDS.centerZ - 38),
-    worldDistToMapPx(118),
-    worldDistToMapPx(76),
-  );
-
-  // Race Arena Apron
-  ctx.fillStyle = 'rgba(28, 36, 30, 0.56)';
-  fillWorldRect(
-    ctx,
-    RACE_ARENA_BOUNDS.centerX,
-    RACE_ARENA_BOUNDS.centerZ,
-    RACE_ARENA_BOUNDS.maxX - RACE_ARENA_BOUNDS.minX,
-    RACE_ARENA_BOUNDS.maxZ - RACE_ARENA_BOUNDS.minZ,
-  );
-
-  // 2. Dark City Block Pads & Individual Houses / Skyscrapers
-  const drawCityBlocksAndHouses = (
-    xRoads: readonly number[],
-    zRoads: readonly number[],
-    coreCenterX: number,
-    coreCenterZ: number,
-    seedOffset: number,
-  ) => {
-    for (let xi = 0; xi < xRoads.length - 1; xi++) {
-      for (let zi = 0; zi < zRoads.length - 1; zi++) {
-        const bx1 = xRoads[xi] + STREET_WIDTH * 0.5 + 4;
-        const bx2 = xRoads[xi + 1] - STREET_WIDTH * 0.5 - 4;
-        const bz1 = zRoads[zi] + STREET_WIDTH * 0.5 + 4;
-        const bz2 = zRoads[zi + 1] - STREET_WIDTH * 0.5 - 4;
-        const cx = (bx1 + bx2) * 0.5;
-        const cz = (bz1 + bz2) * 0.5;
-
-        if (isInCustomDistrict(cx, cz)) continue;
-
-        if (isInClearedHouseZone(cx, cz)) {
-          ctx.fillStyle = 'rgba(46, 68, 42, 0.44)';
-          fillWorldRect(ctx, cx, cz, bx2 - bx1, bz2 - bz1);
-          continue;
-        }
-
-        ctx.fillStyle = 'rgba(22, 26, 32, 0.42)';
-        fillWorldRect(ctx, cx, cz, bx2 - bx1, bz2 - bz1);
-
-        if (GARAGE_LOCATIONS.some((g) => Math.hypot(cx - g.x, cz - g.z) < 28)) continue;
-        if (Math.hypot(cx - PLAYSTATION_BOUNDS.centerX, cz - PLAYSTATION_BOUNDS.centerZ) < 28) {
-          continue;
-        }
-        if (Math.hypot(cx + 700, cz) < 24) continue;
-
-        const blockHash =
-          Math.abs(Math.sin((xi + seedOffset) * 31.7 + zi * 73.1) * 9137.4) % 1;
-        const distCore = Math.hypot(cx - coreCenterX, cz - coreCenterZ);
-        const isCore = distCore < 165;
-
-        if (isCore || blockHash > 0.56) {
-          ctx.fillStyle = 'rgba(15, 20, 27, 0.82)';
-          fillWorldRect(ctx, cx - 11, cz, 14, 20);
-          fillWorldRect(ctx, cx + 11, cz, 14, 20);
-        } else {
-          ctx.fillStyle = 'rgba(38, 56, 38, 0.48)';
-          fillWorldRect(ctx, cx, cz, bx2 - bx1 - 6, bz2 - bz1 - 6);
-        }
-      }
+  CUSTOM_DISTRICTS.forEach((d) => {
+    const cx = (d.clearMinX + d.clearMaxX) * 0.5;
+    const cz = (d.clearMinZ + d.clearMaxZ) * 0.5;
+    const w = d.clearMaxX - d.clearMinX - 8;
+    const h = d.clearMaxZ - d.clearMinZ - 8;
+    if (TERRAIN_KEYS.has(d.dedupeKey)) {
+      ctx.fillStyle = 'rgba(34, 62, 36, 0.58)';
+      fillWorldRect(ctx, cx, cz, w, h);
+    } else if (ROAD_KEYS.has(d.dedupeKey)) {
+      ctx.fillStyle = 'rgba(51, 65, 85, 0.48)';
+      fillWorldRect(ctx, cx, cz, w, h);
+    } else {
+      ctx.fillStyle = 'rgba(20, 28, 38, 0.74)';
+      fillWorldRect(ctx, cx, cz, w, h);
     }
-  };
-
-  drawCityBlocksAndHouses(CITY1_X_ROADS, CITY1_Z_ROADS, -700, 0, 1);
-  drawCityBlocksAndHouses(CITY2_X_ROADS, CITY2_Z_ROADS, 700, 0, 17);
-  drawCityBlocksAndHouses(CITY3_X_ROADS, CITY3_Z_ROADS, 0, -760, 31);
-  drawCityBlocksAndHouses(STATE4_X_ROADS, STATE4_Z_ROADS, 0, 780, 53);
-
-  GARAGE_LOCATIONS.forEach((g) => {
-    ctx.fillStyle = 'rgba(30, 36, 44, 0.78)';
-    fillWorldRect(ctx, g.x, g.z, 50, 44, -g.rotY);
-    ctx.fillStyle = 'rgba(12, 16, 22, 0.9)';
-    fillWorldRect(ctx, g.x, g.z - 8, 28, 16, -g.rotY);
   });
 
-  [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
-    ctx.fillStyle = 'rgba(30, 36, 44, 0.72)';
-    fillWorldRect(ctx, st.centerX, st.centerZ, st.maxX - st.minX, st.maxZ - st.minZ);
-    ctx.fillStyle = 'rgba(10, 15, 22, 0.9)';
-    const dir = st.centerZ > 0 ? -1 : 1;
-    fillWorldRect(ctx, st.centerX, st.centerZ + dir * 13, 38, 16);
-    fillWorldRect(ctx, st.centerX, st.centerZ - dir * 16, 28, 14);
-  });
-
-  ctx.fillStyle = 'rgba(12, 18, 30, 0.88)';
-  fillWorldRect(ctx, PLAYSTATION_BOUNDS.centerX, PLAYSTATION_BOUNDS.centerZ, 30, 24);
-
-  // 3. Crisp White Roads, Curved Boulevards, Highways, Bridges, Race Oval & Connectors
+  // Trimmed Cross-Map Expressways
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  fillWorldRect(ctx, 0, 0, 3300, HIGHWAY_WIDTH);
-  fillWorldRect(ctx, 0, 0, HIGHWAY_WIDTH, 3100);
+  fillWorldRect(ctx, 75, 0, 2150, HIGHWAY_WIDTH);
+  fillWorldRect(ctx, 0, 10, HIGHWAY_WIDTH, 2060);
 
   // Curved San Andreas Boulevards & Freeway Loops
   ctx.lineCap = 'round';
@@ -461,100 +206,9 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
     ctx.stroke();
   }
 
-  const drawCityGridRoads = (xRoads: readonly number[], zRoads: readonly number[]) => {
-    for (const rz of zRoads) {
-      if (rz === 0) continue;
-      for (let xi = 0; xi < xRoads.length - 1; xi++) {
-        const x1 = xRoads[xi];
-        const x2 = xRoads[xi + 1];
-        const mx = (x1 + x2) * 0.5;
-        if (isInCustomDistrict(mx, rz, -12)) continue;
-        fillWorldRect(ctx, mx, rz, x2 - x1 + STREET_WIDTH, STREET_WIDTH);
-      }
-    }
-
-    for (const rx of xRoads) {
-      if (rx === 0) continue;
-      for (let zi = 0; zi < zRoads.length - 1; zi++) {
-        const z1 = zRoads[zi];
-        const z2 = zRoads[zi + 1];
-        const mz = (z1 + z2) * 0.5;
-        if (isInCustomDistrict(rx, mz, -12)) continue;
-        fillWorldRect(ctx, rx, mz, STREET_WIDTH, z2 - z1 + STREET_WIDTH);
-      }
-    }
-  };
-
-  // Custom Uploaded District Pads & Open Reserved Lots
-  CUSTOM_DISTRICTS.forEach((d) => {
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.52)';
-    fillWorldRect(
-      ctx,
-      (d.clearMinX + d.clearMaxX) * 0.5,
-      (d.clearMinZ + d.clearMaxZ) * 0.5,
-      d.clearMaxX - d.clearMinX - 8,
-      d.clearMaxZ - d.clearMinZ - 8,
-    );
-  });
-  RESERVED_OPEN_LOTS.forEach((lot) => {
-    ctx.strokeStyle = 'rgba(134, 239, 172, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(
-      worldToMapPx(lot.minX + 10),
-      worldToMapPx(lot.minZ + 10),
-      worldDistToMapPx(lot.maxX - lot.minX - 20),
-      worldDistToMapPx(lot.maxZ - lot.minZ - 20),
-    );
-  });
-
-  drawCityGridRoads(CITY1_X_ROADS, CITY1_Z_ROADS);
-  drawCityGridRoads(CITY2_X_ROADS, CITY2_Z_ROADS);
-  drawCityGridRoads(CITY3_X_ROADS, CITY3_Z_ROADS);
-  drawCityGridRoads(STATE4_X_ROADS, STATE4_Z_ROADS);
-
-  // Connecting Tar Roads for all 22 Custom GLB Districts & Highways
+  // Blue Island Bridge & Ring Road
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  fillWorldRect(ctx, -540, -430, 16, 380); // Burger & Pizza south into City 1
-  fillWorldRect(ctx, -400, -600, 320, 16); // Burger & Pizza east into City 3
-  fillWorldRect(ctx, -860, -134, 160, 16); // Route 66 Diner widened front boulevard
-  fillWorldRect(ctx, -860, -107, 16, 56); // Route 66 Diner south spur
-  fillWorldRect(ctx, -370, 540, 260, 16); // Trailer Park east into State 4
-  fillWorldRect(ctx, -540, 400, 16, 320); // Trailer Park north into City 1
-  fillWorldRect(ctx, -48, 679, 112, 16); // State 4 Laundromat road bridge into X=0
-  fillWorldRect(ctx, 732, -130, 72, 16); // City 2 Laundromat entrance into X=700
-  fillWorldRect(ctx, 18, 895, 46, 16); // Taco Crossroads west into X=0
-  fillWorldRect(ctx, 148, 795, 16, 40); // Taco Crossroads north into Z=780
-  fillWorldRect(ctx, 540, -104, 16, 56); // Civic Art Gallery south to City 2
-  fillWorldRect(ctx, 1050, 260, 220, 16); // Emerald Metro west into East Metro corridor
-  fillWorldRect(ctx, 1080, 130, 16, 260); // East Metro north into Z=0
-  fillWorldRect(ctx, 1080, 390, 16, 260); // East Metro south toward American Crossroads
-  fillWorldRect(ctx, 920, 620, 260, 18); // American Crossroads E-W highway
-  fillWorldRect(ctx, 920, 620, 18, 260); // American Crossroads N-S highway
-  fillWorldRect(ctx, -940, 995, 16, 250); // Rainy Village south into Night Forest Parkway
-  fillWorldRect(ctx, -790, 1120, 560, 16); // Night Forest Parkway continuous E-W road
-  fillWorldRect(ctx, -970, -765, 16, 95); // Neon Asian City south to Vinewood Parkway
-  fillWorldRect(ctx, -1320, -1030, 16, 150); // San Francisco bayfront approach
-  fillWorldRect(ctx, 650, -440, 18, 340, 0.35); // American Hill Highway strip
-  fillWorldRect(ctx, 640, 430, 18, 340, -2.4); // East Harbor Highway strip
-  fillWorldRect(ctx, 1200, 580, 280, 16); // Hong Kong Metro approach
-  fillWorldRect(ctx, -320, 1298, 16, 135); // New York City approach
-  fillWorldRect(ctx, 420, -1155, 16, 130); // London City approach
-  fillWorldRect(ctx, 180, -1175, 16, 90); // Vinewood Maple Estate approach
-  fillWorldRect(ctx, 355, 840, 230, 16); // Southside Industrial Works approach
-  fillWorldRect(ctx, -1352, 60, 195, 16); // Vespucci Courtyard Estate approach
-
-  [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
-    fillWorldRect(
-      ctx,
-      st.centerX,
-      st.centerZ > 0 ? st.centerZ - 14 : st.centerZ + 14,
-      st.maxX - st.minX - 10,
-      16,
-    );
-  });
-  fillWorldRect(ctx, 270, FOOTBALL_STADIUM_BOUNDS.centerZ, 66, 16);
-
-  fillWorldRect(ctx, 585, BLUE_ISLAND.bridgeZ, 690, 18);
+  fillWorldRect(ctx, 735, BLUE_ISLAND.bridgeZ, 390, 18);
   fillWorldRect(ctx, 1030, BLUE_ISLAND.bridgeZ, 235, 18);
 
   ctx.beginPath();
@@ -563,36 +217,54 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.95)';
   ctx.stroke();
 
-  fillWorldRect(ctx, -940, 580, 14, 680);
-  fillWorldRect(ctx, -940, 740, 460, 14);
-
-  fillWorldRect(ctx, 245, 540, 46, 18);
-  fillWorldRect(ctx, RACE_ARENA_BOUNDS.centerX, RACE_ARENA_BOUNDS.centerZ - 42, 132, 18);
-
-  ctx.beginPath();
-  ctx.ellipse(
-    worldToMapPx(RACE_ARENA_BOUNDS.centerX),
-    worldToMapPx(RACE_ARENA_BOUNDS.centerZ),
-    worldDistToMapPx(95),
-    worldDistToMapPx(107),
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.lineWidth = worldDistToMapPx(24);
-  ctx.strokeStyle = 'rgba(248, 250, 252, 0.95)';
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(
-    worldToMapPx(RACE_ARENA_BOUNDS.centerX),
-    worldToMapPx(RACE_ARENA_BOUNDS.centerZ + 32),
-    worldDistToMapPx(28),
-    0,
-    Math.PI * 2,
-  );
+  // Connecting Tar Roads for all 46 Custom GLB Districts, Hubs & Tunnels
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  ctx.fill();
+  fillWorldRect(ctx, -540, -330, STREET_WIDTH, 600);
+  fillWorldRect(ctx, -355, -600, 390, STREET_WIDTH);
+  fillWorldRect(ctx, -540, 290, STREET_WIDTH, 580);
+  fillWorldRect(ctx, -370, 540, 340, STREET_WIDTH);
+  fillWorldRect(ctx, -700, -90, 360, STREET_WIDTH);
+  fillWorldRect(ctx, -860, -45, STREET_WIDTH, 90);
+  fillWorldRect(ctx, -650, 210, STREET_WIDTH, 220);
+  fillWorldRect(ctx, -650, 60, STREET_WIDTH, 120);
+
+  fillWorldRect(ctx, 660, -70, 320, STREET_WIDTH);
+  fillWorldRect(ctx, 660, -35, STREET_WIDTH, 70);
+  fillWorldRect(ctx, 540, -70, STREET_WIDTH, 140);
+  fillWorldRect(ctx, 500, 100, STREET_WIDTH, 200);
+  fillWorldRect(ctx, 785, 65, STREET_WIDTH, 130);
+
+  fillWorldRect(ctx, 210, -760, 160, STREET_WIDTH);
+  fillWorldRect(ctx, -380, -700, STREET_WIDTH, 200);
+  fillWorldRect(ctx, 410, -980, STREET_WIDTH, 240);
+  fillWorldRect(ctx, 0, -760, 280, 20); // Central City Road Network spine
+
+  fillWorldRect(ctx, -60, 480, 340, STREET_WIDTH); // La Puerta Tunnel Road
+  fillWorldRect(ctx, 205, 480, 180, STREET_WIDTH); // Tunnel -> Proc City 3
+  fillWorldRect(ctx, 0, 740, 220, STREET_WIDTH); // Grand Highway Boulevard
+  fillWorldRect(ctx, -48, 679, 112, STREET_WIDTH);
+  fillWorldRect(ctx, 18, 895, 46, STREET_WIDTH);
+  fillWorldRect(ctx, 355, 840, 240, STREET_WIDTH);
+  fillWorldRect(ctx, 440, 670, STREET_WIDTH, 220);
+
+  fillWorldRect(ctx, 1050, 260, 220, STREET_WIDTH);
+  fillWorldRect(ctx, 1080, 130, STREET_WIDTH, 260);
+  fillWorldRect(ctx, 1080, 390, STREET_WIDTH, 260);
+  fillWorldRect(ctx, 920, 620, 260, 18);
+  fillWorldRect(ctx, 920, 620, 18, 260);
+  fillWorldRect(ctx, 1200, 580, 280, STREET_WIDTH);
+
+  fillWorldRect(ctx, -940, 960, STREET_WIDTH, 320);
+  fillWorldRect(ctx, -790, 1120, 560, STREET_WIDTH);
+  fillWorldRect(ctx, -970, -765, STREET_WIDTH, 95);
+  fillWorldRect(ctx, -1320, -1030, STREET_WIDTH, 150);
+  fillWorldRect(ctx, -820, -1200, STREET_WIDTH, 160);
+  fillWorldRect(ctx, 650, -440, 18, 340, 0.35);
+  fillWorldRect(ctx, 640, 430, 18, 340, -2.4);
+  fillWorldRect(ctx, -320, 1298, STREET_WIDTH, 135);
+  fillWorldRect(ctx, 420, -1155, STREET_WIDTH, 130);
+  fillWorldRect(ctx, 180, -1175, STREET_WIDTH, 90);
+  fillWorldRect(ctx, -1352, 60, 195, STREET_WIDTH);
 
   return canvas;
 }

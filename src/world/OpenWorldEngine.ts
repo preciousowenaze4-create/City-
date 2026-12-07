@@ -432,7 +432,7 @@ export class OpenWorldEngine {
     _camFlyTarget.copy(preset.target);
     this.isFlying = true;
     this.customDistricts?.prioritizeZone(zoneId);
-    if (zoneId === 'village') {
+    if (zoneId === 'forest_mountains') {
       this.weather = 'rainy';
     }
     this.emitStats(true);

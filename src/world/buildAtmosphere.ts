@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { RAINY_VILLAGE } from './worldLayout';
+
+const FOREST_VALLEY_CENTER = { x: -940, z: 740 };
 
 export type WeatherMode = 'clear' | 'rainy';
 
@@ -141,7 +142,7 @@ export function buildAtmosphere(
   });
   const rainMesh = new THREE.LineSegments(rainGeo, rainMat);
   rainMesh.frustumCulled = false;
-  rainMesh.position.set(RAINY_VILLAGE.centerX, 0, RAINY_VILLAGE.centerZ);
+  rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
   scene.add(rainMesh);
 
   // 4. Aggressive GTA V Golden-Hour / Outdoor Sun Lighting Rig
@@ -218,12 +219,12 @@ export function buildAtmosphere(
       (1 - THREE.MathUtils.smoothstep(sunElev, 0.38, 0.72));
     const night = 1 - daylight;
 
-    const distVillage = Math.hypot(
-      cameraPos.x - RAINY_VILLAGE.centerX,
-      cameraPos.z - RAINY_VILLAGE.centerZ,
+    const distValley = Math.hypot(
+      cameraPos.x - FOREST_VALLEY_CENTER.x,
+      cameraPos.z - FOREST_VALLEY_CENTER.z,
     );
-    const nearVillage = distVillage < 360;
-    const storm = weather === 'rainy' ? 1 : nearVillage ? 0.55 : 0;
+    const nearValley = distValley < 360;
+    const storm = weather === 'rainy' ? 1 : nearValley ? 0.55 : 0;
 
     _zenithColor.copy(_cNightZenith).lerp(_cDayZenith, daylight);
     if (twilight > 0.05) {
@@ -278,14 +279,14 @@ export function buildAtmosphere(
 
     rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.48, daylight);
 
-    // Animate Rain Streaks ONLY when Weather is rainy or camera is near Rainy Village
-    const rainActive = weather === 'rainy' || distVillage < 460;
+    // Animate Rain Streaks ONLY when Weather is rainy or camera is near Southwest Forest Valley
+    const rainActive = weather === 'rainy' || distValley < 460;
     rainMesh.visible = rainActive;
     if (rainActive) {
       if (weather === 'rainy') {
         rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
       } else {
-        rainMesh.position.set(RAINY_VILLAGE.centerX, 0, RAINY_VILLAGE.centerZ);
+        rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
       }
       const pos = rainGeo.attributes.position as THREE.BufferAttribute;
       const arr = pos.array as Float32Array;

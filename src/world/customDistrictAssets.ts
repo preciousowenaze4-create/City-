@@ -46,7 +46,7 @@ interface ActiveDistrictInstance {
   localDisposables: Set<{ dispose: () => void }>;
 }
 
-// Known exact byte sizes across all 26 unique Supabase GLBs (~654 MB total)
+// Known exact byte sizes across all 39 unique Supabase GLBs (~1.03 GB total)
 const EXPECTED_BYTES: Record<string, number> = {
   burgerpiz: 11_956_532,
   diner: 9_355_968,
@@ -74,15 +74,28 @@ const EXPECTED_BYTES: Record<string, number> = {
   courtyard_house: 43_409_540,
   new_york_city: 39_969_252,
   nfs_garage: 6_217_724,
+  detective_office: 37_735_392,
+  detective_office_1: 27_957_560,
+  street_city_8: 7_050_452,
+  warhammer: 25_924_064,
+  russian_apt: 40_931_560,
+  pine_garden: 29_673_008,
+  road_hub: 26_021_144,
+  road_1: 46_906_056,
+  tunnel_road: 2_586_492,
+  proc_city_5: 41_035_052,
+  proc_city_3: 40_581_800,
+  forest_mountains: 11_748_668,
+  terrain: 33_784_404,
 };
 
-// Priority boot zone (~53 MB total) loads on 1%..100% so app opens fast; all other 600 MB stream silently in background
+// Priority boot zone (~31.5 MB total) loads on 1%..100% so app opens fast; all other districts stream silently in background
 const BOOT_DEDUPE_KEYS = new Set<string>([
   'diner',
   'nfs_garage',
+  'street_city_8',
+  'tunnel_road',
   'laundry_props',
-  'burgerpiz',
-  'trailer_park',
 ]);
 
 const processedTextures = new WeakSet<THREE.Texture>();
@@ -175,6 +188,14 @@ function shouldSkipMesh(
     }
   }
 
+  if (dedupeKey === 'proc_city_3' && /WheelTex|CarTex/i.test(matNames)) {
+    return true;
+  }
+
+  if (dedupeKey === 'russian_apt' && /Grass|Planting_Bed_Soil/i.test(matNames)) {
+    return true;
+  }
+
   if (dedupeKey === 'trailer_park') {
     if (/^terrain\.00[12]|\/terrain\.00[12]|cables_black/i.test(fullName)) {
       return true;
@@ -193,7 +214,10 @@ function shouldSkipMesh(
   return false;
 }
 
-function stripLondonOutlierTriangles(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+function stripTriangleOutliersByBounds(
+  geo: THREE.BufferGeometry,
+  isOutlier: (x: number, y: number, z: number) => boolean,
+): THREE.BufferGeometry {
   const pos = geo.attributes.position;
   if (!pos || pos.count < 3) return geo;
 
@@ -210,10 +234,7 @@ function stripLondonOutlierTriangles(geo: THREE.BufferGeometry): THREE.BufferGeo
   for (let i = 0; i + 2 < pos.count; i += 3) {
     let keep = true;
     for (let k = 0; k < 3; k++) {
-      const vx = pos.getX(i + k);
-      const vy = pos.getY(i + k);
-      const vz = pos.getZ(i + k);
-      if (vy < -28 || vy > 340 || vx < -440 || vx > 440 || vz < -1220 || vz > 180) {
+      if (isOutlier(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k))) {
         keep = false;
         break;
       }
@@ -244,6 +265,20 @@ function stripLondonOutlierTriangles(geo: THREE.BufferGeometry): THREE.BufferGeo
     clean.setAttribute('color', new THREE.Float32BufferAttribute(outCol, color.itemSize));
   }
   return clean;
+}
+
+function stripLondonOutlierTriangles(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  return stripTriangleOutliersByBounds(
+    geo,
+    (vx, vy, vz) => vy < -28 || vy > 340 || vx < -440 || vx > 440 || vz < -1220 || vz > 180,
+  );
+}
+
+function stripRussianApartmentOutliers(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  return stripTriangleOutliersByBounds(
+    geo,
+    (vx, _vy, vz) => vx < -12 || vx > 44 || vz < -18 || vz > 18,
+  );
 }
 
 function sanitizeAndCollectMaterial(
@@ -457,6 +492,7 @@ async function parseAndBakeTemplate(
   const overallBox = new THREE.Box3();
   const sfCoreBox = new THREE.Box3();
   const londonCoreBox = new THREE.Box3();
+  const russianCoreBox = new THREE.Box3();
   const meshes: THREE.Mesh[] = [];
   const sourceGeos = new Set<THREE.BufferGeometry>();
 
@@ -479,6 +515,12 @@ async function parseAndBakeTemplate(
     }
     if (spec.centerMode === 'londonCore' && /WorldCityBuildings/i.test(matNames)) {
       londonCoreBox.union(baked.boundingBox);
+    }
+    if (
+      spec.centerMode === 'russianCore' &&
+      /Warm_Limestone|Weathered_Zinc_Roof|Granite_Plinth/i.test(matNames)
+    ) {
+      russianCoreBox.union(baked.boundingBox);
     }
   };
 
@@ -551,6 +593,12 @@ async function parseAndBakeTemplate(
             baked.dispose();
             continue;
           }
+        } else if (spec.dedupeKey === 'russian_apt') {
+          baked = stripRussianApartmentOutliers(baked);
+          if (baked.attributes.position.count === 0) {
+            baked.dispose();
+            continue;
+          }
         }
 
         recordBoundingBoxes(baked, fullName, matNames);
@@ -569,6 +617,12 @@ async function parseAndBakeTemplate(
       if (!baked) continue;
       if (spec.dedupeKey === 'london_city') {
         baked = stripLondonOutlierTriangles(baked);
+        if (baked.attributes.position.count === 0) {
+          baked.dispose();
+          continue;
+        }
+      } else if (spec.dedupeKey === 'russian_apt') {
+        baked = stripRussianApartmentOutliers(baked);
         if (baked.attributes.position.count === 0) {
           baked.dispose();
           continue;
@@ -608,6 +662,11 @@ async function parseAndBakeTemplate(
     const core = londonCoreBox.isEmpty() ? overallBox : londonCoreBox;
     offsetX = -(core.min.x + core.max.x) * 0.5;
     offsetY = -(spec.groundY ?? -7.5);
+    offsetZ = -(core.min.z + core.max.z) * 0.5;
+  } else if (spec.centerMode === 'russianCore' && !overallBox.isEmpty()) {
+    const core = russianCoreBox.isEmpty() ? overallBox : russianCoreBox;
+    offsetX = -(core.min.x + core.max.x) * 0.5;
+    offsetY = -overallBox.min.y;
     offsetZ = -(core.min.z + core.max.z) * 0.5;
   }
 
@@ -763,6 +822,20 @@ function addLocalEdgeCompletionProps(
     addApron(270, 215, 0, -0.03, 0, 0x363a41);
   } else if (dedupeKey === 'london_city') {
     addApron(780, 1220, 0, -10.5, 0, 0x373b42);
+  } else if (dedupeKey === 'warhammer') {
+    addApron(9.5, 8.5, 0, -0.02, 0, 0x3b3f46);
+  } else if (dedupeKey === 'detective_office' || dedupeKey === 'detective_office_1') {
+    addApron(11.0, 9.0, 0, -0.02, 0, 0x3b3f46);
+  } else if (dedupeKey === 'street_city_8') {
+    addApron(22, 26, 0, -0.03, 0, 0x3b3f46);
+  } else if (dedupeKey === 'russian_apt') {
+    addApron(64, 42, 0, -0.04, 0, 0x383c43);
+  } else if (dedupeKey === 'pine_garden') {
+    addApron(12.5, 12.5, 0, -0.02, 0, 0x5c6f42);
+  } else if (dedupeKey === 'proc_city_5') {
+    addApron(272, 262, 0, -0.04, 0, 0x373b42);
+  } else if (dedupeKey === 'proc_city_3') {
+    addApron(162, 172, 0, -0.04, 0, 0x373b42);
   }
 }
 
@@ -822,7 +895,7 @@ export function streamCustomDistricts(
   // Strict VRAM budget: only mount nearby districts into WebGL GPU memory and dispose distant ones!
   const MOUNT_RADIUS = isMobile ? 1200 : 1650;
   const UNLOAD_RADIUS = isMobile ? 1550 : 2150;
-  const MAX_ACTIVE_DISTRICTS = isMobile ? 6 : 11;
+  const MAX_ACTIVE_DISTRICTS = isMobile ? 7 : 13;
 
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
   const bootLoadedBytesByKey = new Map<string, number>();
@@ -837,7 +910,7 @@ export function streamCustomDistricts(
   let latestFocusZ = initialFocusZ;
   let initialReadyDone = false;
 
-  // Lightweight CPM curbed foundation pads visible only while a distant district is still downloading
+  // Lightweight CPM curbed foundation pads visible only while a distant building district is still downloading
   const padMat = new THREE.MeshStandardMaterial({
     color: 0x2c313a,
     roughness: 0.88,
@@ -846,6 +919,16 @@ export function streamCustomDistricts(
   });
   const sharedPadGeo = new THREE.PlaneGeometry(1, 1);
   sharedPadGeo.rotateX(-Math.PI / 2);
+
+  const SKIP_PAD_KEYS = new Set([
+    'american_road',
+    'forest_night_road',
+    'road_hub',
+    'road_1',
+    'tunnel_road',
+    'terrain',
+    'forest_mountains',
+  ]);
 
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const spec = CUSTOM_DISTRICTS[i];
@@ -860,8 +943,8 @@ export function streamCustomDistricts(
     }
     list.push(spec);
 
-    // Place lightweight plaza pad so no empty grass sits under unmounted districts
-    if (spec.dedupeKey !== 'american_road' && spec.dedupeKey !== 'forest_night_road') {
+    // Place lightweight plaza pad so no empty grass sits under unmounted building districts
+    if (!SKIP_PAD_KEYS.has(spec.dedupeKey)) {
       const pw = Math.max(24, spec.clearMaxX - spec.clearMinX - 8);
       const pd = Math.max(24, spec.clearMaxZ - spec.clearMinZ - 8);
       const pad = new THREE.Mesh(sharedPadGeo, padMat);
