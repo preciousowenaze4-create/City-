@@ -3,11 +3,21 @@ const STORE_NAME = 'files';
 const DB_VERSION = 1;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+let persistRequested = false;
+
+function requestPersistentStorageOnce(): void {
+  if (persistRequested) return;
+  persistRequested = true;
+  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+    void navigator.storage.persist().catch(() => {});
+  }
+}
 
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') {
     return Promise.resolve(null);
   }
+  requestPersistentStorageOnce();
   if (!dbPromise) {
     dbPromise = new Promise((resolve) => {
       try {
@@ -29,7 +39,7 @@ function openCacheDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export async function getCachedGlb(url: string): Promise<ArrayBuffer | null> {
+async function idbGet(url: string): Promise<ArrayBuffer | null> {
   const db = await openCacheDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -50,12 +60,40 @@ export async function getCachedGlb(url: string): Promise<ArrayBuffer | null> {
 async function idbPut(url: string, buffer: ArrayBuffer): Promise<void> {
   const db = await openCacheDb();
   if (!db) return;
-  try {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(buffer, url);
-  } catch {
-    // Ignore storage quota or private browsing errors gracefully
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(buffer, url);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function getCachedGlb(url: string): Promise<ArrayBuffer | null> {
+  const fromIdb = await idbGet(url);
+  if (fromIdb) return fromIdb;
+
+  // Fallback to Service Worker CacheStorage if previously cached there
+  if (typeof caches !== 'undefined') {
+    try {
+      const match = await caches.match(url);
+      if (match && match.ok) {
+        const buf = await match.arrayBuffer();
+        if (buf.byteLength > 0) {
+          void idbPut(url, buf);
+          return buf;
+        }
+      }
+    } catch {
+      // Ignore CacheStorage access errors
+    }
   }
+
+  return null;
 }
 
 export function waitForConnectionRestore(signal?: AbortSignal): Promise<void> {
@@ -93,7 +131,6 @@ export function waitForConnectionRestore(signal?: AbortSignal): Promise<void> {
     window.addEventListener('online', onOnline);
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    // Also retry periodically in case browser navigator.onLine lags behind radio reconnect
     pollId = window.setInterval(() => {
       if (typeof navigator === 'undefined' || navigator.onLine) {
         finish();
@@ -105,19 +142,34 @@ export function waitForConnectionRestore(signal?: AbortSignal): Promise<void> {
 export interface FetchGlbOptions {
   expectedBytes: number;
   signal?: AbortSignal;
+  allowOfflineSkip?: boolean;
   onProgress?: (loadedBytes: number, totalBytes: number) => void;
   onConnectionStateChange?: (paused: boolean) => void;
 }
 
 /**
- * Downloads a GLB with HTTP Range byte-resume support so toggling mobile data or Wi-Fi OFF
- * pauses cleanly at the exact byte offset and resumes automatically when connection returns.
+ * Loads a GLB from IndexedDB/CacheStorage first for instant offline/repeat access,
+ * or streams over HTTP with Range byte-resume support and stores the completed buffer.
  */
 export async function fetchGlbWithProgress(
   url: string,
+  options: FetchGlbOptions & { allowOfflineSkip: true },
+): Promise<ArrayBuffer | null>;
+export async function fetchGlbWithProgress(
+  url: string,
   options: FetchGlbOptions,
-): Promise<ArrayBuffer> {
-  const { expectedBytes, signal, onProgress, onConnectionStateChange } = options;
+): Promise<ArrayBuffer>;
+export async function fetchGlbWithProgress(
+  url: string,
+  options: FetchGlbOptions,
+): Promise<ArrayBuffer | null> {
+  const {
+    expectedBytes,
+    signal,
+    allowOfflineSkip = false,
+    onProgress,
+    onConnectionStateChange,
+  } = options;
 
   const cached = await getCachedGlb(url);
   if (cached) {
@@ -136,6 +188,10 @@ export async function fetchGlbWithProgress(
     }
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (allowOfflineSkip) {
+        onConnectionStateChange?.(false);
+        return null;
+      }
       onConnectionStateChange?.(true);
       await waitForConnectionRestore(signal);
       await new Promise<void>((r) => window.setTimeout(r, 450));
@@ -170,7 +226,6 @@ export async function fetchGlbWithProgress(
           total = Number(match[1]) || total;
         }
       } else {
-        // Server ignored Range or started fresh 200 stream
         chunks = [];
         received = 0;
         const headerLen = Number(res.headers.get('content-length') || 0);
@@ -190,7 +245,7 @@ export async function fetchGlbWithProgress(
         combined.set(new Uint8Array(buf), offset);
         const out = combined.buffer;
         onProgress?.(out.byteLength, Math.max(total, out.byteLength));
-        void idbPut(url, out);
+        await idbPut(url, out);
         return out;
       }
 
@@ -218,7 +273,10 @@ export async function fetchGlbWithProgress(
       if (signal?.aborted) {
         throw err instanceof Error ? err : new Error('Aborted');
       }
-      // Pause cleanly at current byte offset instead of resetting or failing!
+      if (allowOfflineSkip) {
+        onConnectionStateChange?.(false);
+        return null;
+      }
       onConnectionStateChange?.(true);
       await waitForConnectionRestore(signal);
       await new Promise<void>((r) => window.setTimeout(r, 650));
@@ -236,6 +294,6 @@ export async function fetchGlbWithProgress(
   const buffer = merged.buffer;
   onConnectionStateChange?.(false);
   onProgress?.(buffer.byteLength, Math.max(total, buffer.byteLength));
-  void idbPut(url, buffer);
+  await idbPut(url, buffer);
   return buffer;
 }

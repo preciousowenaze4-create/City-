@@ -236,18 +236,6 @@ export class OpenWorldEngine {
     try {
       let localRatio = 0;
       let districtByteRatio = 0;
-      let localPaused = false;
-      let districtPaused = false;
-
-      const syncPaused = () => {
-        if (this.disposed || this.isLoaded) return;
-        const nextPaused = localPaused || districtPaused;
-        if (nextPaused !== this.connectionPaused) {
-          this.connectionPaused = nextPaused;
-          this.emitStats(true);
-        }
-      };
-
       const updateCombinedProgress = () => {
         if (this.disposed || this.isLoaded) return;
         const pct = Math.min(96, 2 + Math.round(localRatio * 22 + districtByteRatio * 72));
@@ -257,7 +245,7 @@ export class OpenWorldEngine {
         }
       };
 
-      // Cache ALL Supabase GLBs into IndexedDB (resumable on data drop) while mounting nearby districts first
+      // Cache ALL Supabase GLBs into IndexedDB automatically while mounting nearby districts first
       this.customDistricts = streamCustomDistricts({
         initialFocusX: this.controls.target.x,
         initialFocusZ: this.controls.target.z,
@@ -274,13 +262,8 @@ export class OpenWorldEngine {
           districtByteRatio = Math.min(1, loadedBytes / Math.max(totalBytes, 1));
           updateCombinedProgress();
         },
-        onConnectionStateChange: (paused) => {
-          districtPaused = paused;
-          syncPaused();
-        },
-        onDistrictError: (id, err) => {
-          console.warn(`District ${id} failed to load:`, err.message);
-        },
+        onConnectionStateChange: () => {},
+        onDistrictError: () => {},
       });
       this.scene.add(this.customDistricts.root);
 
@@ -290,10 +273,7 @@ export class OpenWorldEngine {
           localRatio = Math.min(1, completed / Math.max(total, 1));
           updateCombinedProgress();
         },
-        (paused) => {
-          localPaused = paused;
-          syncPaused();
-        },
+        () => {},
       );
 
       const assets = await assetsPromise;

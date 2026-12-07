@@ -144,7 +144,7 @@ export async function loadWorldAssets(
   onConnectionStateChange?: (paused: boolean) => void,
 ): Promise<WorldAssetBundle> {
   const draco = new DRACOLoader();
-  draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+  draco.setDecoderPath('/draco/');
 
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
@@ -153,12 +153,6 @@ export async function loadWorldAssets(
   let completedAssets = 0;
   const loadOne = async (url: string) => {
     while (true) {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        onConnectionStateChange?.(true);
-        await waitForConnectionRestore();
-        await new Promise<void>((r) => window.setTimeout(r, 400));
-        continue;
-      }
       try {
         const gltf = await loader.loadAsync(url);
         onConnectionStateChange?.(false);
@@ -166,9 +160,24 @@ export async function loadWorldAssets(
         onProgress?.(completedAssets, totalAssets);
         return gltf;
       } catch {
-        onConnectionStateChange?.(true);
+        // Try CacheStorage directly in case SW was bypassed or offline
+        if (typeof caches !== 'undefined') {
+          try {
+            const match = await caches.match(url);
+            if (match && match.ok) {
+              const buf = await match.arrayBuffer();
+              const gltf = await loader.parseAsync(buf, '');
+              onConnectionStateChange?.(false);
+              completedAssets += 1;
+              onProgress?.(completedAssets, totalAssets);
+              return gltf;
+            }
+          } catch {
+            // Fall through to silent retry
+          }
+        }
         await waitForConnectionRestore();
-        await new Promise<void>((r) => window.setTimeout(r, 550));
+        await new Promise<void>((r) => window.setTimeout(r, 450));
       }
     }
   };

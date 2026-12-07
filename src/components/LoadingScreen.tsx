@@ -347,8 +347,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     }
   }, [stats.loaded, displayProgress, onEnter]);
 
-  const isPaused = stats.connectionPaused && !stats.loaded;
-
   return (
     <div
       className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-350 ease-out ${
@@ -406,7 +404,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             style={{
               willChange: 'transform',
               animation: 'spin-tire 0.72s linear infinite',
-              animationPlayState: isPaused ? 'paused' : 'running',
             }}
           />
         </div>
@@ -414,11 +411,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         {/* Sleek Physical Motorsport Progress Track */}
         <div className="mt-2.5 h-1.5 w-40 overflow-hidden rounded-full bg-white/15 sm:w-48">
           <div
-            className={`h-full rounded-full transition-[width] duration-200 ease-out ${
-              isPaused
-                ? 'bg-amber-400'
-                : 'bg-gradient-to-r from-red-600 via-red-500 to-amber-300'
-            }`}
+            className="h-full rounded-full bg-gradient-to-r from-red-600 via-red-500 to-amber-300 transition-[width] duration-200 ease-out"
             style={{ width: `${displayProgress}%` }}
           />
         </div>
@@ -427,12 +420,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         <span className="mt-1.5 font-display text-xs sm:text-sm font-bold tabular-nums tracking-[0.2em] text-slate-100">
           {displayProgress}%
         </span>
-
-        {isPaused && (
-          <span className="mt-1 text-[11px] font-medium tracking-wide text-amber-300/95">
-            Connection paused — waiting for data...
-          </span>
-        )}
       </div>
     </div>
   );

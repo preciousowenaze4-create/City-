@@ -525,7 +525,7 @@ async function parseAndBakeTemplate(
   };
 
   for (let i = 0; i < meshes.length; i++) {
-    if (i > 0 && i % 140 === 0) {
+    if (i > 0 && i % 60 === 0) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
     }
 
@@ -677,8 +677,13 @@ async function parseAndBakeTemplate(
   const box = new THREE.Box3();
   const size = new THREE.Vector3();
 
+  let bucketIndex = 0;
   for (const bucket of buckets.values()) {
     if (bucket.geos.length === 0) continue;
+    if (bucketIndex > 0 && bucketIndex % 10 === 0) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    }
+    bucketIndex += 1;
 
     let finalGeos: THREE.BufferGeometry[];
     if (bucket.geos.length === 1) {
@@ -887,7 +892,7 @@ export function streamCustomDistricts(
   let disposed = false;
 
   const draco = new DRACOLoader();
-  draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+  draco.setDecoderPath('/draco/');
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
@@ -1023,6 +1028,16 @@ export function streamCustomDistricts(
     return desired;
   };
 
+  let parseChain: Promise<void> = Promise.resolve();
+  const enqueueParse = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = parseChain.then(task, task);
+    parseChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+
   const ensureMountedFromCache = async (spec: CustomDistrictSpec): Promise<void> => {
     if (disposed || activeInstances.has(spec.id)) return;
     const key = spec.dedupeKey;
@@ -1037,17 +1052,21 @@ export function streamCustomDistricts(
         let buffer: ArrayBuffer | null = await fetchGlbWithProgress(spec.url, {
           expectedBytes: expected,
           signal: abortController.signal,
+          allowOfflineSkip: true,
         });
-        if (disposed) return;
-        tpl = await parseAndBakeTemplate(
-          spec,
-          buffer,
-          loader,
-          maxAnisotropy,
-          isSoftwareGl,
-          isMobile,
-        );
+        if (!buffer || disposed) return;
+        const parsedBuffer = buffer;
         buffer = null;
+        tpl = await enqueueParse(() =>
+          parseAndBakeTemplate(
+            spec,
+            parsedBuffer,
+            loader,
+            maxAnisotropy,
+            isSoftwareGl,
+            isMobile,
+          ),
+        );
         if (disposed) {
           tpl.disposables.forEach((d) => d.dispose());
           return;
@@ -1153,11 +1172,7 @@ export function streamCustomDistricts(
         let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
           expectedBytes: expected,
           signal: abortController.signal,
-          onConnectionStateChange: (paused) => {
-            if (paused) pausedKeys.add(key);
-            else pausedKeys.delete(key);
-            emitPaused();
-          },
+          allowOfflineSkip: true,
           onProgress: (loaded, total) => {
             if (disposed) return;
             const totalForKey = total > 0 ? total : expected;
@@ -1174,17 +1189,29 @@ export function streamCustomDistricts(
 
         pausedKeys.delete(key);
         emitPaused();
-        downloadedUrls.add(primarySpec.url);
 
-        const tpl = await parseAndBakeTemplate(
-          primarySpec,
-          buffer,
-          loader,
-          maxAnisotropy,
-          isSoftwareGl,
-          isMobile,
-        );
+        if (!buffer) {
+          // Offline on first launch: enter world immediately and queue for automatic background download when online
+          backgroundQueue.push(groupSpecs);
+          bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
+          emitBootBytes();
+          continue;
+        }
+
+        downloadedUrls.add(primarySpec.url);
+        const parsedBuffer = buffer;
         buffer = null;
+
+        const tpl = await enqueueParse(() =>
+          parseAndBakeTemplate(
+            primarySpec,
+            parsedBuffer,
+            loader,
+            maxAnisotropy,
+            isSoftwareGl,
+            isMobile,
+          ),
+        );
         if (disposed) {
           tpl.disposables.forEach((d) => d.dispose());
           return;
@@ -1214,12 +1241,14 @@ export function streamCustomDistricts(
         for (let i = 0; i < groupSpecs.length; i++) {
           onDistrictError?.(groupSpecs[i].id, error);
         }
+        bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
+        emitBootBytes();
         markGroupDone(groupSpecs);
       }
     }
   };
 
-  // Pre-register any already-cached districts in IndexedDB so repeat visits render everything instantly!
+  // Pre-register and mount any already-cached districts in IndexedDB/CacheStorage so repeat/offline launches show everything immediately!
   const hydratePreCachedKeys = Promise.all(
     backgroundQueue.map(async (groupSpecs) => {
       const primary = groupSpecs[0];
@@ -1227,12 +1256,14 @@ export function streamCustomDistricts(
       if (cached && !disposed) {
         downloadedUrls.add(primary.url);
         markGroupDone(groupSpecs);
-        if (initialDesired.has(primary.id) || groupSpecs.some((s) => initialDesired.has(s.id))) {
-          for (let i = 0; i < groupSpecs.length; i++) {
-            if (initialDesired.has(groupSpecs[i].id)) {
-              void ensureMountedFromCache(groupSpecs[i]);
-            }
+        const mountPromises: Promise<void>[] = [];
+        for (let i = 0; i < groupSpecs.length; i++) {
+          if (initialDesired.has(groupSpecs[i].id)) {
+            mountPromises.push(ensureMountedFromCache(groupSpecs[i]));
           }
+        }
+        if (mountPromises.length > 0) {
+          await Promise.all(mountPromises);
         }
       }
     }),

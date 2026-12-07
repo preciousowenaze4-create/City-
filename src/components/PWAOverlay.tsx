@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { Download, Share, WifiOff, X } from 'lucide-react';
-import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { Download, Share, X } from 'lucide-react';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export const PWAOverlay: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const isOnline = useOnlineStatus();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   return (
@@ -31,14 +30,6 @@ export const PWAOverlay: React.FC = () => {
               <span>Add to Home</span>
             </button>
           )}
-        </div>
-      )}
-
-      {/* Offline indicator */}
-      {!isOnline && (
-        <div className="pointer-events-none fixed bottom-4 left-4 z-20 flex items-center gap-2 rounded-lg border border-amber-400/30 bg-slate-950/92 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-lg pb-safe">
-          <WifiOff className="h-3.5 w-3.5 text-amber-400" />
-          <span>Offline Mode</span>
         </div>
       )}
 
