@@ -145,6 +145,7 @@ export async function loadWorldAssets(
 ): Promise<WorldAssetBundle> {
   const draco = new DRACOLoader();
   draco.setDecoderPath('/draco/');
+  draco.preload();
 
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);

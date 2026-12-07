@@ -87,8 +87,8 @@ export class OpenWorldEngine {
   private isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  private timeMode: TimeMode = 'golden';
-  private timeOfDay = 16.85;
+  private timeMode: TimeMode = 'day';
+  private timeOfDay = 12.5;
   private weather: WeatherMode = 'clear';
   private activeZone: WorldZoneId;
   private currentArea: string;
@@ -134,9 +134,9 @@ export class OpenWorldEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.15 : 1.5),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = this.isMobile
@@ -371,7 +371,7 @@ export class OpenWorldEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.15 : 1.5),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2),
     );
   };
 
@@ -412,9 +412,6 @@ export class OpenWorldEngine {
     _camFlyTarget.copy(preset.target);
     this.isFlying = true;
     this.customDistricts?.prioritizeZone(zoneId);
-    if (zoneId === 'forest_mountains') {
-      this.weather = 'rainy';
-    }
     this.emitStats(true);
   }
 
@@ -429,25 +426,22 @@ export class OpenWorldEngine {
     this.emitStats(true);
   }
 
-  public setTimeMode(mode: TimeMode): void {
+  public setTimeMode(_mode: TimeMode): void {
     this.unlockAudioOnGesture();
-    this.timeMode = mode;
-    if (mode === 'golden') this.timeOfDay = 16.85;
-    else if (mode === 'day') this.timeOfDay = 12.5;
-    else if (mode === 'sunset') this.timeOfDay = 17.85;
-    else if (mode === 'night') this.timeOfDay = 22.5;
+    this.timeMode = 'day';
+    this.timeOfDay = 12.5;
     this.emitStats(true);
   }
 
-  public setTimeOfDay(hours: number): void {
-    this.timeMode = 'auto';
-    this.timeOfDay = ((hours % 24) + 24) % 24;
+  public setTimeOfDay(_hours: number): void {
+    this.timeMode = 'day';
+    this.timeOfDay = 12.5;
     this.emitStats(true);
   }
 
-  public setWeather(mode: WeatherMode): void {
+  public setWeather(_mode: WeatherMode): void {
     this.unlockAudioOnGesture();
-    this.weather = mode;
+    this.weather = 'clear';
     this.emitStats(true);
   }
 
@@ -506,7 +500,7 @@ export class OpenWorldEngine {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
     }
 
-    // Distance-cull custom districts hidden behind fog (>2350m) so draw calls remain fast at 60fps
+    // Wide skyline visibility culling (>3600m) so cities render before you get near them
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
@@ -518,8 +512,8 @@ export class OpenWorldEngine {
         const dz = child.position.z - cz;
         const maxDistSq =
           child.name === 'district_san_francisco' || child.name === 'district_london_city'
-            ? 2650 * 2650
-            : 2350 * 2350;
+            ? 4200 * 4200
+            : 3600 * 3600;
         child.visible = dx * dx + dz * dz <= maxDistSq;
       }
     }

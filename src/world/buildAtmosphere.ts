@@ -145,41 +145,45 @@ export function buildAtmosphere(
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
   scene.add(rainMesh);
 
-  // 4. Aggressive GTA V Golden-Hour / Outdoor Sun Lighting Rig
-  const hemiLight = new THREE.HemisphereLight(0x6db3f2, 0x6b553b, 0.72);
+  // 4. Crisp Bright Midday Sunlight Rig (Sharp outdoor daylight contrast)
+  const hemiLight = new THREE.HemisphereLight(0x7cc4ff, 0x6f5b42, 0.78);
   scene.add(hemiLight);
 
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xffca7a, 2.65);
-  sunLight.position.set(140, 130, 90);
+  const sunLight = new THREE.DirectionalLight(0xfff6e8, 2.85);
+  sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
   const shadowSize = isSoftwareGl || isMobile ? 1024 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 15;
-  sunLight.shadow.camera.far = 650;
-  const d = 160;
+  sunLight.shadow.camera.far = 680;
+  const d = 175;
   sunLight.shadow.camera.left = -d;
   sunLight.shadow.camera.right = d;
   sunLight.shadow.camera.top = d;
   sunLight.shadow.camera.bottom = -d;
-  sunLight.shadow.bias = -0.0004;
-  sunLight.shadow.normalBias = 0.03;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.025;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x7fb8f5, 0.44);
-  rimLight.position.set(-140, 75, -120);
+  const rimLight = new THREE.DirectionalLight(0x8ec5ff, 0.52);
+  rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
-  scene.background = new THREE.Color(0xa6d2f5);
-  scene.fog = new THREE.FogExp2(0xa6d2f5, 0.00024);
+  const dayZenith = new THREE.Color(0x1b65dc);
+  const dayHorizon = new THREE.Color(0xb4defc);
+  const daySun = new THREE.Color(0xfff6e8);
+
+  scene.background = dayHorizon.clone();
+  scene.fog = new THREE.FogExp2(0xb4defc, 0.0001);
 
   const update = (
-    hour: number,
-    weather: WeatherMode,
-    dt: number,
+    _hour: number,
+    _weather: WeatherMode,
+    _dt: number,
     cameraPos: THREE.Vector3,
     cityMaterials: {
       towerMaterial: THREE.MeshStandardMaterial;
@@ -190,138 +194,62 @@ export function buildAtmosphere(
       onAtmosphereUpdate?: (daylight: number, storm: number) => void;
     },
   ) => {
-    const hNorm = ((hour % 24) + 24) % 24;
-    const sunAngle = ((hNorm - 6) / 24) * Math.PI * 2;
-    const sunElev = Math.sin(sunAngle);
-    const sunX = Math.cos(sunAngle);
-    const sunZ = 0.34;
-
-    const isDaySide = sunElev >= -0.08;
-    const activeElev = isDaySide ? Math.max(sunElev, 0.08) : Math.max(-sunElev, 0.25);
-    const activeX = isDaySide ? sunX : -sunX;
+    // High crisp midday sun direction for sharp architectural silhouettes and bright surfaces
+    const sunX = 0.36;
+    const sunElev = 0.92;
+    const sunZ = 0.28;
 
     // Snap shadow camera center every 24m around the active viewport
     const snapX = Math.round(cameraPos.x / 24) * 24;
     const snapZ = Math.round(cameraPos.z / 24) * 24;
     sunLight.target.position.set(snapX, 0, snapZ);
     sunLight.position.set(
-      snapX + activeX * 195,
-      activeElev * 235,
+      snapX + sunX * 195,
+      sunElev * 245,
       snapZ + sunZ * 145,
     );
     skyMat.uniforms.uSunDir.value.set(sunX, sunElev, sunZ).normalize();
 
-    const daylight = THREE.MathUtils.smoothstep(sunElev, -0.15, 0.26);
-    const twilight = Math.max(0, 1 - Math.abs(sunElev) * 4.2);
-    // Aggressive California golden hour peaks when sun is low-to-mid afternoon (15:45 - 17:45) or morning
-    const goldenHour =
-      THREE.MathUtils.smoothstep(sunElev, 0.04, 0.24) *
-      (1 - THREE.MathUtils.smoothstep(sunElev, 0.38, 0.72));
-    const night = 1 - daylight;
-
-    const distValley = Math.hypot(
-      cameraPos.x - FOREST_VALLEY_CENTER.x,
-      cameraPos.z - FOREST_VALLEY_CENTER.z,
-    );
-    const nearValley = distValley < 360;
-    const storm = weather === 'rainy' ? 1 : nearValley ? 0.55 : 0;
-
-    _zenithColor.copy(_cNightZenith).lerp(_cDayZenith, daylight);
-    if (twilight > 0.05) {
-      _zenithColor.lerp(_cTwilightZenith, twilight * 0.42);
-    }
-
-    _horizonColor.copy(_cNightHorizon).lerp(_cDayHorizon, daylight);
-    if (goldenHour > 0.02) {
-      _horizonColor.lerp(_cGoldenHorizon, goldenHour * 0.55);
-    }
-    if (twilight > 0.05) {
-      _horizonColor.lerp(_cTwilightHorizon, twilight * 0.65);
-    }
-    if (storm > 0) {
-      _zenithColor.lerp(_cStormZenith, storm * 0.72);
-      _horizonColor.lerp(_cStormHorizon, storm * 0.75);
-    }
-
-    _sunColor.copy(_cMoonLight).lerp(_cDaySun, daylight);
-    if (goldenHour > 0.02) {
-      _sunColor.lerp(_cGoldenSun, goldenHour * 0.88);
-    }
-    if (twilight > 0.05) {
-      _sunColor.lerp(_cSunsetSun, twilight * 0.8);
-    }
+    _zenithColor.copy(dayZenith);
+    _horizonColor.copy(dayHorizon);
+    _sunColor.copy(daySun);
 
     skyMat.uniforms.uZenith.value.copy(_zenithColor);
     skyMat.uniforms.uHorizon.value.copy(_horizonColor);
     skyMat.uniforms.uSunGlow.value.copy(_sunColor);
-    skyMat.uniforms.uNightFactor.value = Math.max(night, storm * 0.65);
+    skyMat.uniforms.uNightFactor.value = 0;
 
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      const clearFog = THREE.MathUtils.lerp(0.00072, 0.00024, daylight);
-      scene.fog.density = clearFog + storm * 0.00075;
+      scene.fog.density = 0.0001;
     }
 
-    const nextStarOpacity = Math.max(0, (night - 0.35) / 0.65) * 0.92 * (1 - storm);
-    starMat.opacity = nextStarOpacity;
-    stars.visible = nextStarOpacity > 0.02;
+    starMat.opacity = 0;
+    stars.visible = false;
+    rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    const peakSun = 2.45 + goldenHour * 0.32;
-    sunLight.intensity = THREE.MathUtils.lerp(0.45, peakSun, daylight) * (1 - storm * 0.45);
+    sunLight.intensity = 2.85;
 
-    _hemiSky.copy(_cTwilightZenith).lerp(_cHemiDaySky, daylight);
-    _hemiGround.copy(_cNightHorizon).lerp(_cHemiDayGround, daylight);
+    _hemiSky.copy(_cHemiDaySky);
+    _hemiGround.copy(_cHemiDayGround);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = THREE.MathUtils.lerp(0.36, 0.72, daylight);
+    hemiLight.intensity = 0.78;
 
-    rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.48, daylight);
+    rimLight.intensity = 0.52;
 
-    // Animate Rain Streaks ONLY when Weather is rainy or camera is near Southwest Forest Valley
-    const rainActive = weather === 'rainy' || distValley < 460;
-    rainMesh.visible = rainActive;
-    if (rainActive) {
-      if (weather === 'rainy') {
-        rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
-      } else {
-        rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
-      }
-      const pos = rainGeo.attributes.position as THREE.BufferAttribute;
-      const arr = pos.array as Float32Array;
-      const dropSpeed = 58 * dt;
-      for (let i = 0; i < rainCount; i++) {
-        let y = rainSeeds[i * 3 + 1] - dropSpeed;
-        if (y < 0) y += 85;
-        rainSeeds[i * 3 + 1] = y;
-        const rx = rainSeeds[i * 3];
-        const rz = rainSeeds[i * 3 + 2];
-        const o = i * 6;
-        arr[o] = rx;
-        arr[o + 1] = y;
-        arr[o + 2] = rz;
-        arr[o + 3] = rx - 0.35;
-        arr[o + 4] = y - 2.8;
-        arr[o + 5] = rz - 0.15;
-      }
-      pos.needsUpdate = true;
-    }
-
-    // Automatic Night & Dusk Lighting
-    const nightLights = THREE.MathUtils.smoothstep(Math.max(night, storm * 0.6), 0.25, 0.75);
-    cityMaterials.towerMaterial.emissiveIntensity = 0.08 + nightLights * 1.15;
-    cityMaterials.streetLampGlowMaterial.emissiveIntensity =
-      0.08 + nightLights * 1.9;
-    cityMaterials.stationGlowMaterial.emissiveIntensity =
-      0.35 + nightLights * 1.45;
+    cityMaterials.towerMaterial.emissiveIntensity = 0.08;
+    cityMaterials.streetLampGlowMaterial.emissiveIntensity = 0.08;
+    cityMaterials.stationGlowMaterial.emissiveIntensity = 0.35;
     if (cityMaterials.windowGlowMaterial) {
-      cityMaterials.windowGlowMaterial.emissiveIntensity = 0.12 + nightLights * 1.15;
+      cityMaterials.windowGlowMaterial.emissiveIntensity = 0.12;
     }
     for (let i = 0; i < cityMaterials.raceFloodMaterials.length; i++) {
-      cityMaterials.raceFloodMaterials[i].emissiveIntensity = 0.12 + nightLights * 1.85;
+      cityMaterials.raceFloodMaterials[i].emissiveIntensity = 0.12;
     }
-    cityMaterials.onAtmosphereUpdate?.(daylight, storm);
+    cityMaterials.onAtmosphereUpdate?.(1, 0);
   };
 
   return {
