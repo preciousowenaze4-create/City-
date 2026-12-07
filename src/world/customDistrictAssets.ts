@@ -175,8 +175,11 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = 0.28;
   }
 
-  const maxColorDim = isSoftwareGl ? 512 : 1024;
-  const maxDataDim = isSoftwareGl ? 256 : 512;
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const maxColorDim = isSoftwareGl || isMobile ? 512 : 1024;
+  const maxDataDim = isSoftwareGl || isMobile ? 256 : 512;
 
   const colorTextures = [std.map, std.emissiveMap];
   for (let i = 0; i < colorTextures.length; i++) {
@@ -340,8 +343,14 @@ async function loadAndMergeTemplate(
   disposables: Set<{ dispose: () => void }>,
   onByteChunk?: (loaded: number, total: number) => void,
 ): Promise<PreparedDistrictTemplate> {
-  const buffer = await fetchGlbWithProgress(spec.url, expectedBytes, onByteChunk);
+  let buffer: ArrayBuffer | null = await fetchGlbWithProgress(
+    spec.url,
+    expectedBytes,
+    onByteChunk,
+  );
   const gltf = await parseGltfAsync(loader, buffer);
+  // Release raw GLB ArrayBuffer immediately so mobile PWA RAM never spikes
+  buffer = null;
   const rawScene = gltf.scene;
   rawScene.updateMatrixWorld(true);
 
@@ -750,10 +759,13 @@ export function streamCustomDistricts(
     }
   };
 
-  // Bounded 3-worker async queue prevents simultaneous peak JS heap / VRAM spikes across all 16 GLBs
+  // Use 1 worker on mobile Home-Screen PWAs (2 on desktop) so peak RAM stays safely below OS kill thresholds
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const queue = Array.from(specsByKey.values());
   let cursor = 0;
-  const WORKER_COUNT = 3;
+  const WORKER_COUNT = isMobile || isSoftwareGl ? 1 : 2;
 
   const runWorker = async () => {
     while (!disposed) {
