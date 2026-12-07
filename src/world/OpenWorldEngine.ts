@@ -153,8 +153,8 @@ export class OpenWorldEngine {
     ).texture;
     pmremGenerator.dispose();
 
-    // Near=1.0, Far=6500 covers the 5.6km San Andreas island + Pacific Ocean horizon cleanly
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 6500);
+    // Near=1.0, Far=7000 covers the 5.6km San Andreas island + Pacific Ocean horizon cleanly
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 7000);
     const startPreset = CAMERA_PRESETS[0];
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
@@ -168,7 +168,7 @@ export class OpenWorldEngine {
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 950;
+    this.controls.maxDistance = 1200;
     this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
     this.controls.update();
@@ -232,14 +232,14 @@ export class OpenWorldEngine {
 
       const updateCombinedProgress = () => {
         if (this.disposed || this.isLoaded) return;
-        const pct = Math.min(96, 3 + Math.round(localRatio * 22 + districtByteRatio * 71));
+        const pct = Math.min(96, 2 + Math.round(localRatio * 12 + districtByteRatio * 82));
         if (pct > this.loadProgress) {
           this.loadProgress = pct;
           this.emitStats(true);
         }
       };
 
-      // Stream & merge ALL 7 Supabase neighborhood GLBs concurrently with local world GLBs during the 1 -> 100 count
+      // Stream & merge ALL Supabase neighborhood/city/highway GLBs concurrently with local world GLBs during the 1 -> 100 count
       this.customDistricts = streamCustomDistricts({
         maxAnisotropy: this.maxAnisotropy,
         isSoftwareGl: this.isSoftwareGl,
@@ -490,6 +490,21 @@ export class OpenWorldEngine {
 
     if (this.crowd) {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
+    }
+
+    // Distance-cull custom districts hidden behind fog (>2350m) so draw calls remain fast at 60fps
+    if (this.isLoaded && this.customDistricts) {
+      const cx = this.camera.position.x;
+      const cz = this.camera.position.z;
+      const children = this.customDistricts.root.children;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        const dx = child.position.x - cx;
+        const dz = child.position.z - cz;
+        const maxDistSq =
+          child.name === 'district_san_francisco' ? 2650 * 2650 : 2350 * 2350;
+        child.visible = dx * dx + dz * dz <= maxDistSq;
+      }
     }
 
     const flySpeed = 58 * dt;

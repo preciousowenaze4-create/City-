@@ -1194,7 +1194,7 @@ export function buildRoadAndTerrain(
 
       float sanAndreasRadius(vec2 p) {
         float ang = atan(p.y, p.x);
-        return 1840.0 + sin(ang * 3.0 + 0.5) * 140.0 + cos(ang * 5.0 - 1.1) * 85.0 + sin(ang * 2.0 + 2.2) * 110.0;
+        return 2320.0 + sin(ang * 3.0 + 0.5) * 140.0 + cos(ang * 5.0 - 1.1) * 85.0 + sin(ang * 2.0 + 2.2) * 110.0;
       }
 
       void main() {
@@ -1230,24 +1230,24 @@ export function buildRoadAndTerrain(
   disposables.push(oceanGeo, waterMat);
 
   // Blue Island Connector Highway & Steel Arch Causeway Bridge
-  const approachGeo = new THREE.PlaneGeometry(590, 18);
+  const approachGeo = new THREE.PlaneGeometry(690, 18);
   approachGeo.rotateX(-Math.PI / 2);
   const approachMesh = new THREE.Mesh(approachGeo, highwayMatEW);
-  approachMesh.position.set(535, 0.16, BLUE_ISLAND.bridgeZ);
+  approachMesh.position.set(585, 0.16, BLUE_ISLAND.bridgeZ);
   approachMesh.receiveShadow = true;
   root.add(approachMesh);
 
   const bridgeLen = 235;
   const bridgeDeckGeo = new THREE.BoxGeometry(bridgeLen, 1.2, 18);
   const bridgeDeck = new THREE.Mesh(bridgeDeckGeo, highwayMatEW);
-  bridgeDeck.position.set(930, 3.1, BLUE_ISLAND.bridgeZ);
+  bridgeDeck.position.set(1030, 3.1, BLUE_ISLAND.bridgeZ);
   bridgeDeck.castShadow = !isSoftwareGl;
   bridgeDeck.receiveShadow = true;
   root.add(bridgeDeck);
 
   const bPierGeo = new THREE.CylinderGeometry(1.1, 1.3, 11, 10);
   const archGeo = new THREE.TorusGeometry(32, 0.7, 8, 28, Math.PI);
-  for (let bx = 835; bx <= 1025; bx += 46) {
+  for (let bx = 935; bx <= 1125; bx += 46) {
     [-7.5, 7.5].forEach((bz) => {
       const p = new THREE.Mesh(bPierGeo, concreteMat);
       p.position.set(bx, -2.5, BLUE_ISLAND.bridgeZ + bz);
@@ -1256,7 +1256,7 @@ export function buildRoadAndTerrain(
   }
   [-8.6, 8.6].forEach((az) => {
     const arch = new THREE.Mesh(archGeo, steelDarkMat);
-    arch.position.set(930, 3.5, BLUE_ISLAND.bridgeZ + az);
+    arch.position.set(1030, 3.5, BLUE_ISLAND.bridgeZ + az);
     root.add(arch);
   });
 
@@ -1401,6 +1401,22 @@ export function buildRoadAndTerrain(
   // Taco Crossroads (128, 912): connect internal 2x2 crossroads into X=0 and Z=780
   addTarConnector(18, 895, 46, STREET_WIDTH, 'ew', 0.24, false);
   addTarConnector(148, 795, 40, STREET_WIDTH, 'ns', 0.24, false);
+
+  // Civic Art Gallery (540, -160): front entrance avenue into City 2 Z=-80
+  addTarConnector(540, -104, 56, STREET_WIDTH, 'ns', 0.22, false);
+
+  // Emerald Metro (1240, 260) & American Crossroads (920, 620) East Corridor
+  addTarConnector(1050, 260, 220, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(1080, 130, 260, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(1080, 390, 260, STREET_WIDTH, 'ns', 0.21, true);
+
+  // Night Forest Parkway (-980..-688, 1120): connect west end north to Rainy Village & east to South Coast Highway
+  addTarConnector(-940, 995, 250, STREET_WIDTH, 'ns', 0.18, true);
+  addTarConnector(-580, 1120, 140, STREET_WIDTH, 'ew', 0.2, false);
+
+  // Neon Asian City (-970, -855) & San Francisco (-1460, -1280) Bayfront approaches
+  addTarConnector(-970, -765, 95, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(-1320, -1030, 150, STREET_WIDTH, 'ns', 0.21, true);
 
   return {
     root,

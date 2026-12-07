@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { fetchGlbWithProgress } from './glbCache';
 import {
   CUSTOM_DISTRICTS,
   type CustomDistrictSpec,
@@ -33,7 +34,7 @@ interface PreparedDistrictTemplate {
   }>;
 }
 
-// Known exact byte sizes for the 6 unique Supabase district GLBs so 1..100 progress is smooth even if lengthComputable is false
+// Known exact byte sizes across all 16 unique Supabase GLBs so 1..100 progress is smooth and accurate
 const EXPECTED_BYTES: Record<string, number> = {
   burgerpiz: 11_956_532,
   diner: 9_355_968,
@@ -41,7 +42,66 @@ const EXPECTED_BYTES: Record<string, number> = {
   laundry_props: 6_311_948,
   tacos: 12_084_892,
   trailer_park: 19_554_384,
+  forest_night_road: 29_086_420,
+  american_road: 16_094_392,
+  american_intersection: 31_485_536,
+  cider_house: 36_241_852,
+  art_gallery: 23_246_668,
+  asian_city: 42_715_456,
+  beautiful_city: 43_393_088,
+  san_francisco: 21_837_928,
+  city_building: 6_567_096,
+  city_scene: 45_259_500,
 };
+
+const processedTextures = new WeakSet<THREE.Texture>();
+
+function getImageSize(img: unknown): { w: number; h: number } | null {
+  if (!img || typeof img !== 'object') return null;
+  const candidate = img as { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number };
+  const w = candidate.naturalWidth || candidate.width || 0;
+  const h = candidate.naturalHeight || candidate.height || 0;
+  return w > 0 && h > 0 ? { w, h } : null;
+}
+
+function downscaleTextureIfOversized(
+  tex: THREE.Texture,
+  maxDim: number,
+): void {
+  if (processedTextures.has(tex)) return;
+  processedTextures.add(tex);
+
+  const size = getImageSize(tex.image);
+  if (!size) return;
+
+  const peak = Math.max(size.w, size.h);
+  if (peak <= maxDim) return;
+
+  const scale = maxDim / peak;
+  const targetW = Math.max(1, Math.round(size.w * scale));
+  const targetH = Math.max(1, Math.round(size.h * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  try {
+    ctx.drawImage(tex.image as CanvasImageSource, 0, 0, targetW, targetH);
+    const prevImg = tex.image as { close?: () => void } | null;
+    if (prevImg && typeof ImageBitmap !== 'undefined' && prevImg instanceof ImageBitmap) {
+      prevImg.close();
+    }
+    // Preserve colorSpace, wrapS/T, repeat, offset, rotation, center for KHR_texture_transform
+    tex.image = canvas;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.needsUpdate = true;
+  } catch {
+    // Keep original texture if canvas draw fails
+  }
+}
 
 function getHierarchicalName(obj: THREE.Object3D): string {
   const parts: string[] = [];
@@ -61,6 +121,12 @@ function shouldSkipMesh(
   const fullName = getHierarchicalName(mesh);
   if (/background/i.test(fullName)) {
     return true;
+  }
+
+  if (dedupeKey === 'san_francisco') {
+    if (/water|island|coin|zone/i.test(fullName)) {
+      return true;
+    }
   }
 
   if (dedupeKey === 'trailer_park') {
@@ -84,6 +150,7 @@ function shouldSkipMesh(
 function sanitizeAndCollectMaterial(
   mat: THREE.Material,
   maxAnisotropy: number,
+  isSoftwareGl: boolean,
   disposables: Set<{ dispose: () => void }>,
 ): THREE.Material {
   disposables.add(mat);
@@ -108,13 +175,25 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = 0.28;
   }
 
-  const textures = [
-    std.map,
+  const maxColorDim = isSoftwareGl ? 512 : 1024;
+  const maxDataDim = isSoftwareGl ? 256 : 512;
+
+  const colorTextures = [std.map, std.emissiveMap];
+  for (let i = 0; i < colorTextures.length; i++) {
+    const tex = colorTextures[i];
+    if (tex) {
+      downscaleTextureIfOversized(tex, maxColorDim);
+      tex.anisotropy = Math.min(maxAnisotropy, 4);
+      tex.needsUpdate = true;
+      disposables.add(tex);
+    }
+  }
+
+  const dataTextures = [
     std.normalMap,
     std.roughnessMap,
     std.metalnessMap,
     std.aoMap,
-    std.emissiveMap,
     std.bumpMap,
     std.alphaMap,
     std.clearcoatMap,
@@ -123,10 +202,11 @@ function sanitizeAndCollectMaterial(
     std.specularColorMap,
     std.transmissionMap,
   ];
-  for (let i = 0; i < textures.length; i++) {
-    const tex = textures[i];
+  for (let i = 0; i < dataTextures.length; i++) {
+    const tex = dataTextures[i];
     if (tex) {
-      tex.anisotropy = Math.min(maxAnisotropy, 4);
+      downscaleTextureIfOversized(tex, maxDataDim);
+      tex.anisotropy = Math.min(maxAnisotropy, 2);
       tex.needsUpdate = true;
       disposables.add(tex);
     }
@@ -245,15 +325,23 @@ function prepareBakedGeometry(
   return nonIdx;
 }
 
+function parseGltfAsync(loader: GLTFLoader, buffer: ArrayBuffer): Promise<GLTF> {
+  return new Promise((resolve, reject) => {
+    loader.parse(buffer, '', resolve, reject);
+  });
+}
+
 async function loadAndMergeTemplate(
   spec: CustomDistrictSpec,
   loader: GLTFLoader,
+  expectedBytes: number,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   disposables: Set<{ dispose: () => void }>,
-  onDownloadProgress?: (evt: ProgressEvent<EventTarget>) => void,
+  onByteChunk?: (loaded: number, total: number) => void,
 ): Promise<PreparedDistrictTemplate> {
-  const gltf = await loader.loadAsync(spec.url, onDownloadProgress);
+  const buffer = await fetchGlbWithProgress(spec.url, expectedBytes, onByteChunk);
+  const gltf = await parseGltfAsync(loader, buffer);
   const rawScene = gltf.scene;
   rawScene.updateMatrixWorld(true);
 
@@ -267,6 +355,8 @@ async function loadAndMergeTemplate(
   >();
 
   const meshBox = new THREE.Box3();
+  const overallBox = new THREE.Box3();
+  const sfCoreBox = new THREE.Box3();
   const meshes: THREE.Mesh[] = [];
   const sourceGeos = new Set<THREE.BufferGeometry>();
 
@@ -275,6 +365,19 @@ async function loadAndMergeTemplate(
       meshes.push(obj as THREE.Mesh);
     }
   });
+
+  const recordBoundingBoxes = (baked: THREE.BufferGeometry, fullName: string) => {
+    baked.computeBoundingBox();
+    if (!baked.boundingBox) return;
+    overallBox.union(baked.boundingBox);
+    if (
+      spec.centerMode === 'sfCore' &&
+      /road|building|pavement|house|park/i.test(fullName) &&
+      !/bridge/i.test(fullName)
+    ) {
+      sfCoreBox.union(baked.boundingBox);
+    }
+  };
 
   for (let i = 0; i < meshes.length; i++) {
     if (i > 0 && i % 140 === 0) {
@@ -289,7 +392,7 @@ async function loadAndMergeTemplate(
     }
 
     const fullName = getHierarchicalName(mesh);
-    const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor/i.test(
+    const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement/i.test(
       fullName,
     );
 
@@ -307,7 +410,7 @@ async function loadAndMergeTemplate(
       for (let g = 0; g < geo.groups.length; g++) {
         const grp = geo.groups[g];
         const mat = mats[grp.materialIndex ?? 0] ?? primaryMat;
-        sanitizeAndCollectMaterial(mat, maxAnisotropy, disposables);
+        sanitizeAndCollectMaterial(mat, maxAnisotropy, isSoftwareGl, disposables);
         const start = grp.start;
         const end = Math.min(idxCount, grp.start + grp.count);
         if (end <= start) continue;
@@ -339,6 +442,7 @@ async function loadAndMergeTemplate(
         subGeo.dispose();
         if (!baked) continue;
 
+        recordBoundingBoxes(baked, fullName);
         const key = `${mat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
         let bucket = buckets.get(key);
         if (!bucket) {
@@ -349,9 +453,11 @@ async function loadAndMergeTemplate(
       }
       nonIdxFull.dispose();
     } else {
-      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, disposables);
+      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, disposables);
       const baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
+
+      recordBoundingBoxes(baked, fullName);
       const key = `${primaryMat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
       let bucket = buckets.get(key);
       if (!bucket) {
@@ -363,6 +469,27 @@ async function loadAndMergeTemplate(
   }
 
   sourceGeos.forEach((g) => g.dispose());
+
+  let offsetX = 0;
+  let offsetY = 0;
+  let offsetZ = 0;
+  if (spec.centerMode === 'bboxMinY' && !overallBox.isEmpty()) {
+    offsetX = -(overallBox.min.x + overallBox.max.x) * 0.5;
+    offsetY = -overallBox.min.y;
+    offsetZ = -(overallBox.min.z + overallBox.max.z) * 0.5;
+  } else if (spec.centerMode === 'bboxZeroY' && !overallBox.isEmpty()) {
+    offsetX = -(overallBox.min.x + overallBox.max.x) * 0.5;
+    offsetY = -(spec.groundY ?? 0);
+    offsetZ = -(overallBox.min.z + overallBox.max.z) * 0.5;
+  } else if (spec.centerMode === 'sfCore' && !overallBox.isEmpty()) {
+    const core = sfCoreBox.isEmpty() ? overallBox : sfCoreBox;
+    offsetX = -(core.min.x + core.max.x) * 0.5;
+    offsetY = -(spec.groundY ?? 42.0);
+    offsetZ = -(core.min.z + core.max.z) * 0.5;
+  }
+
+  const needsTranslate =
+    Math.abs(offsetX) > 1e-4 || Math.abs(offsetY) > 1e-4 || Math.abs(offsetZ) > 1e-4;
 
   const parts: PreparedDistrictTemplate['parts'] = [];
   const box = new THREE.Box3();
@@ -387,6 +514,9 @@ async function loadAndMergeTemplate(
 
     for (let j = 0; j < finalGeos.length; j++) {
       const partGeo = finalGeos[j];
+      if (needsTranslate) {
+        partGeo.translate(offsetX, offsetY, offsetZ);
+      }
       partGeo.computeBoundingBox();
       partGeo.computeBoundingSphere();
       if (partGeo.boundingBox) {
@@ -423,6 +553,23 @@ function addLocalEdgeCompletionProps(
   dedupeKey: string,
   disposables: Set<{ dispose: () => void }>,
 ): void {
+  const addApron = (w: number, d: number, x: number, y: number, z: number, color: number) => {
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.88,
+      metalness: 0.03,
+      envMapIntensity: 0.16,
+    });
+    const geo = new THREE.PlaneGeometry(w, d);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    disposables.add(mat);
+    disposables.add(geo);
+  };
+
   if (dedupeKey === 'laundry_main') {
     const roadMat = new THREE.MeshStandardMaterial({
       color: 0x393d44,
@@ -456,35 +603,30 @@ function addLocalEdgeCompletionProps(
     disposables.add(bridgeGeo);
     disposables.add(curbGeo);
   } else if (dedupeKey === 'diner') {
-    const apronMat = new THREE.MeshStandardMaterial({
-      color: 0x3f434a,
-      roughness: 0.84,
-      metalness: 0.04,
-      envMapIntensity: 0.2,
-    });
-    const apronGeo = new THREE.PlaneGeometry(98, 12.0);
-    apronGeo.rotateX(-Math.PI / 2);
-    const apron = new THREE.Mesh(apronGeo, apronMat);
-    apron.position.set(0, -0.095, 17.5);
-    apron.receiveShadow = true;
-    group.add(apron);
-    disposables.add(apronMat);
-    disposables.add(apronGeo);
+    addApron(98, 12.0, 0, -0.095, 17.5, 0x3f434a);
   } else if (dedupeKey === 'laundry_props') {
-    const grassMat = new THREE.MeshStandardMaterial({
-      color: 0x627747,
-      roughness: 0.92,
-      metalness: 0.02,
-      envMapIntensity: 0.14,
-    });
-    const grassGeo = new THREE.PlaneGeometry(96, 98);
-    grassGeo.rotateX(-Math.PI / 2);
-    const grass = new THREE.Mesh(grassGeo, grassMat);
-    grass.position.set(-16, -0.155, -8);
-    grass.receiveShadow = true;
-    group.add(grass);
-    disposables.add(grassMat);
-    disposables.add(grassGeo);
+    addApron(96, 98, -16, -0.155, -8, 0x627747);
+  } else if (dedupeKey === 'asian_city') {
+    // scale = 8.6, raw size ~18.2 x 10.1 -> ~156m x 87m city pad
+    addApron(22.5, 14.0, 0, -0.015, 0, 0x373b42);
+  } else if (dedupeKey === 'beautiful_city') {
+    // scale = 9.2, raw size ~17.1 x 11.9 -> ~157m x 109m metro pad
+    addApron(20.5, 15.0, 0, -0.015, 0, 0x3a3e45);
+  } else if (dedupeKey === 'city_scene') {
+    // scale = 1.08, raw size ~103.5 x 143.3
+    addApron(118, 158, 0, -0.04, 0, 0x3b3f46);
+  } else if (dedupeKey === 'city_building') {
+    // scale = 0.34, raw size ~109.9 x 148.4
+    addApron(140, 176, 0, -0.05, 0, 0xc2b7a3);
+  } else if (dedupeKey === 'art_gallery') {
+    // scale = 2.35, raw size ~30.6 x 15.1 -> ~72m x 35m gallery plaza
+    addApron(40, 24, 0, -0.03, 0, 0xcabca6);
+  } else if (dedupeKey === 'cider_house') {
+    // scale = 4.8, raw size ~6.0 x 5.1 -> ~29m x 25m stone yard
+    addApron(9.5, 8.5, 0, -0.02, 0, 0x72695b);
+  } else if (dedupeKey === 'forest_night_road') {
+    // scale = 7.8, raw size ~19.24 x 9.82 -> seamless forest shoulder
+    addApron(19.6, 11.8, 0, -0.022, 0, 0x3b482f);
   }
 }
 
@@ -569,13 +711,13 @@ export function streamCustomDistricts(
     primarySpec: CustomDistrictSpec,
   ): Promise<PreparedDistrictTemplate> => {
     const key = primarySpec.dedupeKey;
-    const handleProgress = (evt: ProgressEvent<EventTarget>) => {
+    const expected = totalBytesByKey.get(key) ?? 10_000_000;
+    const handleByteChunk = (loaded: number, total: number) => {
       if (disposed) return;
-      const expected = totalBytesByKey.get(key) ?? 10_000_000;
-      const totalForKey = evt.lengthComputable && evt.total > 0 ? evt.total : expected;
+      const totalForKey = total > 0 ? total : expected;
       totalBytesByKey.set(key, totalForKey);
-      // Reserve 8% of each asset's byte budget for DRACO decode + geometry baking
-      const clampedLoaded = Math.min(totalForKey * 0.92, evt.loaded * 0.92);
+      // Reserve 8% of each asset's byte budget for DRACO decode + geometry merging
+      const clampedLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
       const prev = loadedBytesByKey.get(key) ?? 0;
       if (clampedLoaded > prev) {
         loadedBytesByKey.set(key, clampedLoaded);
@@ -587,59 +729,72 @@ export function streamCustomDistricts(
       return await loadAndMergeTemplate(
         primarySpec,
         loader,
+        expected,
         maxAnisotropy,
         isSoftwareGl,
         disposables,
-        handleProgress,
+        handleByteChunk,
       );
     } catch {
       if (disposed) throw new Error('Disposed');
-      await new Promise<void>((r) => window.setTimeout(r, 350));
+      await new Promise<void>((r) => window.setTimeout(r, 400));
       return loadAndMergeTemplate(
         primarySpec,
         loader,
+        expected,
         maxAnisotropy,
         isSoftwareGl,
         disposables,
-        handleProgress,
+        handleByteChunk,
       );
     }
   };
 
-  const loadPromises = Array.from(specsByKey.values()).map(async (groupSpecs) => {
-    const primarySpec = groupSpecs[0];
-    const key = primarySpec.dedupeKey;
-    try {
-      const template = await loadWithRetry(primarySpec);
-      if (disposed) return;
+  // Bounded 3-worker async queue prevents simultaneous peak JS heap / VRAM spikes across all 16 GLBs
+  const queue = Array.from(specsByKey.values());
+  let cursor = 0;
+  const WORKER_COUNT = 3;
 
-      loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
-      emitBytes();
+  const runWorker = async () => {
+    while (!disposed) {
+      const idx = cursor++;
+      if (idx >= queue.length) break;
+      const groupSpecs = queue[idx];
+      const primarySpec = groupSpecs[0];
+      const key = primarySpec.dedupeKey;
 
-      for (let i = 0; i < groupSpecs.length; i++) {
+      try {
+        const template = await loadWithRetry(primarySpec);
         if (disposed) return;
-        const spec = groupSpecs[i];
-        const districtGroup = instantiateDistrictGroup(spec, template, disposables);
-        root.add(districtGroup);
-        completedCount += 1;
-        onDistrictReady(spec.id, districtGroup);
-        onProgress?.(completedCount, totalCount);
-      }
-    } catch (err) {
-      // Never block world entry if a single remote asset fails after retry
-      loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
-      emitBytes();
-      const error =
-        err instanceof Error ? err : new Error(`Failed loading ${primarySpec.label}`);
-      for (let i = 0; i < groupSpecs.length; i++) {
-        completedCount += 1;
-        onDistrictError?.(groupSpecs[i].id, error);
-        onProgress?.(completedCount, totalCount);
+
+        loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
+        emitBytes();
+
+        for (let i = 0; i < groupSpecs.length; i++) {
+          if (disposed) return;
+          const spec = groupSpecs[i];
+          const districtGroup = instantiateDistrictGroup(spec, template, disposables);
+          root.add(districtGroup);
+          completedCount += 1;
+          onDistrictReady(spec.id, districtGroup);
+          onProgress?.(completedCount, totalCount);
+        }
+      } catch (err) {
+        loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
+        emitBytes();
+        const error =
+          err instanceof Error ? err : new Error(`Failed loading ${primarySpec.label}`);
+        for (let i = 0; i < groupSpecs.length; i++) {
+          completedCount += 1;
+          onDistrictError?.(groupSpecs[i].id, error);
+          onProgress?.(completedCount, totalCount);
+        }
       }
     }
-  });
+  };
 
-  const waitUntilReady = Promise.allSettled(loadPromises).then(() => {
+  const workerPromises = Array.from({ length: WORKER_COUNT }, () => runWorker());
+  const waitUntilReady = Promise.allSettled(workerPromises).then(() => {
     draco.dispose();
   });
 

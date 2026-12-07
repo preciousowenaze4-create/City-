@@ -699,34 +699,8 @@ export function buildCitiesAndStation(
         const distCore = Math.hypot(cx - coreCenterX, cz - coreCenterZ);
         const isCore = distCore < 150;
 
-        if (isCore && blockHash > 0.38) {
-          // Downtown Skyscraper Block
-          const h1 = 34 + ((blockHash * 52) % 48);
-          const h2 = 26 + ((blockHash * 63) % 36);
-          const tints = [0xdbeafe, 0xe2e8f0, 0xf1f5f9, 0xcbd5e1];
-          towerSpecs.push({
-            x: cx - 10,
-            z: cz - 9,
-            w: 15.5,
-            h: h1,
-            d: 15.5,
-            tint: tints[(xi + zi) % tints.length],
-          });
-          towerSpecs.push({
-            x: cx + 10,
-            z: cz + 9,
-            w: 14.5,
-            h: h2,
-            d: 14.5,
-            tint: tints[(xi + zi + 1) % tints.length],
-          });
-          californiaPalmTransforms.push(
-            { x: cx - 23, y: 0.36, z: cz + 23, rotY: blockHash * 6, scale: 0.95 },
-            { x: cx + 23, y: 0.36, z: cz - 23, rotY: blockHash * 4, scale: 1.08 },
-          );
-          trashcanTransforms.push({ x: cx - 24, y: 0.36, z: cz - 24, rotY: 0, scale: 1.0 });
-        } else if (isCore || blockHash > 0.56) {
-          // Mid-rise Urban Commercial Row + Palms
+        if (isCore || blockHash > 0.56) {
+          // Real 3D Mid-rise Urban Commercial Row + Palms (boxy procedural towers replaced by City234 GLBs)
           const b1 = (xi + zi) % buildingTransforms.length;
           const b2 = (xi + zi + 2) % buildingTransforms.length;
           buildingTransforms[b1].push({
@@ -1128,7 +1102,14 @@ export function buildCitiesAndStation(
     (Math.abs(z - 679) < 12.5 && x >= -105 && x <= 5) ||
     (Math.abs(z - -130) < 12.5 && x >= 695 && x <= 770) ||
     (Math.abs(z - 895) < 12.5 && x >= -5 && x <= 48) ||
-    (Math.abs(x - 148) < 12.5 && z >= 775 && z <= 825);
+    (Math.abs(x - 148) < 12.5 && z >= 775 && z <= 825) ||
+    (Math.abs(x - 540) < 12.5 && z >= -138 && z <= -75) ||
+    (Math.abs(z - 260) < 12.5 && x >= 935 && x <= 1165) ||
+    (Math.abs(x - 1080) < 12.5 && z >= -5 && z <= 530) ||
+    (Math.abs(x - -940) < 12.5 && z >= 865 && z <= 1125) ||
+    (Math.abs(z - 1120) < 14.5 && x >= -1060 && x <= -510) ||
+    (Math.abs(x - -970) < 12.5 && z >= -815 && z <= -715) ||
+    (Math.abs(x - -1320) < 12.5 && z >= -1110 && z <= -950);
 
   // Route 66 Diner: replace stripped cardboard Background_Trees with dense living 3D backdrop trees & palms
   for (let i = 0; i < 14; i++) {
@@ -1222,8 +1203,11 @@ export function buildCitiesAndStation(
     return false;
   };
 
-  // Framing bushes, palms & natural trees around the outer edges of all 7 Custom GLB Districts
+  // Framing bushes, palms, streetlights & natural trees around all Custom GLB Districts
   CUSTOM_DISTRICTS.forEach((d, dIdx) => {
+    // Skip roadway segments so we don't block cars/lanes on american_road / forest_road
+    if (d.dedupeKey === 'american_road' || d.dedupeKey === 'american_intersection') return;
+
     const w = d.clearMaxX - d.clearMinX;
     const depth = d.clearMaxZ - d.clearMinZ;
     const inset = d.id === 'diner' || d.id === 'laundry_props' ? 14 : 6;
@@ -1231,7 +1215,7 @@ export function buildCitiesAndStation(
     const maxX = d.clearMaxX - inset;
     const minZ = d.clearMinZ + inset;
     const maxZ = d.clearMaxZ - inset;
-    const perimeterSteps = 14;
+    const perimeterSteps = d.dedupeKey === 'san_francisco' ? 22 : 14;
     for (let s = 0; s < perimeterSteps; s++) {
       const t = s / (perimeterSteps - 1);
       const edgePoints: Array<[number, number, number]> = [
@@ -1242,6 +1226,7 @@ export function buildCitiesAndStation(
       ];
       edgePoints.forEach(([px, pz, rot], eIdx) => {
         if (isOnDistrictRoadSpur(px, pz) || isNearCityGridRoad(px, pz)) return;
+        if (d.dedupeKey === 'forest_night_road' && eIdx >= 2) return;
         if (w > 220 && depth > 220 && s % 2 === 1) return;
         const idxSum = dIdx * 31 + s * 7 + eIdx;
         if (idxSum % 2 === 0) {
@@ -1253,7 +1238,15 @@ export function buildCitiesAndStation(
             scale: 1.35 + (s % 3) * 0.18,
           });
         }
-        if (idxSum % 4 === 0) {
+        if (d.dedupeKey === 'forest_night_road' || d.dedupeKey === 'cider_house') {
+          glbTreeTransforms[idxSum % glbTreeTransforms.length].push({
+            x: px,
+            y: 0.14,
+            z: pz,
+            rotY: s * 1.1,
+            scale: 1.2 + (s % 3) * 0.15,
+          });
+        } else if (idxSum % 4 === 0) {
           californiaPalmTransforms.push({
             x: px,
             y: 0.14,
@@ -1273,6 +1266,20 @@ export function buildCitiesAndStation(
       });
     }
   });
+
+  // East Metro Corridor streetlights & palms (towards Emerald Metro & American Crossroads)
+  for (let z = 30; z <= 480; z += 45) {
+    flutedPoleTransforms.push({ x: 1070, y: 0.22, z, rotY: 0, scale: 1.04 });
+    californiaPalmTransforms.push({ x: 1093, y: 0.2, z: z + 20, rotY: z * 0.2, scale: 1.04 });
+  }
+  // Rainy Village -> Night Forest Parkway connector trees & streetlamps
+  for (let z = 885; z <= 1075; z += 38) {
+    flutedPoleTransforms.push({ x: -950, y: 0.2, z, rotY: 0, scale: 1.0 });
+    glbTreeTransforms[Math.abs(z) % glbTreeTransforms.length].push(
+      { x: -956, y: 0.14, z: z + 14, rotY: z * 0.2, scale: 1.18 },
+      { x: -924, y: 0.14, z: z - 12, rotY: z * 0.3, scale: 1.22 },
+    );
+  }
 
   // ============================================================================
   // 8. INSTANCED DOWNTOWN SKYSCRAPERS
@@ -1326,14 +1333,14 @@ export function buildCitiesAndStation(
   const procCrownTransforms: ModelTransform[] = [];
   const foliagePalette = [0x3b6324, 0x4b742b, 0x2f531e, 0x597d31, 0x436827];
 
-  const totalForestSamples = 2400;
+  const totalForestSamples = 2700;
   for (let i = 0; i < totalForestSamples; i++) {
     const r1 = Math.abs(Math.sin(i * 12.9898 + 4.1414) * 43758.5453) % 1;
     const r2 = Math.abs(Math.sin(i * 78.233 + 1.928) * 29481.7123) % 1;
     const r3 = Math.abs(Math.sin(i * 45.164 + 8.311) * 19283.4129) % 1;
 
-    const tx = (r1 * 2 - 1) * 2050;
-    const tz = (r2 * 2 - 1) * 2050;
+    const tx = (r1 * 2 - 1) * 2350;
+    const tz = (r2 * 2 - 1) * 2350;
 
     if (isOnPavedSurface(tx, tz, 6.0) || isInClearedHouseZone(tx, tz, 12)) continue;
     const inCity1 = tx >= -960 && tx <= -440 && tz >= -260 && tz <= 260;

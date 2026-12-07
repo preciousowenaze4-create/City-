@@ -1,9 +1,24 @@
 import * as THREE from 'three';
 
 export type WorldZoneId =
-  | 'vespucci'
-  | 'burgerpiz'
   | 'diner'
+  | 'vespucci'
+  | 'san_francisco'
+  | 'asian_city'
+  | 'beautiful_city'
+  | 'city_scene'
+  | 'city_building_c2'
+  | 'city_building_c3'
+  | 'city_building_s4'
+  | 'art_gallery'
+  | 'cider_house'
+  | 'american_intersection'
+  | 'american_road_1'
+  | 'american_road_2'
+  | 'forest_road_1'
+  | 'forest_road_2'
+  | 'forest_road_3'
+  | 'burgerpiz'
   | 'tacos'
   | 'trailer_park'
   | 'laundry'
@@ -36,7 +51,7 @@ export const STREET_WIDTH = 16;
 export const SIDEWALK_WIDTH = 4.2;
 
 // ============================================================================
-// MAJOR CITY ROAD GRIDS (4 FULL CITIES / STATES)
+// MAJOR CITY ROAD GRIDS (CORE CITIES + NEW EXPANDED METROS)
 // ============================================================================
 
 // City 1 (Vespucci West & Central Garage #1) centered around (-700, 0)
@@ -56,7 +71,7 @@ export const STATE4_X_ROADS = [-240, -160, -80, 0, 80, 160, 240] as const;
 export const STATE4_Z_ROADS = [540, 620, 700, 780, 860, 940, 1020] as const;
 
 // ============================================================================
-// SWEEPING CURVED LOS SANTOS BOULEVARDS & COASTAL FREEWAY LOOPS
+// SWEEPING CURVED GTA / CPM LOS SANTOS BOULEVARDS & COASTAL FREEWAY LOOPS
 // ============================================================================
 
 // Vespucci / Del Perro Curved Coastal Boulevard (sweeping curves + beach townhouses)
@@ -87,11 +102,11 @@ export const LA_PUERTA_LOOP_POINTS: ReadonlyArray<[number, number]> = [
   [-360, 140],
 ];
 
-// Vinewood Hills Scenic Curved Parkway (North / Northwest rolling foothills)
+// Vinewood Hills Scenic Curved Parkway (North / Northwest rolling foothills -> Chinatown & San Francisco)
 export const VINEWOOD_PARKWAY_POINTS: ReadonlyArray<[number, number]> = [
   [-940, -240],
   [-1060, -520],
-  [-960, -820],
+  [-960, -720],
   [-680, -1060],
   [-340, -1180],
   [0, -1120],
@@ -102,18 +117,31 @@ export const VINEWOOD_PARKWAY_POINTS: ReadonlyArray<[number, number]> = [
   [700, -240],
 ];
 
-// Southern San Andreas Coastal Highway (connects Rainy Village -> South Harbor -> East Coast)
+// Northwest Bayfront Highway (connects Chinatown -> San Francisco Bay -> Vespucci West)
+export const BAYFRONT_PARKWAY_POINTS: ReadonlyArray<[number, number]> = [
+  [-960, -720],
+  [-1140, -920],
+  [-1320, -980],
+  [-1640, -880],
+  [-1660, -560],
+  [-1460, -340],
+  [-1160, -340],
+];
+
+// Southern & Eastern San Andreas Coastal Highway (Forest Parkway -> Harbor -> American Crossroads -> Emerald Metro -> City 2)
 export const SOUTH_COAST_HIGHWAY_POINTS: ReadonlyArray<[number, number]> = [
   [-1260, 440],
   [-1360, 740],
-  [-1220, 1060],
-  [-860, 1260],
-  [-420, 1320],
+  [-1220, 1080],
+  [-860, 1220],
+  [-420, 1290],
   [0, 1240],
-  [440, 1260],
-  [840, 1080],
-  [1120, 780],
-  [1240, 440],
+  [440, 1220],
+  [840, 1020],
+  [1080, 760],
+  [1240, 400],
+  [1200, 120],
+  [940, 0],
 ];
 
 export interface CurvedRoadSample {
@@ -143,12 +171,14 @@ function sampleCurvePoints(
 export const VESPUCCI_CURVE_SAMPLES = sampleCurvePoints(VESPUCCI_BOULEVARD_POINTS, false, 140);
 export const LA_PUERTA_CURVE_SAMPLES = sampleCurvePoints(LA_PUERTA_LOOP_POINTS, true, 140);
 export const VINEWOOD_CURVE_SAMPLES = sampleCurvePoints(VINEWOOD_PARKWAY_POINTS, false, 140);
-export const SOUTH_COAST_CURVE_SAMPLES = sampleCurvePoints(SOUTH_COAST_HIGHWAY_POINTS, false, 140);
+export const BAYFRONT_CURVE_SAMPLES = sampleCurvePoints(BAYFRONT_PARKWAY_POINTS, false, 120);
+export const SOUTH_COAST_CURVE_SAMPLES = sampleCurvePoints(SOUTH_COAST_HIGHWAY_POINTS, false, 160);
 
 export const ALL_CURVED_ROADS = [
   { id: 'vespucci', width: 17, sidewalk: 4.4, samples: VESPUCCI_CURVE_SAMPLES, hasRedCurb: true, hasMedian: true },
   { id: 'lapuerta', width: 20, sidewalk: 3.6, samples: LA_PUERTA_CURVE_SAMPLES, hasRedCurb: false, hasMedian: true },
   { id: 'vinewood', width: 15, sidewalk: 3.4, samples: VINEWOOD_CURVE_SAMPLES, hasRedCurb: true, hasMedian: false },
+  { id: 'bayfront', width: 17, sidewalk: 4.0, samples: BAYFRONT_CURVE_SAMPLES, hasRedCurb: true, hasMedian: true },
   { id: 'southcoast', width: 18, sidewalk: 3.8, samples: SOUTH_COAST_CURVE_SAMPLES, hasRedCurb: false, hasMedian: true },
 ] as const;
 
@@ -231,15 +261,15 @@ export const GARAGE_LOCATIONS: GarageLocation[] = [
 
 // Blue Island Coastal Basin & Tropical Island (Northeast Ocean Bay)
 export const BLUE_ISLAND = {
-  oceanCenterX: 1180,
-  oceanCenterZ: -760,
-  oceanRadius: 430,
-  islandCenterX: 1180,
-  islandCenterZ: -760,
+  oceanCenterX: 1280,
+  oceanCenterZ: -780,
+  oceanRadius: 420,
+  islandCenterX: 1280,
+  islandCenterZ: -780,
   islandRadius: 195,
-  bridgeStartX: 840,
-  bridgeEndX: 1020,
-  bridgeZ: -760,
+  bridgeStartX: 940,
+  bridgeEndX: 1120,
+  bridgeZ: -780,
 };
 
 // Rainy Season Village (Southwest Lush Valley)
@@ -250,9 +280,10 @@ export const RAINY_VILLAGE = {
 };
 
 // ============================================================================
-// USER-UPLOADED SUPABASE GLB NEIGHBORHOOD DISTRICTS (7 REAL-TIME DISTRICTS)
-// & RESERVED OPEN DEVELOPMENT LOTS FOR FUTURE UPLOADS
+// ALL 22 REAL-TIME SUPABASE GLB CITIES, HIGHWAYS, PLAZAS & REPEATED SEGMENTS
 // ============================================================================
+
+export type CenterMode = 'none' | 'bboxMinY' | 'bboxZeroY' | 'sfCore';
 
 export interface CustomDistrictSpec {
   id: WorldZoneId;
@@ -264,6 +295,8 @@ export interface CustomDistrictSpec {
   centerZ: number;
   rotY: number;
   scale: number;
+  centerMode: CenterMode;
+  groundY?: number;
   clearMinX: number;
   clearMaxX: number;
   clearMinZ: number;
@@ -272,6 +305,7 @@ export interface CustomDistrictSpec {
 }
 
 export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
+  // --- ORIGINAL 7 SUPABASE NEIGHBORHOODS ---
   {
     id: 'burgerpiz',
     label: 'Burger & Pizza Plaza',
@@ -282,6 +316,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: -620,
     rotY: 0,
     scale: 1.12,
+    centerMode: 'none',
     clearMinX: -825,
     clearMaxX: -345,
     clearMinZ: -770,
@@ -298,6 +333,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: -160,
     rotY: 0,
     scale: 1.48,
+    centerMode: 'none',
     clearMinX: -948,
     clearMaxX: -772,
     clearMinZ: -248,
@@ -314,6 +350,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: 675,
     rotY: 0,
     scale: 1.0,
+    centerMode: 'none',
     clearMinX: -315,
     clearMaxX: 25,
     clearMinZ: 540,
@@ -330,6 +367,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: -135,
     rotY: 0,
     scale: 1.0,
+    centerMode: 'none',
     clearMinX: 700,
     clearMaxX: 1090,
     clearMinZ: -270,
@@ -346,6 +384,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: 165,
     rotY: 0,
     scale: 1.25,
+    centerMode: 'none',
     clearMinX: -950,
     clearMaxX: -775,
     clearMinZ: 75,
@@ -362,6 +401,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: 912,
     rotY: 0,
     scale: 1.12,
+    centerMode: 'none',
     clearMinX: 10,
     clearMaxX: 280,
     clearMinZ: 775,
@@ -378,15 +418,280 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerZ: 560,
     rotY: 0,
     scale: 1.32,
+    centerMode: 'none',
     clearMinX: -585,
     clearMaxX: -400,
     clearMinZ: 465,
     clearMaxZ: 705,
     pinColor: '#22c55e',
   },
+
+  // --- NEW CITY234 SUPABASE CITIES, HIGHWAYS, TOWERS & PLAZAS ---
+  {
+    id: 'san_francisco',
+    label: 'City 5: San Francisco',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/car_driving_simulator_sf_-_san_francisco.glb',
+    dedupeKey: 'san_francisco',
+    centerX: -1460,
+    centerY: 0.28,
+    centerZ: -1280,
+    rotY: 0,
+    scale: 0.5,
+    centerMode: 'sfCore',
+    groundY: 42.0,
+    clearMinX: -1780,
+    clearMaxX: -1150,
+    clearMinZ: -1580,
+    clearMaxZ: -970,
+    pinColor: '#f43f5e',
+  },
+  {
+    id: 'asian_city',
+    label: 'City 6: Neon Asian City',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/asian_city_scene_42MB.glb',
+    dedupeKey: 'asian_city',
+    centerX: -970,
+    centerY: 0.24,
+    centerZ: -855,
+    rotY: 0.14,
+    scale: 8.6,
+    centerMode: 'bboxZeroY',
+    groundY: 0,
+    clearMinX: -1075,
+    clearMaxX: -865,
+    clearMinZ: -935,
+    clearMaxZ: -775,
+    pinColor: '#ec4899',
+  },
+  {
+    id: 'beautiful_city',
+    label: 'City 7: Emerald Metro',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/beautiful_city.glb',
+    dedupeKey: 'beautiful_city',
+    centerX: 1240,
+    centerY: 0.24,
+    centerZ: 260,
+    rotY: -Math.PI / 2,
+    scale: 9.2,
+    centerMode: 'bboxMinY',
+    clearMinX: 1140,
+    clearMaxX: 1340,
+    clearMinZ: 155,
+    clearMaxZ: 365,
+    pinColor: '#10b981',
+  },
+  {
+    id: 'city_scene',
+    label: 'City 8: Downtown Metro',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_scene.glb',
+    dedupeKey: 'city_scene',
+    centerX: 785,
+    centerY: 0.24,
+    centerZ: 135,
+    rotY: 0,
+    scale: 1.08,
+    centerMode: 'bboxMinY',
+    clearMinX: 700,
+    clearMaxX: 870,
+    clearMinZ: 45,
+    clearMaxZ: 225,
+    pinColor: '#6366f1',
+  },
+  {
+    id: 'city_building_c2',
+    label: 'City 2 Skyline Tower',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
+    dedupeKey: 'city_building',
+    centerX: 590,
+    centerY: 0.26,
+    centerZ: 120,
+    rotY: 0,
+    scale: 0.34,
+    centerMode: 'bboxMinY',
+    clearMinX: 535,
+    clearMaxX: 645,
+    clearMinZ: 60,
+    clearMaxZ: 180,
+    pinColor: '#8b5cf6',
+  },
+  {
+    id: 'city_building_c3',
+    label: 'City 3 Skyline Tower',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
+    dedupeKey: 'city_building',
+    centerX: -195,
+    centerY: 0.26,
+    centerZ: -585,
+    rotY: Math.PI / 2,
+    scale: 0.32,
+    centerMode: 'bboxMinY',
+    clearMinX: -245,
+    clearMaxX: -145,
+    clearMinZ: -640,
+    clearMaxZ: -530,
+    pinColor: '#8b5cf6',
+  },
+  {
+    id: 'city_building_s4',
+    label: 'State 4 Skyline Tower',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
+    dedupeKey: 'city_building',
+    centerX: -120,
+    centerY: 0.26,
+    centerZ: 935,
+    rotY: -Math.PI / 2,
+    scale: 0.34,
+    centerMode: 'bboxMinY',
+    clearMinX: -185,
+    clearMaxX: -55,
+    clearMinZ: 875,
+    clearMaxZ: 995,
+    pinColor: '#8b5cf6',
+  },
+  {
+    id: 'art_gallery',
+    label: 'Civic Art Gallery',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/art_gallery.glb',
+    dedupeKey: 'art_gallery',
+    centerX: 540,
+    centerY: 0.36,
+    centerZ: -160,
+    rotY: 0,
+    scale: 2.35,
+    centerMode: 'bboxZeroY',
+    groundY: -2.2,
+    clearMinX: 470,
+    clearMaxX: 610,
+    clearMinZ: -230,
+    clearMaxZ: -90,
+    pinColor: '#f59e0b',
+  },
+  {
+    id: 'cider_house',
+    label: 'Northside Cider House',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/apple_cider_basement_-_fantastic_mr._fox.glb',
+    dedupeKey: 'cider_house',
+    centerX: 120,
+    centerY: 0.36,
+    centerZ: -920,
+    rotY: 0,
+    scale: 4.8,
+    centerMode: 'bboxMinY',
+    clearMinX: 55,
+    clearMaxX: 185,
+    clearMinZ: -985,
+    clearMaxZ: -855,
+    pinColor: '#d97706',
+  },
+  {
+    id: 'american_intersection',
+    label: 'American Crossroads',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road_intersection.glb',
+    dedupeKey: 'american_intersection',
+    centerX: 920,
+    centerY: 0.24,
+    centerZ: 620,
+    rotY: 0,
+    scale: 0.055,
+    centerMode: 'bboxZeroY',
+    groundY: 0.5,
+    clearMinX: 780,
+    clearMaxX: 1060,
+    clearMinZ: 480,
+    clearMaxZ: 760,
+    pinColor: '#3b82f6',
+  },
+  {
+    id: 'american_road_1',
+    label: 'American Hill Highway',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    dedupeKey: 'american_road',
+    centerX: 650,
+    centerY: 0.28,
+    centerZ: -440,
+    rotY: 0.35,
+    scale: 0.055,
+    centerMode: 'bboxMinY',
+    clearMinX: 500,
+    clearMaxX: 800,
+    clearMinZ: -640,
+    clearMaxZ: -250,
+    pinColor: '#0284c7',
+  },
+  {
+    id: 'american_road_2',
+    label: 'East Harbor Highway',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    dedupeKey: 'american_road',
+    centerX: 640,
+    centerY: 0.28,
+    centerZ: 430,
+    rotY: -2.4,
+    scale: 0.055,
+    centerMode: 'bboxMinY',
+    clearMinX: 525,
+    clearMaxX: 785,
+    clearMinZ: 255,
+    clearMaxZ: 605,
+    pinColor: '#0284c7',
+  },
+  {
+    id: 'forest_road_1',
+    label: 'Night Forest Parkway',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/a_forest_3_with_a_road_at_night_for_game.glb',
+    dedupeKey: 'forest_night_road',
+    centerX: -980,
+    centerY: 0.22,
+    centerZ: 1120,
+    rotY: 0,
+    scale: 7.8,
+    centerMode: 'bboxZeroY',
+    groundY: -0.06,
+    clearMinX: -1060,
+    clearMaxX: -900,
+    clearMinZ: 1075,
+    clearMaxZ: 1165,
+    pinColor: '#15803d',
+  },
+  {
+    id: 'forest_road_2',
+    label: 'Pine Forest Mid',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/a_forest_3_with_a_road_at_night_for_game.glb',
+    dedupeKey: 'forest_night_road',
+    centerX: -834,
+    centerY: 0.22,
+    centerZ: 1120,
+    rotY: 0,
+    scale: 7.8,
+    centerMode: 'bboxZeroY',
+    groundY: -0.06,
+    clearMinX: -910,
+    clearMaxX: -754,
+    clearMinZ: 1075,
+    clearMaxZ: 1165,
+    pinColor: '#15803d',
+  },
+  {
+    id: 'forest_road_3',
+    label: 'Pine Forest East',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/a_forest_3_with_a_road_at_night_for_game.glb',
+    dedupeKey: 'forest_night_road',
+    centerX: -688,
+    centerY: 0.22,
+    centerZ: 1120,
+    rotY: 0,
+    scale: 7.8,
+    centerMode: 'bboxZeroY',
+    groundY: -0.06,
+    clearMinX: -764,
+    clearMaxX: -608,
+    clearMinZ: 1075,
+    clearMaxZ: 1165,
+    pinColor: '#15803d',
+  },
 ];
 
-// Clean open lots where old procedural houses were cleared to leave room for future uploads
+// Clean open lots where old procedural houses stay cleared for future user uploads
 export const RESERVED_OPEN_LOTS: ReadonlyArray<{
   id: string;
   label: string;
@@ -395,9 +700,9 @@ export const RESERVED_OPEN_LOTS: ReadonlyArray<{
   minZ: number;
   maxZ: number;
 }> = [
-  { id: 'open_city2_nw', label: 'Open City 2 Lot', minX: 460, maxX: 620, minZ: -240, maxZ: -80 },
-  { id: 'open_city3_ne', label: 'Open City 3 Lot', minX: 0, maxX: 240, minZ: -1000, maxZ: -840 },
-  { id: 'open_state4_sw', label: 'Open State 4 Lot', minX: -240, maxX: 0, minZ: 860, maxZ: 1020 },
+  { id: 'open_city2_sw', label: 'Open City 2 Lot', minX: 460, maxX: 540, minZ: 160, maxZ: 240 },
+  { id: 'open_city3_nw', label: 'Open City 3 Lot', minX: -240, maxX: -80, minZ: -1000, maxZ: -840 },
+  { id: 'open_state4_sw', label: 'Open State 4 Lot', minX: -240, maxX: -160, minZ: 780, maxZ: 860 },
 ];
 
 export function isInCustomDistrict(x: number, z: number, margin = 0): boolean {
@@ -437,6 +742,66 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'Route 66 Diner',
     position: new THREE.Vector3(-772, 32, -48),
     target: new THREE.Vector3(-858, 4, -158),
+  },
+  {
+    id: 'san_francisco',
+    label: 'City 5: San Francisco',
+    position: new THREE.Vector3(-1210, 125, -940),
+    target: new THREE.Vector3(-1460, 16, -1260),
+  },
+  {
+    id: 'asian_city',
+    label: 'City 6: Neon Asian City',
+    position: new THREE.Vector3(-875, 42, -745),
+    target: new THREE.Vector3(-970, 10, -855),
+  },
+  {
+    id: 'beautiful_city',
+    label: 'City 7: Emerald Metro',
+    position: new THREE.Vector3(1110, 58, 360),
+    target: new THREE.Vector3(1240, 14, 260),
+  },
+  {
+    id: 'city_scene',
+    label: 'City 8: Downtown Metro',
+    position: new THREE.Vector3(690, 52, 235),
+    target: new THREE.Vector3(785, 10, 135),
+  },
+  {
+    id: 'city_building_c2',
+    label: 'City 2 Skyline Tower',
+    position: new THREE.Vector3(495, 65, 220),
+    target: new THREE.Vector3(590, 28, 120),
+  },
+  {
+    id: 'art_gallery',
+    label: 'Civic Art Gallery',
+    position: new THREE.Vector3(475, 28, -95),
+    target: new THREE.Vector3(540, 6, -160),
+  },
+  {
+    id: 'cider_house',
+    label: 'Northside Cider House',
+    position: new THREE.Vector3(72, 22, -855),
+    target: new THREE.Vector3(120, 5, -920),
+  },
+  {
+    id: 'american_intersection',
+    label: 'American Crossroads',
+    position: new THREE.Vector3(780, 75, 760),
+    target: new THREE.Vector3(920, 4, 620),
+  },
+  {
+    id: 'american_road_1',
+    label: 'American Hill Highway',
+    position: new THREE.Vector3(510, 58, -280),
+    target: new THREE.Vector3(650, 8, -440),
+  },
+  {
+    id: 'forest_road_2',
+    label: 'Night Forest Parkway',
+    position: new THREE.Vector3(-960, 32, 1030),
+    target: new THREE.Vector3(-834, 6, 1120),
   },
   {
     id: 'vespucci',
@@ -531,8 +896,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'island',
     label: 'Blue Island',
-    position: new THREE.Vector3(965, 38, -680),
-    target: new THREE.Vector3(1180, 2, -760),
+    position: new THREE.Vector3(1065, 38, -700),
+    target: new THREE.Vector3(1280, 2, -780),
   },
   {
     id: 'village',
@@ -549,13 +914,13 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 ];
 
 /**
- * Organic San Andreas coastal landmass radius (meters from center).
+ * Expanded San Andreas coastal landmass radius (~2.3km radius / 4.6km across).
  * Outside this perimeter lies sandy beach sloping into the surrounding Pacific Ocean.
  */
 export function sanAndreasCoastRadius(x: number, z: number): number {
   const ang = Math.atan2(z, x);
   return (
-    1840 +
+    2320 +
     Math.sin(ang * 3 + 0.5) * 140 +
     Math.cos(ang * 5 - 1.1) * 85 +
     Math.sin(ang * 2 + 2.2) * 110
@@ -563,14 +928,9 @@ export function sanAndreasCoastRadius(x: number, z: number): number {
 }
 
 /**
- * Deterministic 5.6km San Andreas Island terrain heightfield:
- * - Outer Pacific Ocean drops to y = -12m around the entire island perimeter
- * - Sandy beaches ring the San Andreas coastline & Blue Island
- * - Cities, curved coastal boulevards, highways, Seattle Circuit, stations, stadium & race arena stay flat
- * - Northern & Western Vinewood / Chiliad ridges rise into golden California hills
+ * Deterministic 5.6km San Andreas Island terrain heightfield
  */
 export function terrainHeightAt(x: number, z: number): number {
-  // 1. Northeast Blue Island & Surrounding Ocean Basin
   const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
   if (distOcean < BLUE_ISLAND.oceanRadius) {
     const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
@@ -588,16 +948,13 @@ export function terrainHeightAt(x: number, z: number): number {
     return THREE.MathUtils.lerp(0, -8.5, basinT);
   }
 
-  // 2. Outer Pacific Ocean surrounding the entire San Andreas Island
   const radial = Math.hypot(x, z);
   const coastR = sanAndreasCoastRadius(x, z);
   if (radial > coastR - 60) {
-    // Keep east-west / north-south highway end piers slightly elevated until near coast edge
     const coastDepth = THREE.MathUtils.clamp((radial - (coastR - 60)) / 180, 0, 1);
     return THREE.MathUtils.lerp(0, -12.5, coastDepth);
   }
 
-  // 3. Keep all 4 cities, highway corridors, stations, stadium, race arena, village & Seattle Circuit flat
   const inEWCorridor = Math.abs(x) <= 1650 && Math.abs(z) <= 270;
   const inNSCorridor = Math.abs(z) <= 1550 && Math.abs(x) <= 270;
   const inRace =
@@ -619,22 +976,23 @@ export function terrainHeightAt(x: number, z: number): number {
     inRace ||
     inFootball ||
     inVillage ||
-    isInCustomDistrict(x, z, 36)
+    isInCustomDistrict(x, z, 42)
   ) {
     return 0;
   }
 
-  // Keep connecting tar road corridors to Burger & Pizza Plaza and Trailer Park flat
+  // Keep connecting tar road corridors to custom districts flat
   if (
     (x >= -565 && x <= -515 && z >= -640 && z <= -220) ||
     (x >= -560 && x <= -220 && z >= -625 && z <= -575) ||
     (x >= -565 && x <= -220 && z >= 520 && z <= 585) ||
-    (x >= -565 && x <= -515 && z >= 220 && z <= 585)
+    (x >= -565 && x <= -515 && z >= 220 && z <= 585) ||
+    (x >= 910 && x <= 1260 && z >= -25 && z <= 290) ||
+    (x >= -1090 && x <= -600 && z >= 1070 && z <= 1240)
   ) {
     return 0;
   }
 
-  // Flatten terrain smoothly beneath all curved Los Santos boulevards & coastal highways
   let minCurveDist = Infinity;
   for (const cr of ALL_CURVED_ROADS) {
     const d = distanceToCurveSamples(x, z, cr.samples);
@@ -644,7 +1002,6 @@ export function terrainHeightAt(x: number, z: number): number {
     return 0;
   }
 
-  // 4. Dramatic San Andreas / Vinewood Foothills (flattening near coast & roads)
   const dxEW = Math.max(0, Math.abs(z) - 270);
   const dxNS = Math.max(0, Math.abs(x) - 270);
   const distGrid = Math.min(dxEW, dxNS);
@@ -652,7 +1009,6 @@ export function terrainHeightAt(x: number, z: number): number {
   const distFromCore = Math.min(distGrid, distFromCurve);
   const blend = THREE.MathUtils.clamp(distFromCore / 130, 0, 1);
 
-  // Coastline taper so hills drop cleanly toward golden beaches
   const coastTaper = THREE.MathUtils.clamp((coastR - 70 - radial) / 220, 0, 1);
 
   const northBias = z < -250 ? 1.45 : 0.9;
@@ -669,14 +1025,12 @@ export function terrainHeightAt(x: number, z: number): number {
  * Checks whether (x, z) falls inside any road, curved boulevard, sidewalk, garage, station, stadium, arena, or ocean water.
  */
 export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
-  // Outer Pacific Ocean surrounding San Andreas Island
   const radial = Math.hypot(x, z);
   const coastR = sanAndreasCoastRadius(x, z);
   if (radial > coastR - 62 - margin) {
     return true;
   }
 
-  // Blue Island ocean water
   const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
   const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
   if (distOcean < BLUE_ISLAND.oceanRadius && distIsland > BLUE_ISLAND.islandRadius - 18) {
@@ -687,12 +1041,11 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     z >= BLUE_ISLAND.bridgeZ - 14 - margin &&
     z <= BLUE_ISLAND.bridgeZ + 14 + margin &&
     x >= 250 &&
-    x <= 1220
+    x <= 1320
   ) {
     return true;
   }
 
-  // Curved Los Santos Boulevards & Highways
   for (const cr of ALL_CURVED_ROADS) {
     const roadHalf = cr.width * 0.5 + cr.sidewalk + margin;
     if (distanceToCurveSamples(x, z, cr.samples) <= roadHalf) {
@@ -700,16 +1053,13 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     }
   }
 
-  // Grand East-West Expressway (Z = 0)
   if (Math.abs(x) <= 1650 && Math.abs(z) <= HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH + margin) {
     return true;
   }
-  // Grand North-South Expressway (X = 0)
   if (Math.abs(z) <= 1550 && Math.abs(x) <= HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH + margin) {
     return true;
   }
 
-  // Filling Stations
   for (const st of [STATION_BOUNDS, STATION2_BOUNDS]) {
     if (
       x >= st.minX - margin &&
@@ -721,7 +1071,6 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     }
   }
 
-  // Race Arena & Football Stadium
   for (const box of [RACE_ARENA_BOUNDS, FOOTBALL_STADIUM_BOUNDS]) {
     if (
       x >= box.minX - margin &&
@@ -733,14 +1082,12 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     }
   }
 
-  // 4 Garages
   for (const g of GARAGE_LOCATIONS) {
     if (Math.abs(x - g.x) <= 32 + margin && Math.abs(z - g.z) <= 32 + margin) {
       return true;
     }
   }
 
-  // PlayStation Plaza
   if (
     Math.abs(x - PLAYSTATION_BOUNDS.centerX) <= 28 + margin &&
     Math.abs(z - PLAYSTATION_BOUNDS.centerZ) <= 28 + margin
@@ -748,20 +1095,20 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     return true;
   }
 
-  // User-uploaded 7 Custom District Zones & Connecting Tar Road Spurs
-  if (isInCustomDistrict(x, z, margin + 6)) {
+  if (isInCustomDistrict(x, z, margin + 8)) {
     return true;
   }
   if (
     (Math.abs(x - -540) <= 13 + margin && z >= -620 && z <= -240) ||
     (Math.abs(z - -600) <= 13 + margin && x >= -560 && x <= -240) ||
     (Math.abs(z - 540) <= 13 + margin && x >= -500 && x <= -240) ||
-    (Math.abs(x - -540) <= 13 + margin && z >= 240 && z <= 560)
+    (Math.abs(x - -540) <= 13 + margin && z >= 240 && z <= 560) ||
+    (Math.abs(x - 1080) <= 13 + margin && z >= 0 && z <= 520) ||
+    (Math.abs(z - 260) <= 13 + margin && x >= 940 && x <= 1160)
   ) {
     return true;
   }
 
-  // City Grid Roads
   const roadHalf = STREET_WIDTH * 0.5 + SIDEWALK_WIDTH + margin;
   const grids: Array<{ xr: readonly number[]; zr: readonly number[] }> = [
     { xr: CITY1_X_ROADS, zr: CITY1_Z_ROADS },
@@ -781,8 +1128,7 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     }
   }
 
-  // Rainy Village connecting road
-  if (x <= -600 && x >= -1180 && z >= 220 && z <= 960) {
+  if (x <= -600 && x >= -1180 && z >= 220 && z <= 1150) {
     if (Math.abs(z - RAINY_VILLAGE.centerZ) <= 12 + margin) return true;
     if (Math.abs(x - RAINY_VILLAGE.centerX) <= 12 + margin) return true;
   }

@@ -354,6 +354,21 @@ export function buildCrowdSystem(
     seed++,
   );
 
+  // New City234 District Sidewalk Crowds (Gallery, Metros, Chinatown, San Francisco, Skyline Towers, Forest Trail)
+  addSidewalkWalkers(495, -108, 585, -108, 0.36, 22, seed++);
+  addSidewalkWalkers(485, -210, 485, -110, 0.36, 16, seed++);
+  addSidewalkWalkers(82, -870, 158, -870, 0.36, 14, seed++);
+  addSidewalkWalkers(-1045, -800, -895, -800, 0.26, 28, seed++);
+  addSidewalkWalkers(1165, 252, 1315, 252, 0.26, 28, seed++);
+  addSidewalkWalkers(715, 135, 855, 135, 0.26, 28, seed++);
+  addSidewalkWalkers(785, 65, 785, 205, 0.26, 24, seed++);
+  addSidewalkWalkers(548, 174, 632, 174, 0.28, 18, seed++);
+  addSidewalkWalkers(-235, -540, -155, -540, 0.28, 18, seed++);
+  addSidewalkWalkers(-165, 882, -75, 882, 0.28, 18, seed++);
+  addSidewalkWalkers(-1520, -1180, -1380, -1180, 0.28, 34, seed++);
+  addSidewalkWalkers(820, 608, 1020, 608, 0.26, 22, seed++);
+  addSidewalkWalkers(-1020, 1092, -640, 1092, 0.24, 24, seed++);
+
   const count = walkers.length;
 
   // Articulated 7-part realistic human geometry

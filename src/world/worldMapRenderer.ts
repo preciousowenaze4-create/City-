@@ -403,11 +403,7 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
         const distCore = Math.hypot(cx - coreCenterX, cz - coreCenterZ);
         const isCore = distCore < 165;
 
-        if (isCore && blockHash > 0.34) {
-          ctx.fillStyle = 'rgba(10, 14, 20, 0.85)';
-          fillWorldRect(ctx, cx - 10, cz - 9, 16, 16);
-          fillWorldRect(ctx, cx + 10, cz + 9, 15, 15);
-        } else if (isCore || blockHash > 0.48) {
+        if (isCore || blockHash > 0.48) {
           ctx.fillStyle = 'rgba(15, 20, 27, 0.82)';
           fillWorldRect(ctx, cx - 11, cz, 14, 20);
           fillWorldRect(ctx, cx + 11, cz, 14, 20);
@@ -544,7 +540,7 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   drawCityGridRoads(CITY3_X_ROADS, CITY3_Z_ROADS);
   drawCityGridRoads(STATE4_X_ROADS, STATE4_Z_ROADS);
 
-  // Connecting Tar Roads for all 7 Custom GLB Districts
+  // Connecting Tar Roads for all 22 Custom GLB Districts & Highways
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
   fillWorldRect(ctx, -540, -430, 16, 380); // Burger & Pizza south into City 1
   fillWorldRect(ctx, -400, -600, 320, 16); // Burger & Pizza east into City 3
@@ -556,6 +552,18 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   fillWorldRect(ctx, 732, -130, 72, 16); // City 2 Laundromat entrance into X=700
   fillWorldRect(ctx, 18, 895, 46, 16); // Taco Crossroads west into X=0
   fillWorldRect(ctx, 148, 795, 16, 40); // Taco Crossroads north into Z=780
+  fillWorldRect(ctx, 540, -104, 16, 56); // Civic Art Gallery south to City 2
+  fillWorldRect(ctx, 1050, 260, 220, 16); // Emerald Metro west into East Metro corridor
+  fillWorldRect(ctx, 1080, 130, 16, 260); // East Metro north into Z=0
+  fillWorldRect(ctx, 1080, 390, 16, 260); // East Metro south toward American Crossroads
+  fillWorldRect(ctx, 920, 620, 260, 18); // American Crossroads E-W highway
+  fillWorldRect(ctx, 920, 620, 18, 260); // American Crossroads N-S highway
+  fillWorldRect(ctx, -940, 995, 16, 250); // Rainy Village south into Night Forest Parkway
+  fillWorldRect(ctx, -790, 1120, 560, 16); // Night Forest Parkway continuous E-W road
+  fillWorldRect(ctx, -970, -765, 16, 95); // Neon Asian City south to Vinewood Parkway
+  fillWorldRect(ctx, -1320, -1030, 16, 150); // San Francisco bayfront approach
+  fillWorldRect(ctx, 650, -440, 18, 340, 0.35); // American Hill Highway strip
+  fillWorldRect(ctx, 640, 430, 18, 340, -2.4); // East Harbor Highway strip
 
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     fillWorldRect(
@@ -568,8 +576,8 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   });
   fillWorldRect(ctx, 270, FOOTBALL_STADIUM_BOUNDS.centerZ, 66, 16);
 
-  fillWorldRect(ctx, 535, BLUE_ISLAND.bridgeZ, 590, 18);
-  fillWorldRect(ctx, 930, BLUE_ISLAND.bridgeZ, 235, 18);
+  fillWorldRect(ctx, 585, BLUE_ISLAND.bridgeZ, 690, 18);
+  fillWorldRect(ctx, 1030, BLUE_ISLAND.bridgeZ, 235, 18);
 
   ctx.beginPath();
   ctx.arc(islandX, islandY, worldDistToMapPx(110), 0, Math.PI * 2);

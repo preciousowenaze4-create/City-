@@ -6,13 +6,13 @@ import {
   OpenWorldEngine,
   type WorldStats,
 } from './world/OpenWorldEngine';
-import type { WorldZoneId } from './world/worldLayout';
+import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 
 const INITIAL_STATS: WorldStats = {
   loaded: false,
   loadProgress: 1,
   districtsLoaded: 0,
-  districtsTotal: 7,
+  districtsTotal: CUSTOM_DISTRICTS.length,
   peopleCount: 0,
   timeOfDay: 16.85,
   timeMode: 'golden',
