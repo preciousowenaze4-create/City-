@@ -403,16 +403,13 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
         const distCore = Math.hypot(cx - coreCenterX, cz - coreCenterZ);
         const isCore = distCore < 165;
 
-        if (isCore || blockHash > 0.48) {
+        if (isCore || blockHash > 0.56) {
           ctx.fillStyle = 'rgba(15, 20, 27, 0.82)';
           fillWorldRect(ctx, cx - 11, cz, 14, 20);
           fillWorldRect(ctx, cx + 11, cz, 14, 20);
         } else {
-          ctx.fillStyle = 'rgba(18, 24, 32, 0.84)';
-          fillWorldRect(ctx, cx - 14, cz - 14, 14, 14);
-          fillWorldRect(ctx, cx + 14, cz - 14, 14, 14);
-          fillWorldRect(ctx, cx - 14, cz + 14, 14, 14);
-          fillWorldRect(ctx, cx + 14, cz + 14, 14, 14);
+          ctx.fillStyle = 'rgba(38, 56, 38, 0.48)';
+          fillWorldRect(ctx, cx, cz, bx2 - bx1 - 6, bz2 - bz1 - 6);
         }
       }
     }
@@ -441,31 +438,6 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
 
   ctx.fillStyle = 'rgba(12, 18, 30, 0.88)';
   fillWorldRect(ctx, PLAYSTATION_BOUNDS.centerX, PLAYSTATION_BOUNDS.centerZ, 30, 24);
-
-  // Blue Island Villas
-  ctx.fillStyle = 'rgba(15, 22, 30, 0.84)';
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    fillWorldRect(
-      ctx,
-      BLUE_ISLAND.islandCenterX + Math.cos(ang) * 65,
-      BLUE_ISLAND.islandCenterZ + Math.sin(ang) * 65,
-      10,
-      10,
-    );
-  }
-
-  // Rainy Village Cottages
-  for (let i = 0; i < 24; i++) {
-    const ang = (i / 24) * Math.PI * 2;
-    const rad = 52 + (i % 3) * 48;
-    const vx = RAINY_VILLAGE.centerX + Math.cos(ang) * rad;
-    const vz = RAINY_VILLAGE.centerZ + Math.sin(ang) * rad;
-    if (Math.abs(vz - RAINY_VILLAGE.centerZ) <= 18 || Math.abs(vx - RAINY_VILLAGE.centerX) <= 18) {
-      continue;
-    }
-    fillWorldRect(ctx, vx, vz, 10, 10, ang);
-  }
 
   // 3. Crisp White Roads, Curved Boulevards, Highways, Bridges, Race Oval & Connectors
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
@@ -564,6 +536,12 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   fillWorldRect(ctx, -1320, -1030, 16, 150); // San Francisco bayfront approach
   fillWorldRect(ctx, 650, -440, 18, 340, 0.35); // American Hill Highway strip
   fillWorldRect(ctx, 640, 430, 18, 340, -2.4); // East Harbor Highway strip
+  fillWorldRect(ctx, 1200, 580, 280, 16); // Hong Kong Metro approach
+  fillWorldRect(ctx, -320, 1298, 16, 135); // New York City approach
+  fillWorldRect(ctx, 420, -1155, 16, 130); // London City approach
+  fillWorldRect(ctx, 180, -1175, 16, 90); // Vinewood Maple Estate approach
+  fillWorldRect(ctx, 355, 840, 230, 16); // Southside Industrial Works approach
+  fillWorldRect(ctx, -1352, 60, 195, 16); // Vespucci Courtyard Estate approach
 
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     fillWorldRect(

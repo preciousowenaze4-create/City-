@@ -250,7 +250,7 @@ export class OpenWorldEngine {
 
       const updateCombinedProgress = () => {
         if (this.disposed || this.isLoaded) return;
-        const pct = Math.min(96, 2 + Math.round(localRatio * 12 + districtByteRatio * 82));
+        const pct = Math.min(96, 2 + Math.round(localRatio * 22 + districtByteRatio * 72));
         if (pct > this.loadProgress) {
           this.loadProgress = pct;
           this.emitStats(true);
@@ -314,7 +314,7 @@ export class OpenWorldEngine {
       this.peopleCount = this.crowd.totalPeopleCount;
       this.emitStats(true);
 
-      // Wait until ALL 7 Supabase neighborhood GLBs are downloaded, merged, and mounted in scene
+      // Wait until the fast boot zone GLBs are downloaded, merged, and mounted in scene (remaining 600MB stream in background)
       await this.customDistricts.waitUntilReady;
       if (this.disposed) return;
 
@@ -431,7 +431,7 @@ export class OpenWorldEngine {
     _camFlyPos.copy(preset.position);
     _camFlyTarget.copy(preset.target);
     this.isFlying = true;
-    this.customDistricts?.updateStreaming(preset.target.x, preset.target.z);
+    this.customDistricts?.prioritizeZone(zoneId);
     if (zoneId === 'village') {
       this.weather = 'rainy';
     }
@@ -533,10 +533,13 @@ export class OpenWorldEngine {
       const children = this.customDistricts.root.children;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
+        if (!child.name.startsWith('district_')) continue;
         const dx = child.position.x - cx;
         const dz = child.position.z - cz;
         const maxDistSq =
-          child.name === 'district_san_francisco' ? 2650 * 2650 : 2350 * 2350;
+          child.name === 'district_san_francisco' || child.name === 'district_london_city'
+            ? 2650 * 2650
+            : 2350 * 2350;
         child.visible = dx * dx + dz * dz <= maxDistSq;
       }
     }

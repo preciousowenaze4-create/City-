@@ -24,6 +24,16 @@ export type WorldZoneId =
   | 'laundry'
   | 'laundry_copy'
   | 'laundry_props'
+  | 'nfs_garage'
+  | 'cobalt_loft'
+  | 'free_london_skyscraper'
+  | 'loft_interior'
+  | 'courtyard_house'
+  | 'industrial_study'
+  | 'maple_lantern'
+  | 'hongkong'
+  | 'new_york_city'
+  | 'london_city'
   | 'city1'
   | 'station'
   | 'city2'
@@ -280,10 +290,10 @@ export const RAINY_VILLAGE = {
 };
 
 // ============================================================================
-// ALL 22 REAL-TIME SUPABASE GLB CITIES, HIGHWAYS, PLAZAS & REPEATED SEGMENTS
+// ALL 32 REAL-TIME SUPABASE GLB CITIES, HIGHWAYS, PLAZAS & REPEATED SEGMENTS
 // ============================================================================
 
-export type CenterMode = 'none' | 'bboxMinY' | 'bboxZeroY' | 'sfCore';
+export type CenterMode = 'none' | 'bboxMinY' | 'bboxZeroY' | 'sfCore' | 'londonCore';
 
 export interface CustomDistrictSpec {
   id: WorldZoneId;
@@ -689,9 +699,182 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     clearMaxZ: 1165,
     pinColor: '#15803d',
   },
+
+  // --- LATEST 10 CITY234 SUPABASE DISTRICTS, GARAGES, SKYSCRAPERS & METROS ---
+  {
+    id: 'nfs_garage',
+    label: 'NFS No Limits Garage',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/nfs_no_limits_current_garage.glb',
+    dedupeKey: 'nfs_garage',
+    centerX: -740,
+    centerY: 0.38,
+    centerZ: -120,
+    rotY: 0,
+    scale: 115,
+    centerMode: 'bboxMinY',
+    clearMinX: -775,
+    clearMaxX: -705,
+    clearMinZ: -155,
+    clearMaxZ: -85,
+    pinColor: '#f43f5e',
+  },
+  {
+    id: 'cobalt_loft',
+    label: 'Cobalt Loft Showroom',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/cobalt_loft.glb',
+    dedupeKey: 'cobalt_loft',
+    centerX: -660,
+    centerY: 0.36,
+    centerZ: -120,
+    rotY: 0,
+    scale: 2.2,
+    centerMode: 'bboxMinY',
+    clearMinX: -692,
+    clearMaxX: -628,
+    clearMinZ: -152,
+    clearMaxZ: -88,
+    pinColor: '#0284c7',
+  },
+  {
+    id: 'loft_interior',
+    label: 'City 1 Modern Loft',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/loft_interior_6_for_free.glb',
+    dedupeKey: 'loft_interior',
+    centerX: -660,
+    centerY: 0.36,
+    centerZ: 120,
+    rotY: 0,
+    scale: 1.35,
+    centerMode: 'bboxMinY',
+    clearMinX: -692,
+    clearMaxX: -628,
+    clearMinZ: 88,
+    clearMaxZ: 152,
+    pinColor: '#14b8a6',
+  },
+  {
+    id: 'free_london_skyscraper',
+    label: 'London Shard Skyscraper',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/free_london_skyscraper.glb',
+    dedupeKey: 'free_london_skyscraper',
+    centerX: 500,
+    centerY: 0.36,
+    centerZ: 200,
+    rotY: 0,
+    scale: 0.72,
+    centerMode: 'bboxMinY',
+    clearMinX: 468,
+    clearMaxX: 532,
+    clearMinZ: 168,
+    clearMaxZ: 232,
+    pinColor: '#6366f1',
+  },
+  {
+    id: 'courtyard_house',
+    label: 'Vespucci Courtyard Estate',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/modern_courtyard_house_stage_scence.glb',
+    dedupeKey: 'courtyard_house',
+    centerX: -1210,
+    centerY: 0.28,
+    centerZ: 60,
+    rotY: Math.PI / 2,
+    scale: 1.45,
+    centerMode: 'bboxMinY',
+    clearMinX: -1265,
+    clearMaxX: -1155,
+    clearMinZ: 10,
+    clearMaxZ: 110,
+    pinColor: '#a855f7',
+  },
+  {
+    id: 'industrial_study',
+    label: 'Southside Industrial Works',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/industrial_building__architectural_study.glb',
+    dedupeKey: 'industrial_study',
+    centerX: 520,
+    centerY: 0.28,
+    centerZ: 840,
+    rotY: 0,
+    scale: 1.35,
+    centerMode: 'bboxMinY',
+    clearMinX: 460,
+    clearMaxX: 580,
+    clearMinZ: 800,
+    clearMaxZ: 880,
+    pinColor: '#78716c',
+  },
+  {
+    id: 'maple_lantern',
+    label: 'Vinewood Maple Estate',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/maple_lantern_house.glb',
+    dedupeKey: 'maple_lantern',
+    centerX: 180,
+    centerY: 0.28,
+    centerZ: -1280,
+    rotY: 0,
+    scale: 0.72,
+    centerMode: 'bboxMinY',
+    clearMinX: 115,
+    clearMaxX: 245,
+    clearMinZ: -1345,
+    clearMaxZ: -1215,
+    pinColor: '#f59e0b',
+  },
+  {
+    id: 'hongkong',
+    label: 'City 9: Hong Kong Metro',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/full_gameready_city_buildings_iii_hongkong.glb',
+    dedupeKey: 'hongkong',
+    centerX: 1420,
+    centerY: 0.24,
+    centerZ: 580,
+    rotY: 0,
+    scale: 1.45,
+    centerMode: 'bboxMinY',
+    clearMinX: 1330,
+    clearMaxX: 1510,
+    clearMinZ: 495,
+    clearMaxZ: 665,
+    pinColor: '#e11d48',
+  },
+  {
+    id: 'new_york_city',
+    label: 'City 10: New York City',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/new_york_city.glb',
+    dedupeKey: 'new_york_city',
+    centerX: -320,
+    centerY: 0.24,
+    centerZ: 1460,
+    rotY: 0,
+    scale: 1.05,
+    centerMode: 'bboxMinY',
+    clearMinX: -460,
+    clearMaxX: -180,
+    clearMinZ: 1345,
+    clearMaxZ: 1575,
+    pinColor: '#2563eb',
+  },
+  {
+    id: 'london_city',
+    label: 'City 11: London City',
+    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/london_city.glb',
+    dedupeKey: 'london_city',
+    centerX: 480,
+    centerY: 0.26,
+    centerZ: -1420,
+    rotY: 0,
+    scale: 0.36,
+    centerMode: 'londonCore',
+    groundY: -7.5,
+    clearMinX: 330,
+    clearMaxX: 630,
+    clearMinZ: -1650,
+    clearMaxZ: -1190,
+    pinColor: '#059669',
+  },
 ];
 
-// Clean open lots where old procedural houses stay cleared for future user uploads
+// Clean open lots kept clear for upcoming city expansions
 export const RESERVED_OPEN_LOTS: ReadonlyArray<{
   id: string;
   label: string;
@@ -700,7 +883,6 @@ export const RESERVED_OPEN_LOTS: ReadonlyArray<{
   minZ: number;
   maxZ: number;
 }> = [
-  { id: 'open_city2_sw', label: 'Open City 2 Lot', minX: 460, maxX: 540, minZ: 160, maxZ: 240 },
   { id: 'open_city3_nw', label: 'Open City 3 Lot', minX: -240, maxX: -80, minZ: -1000, maxZ: -840 },
   { id: 'open_state4_sw', label: 'Open State 4 Lot', minX: -240, maxX: -160, minZ: 780, maxZ: 860 },
 ];
@@ -742,6 +924,66 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'Route 66 Diner',
     position: new THREE.Vector3(-772, 32, -48),
     target: new THREE.Vector3(-858, 4, -158),
+  },
+  {
+    id: 'nfs_garage',
+    label: 'NFS No Limits Garage',
+    position: new THREE.Vector3(-702, 22, -68),
+    target: new THREE.Vector3(-740, 3, -120),
+  },
+  {
+    id: 'cobalt_loft',
+    label: 'Cobalt Loft Showroom',
+    position: new THREE.Vector3(-622, 24, -68),
+    target: new THREE.Vector3(-660, 4, -120),
+  },
+  {
+    id: 'loft_interior',
+    label: 'City 1 Modern Loft',
+    position: new THREE.Vector3(-615, 28, 175),
+    target: new THREE.Vector3(-660, 6, 120),
+  },
+  {
+    id: 'courtyard_house',
+    label: 'Vespucci Courtyard Estate',
+    position: new THREE.Vector3(-1145, 34, 130),
+    target: new THREE.Vector3(-1210, 4, 60),
+  },
+  {
+    id: 'free_london_skyscraper',
+    label: 'London Shard Skyscraper',
+    position: new THREE.Vector3(415, 76, 290),
+    target: new THREE.Vector3(500, 38, 200),
+  },
+  {
+    id: 'hongkong',
+    label: 'City 9: Hong Kong Metro',
+    position: new THREE.Vector3(1275, 82, 710),
+    target: new THREE.Vector3(1420, 22, 580),
+  },
+  {
+    id: 'new_york_city',
+    label: 'City 10: New York City',
+    position: new THREE.Vector3(-140, 108, 1620),
+    target: new THREE.Vector3(-320, 24, 1460),
+  },
+  {
+    id: 'london_city',
+    label: 'City 11: London City',
+    position: new THREE.Vector3(240, 118, -1180),
+    target: new THREE.Vector3(480, 20, -1420),
+  },
+  {
+    id: 'maple_lantern',
+    label: 'Vinewood Maple Estate',
+    position: new THREE.Vector3(95, 38, -1195),
+    target: new THREE.Vector3(180, 6, -1280),
+  },
+  {
+    id: 'industrial_study',
+    label: 'Southside Industrial Works',
+    position: new THREE.Vector3(440, 34, 915),
+    target: new THREE.Vector3(520, 6, 840),
   },
   {
     id: 'san_francisco',
@@ -988,7 +1230,12 @@ export function terrainHeightAt(x: number, z: number): number {
     (x >= -565 && x <= -220 && z >= 520 && z <= 585) ||
     (x >= -565 && x <= -515 && z >= 220 && z <= 585) ||
     (x >= 910 && x <= 1260 && z >= -25 && z <= 290) ||
-    (x >= -1090 && x <= -600 && z >= 1070 && z <= 1240)
+    (x >= -1090 && x <= -600 && z >= 1070 && z <= 1240) ||
+    (x >= 1220 && x <= 1450 && z >= 555 && z <= 610) ||
+    (x >= -360 && x <= -290 && z >= 1230 && z <= 1380) ||
+    (x >= 160 && x <= 360 && z >= -1310 && z <= -1140) ||
+    (x >= 220 && x <= 510 && z >= 820 && z <= 865) ||
+    (x >= -1395 && x <= -1245 && z >= 35 && z <= 85)
   ) {
     return 0;
   }
@@ -1104,7 +1351,13 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
     (Math.abs(z - 540) <= 13 + margin && x >= -500 && x <= -240) ||
     (Math.abs(x - -540) <= 13 + margin && z >= 240 && z <= 560) ||
     (Math.abs(x - 1080) <= 13 + margin && z >= 0 && z <= 520) ||
-    (Math.abs(z - 260) <= 13 + margin && x >= 940 && x <= 1160)
+    (Math.abs(z - 260) <= 13 + margin && x >= 940 && x <= 1160) ||
+    (Math.abs(z - 580) <= 13 + margin && x >= 1060 && x <= 1340) ||
+    (Math.abs(x - -320) <= 13 + margin && z >= 1230 && z <= 1365) ||
+    (Math.abs(x - 180) <= 13 + margin && z >= -1220 && z <= -1130) ||
+    (Math.abs(x - 420) <= 13 + margin && z >= -1220 && z <= -1090) ||
+    (Math.abs(z - 840) <= 13 + margin && x >= 240 && x <= 470) ||
+    (Math.abs(z - 60) <= 13 + margin && x >= -1450 && x <= -1255)
   ) {
     return true;
   }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fetchGlbWithProgress } from './glbCache';
+import { fetchGlbWithProgress, getCachedGlb } from './glbCache';
 import {
   CUSTOM_DISTRICTS,
   type CustomDistrictSpec,
@@ -13,6 +13,7 @@ export interface CustomDistrictsHandle {
   root: THREE.Group;
   waitUntilReady: Promise<void>;
   updateStreaming: (focusX: number, focusZ: number) => void;
+  prioritizeZone: (id: WorldZoneId) => void;
   dispose: () => void;
 }
 
@@ -45,7 +46,7 @@ interface ActiveDistrictInstance {
   localDisposables: Set<{ dispose: () => void }>;
 }
 
-// Known exact byte sizes across all 16 unique Supabase GLBs so 1..100 progress is smooth and accurate
+// Known exact byte sizes across all 26 unique Supabase GLBs (~654 MB total)
 const EXPECTED_BYTES: Record<string, number> = {
   burgerpiz: 11_956_532,
   diner: 9_355_968,
@@ -63,7 +64,26 @@ const EXPECTED_BYTES: Record<string, number> = {
   san_francisco: 21_837_928,
   city_building: 6_567_096,
   city_scene: 45_259_500,
+  cobalt_loft: 35_286_772,
+  free_london_skyscraper: 46_107_920,
+  hongkong: 39_381_028,
+  industrial_study: 10_234_156,
+  loft_interior: 24_059_568,
+  london_city: 10_121_236,
+  maple_lantern: 36_320_424,
+  courtyard_house: 43_409_540,
+  new_york_city: 39_969_252,
+  nfs_garage: 6_217_724,
 };
+
+// Priority boot zone (~53 MB total) loads on 1%..100% so app opens fast; all other 600 MB stream silently in background
+const BOOT_DEDUPE_KEYS = new Set<string>([
+  'diner',
+  'nfs_garage',
+  'laundry_props',
+  'burgerpiz',
+  'trailer_park',
+]);
 
 const processedTextures = new WeakSet<THREE.Texture>();
 
@@ -136,6 +156,7 @@ function shouldSkipMesh(
   mesh: THREE.Mesh,
   dedupeKey: string,
   worldBox: THREE.Box3,
+  matNames: string,
 ): boolean {
   const fullName = getHierarchicalName(mesh);
   if (/background/i.test(fullName)) {
@@ -144,6 +165,12 @@ function shouldSkipMesh(
 
   if (dedupeKey === 'san_francisco') {
     if (/water|island|coin|zone/i.test(fullName)) {
+      return true;
+    }
+  }
+
+  if (dedupeKey === 'london_city') {
+    if (/CollisionTrafficMat|WorldCityInvisibleWallMat|InvisibleWall|Collision/i.test(matNames)) {
       return true;
     }
   }
@@ -164,6 +191,59 @@ function shouldSkipMesh(
   }
 
   return false;
+}
+
+function stripLondonOutlierTriangles(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = geo.attributes.position;
+  if (!pos || pos.count < 3) return geo;
+
+  const norm = geo.attributes.normal;
+  const uv = geo.attributes.uv;
+  const color = geo.attributes.color;
+
+  const outPos: number[] = [];
+  const outNorm: number[] = [];
+  const outUv: number[] = [];
+  const outCol: number[] = [];
+  let stripped = false;
+
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    let keep = true;
+    for (let k = 0; k < 3; k++) {
+      const vx = pos.getX(i + k);
+      const vy = pos.getY(i + k);
+      const vz = pos.getZ(i + k);
+      if (vy < -28 || vy > 340 || vx < -440 || vx > 440 || vz < -1220 || vz > 180) {
+        keep = false;
+        break;
+      }
+    }
+    if (!keep) {
+      stripped = true;
+      continue;
+    }
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      outPos.push(pos.getX(idx), pos.getY(idx), pos.getZ(idx));
+      if (norm) outNorm.push(norm.getX(idx), norm.getY(idx), norm.getZ(idx));
+      if (uv) outUv.push(uv.getX(idx), uv.getY(idx));
+      if (color) {
+        outCol.push(color.getX(idx), color.getY(idx), color.getZ(idx));
+        if (color.itemSize === 4) outCol.push(color.getW(idx));
+      }
+    }
+  }
+
+  if (!stripped) return geo;
+  geo.dispose();
+  const clean = new THREE.BufferGeometry();
+  clean.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  if (norm && outNorm.length > 0) clean.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+  if (uv && outUv.length > 0) clean.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+  if (color && outCol.length > 0) {
+    clean.setAttribute('color', new THREE.Float32BufferAttribute(outCol, color.itemSize));
+  }
+  return clean;
 }
 
 function sanitizeAndCollectMaterial(
@@ -376,6 +456,7 @@ async function parseAndBakeTemplate(
   const meshBox = new THREE.Box3();
   const overallBox = new THREE.Box3();
   const sfCoreBox = new THREE.Box3();
+  const londonCoreBox = new THREE.Box3();
   const meshes: THREE.Mesh[] = [];
   const sourceGeos = new Set<THREE.BufferGeometry>();
 
@@ -385,7 +466,7 @@ async function parseAndBakeTemplate(
     }
   });
 
-  const recordBoundingBoxes = (baked: THREE.BufferGeometry, fullName: string) => {
+  const recordBoundingBoxes = (baked: THREE.BufferGeometry, fullName: string, matNames: string) => {
     baked.computeBoundingBox();
     if (!baked.boundingBox) return;
     overallBox.union(baked.boundingBox);
@@ -396,6 +477,9 @@ async function parseAndBakeTemplate(
     ) {
       sfCoreBox.union(baked.boundingBox);
     }
+    if (spec.centerMode === 'londonCore' && /WorldCityBuildings/i.test(matNames)) {
+      londonCoreBox.union(baked.boundingBox);
+    }
   };
 
   for (let i = 0; i < meshes.length; i++) {
@@ -405,8 +489,10 @@ async function parseAndBakeTemplate(
 
     const mesh = meshes[i];
     sourceGeos.add(mesh.geometry);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const matNames = mats.map((m) => m?.name || '').join('|');
     meshBox.setFromObject(mesh);
-    if (meshBox.isEmpty() || shouldSkipMesh(mesh, spec.dedupeKey, meshBox)) {
+    if (meshBox.isEmpty() || shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames)) {
       continue;
     }
 
@@ -415,7 +501,6 @@ async function parseAndBakeTemplate(
       fullName,
     );
 
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const primaryMat = mats[0];
     if (!primaryMat) continue;
 
@@ -457,11 +542,18 @@ async function parseAndBakeTemplate(
             toFloat32Attribute(nonIdxFull.attributes.color, colorSize, start, end),
           );
         }
-        const baked = prepareBakedGeometry(subGeo, mesh.matrixWorld, uvSize, colorSize);
+        let baked = prepareBakedGeometry(subGeo, mesh.matrixWorld, uvSize, colorSize);
         subGeo.dispose();
         if (!baked) continue;
+        if (spec.dedupeKey === 'london_city') {
+          baked = stripLondonOutlierTriangles(baked);
+          if (baked.attributes.position.count === 0) {
+            baked.dispose();
+            continue;
+          }
+        }
 
-        recordBoundingBoxes(baked, fullName);
+        recordBoundingBoxes(baked, fullName, matNames);
         const key = `${mat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
         let bucket = buckets.get(key);
         if (!bucket) {
@@ -473,10 +565,17 @@ async function parseAndBakeTemplate(
       nonIdxFull.dispose();
     } else {
       sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, isMobile, disposables);
-      const baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
+      let baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
+      if (spec.dedupeKey === 'london_city') {
+        baked = stripLondonOutlierTriangles(baked);
+        if (baked.attributes.position.count === 0) {
+          baked.dispose();
+          continue;
+        }
+      }
 
-      recordBoundingBoxes(baked, fullName);
+      recordBoundingBoxes(baked, fullName, matNames);
       const key = `${primaryMat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
       let bucket = buckets.get(key);
       if (!bucket) {
@@ -504,6 +603,11 @@ async function parseAndBakeTemplate(
     const core = sfCoreBox.isEmpty() ? overallBox : sfCoreBox;
     offsetX = -(core.min.x + core.max.x) * 0.5;
     offsetY = -(spec.groundY ?? 42.0);
+    offsetZ = -(core.min.z + core.max.z) * 0.5;
+  } else if (spec.centerMode === 'londonCore' && !overallBox.isEmpty()) {
+    const core = londonCoreBox.isEmpty() ? overallBox : londonCoreBox;
+    offsetX = -(core.min.x + core.max.x) * 0.5;
+    offsetY = -(spec.groundY ?? -7.5);
     offsetZ = -(core.min.z + core.max.z) * 0.5;
   }
 
@@ -639,6 +743,26 @@ function addLocalEdgeCompletionProps(
     addApron(9.5, 8.5, 0, -0.02, 0, 0x72695b);
   } else if (dedupeKey === 'forest_night_road') {
     addApron(19.6, 11.8, 0, -0.022, 0, 0x3b482f);
+  } else if (dedupeKey === 'nfs_garage') {
+    addApron(0.56, 0.56, 0, -0.001, 0, 0x262930);
+  } else if (dedupeKey === 'cobalt_loft') {
+    addApron(26, 26, 0, -0.03, 0, 0x393d44);
+  } else if (dedupeKey === 'loft_interior') {
+    addApron(44, 44, 0, -0.03, 0, 0xcabca6);
+  } else if (dedupeKey === 'free_london_skyscraper') {
+    addApron(74, 74, 0, -0.04, 0, 0x3a3e45);
+  } else if (dedupeKey === 'courtyard_house') {
+    addApron(64, 52, 0, -0.03, 0, 0x726d61);
+  } else if (dedupeKey === 'industrial_study') {
+    addApron(82, 42, 0, -0.03, 0, 0x43464b);
+  } else if (dedupeKey === 'maple_lantern') {
+    addApron(165, 155, 0, -0.04, 0, 0x627345);
+  } else if (dedupeKey === 'hongkong') {
+    addApron(120, 112, 0, -0.03, 0, 0x373b42);
+  } else if (dedupeKey === 'new_york_city') {
+    addApron(270, 215, 0, -0.03, 0, 0x363a41);
+  } else if (dedupeKey === 'london_city') {
+    addApron(780, 1220, 0, -10.5, 0, 0x373b42);
   }
 }
 
@@ -701,16 +825,27 @@ export function streamCustomDistricts(
   const MAX_ACTIVE_DISTRICTS = isMobile ? 6 : 11;
 
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
-  const loadedBytesByKey = new Map<string, number>();
-  const totalBytesByKey = new Map<string, number>();
+  const bootLoadedBytesByKey = new Map<string, number>();
+  const bootTotalBytesByKey = new Map<string, number>();
   const pausedKeys = new Set<string>();
   const downloadedUrls = new Set<string>();
   const activeInstances = new Map<WorldZoneId, ActiveDistrictInstance>();
   const activeTemplates = new Map<string, PreparedDistrictTemplate>();
+  const placeholderPads = new Map<WorldZoneId, THREE.Mesh>();
   const mountingKeys = new Set<string>();
   let latestFocusX = initialFocusX;
   let latestFocusZ = initialFocusZ;
   let initialReadyDone = false;
+
+  // Lightweight CPM curbed foundation pads visible only while a distant district is still downloading
+  const padMat = new THREE.MeshStandardMaterial({
+    color: 0x2c313a,
+    roughness: 0.88,
+    metalness: 0.04,
+    envMapIntensity: 0.14,
+  });
+  const sharedPadGeo = new THREE.PlaneGeometry(1, 1);
+  sharedPadGeo.rotateX(-Math.PI / 2);
 
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const spec = CUSTOM_DISTRICTS[i];
@@ -718,28 +853,52 @@ export function streamCustomDistricts(
     if (!list) {
       list = [];
       specsByKey.set(spec.dedupeKey, list);
-      loadedBytesByKey.set(spec.dedupeKey, 0);
-      totalBytesByKey.set(spec.dedupeKey, EXPECTED_BYTES[spec.dedupeKey] ?? 10_000_000);
+      if (BOOT_DEDUPE_KEYS.has(spec.dedupeKey)) {
+        bootLoadedBytesByKey.set(spec.dedupeKey, 0);
+        bootTotalBytesByKey.set(spec.dedupeKey, EXPECTED_BYTES[spec.dedupeKey] ?? 10_000_000);
+      }
     }
     list.push(spec);
+
+    // Place lightweight plaza pad so no empty grass sits under unmounted districts
+    if (spec.dedupeKey !== 'american_road' && spec.dedupeKey !== 'forest_night_road') {
+      const pw = Math.max(24, spec.clearMaxX - spec.clearMinX - 8);
+      const pd = Math.max(24, spec.clearMaxZ - spec.clearMinZ - 8);
+      const pad = new THREE.Mesh(sharedPadGeo, padMat);
+      pad.name = `pad_${spec.id}`;
+      pad.scale.set(pw, 1, pd);
+      pad.position.set(
+        (spec.clearMinX + spec.clearMaxX) * 0.5,
+        0.16,
+        (spec.clearMinZ + spec.clearMaxZ) * 0.5,
+      );
+      pad.receiveShadow = true;
+      root.add(pad);
+      placeholderPads.set(spec.id, pad);
+    }
   }
 
   const emitPaused = () => {
-    if (disposed) return;
+    if (disposed || initialReadyDone) return;
     onConnectionStateChange?.(pausedKeys.size > 0);
   };
 
-  const emitBytes = () => {
-    if (disposed || !onByteProgress) return;
+  const emitBootBytes = () => {
+    if (disposed || initialReadyDone || !onByteProgress) return;
     let loaded = 0;
     let total = 0;
-    loadedBytesByKey.forEach((v) => {
+    bootLoadedBytesByKey.forEach((v) => {
       loaded += v;
     });
-    totalBytesByKey.forEach((v) => {
+    bootTotalBytesByKey.forEach((v) => {
       total += v;
     });
     onByteProgress(loaded, Math.max(total, 1));
+  };
+
+  const setPlaceholderVisible = (id: WorldZoneId, visible: boolean) => {
+    const pad = placeholderPads.get(id);
+    if (pad) pad.visible = visible;
   };
 
   const disposeInstance = (id: WorldZoneId) => {
@@ -748,8 +907,8 @@ export function streamCustomDistricts(
     root.remove(inst.group);
     inst.localDisposables.forEach((d) => d.dispose());
     activeInstances.delete(id);
+    setPlaceholderVisible(id, true);
 
-    // If no active instance uses this template key anymore, free its GPU buffers & textures cleanly!
     const key = inst.spec.dedupeKey;
     let stillUsed = false;
     activeInstances.forEach((other) => {
@@ -791,7 +950,7 @@ export function streamCustomDistricts(
       if (!downloadedUrls.has(spec.url)) return;
       mountingKeys.add(key);
       try {
-        const expected = totalBytesByKey.get(key) ?? 10_000_000;
+        const expected = EXPECTED_BYTES[key] ?? 10_000_000;
         let buffer: ArrayBuffer | null = await fetchGlbWithProgress(spec.url, {
           expectedBytes: expected,
           signal: abortController.signal,
@@ -818,13 +977,11 @@ export function streamCustomDistricts(
       }
     }
 
-    // Re-check if still within mount zone after async parse
     if (
       disposed ||
       activeInstances.has(spec.id) ||
       distToSpecBounds(spec, latestFocusX, latestFocusZ) > UNLOAD_RADIUS
     ) {
-      // Clean up template if unused
       let stillUsed = false;
       activeInstances.forEach((other) => {
         if (other.spec.dedupeKey === key) stillUsed = true;
@@ -839,6 +996,7 @@ export function streamCustomDistricts(
     const inst = instantiateDistrictGroup(spec, tpl);
     root.add(inst.group);
     activeInstances.set(spec.id, inst);
+    setPlaceholderVisible(spec.id, false);
     onDistrictReady(spec.id, inst.group);
   };
 
@@ -849,7 +1007,6 @@ export function streamCustomDistricts(
 
     const desired = wantMountedSet(focusX, focusZ);
 
-    // 1. Unload distant districts beyond UNLOAD_RADIUS (or exceeding active VRAM cap)
     const toRemove: WorldZoneId[] = [];
     activeInstances.forEach((inst, id) => {
       const d = distToSpecBounds(inst.spec, focusX, focusZ);
@@ -861,7 +1018,6 @@ export function streamCustomDistricts(
       disposeInstance(toRemove[i]);
     }
 
-    // 2. Mount newly approached districts cleanly from IndexedDB
     desired.forEach((id) => {
       if (!activeInstances.has(id)) {
         const spec = CUSTOM_DISTRICTS.find((d) => d.id === id);
@@ -870,27 +1026,45 @@ export function streamCustomDistricts(
     });
   };
 
-  // Sort download queue so starting area & nearby landmarks cache and mount first
+  // Phase 1 (Boot): download ONLY nearby starting districts (~53 MB) so 1%->100% opens fast
+  // Phase 2 (Background): silently download & cache the rest (~600 MB) into IndexedDB with priority on flyToZone!
   const initialDesired = wantMountedSet(initialFocusX, initialFocusZ);
-  const sortedGroups = Array.from(specsByKey.values()).sort((a, b) => {
-    const minDistA = Math.min(...a.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
-    const minDistB = Math.min(...b.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
-    return minDistA - minDistB;
-  });
+  const allGroups = Array.from(specsByKey.values());
+  const bootGroups = allGroups
+    .filter((g) => BOOT_DEDUPE_KEYS.has(g[0].dedupeKey))
+    .sort((a, b) => {
+      const dA = Math.min(...a.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
+      const dB = Math.min(...b.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
+      return dA - dB;
+    });
+  const backgroundQueue = allGroups
+    .filter((g) => !BOOT_DEDUPE_KEYS.has(g[0].dedupeKey))
+    .sort((a, b) => {
+      const dA = Math.min(...a.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
+      const dB = Math.min(...b.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
+      return dA - dB;
+    });
 
   let completedCount = 0;
   const totalCount = CUSTOM_DISTRICTS.length;
-  let cursor = 0;
+  let bootCursor = 0;
   const WORKER_COUNT = isMobile || isSoftwareGl ? 1 : 2;
 
-  const runInitialWorker = async () => {
+  const markGroupDone = (groupSpecs: CustomDistrictSpec[]) => {
+    for (let i = 0; i < groupSpecs.length; i++) {
+      completedCount += 1;
+      onProgress?.(completedCount, totalCount);
+    }
+  };
+
+  const runBootWorker = async () => {
     while (!disposed) {
-      const idx = cursor++;
-      if (idx >= sortedGroups.length) break;
-      const groupSpecs = sortedGroups[idx];
+      const idx = bootCursor++;
+      if (idx >= bootGroups.length) break;
+      const groupSpecs = bootGroups[idx];
       const primarySpec = groupSpecs[0];
       const key = primarySpec.dedupeKey;
-      const expected = totalBytesByKey.get(key) ?? 10_000_000;
+      const expected = bootTotalBytesByKey.get(key) ?? 10_000_000;
 
       try {
         let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
@@ -904,14 +1078,12 @@ export function streamCustomDistricts(
           onProgress: (loaded, total) => {
             if (disposed) return;
             const totalForKey = total > 0 ? total : expected;
-            totalBytesByKey.set(key, totalForKey);
-            // Reserve 8% of each asset's byte budget for decode + mount
+            bootTotalBytesByKey.set(key, totalForKey);
             const nextLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
-            const prev = loadedBytesByKey.get(key) ?? 0;
-            // Strictly monotonic so UI percentage never drops back even on 200 retry
+            const prev = bootLoadedBytesByKey.get(key) ?? 0;
             if (nextLoaded > prev) {
-              loadedBytesByKey.set(key, nextLoaded);
-              emitBytes();
+              bootLoadedBytesByKey.set(key, nextLoaded);
+              emitBootBytes();
             }
           },
         });
@@ -921,42 +1093,35 @@ export function streamCustomDistricts(
         emitPaused();
         downloadedUrls.add(primarySpec.url);
 
-        // ONLY parse & upload to GPU memory if at least one instance is near the starting viewport!
-        const shouldMountNow = groupSpecs.some((s) => initialDesired.has(s.id));
-        if (shouldMountNow) {
-          const tpl = await parseAndBakeTemplate(
-            primarySpec,
-            buffer,
-            loader,
-            maxAnisotropy,
-            isSoftwareGl,
-            isMobile,
-          );
-          if (disposed) {
-            tpl.disposables.forEach((d) => d.dispose());
-            return;
-          }
-          activeTemplates.set(key, tpl);
-
-          for (let i = 0; i < groupSpecs.length; i++) {
-            const spec = groupSpecs[i];
-            if (initialDesired.has(spec.id) && !activeInstances.has(spec.id)) {
-              const inst = instantiateDistrictGroup(spec, tpl);
-              root.add(inst.group);
-              activeInstances.set(spec.id, inst);
-              onDistrictReady(spec.id, inst.group);
-            }
-          }
-        }
+        const tpl = await parseAndBakeTemplate(
+          primarySpec,
+          buffer,
+          loader,
+          maxAnisotropy,
+          isSoftwareGl,
+          isMobile,
+        );
         buffer = null;
-
-        loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? expected);
-        emitBytes();
+        if (disposed) {
+          tpl.disposables.forEach((d) => d.dispose());
+          return;
+        }
+        activeTemplates.set(key, tpl);
 
         for (let i = 0; i < groupSpecs.length; i++) {
-          completedCount += 1;
-          onProgress?.(completedCount, totalCount);
+          const spec = groupSpecs[i];
+          if (initialDesired.has(spec.id) && !activeInstances.has(spec.id)) {
+            const inst = instantiateDistrictGroup(spec, tpl);
+            root.add(inst.group);
+            activeInstances.set(spec.id, inst);
+            setPlaceholderVisible(spec.id, false);
+            onDistrictReady(spec.id, inst.group);
+          }
         }
+
+        bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
+        emitBootBytes();
+        markGroupDone(groupSpecs);
       } catch (err) {
         pausedKeys.delete(key);
         emitPaused();
@@ -964,29 +1129,102 @@ export function streamCustomDistricts(
         const error =
           err instanceof Error ? err : new Error(`Failed loading ${primarySpec.label}`);
         for (let i = 0; i < groupSpecs.length; i++) {
-          completedCount += 1;
           onDistrictError?.(groupSpecs[i].id, error);
-          onProgress?.(completedCount, totalCount);
         }
+        markGroupDone(groupSpecs);
       }
     }
   };
 
-  const workerPromises = Array.from({ length: WORKER_COUNT }, () => runInitialWorker());
-  const waitUntilReady = Promise.allSettled(workerPromises).then(() => {
+  // Pre-register any already-cached districts in IndexedDB so repeat visits render everything instantly!
+  const hydratePreCachedKeys = Promise.all(
+    backgroundQueue.map(async (groupSpecs) => {
+      const primary = groupSpecs[0];
+      const cached = await getCachedGlb(primary.url);
+      if (cached && !disposed) {
+        downloadedUrls.add(primary.url);
+        markGroupDone(groupSpecs);
+        if (initialDesired.has(primary.id) || groupSpecs.some((s) => initialDesired.has(s.id))) {
+          for (let i = 0; i < groupSpecs.length; i++) {
+            if (initialDesired.has(groupSpecs[i].id)) {
+              void ensureMountedFromCache(groupSpecs[i]);
+            }
+          }
+        }
+      }
+    }),
+  );
+
+  const runBackgroundWorker = async () => {
+    while (!disposed && backgroundQueue.length > 0) {
+      // Pick closest pending district to player's live camera focus (or popped front when prioritized)
+      backgroundQueue.sort((a, b) => {
+        const dA = Math.min(...a.map((s) => distToSpecBounds(s, latestFocusX, latestFocusZ)));
+        const dB = Math.min(...b.map((s) => distToSpecBounds(s, latestFocusX, latestFocusZ)));
+        return dA - dB;
+      });
+      const groupSpecs = backgroundQueue.shift();
+      if (!groupSpecs) break;
+      const primarySpec = groupSpecs[0];
+      if (downloadedUrls.has(primarySpec.url)) continue;
+
+      const key = primarySpec.dedupeKey;
+      const expected = EXPECTED_BYTES[key] ?? 15_000_000;
+      try {
+        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
+          expectedBytes: expected,
+          signal: abortController.signal,
+        });
+        buffer = null;
+        if (disposed) return;
+
+        downloadedUrls.add(primarySpec.url);
+        markGroupDone(groupSpecs);
+        // Immediately mount if player is already looking at or near this district!
+        updateStreaming(latestFocusX, latestFocusZ);
+      } catch (err) {
+        if (disposed) return;
+        const error =
+          err instanceof Error ? err : new Error(`Background load failed for ${primarySpec.label}`);
+        onDistrictError?.(primarySpec.id, error);
+      }
+    }
+  };
+
+  const prioritizeZone = (id: WorldZoneId) => {
+    const targetSpec = CUSTOM_DISTRICTS.find((d) => d.id === id);
+    if (!targetSpec) return;
+    latestFocusX = targetSpec.centerX;
+    latestFocusZ = targetSpec.centerZ;
+    updateStreaming(targetSpec.centerX, targetSpec.centerZ);
+  };
+
+  const bootWorkerPromises = Array.from({ length: WORKER_COUNT }, () => runBootWorker());
+  const waitUntilReady = Promise.all([
+    Promise.allSettled(bootWorkerPromises),
+    hydratePreCachedKeys,
+  ]).then(() => {
     initialReadyDone = true;
     pausedKeys.clear();
     emitPaused();
+    // Kick off silent background streaming right after the player enters the open world!
+    for (let w = 0; w < WORKER_COUNT; w++) {
+      void runBackgroundWorker();
+    }
   });
 
   return {
     root,
     waitUntilReady,
     updateStreaming,
+    prioritizeZone,
     dispose: () => {
       disposed = true;
       abortController.abort();
       draco.dispose();
+      sharedPadGeo.dispose();
+      padMat.dispose();
+      placeholderPads.clear();
       Array.from(activeInstances.keys()).forEach(disposeInstance);
       activeTemplates.forEach((tpl) => {
         tpl.disposables.forEach((d) => d.dispose());

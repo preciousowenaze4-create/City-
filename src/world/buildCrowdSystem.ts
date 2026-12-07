@@ -369,6 +369,18 @@ export function buildCrowdSystem(
   addSidewalkWalkers(820, 608, 1020, 608, 0.26, 22, seed++);
   addSidewalkWalkers(-1020, 1092, -640, 1092, 0.24, 24, seed++);
 
+  // Latest 10 City234 District Crowds (NFS Garage, Lofts, Shard, Hong Kong, New York, London, Estates)
+  addSidewalkWalkers(-775, -83, -705, -83, 0.36, 16, seed++);
+  addSidewalkWalkers(-695, -83, -625, -83, 0.36, 16, seed++);
+  addSidewalkWalkers(-695, 157, -625, 157, 0.36, 16, seed++);
+  addSidewalkWalkers(465, 237, 535, 237, 0.36, 18, seed++);
+  addSidewalkWalkers(-1260, 112, -1160, 112, 0.28, 18, seed++);
+  addSidewalkWalkers(460, 882, 580, 882, 0.28, 18, seed++);
+  addSidewalkWalkers(120, -1210, 240, -1210, 0.28, 16, seed++);
+  addSidewalkWalkers(1335, 668, 1505, 668, 0.26, 32, seed++);
+  addSidewalkWalkers(-450, 1342, -190, 1342, 0.26, 38, seed++);
+  addSidewalkWalkers(340, -1188, 620, -1188, 0.26, 38, seed++);
+
   const count = walkers.length;
 
   // Articulated 7-part realistic human geometry

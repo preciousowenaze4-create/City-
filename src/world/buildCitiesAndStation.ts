@@ -627,11 +627,9 @@ export function buildCitiesAndStation(
   root.add(buildPlayStationLounge(textures, isSoftwareGl, disposables));
 
   // ============================================================================
-  // 4. POPULATE LOS SANTOS HOUSES, SKYSCRAPERS, PALMS, UTILITY POLES & POWER LINES
+  // 4. POPULATE LOS SANTOS COMMERCIAL BLOCKS, PALMS, UTILITY POLES & POWER LINES
   // ============================================================================
-  const coastalHouseTransforms: ModelTransform[][] = lsKit.coastalHouses.map(() => []);
   const buildingTransforms: ModelTransform[][] = assets.buildings.map(() => []);
-  const villageHouseTransforms: ModelTransform[][] = assets.villageHouses.map(() => []);
   const bushTransforms: ModelTransform[][] = assets.bushes.map(() => []);
   const glbTreeTransforms: ModelTransform[][] = assets.trees.map(() => []);
   const californiaPalmTransforms: ModelTransform[] = [];
@@ -646,15 +644,6 @@ export function buildCitiesAndStation(
   const signStopTransforms: ModelTransform[] = [];
   const gasCanTransforms: ModelTransform[] = [];
   const trashcanTransforms: ModelTransform[] = [];
-
-  const towerSpecs: Array<{
-    x: number;
-    z: number;
-    w: number;
-    h: number;
-    d: number;
-    tint: number;
-  }> = [];
 
   [STATION_BOUNDS, STATION2_BOUNDS].forEach((st) => {
     gasCanTransforms.push(
@@ -700,7 +689,7 @@ export function buildCitiesAndStation(
         const isCore = distCore < 150;
 
         if (isCore || blockHash > 0.56) {
-          // Real 3D Mid-rise Urban Commercial Row + Palms (boxy procedural towers replaced by City234 GLBs)
+          // Real 3D Mid-rise Urban Commercial Row + Palms (small old houses removed!)
           const b1 = (xi + zi) % buildingTransforms.length;
           const b2 = (xi + zi + 2) % buildingTransforms.length;
           buildingTransforms[b1].push({
@@ -726,40 +715,21 @@ export function buildCitiesAndStation(
           });
           trashcanTransforms.push({ x: cx + 22, y: 0.36, z: cz + 22, rotY: 0.8, scale: 1.0 });
         } else {
-          // Continuous Los Santos Multi-Part Coastal Townhouse Street Fronts (NOT isolated 4-corner boxes!)
-          const houseRowSpots: Array<[number, number, number]> = [
-            [cx - 14.5, cz - 14.5, Math.PI],
-            [cx, cz - 14.5, Math.PI],
-            [cx + 14.5, cz - 14.5, Math.PI],
-            [cx - 14.5, cz + 14.5, 0],
-            [cx, cz + 14.5, 0],
-            [cx + 14.5, cz + 14.5, 0],
-          ];
-          houseRowSpots.forEach(([hx, hz, hRot], sIdx) => {
-            const typeIdx = (xi * 3 + zi * 5 + sIdx) % coastalHouseTransforms.length;
-            coastalHouseTransforms[typeIdx].push({
-              x: hx,
-              y: 0.36,
-              z: hz,
-              rotY: hRot,
-              scale: 0.96 + ((sIdx * 0.03) % 0.1),
-            });
-          });
-          // Tall California palms + courtyard trees standing along sidewalk
+          // Lush urban courtyard parks with California palms, shade trees & bushes (all old small houses cleared)
           californiaPalmTransforms.push(
-            { x: cx - 22, y: 0.36, z: cz - 24, rotY: blockHash * 4, scale: 0.92 + blockHash * 0.24 },
-            { x: cx + 22, y: 0.36, z: cz + 24, rotY: blockHash * 6, scale: 0.96 + blockHash * 0.22 },
+            { x: cx - 22, y: 0.36, z: cz - 24, rotY: blockHash * 4, scale: 0.96 + blockHash * 0.24 },
+            { x: cx + 22, y: 0.36, z: cz + 24, rotY: blockHash * 6, scale: 0.98 + blockHash * 0.22 },
           );
           glbTreeTransforms[(xi + zi) % glbTreeTransforms.length].push({
             x: cx,
             y: 0.36,
             z: cz,
             rotY: blockHash * Math.PI * 2,
-            scale: 1.15,
+            scale: 1.25,
           });
           bushTransforms[(xi + zi) % bushTransforms.length].push(
-            { x: cx - 10, y: 0.36, z: cz, rotY: 0.5, scale: 1.2 },
-            { x: cx + 10, y: 0.36, z: cz, rotY: 1.9, scale: 1.2 },
+            { x: cx - 11, y: 0.36, z: cz, rotY: 0.5, scale: 1.3 },
+            { x: cx + 11, y: 0.36, z: cz, rotY: 1.9, scale: 1.3 },
           );
         }
       }
@@ -847,7 +817,7 @@ export function buildCitiesAndStation(
   populateCity(STATE4_X_ROADS, STATE4_Z_ROADS, 0, 780, 53);
 
   // ============================================================================
-  // 5. VESPUCCI COASTAL BOULEVARD & VINEWOOD PARKWAY HOUSES, PALMS & POLES!
+  // 5. VESPUCCI COASTAL BOULEVARD & VINEWOOD PARKWAY PALMS, TREES & UTILITY POLES
   // ============================================================================
   const vespucciWirePts: Array<[number, number, number]> = [];
   for (let i = 4; i < VESPUCCI_CURVE_SAMPLES.length - 4; i += 3) {
@@ -857,24 +827,7 @@ export function buildCitiesAndStation(
     const nz = s.tx / len;
     const roadYaw = Math.atan2(s.tx, s.tz);
 
-    // Multi-story pastel Los Santos beach houses lining BOTH sides of the sweeping curve!
-    [-1, 1].forEach((side) => {
-      const distOut = side === -1 ? 22.0 : 22.5;
-      const hx = s.x + nx * side * distOut;
-      const hz = s.z + nz * side * distOut;
-      if (!isOnPavedSurface(hx, hz, 2)) {
-        const houseIdx = (i + (side === 1 ? 1 : 0)) % coastalHouseTransforms.length;
-        coastalHouseTransforms[houseIdx].push({
-          x: hx,
-          y: terrainHeightAt(hx, hz),
-          z: hz,
-          rotY: roadYaw + (side === -1 ? Math.PI / 2 : -Math.PI / 2),
-          scale: 0.98 + ((i % 3) * 0.05),
-        });
-      }
-    });
-
-    // Tall California Fan Palms & Corner Poles along the curved Vespucci sidewalk!
+    // Coastal palms & hedges along roadside verges (old small roadside houses removed)
     if (i % 6 === 0) {
       const px = s.x + nx * 10.2;
       const pz = s.z + nz * 10.2;
@@ -913,25 +866,13 @@ export function buildCitiesAndStation(
   }
   if (vespucciWirePts.length > 1) powerLinePolylines.push(vespucciWirePts);
 
-  // Vinewood Hills Scenic Parkway Houses, Palms & Trees
+  // Vinewood Hills Scenic Parkway Palms & Shade Trees
   for (let i = 4; i < VINEWOOD_CURVE_SAMPLES.length - 4; i += 4) {
     const s = VINEWOOD_CURVE_SAMPLES[i];
     const len = Math.hypot(s.tx, s.tz) || 1;
     const nx = -s.tz / len;
     const nz = s.tx / len;
-    const roadYaw = Math.atan2(s.tx, s.tz);
 
-    const hx = s.x + nx * 21;
-    const hz = s.z + nz * 21;
-    if (!isOnPavedSurface(hx, hz, 2)) {
-      coastalHouseTransforms[i % coastalHouseTransforms.length].push({
-        x: hx,
-        y: terrainHeightAt(hx, hz),
-        z: hz,
-        rotY: roadYaw - Math.PI / 2,
-        scale: 1.04,
-      });
-    }
     californiaPalmTransforms.push({
       x: s.x - nx * 10.5,
       y: 0.4,
@@ -1016,7 +957,7 @@ export function buildCitiesAndStation(
   }
 
   // ============================================================================
-  // 6. BLUE ISLAND PALMS, ROCKS & COASTAL VILLAS
+  // 6. BLUE ISLAND TROPICAL PALMS & COASTAL ROCKS
   // ============================================================================
   for (let i = 0; i < 42; i++) {
     const ang = (i / 42) * Math.PI * 2;
@@ -1043,21 +984,9 @@ export function buildCitiesAndStation(
       });
     }
   }
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    const hx = BLUE_ISLAND.islandCenterX + Math.cos(ang) * 65;
-    const hz = BLUE_ISLAND.islandCenterZ + Math.sin(ang) * 65;
-    coastalHouseTransforms[i % coastalHouseTransforms.length].push({
-      x: hx,
-      y: terrainHeightAt(hx, hz),
-      z: hz,
-      rotY: -ang + Math.PI / 2,
-      scale: 0.95,
-    });
-  }
 
   // ============================================================================
-  // 7. RAINY SEASON VILLAGE COTTAGES
+  // 7. RAINY SEASON VILLAGE FOLIAGE & WOODLAND GROVES
   // ============================================================================
   for (let i = 0; i < 24; i++) {
     const ang = (i / 24) * Math.PI * 2;
@@ -1066,12 +995,12 @@ export function buildCitiesAndStation(
     const vz = RAINY_VILLAGE.centerZ + Math.sin(ang) * rad;
     if (isOnPavedSurface(vx, vz, 8)) continue;
 
-    villageHouseTransforms[i % villageHouseTransforms.length].push({
+    glbTreeTransforms[i % glbTreeTransforms.length].push({
       x: vx,
       y: 0.09,
       z: vz,
       rotY: -ang + Math.PI / 2,
-      scale: 1.0 + (i % 2) * 0.12,
+      scale: 1.15 + (i % 2) * 0.15,
     });
     fenceWoodTransforms.push({
       x: vx + Math.cos(ang) * 9,
@@ -1109,7 +1038,13 @@ export function buildCitiesAndStation(
     (Math.abs(x - -940) < 12.5 && z >= 865 && z <= 1125) ||
     (Math.abs(z - 1120) < 14.5 && x >= -1060 && x <= -510) ||
     (Math.abs(x - -970) < 12.5 && z >= -815 && z <= -715) ||
-    (Math.abs(x - -1320) < 12.5 && z >= -1110 && z <= -950);
+    (Math.abs(x - -1320) < 12.5 && z >= -1110 && z <= -950) ||
+    (Math.abs(z - 580) < 12.5 && x >= 1060 && x <= 1340) ||
+    (Math.abs(x - -320) < 12.5 && z >= 1230 && z <= 1365) ||
+    (Math.abs(x - 180) < 12.5 && z >= -1220 && z <= -1130) ||
+    (Math.abs(x - 420) < 12.5 && z >= -1220 && z <= -1090) ||
+    (Math.abs(z - 840) < 12.5 && x >= 240 && x <= 470) ||
+    (Math.abs(z - 60) < 12.5 && x >= -1450 && x <= -1255);
 
   // Route 66 Diner: replace stripped cardboard Background_Trees with dense living 3D backdrop trees & palms
   for (let i = 0; i < 14; i++) {
@@ -1281,49 +1216,14 @@ export function buildCitiesAndStation(
     );
   }
 
-  // ============================================================================
-  // 8. INSTANCED DOWNTOWN SKYSCRAPERS
-  // ============================================================================
-  if (towerSpecs.length > 0) {
-    const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const roofCap = new THREE.BoxGeometry(1.03, 0.9, 1.03);
-    const hvacGeo = new THREE.BoxGeometry(0.32, 2.0, 0.32);
-    const towerInst = new THREE.InstancedMesh(unitBox, towerMaterial, towerSpecs.length);
-    const roofInst = new THREE.InstancedMesh(roofCap, towerRoofMat, towerSpecs.length);
-    const hvacInst = new THREE.InstancedMesh(hvacGeo, towerRoofMat, towerSpecs.length);
-    towerInst.castShadow = !isSoftwareGl;
-    towerInst.receiveShadow = true;
-
-    const dummy = new THREE.Object3D();
-    const tint = new THREE.Color();
-    towerSpecs.forEach((t, i) => {
-      dummy.position.set(t.x, 0.36 + t.h * 0.5, t.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(t.w, t.h, t.d);
-      dummy.updateMatrix();
-      towerInst.setMatrixAt(i, dummy.matrix);
-      tint.setHex(t.tint);
-      towerInst.setColorAt(i, tint);
-
-      dummy.position.set(t.x, 0.36 + t.h + 0.45, t.z);
-      dummy.scale.set(t.w, 1, t.d);
-      dummy.updateMatrix();
-      roofInst.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(t.x + t.w * 0.15, 0.36 + t.h + 1.6, t.z - t.d * 0.12);
-      dummy.scale.set(t.w, 1, t.d);
-      dummy.updateMatrix();
-      hvacInst.setMatrixAt(i, dummy.matrix);
-    });
-    towerInst.instanceMatrix.needsUpdate = true;
-    if (towerInst.instanceColor) towerInst.instanceColor.needsUpdate = true;
-    roofInst.instanceMatrix.needsUpdate = true;
-    hvacInst.instanceMatrix.needsUpdate = true;
-    towerInst.computeBoundingSphere();
-    roofInst.computeBoundingSphere();
-    hvacInst.computeBoundingSphere();
-    root.add(towerInst, roofInst, hvacInst);
-    disposables.push(unitBox, roofCap, hvacGeo, towerInst, roofInst, hvacInst);
+  // Hong Kong, New York City & London City connector streetlamps & palms
+  for (let x = 1110; x <= 1320; x += 50) {
+    flutedPoleTransforms.push({ x, y: 0.22, z: 569, rotY: -Math.PI / 2, scale: 1.04 });
+    californiaPalmTransforms.push({ x: x + 22, y: 0.2, z: 593, rotY: x * 0.2, scale: 1.06 });
+  }
+  for (let z = 1245; z <= 1350; z += 45) {
+    flutedPoleTransforms.push({ x: -331, y: 0.22, z, rotY: 0, scale: 1.04 });
+    californiaPalmTransforms.push({ x: -308, y: 0.2, z: z + 15, rotY: z * 0.2, scale: 1.06 });
   }
 
   // ============================================================================
@@ -1400,29 +1300,9 @@ export function buildCitiesAndStation(
     }
   }
 
-  // Emit All GPU Instanced Batches (Coastal Multi-Part Houses + Palms + Poles + Hydrants)
-  coastalHouseTransforms.forEach((list, idx) =>
-    buildInstancedFromGroup(
-      root,
-      lsKit.coastalHouses[idx],
-      list,
-      !isSoftwareGl,
-      true,
-      disposables,
-    ),
-  );
+  // Emit All GPU Instanced Batches (Commercial Buildings + Palms + Poles + Hydrants — old small houses removed)
   buildingTransforms.forEach((list, idx) =>
     buildInstancedFromGroup(root, assets.buildings[idx], list, !isSoftwareGl, true, disposables),
-  );
-  villageHouseTransforms.forEach((list, idx) =>
-    buildInstancedFromGroup(
-      root,
-      assets.villageHouses[idx],
-      list,
-      !isSoftwareGl,
-      true,
-      disposables,
-    ),
   );
   glbTreeTransforms.forEach((list, idx) =>
     buildInstancedFromGroup(root, assets.trees[idx], list, false, false, disposables),

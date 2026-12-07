@@ -1418,6 +1418,16 @@ export function buildRoadAndTerrain(
   addTarConnector(-970, -765, 95, STREET_WIDTH, 'ns', 0.21, false);
   addTarConnector(-1320, -1030, 150, STREET_WIDTH, 'ns', 0.21, true);
 
+  // Hong Kong Metro (1420, 580), New York City (-320, 1460), London City (480, -1420)
+  addTarConnector(1200, 580, 280, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(-320, 1298, 135, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(420, -1155, 130, STREET_WIDTH, 'ns', 0.21, true);
+
+  // Vinewood Maple Estate (180, -1280), Southside Industrial (520, 840) & Vespucci Courtyard (-1210, 60)
+  addTarConnector(180, -1175, 90, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(355, 840, 230, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(-1352, 60, 195, STREET_WIDTH, 'ew', 0.21, true);
+
   return {
     root,
     raceFloodMaterials,
