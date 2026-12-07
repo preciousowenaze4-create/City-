@@ -293,7 +293,10 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const targetRef = useRef(1);
   const loadedRef = useRef(false);
 
-  targetRef.current = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
+  const nextTarget = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
+  if (nextTarget > targetRef.current) {
+    targetRef.current = nextTarget;
+  }
   loadedRef.current = stats.loaded;
 
   // Single uninterrupted 60fps real-time 1 -> 100 numeric counter synced via ref
@@ -344,6 +347,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     }
   }, [stats.loaded, displayProgress, onEnter]);
 
+  const isPaused = stats.connectionPaused && !stats.loaded;
+
   return (
     <div
       className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-350 ease-out ${
@@ -357,7 +362,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         className="absolute inset-0 h-full w-full object-cover object-center"
       />
 
-      {/* 2. Top-Left Soft Dark Mask & Compact App Name (No extra box/dashboard) */}
+      {/* 2. Top-Left Soft Dark Mask & Compact App Name */}
       <div
         className="pointer-events-none absolute top-0 left-0 z-10 h-[28%] w-[46%] max-w-[520px] min-w-[260px]"
         style={{
@@ -373,14 +378,14 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
       {/* 3. Subtle Bottom Floor Fade covering only the lower floor edge below the car */}
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[34%]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[36%]"
         style={{
           background:
             'linear-gradient(to top, rgba(4, 6, 10, 0.995) 0%, rgba(4, 6, 10, 0.98) 64%, rgba(4, 6, 10, 0.85) 80%, rgba(4, 6, 10, 0) 100%)',
         }}
       />
 
-      {/* 4. Centered Real-Grip Spinning Tire + 1..100 Real-Time Counter (No box, No long bar) */}
+      {/* 4. Centered Real-Grip Spinning Tire + Sleek Progress Track + Connection Pause State */}
       <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex flex-col items-center justify-center pb-safe sm:bottom-6">
         <div className="relative h-16 w-16 sm:h-20 sm:w-20">
           {/* Floor contact shadow */}
@@ -401,7 +406,20 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             style={{
               willChange: 'transform',
               animation: 'spin-tire 0.72s linear infinite',
+              animationPlayState: isPaused ? 'paused' : 'running',
             }}
+          />
+        </div>
+
+        {/* Sleek Physical Motorsport Progress Track */}
+        <div className="mt-2.5 h-1.5 w-40 overflow-hidden rounded-full bg-white/15 sm:w-48">
+          <div
+            className={`h-full rounded-full transition-[width] duration-200 ease-out ${
+              isPaused
+                ? 'bg-amber-400'
+                : 'bg-gradient-to-r from-red-600 via-red-500 to-amber-300'
+            }`}
+            style={{ width: `${displayProgress}%` }}
           />
         </div>
 
@@ -409,6 +427,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         <span className="mt-1.5 font-display text-xs sm:text-sm font-bold tabular-nums tracking-[0.2em] text-slate-100">
           {displayProgress}%
         </span>
+
+        {isPaused && (
+          <span className="mt-1 text-[11px] font-medium tracking-wide text-amber-300/95">
+            Connection paused — waiting for data...
+          </span>
+        )}
       </div>
     </div>
   );

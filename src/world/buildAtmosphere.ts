@@ -148,10 +148,13 @@ export function buildAtmosphere(
   const hemiLight = new THREE.HemisphereLight(0x6db3f2, 0x6b553b, 0.72);
   scene.add(hemiLight);
 
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const sunLight = new THREE.DirectionalLight(0xffca7a, 2.65);
   sunLight.position.set(140, 130, 90);
   sunLight.castShadow = !isSoftwareGl;
-  const shadowSize = isSoftwareGl ? 1024 : 2048;
+  const shadowSize = isSoftwareGl || isMobile ? 1024 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 15;
   sunLight.shadow.camera.far = 650;

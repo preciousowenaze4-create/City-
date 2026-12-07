@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { waitForConnectionRestore } from './glbCache';
 
 export interface AnimatedPersonTemplate {
   scene: THREE.Group;
@@ -143,6 +144,7 @@ function disposeHierarchy(obj: THREE.Object3D): void {
 
 export async function loadWorldAssets(
   onProgress?: (completed: number, total: number) => void,
+  onConnectionStateChange?: (paused: boolean) => void,
 ): Promise<WorldAssetBundle> {
   const draco = new DRACOLoader();
   draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
@@ -153,10 +155,25 @@ export async function loadWorldAssets(
   const totalAssets = 26;
   let completedAssets = 0;
   const loadOne = async (url: string) => {
-    const gltf = await loader.loadAsync(url);
-    completedAssets += 1;
-    onProgress?.(completedAssets, totalAssets);
-    return gltf;
+    while (true) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        onConnectionStateChange?.(true);
+        await waitForConnectionRestore();
+        await new Promise<void>((r) => window.setTimeout(r, 400));
+        continue;
+      }
+      try {
+        const gltf = await loader.loadAsync(url);
+        onConnectionStateChange?.(false);
+        completedAssets += 1;
+        onProgress?.(completedAssets, totalAssets);
+        return gltf;
+      } catch {
+        onConnectionStateChange?.(true);
+        await waitForConnectionRestore();
+        await new Promise<void>((r) => window.setTimeout(r, 550));
+      }
+    }
   };
 
   const [

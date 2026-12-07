@@ -29,7 +29,7 @@ function openCacheDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function idbGet(url: string): Promise<ArrayBuffer | null> {
+export async function getCachedGlb(url: string): Promise<ArrayBuffer | null> {
   const db = await openCacheDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -58,43 +58,170 @@ async function idbPut(url: string, buffer: ArrayBuffer): Promise<void> {
   }
 }
 
+export function waitForConnectionRestore(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error('Aborted'));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let pollId = 0;
+
+    const cleanup = () => {
+      window.removeEventListener('online', onOnline);
+      signal?.removeEventListener('abort', onAbort);
+      if (pollId) window.clearInterval(pollId);
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const onOnline = () => {
+      finish();
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Aborted'));
+    };
+
+    window.addEventListener('online', onOnline);
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    // Also retry periodically in case browser navigator.onLine lags behind radio reconnect
+    pollId = window.setInterval(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        finish();
+      }
+    }, 2200);
+  });
+}
+
+export interface FetchGlbOptions {
+  expectedBytes: number;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number, totalBytes: number) => void;
+  onConnectionStateChange?: (paused: boolean) => void;
+}
+
+/**
+ * Downloads a GLB with HTTP Range byte-resume support so toggling mobile data or Wi-Fi OFF
+ * pauses cleanly at the exact byte offset and resumes automatically when connection returns.
+ */
 export async function fetchGlbWithProgress(
   url: string,
-  expectedBytes: number,
-  onProgress?: (loadedBytes: number, totalBytes: number) => void,
+  options: FetchGlbOptions,
 ): Promise<ArrayBuffer> {
-  const cached = await idbGet(url);
+  const { expectedBytes, signal, onProgress, onConnectionStateChange } = options;
+
+  const cached = await getCachedGlb(url);
   if (cached) {
+    onConnectionStateChange?.(false);
     onProgress?.(cached.byteLength, cached.byteLength);
     return cached;
   }
 
-  const res = await fetch(url, { mode: 'cors' });
-  if (!res.ok) {
-    throw new Error(`Fetch ${res.status}: ${res.statusText || 'Failed'}`);
-  }
-
-  const headerLen = Number(res.headers.get('content-length') || 0);
-  const total = headerLen > 0 ? headerLen : expectedBytes;
-
-  if (!res.body) {
-    const buf = await res.arrayBuffer();
-    onProgress?.(buf.byteLength, Math.max(total, buf.byteLength));
-    void idbPut(url, buf);
-    return buf;
-  }
-
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
+  let chunks: Uint8Array[] = [];
   let received = 0;
+  let total = expectedBytes;
 
   while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.byteLength > 0) {
-      chunks.push(value);
-      received += value.byteLength;
-      onProgress?.(received, Math.max(total, received));
+    if (signal?.aborted) {
+      throw new Error('Aborted');
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      onConnectionStateChange?.(true);
+      await waitForConnectionRestore(signal);
+      await new Promise<void>((r) => window.setTimeout(r, 450));
+      continue;
+    }
+
+    try {
+      const headers: Record<string, string> = {};
+      if (received > 0) {
+        headers['Range'] = `bytes=${received}-`;
+      }
+
+      const res = await fetch(url, {
+        mode: 'cors',
+        headers,
+        signal,
+      });
+
+      if (res.status === 416 && received > 0) {
+        onConnectionStateChange?.(false);
+        break;
+      }
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      if (res.status === 206) {
+        const contentRange = res.headers.get('content-range') || '';
+        const match = /\/(\d+)$/.exec(contentRange);
+        if (match) {
+          total = Number(match[1]) || total;
+        }
+      } else {
+        // Server ignored Range or started fresh 200 stream
+        chunks = [];
+        received = 0;
+        const headerLen = Number(res.headers.get('content-length') || 0);
+        if (headerLen > 0) total = headerLen;
+      }
+
+      onConnectionStateChange?.(false);
+
+      if (!res.body) {
+        const buf = await res.arrayBuffer();
+        const combined = new Uint8Array(received + buf.byteLength);
+        let offset = 0;
+        for (let i = 0; i < chunks.length; i++) {
+          combined.set(chunks[i], offset);
+          offset += chunks[i].byteLength;
+        }
+        combined.set(new Uint8Array(buf), offset);
+        const out = combined.buffer;
+        onProgress?.(out.byteLength, Math.max(total, out.byteLength));
+        void idbPut(url, out);
+        return out;
+      }
+
+      const reader = res.body.getReader();
+      let streamCompleted = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          streamCompleted = true;
+          break;
+        }
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          received += value.byteLength;
+          onConnectionStateChange?.(false);
+          onProgress?.(received, Math.max(total, received));
+        }
+      }
+
+      if (streamCompleted && received > 0) {
+        break;
+      }
+    } catch (err) {
+      if (signal?.aborted) {
+        throw err instanceof Error ? err : new Error('Aborted');
+      }
+      // Pause cleanly at current byte offset instead of resetting or failing!
+      onConnectionStateChange?.(true);
+      await waitForConnectionRestore(signal);
+      await new Promise<void>((r) => window.setTimeout(r, 650));
     }
   }
 
@@ -104,8 +231,10 @@ export async function fetchGlbWithProgress(
     merged.set(chunks[i], offset);
     offset += chunks[i].byteLength;
   }
+  chunks = [];
 
   const buffer = merged.buffer;
+  onConnectionStateChange?.(false);
   onProgress?.(buffer.byteLength, Math.max(total, buffer.byteLength));
   void idbPut(url, buffer);
   return buffer;

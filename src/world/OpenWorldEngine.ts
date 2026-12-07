@@ -31,6 +31,7 @@ export type TimeMode = 'auto' | 'golden' | 'day' | 'sunset' | 'night';
 export interface WorldStats {
   loaded: boolean;
   loadProgress: number;
+  connectionPaused: boolean;
   districtsLoaded: number;
   districtsTotal: number;
   peopleCount: number;
@@ -83,6 +84,9 @@ export class OpenWorldEngine {
   private crowd: CrowdSystemHandle | null = null;
   private customDistricts: CustomDistrictsHandle | null = null;
 
+  private isMobile =
+    typeof navigator !== 'undefined' &&
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   private timeMode: TimeMode = 'golden';
   private timeOfDay = 16.85;
   private weather: WeatherMode = 'clear';
@@ -90,6 +94,7 @@ export class OpenWorldEngine {
   private currentArea: string;
   private peopleCount = 0;
   private loadProgress = 1;
+  private connectionPaused = false;
   private isLoaded = false;
   private districtsLoaded = 0;
   private overlayVisible = true;
@@ -131,10 +136,12 @@ export class OpenWorldEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.15 : 1.5),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobile
+      ? THREE.PCFShadowMap
+      : THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -229,6 +236,17 @@ export class OpenWorldEngine {
     try {
       let localRatio = 0;
       let districtByteRatio = 0;
+      let localPaused = false;
+      let districtPaused = false;
+
+      const syncPaused = () => {
+        if (this.disposed || this.isLoaded) return;
+        const nextPaused = localPaused || districtPaused;
+        if (nextPaused !== this.connectionPaused) {
+          this.connectionPaused = nextPaused;
+          this.emitStats(true);
+        }
+      };
 
       const updateCombinedProgress = () => {
         if (this.disposed || this.isLoaded) return;
@@ -239,13 +257,13 @@ export class OpenWorldEngine {
         }
       };
 
-      // Stream & merge ALL Supabase neighborhood/city/highway GLBs concurrently with local world GLBs during the 1 -> 100 count
+      // Cache ALL Supabase GLBs into IndexedDB (resumable on data drop) while mounting nearby districts first
       this.customDistricts = streamCustomDistricts({
+        initialFocusX: this.controls.target.x,
+        initialFocusZ: this.controls.target.z,
         maxAnisotropy: this.maxAnisotropy,
         isSoftwareGl: this.isSoftwareGl,
-        onDistrictReady: () => {
-          // Scene compiles once all 7 districts and local cities are mounted together before 100%
-        },
+        onDistrictReady: () => {},
         onProgress: (loadedCount) => {
           if (this.disposed) return;
           this.districtsLoaded = loadedCount;
@@ -256,17 +274,27 @@ export class OpenWorldEngine {
           districtByteRatio = Math.min(1, loadedBytes / Math.max(totalBytes, 1));
           updateCombinedProgress();
         },
+        onConnectionStateChange: (paused) => {
+          districtPaused = paused;
+          syncPaused();
+        },
         onDistrictError: (id, err) => {
           console.warn(`District ${id} failed to load:`, err.message);
         },
       });
       this.scene.add(this.customDistricts.root);
 
-      const assetsPromise = loadWorldAssets((completed, total) => {
-        if (this.disposed) return;
-        localRatio = Math.min(1, completed / Math.max(total, 1));
-        updateCombinedProgress();
-      });
+      const assetsPromise = loadWorldAssets(
+        (completed, total) => {
+          if (this.disposed) return;
+          localRatio = Math.min(1, completed / Math.max(total, 1));
+          updateCombinedProgress();
+        },
+        (paused) => {
+          localPaused = paused;
+          syncPaused();
+        },
+      );
 
       const assets = await assetsPromise;
       if (this.disposed) {
@@ -313,6 +341,7 @@ export class OpenWorldEngine {
       // Pre-warm GPU textures & buffers with 1 hidden frame so everything renders at once at 60fps
       this.renderer.render(this.scene, this.camera);
 
+      this.connectionPaused = false;
       this.loadProgress = 100;
       this.isLoaded = true;
       this.emitStats(true);
@@ -362,7 +391,7 @@ export class OpenWorldEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.15 : 1.5),
     );
   };
 
@@ -402,6 +431,7 @@ export class OpenWorldEngine {
     _camFlyPos.copy(preset.position);
     _camFlyTarget.copy(preset.target);
     this.isFlying = true;
+    this.customDistricts?.updateStreaming(preset.target.x, preset.target.z);
     if (zoneId === 'village') {
       this.weather = 'rainy';
     }
@@ -414,6 +444,7 @@ export class OpenWorldEngine {
     _camFlyTarget.set(x, groundY + 4, z);
     _camFlyPos.set(x - distOffset * 0.55, groundY + heightOffset, z + distOffset * 0.85);
     this.isFlying = true;
+    this.customDistricts?.updateStreaming(x, z);
     this.currentArea = describeCameraContext(x, z);
     this.emitStats(true);
   }
@@ -455,6 +486,9 @@ export class OpenWorldEngine {
     this.roads.updateWater(elapsed);
     if (elapsed - this.lastEnvCheck > 0.45) {
       this.lastEnvCheck = elapsed;
+      const focusX = this.isFlying ? _camFlyTarget.x : this.controls.target.x;
+      const focusZ = this.isFlying ? _camFlyTarget.z : this.controls.target.z;
+      this.customDistricts?.updateStreaming(focusX, focusZ);
       this.voices.updateEnvironment(
         this.controls.target.x,
         this.controls.target.z,
@@ -653,6 +687,7 @@ export class OpenWorldEngine {
     this.listeners.onStatsChange({
       loaded: this.isLoaded,
       loadProgress: this.loadProgress,
+      connectionPaused: this.connectionPaused,
       districtsLoaded: this.districtsLoaded,
       districtsTotal: CUSTOM_DISTRICTS.length,
       peopleCount: this.peopleCount,

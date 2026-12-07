@@ -11,6 +11,7 @@ import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 const INITIAL_STATS: WorldStats = {
   loaded: false,
   loadProgress: 1,
+  connectionPaused: false,
   districtsLoaded: 0,
   districtsTotal: CUSTOM_DISTRICTS.length,
   peopleCount: 0,

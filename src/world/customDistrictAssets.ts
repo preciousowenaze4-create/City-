@@ -12,26 +12,37 @@ import {
 export interface CustomDistrictsHandle {
   root: THREE.Group;
   waitUntilReady: Promise<void>;
+  updateStreaming: (focusX: number, focusZ: number) => void;
   dispose: () => void;
 }
 
 export interface StreamCustomDistrictsOptions {
+  initialFocusX: number;
+  initialFocusZ: number;
   maxAnisotropy: number;
   isSoftwareGl: boolean;
   onDistrictReady: (id: WorldZoneId, group: THREE.Group) => void;
   onProgress?: (loadedCount: number, totalCount: number) => void;
   onByteProgress?: (loadedBytes: number, totalBytes: number) => void;
+  onConnectionStateChange?: (paused: boolean) => void;
   onDistrictError?: (id: WorldZoneId, error: Error) => void;
 }
 
 interface PreparedDistrictTemplate {
-  spec: CustomDistrictSpec;
+  dedupeKey: string;
   parts: Array<{
     geometry: THREE.BufferGeometry;
     material: THREE.Material;
     castShadow: boolean;
     receiveShadow: boolean;
   }>;
+  disposables: Set<{ dispose: () => void }>;
+}
+
+interface ActiveDistrictInstance {
+  spec: CustomDistrictSpec;
+  group: THREE.Group;
+  localDisposables: Set<{ dispose: () => void }>;
 }
 
 // Known exact byte sizes across all 16 unique Supabase GLBs so 1..100 progress is smooth and accurate
@@ -56,18 +67,26 @@ const EXPECTED_BYTES: Record<string, number> = {
 
 const processedTextures = new WeakSet<THREE.Texture>();
 
+function distToSpecBounds(spec: CustomDistrictSpec, x: number, z: number): number {
+  const dx = x < spec.clearMinX ? spec.clearMinX - x : x > spec.clearMaxX ? x - spec.clearMaxX : 0;
+  const dz = z < spec.clearMinZ ? spec.clearMinZ - z : z > spec.clearMaxZ ? z - spec.clearMaxZ : 0;
+  return Math.hypot(dx, dz);
+}
+
 function getImageSize(img: unknown): { w: number; h: number } | null {
   if (!img || typeof img !== 'object') return null;
-  const candidate = img as { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number };
+  const candidate = img as {
+    width?: number;
+    height?: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
+  };
   const w = candidate.naturalWidth || candidate.width || 0;
   const h = candidate.naturalHeight || candidate.height || 0;
   return w > 0 && h > 0 ? { w, h } : null;
 }
 
-function downscaleTextureIfOversized(
-  tex: THREE.Texture,
-  maxDim: number,
-): void {
+function downscaleTextureIfOversized(tex: THREE.Texture, maxDim: number): void {
   if (processedTextures.has(tex)) return;
   processedTextures.add(tex);
 
@@ -151,6 +170,7 @@ function sanitizeAndCollectMaterial(
   mat: THREE.Material,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
+  isMobile: boolean,
   disposables: Set<{ dispose: () => void }>,
 ): THREE.Material {
   disposables.add(mat);
@@ -175,9 +195,6 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = 0.28;
   }
 
-  const isMobile =
-    typeof navigator !== 'undefined' &&
-    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const maxColorDim = isSoftwareGl || isMobile ? 512 : 1024;
   const maxDataDim = isSoftwareGl || isMobile ? 256 : 512;
 
@@ -186,7 +203,7 @@ function sanitizeAndCollectMaterial(
     const tex = colorTextures[i];
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
-      tex.anisotropy = Math.min(maxAnisotropy, 4);
+      tex.anisotropy = Math.min(maxAnisotropy, isMobile ? 2 : 4);
       tex.needsUpdate = true;
       disposables.add(tex);
     }
@@ -334,23 +351,16 @@ function parseGltfAsync(loader: GLTFLoader, buffer: ArrayBuffer): Promise<GLTF> 
   });
 }
 
-async function loadAndMergeTemplate(
+async function parseAndBakeTemplate(
   spec: CustomDistrictSpec,
+  buffer: ArrayBuffer,
   loader: GLTFLoader,
-  expectedBytes: number,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
-  disposables: Set<{ dispose: () => void }>,
-  onByteChunk?: (loaded: number, total: number) => void,
+  isMobile: boolean,
 ): Promise<PreparedDistrictTemplate> {
-  let buffer: ArrayBuffer | null = await fetchGlbWithProgress(
-    spec.url,
-    expectedBytes,
-    onByteChunk,
-  );
+  const disposables = new Set<{ dispose: () => void }>();
   const gltf = await parseGltfAsync(loader, buffer);
-  // Release raw GLB ArrayBuffer immediately so mobile PWA RAM never spikes
-  buffer = null;
   const rawScene = gltf.scene;
   rawScene.updateMatrixWorld(true);
 
@@ -419,7 +429,7 @@ async function loadAndMergeTemplate(
       for (let g = 0; g < geo.groups.length; g++) {
         const grp = geo.groups[g];
         const mat = mats[grp.materialIndex ?? 0] ?? primaryMat;
-        sanitizeAndCollectMaterial(mat, maxAnisotropy, isSoftwareGl, disposables);
+        sanitizeAndCollectMaterial(mat, maxAnisotropy, isSoftwareGl, isMobile, disposables);
         const start = grp.start;
         const end = Math.min(idxCount, grp.start + grp.count);
         if (end <= start) continue;
@@ -462,7 +472,7 @@ async function loadAndMergeTemplate(
       }
       nonIdxFull.dispose();
     } else {
-      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, disposables);
+      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, isMobile, disposables);
       const baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
 
@@ -516,7 +526,6 @@ async function loadAndMergeTemplate(
         bucket.geos.forEach((g) => g.dispose());
         finalGeos = [merged];
       } else {
-        // Fallback so zero meshes are ever dropped if attributes differ unexpectedly
         finalGeos = bucket.geos;
       }
     }
@@ -541,6 +550,7 @@ async function loadAndMergeTemplate(
       const maxHoriz = Math.max(size.x, size.z);
       const castShadow =
         !isSoftwareGl &&
+        !isMobile &&
         !bucket.isGroundOrRoad &&
         height >= 1.8 &&
         maxHoriz < 140;
@@ -554,7 +564,7 @@ async function loadAndMergeTemplate(
     }
   }
 
-  return { spec, parts };
+  return { dedupeKey: spec.dedupeKey, parts, disposables };
 }
 
 function addLocalEdgeCompletionProps(
@@ -616,25 +626,18 @@ function addLocalEdgeCompletionProps(
   } else if (dedupeKey === 'laundry_props') {
     addApron(96, 98, -16, -0.155, -8, 0x627747);
   } else if (dedupeKey === 'asian_city') {
-    // scale = 8.6, raw size ~18.2 x 10.1 -> ~156m x 87m city pad
     addApron(22.5, 14.0, 0, -0.015, 0, 0x373b42);
   } else if (dedupeKey === 'beautiful_city') {
-    // scale = 9.2, raw size ~17.1 x 11.9 -> ~157m x 109m metro pad
     addApron(20.5, 15.0, 0, -0.015, 0, 0x3a3e45);
   } else if (dedupeKey === 'city_scene') {
-    // scale = 1.08, raw size ~103.5 x 143.3
     addApron(118, 158, 0, -0.04, 0, 0x3b3f46);
   } else if (dedupeKey === 'city_building') {
-    // scale = 0.34, raw size ~109.9 x 148.4
     addApron(140, 176, 0, -0.05, 0, 0xc2b7a3);
   } else if (dedupeKey === 'art_gallery') {
-    // scale = 2.35, raw size ~30.6 x 15.1 -> ~72m x 35m gallery plaza
     addApron(40, 24, 0, -0.03, 0, 0xcabca6);
   } else if (dedupeKey === 'cider_house') {
-    // scale = 4.8, raw size ~6.0 x 5.1 -> ~29m x 25m stone yard
     addApron(9.5, 8.5, 0, -0.02, 0, 0x72695b);
   } else if (dedupeKey === 'forest_night_road') {
-    // scale = 7.8, raw size ~19.24 x 9.82 -> seamless forest shoulder
     addApron(19.6, 11.8, 0, -0.022, 0, 0x3b482f);
   }
 }
@@ -642,8 +645,7 @@ function addLocalEdgeCompletionProps(
 function instantiateDistrictGroup(
   spec: CustomDistrictSpec,
   template: PreparedDistrictTemplate,
-  disposables: Set<{ dispose: () => void }>,
-): THREE.Group {
+): ActiveDistrictInstance {
   const group = new THREE.Group();
   group.name = `district_${spec.id}`;
   group.position.set(spec.centerX, spec.centerY, spec.centerZ);
@@ -658,24 +660,33 @@ function instantiateDistrictGroup(
     group.add(mesh);
   }
 
-  addLocalEdgeCompletionProps(group, spec.dedupeKey, disposables);
-  return group;
+  const localDisposables = new Set<{ dispose: () => void }>();
+  addLocalEdgeCompletionProps(group, spec.dedupeKey, localDisposables);
+  return { spec, group, localDisposables };
 }
 
 export function streamCustomDistricts(
   options: StreamCustomDistrictsOptions,
 ): CustomDistrictsHandle {
   const {
+    initialFocusX,
+    initialFocusZ,
     maxAnisotropy,
     isSoftwareGl,
     onDistrictReady,
     onProgress,
     onByteProgress,
+    onConnectionStateChange,
     onDistrictError,
   } = options;
+
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
   const root = new THREE.Group();
   root.name = 'custom_supabase_districts';
-  const disposables = new Set<{ dispose: () => void }>();
+  const abortController = new AbortController();
   let disposed = false;
 
   const draco = new DRACOLoader();
@@ -684,9 +695,22 @@ export function streamCustomDistricts(
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
 
+  // Strict VRAM budget: only mount nearby districts into WebGL GPU memory and dispose distant ones!
+  const MOUNT_RADIUS = isMobile ? 1200 : 1650;
+  const UNLOAD_RADIUS = isMobile ? 1550 : 2150;
+  const MAX_ACTIVE_DISTRICTS = isMobile ? 6 : 11;
+
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
   const loadedBytesByKey = new Map<string, number>();
   const totalBytesByKey = new Map<string, number>();
+  const pausedKeys = new Set<string>();
+  const downloadedUrls = new Set<string>();
+  const activeInstances = new Map<WorldZoneId, ActiveDistrictInstance>();
+  const activeTemplates = new Map<string, PreparedDistrictTemplate>();
+  const mountingKeys = new Set<string>();
+  let latestFocusX = initialFocusX;
+  let latestFocusZ = initialFocusZ;
+  let initialReadyDone = false;
 
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const spec = CUSTOM_DISTRICTS[i];
@@ -699,6 +723,11 @@ export function streamCustomDistricts(
     }
     list.push(spec);
   }
+
+  const emitPaused = () => {
+    if (disposed) return;
+    onConnectionStateChange?.(pausedKeys.size > 0);
+  };
 
   const emitBytes = () => {
     if (disposed || !onByteProgress) return;
@@ -713,87 +742,225 @@ export function streamCustomDistricts(
     onByteProgress(loaded, Math.max(total, 1));
   };
 
-  let completedCount = 0;
-  const totalCount = CUSTOM_DISTRICTS.length;
+  const disposeInstance = (id: WorldZoneId) => {
+    const inst = activeInstances.get(id);
+    if (!inst) return;
+    root.remove(inst.group);
+    inst.localDisposables.forEach((d) => d.dispose());
+    activeInstances.delete(id);
 
-  const loadWithRetry = async (
-    primarySpec: CustomDistrictSpec,
-  ): Promise<PreparedDistrictTemplate> => {
-    const key = primarySpec.dedupeKey;
-    const expected = totalBytesByKey.get(key) ?? 10_000_000;
-    const handleByteChunk = (loaded: number, total: number) => {
-      if (disposed) return;
-      const totalForKey = total > 0 ? total : expected;
-      totalBytesByKey.set(key, totalForKey);
-      // Reserve 8% of each asset's byte budget for DRACO decode + geometry merging
-      const clampedLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
-      const prev = loadedBytesByKey.get(key) ?? 0;
-      if (clampedLoaded > prev) {
-        loadedBytesByKey.set(key, clampedLoaded);
-        emitBytes();
+    // If no active instance uses this template key anymore, free its GPU buffers & textures cleanly!
+    const key = inst.spec.dedupeKey;
+    let stillUsed = false;
+    activeInstances.forEach((other) => {
+      if (other.spec.dedupeKey === key) stillUsed = true;
+    });
+    if (!stillUsed) {
+      const tpl = activeTemplates.get(key);
+      if (tpl) {
+        tpl.disposables.forEach((d) => d.dispose());
+        activeTemplates.delete(key);
       }
-    };
-
-    try {
-      return await loadAndMergeTemplate(
-        primarySpec,
-        loader,
-        expected,
-        maxAnisotropy,
-        isSoftwareGl,
-        disposables,
-        handleByteChunk,
-      );
-    } catch {
-      if (disposed) throw new Error('Disposed');
-      await new Promise<void>((r) => window.setTimeout(r, 400));
-      return loadAndMergeTemplate(
-        primarySpec,
-        loader,
-        expected,
-        maxAnisotropy,
-        isSoftwareGl,
-        disposables,
-        handleByteChunk,
-      );
     }
   };
 
-  // Use 1 worker on mobile Home-Screen PWAs (2 on desktop) so peak RAM stays safely below OS kill thresholds
-  const isMobile =
-    typeof navigator !== 'undefined' &&
-    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const queue = Array.from(specsByKey.values());
+  const wantMountedSet = (fx: number, fz: number): Set<WorldZoneId> => {
+    const scored = CUSTOM_DISTRICTS.map((spec) => ({
+      spec,
+      dist: distToSpecBounds(spec, fx, fz),
+    })).sort((a, b) => a.dist - b.dist);
+
+    const desired = new Set<WorldZoneId>();
+    for (let i = 0; i < scored.length; i++) {
+      const { spec, dist } = scored[i];
+      if (desired.size >= MAX_ACTIVE_DISTRICTS) break;
+      if (dist <= MOUNT_RADIUS || i === 0) {
+        desired.add(spec.id);
+      }
+    }
+    return desired;
+  };
+
+  const ensureMountedFromCache = async (spec: CustomDistrictSpec): Promise<void> => {
+    if (disposed || activeInstances.has(spec.id)) return;
+    const key = spec.dedupeKey;
+    if (mountingKeys.has(key)) return;
+
+    let tpl = activeTemplates.get(key);
+    if (!tpl) {
+      if (!downloadedUrls.has(spec.url)) return;
+      mountingKeys.add(key);
+      try {
+        const expected = totalBytesByKey.get(key) ?? 10_000_000;
+        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(spec.url, {
+          expectedBytes: expected,
+          signal: abortController.signal,
+        });
+        if (disposed) return;
+        tpl = await parseAndBakeTemplate(
+          spec,
+          buffer,
+          loader,
+          maxAnisotropy,
+          isSoftwareGl,
+          isMobile,
+        );
+        buffer = null;
+        if (disposed) {
+          tpl.disposables.forEach((d) => d.dispose());
+          return;
+        }
+        activeTemplates.set(key, tpl);
+      } catch {
+        return;
+      } finally {
+        mountingKeys.delete(key);
+      }
+    }
+
+    // Re-check if still within mount zone after async parse
+    if (
+      disposed ||
+      activeInstances.has(spec.id) ||
+      distToSpecBounds(spec, latestFocusX, latestFocusZ) > UNLOAD_RADIUS
+    ) {
+      // Clean up template if unused
+      let stillUsed = false;
+      activeInstances.forEach((other) => {
+        if (other.spec.dedupeKey === key) stillUsed = true;
+      });
+      if (!stillUsed && activeTemplates.get(key) === tpl) {
+        tpl.disposables.forEach((d) => d.dispose());
+        activeTemplates.delete(key);
+      }
+      return;
+    }
+
+    const inst = instantiateDistrictGroup(spec, tpl);
+    root.add(inst.group);
+    activeInstances.set(spec.id, inst);
+    onDistrictReady(spec.id, inst.group);
+  };
+
+  const updateStreaming = (focusX: number, focusZ: number) => {
+    latestFocusX = focusX;
+    latestFocusZ = focusZ;
+    if (disposed || !initialReadyDone) return;
+
+    const desired = wantMountedSet(focusX, focusZ);
+
+    // 1. Unload distant districts beyond UNLOAD_RADIUS (or exceeding active VRAM cap)
+    const toRemove: WorldZoneId[] = [];
+    activeInstances.forEach((inst, id) => {
+      const d = distToSpecBounds(inst.spec, focusX, focusZ);
+      if (d > UNLOAD_RADIUS || (!desired.has(id) && activeInstances.size > MAX_ACTIVE_DISTRICTS)) {
+        toRemove.push(id);
+      }
+    });
+    for (let i = 0; i < toRemove.length; i++) {
+      disposeInstance(toRemove[i]);
+    }
+
+    // 2. Mount newly approached districts cleanly from IndexedDB
+    desired.forEach((id) => {
+      if (!activeInstances.has(id)) {
+        const spec = CUSTOM_DISTRICTS.find((d) => d.id === id);
+        if (spec) void ensureMountedFromCache(spec);
+      }
+    });
+  };
+
+  // Sort download queue so starting area & nearby landmarks cache and mount first
+  const initialDesired = wantMountedSet(initialFocusX, initialFocusZ);
+  const sortedGroups = Array.from(specsByKey.values()).sort((a, b) => {
+    const minDistA = Math.min(...a.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
+    const minDistB = Math.min(...b.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
+    return minDistA - minDistB;
+  });
+
+  let completedCount = 0;
+  const totalCount = CUSTOM_DISTRICTS.length;
   let cursor = 0;
   const WORKER_COUNT = isMobile || isSoftwareGl ? 1 : 2;
 
-  const runWorker = async () => {
+  const runInitialWorker = async () => {
     while (!disposed) {
       const idx = cursor++;
-      if (idx >= queue.length) break;
-      const groupSpecs = queue[idx];
+      if (idx >= sortedGroups.length) break;
+      const groupSpecs = sortedGroups[idx];
       const primarySpec = groupSpecs[0];
       const key = primarySpec.dedupeKey;
+      const expected = totalBytesByKey.get(key) ?? 10_000_000;
 
       try {
-        const template = await loadWithRetry(primarySpec);
+        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
+          expectedBytes: expected,
+          signal: abortController.signal,
+          onConnectionStateChange: (paused) => {
+            if (paused) pausedKeys.add(key);
+            else pausedKeys.delete(key);
+            emitPaused();
+          },
+          onProgress: (loaded, total) => {
+            if (disposed) return;
+            const totalForKey = total > 0 ? total : expected;
+            totalBytesByKey.set(key, totalForKey);
+            // Reserve 8% of each asset's byte budget for decode + mount
+            const nextLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
+            const prev = loadedBytesByKey.get(key) ?? 0;
+            // Strictly monotonic so UI percentage never drops back even on 200 retry
+            if (nextLoaded > prev) {
+              loadedBytesByKey.set(key, nextLoaded);
+              emitBytes();
+            }
+          },
+        });
         if (disposed) return;
 
-        loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
+        pausedKeys.delete(key);
+        emitPaused();
+        downloadedUrls.add(primarySpec.url);
+
+        // ONLY parse & upload to GPU memory if at least one instance is near the starting viewport!
+        const shouldMountNow = groupSpecs.some((s) => initialDesired.has(s.id));
+        if (shouldMountNow) {
+          const tpl = await parseAndBakeTemplate(
+            primarySpec,
+            buffer,
+            loader,
+            maxAnisotropy,
+            isSoftwareGl,
+            isMobile,
+          );
+          if (disposed) {
+            tpl.disposables.forEach((d) => d.dispose());
+            return;
+          }
+          activeTemplates.set(key, tpl);
+
+          for (let i = 0; i < groupSpecs.length; i++) {
+            const spec = groupSpecs[i];
+            if (initialDesired.has(spec.id) && !activeInstances.has(spec.id)) {
+              const inst = instantiateDistrictGroup(spec, tpl);
+              root.add(inst.group);
+              activeInstances.set(spec.id, inst);
+              onDistrictReady(spec.id, inst.group);
+            }
+          }
+        }
+        buffer = null;
+
+        loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? expected);
         emitBytes();
 
         for (let i = 0; i < groupSpecs.length; i++) {
-          if (disposed) return;
-          const spec = groupSpecs[i];
-          const districtGroup = instantiateDistrictGroup(spec, template, disposables);
-          root.add(districtGroup);
           completedCount += 1;
-          onDistrictReady(spec.id, districtGroup);
           onProgress?.(completedCount, totalCount);
         }
       } catch (err) {
-        loadedBytesByKey.set(key, totalBytesByKey.get(key) ?? 10_000_000);
-        emitBytes();
+        pausedKeys.delete(key);
+        emitPaused();
+        if (disposed) return;
         const error =
           err instanceof Error ? err : new Error(`Failed loading ${primarySpec.label}`);
         for (let i = 0; i < groupSpecs.length; i++) {
@@ -805,17 +972,26 @@ export function streamCustomDistricts(
     }
   };
 
-  const workerPromises = Array.from({ length: WORKER_COUNT }, () => runWorker());
+  const workerPromises = Array.from({ length: WORKER_COUNT }, () => runInitialWorker());
   const waitUntilReady = Promise.allSettled(workerPromises).then(() => {
-    draco.dispose();
+    initialReadyDone = true;
+    pausedKeys.clear();
+    emitPaused();
   });
 
   return {
     root,
     waitUntilReady,
+    updateStreaming,
     dispose: () => {
       disposed = true;
-      disposables.forEach((d) => d.dispose());
+      abortController.abort();
+      draco.dispose();
+      Array.from(activeInstances.keys()).forEach(disposeInstance);
+      activeTemplates.forEach((tpl) => {
+        tpl.disposables.forEach((d) => d.dispose());
+      });
+      activeTemplates.clear();
     },
   };
 }
