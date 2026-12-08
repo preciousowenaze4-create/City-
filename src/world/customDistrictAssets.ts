@@ -14,6 +14,7 @@ export interface CustomDistrictsHandle {
   waitUntilReady: Promise<void>;
   updateStreaming: (focusX: number, focusZ: number) => void;
   prioritizeZone: (id: WorldZoneId) => void;
+  setCameraMoving: (moving: boolean) => void;
   dispose: () => void;
 }
 
@@ -315,6 +316,7 @@ function sanitizeAndCollectMaterial(
   const maxColorDim = isSoftwareGl || isIOS ? 256 : isMobile ? 384 : 1024;
   const maxDataDim = isSoftwareGl || isIOS ? 128 : isMobile ? 192 : 512;
 
+  // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
   for (let i = 0; i < colorTextures.length; i++) {
     const tex = colorTextures[i];
@@ -328,26 +330,60 @@ function sanitizeAndCollectMaterial(
     }
   }
 
-  const dataTextures = [
-    std.normalMap,
-    std.roughnessMap,
-    std.metalnessMap,
-    std.aoMap,
-    std.bumpMap,
-    std.alphaMap,
-    std.clearcoatMap,
-    std.clearcoatRoughnessMap,
-    std.clearcoatNormalMap,
-    std.specularColorMap,
-    std.transmissionMap,
-  ];
-  for (let i = 0; i < dataTextures.length; i++) {
-    const tex = dataTextures[i];
-    if (tex) {
-      downscaleTextureIfOversized(tex, maxDataDim);
-      tex.anisotropy = isIOS ? 1 : Math.min(maxAnisotropy, 2);
-      tex.needsUpdate = true;
-      disposables.add(tex);
+  // On mobile / iOS / software GL, strip heavy secondary PBR maps to slash VRAM & shader lag
+  const stripSecondaryMaps = isIOS || isMobile || isSoftwareGl;
+  if (stripSecondaryMaps) {
+    const heavyKeys = [
+      'normalMap',
+      'roughnessMap',
+      'metalnessMap',
+      'aoMap',
+      'bumpMap',
+      'clearcoatMap',
+      'clearcoatRoughnessMap',
+      'clearcoatNormalMap',
+      'specularColorMap',
+      'transmissionMap',
+    ] as const;
+    for (let i = 0; i < heavyKeys.length; i++) {
+      const k = heavyKeys[i];
+      const tex = std[k];
+      if (tex) {
+        tex.dispose();
+        (std as unknown as Record<string, THREE.Texture | null>)[k] = null;
+      }
+    }
+    if ('clearcoat' in std && typeof std.clearcoat === 'number') std.clearcoat = 0;
+    if ('sheen' in std && typeof std.sheen === 'number') std.sheen = 0;
+    if (std.alphaMap) {
+      downscaleTextureIfOversized(std.alphaMap, maxDataDim);
+      std.alphaMap.anisotropy = 1;
+      std.alphaMap.needsUpdate = true;
+      disposables.add(std.alphaMap);
+    }
+    mat.needsUpdate = true;
+  } else {
+    const dataTextures = [
+      std.normalMap,
+      std.roughnessMap,
+      std.metalnessMap,
+      std.aoMap,
+      std.bumpMap,
+      std.alphaMap,
+      std.clearcoatMap,
+      std.clearcoatRoughnessMap,
+      std.clearcoatNormalMap,
+      std.specularColorMap,
+      std.transmissionMap,
+    ];
+    for (let i = 0; i < dataTextures.length; i++) {
+      const tex = dataTextures[i];
+      if (tex) {
+        downscaleTextureIfOversized(tex, maxDataDim);
+        tex.anisotropy = Math.min(maxAnisotropy, 4);
+        tex.needsUpdate = true;
+        disposables.add(tex);
+      }
     }
   }
 
@@ -480,6 +516,65 @@ function prepareBakedGeometry(
   return nonIdx;
 }
 
+function simplifyOverdenseGeometry(
+  geo: THREE.BufferGeometry,
+  maxVertices: number,
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position;
+  if (!pos || pos.count <= maxVertices || pos.count < 9) return geo;
+
+  const triCount = Math.floor(pos.count / 3);
+  const targetTris = Math.max(100, Math.floor(maxVertices / 3));
+  if (triCount <= targetTris) return geo;
+
+  const step = triCount / targetTris;
+  const norm = geo.attributes.normal;
+  const uv = geo.attributes.uv;
+  const color = geo.attributes.color;
+
+  const outPos = new Float32Array(targetTris * 9);
+  const outNorm = norm ? new Float32Array(targetTris * 9) : null;
+  const outUv = uv ? new Float32Array(targetTris * 6) : null;
+  const colSize = color ? color.itemSize : 0;
+  const outCol = color ? new Float32Array(targetTris * 3 * colSize) : null;
+
+  for (let t = 0; t < targetTris; t++) {
+    const srcTri = Math.min(triCount - 1, Math.floor(t * step));
+    const srcBase = srcTri * 3;
+    const dstBase = t * 3;
+    for (let k = 0; k < 3; k++) {
+      const si = srcBase + k;
+      const di = dstBase + k;
+      outPos[di * 3] = pos.getX(si);
+      outPos[di * 3 + 1] = pos.getY(si);
+      outPos[di * 3 + 2] = pos.getZ(si);
+      if (outNorm && norm) {
+        outNorm[di * 3] = norm.getX(si);
+        outNorm[di * 3 + 1] = norm.getY(si);
+        outNorm[di * 3 + 2] = norm.getZ(si);
+      }
+      if (outUv && uv) {
+        outUv[di * 2] = uv.getX(si);
+        outUv[di * 2 + 1] = uv.getY(si);
+      }
+      if (outCol && color) {
+        outCol[di * colSize] = color.getX(si);
+        outCol[di * colSize + 1] = color.getY(si);
+        outCol[di * colSize + 2] = color.getZ(si);
+        if (colSize === 4) outCol[di * colSize + 3] = color.getW(si);
+      }
+    }
+  }
+
+  geo.dispose();
+  const simplified = new THREE.BufferGeometry();
+  simplified.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+  if (outNorm) simplified.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+  if (outUv) simplified.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+  if (outCol) simplified.setAttribute('color', new THREE.BufferAttribute(outCol, colSize));
+  return simplified;
+}
+
 function parseGltfAsync(loader: GLTFLoader, buffer: ArrayBuffer): Promise<GLTF> {
   return new Promise((resolve, reject) => {
     loader.parse(buffer, '', resolve, reject);
@@ -554,8 +649,10 @@ async function parseAndBakeTemplate(
   const needMeshBox = spec.dedupeKey === 'trailer_park';
   let sliceStart = performance.now();
 
+  const MAX_BUCKET_VERTS = isSoftwareGl || isIOS ? 75_000 : isMobile ? 96_000 : 180_000;
+
   for (let i = 0; i < meshes.length; i++) {
-    if (i > 0 && performance.now() - sliceStart >= 12) {
+    if (i > 0 && performance.now() - sliceStart >= 8) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       sliceStart = performance.now();
     }
@@ -747,7 +844,7 @@ async function parseAndBakeTemplate(
   sliceStart = performance.now();
   for (const bucket of buckets.values()) {
     if (bucket.geos.length === 0) continue;
-    if (performance.now() - sliceStart >= 12) {
+    if (performance.now() - sliceStart >= 8) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       sliceStart = performance.now();
     }
@@ -766,7 +863,10 @@ async function parseAndBakeTemplate(
     }
 
     for (let j = 0; j < finalGeos.length; j++) {
-      const partGeo = finalGeos[j];
+      let partGeo = finalGeos[j];
+      if (!bucket.isGroundOrRoad) {
+        partGeo = simplifyOverdenseGeometry(partGeo, MAX_BUCKET_VERTS);
+      }
       if (needsTranslate) {
         partGeo.translate(offsetX, offsetY, offsetZ);
       }
@@ -859,7 +959,7 @@ function addLocalEdgeCompletionProps(
   } else if (dedupeKey === 'diner') {
     addApron(98, 12.0, 0, -0.095, 17.5, 0x3f434a);
   } else if (dedupeKey === 'laundry_props') {
-    addApron(96, 98, -16, -0.155, -8, 0x627747);
+    addApron(96, 98, -16, -0.155, -8, 0x373b42);
   } else if (dedupeKey === 'asian_city') {
     addApron(22.5, 14.0, 0, -0.015, 0, 0x373b42);
   } else if (dedupeKey === 'beautiful_city') {
@@ -871,9 +971,9 @@ function addLocalEdgeCompletionProps(
   } else if (dedupeKey === 'art_gallery') {
     addApron(40, 24, 0, -0.03, 0, 0xcabca6);
   } else if (dedupeKey === 'cider_house') {
-    addApron(9.5, 8.5, 0, -0.02, 0, 0x72695b);
+    addApron(9.5, 8.5, 0, -0.02, 0, 0x3b3f46);
   } else if (dedupeKey === 'forest_night_road') {
-    addApron(19.6, 11.8, 0, -0.022, 0, 0x3b482f);
+    addApron(19.6, 11.8, 0, -0.022, 0, 0x2f3339);
   } else if (dedupeKey === 'nfs_garage') {
     addApron(0.56, 0.56, 0, -0.001, 0, 0x262930);
   } else if (dedupeKey === 'cobalt_loft') {
@@ -883,11 +983,11 @@ function addLocalEdgeCompletionProps(
   } else if (dedupeKey === 'free_london_skyscraper') {
     addApron(74, 74, 0, -0.04, 0, 0x3a3e45);
   } else if (dedupeKey === 'courtyard_house') {
-    addApron(64, 52, 0, -0.03, 0, 0x726d61);
+    addApron(64, 52, 0, -0.03, 0, 0x454950);
   } else if (dedupeKey === 'industrial_study') {
     addApron(82, 42, 0, -0.03, 0, 0x43464b);
   } else if (dedupeKey === 'maple_lantern') {
-    addApron(165, 155, 0, -0.04, 0, 0x627345);
+    addApron(165, 155, 0, -0.04, 0, 0x393d44);
   } else if (dedupeKey === 'hongkong') {
     addApron(120, 112, 0, -0.03, 0, 0x373b42);
   } else if (dedupeKey === 'new_york_city') {
@@ -903,12 +1003,184 @@ function addLocalEdgeCompletionProps(
   } else if (dedupeKey === 'russian_apt') {
     addApron(64, 42, 0, -0.04, 0, 0x383c43);
   } else if (dedupeKey === 'pine_garden') {
-    addApron(12.5, 12.5, 0, -0.02, 0, 0x5c6f42);
+    addApron(12.5, 12.5, 0, -0.02, 0, 0x393d44);
   } else if (dedupeKey === 'proc_city_5') {
     addApron(272, 262, 0, -0.04, 0, 0x373b42);
   } else if (dedupeKey === 'proc_city_3') {
     addApron(162, 172, 0, -0.04, 0, 0x373b42);
   }
+}
+
+interface SkylineLodKit {
+  boxGeo: THREE.BoxGeometry;
+  roofGeo: THREE.ConeGeometry;
+  tarMat: THREE.MeshStandardMaterial;
+  glassMat: THREE.MeshStandardMaterial;
+  paletteMats: THREE.MeshStandardMaterial[];
+  roofMats: THREE.MeshStandardMaterial[];
+  mountainMat: THREE.MeshStandardMaterial;
+  laneMat: THREE.MeshStandardMaterial;
+  dispose: () => void;
+}
+
+function createSkylineLodKit(): SkylineLodKit {
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const roofGeo = new THREE.ConeGeometry(0.72, 1, 4);
+  roofGeo.rotateY(Math.PI / 4);
+
+  const tarMat = new THREE.MeshStandardMaterial({ color: 0x373b42, roughness: 0.88, metalness: 0.04 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x6ba7d4,
+    roughness: 0.25,
+    metalness: 0.55,
+    envMapIntensity: 0.6,
+  });
+  const mountainMat = new THREE.MeshStandardMaterial({ color: 0x3b6334, roughness: 0.9, metalness: 0.02 });
+  const laneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, metalness: 0.05 });
+
+  const wallColors = [0xebe5da, 0xd4dbe3, 0xe8c7a8, 0xb8d4e8, 0xd4c2b2, 0xe5b899, 0xc7d2de];
+  const roofColors = [0x9e4b38, 0x454e59, 0x6b4f3b, 0x35586c];
+  const paletteMats = wallColors.map(
+    (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.78, metalness: 0.08 }),
+  );
+  const roofMats = roofColors.map(
+    (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.82, metalness: 0.06 }),
+  );
+
+  return {
+    boxGeo,
+    roofGeo,
+    tarMat,
+    glassMat,
+    paletteMats,
+    roofMats,
+    mountainMat,
+    laneMat,
+    dispose: () => {
+      boxGeo.dispose();
+      roofGeo.dispose();
+      tarMat.dispose();
+      glassMat.dispose();
+      mountainMat.dispose();
+      laneMat.dispose();
+      paletteMats.forEach((m) => m.dispose());
+      roofMats.forEach((m) => m.dispose());
+    },
+  };
+}
+
+function createSkylineLodGroup(
+  spec: CustomDistrictSpec,
+  index: number,
+  kit: SkylineLodKit,
+): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `lod_${spec.id}`;
+  const cx = (spec.clearMinX + spec.clearMaxX) * 0.5;
+  const cz = (spec.clearMinZ + spec.clearMaxZ) * 0.5;
+  const spanX = Math.max(24, spec.clearMaxX - spec.clearMinX - 8);
+  const spanZ = Math.max(24, spec.clearMaxZ - spec.clearMinZ - 8);
+  g.position.set(cx, 0.2, cz);
+
+  const addBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+  ) => {
+    const m = new THREE.Mesh(kit.boxGeo, mat);
+    m.scale.set(w, h, d);
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+
+  const isTerrain = spec.dedupeKey === 'terrain' || spec.dedupeKey === 'forest_mountains';
+  const isRoad =
+    spec.dedupeKey === 'road_hub' ||
+    spec.dedupeKey === 'road_1' ||
+    spec.dedupeKey === 'tunnel_road' ||
+    spec.dedupeKey === 'american_road' ||
+    spec.dedupeKey === 'american_intersection' ||
+    spec.dedupeKey === 'forest_night_road';
+  const isSkyscraper =
+    spec.dedupeKey === 'city_building' ||
+    spec.dedupeKey === 'free_london_skyscraper' ||
+    spec.dedupeKey === 'city_scene' ||
+    spec.dedupeKey === 'beautiful_city' ||
+    spec.dedupeKey === 'hongkong' ||
+    spec.dedupeKey === 'new_york_city' ||
+    spec.dedupeKey === 'london_city' ||
+    spec.dedupeKey === 'san_francisco' ||
+    spec.dedupeKey === 'asian_city' ||
+    spec.dedupeKey === 'proc_city_5' ||
+    spec.dedupeKey === 'proc_city_3' ||
+    spec.dedupeKey === 'street_city_8';
+
+  if (isTerrain) {
+    addBox(spanX * 0.72, 26, spanZ * 0.68, 0, 13, 0, kit.mountainMat);
+    addBox(spanX * 0.42, 42, spanZ * 0.42, -spanX * 0.14, 21, -spanZ * 0.1, kit.mountainMat);
+    addBox(spanX * 0.36, 34, spanZ * 0.34, spanX * 0.18, 17, spanZ * 0.14, kit.mountainMat);
+    return g;
+  }
+
+  if (isRoad) {
+    addBox(spanX * 0.94, 0.25, spanZ * 0.94, 0, 0.12, 0, kit.tarMat);
+    addBox(spanX * 0.75, 0.3, 1.4, 0, 0.16, 0, kit.laneMat);
+    if (spec.dedupeKey === 'tunnel_road') {
+      addBox(spanX * 0.85, 8.5, 2.2, 0, 4.25, -spanZ * 0.4, kit.paletteMats[1]);
+      addBox(spanX * 0.85, 8.5, 2.2, 0, 4.25, spanZ * 0.4, kit.paletteMats[1]);
+      addBox(spanX * 0.85, 1.6, spanZ * 0.86, 0, 9.2, 0, kit.paletteMats[6]);
+    }
+    return g;
+  }
+
+  // Subtle dark tar pad under district
+  addBox(spanX * 0.94, 0.24, spanZ * 0.94, 0, 0.12, 0, kit.tarMat);
+
+  if (isSkyscraper) {
+    const cols = spanX > 220 ? 3 : 2;
+    const rows = spanZ > 220 ? 3 : 2;
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const seed = index * 17 + c * 5 + r * 9;
+        const bx = ((c + 0.5) / cols - 0.5) * spanX * 0.72;
+        const bz = ((r + 0.5) / rows - 0.5) * spanZ * 0.72;
+        const bw = (spanX / cols) * (0.48 + (seed % 3) * 0.08);
+        const bd = (spanZ / rows) * (0.48 + ((seed + 1) % 3) * 0.08);
+        const baseH =
+          spec.dedupeKey === 'city_building' || spec.dedupeKey === 'free_london_skyscraper'
+            ? 85
+            : 32;
+        const bh = baseH + (seed % 5) * 18;
+        const wallMat = kit.paletteMats[seed % kit.paletteMats.length];
+        addBox(bw, bh, bd, bx, bh * 0.5, bz, wallMat);
+        // Daylight glass crown accent band
+        addBox(bw * 1.01, bh * 0.22, bd * 1.01, bx, bh * 0.74, bz, kit.glassMat);
+      }
+    }
+    return g;
+  }
+
+  // Enlarged Houses / Shops / Lofts / Garages silhouette (bright warm facade + pitched/modern roof)
+  const wallMat = kit.paletteMats[index % kit.paletteMats.length];
+  const altWallMat = kit.paletteMats[(index + 2) % kit.paletteMats.length];
+  const roofMat = kit.roofMats[index % kit.roofMats.length];
+  const bw = spanX * 0.62;
+  const bd = spanZ * 0.56;
+  const bh = Math.min(26, Math.max(12, Math.min(spanX, spanZ) * 0.16));
+  addBox(bw, bh, bd, -bw * 0.08, bh * 0.5, 0, wallMat);
+  addBox(bw * 0.44, bh * 0.78, bd * 0.74, bw * 0.44, bh * 0.39, bd * 0.08, altWallMat);
+  addBox(bw * 0.88, bh * 0.24, bd * 1.02, -bw * 0.08, bh * 0.62, 0, kit.glassMat);
+
+  const roofMesh = new THREE.Mesh(kit.roofGeo, roofMat);
+  roofMesh.scale.set(bw * 1.08, bh * 0.48, bd * 1.08);
+  roofMesh.position.set(-bw * 0.08, bh + bh * 0.24, 0);
+  g.add(roofMesh);
+
+  return g;
 }
 
 function instantiateDistrictGroup(
@@ -969,10 +1241,20 @@ export function streamCustomDistricts(
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
 
-  // Mount ALL 46 districts across the entire map with zero black pads or 8-10 house cap
-  const MOUNT_RADIUS = 6000;
-  const UNLOAD_RADIUS = 7500;
-  const MAX_ACTIVE_DISTRICTS = CUSTOM_DISTRICTS.length;
+  // CPM-style 2-Tier Streaming: lightweight skyline silhouettes far away, full detailed GLB near camera
+  const MOUNT_RADIUS = isIOS ? 850 : isMobile || isSoftwareGl ? 1050 : 1650;
+  const UNLOAD_RADIUS = isIOS ? 1150 : isMobile || isSoftwareGl ? 1400 : 2200;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 8 : isMobile || isSoftwareGl ? 12 : 22;
+
+  const skylineKit = createSkylineLodKit();
+  const lodGroups = new Map<WorldZoneId, THREE.Group>();
+  for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
+    const spec = CUSTOM_DISTRICTS[i];
+    const lod = createSkylineLodGroup(spec, i, skylineKit);
+    lod.userData.hiddenByFullGlb = false;
+    lodGroups.set(spec.id, lod);
+    root.add(lod);
+  }
 
   const specsByKey = new Map<string, CustomDistrictSpec[]>();
   const bootLoadedBytesByKey = new Map<string, number>();
@@ -984,6 +1266,8 @@ export function streamCustomDistricts(
   const mountingPromises = new Map<string, Promise<PreparedDistrictTemplate | null>>();
   let latestFocusX = initialFocusX;
   let latestFocusZ = initialFocusZ;
+  let prioritizedZoneId: WorldZoneId | null = null;
+  let cameraMoving = false;
   let initialReadyDone = false;
 
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
@@ -1018,12 +1302,21 @@ export function streamCustomDistricts(
     onByteProgress(loaded, Math.max(total, 1));
   };
 
+  const setLodHidden = (id: WorldZoneId, hidden: boolean) => {
+    const lod = lodGroups.get(id);
+    if (lod) {
+      lod.userData.hiddenByFullGlb = hidden;
+      lod.visible = !hidden;
+    }
+  };
+
   const disposeInstance = (id: WorldZoneId) => {
     const inst = activeInstances.get(id);
     if (!inst) return;
     root.remove(inst.group);
     inst.localDisposables.forEach((d) => d.dispose());
     activeInstances.delete(id);
+    setLodHidden(id, false);
 
     const key = inst.spec.dedupeKey;
     let stillUsed = false;
@@ -1042,7 +1335,8 @@ export function streamCustomDistricts(
   const wantMountedSet = (fx: number, fz: number): Set<WorldZoneId> => {
     const scored = CUSTOM_DISTRICTS.map((spec) => ({
       spec,
-      dist: distToSpecBounds(spec, fx, fz),
+      dist:
+        spec.id === prioritizedZoneId ? -1 : distToSpecBounds(spec, fx, fz),
     })).sort((a, b) => a.dist - b.dist);
 
     const desired = new Set<WorldZoneId>();
@@ -1056,11 +1350,20 @@ export function streamCustomDistricts(
     return desired;
   };
 
+  const waitWhileMoving = async (urgent: boolean) => {
+    if (urgent || !cameraMoving) return;
+    const deadline = performance.now() + 900;
+    while (!disposed && cameraMoving && performance.now() < deadline) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
+    }
+  };
+
   let parseChain: Promise<void> = Promise.resolve();
-  const enqueueParse = <T>(task: () => Promise<T>): Promise<T> => {
+  const enqueueParse = <T>(urgent: boolean, task: () => Promise<T>): Promise<T> => {
     const runTask = async () => {
+      await waitWhileMoving(urgent);
       const result = await task();
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 4));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 6));
       return result;
     };
     const next = parseChain.then(runTask, runTask);
@@ -1076,7 +1379,10 @@ export function streamCustomDistricts(
     preloadedBuffer?: ArrayBuffer,
   ): Promise<void> => {
     if (disposed || activeInstances.has(spec.id)) return;
+    const dist = distToSpecBounds(spec, latestFocusX, latestFocusZ);
+    if (spec.id !== prioritizedZoneId && dist > MOUNT_RADIUS) return;
     const key = spec.dedupeKey;
+    const isUrgent = dist < 550 || spec.id === prioritizedZoneId;
 
     let tpl: PreparedDistrictTemplate | null | undefined = activeTemplates.get(key);
     if (!tpl) {
@@ -1096,7 +1402,7 @@ export function streamCustomDistricts(
                 })),
             };
             if (!bufferHolder.buf || disposed) return null;
-            const prepared = await enqueueParse(() =>
+            const prepared = await enqueueParse(isUrgent, () =>
               parseAndBakeTemplate(
                 spec,
                 bufferHolder,
@@ -1126,10 +1432,11 @@ export function streamCustomDistricts(
       if (!tpl) return;
     }
 
+    const postDist = distToSpecBounds(spec, latestFocusX, latestFocusZ);
     if (
       disposed ||
       activeInstances.has(spec.id) ||
-      distToSpecBounds(spec, latestFocusX, latestFocusZ) > UNLOAD_RADIUS
+      (spec.id !== prioritizedZoneId && postDist > UNLOAD_RADIUS)
     ) {
       let stillUsed = false;
       activeInstances.forEach((other) => {
@@ -1145,6 +1452,7 @@ export function streamCustomDistricts(
     const inst = instantiateDistrictGroup(spec, tpl);
     root.add(inst.group);
     activeInstances.set(spec.id, inst);
+    setLodHidden(spec.id, true);
     onDistrictReady(spec.id, inst.group);
   };
 
@@ -1154,16 +1462,37 @@ export function streamCustomDistricts(
     mountPumpRunning = true;
     try {
       while (!disposed) {
+        const desired = wantMountedSet(latestFocusX, latestFocusZ);
+        // Unload instances beyond UNLOAD_RADIUS or exceeding MAX_ACTIVE_DISTRICTS
+        const toUnload: Array<{ id: WorldZoneId; dist: number }> = [];
+        activeInstances.forEach((inst, id) => {
+          const d = distToSpecBounds(inst.spec, latestFocusX, latestFocusZ);
+          if (id !== prioritizedZoneId && d > UNLOAD_RADIUS) {
+            toUnload.push({ id, dist: d });
+          } else if (!desired.has(id) && activeInstances.size > MAX_ACTIVE_DISTRICTS) {
+            toUnload.push({ id, dist: d });
+          }
+        });
+        toUnload.sort((a, b) => b.dist - a.dist);
+        for (let i = 0; i < toUnload.length; i++) {
+          disposeInstance(toUnload[i].id);
+        }
+
         const pending = CUSTOM_DISTRICTS.filter(
-          (spec) => downloadedUrls.has(spec.url) && !activeInstances.has(spec.id),
-        ).sort(
-          (a, b) =>
+          (spec) =>
+            desired.has(spec.id) &&
+            downloadedUrls.has(spec.url) &&
+            !activeInstances.has(spec.id),
+        ).sort((a, b) => {
+          if (a.id === prioritizedZoneId) return -1;
+          if (b.id === prioritizedZoneId) return 1;
+          return (
             distToSpecBounds(a, latestFocusX, latestFocusZ) -
-            distToSpecBounds(b, latestFocusX, latestFocusZ),
-        );
+            distToSpecBounds(b, latestFocusX, latestFocusZ)
+          );
+        });
         if (pending.length === 0) break;
-        const nextSpec = pending[0];
-        await ensureMountedFromCache(nextSpec);
+        await ensureMountedFromCache(pending[0]);
       }
     } finally {
       mountPumpRunning = false;
@@ -1175,6 +1504,10 @@ export function streamCustomDistricts(
     latestFocusZ = focusZ;
     if (disposed || !initialReadyDone) return;
     void mountDownloadedClosestFirst();
+  };
+
+  const setCameraMoving = (moving: boolean) => {
+    cameraMoving = moving;
   };
 
   const initialDesired = wantMountedSet(initialFocusX, initialFocusZ);
@@ -1198,7 +1531,7 @@ export function streamCustomDistricts(
   const totalCount = CUSTOM_DISTRICTS.length;
   let bootCursor = 0;
   const BOOT_WORKER_COUNT = isIOS ? 2 : isMobile ? 3 : 5;
-  const WORKER_COUNT = isSoftwareGl ? 2 : isIOS ? 2 : isMobile ? 3 : 6;
+  const WORKER_COUNT = isSoftwareGl ? 2 : isIOS ? 2 : isMobile ? 3 : 5;
 
   const markGroupDone = (groupSpecs: CustomDistrictSpec[]) => {
     for (let i = 0; i < groupSpecs.length; i++) {
@@ -1248,7 +1581,7 @@ export function streamCustomDistricts(
         }
 
         downloadedUrls.add(primarySpec.url);
-        const tpl = await enqueueParse(() =>
+        const tpl = await enqueueParse(true, () =>
           parseAndBakeTemplate(
             primarySpec,
             bufferHolder,
@@ -1272,6 +1605,7 @@ export function streamCustomDistricts(
             const inst = instantiateDistrictGroup(spec, tpl);
             root.add(inst.group);
             activeInstances.set(spec.id, inst);
+            setLodHidden(spec.id, true);
             onDistrictReady(spec.id, inst.group);
           }
         }
@@ -1323,6 +1657,7 @@ export function streamCustomDistricts(
       const expected = EXPECTED_BYTES[key] ?? 15_000_000;
 
       try {
+        // Download & cache silently to IndexedDB while only mounting into GPU if within MOUNT_RADIUS
         let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
           expectedBytes: expected,
           signal: abortController.signal,
@@ -1334,9 +1669,12 @@ export function streamCustomDistricts(
 
         for (let i = 0; i < groupSpecs.length; i++) {
           const spec = groupSpecs[i];
+          const nearPlayer =
+            spec.id === prioritizedZoneId ||
+            distToSpecBounds(spec, latestFocusX, latestFocusZ) <= MOUNT_RADIUS;
           const passBuf = i === 0 ? buffer : null;
           if (i === 0) buffer = null;
-          if (!activeInstances.has(spec.id)) {
+          if (nearPlayer && !activeInstances.has(spec.id)) {
             await ensureMountedFromCache(spec, passBuf ?? undefined);
           }
         }
@@ -1353,6 +1691,7 @@ export function streamCustomDistricts(
   const prioritizeZone = (id: WorldZoneId) => {
     const targetSpec = CUSTOM_DISTRICTS.find((d) => d.id === id);
     if (!targetSpec) return;
+    prioritizedZoneId = id;
     latestFocusX = targetSpec.centerX;
     latestFocusZ = targetSpec.centerZ;
     // Immediately move target district key to the front of backgroundQueue if not yet downloaded
@@ -1374,16 +1713,18 @@ export function streamCustomDistricts(
     pausedKeys.clear();
     emitPaused();
 
-    // If returning on Home Screen PWA with cached IndexedDB GLBs, pre-mount nearest 8 cached districts before revealing world
+    // Pre-mount nearest cached districts within MOUNT_RADIUS before revealing world
+    const desired = wantMountedSet(latestFocusX, latestFocusZ);
     const nearestCached = CUSTOM_DISTRICTS.filter(
-      (spec) => downloadedUrls.has(spec.url) && !activeInstances.has(spec.id),
-    )
-      .sort(
-        (a, b) =>
-          distToSpecBounds(a, latestFocusX, latestFocusZ) -
-          distToSpecBounds(b, latestFocusX, latestFocusZ),
-      )
-      .slice(0, 8);
+      (spec) =>
+        desired.has(spec.id) &&
+        downloadedUrls.has(spec.url) &&
+        !activeInstances.has(spec.id),
+    ).sort(
+      (a, b) =>
+        distToSpecBounds(a, latestFocusX, latestFocusZ) -
+        distToSpecBounds(b, latestFocusX, latestFocusZ),
+    );
     for (let i = 0; i < nearestCached.length; i++) {
       if (disposed) break;
       await ensureMountedFromCache(nearestCached[i]);
@@ -1402,6 +1743,7 @@ export function streamCustomDistricts(
     waitUntilReady,
     updateStreaming,
     prioritizeZone,
+    setCameraMoving,
     dispose: () => {
       disposed = true;
       abortController.abort();
@@ -1411,6 +1753,9 @@ export function streamCustomDistricts(
         tpl.disposables.forEach((d) => d.dispose());
       });
       activeTemplates.clear();
+      lodGroups.forEach((lod) => root.remove(lod));
+      lodGroups.clear();
+      skylineKit.dispose();
     },
   };
 }

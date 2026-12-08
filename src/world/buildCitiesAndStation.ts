@@ -127,13 +127,16 @@ export function buildCitiesAndStation(
   disposables.push(towerMaterial, stationGlowMaterial);
 
   // ============================================================================
-  // 1. REALISTIC CALIFORNIA PALMS, STREETLIGHTS, UTILITY POLES & FOLIAGE ONLY
-  // (All fake boxy houses, dummy buildings, stations, arenas & garages removed)
+  // 1. STREETLIGHTS, STREET WIRE NETS, OVERHEAD GANTRIES, POLES & PALMS ONLY
+  // (All urban/roadside bushes removed; bushes kept only on outer mountain hills)
   // ============================================================================
   const bushTransforms: ModelTransform[][] = assets.bushes.map(() => []);
   const glbTreeTransforms: ModelTransform[][] = assets.trees.map(() => []);
   const californiaPalmTransforms: ModelTransform[] = [];
   const flutedPoleTransforms: ModelTransform[] = [];
+  const doubleStreetlightTransforms: ModelTransform[] = [];
+  const streetWireNetTransforms: ModelTransform[] = [];
+  const highwayGantryTransforms: ModelTransform[] = [];
   const hydrantTransforms: ModelTransform[] = [];
   const utilityPoleTransforms: ModelTransform[] = [];
   const powerLinePolylines: Array<Array<[number, number, number]>> = [];
@@ -173,51 +176,59 @@ export function buildCitiesAndStation(
 
       const palmX = s.x - nx * 11.4;
       const palmZ = s.z - nz * 11.4;
-      californiaPalmTransforms.push({
-        x: palmX,
-        y: 0.42,
-        z: palmZ,
-        rotY: i * 0.7,
-        scale: 0.95 + (i % 3) * 0.12,
-      });
+      if (!isInCustomDistrict(palmX, palmZ, 2)) {
+        californiaPalmTransforms.push({
+          x: palmX,
+          y: 0.42,
+          z: palmZ,
+          rotY: i * 0.7,
+          scale: 0.95 + (i % 3) * 0.12,
+        });
+      }
 
       const upX = s.x - nx * 12.6;
       const upZ = s.z - nz * 12.6;
-      utilityPoleTransforms.push({
-        x: upX,
-        y: 0.42,
-        z: upZ,
-        rotY: roadYaw,
-        scale: 1.0,
-      });
-      vespucciWirePts.push([upX, 0.42, upZ]);
+      if (!isInCustomDistrict(upX, upZ, 2)) {
+        utilityPoleTransforms.push({
+          x: upX,
+          y: 0.42,
+          z: upZ,
+          rotY: roadYaw,
+          scale: 1.0,
+        });
+        vespucciWirePts.push([upX, 0.42, upZ]);
+      }
     }
   }
   if (vespucciWirePts.length > 1) powerLinePolylines.push(vespucciWirePts);
 
-  // Vinewood Hills Scenic Parkway Palms
+  // Vinewood Hills Scenic Parkway Palms (no bushes on roadside)
   for (let i = 4; i < VINEWOOD_CURVE_SAMPLES.length - 4; i += 4) {
     const s = VINEWOOD_CURVE_SAMPLES[i];
     const len = Math.hypot(s.tx, s.tz) || 1;
     const nx = -s.tz / len;
     const nz = s.tx / len;
-
-    californiaPalmTransforms.push({
-      x: s.x - nx * 10.5,
-      y: 0.4,
-      z: s.z - nz * 10.5,
-      rotY: i * 1.1,
-      scale: 1.05,
-    });
+    const px = s.x - nx * 10.5;
+    const pz = s.z - nz * 10.5;
+    if (!isInCustomDistrict(px, pz, 2)) {
+      californiaPalmTransforms.push({
+        x: px,
+        y: 0.4,
+        z: pz,
+        rotY: i * 1.1,
+        scale: 1.05,
+      });
+    }
   }
 
-  // Curved Boulevard & Freeway Palm Trees + Bush Planters
+  // Curved Boulevard & Freeway Palms + Streetlights (ZERO urban bushes)
   ALL_CURVED_ROADS.forEach((cr, crIdx) => {
     for (let i = 0; i < cr.samples.length; i += 8) {
       const s = cr.samples[i];
       const len = Math.hypot(s.tx, s.tz) || 1;
       const nx = -s.tz / len;
       const nz = s.tx / len;
+      const roadYaw = Math.atan2(s.tx, s.tz);
       const bx = s.x - nx * (cr.width * 0.5 + cr.sidewalk + 1.8);
       const bz = s.z - nz * (cr.width * 0.5 + cr.sidewalk + 1.8);
       if ((i + crIdx) % 2 === 0 && !isInCustomDistrict(bx, bz, 2)) {
@@ -229,65 +240,116 @@ export function buildCitiesAndStation(
           scale: 0.98 + (i % 3) * 0.1,
         });
       }
-      const rx = s.x + nx * (cr.width * 0.5 + cr.sidewalk + 1.5);
-      const rz = s.z + nz * (cr.width * 0.5 + cr.sidewalk + 1.5);
-      if (!isInCustomDistrict(rx, rz, 2)) {
-        bushTransforms[i % bushTransforms.length].push({
-          x: rx,
+      const lx = s.x + nx * (cr.width * 0.5 + 1.6);
+      const lz = s.z + nz * (cr.width * 0.5 + 1.6);
+      if (!isInCustomDistrict(lx, lz, 2)) {
+        flutedPoleTransforms.push({
+          x: lx,
           y: 0.36,
-          z: rz,
-          rotY: i * 0.4,
-          scale: 1.2,
+          z: lz,
+          rotY: roadYaw - Math.PI / 2,
+          scale: 1.0,
         });
       }
     }
   });
 
-  // Trimmed Expressway Streetlights, Barriers & Roadside Palms (within -980..1130 & -1000..1020)
-  for (let hx = -980; hx <= 1130; hx += 48) {
-    if (Math.abs(hx) < 120) continue;
+  // Cross-Map E-W Expressway: Double Median Streetlights, Street Wire Nets, Barriers & Palms
+  for (let hx = -1300; hx <= 1360; hx += 44) {
+    if (Math.abs(hx) < 165) continue;
     flutedPoleTransforms.push({ x: hx, y: 0.24, z: -20.5, rotY: -Math.PI / 2, scale: 1.05 });
     flutedPoleTransforms.push({ x: hx, y: 0.24, z: 20.5, rotY: Math.PI / 2, scale: 1.05 });
 
-    if (!isInCustomDistrict(hx, -24, 4) && !isInCustomDistrict(hx, 24, 4)) {
-      fenceUrbanTransforms.push(
-        { x: hx, y: 0.2, z: -22.5, rotY: 0, scale: 1.35 },
-        { x: hx, y: 0.2, z: 22.5, rotY: 0, scale: 1.35 },
-      );
-      if (Math.abs(hx) % 96 === 0) {
-        californiaPalmTransforms.push(
-          { x: hx, y: 0, z: -25.5, rotY: hx * 0.1, scale: 1.08 },
-          { x: hx, y: 0, z: 25.5, rotY: hx * 0.2, scale: 1.04 },
-        );
+    // Double-arm center median streetlights along open expressway stretches
+    if (
+      Math.abs(hx - -980) > 28 &&
+      Math.abs(hx - -760) > 28 &&
+      Math.abs(hx - -580) > 28 &&
+      Math.abs(hx - -110) > 28 &&
+      Math.abs(hx - 220) > 28 &&
+      Math.abs(hx - 483) > 28 &&
+      Math.abs(hx - 1018) > 28
+    ) {
+      doubleStreetlightTransforms.push({ x: hx, y: 0.55, z: 0, rotY: Math.PI / 2, scale: 1.05 });
+    }
+
+    if (!isOnPavedSurface(hx, -24, -1) && !isInCustomDistrict(hx, -24, 4)) {
+      fenceUrbanTransforms.push({ x: hx, y: 0.2, z: -22.2, rotY: 0, scale: 1.35 });
+    }
+    if (!isOnPavedSurface(hx, 24, -1) && !isInCustomDistrict(hx, 24, 4)) {
+      fenceUrbanTransforms.push({ x: hx, y: 0.2, z: 22.2, rotY: 0, scale: 1.35 });
+    }
+    if (Math.abs(hx) % 88 === 0) {
+      if (!isInCustomDistrict(hx, -26, 4)) {
+        californiaPalmTransforms.push({ x: hx, y: 0, z: -25.5, rotY: hx * 0.1, scale: 1.08 });
+      }
+      if (!isInCustomDistrict(hx, 26, 4)) {
+        californiaPalmTransforms.push({ x: hx, y: 0, z: 25.5, rotY: hx * 0.2, scale: 1.04 });
       }
     }
   }
-  for (let hz = -1000; hz <= 1020; hz += 48) {
+
+  // Chain-link steel wire street safety nets along expressways (leaving road openings clear!)
+  for (let wx = -1260; wx <= 1320; wx += 12) {
+    if (Math.abs(wx) < 170) continue;
+    if (!isOnPavedSurface(wx, -21.8, 0) && !isInCustomDistrict(wx, -22, 3)) {
+      streetWireNetTransforms.push({ x: wx, y: 0.28, z: -21.6, rotY: 0, scale: 1.0 });
+    }
+    if (!isOnPavedSurface(wx, 21.8, 0) && !isInCustomDistrict(wx, 22, 3)) {
+      streetWireNetTransforms.push({ x: wx, y: 0.28, z: 21.6, rotY: 0, scale: 1.0 });
+    }
+  }
+
+  // Cross-Map N-S Expressway: Double Streetlights, Streetlights & Wire Nets
+  for (let hz = -1130; hz <= 1330; hz += 44) {
     if (Math.abs(hz) < 120) continue;
+    if (hz > -890 && hz < -630) continue; // city_road_hub
+    if (hz > 455 && hz < 505) continue; // tunnel_road
     if (!isInCustomDistrict(-20.5, hz, 4)) {
       flutedPoleTransforms.push({ x: -20.5, y: 0.24, z: hz, rotY: 0, scale: 1.05 });
     }
-    if (Math.abs(hz) > 220 && Math.abs(hz) < 420) {
-      fenceUrbanTransforms.push(
-        { x: -22.5, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
-        { x: 22.5, y: 0.2, z: hz, rotY: Math.PI / 2, scale: 1.35 },
+    if (!isInCustomDistrict(20.5, hz, 4)) {
+      flutedPoleTransforms.push({ x: 20.5, y: 0.24, z: hz, rotY: Math.PI, scale: 1.05 });
+    }
+    if (Math.abs(hz - -250) > 25 && Math.abs(hz - 745) > 25 && Math.abs(hz - 1145) > 25) {
+      doubleStreetlightTransforms.push({ x: 0, y: 0.26, z: hz, rotY: 0, scale: 1.05 });
+    }
+    if (Math.abs(hz) > 200 && Math.abs(hz) < 430) {
+      streetWireNetTransforms.push(
+        { x: -21.6, y: 0.26, z: hz, rotY: Math.PI / 2, scale: 1.0 },
+        { x: 21.6, y: 0.26, z: hz, rotY: Math.PI / 2, scale: 1.0 },
       );
     }
   }
 
+  // Overhead Steel Truss Highway Sign Gantries across main freeway gateways
+  highwayGantryTransforms.push(
+    { x: -340, y: 0.24, z: 0, rotY: Math.PI / 2, scale: 1.0 },
+    { x: 340, y: 0.24, z: 0, rotY: Math.PI / 2, scale: 1.0 },
+    { x: -910, y: 0.24, z: 0, rotY: Math.PI / 2, scale: 1.0 },
+    { x: 960, y: 0.24, z: 0, rotY: Math.PI / 2, scale: 1.0 },
+    { x: 0, y: 0.24, z: -380, rotY: 0, scale: 1.0 },
+    { x: 0, y: 0.24, z: 620, rotY: 0, scale: 1.0 },
+  );
+
   // Key Expressway & Boulevard Signal Intersections
   const keySignals: Array<[number, number]> = [
-    [-540, 0],
-    [540, 0],
-    [700, 0],
-    [0, -600],
-    [0, 540],
-    [0, 735],
-    [-885, 0],
+    [-980, 0],
+    [-580, 0],
+    [-110, 0],
+    [220, 0],
+    [483, 0],
+    [1018, 0],
+    [0, -760],
+    [0, 745],
+    [0, 1145],
+    [-295, 385],
+    [442, 745],
   ];
   keySignals.forEach(([sx, sz]) => {
     trafficLightTransforms.push({ x: sx - 19, y: 0.28, z: sz - 19, rotY: 0, scale: 1.0 });
-    signStopTransforms.push({ x: sx + 19, y: 0.28, z: sz + 19, rotY: Math.PI, scale: 1.0 });
+    trafficLightTransforms.push({ x: sx + 19, y: 0.28, z: sz + 19, rotY: Math.PI, scale: 1.0 });
+    signStopTransforms.push({ x: sx + 19, y: 0.28, z: sz - 19, rotY: -Math.PI / 2, scale: 1.0 });
   });
 
   // ============================================================================
@@ -320,77 +382,69 @@ export function buildCitiesAndStation(
   }
 
   // ============================================================================
-  // 3. REAL SUPABASE DISTRICT TREES, PALMS, STREETLAMPS & CONNECTOR AVENUE PROPS
+  // 3. DISTRICT AVENUES: STREETLIGHTS, WIRE NETS, UTILITY WIRES & PALMS (NO BUSHES)
   // ============================================================================
-  // Route 66 Diner living 3D backdrop palms
-  for (let i = 0; i < 10; i++) {
-    const t = i / 9;
-    const dx = THREE.MathUtils.lerp(-950, -820, t);
-    if (Math.abs(dx - -885) > 22) {
-      californiaPalmTransforms.push({
-        x: dx,
-        y: 0.2,
-        z: -145,
-        rotY: i * 0.9,
-        scale: 1.02,
-      });
-    }
-  }
-
-  // Westside N-S Boulevard (-540, -580..540) streetlamps, palms & utility poles
+  // Westside N-S Boulevard (-320, -730..-270) streetlights, palms, wire nets & utility lines
   const westsideWirePts: Array<[number, number, number]> = [];
-  for (let z = -560; z <= 520; z += 48) {
-    if (Math.abs(z) < 42 || isInCustomDistrict(-540, z, 0)) continue;
-    californiaPalmTransforms.push(
-      { x: -556, y: 0.18, z, rotY: z * 0.1, scale: 1.04 },
-      { x: -524, y: 0.18, z, rotY: z * 0.15, scale: 1.08 },
-    );
-    flutedPoleTransforms.push({ x: -554.5, y: 0.32, z: z + 20, rotY: 0, scale: 1.0 });
-    utilityPoleTransforms.push({ x: -556, y: 0.24, z, rotY: 0, scale: 1.0 });
-    westsideWirePts.push([-556, 0.24, z]);
+  for (let z = -730; z <= -270; z += 44) {
+    if (isInCustomDistrict(-320, z, 0)) continue;
+    flutedPoleTransforms.push({ x: -335, y: 0.32, z, rotY: 0, scale: 1.02 });
+    flutedPoleTransforms.push({ x: -305, y: 0.32, z: z + 22, rotY: Math.PI, scale: 1.02 });
+    utilityPoleTransforms.push({ x: -337, y: 0.24, z, rotY: 0, scale: 1.0 });
+    westsideWirePts.push([-337, 0.24, z]);
   }
   if (westsideWirePts.length > 1) powerLinePolylines.push(westsideWirePts);
 
-  // Burger & Pizza -> Central Road Hub avenue (-400..-190, -600)
-  for (let x = -460; x <= -200; x += 48) {
-    californiaPalmTransforms.push(
-      { x, y: 0.18, z: -616, rotY: x * 0.1, scale: 1.02 },
-      { x, y: 0.18, z: -584, rotY: x * 0.2, scale: 1.05 },
-    );
-    flutedPoleTransforms.push({ x: x + 12, y: 0.32, z: -614, rotY: -Math.PI / 2, scale: 1.0 });
+  // SW Boulevard (-580, 35..365 & -295, 405..725) streetlights & utility poles
+  const swWirePts: Array<[number, number, number]> = [];
+  for (let z = 45; z <= 365; z += 44) {
+    flutedPoleTransforms.push({ x: -595, y: 0.3, z, rotY: 0, scale: 1.02 });
+    utilityPoleTransforms.push({ x: -597, y: 0.24, z, rotY: 0, scale: 1.0 });
+    swWirePts.push([-597, 0.24, z]);
+  }
+  if (swWirePts.length > 1) powerLinePolylines.push(swWirePts);
+
+  for (let z = 405; z <= 725; z += 44) {
+    flutedPoleTransforms.push({ x: -310, y: 0.3, z, rotY: 0, scale: 1.02 });
+    californiaPalmTransforms.push({ x: -278, y: 0.18, z, rotY: z * 0.1, scale: 1.04 });
   }
 
-  // Trailer Park -> Tunnel Road avenue (-480..-260, 540)
-  for (let x = -460; x <= -270; x += 48) {
-    californiaPalmTransforms.push(
-      { x, y: 0.18, z: 524, rotY: x * 0.1, scale: 1.02 },
-      { x, y: 0.18, z: 556, rotY: x * 0.2, scale: 1.06 },
+  // East Midtown Avenue (1018, 40..550) double streetlights, wire nets & overhead wires
+  const eastsideWirePts: Array<[number, number, number]> = [];
+  for (let z = 45; z <= 550; z += 46) {
+    if (Math.abs(z - 220) < 22 || Math.abs(z - 480) < 22) continue;
+    doubleStreetlightTransforms.push({ x: 1018, y: 0.24, z, rotY: 0, scale: 1.0 });
+    flutedPoleTransforms.push({ x: 1003, y: 0.24, z: z + 20, rotY: 0, scale: 1.04 });
+    streetWireNetTransforms.push(
+      { x: 1002.2, y: 0.24, z, rotY: Math.PI / 2, scale: 1.0 },
+      { x: 1033.8, y: 0.24, z, rotY: Math.PI / 2, scale: 1.0 },
     );
-    flutedPoleTransforms.push({ x: x + 10, y: 0.32, z: 526, rotY: -Math.PI / 2, scale: 1.0 });
+    utilityPoleTransforms.push({ x: 1001, y: 0.24, z, rotY: 0, scale: 1.0 });
+    eastsideWirePts.push([1001, 0.24, z]);
+  }
+  if (eastsideWirePts.length > 1) powerLinePolylines.push(eastsideWirePts);
+
+  // Southside NYC <-> Forest Parkway Boulevard (z = 1145, -750..-25) streetlights & utility lines
+  const southWirePts: Array<[number, number, number]> = [];
+  for (let x = -740; x <= -40; x += 48) {
+    flutedPoleTransforms.push({ x, y: 0.24, z: 1130, rotY: -Math.PI / 2, scale: 1.04 });
+    streetWireNetTransforms.push({ x, y: 0.24, z: 1129, rotY: 0, scale: 1.0 });
+    utilityPoleTransforms.push({ x, y: 0.24, z: 1128, rotY: Math.PI / 2, scale: 1.0 });
+    southWirePts.push([x, 0.24, 1128]);
+  }
+  if (southWirePts.length > 1) powerLinePolylines.push(southWirePts);
+
+  // NE Metro Avenue (205, -730..-295) & North-West Parkway (z = -810, -820..-200)
+  for (let z = -730; z <= -295; z += 48) {
+    flutedPoleTransforms.push({ x: 190, y: 0.24, z, rotY: 0, scale: 1.02 });
+    californiaPalmTransforms.push({ x: 221, y: 0.2, z, rotY: z * 0.15, scale: 1.04 });
+  }
+  for (let x = -820; x <= -200; x += 52) {
+    flutedPoleTransforms.push({ x, y: 0.24, z: -795, rotY: -Math.PI / 2, scale: 1.02 });
+    californiaPalmTransforms.push({ x, y: 0.2, z: -826, rotY: x * 0.12, scale: 1.04 });
   }
 
-  // East Metro Corridor, Forest Valley & Outer City Connectors
-  for (let z = 30; z <= 540; z += 45) {
-    flutedPoleTransforms.push({ x: 1065, y: 0.22, z, rotY: 0, scale: 1.04 });
-    californiaPalmTransforms.push({ x: 1096, y: 0.2, z: z + 20, rotY: z * 0.2, scale: 1.04 });
-  }
-  for (let z = 840; z <= 1075; z += 42) {
-    flutedPoleTransforms.push({ x: -955, y: 0.2, z, rotY: 0, scale: 1.0 });
-    glbTreeTransforms[Math.abs(z) % glbTreeTransforms.length].push(
-      { x: -960, y: 0.14, z: z + 14, rotY: z * 0.2, scale: 1.18 },
-      { x: -920, y: 0.14, z: z - 12, rotY: z * 0.3, scale: 1.22 },
-    );
-  }
-  for (let x = 1070; x <= 1250; x += 50) {
-    flutedPoleTransforms.push({ x, y: 0.22, z: 565, rotY: -Math.PI / 2, scale: 1.04 });
-    californiaPalmTransforms.push({ x: x + 22, y: 0.2, z: 596, rotY: x * 0.2, scale: 1.06 });
-  }
-  for (let z = 1170; z <= 1280; z += 45) {
-    flutedPoleTransforms.push({ x: -360, y: 0.22, z, rotY: 0, scale: 1.04 });
-    californiaPalmTransforms.push({ x: -330, y: 0.2, z: z + 15, rotY: z * 0.2, scale: 1.06 });
-  }
-
-  // Framing bushes, palms & streetlights around building GLB districts (skip roads/terrains)
+  // Framing corner streetlamps, hydrants & trashcans around building GLB districts (NO bushes!)
   const SKIP_PERIMETER_KEYS = new Set([
     'american_road',
     'american_intersection',
@@ -404,81 +458,38 @@ export function buildCitiesAndStation(
   CUSTOM_DISTRICTS.forEach((d, dIdx) => {
     if (SKIP_PERIMETER_KEYS.has(d.dedupeKey)) return;
 
-    const w = d.clearMaxX - d.clearMinX;
-    const depth = d.clearMaxZ - d.clearMinZ;
-    const inset = d.id === 'diner' || d.id === 'laundry_props' ? 14 : 6;
-    const minX = d.clearMinX + inset;
-    const maxX = d.clearMaxX - inset;
-    const minZ = d.clearMinZ + inset;
-    const maxZ = d.clearMaxZ - inset;
-    const perimeterSteps = d.dedupeKey === 'san_francisco' ? 22 : 12;
-
-    for (let s = 0; s < perimeterSteps; s++) {
-      const t = s / (perimeterSteps - 1);
-      const edgePoints: Array<[number, number, number]> = [
-        [THREE.MathUtils.lerp(minX + 4, maxX - 4, t), minZ, 0],
-        [THREE.MathUtils.lerp(minX + 4, maxX - 4, t), maxZ, Math.PI],
-        [minX, THREE.MathUtils.lerp(minZ + 6, maxZ - 6, t), Math.PI / 2],
-        [maxX, THREE.MathUtils.lerp(minZ + 6, maxZ - 6, t), -Math.PI / 2],
-      ];
-      edgePoints.forEach(([px, pz, rot], eIdx) => {
-        if (isOnPavedSurface(px, pz, -2)) return;
-        if (d.dedupeKey === 'forest_night_road' && eIdx >= 2) return;
-        if (w > 220 && depth > 220 && s % 2 === 1) return;
-        const idxSum = dIdx * 31 + s * 7 + eIdx;
-        if (idxSum % 2 === 0) {
-          bushTransforms[idxSum % bushTransforms.length].push({
-            x: px,
-            y: 0.14,
-            z: pz,
-            rotY: rot + s * 0.5,
-            scale: 1.35 + (s % 3) * 0.18,
-          });
-        }
-        if (
-          d.dedupeKey === 'forest_night_road' ||
-          d.dedupeKey === 'cider_house' ||
-          d.dedupeKey === 'pine_garden'
-        ) {
-          glbTreeTransforms[idxSum % glbTreeTransforms.length].push({
-            x: px,
-            y: 0.14,
-            z: pz,
-            rotY: s * 1.1,
-            scale: 1.2 + (s % 3) * 0.15,
-          });
-        } else if (idxSum % 4 === 0) {
-          californiaPalmTransforms.push({
-            x: px,
-            y: 0.14,
-            z: pz,
-            rotY: s * 0.8 + eIdx,
-            scale: 0.96 + (s % 3) * 0.12,
-          });
-        } else if (d.id === 'trailer_park' && idxSum % 3 === 1) {
-          glbTreeTransforms[idxSum % glbTreeTransforms.length].push({
-            x: px,
-            y: 0.14,
-            z: pz,
-            rotY: s * 1.3,
-            scale: 1.15,
-          });
-        }
-        if (s === 0 && eIdx === 0) {
-          trashcanTransforms.push({ x: px + 2, y: 0.2, z: pz + 2, rotY: 0.4, scale: 1.0 });
-        }
-      });
-    }
+    const minX = d.clearMinX + 4;
+    const maxX = d.clearMaxX - 4;
+    const minZ = d.clearMinZ + 4;
+    const maxZ = d.clearMaxZ - 4;
+    const corners: Array<[number, number, number]> = [
+      [minX, minZ, 0],
+      [maxX, minZ, -Math.PI / 2],
+      [minX, maxZ, Math.PI / 2],
+      [maxX, maxZ, Math.PI],
+    ];
+    corners.forEach(([px, pz, rot], cIdx) => {
+      if (isOnPavedSurface(px, pz, -2)) return;
+      if ((dIdx + cIdx) % 2 === 0) {
+        flutedPoleTransforms.push({ x: px, y: 0.2, z: pz, rotY: rot, scale: 1.0 });
+      }
+      if (cIdx === 0) {
+        trashcanTransforms.push({ x: px + 2, y: 0.2, z: pz + 2, rotY: 0.4, scale: 1.0 });
+      }
+      if (cIdx === 1 && dIdx % 2 === 0) {
+        hydrantTransforms.push({ x: px - 2, y: 0.2, z: pz + 2, rotY: 0, scale: 1.0 });
+      }
+    });
   });
 
   // ============================================================================
-  // 4. EXPANDED SAN ANDREAS HILLSIDE FORESTS, BEACH PALMS & ROCKS (5.6km ISLAND)
+  // 4. EXPANDED SAN ANDREAS HILLSIDE FORESTS & MOUNTAIN BUSHES (OUTER HILLS ONLY)
   // ============================================================================
   const procTrunkTransforms: ModelTransform[] = [];
   const procCrownTransforms: ModelTransform[] = [];
   const foliagePalette = [0x3b6324, 0x4b742b, 0x2f531e, 0x597d31, 0x436827];
 
-  const totalForestSamples = 2700;
+  const totalForestSamples = 2200;
   for (let i = 0; i < totalForestSamples; i++) {
     const r1 = Math.abs(Math.sin(i * 12.9898 + 4.1414) * 43758.5453) % 1;
     const r2 = Math.abs(Math.sin(i * 78.233 + 1.928) * 29481.7123) % 1;
@@ -487,19 +498,15 @@ export function buildCitiesAndStation(
     const tx = (r1 * 2 - 1) * 2350;
     const tz = (r2 * 2 - 1) * 2350;
 
-    if (isOnPavedSurface(tx, tz, 8.0) || isInCustomDistrict(tx, tz, 18)) continue;
+    if (isOnPavedSurface(tx, tz, 10.0) || isInCustomDistrict(tx, tz, 22)) continue;
     const inOcean =
       Math.hypot(tx - BLUE_ISLAND.oceanCenterX, tz - BLUE_ISLAND.oceanCenterZ) <
       BLUE_ISLAND.oceanRadius + 15;
     if (inOcean) continue;
 
     const ty = terrainHeightAt(tx, tz);
-    // Keep random forest trees/bushes ONLY on outer hills/mountains & scenic natural zones, NOT on urban tar city floor
-    const nearScenicPark =
-      (Math.abs(tx - -940) < 165 && Math.abs(tz - 740) < 130) ||
-      (Math.abs(tx - -820) < 220 && Math.abs(tz - -1380) < 220) ||
-      (Math.abs(tx - -834) < 280 && Math.abs(tz - 1120) < 95);
-    if (ty < 3.6 && !nearScenicPark) continue;
+    // Keep mountain trees & bushes strictly on outer high mountain ridges (y > 8.5)
+    if (ty < 8.5) continue;
 
     const scale = 1.05 + r3 * 0.85;
     const rotY = r1 * Math.PI * 2;
@@ -526,7 +533,7 @@ export function buildCitiesAndStation(
       });
     }
 
-    if (i % 3 === 0) {
+    if (i % 4 === 0 && ty > 12.0) {
       bushTransforms[i % bushTransforms.length].push({
         x: tx + (r3 - 0.5) * 5.0,
         y: ty,
@@ -546,7 +553,7 @@ export function buildCitiesAndStation(
     }
   }
 
-  // Emit All GPU Instanced Foliage & Street Infrastructure Batches
+  // Emit All GPU Instanced Street Infrastructure & Outer Mountain Foliage Batches
   glbTreeTransforms.forEach((list, idx) =>
     buildInstancedFromGroup(root, assets.trees[idx], list, false, false, disposables),
   );
@@ -562,6 +569,30 @@ export function buildCitiesAndStation(
     root,
     lsKit.flutedStreetPole,
     flutedPoleTransforms,
+    !isSoftwareGl,
+    true,
+    disposables,
+  );
+  buildInstancedFromGroup(
+    root,
+    assets.streetlight,
+    doubleStreetlightTransforms,
+    !isSoftwareGl,
+    false,
+    disposables,
+  );
+  buildInstancedFromGroup(
+    root,
+    lsKit.streetWireNet,
+    streetWireNetTransforms,
+    false,
+    true,
+    disposables,
+  );
+  buildInstancedFromGroup(
+    root,
+    lsKit.highwayGantry,
+    highwayGantryTransforms,
     !isSoftwareGl,
     true,
     disposables,

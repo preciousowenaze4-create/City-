@@ -554,18 +554,28 @@ export class OpenWorldEngine {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
     }
 
-    // Wide skyline visibility across entire 5.6km island so every district stays visible
+    // Wide skyline visibility across entire 5.6km island so every district silhouette stays visible
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
       const children = this.customDistricts.root.children;
+      const maxLodDistSq = 5800 * 5800;
+      const maxFullDistSq = 2500 * 2500;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
-        if (!child.name.startsWith('district_')) continue;
-        const dx = child.position.x - cx;
-        const dz = child.position.z - cz;
-        const maxDistSq = 5800 * 5800;
-        child.visible = dx * dx + dz * dz <= maxDistSq;
+        if (child.name.startsWith('lod_')) {
+          if (child.userData.hiddenByFullGlb) {
+            child.visible = false;
+          } else {
+            const dx = child.position.x - cx;
+            const dz = child.position.z - cz;
+            child.visible = dx * dx + dz * dz <= maxLodDistSq;
+          }
+        } else if (child.name.startsWith('district_')) {
+          const dx = child.position.x - cx;
+          const dz = child.position.z - cz;
+          child.visible = dx * dx + dz * dz <= maxFullDistSq;
+        }
       }
     }
 
@@ -599,6 +609,7 @@ export class OpenWorldEngine {
     if (moved) {
       this.isFlying = false;
     }
+    this.customDistricts?.setCameraMoving(this.isFlying || this.isUserInteracting || moved);
 
     if (this.isFlying) {
       this.camera.position.x = THREE.MathUtils.damp(

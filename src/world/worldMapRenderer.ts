@@ -186,8 +186,8 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
 
   // Trimmed Cross-Map Expressways
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  fillWorldRect(ctx, 75, 0, 2150, HIGHWAY_WIDTH);
-  fillWorldRect(ctx, 0, 10, HIGHWAY_WIDTH, 2060);
+  fillWorldRect(ctx, 30, 0, 2700, HIGHWAY_WIDTH);
+  fillWorldRect(ctx, 0, 100, HIGHWAY_WIDTH, 2500);
 
   // Curved San Andreas Boulevards & Freeway Loops
   ctx.lineCap = 'round';
@@ -219,55 +219,62 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
 
   // Connecting Tar Roads for all 46 Custom GLB Districts, Hubs & Tunnels
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  fillWorldRect(ctx, -540, -330, STREET_WIDTH, 600);
-  fillWorldRect(ctx, -355, -600, 390, STREET_WIDTH);
-  fillWorldRect(ctx, -540, 290, STREET_WIDTH, 580);
-  fillWorldRect(ctx, -370, 540, 340, STREET_WIDTH);
-  fillWorldRect(ctx, -715, -90, 390, STREET_WIDTH);
-  fillWorldRect(ctx, -885, -45, STREET_WIDTH, 90);
-  fillWorldRect(ctx, -650, 210, STREET_WIDTH, 220);
-  fillWorldRect(ctx, -650, 60, STREET_WIDTH, 120);
-
-  fillWorldRect(ctx, 710, -70, 420, STREET_WIDTH);
-  fillWorldRect(ctx, 675, -35, STREET_WIDTH, 70);
-  fillWorldRect(ctx, 895, -40, STREET_WIDTH, 80);
-  fillWorldRect(ctx, 540, -70, STREET_WIDTH, 140);
-  fillWorldRect(ctx, 480, 108, STREET_WIDTH, 215);
-  fillWorldRect(ctx, 785, 65, STREET_WIDTH, 130);
-  fillWorldRect(ctx, 710, -230, STREET_WIDTH, 260);
-
-  fillWorldRect(ctx, 200, -760, 180, STREET_WIDTH);
-  fillWorldRect(ctx, -380, -700, STREET_WIDTH, 200);
-  fillWorldRect(ctx, 380, -970, STREET_WIDTH, 220);
-  fillWorldRect(ctx, 120, -980, STREET_WIDTH, 220);
-  fillWorldRect(ctx, 0, -760, 280, STREET_WIDTH); // Central City Road Network spine
-
-  fillWorldRect(ctx, -60, 480, 340, STREET_WIDTH); // La Puerta Tunnel Road
-  fillWorldRect(ctx, 205, 480, 180, STREET_WIDTH); // Tunnel -> Proc City 3
-  fillWorldRect(ctx, 55, 735, 130, STREET_WIDTH); // Grand Highway Boulevard -> N-S Highway
-  fillWorldRect(ctx, -140, 715, 290, STREET_WIDTH); // Laundry Copy -> Grand Highway
-  fillWorldRect(ctx, 140, 825, STREET_WIDTH, 190); // Grand Highway -> Tacos
-  fillWorldRect(ctx, 355, 840, 240, STREET_WIDTH);
-  fillWorldRect(ctx, 440, 670, STREET_WIDTH, 220);
-
-  fillWorldRect(ctx, 1050, 260, 220, STREET_WIDTH);
-  fillWorldRect(ctx, 1080, 130, STREET_WIDTH, 260);
-  fillWorldRect(ctx, 1080, 410, STREET_WIDTH, 300);
-  fillWorldRect(ctx, 1010, 640, 150, STREET_WIDTH);
-  fillWorldRect(ctx, 1160, 580, 240, STREET_WIDTH);
-
-  fillWorldRect(ctx, -940, 960, STREET_WIDTH, 320);
-  fillWorldRect(ctx, -790, 1120, 560, STREET_WIDTH);
-  fillWorldRect(ctx, -530, 1120, 220, STREET_WIDTH);
-  fillWorldRect(ctx, -345, 1215, STREET_WIDTH, 170);
-  fillWorldRect(ctx, -970, -765, STREET_WIDTH, 95);
-  fillWorldRect(ctx, -1380, -1040, STREET_WIDTH, 220);
-  fillWorldRect(ctx, -820, -1200, STREET_WIDTH, 160);
-  fillWorldRect(ctx, 710, -465, STREET_WIDTH, 340, 0.35);
-  fillWorldRect(ctx, 640, 430, STREET_WIDTH, 340, -2.4);
-  fillWorldRect(ctx, 480, -1140, STREET_WIDTH, 150);
-  fillWorldRect(ctx, 165, -1135, STREET_WIDTH, 90);
-  fillWorldRect(ctx, -1352, 60, 195, STREET_WIDTH);
+  // NW Corridor
+  fillWorldRect(ctx, -110, -125, STREET_WIDTH, 250);
+  fillWorldRect(ctx, -215, -250, 210, STREET_WIDTH);
+  fillWorldRect(ctx, -320, -505, STREET_WIDTH, 510);
+  fillWorldRect(ctx, -246, -760, 148, STREET_WIDTH);
+  fillWorldRect(ctx, -506, -810, 668, STREET_WIDTH);
+  fillWorldRect(ctx, -435, -832, STREET_WIDTH, 50);
+  fillWorldRect(ctx, -800, -1030, STREET_WIDTH, 440);
+  fillWorldRect(ctx, -1155, -872, STREET_WIDTH, 230);
+  fillWorldRect(ctx, -980, -2, STREET_WIDTH, 110);
+  fillWorldRect(ctx, -760, -22, STREET_WIDTH, 44);
+  fillWorldRect(ctx, -685, 30, STREET_WIDTH, 60);
+  fillWorldRect(ctx, -625, -24, STREET_WIDTH, 48);
+  fillWorldRect(ctx, -495, -24, STREET_WIDTH, 48);
+  fillWorldRect(ctx, -355, -20, STREET_WIDTH, 40);
+  // SW Corridor
+  fillWorldRect(ctx, -1280, 25, STREET_WIDTH, 50);
+  fillWorldRect(ctx, -580, 192, STREET_WIDTH, 385);
+  fillWorldRect(ctx, -568, 385, 545, STREET_WIDTH);
+  fillWorldRect(ctx, -295, 570, STREET_WIDTH, 370);
+  fillWorldRect(ctx, -133, 745, 325, STREET_WIDTH);
+  fillWorldRect(ctx, -870, 915, STREET_WIDTH, 370);
+  fillWorldRect(ctx, -895, 740, 60, STREET_WIDTH);
+  fillWorldRect(ctx, -384, 1145, 768, STREET_WIDTH);
+  // NE Corridor
+  fillWorldRect(ctx, 220, -25, STREET_WIDTH, 50);
+  fillWorldRect(ctx, 415, -30, STREET_WIDTH, 60);
+  fillWorldRect(ctx, 550, -24, STREET_WIDTH, 48);
+  fillWorldRect(ctx, 1045, -18, STREET_WIDTH, 36);
+  fillWorldRect(ctx, 205, -520, STREET_WIDTH, 480);
+  fillWorldRect(ctx, 205, -760, 76, STREET_WIDTH);
+  fillWorldRect(ctx, 0, -760, 280, STREET_WIDTH);
+  fillWorldRect(ctx, 405, -290, 150, STREET_WIDTH);
+  fillWorldRect(ctx, 483, -145, STREET_WIDTH, 290);
+  fillWorldRect(ctx, 16, -1040, 36, STREET_WIDTH);
+  fillWorldRect(ctx, 45, -1175, STREET_WIDTH, 270);
+  fillWorldRect(ctx, 60, -1310, 30, STREET_WIDTH);
+  fillWorldRect(ctx, 365, -1205, STREET_WIDTH, 220);
+  fillWorldRect(ctx, 362, -1310, 120, STREET_WIDTH);
+  fillWorldRect(ctx, 650, -460, STREET_WIDTH, 340, 0.35);
+  // SE Corridor
+  fillWorldRect(ctx, 150, 45, STREET_WIDTH, 90);
+  fillWorldRect(ctx, 360, 66, STREET_WIDTH, 134);
+  fillWorldRect(ctx, 560, 26, STREET_WIDTH, 52);
+  fillWorldRect(ctx, 830, 21, STREET_WIDTH, 42);
+  fillWorldRect(ctx, 1220, 40, STREET_WIDTH, 80);
+  fillWorldRect(ctx, 1018, 285, STREET_WIDTH, 570);
+  fillWorldRect(ctx, 1052, 220, 72, STREET_WIDTH);
+  fillWorldRect(ctx, 908, 480, 220, STREET_WIDTH);
+  fillWorldRect(ctx, 1194, 620, 70, STREET_WIDTH);
+  fillWorldRect(ctx, -60, 480, 340, STREET_WIDTH);
+  fillWorldRect(ctx, 161, 480, 90, STREET_WIDTH);
+  fillWorldRect(ctx, 378, 745, 240, STREET_WIDTH);
+  fillWorldRect(ctx, 442, 752, STREET_WIDTH, 290);
+  fillWorldRect(ctx, 742, 895, 154, STREET_WIDTH);
+  fillWorldRect(ctx, 645, 560, STREET_WIDTH, 340, -2.4);
 
   return canvas;
 }

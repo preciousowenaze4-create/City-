@@ -7,6 +7,8 @@ export interface LosSantosAssetKit {
   flutedStreetPole: THREE.Group;
   fireHydrant: THREE.Group;
   utilityPole: THREE.Group;
+  streetWireNet: THREE.Group;
+  highwayGantry: THREE.Group;
   windowGlowMaterial: THREE.MeshStandardMaterial;
   streetBulbGlowMaterial: THREE.MeshStandardMaterial;
   dispose: () => void;
@@ -479,6 +481,133 @@ export function buildLosSantosAssetKit(
     return g;
   };
 
+  // ============================================================================
+  // GALVANIZED CHAIN-LINK WIRE STREET NET PANEL (6m wide x 2.15m tall)
+  // ============================================================================
+  const buildStreetWireNet = (): THREE.Group => {
+    const g = new THREE.Group();
+    const netCanvas = document.createElement('canvas');
+    netCanvas.width = 128;
+    netCanvas.height = 128;
+    const ctx = netCanvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 128, 128);
+      ctx.strokeStyle = '#d4dde6';
+      ctx.lineWidth = 4;
+      for (let offset = -128; offset <= 256; offset += 24) {
+        ctx.beginPath();
+        ctx.moveTo(offset, 0);
+        ctx.lineTo(offset + 128, 128);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(offset + 128, 0);
+        ctx.lineTo(offset, 128);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#93a0ae';
+      ctx.lineWidth = 1.6;
+      for (let offset = -128; offset <= 256; offset += 24) {
+        ctx.beginPath();
+        ctx.moveTo(offset + 2, 0);
+        ctx.lineTo(offset + 130, 128);
+        ctx.stroke();
+      }
+    }
+    const wireTex = new THREE.CanvasTexture(netCanvas);
+    wireTex.colorSpace = THREE.SRGBColorSpace;
+    wireTex.wrapS = THREE.RepeatWrapping;
+    wireTex.wrapT = THREE.RepeatWrapping;
+    wireTex.repeat.set(6, 2);
+    wireTex.needsUpdate = true;
+
+    const wireMeshMat = new THREE.MeshStandardMaterial({
+      map: wireTex,
+      alphaTest: 0.35,
+      transparent: false,
+      side: THREE.DoubleSide,
+      roughness: 0.42,
+      metalness: 0.68,
+      envMapIntensity: 0.45,
+    });
+    const postGeo = new THREE.CylinderGeometry(0.065, 0.075, 2.25, 8);
+    const railGeo = new THREE.CylinderGeometry(0.045, 0.045, 6.0, 6);
+    railGeo.rotateZ(Math.PI / 2);
+    const wireGeo = new THREE.PlaneGeometry(5.92, 1.98);
+    disposables.push(wireTex, wireMeshMat, postGeo, railGeo, wireGeo);
+
+    [-2.96, 0, 2.96].forEach((px) => {
+      const post = new THREE.Mesh(postGeo, flutedSteelMat);
+      post.position.set(px, 1.125, 0);
+      g.add(post);
+    });
+    [2.16, 0.2].forEach((ry) => {
+      const rail = new THREE.Mesh(railGeo, flutedSteelMat);
+      rail.position.set(0, ry, 0);
+      g.add(rail);
+    });
+    const mesh = new THREE.Mesh(wireGeo, wireMeshMat);
+    mesh.position.set(0, 1.18, 0);
+    g.add(mesh);
+    return g;
+  };
+
+  // ============================================================================
+  // OVERHEAD STEEL TRUSS HIGHWAY GANTRY WITH GREEN DIRECTION SIGNBOARD
+  // ============================================================================
+  const buildHighwayGantry = (): THREE.Group => {
+    const g = new THREE.Group();
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 128;
+    const sctx = signCanvas.getContext('2d');
+    if (sctx) {
+      sctx.fillStyle = '#0f5c3a';
+      sctx.fillRect(0, 0, 512, 128);
+      sctx.strokeStyle = '#f8fafc';
+      sctx.lineWidth = 6;
+      sctx.strokeRect(8, 8, 496, 112);
+      sctx.fillStyle = '#ffffff';
+      sctx.font = 'bold 34px sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText('LOS SANTOS  METRO  FWY', 256, 56);
+      sctx.fillStyle = '#facc15';
+      sctx.font = 'bold 24px sans-serif';
+      sctx.fillText('DOWNTOWN  •  HARBOR  •  COAST', 256, 98);
+    }
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    signTex.needsUpdate = true;
+
+    const signFaceMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      roughness: 0.45,
+      metalness: 0.1,
+      envMapIntensity: 0.25,
+    });
+    const colGeo = new THREE.BoxGeometry(0.65, 8.8, 0.65);
+    const beamGeo = new THREE.BoxGeometry(36.8, 0.95, 0.8);
+    const signGeo = new THREE.BoxGeometry(11.5, 2.75, 0.24);
+    disposables.push(signTex, signFaceMat, colGeo, beamGeo, signGeo);
+
+    [-18.0, 18.0].forEach((cx) => {
+      const col = new THREE.Mesh(colGeo, flutedSteelMat);
+      col.position.set(cx, 4.4, 0);
+      g.add(col);
+    });
+    const topBeam = new THREE.Mesh(beamGeo, flutedSteelMat);
+    topBeam.position.set(0, 8.45, 0);
+    const lowBeam = new THREE.Mesh(beamGeo, darkMetalMat);
+    lowBeam.position.set(0, 7.25, 0);
+    g.add(topBeam, lowBeam);
+
+    [-7.2, 7.2].forEach((sx) => {
+      const sign = new THREE.Mesh(signGeo, signFaceMat);
+      sign.position.set(sx, 7.85, 0.46);
+      g.add(sign);
+    });
+    return g;
+  };
+
   const coastalHouses = [
     buildBlueDuplex(),
     buildPeachArchVilla(),
@@ -492,6 +621,8 @@ export function buildLosSantosAssetKit(
     flutedStreetPole: buildFlutedStreetPole(),
     fireHydrant: buildFireHydrant(),
     utilityPole: buildUtilityPole(),
+    streetWireNet: buildStreetWireNet(),
+    highwayGantry: buildHighwayGantry(),
     windowGlowMaterial,
     streetBulbGlowMaterial,
     dispose: () => {

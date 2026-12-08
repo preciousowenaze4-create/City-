@@ -95,14 +95,11 @@ export function buildRoadAndTerrain(
   const cSand = new THREE.Color(0xe6cf9a);
   const tmpCol = new THREE.Color();
 
-  // Scenic parks & mountain zones that keep natural grass instead of urban tar floor
+  // Natural grass only in outer forest mountain valley, mountain ridge & forest parkway
   const scenicGrassZones: Array<[number, number, number, number]> = [
-    [-940, 740, 145, 110], // Southwest Forest Valley
-    [-820, -1380, 195, 195], // Northwest Mountain Ridge
-    [-380, -820, 62, 62], // Pine Garden Washitsu
-    [-834, 1120, 260, 72], // Night Forest Parkway
-    [120, -975, 85, 85], // Northside Cider House
-    [165, -1165, 95, 95], // Vinewood Maple Estate
+    [-1050, 740, 155, 115], // Southwest Forest Valley
+    [-840, -1420, 210, 210], // Northwest Mountain Ridge
+    [-994, 1140, 260, 72], // Night Forest Parkway
   ];
 
   for (let i = 0; i < posAttr.count; i++) {
@@ -114,8 +111,8 @@ export function buildRoadAndTerrain(
     tmpCol.copy(cWhite);
 
     let groundMix = 0;
-    if (y > 2.2) {
-      groundMix = Math.max(groundMix, THREE.MathUtils.clamp((y - 2.2) / 9.5, 0, 1));
+    if (y > 7.5) {
+      groundMix = Math.max(groundMix, THREE.MathUtils.clamp((y - 7.5) / 14.0, 0, 1));
     }
 
     for (let s = 0; s < scenicGrassZones.length; s++) {
@@ -322,8 +319,8 @@ export function buildRoadAndTerrain(
   // ============================================================================
   // 3. TRIMMED CROSS-MAP EXPRESSWAYS + LA PUERTA ELEVATED FREEWAY OVERPASS
   // ============================================================================
-  const ewHwLength = 2150;
-  const ewHwCenterX = 75; // spans [-1000, 1150]
+  const ewHwLength = 2700;
+  const ewHwCenterX = 30; // spans [-1320, 1380]
   const ewHwGeo = new THREE.PlaneGeometry(ewHwLength, HIGHWAY_WIDTH);
   ewHwGeo.rotateX(-Math.PI / 2);
   const ewHw = new THREE.Mesh(ewHwGeo, highwayMatEW);
@@ -331,8 +328,8 @@ export function buildRoadAndTerrain(
   ewHw.receiveShadow = true;
   root.add(ewHw);
 
-  const nsHwLength = 2060;
-  const nsHwCenterZ = 10; // spans [-1020, 1040]
+  const nsHwLength = 2500;
+  const nsHwCenterZ = 100; // spans [-1150, 1350]
   const nsHwGeo = new THREE.PlaneGeometry(HIGHWAY_WIDTH, nsHwLength);
   nsHwGeo.rotateX(-Math.PI / 2);
   const nsUv = nsHwGeo.attributes.uv;
@@ -357,10 +354,18 @@ export function buildRoadAndTerrain(
   const jerseyGeo = new THREE.BoxGeometry(1, 0.85, 0.72);
   disposables.push(jerseyGeo);
   const ewBarriers: Array<[number, number]> = [
-    [-980, -300],
-    [-160, -35],
-    [35, 160],
-    [300, 1120],
+    [-1290, -1000],
+    [-950, -780],
+    [-730, -375],
+    [-330, -160],
+    [-145, -35],
+    [35, 130],
+    [245, 340],
+    [380, 530],
+    [580, 810],
+    [850, 1025],
+    [1065, 1200],
+    [1240, 1340],
   ];
   for (const [x1, x2] of ewBarriers) {
     const bar = new THREE.Mesh(jerseyGeo, concreteMat);
@@ -738,60 +743,61 @@ export function buildRoadAndTerrain(
     }
   };
 
-  // Westside & Northwest Corridor (Burger & Pizza -> Z=0 -> Street City 8 -> Russian Apt -> Trailer Park -> Tunnel Road)
-  addTarConnector(-540, -330, 600, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-355, -600, 390, STREET_WIDTH, 'ew', 0.19, true);
-  addTarConnector(-540, 290, 580, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-370, 540, 340, STREET_WIDTH, 'ew', 0.19, true);
+  // NW Corridor (Diner, Garage, Cobalt Loft, Detective, Westside Row, Burger & Pizza, North Tower, Pine Garden, Asian City, SF, Ridge)
+  addTarConnector(-110, -125, 250, STREET_WIDTH, 'ns', 0.19, true);
+  addTarConnector(-215, -250, 210, STREET_WIDTH, 'ew', 0.19, true);
+  addTarConnector(-320, -505, 510, STREET_WIDTH, 'ns', 0.19, true);
+  addTarConnector(-246, -760, 148, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-506, -810, 668, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-435, -832, 50, STREET_WIDTH, 'ns', 0.2, false);
+  addTarConnector(-800, -1030, 440, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-1155, -872, 230, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-980, -2, 110, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(-760, -22, 44, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(-685, 30, 60, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(-625, -24, 48, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(-495, -24, 48, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(-355, -20, 40, STREET_WIDTH, 'ns', 0.21, false);
 
-  // Route 66 Diner (-885, -160), NFS Garage (-740, -120), Cobalt Loft (-660, -120), Detective Office (-580, -120)
-  addTarConnector(-715, -90, 390, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(-885, -45, 90, STREET_WIDTH, 'ns', 0.21, false);
+  // SW Corridor (Courtyard Estate, Laundry Props, Loft, Russian Apt, Trailer Park, Forest Valley, Forest Road, Laundry Copy, NYC)
+  addTarConnector(-1280, 25, 50, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(-580, 192, 385, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-568, 385, 545, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-295, 570, 370, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-133, 745, 325, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(-870, 915, 370, STREET_WIDTH, 'ns', 0.19, true);
+  addTarConnector(-895, 740, 60, STREET_WIDTH, 'ew', 0.19, false);
+  addTarConnector(-384, 1145, 768, STREET_WIDTH, 'ew', 0.21, true);
 
-  // Westside Modern Loft (-660, 120) & Northside Russian Apartments (-650, 315)
-  addTarConnector(-650, 210, 220, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(-650, 60, 120, STREET_WIDTH, 'ns', 0.2, false);
+  // NE Corridor (Art Gallery, East Detective, Warhammer, City 2 Laundry, Proc City 5, Cider House, Maple Estate, London City)
+  addTarConnector(220, -25, 50, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(415, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(550, -24, 48, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(1045, -18, 36, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(205, -520, 480, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(205, -760, 76, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(405, -290, 150, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(483, -145, 290, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(16, -1040, 36, STREET_WIDTH, 'ew', 0.21, false);
+  addTarConnector(45, -1175, 270, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(60, -1310, 30, STREET_WIDTH, 'ew', 0.21, false);
+  addTarConnector(365, -1205, 220, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(362, -1310, 120, STREET_WIDTH, 'ew', 0.21, true);
 
-  // East Midtown (Art Gallery 540,-160, Detective East 660,-120, Warhammer 675,-45, Laundry 895,-135, Downtown 785,135, Shard 480,215, American Hwy 710,-465)
-  addTarConnector(710, -70, 420, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(675, -35, 70, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(895, -40, 80, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(540, -70, 140, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(480, 108, 215, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(785, 65, 130, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(710, -230, 260, STREET_WIDTH, 'ns', 0.2, true);
-
-  // North Metro Corridor (City Road Hub 0,-760, Procedural City 5 380,-775, Pine Garden -380,-820, Cider House 120,-975)
-  addTarConnector(200, -760, 180, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(-380, -700, 200, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(380, -970, 220, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(120, -980, 220, STREET_WIDTH, 'ns', 0.2, true);
-
-  // Southside Corridor (Tunnel Road 1&2 -> Procedural City 3 390,480 -> Laundry Copy -285,675 -> Grand Road 110,735 -> Tacos 140,920 -> Industrial 520,840)
-  addTarConnector(205, 480, 180, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(55, 735, 130, STREET_WIDTH, 'ew', 0.22, true);
-  addTarConnector(-140, 715, 290, STREET_WIDTH, 'ew', 0.22, true);
-  addTarConnector(140, 825, 190, STREET_WIDTH, 'ns', 0.22, true);
-  addTarConnector(355, 840, 240, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(440, 670, 220, STREET_WIDTH, 'ns', 0.2, true);
-
-  // East Metro (Emerald Metro 1240,260, American Crossroads 955,640, Hong Kong 1270,580)
-  addTarConnector(1050, 260, 220, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(1080, 130, 260, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1080, 410, 300, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1010, 640, 150, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(1160, 580, 240, STREET_WIDTH, 'ew', 0.21, true);
-
-  // Outer Scenic Districts (Forest Mountains, Night Forest Parkway, Asian City, San Francisco, Scenic Terrain, Courtyard, NYC, London, Maple Estate)
-  addTarConnector(-940, 960, 320, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-530, 1120, 220, STREET_WIDTH, 'ew', 0.2, true);
-  addTarConnector(-345, 1215, 170, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(-970, -765, 95, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(-1380, -1040, 220, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(-820, -1200, 160, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(-1352, 60, 195, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(480, -1140, 150, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(165, -1135, 90, STREET_WIDTH, 'ns', 0.21, true);
+  // SE Corridor (Towers, Shard, Downtown, Emerald Metro, Tunnel -> Proc City 3 -> Grand Road -> Industrial -> Crossroads -> Hong Kong)
+  addTarConnector(150, 45, 90, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(360, 66, 134, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(560, 26, 52, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(830, 21, 42, STREET_WIDTH, 'ns', 0.21, false);
+  addTarConnector(1220, 40, 80, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(1018, 285, 570, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(1052, 220, 72, STREET_WIDTH, 'ew', 0.21, false);
+  addTarConnector(908, 480, 220, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(1194, 620, 70, STREET_WIDTH, 'ew', 0.21, false);
+  addTarConnector(161, 480, 90, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(378, 745, 240, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(442, 752, 290, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(742, 895, 154, STREET_WIDTH, 'ew', 0.21, true);
 
   return {
     root,
