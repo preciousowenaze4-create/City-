@@ -48,8 +48,8 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
 ): AtmosphereHandle {
-  // 1. Dynamic 24h Sky Dome Shader (expanded to match 5.6km San Andreas island + ocean horizon)
-  const skyGeo = new THREE.SphereGeometry(4200, 32, 20);
+  // 1. Dynamic 24h Sky Dome Shader (expanded to match 26.4km San Andreas continent + ocean horizon)
+  const skyGeo = new THREE.SphereGeometry(16000, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -95,7 +95,7 @@ export function buildAtmosphere(
   for (let i = 0; i < starCount; i++) {
     const theta = (i * 2.39996) % (Math.PI * 2);
     const phi = Math.acos(0.15 + ((i * 0.6180339) % 0.85));
-    const r = 3900;
+    const r = 15200;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi);
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -178,7 +178,7 @@ export function buildAtmosphere(
   const daySun = new THREE.Color(0xfff6e8);
 
   scene.background = dayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xb4defc, 0.0001);
+  scene.fog = new THREE.FogExp2(0xb4defc, 0.000038);
 
   const update = (
     _hour: number,
@@ -222,7 +222,7 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      scene.fog.density = 0.0001;
+      scene.fog.density = 0.000038;
     }
 
     starMat.opacity = 0;

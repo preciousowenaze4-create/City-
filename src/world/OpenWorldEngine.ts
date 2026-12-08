@@ -166,8 +166,8 @@ export class OpenWorldEngine {
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    // Near=1.0, Far=11500 covers the 8.8km Multi-State San Andreas continent + Pacific Ocean horizon cleanly
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 11500);
+    // Near=2.0, Far=28000 covers the 26.4km Multi-State San Andreas continent + Pacific Ocean horizon cleanly
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 2.0, 28000);
     const startPreset = CAMERA_PRESETS[0];
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
@@ -181,7 +181,7 @@ export class OpenWorldEngine {
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 2000;
+    this.controls.maxDistance = 5200;
     this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
     this.controls.update();
@@ -460,14 +460,32 @@ export class OpenWorldEngine {
   public flyToZone(zoneId: WorldZoneId): void {
     this.unlockAudioOnGesture();
     const preset = CAMERA_PRESETS.find((p) => p.id === zoneId);
-    if (!preset) return;
-    this.activeZone = zoneId;
-    this.currentArea = preset.label;
-    _camFlyPos.copy(preset.position);
-    _camFlyTarget.copy(preset.target);
-    this.isFlying = true;
-    this.customDistricts?.prioritizeZone(zoneId);
-    this.emitStats(true);
+    if (preset) {
+      this.activeZone = zoneId;
+      this.currentArea = preset.label;
+      _camFlyPos.copy(preset.position);
+      _camFlyTarget.copy(preset.target);
+      this.isFlying = true;
+      this.customDistricts?.prioritizeZone(zoneId);
+      this.emitStats(true);
+      return;
+    }
+    const spec = CUSTOM_DISTRICTS.find((d) => d.id === zoneId);
+    if (spec) {
+      this.activeZone = zoneId;
+      this.currentArea = spec.label;
+      const groundY = Math.max(0, terrainHeightAt(spec.centerX, spec.centerZ));
+      const span = Math.max(spec.clearMaxX - spec.clearMinX, spec.clearMaxZ - spec.clearMinZ, 220);
+      _camFlyTarget.set(spec.centerX, groundY + 12, spec.centerZ);
+      _camFlyPos.set(
+        spec.centerX - span * 0.45,
+        groundY + Math.min(180, Math.max(55, span * 0.25)),
+        spec.centerZ + span * 0.6,
+      );
+      this.isFlying = true;
+      this.customDistricts?.prioritizeZone(zoneId);
+      this.emitStats(true);
+    }
   }
 
   public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
@@ -536,7 +554,7 @@ export class OpenWorldEngine {
     }
 
     if (this.cities) {
-      this.cities.updateParticles(dt, elapsed);
+      this.cities.updateDynamic(dt, elapsed, this.camera.position.x, this.camera.position.z);
       this.atmosphere.update(
         this.timeOfDay,
         this.weather,
@@ -556,13 +574,13 @@ export class OpenWorldEngine {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
     }
 
-    // Wide skyline visibility across entire 8.8km multi-state continent so every district silhouette stays visible
+    // Wide skyline visibility across entire 26.4km multi-state continent so every district silhouette stays visible
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
       const children = this.customDistricts.root.children;
-      const maxLodDistSq = 9200 * 9200;
-      const maxFullDistSq = 3000 * 3000;
+      const maxLodDistSq = 18500 * 18500;
+      const maxFullDistSq = 2800 * 2800;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.name.startsWith('lod_')) {
@@ -581,7 +599,7 @@ export class OpenWorldEngine {
       }
     }
 
-    const flySpeed = 58 * dt;
+    const flySpeed = 120 * dt;
     let moved = false;
     _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     _forwardXZ.y = 0;

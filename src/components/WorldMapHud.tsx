@@ -38,10 +38,10 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: -1435,
-  z: 85,
-  camX: -1355,
-  camZ: 285,
+  x: -1909,
+  z: -326,
+  camX: -1650,
+  camZ: -60,
   yaw: 0,
 };
 
@@ -87,10 +87,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
-    centerX: -1435,
-    centerZ: 85,
-    targetCenterX: -1435,
-    targetCenterZ: 85,
+    centerX: -1909,
+    centerZ: -326,
+    targetCenterX: -1909,
+    targetCenterZ: -326,
     zoom: 1.0,
     targetZoom: 1.0,
     dragging: false,
@@ -135,7 +135,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     v.targetCenterX = Math.max(-WORLD_HALF_EXTENT, Math.min(WORLD_HALF_EXTENT, worldX));
     v.targetCenterZ = Math.max(-WORLD_HALF_EXTENT, Math.min(WORLD_HALF_EXTENT, worldZ));
     if (typeof zoom === 'number') {
-      v.targetZoom = Math.max(0.28, Math.min(3.8, zoom));
+      v.targetZoom = Math.max(0.12, Math.min(6.5, zoom));
     }
   }, []);
 
@@ -220,8 +220,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             const ry = dx * sinY + dy * cosY;
             const dist = Math.hypot(rx, ry);
             if (dist > radius - 4) {
-              // Clamp important nearby markers along rim if within 520m
-              if (Math.hypot(loc.x - pose.x, loc.z - pose.z) > 520) continue;
+              // Clamp important nearby markers along rim if within 1200m
+              if (Math.hypot(loc.x - pose.x, loc.z - pose.z) > 1200) continue;
               const clampScale = (radius - 9) / Math.max(dist, 1);
               drawMapIconBadge(
                 ctx,
@@ -289,7 +289,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
           const originY = cssH * 0.5;
 
-          const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 1450;
+          const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 3800;
           const pxPerMeter = basePxPerMeter * v.zoom;
           const sheetScale = (pxPerMeter * (WORLD_HALF_EXTENT * 2)) / MAP_CANVAS_SIZE;
 
@@ -442,7 +442,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const cssW = canvas.clientWidth || window.innerWidth;
     const cssH = canvas.clientHeight || window.innerHeight;
     const leftPanelReserve = cssW >= 640 ? 196 : 164;
-    const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 1450;
+    const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 3800;
 
     if (ds.activePointers.size === 2) {
       const pts = Array.from(ds.activePointers.values());
@@ -450,8 +450,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       if (ds.lastPinchDist && ds.lastPinchDist > 4) {
         const factor = dist / ds.lastPinchDist;
         viewRef.current.targetZoom = Math.max(
-          0.28,
-          Math.min(3.8, viewRef.current.targetZoom * factor),
+          0.12,
+          Math.min(6.5, viewRef.current.targetZoom * factor),
         );
       }
       ds.lastPinchDist = dist;
@@ -499,7 +499,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         const leftPanelReserve = cssW >= 640 ? 196 : 164;
         const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
         const originY = cssH * 0.5;
-        const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 1450;
+        const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 3800;
         const pxPerMeter = basePxPerMeter * viewRef.current.zoom;
 
         let nearest: WorldMapLocation | null = null;
@@ -524,8 +524,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const factor = e.deltaY < 0 ? 1.16 : 0.86;
     viewRef.current.targetZoom = Math.max(
-      0.28,
-      Math.min(3.8, viewRef.current.targetZoom * factor),
+      0.12,
+      Math.min(6.5, viewRef.current.targetZoom * factor),
     );
   };
 
@@ -649,7 +649,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         <button
           type="button"
           onClick={() => {
-            viewRef.current.targetZoom = Math.min(3.8, viewRef.current.targetZoom * 1.3);
+            viewRef.current.targetZoom = Math.min(6.5, viewRef.current.targetZoom * 1.3);
           }}
           aria-label="Zoom in map"
           className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/70 text-white border border-white/20 shadow-lg transition-transform hover:bg-slate-800 active:scale-95"
@@ -660,7 +660,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         <button
           type="button"
           onClick={() => {
-            viewRef.current.targetZoom = Math.max(0.28, viewRef.current.targetZoom * 0.77);
+            viewRef.current.targetZoom = Math.max(0.12, viewRef.current.targetZoom * 0.77);
           }}
           aria-label="Zoom out map"
           className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/70 text-white border border-white/20 shadow-lg transition-transform hover:bg-slate-800 active:scale-95"

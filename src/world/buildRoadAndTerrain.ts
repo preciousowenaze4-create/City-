@@ -4,13 +4,20 @@ import {
   ALL_CURVED_ROADS,
   BLUE_ISLAND,
   type CurvedRoadSample,
+  DEEP_FOREST_STATE,
   DESERT_STATE,
+  distanceToRiver,
   GLACIER_STATE,
   HARBOR_STATE,
   HIGHWAY_WIDTH,
   isInCustomDistrict,
+  isInDeepForestState,
+  isInDesertState,
   isInGlacierState,
+  isInOilRefineryState,
   LA_PUERTA_CURVE_SAMPLES,
+  OIL_REFINERY_STATE,
+  RIVER_CURVE_SAMPLES,
   sanAndreasCoastRadius,
   SIDEWALK_WIDTH,
   STREET_WIDTH,
@@ -81,13 +88,13 @@ export function buildRoadAndTerrain(
   const raceFloodMaterials: THREE.MeshStandardMaterial[] = [];
 
   // ============================================================================
-  // 1. CONTINUOUS 8.8km x 8.8km MULTI-STATE TERRAIN (TAR, GRASS, DRY SAND, ICE)
+  // 1. CONTINUOUS 26.4km x 26.4km MULTI-STATE TERRAIN (TAR, FOREST, SAND, ICE)
   // ============================================================================
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
     WORLD_HALF_EXTENT * 2,
-    280,
-    280,
+    360,
+    360,
   );
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
@@ -98,15 +105,17 @@ export function buildRoadAndTerrain(
 
   const cWhite = new THREE.Color(0xffffff);
   const cHillDry = new THREE.Color(0xd2bd88);
+  const cForestMoss = new THREE.Color(0xb8c99a);
+  const cRefineryConcrete = new THREE.Color(0xd6d2ca);
   const cSandTint = new THREE.Color(0xf6dfaa);
   const cIceTint = new THREE.Color(0xeef8ff);
   const tmpCol = new THREE.Color();
 
-  // Natural grass kept only in scenic forest parks & mountains (NOT everywhere!)
+  // Grass kept strictly in scenic forest states & mountains (Urban/Metro states use Tar Road!)
   const scenicGrassZones: Array<[number, number, number, number]> = [
-    [-1240, 920, 190, 140], // Southwest Forest Valley
-    [-840, -1950, 230, 230], // Northwest Mountain Ridge
-    [-1140, 1460, 320, 95], // Night Forest Parkway
+    [-1835, 1360, 290, 220], // Enlarged Southwest Forest Valley
+    [-1240, -2885, 340, 340], // Enlarged Northwest Mountain Ridge
+    [-1680, 2160, 480, 140], // Enlarged Forest Parkway
   ];
 
   for (let i = 0; i < posAttr.count; i++) {
@@ -124,18 +133,40 @@ export function buildRoadAndTerrain(
     // 1. Frostpeak North-East Giant Ice & Snow State
     const distGlacier = Math.hypot(x - GLACIER_STATE.centerX, z - GLACIER_STATE.centerZ);
     if (isInGlacierState(x, z)) {
-      iceMix = THREE.MathUtils.clamp((GLACIER_STATE.radius - distGlacier) / 140, 0, 1);
+      iceMix = THREE.MathUtils.clamp((GLACIER_STATE.radius - distGlacier) / 220, 0, 1);
       tmpCol.lerp(cIceTint, iceMix * 0.72);
     }
 
-    // 2. Bone County West / Southwest Dry Real Sand State
-    if (x < -1620 && z >= DESERT_STATE.minZ && z <= DESERT_STATE.maxZ && !isInCustomDistrict(x, z, 28)) {
-      sandMix = THREE.MathUtils.clamp((-1620 - x) / 180, 0, 1);
-      tmpCol.lerp(cSandTint, sandMix * 0.52);
+    // 2. Bone County West Dry Real Sand Desert State
+    if (isInDesertState(x, z) && !isInCustomDistrict(x, z, 36)) {
+      const edgeX = THREE.MathUtils.clamp((DESERT_STATE.maxX - x) / 360, 0, 1);
+      const edgeZTop = THREE.MathUtils.clamp((z - DESERT_STATE.minZ) / 320, 0, 1);
+      const edgeZBot = THREE.MathUtils.clamp((DESERT_STATE.maxZ - z) / 320, 0, 1);
+      sandMix = Math.min(edgeX, edgeZTop, edgeZBot);
+      tmpCol.lerp(cSandTint, sandMix * 0.56);
     }
 
-    // 3. Outer Hillside Grass (above urban ground level, outside desert & ice)
-    if (y > 7.5 && sandMix < 0.5 && iceMix < 0.5) {
+    // 3. Redwood Walkable Deep Forest State (Lush forest floor + clear walkable trails)
+    const distDeepForest = Math.hypot(
+      x - DEEP_FOREST_STATE.centerX,
+      z - DEEP_FOREST_STATE.centerZ,
+    );
+    if (isInDeepForestState(x, z)) {
+      const fMix = THREE.MathUtils.clamp((DEEP_FOREST_STATE.radius - distDeepForest) / 240, 0, 1);
+      groundMix = Math.max(groundMix, fMix);
+      tmpCol.lerp(cForestMoss, fMix * 0.42);
+    }
+
+    // 4. San Andreas Oil Company & Refinery State (Heavy industrial concrete/tar pad)
+    if (isInOilRefineryState(x, z)) {
+      groundMix = 0;
+      sandMix = 0;
+      iceMix = 0;
+      tmpCol.lerp(cRefineryConcrete, 0.35);
+    }
+
+    // 5. Outer Hillside Grass (above urban ground level, outside desert & ice)
+    if (y > 7.5 && sandMix < 0.5 && iceMix < 0.5 && !isInOilRefineryState(x, z)) {
       groundMix = Math.max(groundMix, THREE.MathUtils.clamp((y - 7.5) / 14.0, 0, 1));
     }
 
@@ -148,16 +179,28 @@ export function buildRoadAndTerrain(
       }
     }
 
-    if (y > 6 && iceMix < 0.3 && sandMix < 0.3) {
+    if (y > 6 && iceMix < 0.3 && sandMix < 0.3 && !isInDeepForestState(x, z)) {
       const hillT = THREE.MathUtils.clamp((y - 6) / 38, 0, 0.65);
       tmpCol.lerp(cHillDry, hillT);
     }
 
-    // 4. Sandy Beaches around outer continent, Blue Island & Harbor Island
+    // 6. San Andreas Winding River Sand / Pebble Banks
+    const dRiver = distanceToRiver(x, z);
+    if (dRiver < 165) {
+      const bankSand = THREE.MathUtils.clamp((165 - dRiver) / 52, 0, 1);
+      if (iceMix > 0.35) {
+        iceMix = Math.max(iceMix, bankSand);
+      } else {
+        sandMix = Math.max(sandMix, bankSand);
+        tmpCol.lerp(cSandTint, bankSand * 0.5);
+      }
+    }
+
+    // 7. Sandy Beaches around outer continent, Blue Island & Harbor Island
     const radial = Math.hypot(x, z);
     const coastR = sanAndreasCoastRadius(x, z);
-    if (radial > coastR - 145) {
-      const beachT = THREE.MathUtils.clamp((radial - (coastR - 125)) / 70, 0, 1);
+    if (radial > coastR - 210) {
+      const beachT = THREE.MathUtils.clamp((radial - (coastR - 180)) / 95, 0, 1);
       if (iceMix > 0.35) {
         iceMix = Math.max(iceMix, beachT);
       } else {
@@ -173,7 +216,7 @@ export function buildRoadAndTerrain(
     }
     if (
       (distIsland > BLUE_ISLAND.islandRadius - 36 && distIsland < BLUE_ISLAND.islandRadius + 15) ||
-      (distOcean > BLUE_ISLAND.oceanRadius - 42 && distOcean < BLUE_ISLAND.oceanRadius + 12)
+      (distOcean > BLUE_ISLAND.oceanRadius - 55 && distOcean < BLUE_ISLAND.oceanRadius + 24)
     ) {
       sandMix = 1;
     }
@@ -184,10 +227,10 @@ export function buildRoadAndTerrain(
       groundMix = Math.max(groundMix, 0.72);
     }
     if (
-      (distHarborIsland > HARBOR_STATE.islandRadius - 45 &&
-        distHarborIsland < HARBOR_STATE.islandRadius + 18) ||
-      (distHarborOcean > HARBOR_STATE.oceanRadius - 52 &&
-        distHarborOcean < HARBOR_STATE.oceanRadius + 16)
+      (distHarborIsland > HARBOR_STATE.islandRadius - 60 &&
+        distHarborIsland < HARBOR_STATE.islandRadius + 24) ||
+      (distHarborOcean > HARBOR_STATE.oceanRadius - 75 &&
+        distHarborOcean < HARBOR_STATE.oceanRadius + 28)
     ) {
       sandMix = 1;
     }
@@ -213,7 +256,7 @@ export function buildRoadAndTerrain(
     metalness: 0.03,
     envMapIntensity: 0.18,
   });
-  terrainMat.customProgramCacheKey = () => 'terrain-4biome-v2';
+  terrainMat.customProgramCacheKey = () => 'terrain-4biome-v3';
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTarMap = { value: textures.urbanTarFloor };
     shader.uniforms.uSandMap = { value: textures.drySandTerrain };
@@ -267,7 +310,7 @@ export function buildRoadAndTerrain(
   // 2. SHARED REALISTIC ASPHALT, SIDEWALK & FREEWAY MATERIALS
   // ============================================================================
   const highwayTexEW = textures.highwayAsphalt.clone();
-  highwayTexEW.repeat.set(130, 1);
+  highwayTexEW.repeat.set(420, 1);
   highwayTexEW.needsUpdate = true;
   const highwayMatEW = new THREE.MeshStandardMaterial({
     map: highwayTexEW,
@@ -276,10 +319,20 @@ export function buildRoadAndTerrain(
     envMapIntensity: 0.24,
   });
   const highwayTexNS = textures.highwayAsphalt.clone();
-  highwayTexNS.repeat.set(130, 1);
+  highwayTexNS.repeat.set(420, 1);
   highwayTexNS.needsUpdate = true;
   const highwayMatNS = new THREE.MeshStandardMaterial({
     map: highwayTexNS,
+    roughness: 0.78,
+    metalness: 0.04,
+    envMapIntensity: 0.24,
+  });
+
+  const ringTexEW = textures.highwayAsphalt.clone();
+  ringTexEW.repeat.set(320, 1);
+  ringTexEW.needsUpdate = true;
+  const ringMatEW = new THREE.MeshStandardMaterial({
+    map: ringTexEW,
     roughness: 0.78,
     metalness: 0.04,
     envMapIntensity: 0.24,
@@ -308,7 +361,7 @@ export function buildRoadAndTerrain(
   });
 
   const sidewalkTex = textures.sidewalkTile.clone();
-  sidewalkTex.repeat.set(72, 1);
+  sidewalkTex.repeat.set(220, 1);
   sidewalkTex.needsUpdate = true;
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: sidewalkTex,
@@ -352,19 +405,11 @@ export function buildRoadAndTerrain(
     envMapIntensity: 0.4,
   });
 
-  const steelRedMat = new THREE.MeshStandardMaterial({
-    color: 0xb91c1c,
-    roughness: 0.46,
-    metalness: 0.56,
-    envMapIntensity: 0.35,
-  });
-
-  const medianGrassMat = new THREE.MeshStandardMaterial({
-    map: textures.grassTerrain,
-    color: 0x8ea44c,
-    roughness: 0.9,
+  const dirtTrailMat = new THREE.MeshStandardMaterial({
+    color: 0x6f553b,
+    roughness: 0.94,
     metalness: 0.02,
-    envMapIntensity: 0.15,
+    envMapIntensity: 0.12,
   });
 
   disposables.push(
@@ -372,6 +417,8 @@ export function buildRoadAndTerrain(
     highwayMatEW,
     highwayTexNS,
     highwayMatNS,
+    ringTexEW,
+    ringMatEW,
     streetMatEW,
     streetTexNS,
     streetMatNS,
@@ -383,14 +430,13 @@ export function buildRoadAndTerrain(
     latticeWallMat,
     lowerWallMat,
     steelDarkMat,
-    steelRedMat,
-    medianGrassMat,
+    dirtTrailMat,
   );
 
   // ============================================================================
-  // 3. WIDE CROSS-MAP EXPRESSWAYS (46m WIDE) + LA PUERTA ELEVATED FREEWAY OVERPASS
+  // 3. 20 KM CROSS-CONTINENT EXPRESSWAYS + 4 REGIONAL RING HIGHWAYS + OVERPASS
   // ============================================================================
-  const ewHwLength = 5700; // spans [-2850, 2850]
+  const ewHwLength = 20000; // spans [-10000, 10000]
   const ewHwGeo = new THREE.PlaneGeometry(ewHwLength, HIGHWAY_WIDTH);
   ewHwGeo.rotateX(-Math.PI / 2);
   const ewHw = new THREE.Mesh(ewHwGeo, highwayMatEW);
@@ -398,7 +444,7 @@ export function buildRoadAndTerrain(
   ewHw.receiveShadow = true;
   root.add(ewHw);
 
-  const nsHwLength = 5700; // spans [-2850, 2850]
+  const nsHwLength = 20000; // spans [-10000, 10000]
   const nsHwGeo = new THREE.PlaneGeometry(HIGHWAY_WIDTH, nsHwLength);
   nsHwGeo.rotateX(-Math.PI / 2);
   const nsUv = nsHwGeo.attributes.uv;
@@ -420,30 +466,52 @@ export function buildRoadAndTerrain(
   });
   disposables.push(hwSidewalkGeo);
 
+  // 4 Regional Loop Highways (x = ±5200, z = ±5200 spanning [-7800, 7800])
+  const ringSpan = 15600;
+  const ringEWGeo = new THREE.PlaneGeometry(ringSpan, HIGHWAY_WIDTH);
+  ringEWGeo.rotateX(-Math.PI / 2);
+  const ringNSGeo = new THREE.PlaneGeometry(HIGHWAY_WIDTH, ringSpan);
+  ringNSGeo.rotateX(-Math.PI / 2);
+  const rUv = ringNSGeo.attributes.uv;
+  for (let i = 0; i < rUv.count; i++) {
+    rUv.setXY(i, rUv.getY(i), rUv.getX(i));
+  }
+  [-5200, 5200].forEach((coord) => {
+    const rEW = new THREE.Mesh(ringEWGeo, ringMatEW);
+    rEW.position.set(0, 0.21, coord);
+    rEW.receiveShadow = true;
+    root.add(rEW);
+
+    const rNS = new THREE.Mesh(ringNSGeo, ringMatEW);
+    rNS.position.set(coord, 0.22, 0);
+    rNS.receiveShadow = true;
+    root.add(rNS);
+  });
+  disposables.push(ringEWGeo, ringNSGeo);
+
+  // Median Jersey Barriers along clear highway stretches (preserving cross street junctions)
   const jerseyGeo = new THREE.BoxGeometry(1, 0.85, 0.72);
   disposables.push(jerseyGeo);
   const ewBarriers: Array<[number, number]> = [
-    [-2780, -2250],
-    [-2150, -1500],
-    [-1410, -1330],
-    [-1250, -1020],
-    [-935, -820],
-    [-740, -640],
-    [-560, -455],
-    [-375, -185],
-    [-110, -35],
-    [35, 165],
-    [285, 460],
-    [560, 575],
-    [655, 656],
-    [735, 745],
-    [825, 1080],
-    [1160, 1230],
-    [1310, 1500],
-    [1580, 2750],
+    [-9800, -5300],
+    [-5100, -2900],
+    [-2780, -2100],
+    [-1980, -1520],
+    [-1390, -1200],
+    [-1080, -960],
+    [-820, -680],
+    [-540, -200],
+    [-120, -40],
+    [40, 290],
+    [440, 680],
+    [840, 1080],
+    [1220, 1650],
+    [1860, 2560], // Stop before E-W River Bridge
+    [3120, 5100],
+    [5300, 9600],
   ];
   for (const [x1, x2] of ewBarriers) {
-    if (x2 - x1 < 4) continue;
+    if (x2 - x1 < 8) continue;
     const bar = new THREE.Mesh(jerseyGeo, concreteMat);
     bar.scale.set(x2 - x1, 1, 1);
     bar.position.set((x1 + x2) * 0.5, 0.58, 0);
@@ -452,7 +520,7 @@ export function buildRoadAndTerrain(
     root.add(bar);
   }
 
-  // Elevated Concrete Freeway Overpass widened for 46m Expressway
+  // Elevated Concrete Freeway Overpass
   const overpassGroup = new THREE.Group();
   const deckGeo = new THREE.BoxGeometry(142, 1.5, 28);
   const rampGeo = new THREE.BoxGeometry(106, 1.35, 28);
@@ -526,11 +594,10 @@ export function buildRoadAndTerrain(
 
     overpassGroup.add(lowW, capL, upW);
   });
-
   root.add(overpassGroup);
 
   // ============================================================================
-  // 4. SWEEPING CURVED LOS SANTOS BOULEVARDS & CLEAN CONCRETE CURBS
+  // 4. SWEEPING CURVED LOS SANTOS BOULEVARDS & ANIMATED SAN ANDREAS RIVER
   // ============================================================================
   ALL_CURVED_ROADS.forEach((cr) => {
     const halfW = cr.width * 0.5;
@@ -617,8 +684,59 @@ export function buildRoadAndTerrain(
   root.add(lpLow, lpUp);
   disposables.push(lpLowGeo, lpUpGeo);
 
+  // Flowing San Andreas Winding River Water Ribbon
+  const riverWaterGeo = buildRibbonStripGeometry(
+    RIVER_CURVE_SAMPLES,
+    -96,
+    96,
+    -0.42,
+    -0.42,
+    0.015,
+  );
+  const riverWaterMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uRiverShallow: { value: new THREE.Color(0x22d3ee) },
+      uRiverDeep: { value: new THREE.Color(0x0369a1) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uRiverShallow;
+      uniform vec3 uRiverDeep;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      void main() {
+        float centerMask = 1.0 - abs(vUv.x * 2.0 - 1.0);
+        float flow1 = sin((vUv.y * 40.0) - uTime * 2.4 + sin(vUv.x * 8.0) * 1.4);
+        float flow2 = cos((vWorldPos.x * 0.08 + vWorldPos.z * 0.08) - uTime * 1.9);
+        float ripple = (flow1 + flow2 * 0.6) * 0.5;
+        vec3 col = mix(uRiverShallow, uRiverDeep, smoothstep(0.08, 0.72, centerMask));
+        col += vec3(0.14, 0.24, 0.28) * smoothstep(0.32, 0.78, ripple);
+        float shoreFoam = (1.0 - smoothstep(0.0, 0.14, centerMask)) *
+                          step(0.25, sin(vUv.y * 75.0 - uTime * 3.0));
+        col = mix(col, vec3(0.92, 0.98, 1.0), shoreFoam * 0.5);
+        gl_FragColor = vec4(col, 0.92);
+      }
+    `,
+    transparent: true,
+  });
+  const riverMesh = new THREE.Mesh(riverWaterGeo, riverWaterMat);
+  root.add(riverMesh);
+  disposables.push(riverWaterGeo, riverWaterMat);
+
   // ============================================================================
-  // 5. PACIFIC OCEAN + BLUE ISLAND BAY + EAST HARBOR BAY + GLACIAL BAY + 3 GRAND BRIDGES
+  // 5. PACIFIC OCEAN + ISLAND BAYS + 5 GRAND BRIDGES (INCLUDING 2 RIVER BRIDGES)
   // ============================================================================
   const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.25, WORLD_HALF_EXTENT * 2.25);
   oceanGeo.rotateX(-Math.PI / 2);
@@ -635,8 +753,10 @@ export function buildRoadAndTerrain(
         value: new THREE.Vector2(HARBOR_STATE.islandCenterX, HARBOR_STATE.islandCenterZ),
       },
       uHarborRadius: { value: HARBOR_STATE.islandRadius },
-      uGlacierBayPos: { value: new THREE.Vector2(1395, -1780) },
-      uGlacierBayRadius: { value: 310 },
+      uGlacierBayPos: {
+        value: new THREE.Vector2(GLACIER_STATE.channelCenterX, GLACIER_STATE.channelCenterZ),
+      },
+      uGlacierBayRadius: { value: 640 },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -660,37 +780,37 @@ export function buildRoadAndTerrain(
 
       float sanAndreasRadius(vec2 p) {
         float ang = atan(p.y, p.x);
-        return 3560.0 + sin(ang * 3.0 + 0.5) * 210.0 + cos(ang * 5.0 - 1.1) * 135.0 + sin(ang * 2.0 + 2.2) * 165.0;
+        return 10850.0 + sin(ang * 3.0 + 0.5) * 620.0 + cos(ang * 5.0 - 1.1) * 410.0 + sin(ang * 2.0 + 2.2) * 480.0;
       }
 
       void main() {
         float distBlue = length(vWorldPos.xz - uIslandPos);
-        float shallowBlue = 1.0 - smoothstep(uIslandRadius - 20.0, uIslandRadius + 95.0, distBlue);
+        float shallowBlue = 1.0 - smoothstep(uIslandRadius - 25.0, uIslandRadius + 140.0, distBlue);
 
         float distHarbor = length(vWorldPos.xz - uHarborPos);
-        float shallowHarbor = 1.0 - smoothstep(uHarborRadius - 24.0, uHarborRadius + 130.0, distHarbor);
+        float shallowHarbor = 1.0 - smoothstep(uHarborRadius - 35.0, uHarborRadius + 210.0, distHarbor);
 
         float distGlacierBay = length(vWorldPos.xz - uGlacierBayPos);
-        float shallowGlacier = 1.0 - smoothstep(uGlacierBayRadius - 90.0, uGlacierBayRadius, distGlacierBay);
+        float shallowGlacier = 1.0 - smoothstep(uGlacierBayRadius - 140.0, uGlacierBayRadius, distGlacierBay);
 
         float coastR = sanAndreasRadius(vWorldPos.xz);
         float distCoast = length(vWorldPos.xz) - coastR;
-        float shallowMain = 1.0 - smoothstep(-60.0, 140.0, distCoast);
+        float shallowMain = 1.0 - smoothstep(-95.0, 220.0, distCoast);
 
         float shallowMask = max(max(shallowBlue, shallowHarbor), max(shallowMain, shallowGlacier));
 
-        float w1 = sin(vWorldPos.x * 0.11 + uTime * 1.45) * cos(vWorldPos.z * 0.10 - uTime * 1.15);
-        float w2 = sin((vWorldPos.x + vWorldPos.z) * 0.24 + uTime * 2.1);
+        float w1 = sin(vWorldPos.x * 0.085 + uTime * 1.45) * cos(vWorldPos.z * 0.08 - uTime * 1.15);
+        float w2 = sin((vWorldPos.x + vWorldPos.z) * 0.21 + uTime * 2.1);
         float wave = (w1 + w2 * 0.5) * 0.5;
         vec3 col = mix(uDeep, uShallow, shallowMask);
         col += vec3(0.16, 0.24, 0.28) * smoothstep(0.4, 0.72, wave);
 
-        float foamBlue = smoothstep(uIslandRadius + 8.0, uIslandRadius - 12.0, distBlue) *
-                         step(0.18, sin(distBlue * 0.75 - uTime * 2.4));
-        float foamHarbor = smoothstep(uHarborRadius + 10.0, uHarborRadius - 14.0, distHarbor) *
-                           step(0.18, sin(distHarbor * 0.70 - uTime * 2.4));
-        float foamMain = smoothstep(40.0, -55.0, distCoast) *
-                         step(0.18, sin(distCoast * 0.65 - uTime * 2.4));
+        float foamBlue = smoothstep(uIslandRadius + 14.0, uIslandRadius - 16.0, distBlue) *
+                         step(0.18, sin(distBlue * 0.6 - uTime * 2.4));
+        float foamHarbor = smoothstep(uHarborRadius + 16.0, uHarborRadius - 20.0, distHarbor) *
+                           step(0.18, sin(distHarbor * 0.55 - uTime * 2.4));
+        float foamMain = smoothstep(65.0, -75.0, distCoast) *
+                         step(0.18, sin(distCoast * 0.55 - uTime * 2.4));
         float foam = max(max(foamBlue, foamHarbor), foamMain);
         col = mix(col, vec3(0.92, 0.97, 1.0), foam * 0.42);
         gl_FragColor = vec4(col, 0.94);
@@ -699,45 +819,54 @@ export function buildRoadAndTerrain(
     transparent: true,
   });
   const waterMesh = new THREE.Mesh(oceanGeo, waterMat);
-  waterMesh.position.set(0, -0.45, 0);
+  waterMesh.position.set(0, -0.52, 0);
   root.add(waterMesh);
   disposables.push(oceanGeo, waterMat);
 
-  // 1) Blue Island Connector Highway & Steel Arch Bridge
-  const approachGeo = new THREE.PlaneGeometry(390, 26);
-  approachGeo.rotateX(-Math.PI / 2);
-  const approachMesh = new THREE.Mesh(approachGeo, highwayMatEW);
-  approachMesh.position.set(1165, 0.18, BLUE_ISLAND.bridgeZ);
-  approachMesh.receiveShadow = true;
-  root.add(approachMesh);
+  const bPierGeo = new THREE.CylinderGeometry(1.4, 1.7, 13, 10);
+  const archGeo = new THREE.TorusGeometry(64, 1.15, 8, 30, Math.PI);
+  disposables.push(bPierGeo, archGeo);
 
-  const bridgeLen = 400;
-  const bridgeDeckGeo = new THREE.BoxGeometry(bridgeLen, 1.2, 26);
-  const bridgeDeck = new THREE.Mesh(bridgeDeckGeo, highwayMatEW);
-  bridgeDeck.position.set((BLUE_ISLAND.bridgeStartX + BLUE_ISLAND.bridgeEndX) * 0.5, 3.1, BLUE_ISLAND.bridgeZ);
-  bridgeDeck.castShadow = !isSoftwareGl;
-  bridgeDeck.receiveShadow = true;
-  root.add(bridgeDeck);
+  const addGrandHighwayBridge = (startX: number, endX: number, z: number, width: number) => {
+    const len = endX - startX;
+    const midX = (startX + endX) * 0.5;
+    const deckG = new THREE.BoxGeometry(len, 1.4, width);
+    const deck = new THREE.Mesh(deckG, highwayMatEW);
+    deck.position.set(midX, 3.3, z);
+    deck.castShadow = !isSoftwareGl;
+    deck.receiveShadow = true;
+    root.add(deck);
+    disposables.push(deckG);
 
-  const bPierGeo = new THREE.CylinderGeometry(1.2, 1.4, 12, 10);
-  const archGeo = new THREE.TorusGeometry(42, 0.85, 8, 28, Math.PI);
-  for (let bx = BLUE_ISLAND.bridgeStartX; bx <= BLUE_ISLAND.bridgeEndX; bx += 62) {
-    [-10.5, 10.5].forEach((bz) => {
-      const p = new THREE.Mesh(bPierGeo, concreteMat);
-      p.position.set(bx, -2.5, BLUE_ISLAND.bridgeZ + bz);
-      root.add(p);
+    const stepP = Math.max(70, len / 6);
+    for (let bx = startX + 35; bx <= endX - 35; bx += stepP) {
+      [-width * 0.42, width * 0.42].forEach((bz) => {
+        const p = new THREE.Mesh(bPierGeo, concreteMat);
+        p.position.set(bx, -2.5, z + bz);
+        root.add(p);
+      });
+    }
+    [-width * 0.48, width * 0.48].forEach((az) => {
+      const arch = new THREE.Mesh(archGeo, steelDarkMat);
+      arch.position.set(midX, 3.6, z + az);
+      root.add(arch);
     });
-  }
-  [-11.8, 11.8].forEach((az) => {
-    const arch = new THREE.Mesh(archGeo, steelDarkMat);
-    arch.position.set((BLUE_ISLAND.bridgeStartX + BLUE_ISLAND.bridgeEndX) * 0.5, 3.5, BLUE_ISLAND.bridgeZ + az);
-    root.add(arch);
-  });
+  };
+
+  // 1) Blue Island Connector Road + Steel Arch Bridge
+  const blueApproachGeo = new THREE.PlaneGeometry(1480, STREET_WIDTH);
+  blueApproachGeo.rotateX(-Math.PI / 2);
+  const blueApproach = new THREE.Mesh(blueApproachGeo, streetMatEW);
+  blueApproach.position.set(2450, 0.21, BLUE_ISLAND.bridgeZ);
+  blueApproach.receiveShadow = true;
+  root.add(blueApproach);
+  disposables.push(blueApproachGeo);
+  addGrandHighwayBridge(BLUE_ISLAND.bridgeStartX, BLUE_ISLAND.bridgeEndX, BLUE_ISLAND.bridgeZ, 32);
 
   const islandRingShape = new THREE.Shape();
-  islandRingShape.absellipse(0, 0, 118, 118, 0, Math.PI * 2, false, 0);
+  islandRingShape.absellipse(0, 0, 236, 236, 0, Math.PI * 2, false, 0);
   const islandRingHole = new THREE.Path();
-  islandRingHole.absellipse(0, 0, 102, 102, 0, Math.PI * 2, true, 0);
+  islandRingHole.absellipse(0, 0, 204, 204, 0, Math.PI * 2, true, 0);
   islandRingShape.holes.push(islandRingHole);
   const islandRingGeo = new THREE.ShapeGeometry(islandRingShape, 48);
   islandRingGeo.rotateX(-Math.PI / 2);
@@ -745,80 +874,47 @@ export function buildRoadAndTerrain(
   islandRing.position.set(BLUE_ISLAND.islandCenterX, 2.38, BLUE_ISLAND.islandCenterZ);
   islandRing.receiveShadow = true;
   root.add(islandRing);
+  disposables.push(islandRingGeo);
 
-  // 2) East Harbor Grand Causeway Bridge & Harbor Ring Road
-  const harborDeckGeo = new THREE.BoxGeometry(380, 1.4, 28);
-  const harborDeck = new THREE.Mesh(harborDeckGeo, highwayMatEW);
-  harborDeck.position.set((HARBOR_STATE.bridgeStartX + HARBOR_STATE.bridgeEndX) * 0.5, 3.2, HARBOR_STATE.bridgeZ);
-  harborDeck.castShadow = !isSoftwareGl;
-  harborDeck.receiveShadow = true;
-  root.add(harborDeck);
+  // 2) East Harbor Grand Causeway Bridge & Harbor Island Road
+  const harborApproachGeo = new THREE.PlaneGeometry(1020, STREET_WIDTH);
+  harborApproachGeo.rotateX(-Math.PI / 2);
+  const harborApproach = new THREE.Mesh(harborApproachGeo, streetMatEW);
+  harborApproach.position.set(5690, 0.21, HARBOR_STATE.bridgeZ);
+  harborApproach.receiveShadow = true;
+  root.add(harborApproach);
+  addGrandHighwayBridge(HARBOR_STATE.bridgeStartX, HARBOR_STATE.bridgeEndX, HARBOR_STATE.bridgeZ, 34);
 
-  for (let bx = HARBOR_STATE.bridgeStartX; bx <= HARBOR_STATE.bridgeEndX; bx += 68) {
-    [-11.5, 11.5].forEach((bz) => {
-      const p = new THREE.Mesh(bPierGeo, concreteMat);
-      p.position.set(bx, -2.8, HARBOR_STATE.bridgeZ + bz);
-      root.add(p);
-    });
-  }
-
-  const harborIslandRoadGeo = new THREE.PlaneGeometry(680, 28);
+  const harborIslandRoadGeo = new THREE.PlaneGeometry(1760, STREET_WIDTH);
   harborIslandRoadGeo.rotateX(-Math.PI / 2);
   const harborIslandRoad = new THREE.Mesh(harborIslandRoadGeo, streetMatEW);
-  harborIslandRoad.position.set(HARBOR_STATE.islandCenterX - 110, 1.92, HARBOR_STATE.bridgeZ);
+  harborIslandRoad.position.set(HARBOR_STATE.islandCenterX - 180, 2.08, HARBOR_STATE.bridgeZ);
   harborIslandRoad.receiveShadow = true;
   root.add(harborIslandRoad);
+  disposables.push(harborApproachGeo, harborIslandRoadGeo);
 
   // 3) Frostpeak Glacier Suspension Bridge Deck & Town Blvd
-  const glacierDeckGeo = new THREE.BoxGeometry(500, 1.4, 28);
-  const glacierDeck = new THREE.Mesh(glacierDeckGeo, highwayMatEW);
-  glacierDeck.position.set((GLACIER_STATE.bridgeStartX + GLACIER_STATE.bridgeEndX) * 0.5, 3.2, GLACIER_STATE.bridgeZ);
-  glacierDeck.castShadow = !isSoftwareGl;
-  glacierDeck.receiveShadow = true;
-  root.add(glacierDeck);
+  addGrandHighwayBridge(GLACIER_STATE.bridgeStartX, GLACIER_STATE.bridgeEndX, GLACIER_STATE.bridgeZ, 38);
 
-  for (let bx = GLACIER_STATE.bridgeStartX; bx <= GLACIER_STATE.bridgeEndX; bx += 75) {
-    [-11.5, 11.5].forEach((bz) => {
-      const p = new THREE.Mesh(bPierGeo, concreteMat);
-      p.position.set(bx, -2.8, GLACIER_STATE.bridgeZ + bz);
-      root.add(p);
-    });
-  }
-
-  // Glacier Red Bridge Towers & Main Approach Boulevard
-  const glacierTownRoadGeo = new THREE.PlaneGeometry(660, STREET_WIDTH);
-  glacierTownRoadGeo.rotateX(-Math.PI / 2);
-  const glacierTownRoad = new THREE.Mesh(glacierTownRoadGeo, streetMatEW);
-  glacierTownRoad.position.set(1940, 0.21, GLACIER_STATE.bridgeZ);
-  glacierTownRoad.receiveShadow = true;
-  root.add(glacierTownRoad);
-
-  const glacierNSGeo = new THREE.PlaneGeometry(STREET_WIDTH, 920);
+  const glacierNSGeo = new THREE.PlaneGeometry(STREET_WIDTH, 3000);
   glacierNSGeo.rotateX(-Math.PI / 2);
   const glacierNsUv = glacierNSGeo.attributes.uv;
   for (let i = 0; i < glacierNsUv.count; i++) {
     glacierNsUv.setXY(i, glacierNsUv.getY(i), glacierNsUv.getX(i));
   }
   const glacierNSRoad = new THREE.Mesh(glacierNSGeo, streetMatNS);
-  glacierNSRoad.position.set(GLACIER_STATE.centerX, 0.22, -2100);
+  glacierNSRoad.position.set(GLACIER_STATE.centerX, 0.22, -6300);
   glacierNSRoad.receiveShadow = true;
   root.add(glacierNSRoad);
+  disposables.push(glacierNSGeo);
 
-  disposables.push(
-    approachGeo,
-    bridgeDeckGeo,
-    bPierGeo,
-    archGeo,
-    islandRingGeo,
-    harborDeckGeo,
-    harborIslandRoadGeo,
-    glacierDeckGeo,
-    glacierTownRoadGeo,
-    glacierNSGeo,
-  );
+  // 4 & 5) Grand San Andreas River Highway Bridges (Main E-W z=0 & Oil Refinery Loop z=5200)
+  addGrandHighwayBridge(2610, 3070, 0, 52);
+  addGrandHighwayBridge(4550, 5010, 5200, 52);
 
   // ============================================================================
-  // 6. CONNECTED TAR ROAD SPURS LINKING ALL 46 GLB DISTRICTS & NEW STATES
+  // 6. CONNECTED TAR ROAD SPURS LINKING ALL DISTRICTS, SATELLITE CITIES,
+  //    OIL REFINERY GRID & DEEP FOREST WALKABLE TRAILS
   // ============================================================================
   const addTarConnector = (
     cx: number,
@@ -872,63 +968,105 @@ export function buildRoadAndTerrain(
     }
   };
 
-  // Bone County Desert N-S Boulevard (-2200, z=-1050..1100)
-  addTarConnector(-2200, 25, 2150, STREET_WIDTH, 'ns', 0.2, true);
+  // Bone County Desert N-S Boulevard (x = -6800, z = -2400..3600)
+  addTarConnector(-6800, 600, 6000, STREET_WIDTH, 'ns', 0.2, true);
+
+  // Oil Refinery Internal Heavy Industrial Streets & Yards
+  addTarConnector(OIL_REFINERY_STATE.centerX, OIL_REFINERY_STATE.centerZ, 2550, STREET_WIDTH, 'ew', 0.21, true);
+  addTarConnector(OIL_REFINERY_STATE.centerX, OIL_REFINERY_STATE.centerZ, 2300, STREET_WIDTH, 'ns', 0.21, true);
+  addTarConnector(OIL_REFINERY_STATE.centerX - 650, OIL_REFINERY_STATE.centerZ, 2100, 24, 'ns', 0.2, false);
+  addTarConnector(OIL_REFINERY_STATE.centerX + 650, OIL_REFINERY_STATE.centerZ, 2100, 24, 'ns', 0.2, false);
+
+  // Redwood Deep Forest Earthen/Compact Forest Trails so players can walk right into the forest!
+  const nsTrailGeo = new THREE.PlaneGeometry(24, 3300);
+  nsTrailGeo.rotateX(-Math.PI / 2);
+  const nsTrail = new THREE.Mesh(nsTrailGeo, dirtTrailMat);
+  nsTrail.position.set(DEEP_FOREST_STATE.centerX, 0.16, DEEP_FOREST_STATE.centerZ);
+  nsTrail.receiveShadow = true;
+  const ewTrailGeo = new THREE.PlaneGeometry(3000, 24);
+  ewTrailGeo.rotateX(-Math.PI / 2);
+  const ewTrail = new THREE.Mesh(ewTrailGeo, dirtTrailMat);
+  ewTrail.position.set(DEEP_FOREST_STATE.centerX, 0.16, DEEP_FOREST_STATE.centerZ);
+  ewTrail.receiveShadow = true;
+  root.add(nsTrail, ewTrail);
+  disposables.push(nsTrailGeo, ewTrailGeo);
+
+  // Satellite City Boulevard Grids linking to Regional Ring Highways
+  addTarConnector(-2550, -6800, 3200, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-2550, -6950, 3900, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(7250, -1750, 3800, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(7250, -1750, 3500, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(1950, 6850, 3300, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-100, 6950, 7400, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-2150, 6850, 3300, STREET_WIDTH, 'ns', 0.2, true);
+
+  // Scaled Central Primary District Tar Spurs (* 1.48 coordinate expansion)
+  const K = 1.48;
+  const addScaledSpur = (
+    cx: number,
+    cz: number,
+    len: number,
+    width: number,
+    orientation: 'ew' | 'ns',
+    y = 0.2,
+    withSidewalks = false,
+  ) => addTarConnector(cx * K, cz * K, len * K, width, orientation, y, withSidewalks);
 
   // NW Corridor
-  addTarConnector(-145, -170, 340, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-277.5, -320, 265, STREET_WIDTH, 'ew', 0.19, true);
-  addTarConnector(-400, -650, 660, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-312.5, -960, 195, STREET_WIDTH, 'ew', 0.2, true);
-  addTarConnector(-637.5, -1000, 845, STREET_WIDTH, 'ew', 0.2, true);
-  addTarConnector(-520, -1040, 80, STREET_WIDTH, 'ns', 0.2, false);
-  addTarConnector(-965, -1280, 560, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(-1410, -1090, 300, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(-1290, -30, 60, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(-975, -30, 60, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(-780, 4, 128, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(-600, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(-415, -27.5, 55, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(-145, -170, 340, STREET_WIDTH, 'ns', 0.19, true);
+  addScaledSpur(-277.5, -320, 265, STREET_WIDTH, 'ew', 0.19, true);
+  addScaledSpur(-400, -650, 660, STREET_WIDTH, 'ns', 0.19, true);
+  addScaledSpur(-312.5, -960, 195, STREET_WIDTH, 'ew', 0.2, true);
+  addScaledSpur(-637.5, -1000, 845, STREET_WIDTH, 'ew', 0.2, true);
+  addScaledSpur(-520, -1040, 80, STREET_WIDTH, 'ns', 0.2, false);
+  addScaledSpur(-965, -1280, 560, STREET_WIDTH, 'ns', 0.2, true);
+  addScaledSpur(-1410, -1090, 300, STREET_WIDTH, 'ns', 0.2, true);
+  addScaledSpur(-1290, -30, 60, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(-975, -30, 60, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(-780, 4, 128, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(-600, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(-415, -27.5, 55, STREET_WIDTH, 'ns', 0.21, false);
 
   // SW Corridor
-  addTarConnector(-1450, 35, 70, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(-700, 250, 500, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(-740, 490, 760, STREET_WIDTH, 'ew', 0.2, true);
-  addTarConnector(-365, 732.5, 485, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(122.5, 960, 995, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(-1090, 1180, 560, STREET_WIDTH, 'ns', 0.19, true);
-  addTarConnector(-532.5, 1460, 1115, STREET_WIDTH, 'ew', 0.21, true);
+  addScaledSpur(-1450, 35, 70, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(-700, 250, 500, STREET_WIDTH, 'ns', 0.2, true);
+  addScaledSpur(-740, 490, 760, STREET_WIDTH, 'ew', 0.2, true);
+  addScaledSpur(-365, 732.5, 485, STREET_WIDTH, 'ns', 0.2, true);
+  addScaledSpur(122.5, 960, 995, STREET_WIDTH, 'ew', 0.21, true);
+  addScaledSpur(-1090, 1180, 560, STREET_WIDTH, 'ns', 0.19, true);
+  addScaledSpur(-532.5, 1460, 1115, STREET_WIDTH, 'ew', 0.21, true);
 
-  // NE Corridor & Glacier State Mainland Connector
-  addTarConnector(245, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(520, -32.5, 65, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(695, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(1180, -27.5, 55, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(255, -660, 640, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(255, -960, 90, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(520, -380, 200, STREET_WIDTH, 'ew', 0.2, true);
-  addTarConnector(615, -192.5, 385, STREET_WIDTH, 'ns', 0.2, true);
-  addTarConnector(50, -1555, 410, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(445, -1560, 400, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1050, -1260, 1040, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1090, -1780, 180, STREET_WIDTH, 'ew', 0.21, true);
-  addTarConnector(1130, -740, 460, STREET_WIDTH, 'ew', 0.21, true);
+  // NE Corridor
+  addScaledSpur(245, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(520, -32.5, 65, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(695, -30, 60, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(1180, -27.5, 55, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(255, -660, 640, STREET_WIDTH, 'ns', 0.2, true);
+  addScaledSpur(255, -960, 90, STREET_WIDTH, 'ew', 0.21, true);
+  addScaledSpur(520, -380, 200, STREET_WIDTH, 'ew', 0.2, true);
+  addScaledSpur(615, -192.5, 385, STREET_WIDTH, 'ns', 0.2, true);
+  addScaledSpur(50, -1555, 410, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(445, -1560, 400, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(1050, -1260, 1040, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(1090, -1780, 180, STREET_WIDTH, 'ew', 0.21, true);
+  addScaledSpur(1130, -740, 460, STREET_WIDTH, 'ew', 0.21, true);
 
-  // SE Corridor & East Harbor Bridge Mainland Approach
-  addTarConnector(205, 42.5, 85, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(500, 67.5, 135, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(785, 42.5, 85, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(1120, 37.5, 75, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(1540, 37.5, 75, STREET_WIDTH, 'ns', 0.21, false);
-  addTarConnector(1270, 380, 760, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(565, 970, 380, STREET_WIDTH, 'ns', 0.21, true);
-  addTarConnector(1610, 760, 680, STREET_WIDTH, 'ew', 0.21, true);
+  // SE Corridor
+  addScaledSpur(205, 42.5, 85, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(500, 67.5, 135, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(785, 42.5, 85, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(1120, 37.5, 75, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(1540, 37.5, 75, STREET_WIDTH, 'ns', 0.21, false);
+  addScaledSpur(1270, 380, 760, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(565, 970, 380, STREET_WIDTH, 'ns', 0.21, true);
+  addScaledSpur(1610, 760, 680, STREET_WIDTH, 'ew', 0.21, true);
 
   return {
     root,
     raceFloodMaterials,
     updateWater: (elapsed: number) => {
       waterMat.uniforms.uTime.value = elapsed;
+      riverWaterMat.uniforms.uTime.value = elapsed;
     },
     dispose: () => {
       disposables.forEach((d) => d.dispose());

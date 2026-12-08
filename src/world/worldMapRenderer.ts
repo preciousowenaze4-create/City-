@@ -2,10 +2,13 @@ import {
   ALL_CURVED_ROADS,
   BLUE_ISLAND,
   CUSTOM_DISTRICTS,
+  DEEP_FOREST_STATE,
   DESERT_STATE,
   GLACIER_STATE,
   HARBOR_STATE,
   HIGHWAY_WIDTH,
+  OIL_REFINERY_STATE,
+  RIVER_CURVE_SAMPLES,
   sanAndreasCoastRadius,
   STREET_WIDTH,
   WORLD_HALF_EXTENT,
@@ -51,20 +54,50 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     label: 'VESPUCCI COAST',
     category: 'city',
     color: '#0ea5e9',
-    x: -1680,
-    z: 80,
+    x: -2620,
+    z: 0,
     zoneId: 'vespucci',
-    targetZoom: 1.75,
+    targetZoom: 1.85,
   },
   {
     id: 'vinewood',
     label: 'VINEWOOD HILLS',
     category: 'island',
     color: '#f59e0b',
-    x: -420,
-    z: -1450,
+    x: -620,
+    z: -2200,
     zoneId: 'vinewood',
+    targetZoom: 1.7,
+  },
+  {
+    id: 'oil_refinery',
+    label: 'SAN ANDREAS OIL REFINERY',
+    category: 'fuel',
+    color: '#f97316',
+    x: OIL_REFINERY_STATE.centerX,
+    z: OIL_REFINERY_STATE.centerZ,
+    zoneId: 'oil_refinery',
     targetZoom: 1.55,
+  },
+  {
+    id: 'deep_forest',
+    label: 'REDWOOD DEEP FOREST',
+    category: 'village',
+    color: '#16a34a',
+    x: DEEP_FOREST_STATE.centerX,
+    z: DEEP_FOREST_STATE.centerZ,
+    zoneId: 'deep_forest',
+    targetZoom: 1.45,
+  },
+  {
+    id: 'river_valley',
+    label: 'SAN ANDREAS RIVER BRIDGE',
+    category: 'island',
+    color: '#0ea5e9',
+    x: 2840,
+    z: 0,
+    zoneId: 'river_valley',
+    targetZoom: 1.8,
   },
   {
     id: 'glacier_state',
@@ -114,7 +147,47 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: BLUE_ISLAND.islandCenterX,
     z: BLUE_ISLAND.islandCenterZ,
     zoneId: 'island',
-    targetZoom: 1.5,
+    targetZoom: 1.6,
+  },
+  {
+    id: 'north_metro',
+    label: 'NORTH FIERRO METRO',
+    category: 'city',
+    color: '#3b82f6',
+    x: -2550,
+    z: -6950,
+    zoneId: 'north_metro',
+    targetZoom: 1.4,
+  },
+  {
+    id: 'east_metro',
+    label: 'EAST LIBERTY METRO',
+    category: 'city',
+    color: '#8b5cf6',
+    x: 7250,
+    z: -1750,
+    zoneId: 'east_metro',
+    targetZoom: 1.4,
+  },
+  {
+    id: 'south_metro',
+    label: 'SOUTH VENTURA METRO',
+    category: 'city',
+    color: '#10b981',
+    x: 1950,
+    z: 6950,
+    zoneId: 'south_metro',
+    targetZoom: 1.4,
+  },
+  {
+    id: 'west_metro',
+    label: 'SOUTH CANYON METRO',
+    category: 'city',
+    color: '#f59e0b',
+    x: -2150,
+    z: 6950,
+    zoneId: 'west_metro',
+    targetZoom: 1.4,
   },
   ...CUSTOM_DISTRICTS.map((d) => ({
     id: d.id,
@@ -124,7 +197,7 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
     x: d.centerX,
     z: d.centerZ,
     zoneId: d.id,
-    targetZoom: 1.95,
+    targetZoom: 2.1,
   })),
 ];
 
@@ -159,35 +232,35 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   if (!ctx) return canvas;
 
   // Surrounding Pacific Ocean backdrop
-  ctx.fillStyle = 'rgba(12, 74, 110, 0.48)';
+  ctx.fillStyle = 'rgba(12, 74, 110, 0.52)';
   ctx.fillRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
 
-  // San Andreas 8.8km Island Landmass silhouette + sandy shoreline
+  // San Andreas 26.4km Continent Landmass silhouette + sandy shoreline
   ctx.beginPath();
-  const coastSteps = 200;
+  const coastSteps = 260;
   for (let i = 0; i <= coastSteps; i++) {
     const a = (i / coastSteps) * Math.PI * 2;
     const ux = Math.cos(a);
     const uz = Math.sin(a);
-    const r = sanAndreasCoastRadius(ux * 1000, uz * 1000) - 45;
+    const r = sanAndreasCoastRadius(ux * 1000, uz * 1000) - 70;
     const px = worldToMapPx(ux * r);
     const py = worldToMapPx(uz * r);
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
   ctx.closePath();
-  ctx.fillStyle = 'rgba(38, 42, 46, 0.86)';
+  ctx.fillStyle = 'rgba(38, 42, 46, 0.88)';
   ctx.fill();
-  ctx.lineWidth = worldDistToMapPx(42);
-  ctx.strokeStyle = 'rgba(214, 184, 128, 0.58)';
+  ctx.lineWidth = worldDistToMapPx(80);
+  ctx.strokeStyle = 'rgba(214, 184, 128, 0.6)';
   ctx.stroke();
 
-  // Clip biomes strictly inside island silhouette
+  // Clip biomes strictly inside continent silhouette
   ctx.save();
   ctx.clip();
 
-  // Bone County West / SW Dry Sand Desert State
-  ctx.fillStyle = 'rgba(196, 158, 92, 0.62)';
+  // Bone County West Dry Sand Desert State
+  ctx.fillStyle = 'rgba(196, 158, 92, 0.65)';
   fillWorldRect(
     ctx,
     (DESERT_STATE.minX + DESERT_STATE.maxX) * 0.5,
@@ -207,12 +280,40 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   );
   ctx.fillStyle = 'rgba(219, 238, 250, 0.82)';
   ctx.fill();
+
+  // Redwood Deep Walkable Forest State
+  ctx.beginPath();
+  ctx.arc(
+    worldToMapPx(DEEP_FOREST_STATE.centerX),
+    worldToMapPx(DEEP_FOREST_STATE.centerZ),
+    worldDistToMapPx(DEEP_FOREST_STATE.radius),
+    0,
+    Math.PI * 2,
+  );
+  ctx.fillStyle = 'rgba(22, 101, 52, 0.72)';
+  ctx.fill();
+
+  // San Andreas Oil Refinery Industrial Complex Pad
+  ctx.fillStyle = 'rgba(71, 85, 105, 0.78)';
+  fillWorldRect(
+    ctx,
+    OIL_REFINERY_STATE.centerX,
+    OIL_REFINERY_STATE.centerZ,
+    OIL_REFINERY_STATE.maxX - OIL_REFINERY_STATE.minX,
+    OIL_REFINERY_STATE.maxZ - OIL_REFINERY_STATE.minZ,
+  );
   ctx.restore();
 
   // Glacial Bay Channel
   ctx.beginPath();
-  ctx.arc(worldToMapPx(1395), worldToMapPx(-1780), worldDistToMapPx(310), 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(14, 116, 144, 0.55)';
+  ctx.arc(
+    worldToMapPx(GLACIER_STATE.channelCenterX),
+    worldToMapPx(GLACIER_STATE.channelCenterZ),
+    worldDistToMapPx(640),
+    0,
+    Math.PI * 2,
+  );
+  ctx.fillStyle = 'rgba(14, 116, 144, 0.58)';
   ctx.fill();
 
   // East Harbor Bay & Harbor Island
@@ -220,7 +321,7 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
   const hbOceanY = worldToMapPx(HARBOR_STATE.oceanCenterZ);
   ctx.beginPath();
   ctx.arc(hbOceanX, hbOceanY, worldDistToMapPx(HARBOR_STATE.oceanRadius), 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(14, 116, 144, 0.48)';
+  ctx.fillStyle = 'rgba(14, 116, 144, 0.5)';
   ctx.fill();
   ctx.beginPath();
   ctx.arc(
@@ -230,9 +331,9 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
     0,
     Math.PI * 2,
   );
-  ctx.fillStyle = 'rgba(42, 54, 48, 0.82)';
+  ctx.fillStyle = 'rgba(42, 54, 48, 0.85)';
   ctx.fill();
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2;
   ctx.strokeStyle = 'rgba(220, 195, 142, 0.72)';
   ctx.stroke();
 
@@ -246,21 +347,35 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
 
   ctx.beginPath();
   ctx.arc(oceanX, oceanY, oceanR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(14, 116, 144, 0.46)';
+  ctx.fillStyle = 'rgba(14, 116, 144, 0.48)';
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
   ctx.stroke();
 
   ctx.beginPath();
   ctx.arc(islandX, islandY, islandR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(42, 54, 48, 0.8)';
+  ctx.fillStyle = 'rgba(42, 54, 48, 0.84)';
   ctx.fill();
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2;
   ctx.strokeStyle = 'rgba(220, 195, 142, 0.72)';
   ctx.stroke();
 
-  // Real GLB District & Mountain/Forest Footprints
+  // Flowing San Andreas Winding River
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  RIVER_CURVE_SAMPLES.forEach((pt, idx) => {
+    const px = worldToMapPx(pt.x);
+    const py = worldToMapPx(pt.z);
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.lineWidth = worldDistToMapPx(192);
+  ctx.strokeStyle = 'rgba(14, 165, 233, 0.78)';
+  ctx.stroke();
+
+  // Real GLB District & Mountain/Forest Footprints (Primary + Satellite)
   const TERRAIN_KEYS = new Set(['terrain', 'forest_mountains']);
   const ROAD_KEYS = new Set([
     'american_road',
@@ -283,19 +398,21 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
       ctx.fillStyle = 'rgba(51, 65, 85, 0.48)';
       fillWorldRect(ctx, cx, cz, w, h);
     } else {
-      ctx.fillStyle = 'rgba(20, 28, 38, 0.76)';
+      ctx.fillStyle = 'rgba(20, 28, 38, 0.78)';
       fillWorldRect(ctx, cx, cz, w, h);
     }
   });
 
-  // Wide Cross-Map Expressways (5.7km x 5.7km)
+  // 20 km Cross-Continent Expressways & 4 Regional Ring Highways
   ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  fillWorldRect(ctx, 0, 0, 5700, HIGHWAY_WIDTH);
-  fillWorldRect(ctx, 0, 0, HIGHWAY_WIDTH, 5700);
+  fillWorldRect(ctx, 0, 0, 20000, HIGHWAY_WIDTH);
+  fillWorldRect(ctx, 0, 0, HIGHWAY_WIDTH, 20000);
+  [-5200, 5200].forEach((coord) => {
+    fillWorldRect(ctx, 0, coord, 15600, HIGHWAY_WIDTH);
+    fillWorldRect(ctx, coord, 0, HIGHWAY_WIDTH, 15600);
+  });
 
   // Curved San Andreas Boulevards & Freeway Loops
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
   for (const cr of ALL_CURVED_ROADS) {
     ctx.beginPath();
     cr.samples.forEach((pt, idx) => {
@@ -310,74 +427,120 @@ export function bakeWorldMapCanvas(): HTMLCanvasElement {
     ctx.stroke();
   }
 
-  // Blue Island, East Harbor & Glacier Bridges
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
-  fillWorldRect(ctx, 1165, BLUE_ISLAND.bridgeZ, 390, 26);
-  fillWorldRect(ctx, (BLUE_ISLAND.bridgeStartX + BLUE_ISLAND.bridgeEndX) * 0.5, BLUE_ISLAND.bridgeZ, 400, 26);
+  // Blue Island, East Harbor, Glacier & San Andreas River Bridges
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+  fillWorldRect(ctx, 2450, BLUE_ISLAND.bridgeZ, 1480, STREET_WIDTH);
+  fillWorldRect(
+    ctx,
+    (BLUE_ISLAND.bridgeStartX + BLUE_ISLAND.bridgeEndX) * 0.5,
+    BLUE_ISLAND.bridgeZ,
+    BLUE_ISLAND.bridgeEndX - BLUE_ISLAND.bridgeStartX,
+    34,
+  );
   ctx.beginPath();
-  ctx.arc(islandX, islandY, worldDistToMapPx(110), 0, Math.PI * 2);
-  ctx.lineWidth = worldDistToMapPx(16);
+  ctx.arc(islandX, islandY, worldDistToMapPx(220), 0, Math.PI * 2);
+  ctx.lineWidth = worldDistToMapPx(32);
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.95)';
   ctx.stroke();
 
-  fillWorldRect(ctx, (HARBOR_STATE.bridgeStartX + HARBOR_STATE.bridgeEndX) * 0.5, HARBOR_STATE.bridgeZ, 380, 28);
-  fillWorldRect(ctx, HARBOR_STATE.islandCenterX - 110, HARBOR_STATE.bridgeZ, 680, 28);
+  fillWorldRect(ctx, 5690, HARBOR_STATE.bridgeZ, 1020, STREET_WIDTH);
+  fillWorldRect(
+    ctx,
+    (HARBOR_STATE.bridgeStartX + HARBOR_STATE.bridgeEndX) * 0.5,
+    HARBOR_STATE.bridgeZ,
+    HARBOR_STATE.bridgeEndX - HARBOR_STATE.bridgeStartX,
+    36,
+  );
+  fillWorldRect(ctx, HARBOR_STATE.islandCenterX - 180, HARBOR_STATE.bridgeZ, 1760, STREET_WIDTH);
 
-  fillWorldRect(ctx, (GLACIER_STATE.bridgeStartX + GLACIER_STATE.bridgeEndX) * 0.5, GLACIER_STATE.bridgeZ, 500, 28);
-  fillWorldRect(ctx, 1940, GLACIER_STATE.bridgeZ, 660, STREET_WIDTH);
-  fillWorldRect(ctx, GLACIER_STATE.centerX, -2100, STREET_WIDTH, 920);
+  fillWorldRect(
+    ctx,
+    (GLACIER_STATE.bridgeStartX + GLACIER_STATE.bridgeEndX) * 0.5,
+    GLACIER_STATE.bridgeZ,
+    GLACIER_STATE.bridgeEndX - GLACIER_STATE.bridgeStartX,
+    40,
+  );
+  fillWorldRect(ctx, GLACIER_STATE.centerX, -6300, STREET_WIDTH, 3000);
 
-  // Bone County Desert N-S Boulevard & Connecting Road Spurs
-  fillWorldRect(ctx, -2200, 25, STREET_WIDTH, 2150);
+  // Two Grand River Highway Bridges
+  fillWorldRect(ctx, 2840, 0, 460, 56);
+  fillWorldRect(ctx, 4780, 5200, 460, 56);
+
+  // Bone County Desert N-S Boulevard
+  fillWorldRect(ctx, -6800, 600, STREET_WIDTH, 6000);
+
+  // Oil Refinery Heavy Industrial Streets
+  fillWorldRect(ctx, OIL_REFINERY_STATE.centerX, OIL_REFINERY_STATE.centerZ, 2550, STREET_WIDTH);
+  fillWorldRect(ctx, OIL_REFINERY_STATE.centerX, OIL_REFINERY_STATE.centerZ, STREET_WIDTH, 2300);
+
+  // Deep Forest Walkable Earthen Trails
+  ctx.fillStyle = 'rgba(180, 130, 86, 0.85)';
+  fillWorldRect(ctx, DEEP_FOREST_STATE.centerX, DEEP_FOREST_STATE.centerZ, 28, 3300);
+  fillWorldRect(ctx, DEEP_FOREST_STATE.centerX, DEEP_FOREST_STATE.centerZ, 3000, 28);
+
+  // Satellite City Boulevard Grids
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
+  fillWorldRect(ctx, -2550, -6800, STREET_WIDTH, 3200);
+  fillWorldRect(ctx, -2550, -6950, 3900, STREET_WIDTH);
+  fillWorldRect(ctx, 7250, -1750, 3800, STREET_WIDTH);
+  fillWorldRect(ctx, 7250, -1750, STREET_WIDTH, 3500);
+  fillWorldRect(ctx, 1950, 6850, STREET_WIDTH, 3300);
+  fillWorldRect(ctx, -100, 6950, 7400, STREET_WIDTH);
+  fillWorldRect(ctx, -2150, 6850, STREET_WIDTH, 3300);
+
+  // Scaled Central Primary District Tar Spurs (K = 1.48)
+  const K = 1.48;
+  const fillSpur = (cx: number, cz: number, w: number, h: number) =>
+    fillWorldRect(ctx, cx * K, cz * K, w === STREET_WIDTH ? STREET_WIDTH : w * K, h === STREET_WIDTH ? STREET_WIDTH : h * K);
 
   // NW Corridor
-  fillWorldRect(ctx, -145, -170, STREET_WIDTH, 340);
-  fillWorldRect(ctx, -277.5, -320, 265, STREET_WIDTH);
-  fillWorldRect(ctx, -400, -650, STREET_WIDTH, 660);
-  fillWorldRect(ctx, -312.5, -960, 195, STREET_WIDTH);
-  fillWorldRect(ctx, -637.5, -1000, 845, STREET_WIDTH);
-  fillWorldRect(ctx, -520, -1040, STREET_WIDTH, 80);
-  fillWorldRect(ctx, -965, -1280, STREET_WIDTH, 560);
-  fillWorldRect(ctx, -1410, -1090, STREET_WIDTH, 300);
-  fillWorldRect(ctx, -1290, -30, STREET_WIDTH, 60);
-  fillWorldRect(ctx, -975, -30, STREET_WIDTH, 60);
-  fillWorldRect(ctx, -780, 4, STREET_WIDTH, 128);
-  fillWorldRect(ctx, -600, -30, STREET_WIDTH, 60);
-  fillWorldRect(ctx, -415, -27.5, STREET_WIDTH, 55);
+  fillSpur(-145, -170, STREET_WIDTH, 340);
+  fillSpur(-277.5, -320, 265, STREET_WIDTH);
+  fillSpur(-400, -650, STREET_WIDTH, 660);
+  fillSpur(-312.5, -960, 195, STREET_WIDTH);
+  fillSpur(-637.5, -1000, 845, STREET_WIDTH);
+  fillSpur(-520, -1040, STREET_WIDTH, 80);
+  fillSpur(-965, -1280, STREET_WIDTH, 560);
+  fillSpur(-1410, -1090, STREET_WIDTH, 300);
+  fillSpur(-1290, -30, STREET_WIDTH, 60);
+  fillSpur(-975, -30, STREET_WIDTH, 60);
+  fillSpur(-780, 4, STREET_WIDTH, 128);
+  fillSpur(-600, -30, STREET_WIDTH, 60);
+  fillSpur(-415, -27.5, STREET_WIDTH, 55);
 
   // SW Corridor
-  fillWorldRect(ctx, -1450, 35, STREET_WIDTH, 70);
-  fillWorldRect(ctx, -700, 250, STREET_WIDTH, 500);
-  fillWorldRect(ctx, -740, 490, 760, STREET_WIDTH);
-  fillWorldRect(ctx, -365, 732.5, STREET_WIDTH, 485);
-  fillWorldRect(ctx, 122.5, 960, 995, STREET_WIDTH);
-  fillWorldRect(ctx, -1090, 1180, STREET_WIDTH, 560);
-  fillWorldRect(ctx, -532.5, 1460, 1115, STREET_WIDTH);
+  fillSpur(-1450, 35, STREET_WIDTH, 70);
+  fillSpur(-700, 250, STREET_WIDTH, 500);
+  fillSpur(-740, 490, 760, STREET_WIDTH);
+  fillSpur(-365, 732.5, STREET_WIDTH, 485);
+  fillSpur(122.5, 960, 995, STREET_WIDTH);
+  fillSpur(-1090, 1180, STREET_WIDTH, 560);
+  fillSpur(-532.5, 1460, 1115, STREET_WIDTH);
 
   // NE Corridor
-  fillWorldRect(ctx, 245, -30, STREET_WIDTH, 60);
-  fillWorldRect(ctx, 520, -32.5, STREET_WIDTH, 65);
-  fillWorldRect(ctx, 695, -30, STREET_WIDTH, 60);
-  fillWorldRect(ctx, 1180, -27.5, STREET_WIDTH, 55);
-  fillWorldRect(ctx, 255, -660, STREET_WIDTH, 640);
-  fillWorldRect(ctx, 255, -960, 90, STREET_WIDTH);
-  fillWorldRect(ctx, 520, -380, 200, STREET_WIDTH);
-  fillWorldRect(ctx, 615, -192.5, STREET_WIDTH, 385);
-  fillWorldRect(ctx, 50, -1555, STREET_WIDTH, 410);
-  fillWorldRect(ctx, 445, -1560, STREET_WIDTH, 400);
-  fillWorldRect(ctx, 1050, -1260, STREET_WIDTH, 1040);
-  fillWorldRect(ctx, 1090, -1780, 180, STREET_WIDTH);
-  fillWorldRect(ctx, 1130, -740, 460, STREET_WIDTH);
+  fillSpur(245, -30, STREET_WIDTH, 60);
+  fillSpur(520, -32.5, STREET_WIDTH, 65);
+  fillSpur(695, -30, STREET_WIDTH, 60);
+  fillSpur(1180, -27.5, STREET_WIDTH, 55);
+  fillSpur(255, -660, STREET_WIDTH, 640);
+  fillSpur(255, -960, 90, STREET_WIDTH);
+  fillSpur(520, -380, 200, STREET_WIDTH);
+  fillSpur(615, -192.5, STREET_WIDTH, 385);
+  fillSpur(50, -1555, STREET_WIDTH, 410);
+  fillSpur(445, -1560, STREET_WIDTH, 400);
+  fillSpur(1050, -1260, STREET_WIDTH, 1040);
+  fillSpur(1090, -1780, 180, STREET_WIDTH);
+  fillSpur(1130, -740, 460, STREET_WIDTH);
 
   // SE Corridor
-  fillWorldRect(ctx, 205, 42.5, STREET_WIDTH, 85);
-  fillWorldRect(ctx, 500, 67.5, STREET_WIDTH, 135);
-  fillWorldRect(ctx, 785, 42.5, STREET_WIDTH, 85);
-  fillWorldRect(ctx, 1120, 37.5, STREET_WIDTH, 75);
-  fillWorldRect(ctx, 1540, 37.5, STREET_WIDTH, 75);
-  fillWorldRect(ctx, 1270, 380, STREET_WIDTH, 760);
-  fillWorldRect(ctx, 565, 970, STREET_WIDTH, 380);
-  fillWorldRect(ctx, 1610, 760, 680, STREET_WIDTH);
+  fillSpur(205, 42.5, STREET_WIDTH, 85);
+  fillSpur(500, 67.5, STREET_WIDTH, 135);
+  fillSpur(785, 42.5, STREET_WIDTH, 85);
+  fillSpur(1120, 37.5, STREET_WIDTH, 75);
+  fillSpur(1540, 37.5, STREET_WIDTH, 75);
+  fillSpur(1270, 380, STREET_WIDTH, 760);
+  fillSpur(565, 970, STREET_WIDTH, 380);
+  fillSpur(1610, 760, 680, STREET_WIDTH);
 
   return canvas;
 }

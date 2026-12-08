@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { waitForConnectionRestore } from './glbCache';
 
@@ -39,17 +41,49 @@ export interface WorldAssetBundle {
   ghDesertRock: THREE.Group;
   ghBush: THREE.Group;
   ghBridge: THREE.Group;
+  // Photorealistic Poly Haven 3D Scans & PBR Architecture
+  phBoulder: THREE.Group;
+  phRockFace: THREE.Group;
+  phRockMoss: THREE.Group;
+  phStone: THREE.Group;
+  phDesertRock: THREE.Group;
+  phRock07: THREE.Group;
+  phFern: THREE.Group;
+  phDeadLog: THREE.Group;
+  phStump: THREE.Group;
+  phQuiverTree: THREE.Group;
+  phOilBarrel: THREE.Group;
+  phPropaneTank: THREE.Group;
+  phLpgTank: THREE.Group;
+  phOilPipes: THREE.Group;
+  phCrane: THREE.Group;
+  phGenerator: THREE.Group;
+  phFactoryFacade: THREE.Group;
+  phApartmentFacade: THREE.Group;
+  phBarrier: THREE.Group;
+  phCoveredCar: THREE.Group;
+  phSofa: THREE.Group;
+  phArmchair: THREE.Group;
+  phTable: THREE.Group;
+  phShelf: THREE.Group;
+  // Binary FBX Assets
+  fbxOilDrum: THREE.Group;
+  fbxWoodenCrate: THREE.Group;
   dispose: () => void;
 }
 
+const NEUTRAL_1PX_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
 /**
- * Scales a loaded GLB scene so its height matches targetHeightMeters and sits flush on y = 0.
+ * Scales a loaded GLB/FBX/OBJ group so its height matches targetHeightMeters and sits flush on y = 0.
  * Grounded matte roughness prevents plastic/cartoonish sheen.
  */
 function normalizeStaticModel(
   rawScene: THREE.Group,
   targetHeightMeters: number,
   envIntensity = 0.22,
+  fallbackHex?: number,
 ): THREE.Group {
   const wrapper = new THREE.Group();
   const clone = rawScene.clone(true);
@@ -61,12 +95,21 @@ function normalizeStaticModel(
       mesh.receiveShadow = true;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       mats.forEach((m) => {
-        if (m && 'roughness' in m) {
-          const std = m as THREE.MeshStandardMaterial;
+        if (!m) return;
+        const std = m as THREE.MeshStandardMaterial & THREE.MeshPhongMaterial;
+        if ('envMapIntensity' in std) {
           std.envMapIntensity = envIntensity;
-          std.roughness = Math.max(std.roughness ?? 0.68, 0.62);
-          std.needsUpdate = true;
         }
+        if ('roughness' in std && typeof std.roughness === 'number') {
+          std.roughness = Math.max(std.roughness, 0.58);
+        }
+        if ('shininess' in std && typeof std.shininess === 'number') {
+          std.shininess = Math.min(std.shininess, 18);
+        }
+        if (fallbackHex !== undefined && !std.map && 'color' in std && std.color) {
+          std.color.setHex(fallbackHex);
+        }
+        std.needsUpdate = true;
       });
     }
   });
@@ -158,34 +201,48 @@ export async function loadWorldAssets(
   onProgress?: (completed: number, total: number) => void,
   onConnectionStateChange?: (paused: boolean) => void,
 ): Promise<WorldAssetBundle> {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    // Intercept unbundled .exr sidecar references inside FBX files with a tiny valid 1x1 PNG
+    if (/\.exr(?:$|\?)/i.test(url)) {
+      return NEUTRAL_1PX_PNG;
+    }
+    return url;
+  });
+
   const draco = new DRACOLoader();
   draco.setDecoderPath('/draco/');
   draco.preload();
 
-  const loader = new GLTFLoader();
-  loader.setDRACOLoader(draco);
+  const gltfLoader = new GLTFLoader(manager);
+  gltfLoader.setDRACOLoader(draco);
+  const fbxLoader = new FBXLoader(manager);
+  fbxLoader.setResourcePath('/models/');
+  const objLoader = new OBJLoader(manager);
 
-  const totalAssets = 32;
+  const totalAssets = 58;
   let completedAssets = 0;
-  const loadOne = async (url: string) => {
+
+  const markDone = () => {
+    onConnectionStateChange?.(false);
+    completedAssets += 1;
+    onProgress?.(completedAssets, totalAssets);
+  };
+
+  const loadGltfOne = async (url: string) => {
     while (true) {
       try {
-        const gltf = await loader.loadAsync(url);
-        onConnectionStateChange?.(false);
-        completedAssets += 1;
-        onProgress?.(completedAssets, totalAssets);
+        const gltf = await gltfLoader.loadAsync(url);
+        markDone();
         return gltf;
       } catch {
-        // Try CacheStorage directly in case SW was bypassed or offline
         if (typeof caches !== 'undefined') {
           try {
             const match = await caches.match(url);
             if (match && match.ok) {
               const buf = await match.arrayBuffer();
-              const gltf = await loader.parseAsync(buf, '');
-              onConnectionStateChange?.(false);
-              completedAssets += 1;
-              onProgress?.(completedAssets, totalAssets);
+              const gltf = await gltfLoader.parseAsync(buf, '');
+              markDone();
               return gltf;
             }
           } catch {
@@ -197,6 +254,35 @@ export async function loadWorldAssets(
       }
     }
   };
+
+  const loadFbxOne = async (url: string): Promise<THREE.Group> => {
+    while (true) {
+      try {
+        const grp = await fbxLoader.loadAsync(url);
+        markDone();
+        return grp;
+      } catch {
+        if (typeof caches !== 'undefined') {
+          try {
+            const match = await caches.match(url);
+            if (match && match.ok) {
+              const buf = await match.arrayBuffer();
+              const grp = fbxLoader.parse(buf, '/models/');
+              markDone();
+              return grp;
+            }
+          } catch {
+            // Fall through to retry
+          }
+        }
+        await waitForConnectionRestore();
+        await new Promise<void>((r) => window.setTimeout(r, 450));
+      }
+    }
+  };
+
+  // Preserve reference to objLoader for external OBJ parsing helpers when needed
+  void objLoader;
 
   const [
     treeCommon,
@@ -231,81 +317,161 @@ export async function loadWorldAssets(
     ghDesertRockGltf,
     ghBushGltf,
     ghBridgeGltf,
+    phBoulderGltf,
+    phRockFaceGltf,
+    phRockMossGltf,
+    phStoneGltf,
+    phDesertRockGltf,
+    phRock07Gltf,
+    phFernGltf,
+    phDeadLogGltf,
+    phStumpGltf,
+    phQuiverTreeGltf,
+    phOilBarrelGltf,
+    phPropaneTankGltf,
+    phLpgTankGltf,
+    phOilPipesGltf,
+    phCraneGltf,
+    phGeneratorGltf,
+    phFactoryFacadeGltf,
+    phApartmentFacadeGltf,
+    phBarrierGltf,
+    phCoveredCarGltf,
+    phSofaGltf,
+    phArmchairGltf,
+    phTableGltf,
+    phShelfGltf,
+    fbxOilDrumGroup,
+    fbxWoodenCrateGroup,
   ] = await Promise.all([
-    loadOne('/models/tree_common.glb'),
-    loadOne('/models/tree_oak.glb'),
-    loadOne('/models/tree_birch.glb'),
-    loadOne('/models/palm_tree.glb'),
-    loadOne('/models/bush_green.glb'),
-    loadOne('/models/bush_berries.glb'),
-    loadOne('/models/fence_urban.glb'),
-    loadOne('/models/fence_wood.glb'),
-    loadOne('/models/rock_boulder.glb'),
-    loadOne('/models/streetlight_double.glb'),
-    loadOne('/models/traffic_light.glb'),
-    loadOne('/models/sign_stop.glb'),
-    loadOne('/models/gas_can.glb'),
-    loadOne('/models/trashcan.glb'),
-    loadOne('/models/person_walk.glb'),
-    loadOne('/models/person_worker.glb'),
-    loadOne('/models/person_casual.glb'),
-    loadOne('/models/gh_house_2story.glb'),
-    loadOne('/models/gh_townhouse.glb'),
-    loadOne('/models/gh_apartment.glb'),
-    loadOne('/models/gh_skyscraper.glb'),
-    loadOne('/models/gh_modern_house.glb'),
-    loadOne('/models/gh_villa.glb'),
-    loadOne('/models/gh_mall.glb'),
-    loadOne('/models/gh_chalet.glb'),
-    loadOne('/models/gh_desert_villa.glb'),
-    loadOne('/models/gh_snow_pine.glb'),
-    loadOne('/models/gh_iceberg.glb'),
-    loadOne('/models/gh_cactus.glb'),
-    loadOne('/models/gh_desert_rock.glb'),
-    loadOne('/models/gh_bush.glb'),
-    loadOne('/models/gh_bridge.glb'),
+    loadGltfOne('/models/tree_common.glb'),
+    loadGltfOne('/models/tree_oak.glb'),
+    loadGltfOne('/models/tree_birch.glb'),
+    loadGltfOne('/models/palm_tree.glb'),
+    loadGltfOne('/models/bush_green.glb'),
+    loadGltfOne('/models/bush_berries.glb'),
+    loadGltfOne('/models/fence_urban.glb'),
+    loadGltfOne('/models/fence_wood.glb'),
+    loadGltfOne('/models/rock_boulder.glb'),
+    loadGltfOne('/models/streetlight_double.glb'),
+    loadGltfOne('/models/traffic_light.glb'),
+    loadGltfOne('/models/sign_stop.glb'),
+    loadGltfOne('/models/gas_can.glb'),
+    loadGltfOne('/models/trashcan.glb'),
+    loadGltfOne('/models/person_walk.glb'),
+    loadGltfOne('/models/person_worker.glb'),
+    loadGltfOne('/models/person_casual.glb'),
+    loadGltfOne('/models/gh_house_2story.glb'),
+    loadGltfOne('/models/gh_townhouse.glb'),
+    loadGltfOne('/models/gh_apartment.glb'),
+    loadGltfOne('/models/gh_skyscraper.glb'),
+    loadGltfOne('/models/gh_modern_house.glb'),
+    loadGltfOne('/models/gh_villa.glb'),
+    loadGltfOne('/models/gh_mall.glb'),
+    loadGltfOne('/models/gh_chalet.glb'),
+    loadGltfOne('/models/gh_desert_villa.glb'),
+    loadGltfOne('/models/gh_snow_pine.glb'),
+    loadGltfOne('/models/gh_iceberg.glb'),
+    loadGltfOne('/models/gh_cactus.glb'),
+    loadGltfOne('/models/gh_desert_rock.glb'),
+    loadGltfOne('/models/gh_bush.glb'),
+    loadGltfOne('/models/gh_bridge.glb'),
+    loadGltfOne('/models/ph_boulder.glb'),
+    loadGltfOne('/models/ph_rock_face.glb'),
+    loadGltfOne('/models/ph_rock_moss.glb'),
+    loadGltfOne('/models/ph_stone.glb'),
+    loadGltfOne('/models/ph_desert_rock.glb'),
+    loadGltfOne('/models/ph_rock_07.glb'),
+    loadGltfOne('/models/ph_fern.glb'),
+    loadGltfOne('/models/ph_dead_log.glb'),
+    loadGltfOne('/models/ph_stump.glb'),
+    loadGltfOne('/models/ph_quiver_tree.glb'),
+    loadGltfOne('/models/ph_oil_barrel.glb'),
+    loadGltfOne('/models/ph_propane_tank.glb'),
+    loadGltfOne('/models/ph_lpg_tank.glb'),
+    loadGltfOne('/models/ph_oil_pipes.glb'),
+    loadGltfOne('/models/ph_crane.glb'),
+    loadGltfOne('/models/ph_generator.glb'),
+    loadGltfOne('/models/ph_factory_facade.glb'),
+    loadGltfOne('/models/ph_apartment_facade.glb'),
+    loadGltfOne('/models/ph_barrier.glb'),
+    loadGltfOne('/models/ph_covered_car.glb'),
+    loadGltfOne('/models/ph_sofa.glb'),
+    loadGltfOne('/models/ph_armchair.glb'),
+    loadGltfOne('/models/ph_table.glb'),
+    loadGltfOne('/models/ph_shelf.glb'),
+    loadFbxOne('/models/fbx_oil_drum.fbx'),
+    loadFbxOne('/models/fbx_wooden_crate.fbx'),
   ]);
 
   draco.dispose();
 
   const trees = [
-    normalizeStaticModel(treeCommon.scene, 19.5, 0.14),
-    normalizeStaticModel(treeOak.scene, 21.0, 0.14),
-    normalizeStaticModel(treeBirch.scene, 22.5, 0.14),
+    normalizeStaticModel(treeCommon.scene, 21.0, 0.14),
+    normalizeStaticModel(treeOak.scene, 23.0, 0.14),
+    normalizeStaticModel(treeBirch.scene, 24.5, 0.14),
   ];
 
-  const normPalm = normalizeStaticModel(palmTree.scene, 19.0, 0.16);
+  const normPalm = normalizeStaticModel(palmTree.scene, 20.5, 0.16);
 
   const bushes = [
-    normalizeStaticModel(bushGreen.scene, 2.2, 0.14),
-    normalizeStaticModel(bushBerries.scene, 2.3, 0.14),
+    normalizeStaticModel(bushGreen.scene, 2.4, 0.14),
+    normalizeStaticModel(bushBerries.scene, 2.5, 0.14),
   ];
 
   const normFenceUrban = normalizeStaticModel(fenceUrban.scene, 2.3, 0.25);
   const normFenceWood = normalizeStaticModel(fenceWood.scene, 1.4, 0.16);
-  const normRockBoulder = normalizeStaticModel(rockBoulder.scene, 2.8, 0.16);
+  const normRockBoulder = normalizeStaticModel(rockBoulder.scene, 3.2, 0.16);
   const normStreetlight = normalizeStaticModel(streetlight.scene, 8.2, 0.35);
   const normTrafficLight = normalizeStaticModel(trafficLight.scene, 6.2, 0.35);
   const normSignStop = normalizeStaticModel(signStop.scene, 3.4, 0.3);
   const normGasCan = normalizeStaticModel(gasCan.scene, 0.65, 0.25);
   const normTrashcan = normalizeStaticModel(trashcan.scene, 1.05, 0.25);
 
-  // Normalized Real CC0 GitHub GLB Models at CPM Scale
-  const ghHouse2Story = normalizeStaticModel(ghHouse2StoryGltf.scene, 14.5, 0.26);
-  const ghTownhouse = normalizeStaticModel(ghTownhouseGltf.scene, 18.5, 0.26);
-  const ghApartment = normalizeStaticModel(ghApartmentGltf.scene, 38.0, 0.28);
-  const ghSkyscraper = normalizeStaticModel(ghSkyscraperGltf.scene, 86.0, 0.34);
-  const ghModernHouse = normalizeStaticModel(ghModernHouseGltf.scene, 12.5, 0.26);
-  const ghVilla = normalizeStaticModel(ghVillaGltf.scene, 13.5, 0.26);
-  const ghMall = normalizeStaticModel(ghMallGltf.scene, 22.0, 0.28);
-  const ghChalet = normalizeStaticModel(ghChaletGltf.scene, 15.5, 0.24);
-  const ghDesertVilla = normalizeStaticModel(ghDesertVillaGltf.scene, 14.5, 0.24);
-  const ghSnowPine = normalizeStaticModel(ghSnowPineGltf.scene, 22.0, 0.18);
-  const ghIceberg = normalizeStaticModel(ghIcebergGltf.scene, 28.0, 0.28);
-  const ghCactus = normalizeStaticModel(ghCactusGltf.scene, 8.5, 0.16);
-  const ghDesertRock = normalizeStaticModel(ghDesertRockGltf.scene, 7.5, 0.18);
-  const ghBush = normalizeStaticModel(ghBushGltf.scene, 2.8, 0.14);
+  // Normalized Real CC0 GitHub GLB Models at Grand CPM+ Scale
+  const ghHouse2Story = normalizeStaticModel(ghHouse2StoryGltf.scene, 16.5, 0.26);
+  const ghTownhouse = normalizeStaticModel(ghTownhouseGltf.scene, 21.0, 0.26);
+  const ghApartment = normalizeStaticModel(ghApartmentGltf.scene, 44.0, 0.28);
+  const ghSkyscraper = normalizeStaticModel(ghSkyscraperGltf.scene, 96.0, 0.34);
+  const ghModernHouse = normalizeStaticModel(ghModernHouseGltf.scene, 14.5, 0.26);
+  const ghVilla = normalizeStaticModel(ghVillaGltf.scene, 15.5, 0.26);
+  const ghMall = normalizeStaticModel(ghMallGltf.scene, 25.0, 0.28);
+  const ghChalet = normalizeStaticModel(ghChaletGltf.scene, 17.5, 0.24);
+  const ghDesertVilla = normalizeStaticModel(ghDesertVillaGltf.scene, 16.5, 0.24);
+  const ghSnowPine = normalizeStaticModel(ghSnowPineGltf.scene, 24.0, 0.18);
+  const ghIceberg = normalizeStaticModel(ghIcebergGltf.scene, 32.0, 0.28);
+  const ghCactus = normalizeStaticModel(ghCactusGltf.scene, 9.2, 0.16);
+  const ghDesertRock = normalizeStaticModel(ghDesertRockGltf.scene, 8.2, 0.18);
+  const ghBush = normalizeStaticModel(ghBushGltf.scene, 3.2, 0.14);
   const ghBridge = normalizeStaticModel(ghBridgeGltf.scene, 42.0, 0.3);
+
+  // Normalized Photorealistic Poly Haven GLB & Binary FBX Models
+  const phBoulder = normalizeStaticModel(phBoulderGltf.scene, 5.5, 0.18);
+  const phRockFace = normalizeStaticModel(phRockFaceGltf.scene, 14.0, 0.18);
+  const phRockMoss = normalizeStaticModel(phRockMossGltf.scene, 7.5, 0.16);
+  const phStone = normalizeStaticModel(phStoneGltf.scene, 2.2, 0.18);
+  const phDesertRock = normalizeStaticModel(phDesertRockGltf.scene, 6.5, 0.18);
+  const phRock07 = normalizeStaticModel(phRock07Gltf.scene, 3.2, 0.18);
+  const phFern = normalizeStaticModel(phFernGltf.scene, 1.85, 0.14);
+  const phDeadLog = normalizeStaticModel(phDeadLogGltf.scene, 2.6, 0.14);
+  const phStump = normalizeStaticModel(phStumpGltf.scene, 2.2, 0.14);
+  const phQuiverTree = normalizeStaticModel(phQuiverTreeGltf.scene, 9.5, 0.16);
+  const phOilBarrel = normalizeStaticModel(phOilBarrelGltf.scene, 1.45, 0.3);
+  const phPropaneTank = normalizeStaticModel(phPropaneTankGltf.scene, 2.2, 0.32);
+  const phLpgTank = normalizeStaticModel(phLpgTankGltf.scene, 1.8, 0.32);
+  const phOilPipes = normalizeStaticModel(phOilPipesGltf.scene, 4.5, 0.28);
+  const phCrane = normalizeStaticModel(phCraneGltf.scene, 14.0, 0.26);
+  const phGenerator = normalizeStaticModel(phGeneratorGltf.scene, 2.4, 0.26);
+  const phFactoryFacade = normalizeStaticModel(phFactoryFacadeGltf.scene, 26.0, 0.24);
+  const phApartmentFacade = normalizeStaticModel(phApartmentFacadeGltf.scene, 28.0, 0.26);
+  const phBarrier = normalizeStaticModel(phBarrierGltf.scene, 1.35, 0.22);
+  const phCoveredCar = normalizeStaticModel(phCoveredCarGltf.scene, 1.75, 0.28);
+  const phSofa = normalizeStaticModel(phSofaGltf.scene, 0.95, 0.22);
+  const phArmchair = normalizeStaticModel(phArmchairGltf.scene, 1.05, 0.22);
+  const phTable = normalizeStaticModel(phTableGltf.scene, 0.85, 0.22);
+  const phShelf = normalizeStaticModel(phShelfGltf.scene, 2.2, 0.22);
+  const fbxOilDrum = normalizeStaticModel(fbxOilDrumGroup, 1.45, 0.3, 0xb91c1c);
+  const fbxWoodenCrate = normalizeStaticModel(fbxWoodenCrateGroup, 1.6, 0.2);
 
   const walkerPerson = normalizeSkinnedTemplate(
     walkerGltf.scene,
@@ -322,6 +488,61 @@ export async function loadWorldAssets(
     casualGltf.animations,
     1.72,
   );
+
+  const allStatic = [
+    ...trees,
+    normPalm,
+    ...bushes,
+    normFenceUrban,
+    normFenceWood,
+    normRockBoulder,
+    normStreetlight,
+    normTrafficLight,
+    normSignStop,
+    normGasCan,
+    normTrashcan,
+    ghHouse2Story,
+    ghTownhouse,
+    ghApartment,
+    ghSkyscraper,
+    ghModernHouse,
+    ghVilla,
+    ghMall,
+    ghChalet,
+    ghDesertVilla,
+    ghSnowPine,
+    ghIceberg,
+    ghCactus,
+    ghDesertRock,
+    ghBush,
+    ghBridge,
+    phBoulder,
+    phRockFace,
+    phRockMoss,
+    phStone,
+    phDesertRock,
+    phRock07,
+    phFern,
+    phDeadLog,
+    phStump,
+    phQuiverTree,
+    phOilBarrel,
+    phPropaneTank,
+    phLpgTank,
+    phOilPipes,
+    phCrane,
+    phGenerator,
+    phFactoryFacade,
+    phApartmentFacade,
+    phBarrier,
+    phCoveredCar,
+    phSofa,
+    phArmchair,
+    phTable,
+    phShelf,
+    fbxOilDrum,
+    fbxWoodenCrate,
+  ];
 
   return {
     trees,
@@ -353,38 +574,36 @@ export async function loadWorldAssets(
     ghDesertRock,
     ghBush,
     ghBridge,
+    phBoulder,
+    phRockFace,
+    phRockMoss,
+    phStone,
+    phDesertRock,
+    phRock07,
+    phFern,
+    phDeadLog,
+    phStump,
+    phQuiverTree,
+    phOilBarrel,
+    phPropaneTank,
+    phLpgTank,
+    phOilPipes,
+    phCrane,
+    phGenerator,
+    phFactoryFacade,
+    phApartmentFacade,
+    phBarrier,
+    phCoveredCar,
+    phSofa,
+    phArmchair,
+    phTable,
+    phShelf,
+    fbxOilDrum,
+    fbxWoodenCrate,
     dispose: () => {
-      [
-        ...trees,
-        normPalm,
-        ...bushes,
-        normFenceUrban,
-        normFenceWood,
-        normRockBoulder,
-        normStreetlight,
-        normTrafficLight,
-        normSignStop,
-        normGasCan,
-        normTrashcan,
-        walkerPerson.scene,
-        workerPerson.scene,
-        casualPerson.scene,
-        ghHouse2Story,
-        ghTownhouse,
-        ghApartment,
-        ghSkyscraper,
-        ghModernHouse,
-        ghVilla,
-        ghMall,
-        ghChalet,
-        ghDesertVilla,
-        ghSnowPine,
-        ghIceberg,
-        ghCactus,
-        ghDesertRock,
-        ghBush,
-        ghBridge,
-      ].forEach(disposeHierarchy);
+      [...allStatic, walkerPerson.scene, workerPerson.scene, casualPerson.scene].forEach(
+        disposeHierarchy,
+      );
     },
   };
 }

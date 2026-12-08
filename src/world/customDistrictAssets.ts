@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fetchGlbWithProgress, hasCachedGlb } from './glbCache';
 import type { WorldTextureSet } from './proceduralTextures';
@@ -577,16 +579,55 @@ function simplifyOverdenseGeometry(
   return simplified;
 }
 
+const NEUTRAL_1PX_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
 function parseGltfAsync(loader: GLTFLoader, buffer: ArrayBuffer): Promise<GLTF> {
   return new Promise((resolve, reject) => {
     loader.parse(buffer, '', resolve, reject);
   });
 }
 
+function detectAssetFormat(url: string, raw: ArrayBuffer): 'fbx' | 'obj' | 'gltf' {
+  const cleanUrl = url.split('?')[0].toLowerCase();
+  if (cleanUrl.endsWith('.fbx')) return 'fbx';
+  if (cleanUrl.endsWith('.obj')) return 'obj';
+  if (raw.byteLength >= 20) {
+    const header = new Uint8Array(raw, 0, Math.min(32, raw.byteLength));
+    const ascii = String.fromCharCode(...header);
+    if (ascii.startsWith('Kaydara FBX Binary') || ascii.includes('FBXHeaderExtension')) {
+      return 'fbx';
+    }
+    if (ascii.startsWith('glTF')) return 'gltf';
+  }
+  return 'gltf';
+}
+
+async function parseDistrictScene(
+  url: string,
+  raw: ArrayBuffer,
+  gltfLoader: GLTFLoader,
+  fbxLoader: FBXLoader,
+  objLoader: OBJLoader,
+): Promise<THREE.Object3D> {
+  const fmt = detectAssetFormat(url, raw);
+  if (fmt === 'fbx') {
+    return fbxLoader.parse(raw, '');
+  }
+  if (fmt === 'obj') {
+    const text = new TextDecoder().decode(raw);
+    return objLoader.parse(text);
+  }
+  const gltf = await parseGltfAsync(gltfLoader, raw);
+  return gltf.scene;
+}
+
 async function parseAndBakeTemplate(
   spec: CustomDistrictSpec,
   bufferHolder: { buf: ArrayBuffer | null },
-  loader: GLTFLoader,
+  gltfLoader: GLTFLoader,
+  fbxLoader: FBXLoader,
+  objLoader: OBJLoader,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   isMobile: boolean,
@@ -596,11 +637,10 @@ async function parseAndBakeTemplate(
   let raw = bufferHolder.buf;
   bufferHolder.buf = null;
   if (!raw) {
-    throw new Error(`Missing GLB buffer for ${spec.label}`);
+    throw new Error(`Missing model buffer for ${spec.label}`);
   }
-  const gltf = await parseGltfAsync(loader, raw);
+  const rawScene = await parseDistrictScene(spec.url, raw, gltfLoader, fbxLoader, objLoader);
   raw = null;
-  const rawScene = gltf.scene;
   rawScene.updateMatrixWorld(true);
 
   const buckets = new Map<
@@ -1294,17 +1334,22 @@ export function streamCustomDistricts(
   const abortController = new AbortController();
   let disposed = false;
 
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((u) => (/\.exr(?:$|\?)/i.test(u) ? NEUTRAL_1PX_PNG : u));
+
   const draco = new DRACOLoader();
   draco.setDecoderPath('/draco/');
   draco.preload();
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(manager);
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
+  const fbxLoader = new FBXLoader(manager);
+  const objLoader = new OBJLoader(manager);
 
-  // CPM-style 2-Tier Streaming: lightweight skyline silhouettes far away, full detailed GLB near camera
-  const MOUNT_RADIUS = isIOS ? 820 : isMobile || isSoftwareGl ? 1050 : 1650;
-  const UNLOAD_RADIUS = isIOS ? 1120 : isMobile || isSoftwareGl ? 1380 : 2150;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 6 : isMobile || isSoftwareGl ? 9 : 16;
+  // CPM-style 2-Tier Streaming: lightweight skyline silhouettes far away, full detailed models near camera
+  const MOUNT_RADIUS = isIOS ? 920 : isMobile || isSoftwareGl ? 1200 : 1850;
+  const UNLOAD_RADIUS = isIOS ? 1280 : isMobile || isSoftwareGl ? 1560 : 2450;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 4 : isMobile || isSoftwareGl ? 6 : 10;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();
@@ -1467,6 +1512,8 @@ export function streamCustomDistricts(
                 spec,
                 bufferHolder,
                 loader,
+                fbxLoader,
+                objLoader,
                 maxAnisotropy,
                 isSoftwareGl,
                 isMobile,
@@ -1646,6 +1693,8 @@ export function streamCustomDistricts(
             primarySpec,
             bufferHolder,
             loader,
+            fbxLoader,
+            objLoader,
             maxAnisotropy,
             isSoftwareGl,
             isMobile,
