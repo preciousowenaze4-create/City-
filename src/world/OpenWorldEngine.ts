@@ -166,8 +166,8 @@ export class OpenWorldEngine {
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    // Near=1.0, Far=7000 covers the 5.6km San Andreas island + Pacific Ocean horizon cleanly
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 7000);
+    // Near=1.0, Far=11500 covers the 8.8km Multi-State San Andreas continent + Pacific Ocean horizon cleanly
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 1.0, 11500);
     const startPreset = CAMERA_PRESETS[0];
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
@@ -181,7 +181,7 @@ export class OpenWorldEngine {
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 1200;
+    this.controls.maxDistance = 2000;
     this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
     this.controls.update();
@@ -265,6 +265,7 @@ export class OpenWorldEngine {
         initialFocusZ: this.controls.target.z,
         maxAnisotropy: this.maxAnisotropy,
         isSoftwareGl: this.isSoftwareGl,
+        textures: this.textures,
         onDistrictReady: () => {},
         onProgress: (loadedCount) => {
           if (this.disposed) return;
@@ -535,6 +536,7 @@ export class OpenWorldEngine {
     }
 
     if (this.cities) {
+      this.cities.updateParticles(dt, elapsed);
       this.atmosphere.update(
         this.timeOfDay,
         this.weather,
@@ -554,13 +556,13 @@ export class OpenWorldEngine {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
     }
 
-    // Wide skyline visibility across entire 5.6km island so every district silhouette stays visible
+    // Wide skyline visibility across entire 8.8km multi-state continent so every district silhouette stays visible
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
       const children = this.customDistricts.root.children;
-      const maxLodDistSq = 5800 * 5800;
-      const maxFullDistSq = 2500 * 2500;
+      const maxLodDistSq = 9200 * 9200;
+      const maxFullDistSq = 3000 * 3000;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.name.startsWith('lod_')) {

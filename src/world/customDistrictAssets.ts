@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fetchGlbWithProgress, hasCachedGlb } from './glbCache';
+import type { WorldTextureSet } from './proceduralTextures';
 import {
   CUSTOM_DISTRICTS,
   type CustomDistrictSpec,
@@ -23,6 +24,7 @@ export interface StreamCustomDistrictsOptions {
   initialFocusZ: number;
   maxAnisotropy: number;
   isSoftwareGl: boolean;
+  textures?: WorldTextureSet;
   onDistrictReady: (id: WorldZoneId, group: THREE.Group) => void;
   onProgress?: (loadedCount: number, totalCount: number) => void;
   onByteProgress?: (loadedBytes: number, totalBytes: number) => void;
@@ -313,8 +315,8 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = 0.28;
   }
 
-  const maxColorDim = isSoftwareGl || isIOS ? 256 : isMobile ? 384 : 1024;
-  const maxDataDim = isSoftwareGl || isIOS ? 128 : isMobile ? 192 : 512;
+  const maxColorDim = isSoftwareGl || isIOS ? 256 : isMobile ? 384 : 768;
+  const maxDataDim = isSoftwareGl || isIOS ? 128 : isMobile ? 192 : 384;
 
   // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
@@ -649,8 +651,6 @@ async function parseAndBakeTemplate(
   const needMeshBox = spec.dedupeKey === 'trailer_park';
   let sliceStart = performance.now();
 
-  const MAX_BUCKET_VERTS = isSoftwareGl || isIOS ? 75_000 : isMobile ? 96_000 : 180_000;
-
   for (let i = 0; i < meshes.length; i++) {
     if (i > 0 && performance.now() - sliceStart >= 8) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -837,9 +837,16 @@ async function parseAndBakeTemplate(
   const needsTranslate =
     Math.abs(offsetX) > 1e-4 || Math.abs(offsetY) > 1e-4 || Math.abs(offsetZ) > 1e-4;
 
-  const parts: PreparedDistrictTemplate['parts'] = [];
-  const box = new THREE.Box3();
-  const size = new THREE.Vector3();
+  const MAX_DISTRICT_VERTS = isIOS ? 68_000 : isMobile || isSoftwareGl ? 96_000 : 220_000;
+  const MAX_BUCKET_VERTS = isIOS ? 42_000 : isMobile || isSoftwareGl ? 62_000 : 140_000;
+
+  // Phase 1: Merge per-bucket geometries first so we know total non-ground triangle count across this GLB
+  const mergedEntries: Array<{
+    material: THREE.Material;
+    isGroundOrRoad: boolean;
+    geos: THREE.BufferGeometry[];
+  }> = [];
+  let totalNonGroundVerts = 0;
 
   sliceStart = performance.now();
   for (const bucket of buckets.values()) {
@@ -862,10 +869,38 @@ async function parseAndBakeTemplate(
       }
     }
 
-    for (let j = 0; j < finalGeos.length; j++) {
-      let partGeo = finalGeos[j];
-      if (!bucket.isGroundOrRoad) {
-        partGeo = simplifyOverdenseGeometry(partGeo, MAX_BUCKET_VERTS);
+    if (!bucket.isGroundOrRoad) {
+      for (let j = 0; j < finalGeos.length; j++) {
+        totalNonGroundVerts += finalGeos[j].attributes.position?.count ?? 0;
+      }
+    }
+    mergedEntries.push({
+      material: bucket.material,
+      isGroundOrRoad: bucket.isGroundOrRoad,
+      geos: finalGeos,
+    });
+  }
+
+  // Phase 2: Proportional per-district compression if uploaded GLB exceeds MAX_DISTRICT_VERTS
+  const districtRatio =
+    totalNonGroundVerts > MAX_DISTRICT_VERTS ? MAX_DISTRICT_VERTS / totalNonGroundVerts : 1;
+
+  const parts: PreparedDistrictTemplate['parts'] = [];
+  const box = new THREE.Box3();
+  const size = new THREE.Vector3();
+
+  for (let e = 0; e < mergedEntries.length; e++) {
+    const entry = mergedEntries[e];
+    for (let j = 0; j < entry.geos.length; j++) {
+      let partGeo = entry.geos[j];
+      const rawVerts = partGeo.attributes.position?.count ?? 0;
+      if (!entry.isGroundOrRoad && rawVerts > 1200) {
+        const proportionalLimit =
+          districtRatio < 1 ? Math.max(900, Math.floor(rawVerts * districtRatio)) : MAX_BUCKET_VERTS;
+        const cap = Math.min(MAX_BUCKET_VERTS, proportionalLimit);
+        if (rawVerts > cap) {
+          partGeo = simplifyOverdenseGeometry(partGeo, cap);
+        }
       }
       if (needsTranslate) {
         partGeo.translate(offsetX, offsetY, offsetZ);
@@ -886,13 +921,13 @@ async function parseAndBakeTemplate(
       const castShadow =
         !isSoftwareGl &&
         !isMobile &&
-        !bucket.isGroundOrRoad &&
+        !entry.isGroundOrRoad &&
         height >= 1.8 &&
         maxHoriz < 140;
 
       parts.push({
         geometry: partGeo,
-        material: bucket.material,
+        material: entry.material,
         castShadow,
         receiveShadow: true,
       });
@@ -1013,9 +1048,9 @@ function addLocalEdgeCompletionProps(
 
 interface SkylineLodKit {
   boxGeo: THREE.BoxGeometry;
-  roofGeo: THREE.ConeGeometry;
   tarMat: THREE.MeshStandardMaterial;
   glassMat: THREE.MeshStandardMaterial;
+  towerMat: THREE.MeshStandardMaterial;
   paletteMats: THREE.MeshStandardMaterial[];
   roofMats: THREE.MeshStandardMaterial[];
   mountainMat: THREE.MeshStandardMaterial;
@@ -1023,44 +1058,72 @@ interface SkylineLodKit {
   dispose: () => void;
 }
 
-function createSkylineLodKit(): SkylineLodKit {
+function createSkylineLodKit(textures?: WorldTextureSet): SkylineLodKit {
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-  const roofGeo = new THREE.ConeGeometry(0.72, 1, 4);
-  roofGeo.rotateY(Math.PI / 4);
 
-  const tarMat = new THREE.MeshStandardMaterial({ color: 0x373b42, roughness: 0.88, metalness: 0.04 });
+  const tarMat = new THREE.MeshStandardMaterial({
+    map: textures?.urbanTarFloor ?? null,
+    color: textures ? 0xffffff : 0x373b42,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x6ba7d4,
+    map: textures?.towerFacadeMap ?? null,
+    color: 0xaed2ed,
     roughness: 0.25,
     metalness: 0.55,
     envMapIntensity: 0.6,
   });
-  const mountainMat = new THREE.MeshStandardMaterial({ color: 0x3b6334, roughness: 0.9, metalness: 0.02 });
+  const towerMat = new THREE.MeshStandardMaterial({
+    map: textures?.towerFacadeMap ?? null,
+    color: 0xd8e4ef,
+    roughness: 0.36,
+    metalness: 0.44,
+    envMapIntensity: 0.45,
+  });
+  const mountainMat = new THREE.MeshStandardMaterial({
+    map: textures?.grassTerrain ?? null,
+    color: textures ? 0xd9e0c8 : 0x4b6334,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
   const laneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, metalness: 0.05 });
 
   const wallColors = [0xebe5da, 0xd4dbe3, 0xe8c7a8, 0xb8d4e8, 0xd4c2b2, 0xe5b899, 0xc7d2de];
   const roofColors = [0x9e4b38, 0x454e59, 0x6b4f3b, 0x35586c];
   const paletteMats = wallColors.map(
-    (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.78, metalness: 0.08 }),
+    (hex) =>
+      new THREE.MeshStandardMaterial({
+        map: textures?.stuccoWall ?? null,
+        color: hex,
+        roughness: 0.82,
+        metalness: 0.05,
+      }),
   );
   const roofMats = roofColors.map(
-    (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.82, metalness: 0.06 }),
+    (hex, idx) =>
+      new THREE.MeshStandardMaterial({
+        map: idx === 0 ? textures?.clayRoofTiles ?? null : textures?.corrugatedMetal ?? null,
+        color: idx === 0 && textures ? 0xffffff : hex,
+        roughness: 0.84,
+        metalness: 0.08,
+      }),
   );
 
   return {
     boxGeo,
-    roofGeo,
     tarMat,
     glassMat,
+    towerMat,
     paletteMats,
     roofMats,
     mountainMat,
     laneMat,
     dispose: () => {
       boxGeo.dispose();
-      roofGeo.dispose();
       tarMat.dispose();
       glassMat.dispose();
+      towerMat.dispose();
       mountainMat.dispose();
       laneMat.dispose();
       paletteMats.forEach((m) => m.dispose());
@@ -1137,7 +1200,7 @@ function createSkylineLodGroup(
     return g;
   }
 
-  // Subtle dark tar pad under district
+  // Dark tar urban pad under district
   addBox(spanX * 0.94, 0.24, spanZ * 0.94, 0, 0.12, 0, kit.tarMat);
 
   if (isSkyscraper) {
@@ -1152,33 +1215,29 @@ function createSkylineLodGroup(
         const bd = (spanZ / rows) * (0.48 + ((seed + 1) % 3) * 0.08);
         const baseH =
           spec.dedupeKey === 'city_building' || spec.dedupeKey === 'free_london_skyscraper'
-            ? 85
-            : 32;
+            ? 92
+            : 38;
         const bh = baseH + (seed % 5) * 18;
-        const wallMat = kit.paletteMats[seed % kit.paletteMats.length];
+        const wallMat = seed % 2 === 0 ? kit.towerMat : kit.paletteMats[seed % kit.paletteMats.length];
         addBox(bw, bh, bd, bx, bh * 0.5, bz, wallMat);
-        // Daylight glass crown accent band
-        addBox(bw * 1.01, bh * 0.22, bd * 1.01, bx, bh * 0.74, bz, kit.glassMat);
+        addBox(bw * 0.82, 4.2, bd * 0.82, bx, bh + 2.1, bz, kit.roofMats[seed % kit.roofMats.length]);
       }
     }
     return g;
   }
 
-  // Enlarged Houses / Shops / Lofts / Garages silhouette (bright warm facade + pitched/modern roof)
+  // Realistic stepped stucco/clay-roof commercial & residential silhouette (No cartoon cones!)
   const wallMat = kit.paletteMats[index % kit.paletteMats.length];
   const altWallMat = kit.paletteMats[(index + 2) % kit.paletteMats.length];
   const roofMat = kit.roofMats[index % kit.roofMats.length];
-  const bw = spanX * 0.62;
-  const bd = spanZ * 0.56;
-  const bh = Math.min(26, Math.max(12, Math.min(spanX, spanZ) * 0.16));
+  const bw = spanX * 0.64;
+  const bd = spanZ * 0.58;
+  const bh = Math.min(28, Math.max(13, Math.min(spanX, spanZ) * 0.17));
   addBox(bw, bh, bd, -bw * 0.08, bh * 0.5, 0, wallMat);
-  addBox(bw * 0.44, bh * 0.78, bd * 0.74, bw * 0.44, bh * 0.39, bd * 0.08, altWallMat);
-  addBox(bw * 0.88, bh * 0.24, bd * 1.02, -bw * 0.08, bh * 0.62, 0, kit.glassMat);
-
-  const roofMesh = new THREE.Mesh(kit.roofGeo, roofMat);
-  roofMesh.scale.set(bw * 1.08, bh * 0.48, bd * 1.08);
-  roofMesh.position.set(-bw * 0.08, bh + bh * 0.24, 0);
-  g.add(roofMesh);
+  addBox(bw * 0.46, bh * 0.82, bd * 0.76, bw * 0.44, bh * 0.41, bd * 0.08, altWallMat);
+  addBox(bw * 0.9, bh * 0.24, bd * 1.02, -bw * 0.08, bh * 0.62, 0, kit.glassMat);
+  addBox(bw * 1.05, 1.4, bd * 1.05, -bw * 0.08, bh + 0.7, 0, roofMat);
+  addBox(bw * 0.76, 1.6, bd * 0.76, -bw * 0.08, bh + 2.1, 0, roofMat);
 
   return g;
 }
@@ -1214,6 +1273,7 @@ export function streamCustomDistricts(
     initialFocusZ,
     maxAnisotropy,
     isSoftwareGl,
+    textures,
     onDistrictReady,
     onProgress,
     onByteProgress,
@@ -1242,11 +1302,11 @@ export function streamCustomDistricts(
   loader.setCrossOrigin('anonymous');
 
   // CPM-style 2-Tier Streaming: lightweight skyline silhouettes far away, full detailed GLB near camera
-  const MOUNT_RADIUS = isIOS ? 850 : isMobile || isSoftwareGl ? 1050 : 1650;
-  const UNLOAD_RADIUS = isIOS ? 1150 : isMobile || isSoftwareGl ? 1400 : 2200;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 8 : isMobile || isSoftwareGl ? 12 : 22;
+  const MOUNT_RADIUS = isIOS ? 820 : isMobile || isSoftwareGl ? 1050 : 1650;
+  const UNLOAD_RADIUS = isIOS ? 1120 : isMobile || isSoftwareGl ? 1380 : 2150;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 6 : isMobile || isSoftwareGl ? 9 : 16;
 
-  const skylineKit = createSkylineLodKit();
+  const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const spec = CUSTOM_DISTRICTS[i];

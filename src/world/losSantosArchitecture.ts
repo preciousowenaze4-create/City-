@@ -334,22 +334,22 @@ export function buildLosSantosAssetKit(
     });
     disposables.push(trunkMat, frondMat, drySkirtMat);
 
-    // Gently curved slender trunk via TubeGeometry
+    // Gently curved slender tall trunk via TubeGeometry (~21.5m tall!)
     const trunkCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0.18, 4.5, 0.08),
-      new THREE.Vector3(0.42, 9.5, -0.1),
-      new THREE.Vector3(0.28, 14.5, 0.06),
+      new THREE.Vector3(0.24, 6.8, 0.1),
+      new THREE.Vector3(0.56, 14.2, -0.14),
+      new THREE.Vector3(0.38, 21.5, 0.08),
     ]);
-    const trunkGeo = new THREE.TubeGeometry(trunkCurve, 14, 0.28, 8, false);
+    const trunkGeo = new THREE.TubeGeometry(trunkCurve, 14, 0.38, 8, false);
     // Taper trunk smoothly from bottom to top
     const pos = trunkGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
-      const t = THREE.MathUtils.clamp(y / 14.5, 0, 1);
-      const taper = THREE.MathUtils.lerp(1.35, 0.58, t);
-      const cx = THREE.MathUtils.lerp(0, 0.28, t);
-      const cz = THREE.MathUtils.lerp(0, 0.06, t);
+      const t = THREE.MathUtils.clamp(y / 21.5, 0, 1);
+      const taper = THREE.MathUtils.lerp(1.38, 0.58, t);
+      const cx = THREE.MathUtils.lerp(0, 0.38, t);
+      const cz = THREE.MathUtils.lerp(0, 0.08, t);
       pos.setX(i, cx + (pos.getX(i) - cx) * taper);
       pos.setZ(i, cz + (pos.getZ(i) - cz) * taper);
     }
@@ -359,25 +359,25 @@ export function buildLosSantosAssetKit(
     g.add(trunk);
 
     // Dry golden palm frond skirt just beneath green crown
-    const skirtGeo = new THREE.ConeGeometry(0.95, 1.3, 8);
+    const skirtGeo = new THREE.ConeGeometry(1.25, 1.75, 8);
     disposables.push(skirtGeo);
     const skirt = new THREE.Mesh(skirtGeo, drySkirtMat);
-    skirt.position.set(0.28, 13.7, 0.06);
+    skirt.position.set(0.38, 20.4, 0.08);
     g.add(skirt);
 
     // 14 Arching California Fan Palm Fronds
     const frondShape = new THREE.Shape();
     frondShape.moveTo(0, 0);
-    frondShape.quadraticCurveTo(0.85, 1.3, 0.45, 2.7);
-    frondShape.lineTo(0, 3.2);
-    frondShape.lineTo(-0.45, 2.7);
-    frondShape.quadraticCurveTo(-0.85, 1.3, 0, 0);
+    frondShape.quadraticCurveTo(1.15, 1.75, 0.62, 3.65);
+    frondShape.lineTo(0, 4.35);
+    frondShape.lineTo(-0.62, 3.65);
+    frondShape.quadraticCurveTo(-1.15, 1.75, 0, 0);
     const frondGeo = new THREE.ShapeGeometry(frondShape, 5);
     // Bend frond gently downward along length
     const fPos = frondGeo.attributes.position;
     for (let i = 0; i < fPos.count; i++) {
       const fy = fPos.getY(i);
-      fPos.setZ(i, -0.18 * fy * fy);
+      fPos.setZ(i, -0.14 * fy * fy);
     }
     frondGeo.computeVertexNormals();
     disposables.push(frondGeo);
@@ -386,7 +386,7 @@ export function buildLosSantosAssetKit(
       const yaw = (i / 14) * Math.PI * 2 + (i % 2) * 0.15;
       const pitch = i % 2 === 0 ? 1.15 : 0.72;
       const frond = new THREE.Mesh(frondGeo, frondMat);
-      frond.position.set(0.28, 14.45, 0.06);
+      frond.position.set(0.38, 21.4, 0.08);
       frond.rotation.order = 'YXZ';
       frond.rotation.y = yaw;
       frond.rotation.x = pitch;
@@ -584,25 +584,25 @@ export function buildLosSantosAssetKit(
       metalness: 0.1,
       envMapIntensity: 0.25,
     });
-    const colGeo = new THREE.BoxGeometry(0.65, 8.8, 0.65);
-    const beamGeo = new THREE.BoxGeometry(36.8, 0.95, 0.8);
-    const signGeo = new THREE.BoxGeometry(11.5, 2.75, 0.24);
+    const colGeo = new THREE.BoxGeometry(0.75, 9.4, 0.75);
+    const beamGeo = new THREE.BoxGeometry(47.6, 1.05, 0.85);
+    const signGeo = new THREE.BoxGeometry(13.5, 3.15, 0.24);
     disposables.push(signTex, signFaceMat, colGeo, beamGeo, signGeo);
 
-    [-18.0, 18.0].forEach((cx) => {
+    [-23.6, 23.6].forEach((cx) => {
       const col = new THREE.Mesh(colGeo, flutedSteelMat);
-      col.position.set(cx, 4.4, 0);
+      col.position.set(cx, 4.7, 0);
       g.add(col);
     });
     const topBeam = new THREE.Mesh(beamGeo, flutedSteelMat);
-    topBeam.position.set(0, 8.45, 0);
+    topBeam.position.set(0, 9.0, 0);
     const lowBeam = new THREE.Mesh(beamGeo, darkMetalMat);
-    lowBeam.position.set(0, 7.25, 0);
+    lowBeam.position.set(0, 7.75, 0);
     g.add(topBeam, lowBeam);
 
-    [-7.2, 7.2].forEach((sx) => {
+    [-8.5, 8.5].forEach((sx) => {
       const sign = new THREE.Mesh(signGeo, signFaceMat);
-      sign.position.set(sx, 7.85, 0.46);
+      sign.position.set(sx, 8.38, 0.48);
       g.add(sign);
     });
     return g;

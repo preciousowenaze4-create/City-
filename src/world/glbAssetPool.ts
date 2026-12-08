@@ -24,6 +24,21 @@ export interface WorldAssetBundle {
   walkerPerson: AnimatedPersonTemplate;
   workerPerson: AnimatedPersonTemplate;
   casualPerson: AnimatedPersonTemplate;
+  ghHouse2Story: THREE.Group;
+  ghTownhouse: THREE.Group;
+  ghApartment: THREE.Group;
+  ghSkyscraper: THREE.Group;
+  ghModernHouse: THREE.Group;
+  ghVilla: THREE.Group;
+  ghMall: THREE.Group;
+  ghChalet: THREE.Group;
+  ghDesertVilla: THREE.Group;
+  ghSnowPine: THREE.Group;
+  ghIceberg: THREE.Group;
+  ghCactus: THREE.Group;
+  ghDesertRock: THREE.Group;
+  ghBush: THREE.Group;
+  ghBridge: THREE.Group;
   dispose: () => void;
 }
 
@@ -150,7 +165,7 @@ export async function loadWorldAssets(
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
 
-  const totalAssets = 17;
+  const totalAssets = 32;
   let completedAssets = 0;
   const loadOne = async (url: string) => {
     while (true) {
@@ -201,6 +216,21 @@ export async function loadWorldAssets(
     walkerGltf,
     workerGltf,
     casualGltf,
+    ghHouse2StoryGltf,
+    ghTownhouseGltf,
+    ghApartmentGltf,
+    ghSkyscraperGltf,
+    ghModernHouseGltf,
+    ghVillaGltf,
+    ghMallGltf,
+    ghChaletGltf,
+    ghDesertVillaGltf,
+    ghSnowPineGltf,
+    ghIcebergGltf,
+    ghCactusGltf,
+    ghDesertRockGltf,
+    ghBushGltf,
+    ghBridgeGltf,
   ] = await Promise.all([
     loadOne('/models/tree_common.glb'),
     loadOne('/models/tree_oak.glb'),
@@ -219,31 +249,63 @@ export async function loadWorldAssets(
     loadOne('/models/person_walk.glb'),
     loadOne('/models/person_worker.glb'),
     loadOne('/models/person_casual.glb'),
+    loadOne('/models/gh_house_2story.glb'),
+    loadOne('/models/gh_townhouse.glb'),
+    loadOne('/models/gh_apartment.glb'),
+    loadOne('/models/gh_skyscraper.glb'),
+    loadOne('/models/gh_modern_house.glb'),
+    loadOne('/models/gh_villa.glb'),
+    loadOne('/models/gh_mall.glb'),
+    loadOne('/models/gh_chalet.glb'),
+    loadOne('/models/gh_desert_villa.glb'),
+    loadOne('/models/gh_snow_pine.glb'),
+    loadOne('/models/gh_iceberg.glb'),
+    loadOne('/models/gh_cactus.glb'),
+    loadOne('/models/gh_desert_rock.glb'),
+    loadOne('/models/gh_bush.glb'),
+    loadOne('/models/gh_bridge.glb'),
   ]);
 
   draco.dispose();
 
   const trees = [
-    normalizeStaticModel(treeCommon.scene, 10.6, 0.14),
-    normalizeStaticModel(treeOak.scene, 11.4, 0.14),
-    normalizeStaticModel(treeBirch.scene, 12.0, 0.14),
+    normalizeStaticModel(treeCommon.scene, 19.5, 0.14),
+    normalizeStaticModel(treeOak.scene, 21.0, 0.14),
+    normalizeStaticModel(treeBirch.scene, 22.5, 0.14),
   ];
 
-  const normPalm = normalizeStaticModel(palmTree.scene, 10.5, 0.16);
+  const normPalm = normalizeStaticModel(palmTree.scene, 19.0, 0.16);
 
   const bushes = [
-    normalizeStaticModel(bushGreen.scene, 1.55, 0.14),
-    normalizeStaticModel(bushBerries.scene, 1.65, 0.14),
+    normalizeStaticModel(bushGreen.scene, 2.2, 0.14),
+    normalizeStaticModel(bushBerries.scene, 2.3, 0.14),
   ];
 
   const normFenceUrban = normalizeStaticModel(fenceUrban.scene, 2.3, 0.25);
   const normFenceWood = normalizeStaticModel(fenceWood.scene, 1.4, 0.16);
-  const normRockBoulder = normalizeStaticModel(rockBoulder.scene, 2.4, 0.16);
-  const normStreetlight = normalizeStaticModel(streetlight.scene, 7.2, 0.35);
-  const normTrafficLight = normalizeStaticModel(trafficLight.scene, 5.8, 0.35);
-  const normSignStop = normalizeStaticModel(signStop.scene, 3.2, 0.3);
+  const normRockBoulder = normalizeStaticModel(rockBoulder.scene, 2.8, 0.16);
+  const normStreetlight = normalizeStaticModel(streetlight.scene, 8.2, 0.35);
+  const normTrafficLight = normalizeStaticModel(trafficLight.scene, 6.2, 0.35);
+  const normSignStop = normalizeStaticModel(signStop.scene, 3.4, 0.3);
   const normGasCan = normalizeStaticModel(gasCan.scene, 0.65, 0.25);
   const normTrashcan = normalizeStaticModel(trashcan.scene, 1.05, 0.25);
+
+  // Normalized Real CC0 GitHub GLB Models at CPM Scale
+  const ghHouse2Story = normalizeStaticModel(ghHouse2StoryGltf.scene, 14.5, 0.26);
+  const ghTownhouse = normalizeStaticModel(ghTownhouseGltf.scene, 18.5, 0.26);
+  const ghApartment = normalizeStaticModel(ghApartmentGltf.scene, 38.0, 0.28);
+  const ghSkyscraper = normalizeStaticModel(ghSkyscraperGltf.scene, 86.0, 0.34);
+  const ghModernHouse = normalizeStaticModel(ghModernHouseGltf.scene, 12.5, 0.26);
+  const ghVilla = normalizeStaticModel(ghVillaGltf.scene, 13.5, 0.26);
+  const ghMall = normalizeStaticModel(ghMallGltf.scene, 22.0, 0.28);
+  const ghChalet = normalizeStaticModel(ghChaletGltf.scene, 15.5, 0.24);
+  const ghDesertVilla = normalizeStaticModel(ghDesertVillaGltf.scene, 14.5, 0.24);
+  const ghSnowPine = normalizeStaticModel(ghSnowPineGltf.scene, 22.0, 0.18);
+  const ghIceberg = normalizeStaticModel(ghIcebergGltf.scene, 28.0, 0.28);
+  const ghCactus = normalizeStaticModel(ghCactusGltf.scene, 8.5, 0.16);
+  const ghDesertRock = normalizeStaticModel(ghDesertRockGltf.scene, 7.5, 0.18);
+  const ghBush = normalizeStaticModel(ghBushGltf.scene, 2.8, 0.14);
+  const ghBridge = normalizeStaticModel(ghBridgeGltf.scene, 42.0, 0.3);
 
   const walkerPerson = normalizeSkinnedTemplate(
     walkerGltf.scene,
@@ -276,6 +338,21 @@ export async function loadWorldAssets(
     walkerPerson,
     workerPerson,
     casualPerson,
+    ghHouse2Story,
+    ghTownhouse,
+    ghApartment,
+    ghSkyscraper,
+    ghModernHouse,
+    ghVilla,
+    ghMall,
+    ghChalet,
+    ghDesertVilla,
+    ghSnowPine,
+    ghIceberg,
+    ghCactus,
+    ghDesertRock,
+    ghBush,
+    ghBridge,
     dispose: () => {
       [
         ...trees,
@@ -292,6 +369,21 @@ export async function loadWorldAssets(
         walkerPerson.scene,
         workerPerson.scene,
         casualPerson.scene,
+        ghHouse2Story,
+        ghTownhouse,
+        ghApartment,
+        ghSkyscraper,
+        ghModernHouse,
+        ghVilla,
+        ghMall,
+        ghChalet,
+        ghDesertVilla,
+        ghSnowPine,
+        ghIceberg,
+        ghCactus,
+        ghDesertRock,
+        ghBush,
+        ghBridge,
       ].forEach(disposeHierarchy);
     },
   };

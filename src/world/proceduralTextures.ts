@@ -9,6 +9,8 @@ export interface WorldTextureSet {
   cobblestoneYard: THREE.CanvasTexture;
   grassTerrain: THREE.CanvasTexture;
   urbanTarFloor: THREE.CanvasTexture;
+  drySandTerrain: THREE.CanvasTexture;
+  iceSnowTerrain: THREE.CanvasTexture;
   wetVillageGround: THREE.CanvasTexture;
   footballTurf: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
@@ -343,6 +345,63 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   }
   const urbanTarFloor = finalizeTexture(tarCanvas, anisotropy, 220, 220);
   all.push(urbanTarFloor);
+
+  // 6c. Sun-Baked Dry Sand Terrain (Wind-rippled desert sand & warm ochre grit)
+  const sdCanvas = document.createElement('canvas');
+  sdCanvas.width = 512;
+  sdCanvas.height = 512;
+  const sdCtx = sdCanvas.getContext('2d')!;
+  sdCtx.fillStyle = '#d8b778';
+  sdCtx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 8) {
+    const shade = (y / 8) % 2 === 0 ? 'rgba(246, 224, 178, 0.16)' : 'rgba(156, 122, 74, 0.14)';
+    sdCtx.fillStyle = shade;
+    sdCtx.fillRect(0, y, 512, 4);
+  }
+  for (let i = 0; i < 36000; i++) {
+    const mod = (i * 23) % 5;
+    sdCtx.fillStyle =
+      mod === 0
+        ? 'rgba(255, 240, 208, 0.18)'
+        : mod === 1
+          ? 'rgba(138, 102, 58, 0.14)'
+          : 'rgba(196, 162, 106, 0.12)';
+    sdCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 2);
+  }
+  const drySandTerrain = finalizeTexture(sdCanvas, anisotropy, 220, 220);
+  all.push(drySandTerrain);
+
+  // 6d. Crisp Frostpeak Glacial Ice & Packed Snow Sheet
+  const icCanvas = document.createElement('canvas');
+  icCanvas.width = 512;
+  icCanvas.height = 512;
+  const icCtx = icCanvas.getContext('2d')!;
+  icCtx.fillStyle = '#e4f0f8';
+  icCtx.fillRect(0, 0, 512, 512);
+  for (let p = 0; p < 110; p++) {
+    const ix = (p * 179) % 512;
+    const iy = (p * 307) % 512;
+    icCtx.fillStyle = p % 2 === 0 ? 'rgba(186, 224, 248, 0.36)' : 'rgba(255, 255, 255, 0.5)';
+    icCtx.beginPath();
+    icCtx.ellipse(ix, iy, 28 + (p % 26), 14 + (p % 18), p * 0.4, 0, Math.PI * 2);
+    icCtx.fill();
+  }
+  icCtx.strokeStyle = 'rgba(125, 185, 225, 0.42)';
+  icCtx.lineWidth = 1.6;
+  for (let c = 0; c < 14; c++) {
+    let cx = (c * 149) % 512;
+    let cy = (c * 263) % 512;
+    icCtx.beginPath();
+    icCtx.moveTo(cx, cy);
+    for (let s = 0; s < 4; s++) {
+      cx += ((s * 61 + c * 23) % 76) - 34;
+      cy += ((s * 43 + c * 17) % 66) - 30;
+      icCtx.lineTo(cx, cy);
+    }
+    icCtx.stroke();
+  }
+  const iceSnowTerrain = finalizeTexture(icCanvas, anisotropy, 220, 220);
+  all.push(iceSnowTerrain);
 
   // 7. Rainy Season Mud & Wet Earth Texture
   const wvCanvas = document.createElement('canvas');
@@ -797,6 +856,8 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     cobblestoneYard,
     grassTerrain,
     urbanTarFloor,
+    drySandTerrain,
+    iceSnowTerrain,
     wetVillageGround,
     footballTurf,
     bark,
