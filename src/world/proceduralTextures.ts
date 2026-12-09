@@ -9,6 +9,8 @@ export interface WorldTextureSet {
   cobblestoneYard: THREE.CanvasTexture;
   grassTerrain: THREE.CanvasTexture;
   urbanTarFloor: THREE.CanvasTexture;
+  asphaltNormalMap: THREE.Texture;
+  asphaltRoughMap: THREE.Texture;
   drySandTerrain: THREE.CanvasTexture;
   iceSnowTerrain: THREE.CanvasTexture;
   wetVillageGround: THREE.CanvasTexture;
@@ -61,56 +63,69 @@ function paintRealisticAsphalt(
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, w, h);
 
-  // Sun-baked stone mineral aggregate grain + warm dust speckles
-  for (let i = 0; i < 46000; i++) {
+  // Weathered darker repaired asphalt patch slabs (GTA V street wear!)
+  for (let p = 0; p < 7; p++) {
+    const px = (p * 173 + 31) % Math.max(1, w - 96);
+    const py = (p * 269 + 47) % Math.max(1, h - 72);
+    const pw = 48 + ((p * 29) % 72);
+    const ph = 34 + ((p * 41) % 64);
+    ctx.fillStyle = p % 2 === 0 ? 'rgba(22, 25, 30, 0.24)' : 'rgba(64, 68, 74, 0.18)';
+    ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = 'rgba(10, 12, 15, 0.48)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px, py, pw, ph);
+  }
+
+  // Coarse stone mineral aggregate grain + grit
+  for (let i = 0; i < 48000; i++) {
     const x = (i * 7919) % w;
     const y = (i * 104729) % h;
     const mod = (i * 31) % 6;
     ctx.fillStyle =
       mod === 0
-        ? 'rgba(245, 232, 210, 0.06)'
+        ? 'rgba(210, 214, 222, 0.075)'
         : mod === 1
-          ? 'rgba(200, 208, 218, 0.045)'
+          ? 'rgba(165, 170, 178, 0.055)'
           : mod === 2
-            ? 'rgba(130, 110, 88, 0.05)'
-            : 'rgba(12, 14, 18, 0.14)';
+            ? 'rgba(115, 108, 98, 0.06)'
+            : 'rgba(10, 12, 16, 0.18)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Warm sun-baked gutter dust near curbs (matching GTA Vespucci streets)
-  const topDust = ctx.createLinearGradient(0, 0, 0, h * 0.12);
-  topDust.addColorStop(0, 'rgba(155, 132, 102, 0.36)');
-  topDust.addColorStop(1, 'rgba(155, 132, 102, 0)');
+  // Sun-baked gutter dust near curbs
+  const topDust = ctx.createLinearGradient(0, 0, 0, h * 0.1);
+  topDust.addColorStop(0, 'rgba(130, 120, 106, 0.3)');
+  topDust.addColorStop(1, 'rgba(130, 120, 106, 0)');
   ctx.fillStyle = topDust;
-  ctx.fillRect(0, 0, w, h * 0.12);
+  ctx.fillRect(0, 0, w, h * 0.1);
 
-  const botDust = ctx.createLinearGradient(0, h * 0.88, 0, h);
-  botDust.addColorStop(0, 'rgba(155, 132, 102, 0)');
-  botDust.addColorStop(1, 'rgba(155, 132, 102, 0.36)');
+  const botDust = ctx.createLinearGradient(0, h * 0.9, 0, h);
+  botDust.addColorStop(0, 'rgba(130, 120, 106, 0)');
+  botDust.addColorStop(1, 'rgba(130, 120, 106, 0.3)');
   ctx.fillStyle = botDust;
-  ctx.fillRect(0, h * 0.88, w, h * 0.12);
+  ctx.fillRect(0, h * 0.9, w, h * 0.1);
 
-  // Tire-wear grooves
+  // Dark tire-wear grooves down active lanes
   const tireStrips = [0.18, 0.32, 0.68, 0.82];
   for (const frac of tireStrips) {
-    const grad = ctx.createLinearGradient(0, h * (frac - 0.04), 0, h * (frac + 0.04));
-    grad.addColorStop(0, 'rgba(14, 16, 20, 0)');
-    grad.addColorStop(0.5, 'rgba(14, 16, 20, 0.22)');
-    grad.addColorStop(1, 'rgba(14, 16, 20, 0)');
+    const grad = ctx.createLinearGradient(0, h * (frac - 0.045), 0, h * (frac + 0.045));
+    grad.addColorStop(0, 'rgba(12, 14, 18, 0)');
+    grad.addColorStop(0.5, 'rgba(12, 14, 18, 0.28)');
+    grad.addColorStop(1, 'rgba(12, 14, 18, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, h * (frac - 0.04), w, h * 0.08);
+    ctx.fillRect(0, h * (frac - 0.045), w, h * 0.09);
   }
 
-  // Tar repair cracks
-  ctx.strokeStyle = 'rgba(14, 16, 20, 0.38)';
-  ctx.lineWidth = 1.6;
-  for (let c = 0; c < 12; c++) {
+  // Deep tar-sealed branching cracks
+  ctx.strokeStyle = 'rgba(10, 12, 16, 0.56)';
+  ctx.lineWidth = 2.0;
+  for (let c = 0; c < 18; c++) {
     let cx = (c * 193) % w;
     let cy = (c * 317) % h;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    for (let s = 0; s < 5; s++) {
-      cx += ((s * 53 + c * 17) % 60) - 20;
+    for (let s = 0; s < 6; s++) {
+      cx += ((s * 53 + c * 17) % 58) - 20;
       cy += ((s * 37 + c * 29) % 44) - 22;
       ctx.lineTo(cx, cy);
     }
@@ -120,13 +135,29 @@ function paintRealisticAsphalt(
 
 export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const all: THREE.Texture[] = [];
+  const texLoader = new THREE.TextureLoader();
+
+  // Real Poly Haven 1K Weathered Asphalt Normal & Roughness maps for photorealistic GTA ground/road lighting
+  const asphaltNormalMap = texLoader.load('/models/textures/asphalt_pit_lane_nor_gl_1k.jpg');
+  asphaltNormalMap.wrapS = THREE.RepeatWrapping;
+  asphaltNormalMap.wrapT = THREE.RepeatWrapping;
+  asphaltNormalMap.repeat.set(1100, 1100);
+  asphaltNormalMap.anisotropy = anisotropy;
+  all.push(asphaltNormalMap);
+
+  const asphaltRoughMap = texLoader.load('/models/textures/asphalt_pit_lane_rough_1k.jpg');
+  asphaltRoughMap.wrapS = THREE.RepeatWrapping;
+  asphaltRoughMap.wrapT = THREE.RepeatWrapping;
+  asphaltRoughMap.repeat.set(1100, 1100);
+  asphaltRoughMap.anisotropy = anisotropy;
+  all.push(asphaltRoughMap);
 
   // 1. Grand 4-Lane Expressway Asphalt
   const hwCanvas = document.createElement('canvas');
   hwCanvas.width = 1024;
   hwCanvas.height = 1024;
   const hwCtx = hwCanvas.getContext('2d')!;
-  paintRealisticAsphalt(hwCtx, 1024, 1024, '#43464b');
+  paintRealisticAsphalt(hwCtx, 1024, 1024, '#3c3f45');
 
   hwCtx.fillStyle = '#ede8dc';
   hwCtx.fillRect(0, 26, 1024, 12);
@@ -144,12 +175,21 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const highwayAsphalt = finalizeTexture(hwCanvas, anisotropy, 68, 1);
   all.push(highwayAsphalt);
 
-  // 2. Los Santos Street Asphalt (double-yellow centerlines like IMG_6043!)
+  // 2. Los Santos Street Asphalt (double-yellow centerlines + manhole cover + cracked tar)
   const stCanvas = document.createElement('canvas');
   stCanvas.width = 512;
   stCanvas.height = 512;
   const stCtx = stCanvas.getContext('2d')!;
-  paintRealisticAsphalt(stCtx, 512, 512, '#494c51');
+  paintRealisticAsphalt(stCtx, 512, 512, '#41454b');
+
+  // Iron storm drain grate / manhole cover detail in outer lane
+  stCtx.fillStyle = '#25282e';
+  stCtx.beginPath();
+  stCtx.arc(380, 385, 16, 0, Math.PI * 2);
+  stCtx.fill();
+  stCtx.strokeStyle = '#15181c';
+  stCtx.lineWidth = 3;
+  stCtx.stroke();
 
   stCtx.fillStyle = 'rgba(235, 228, 214, 0.72)';
   stCtx.fillRect(0, 18, 512, 6);
@@ -195,7 +235,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   cwCanvas.width = 256;
   cwCanvas.height = 256;
   const cwCtx = cwCanvas.getContext('2d')!;
-  cwCtx.fillStyle = '#474a4f';
+  cwCtx.fillStyle = '#3f4348';
   cwCtx.fillRect(0, 0, 256, 256);
   cwCtx.fillStyle = '#ede8dc';
   for (let y = 12; y < 256; y += 42) {
@@ -204,32 +244,30 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const crosswalk = finalizeTexture(cwCanvas, anisotropy, 1, 1);
   all.push(crosswalk);
 
-  // 4. Sun-Baked California Concrete Sidewalk Paving Slabs (warm sand-tan concrete!)
+  // 4. Sun-Baked California Concrete Sidewalk Paving Slabs
   const swCanvas = document.createElement('canvas');
   swCanvas.width = 512;
   swCanvas.height = 512;
   const swCtx = swCanvas.getContext('2d')!;
-  swCtx.fillStyle = '#c9b79c';
+  swCtx.fillStyle = '#b9ad99';
   swCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 12000; i++) {
+  for (let i = 0; i < 16000; i++) {
     swCtx.fillStyle =
       i % 3 === 0
-        ? 'rgba(255, 246, 228, 0.08)'
+        ? 'rgba(255, 248, 235, 0.08)'
         : i % 3 === 1
-          ? 'rgba(110, 92, 68, 0.09)'
-          : 'rgba(80, 68, 52, 0.06)';
+          ? 'rgba(92, 82, 68, 0.1)'
+          : 'rgba(65, 58, 48, 0.08)';
     swCtx.fillRect((i * 4999) % 512, (i * 8821) % 512, 2, 2);
   }
-  // Subtle sidewalk grime patches & leaf specks
-  for (let p = 0; p < 18; p++) {
+  // Subtle sidewalk grime patches & cracks
+  for (let p = 0; p < 16; p++) {
     const gx = (p * 173 + 30) % 480;
     const gy = (p * 257 + 25) % 480;
-    swCtx.fillStyle = 'rgba(92, 78, 58, 0.14)';
-    swCtx.beginPath();
-    swCtx.ellipse(gx, gy, 18 + (p % 15), 10 + (p % 10), p * 0.7, 0, Math.PI * 2);
-    swCtx.fill();
+    swCtx.fillStyle = 'rgba(72, 64, 52, 0.14)';
+    swCtx.fillRect(gx, gy, 24 + (p % 18), 16 + (p % 14));
   }
-  swCtx.strokeStyle = 'rgba(72, 60, 44, 0.45)';
+  swCtx.strokeStyle = 'rgba(56, 48, 38, 0.48)';
   swCtx.lineWidth = 3;
   for (let p = 0; p <= 512; p += 64) {
     swCtx.beginPath();
@@ -271,80 +309,104 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const cobblestoneYard = finalizeTexture(cbCanvas, anisotropy, 8, 8);
   all.push(cobblestoneYard);
 
-  // 6. Sun-Baked California Coastal & Chaparral Grass (matching IMG_6044 median!)
+  // 6. Deep Forest Pine Needle & Rocky Moss Soil (Zero polka dots! Sharp 24m tiling!)
   const grCanvas = document.createElement('canvas');
   grCanvas.width = 512;
   grCanvas.height = 512;
   const grCtx = grCanvas.getContext('2d')!;
-  grCtx.fillStyle = '#5b6b33';
+  grCtx.fillStyle = '#333d28';
   grCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 360; i++) {
-    const bx = (i * 353) % 512;
-    const by = (i * 617) % 512;
-    grCtx.fillStyle =
-      i % 3 === 0
-        ? 'rgba(116, 102, 58, 0.28)'
-        : i % 3 === 1
-          ? 'rgba(64, 88, 34, 0.34)'
-          : 'rgba(128, 134, 58, 0.24)';
-    grCtx.beginPath();
-    grCtx.arc(bx, by, 14 + (i % 18), 0, Math.PI * 2);
-    grCtx.fill();
+  const forestSpecks = ['#3b472d', '#293121', '#455034', '#4d4434', '#2f3728'];
+  for (let i = 0; i < 48000; i++) {
+    grCtx.fillStyle = forestSpecks[i % forestSpecks.length];
+    grCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 3);
   }
-  const grassBlades = ['#647936', '#465824', '#7a883f', '#53642b', '#877847'];
-  for (let i = 0; i < 26000; i++) {
-    grCtx.fillStyle = grassBlades[i % grassBlades.length];
-    grCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 4);
-  }
-  const grassTerrain = finalizeTexture(grCanvas, anisotropy, 220, 220);
+  const grassTerrain = finalizeTexture(grCanvas, anisotropy, 1100, 1100);
   all.push(grassTerrain);
 
-  // 6b. Real Tar Road / Tarmac Asphalt Ground Texture (floors city floor instead of green grass)
+  // 6b. Real Photorealistic GTA V Cracked Tar Road / Tarmac Asphalt Ground Texture (floors cities & terrain!)
   const tarCanvas = document.createElement('canvas');
   tarCanvas.width = 512;
   tarCanvas.height = 512;
   const tarCtx = tarCanvas.getContext('2d')!;
-  tarCtx.fillStyle = '#383c42';
-  tarCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 42000; i++) {
-    const x = (i * 7919) % 512;
-    const y = (i * 104729) % 512;
-    const mod = (i * 29) % 7;
-    tarCtx.fillStyle =
-      mod === 0
-        ? 'rgba(215, 220, 228, 0.08)'
-        : mod === 1
-          ? 'rgba(165, 172, 180, 0.06)'
-          : mod === 2
-            ? 'rgba(110, 104, 94, 0.06)'
-            : 'rgba(16, 18, 22, 0.16)';
-    tarCtx.fillRect(x, y, 2, 2);
-  }
-  // Subtle paving seam lines and weathered asphalt tire tracks
-  tarCtx.strokeStyle = 'rgba(22, 24, 28, 0.34)';
-  tarCtx.lineWidth = 1.5;
-  for (let c = 0; c < 10; c++) {
-    let cx = (c * 197) % 512;
-    let cy = (c * 311) % 512;
-    tarCtx.beginPath();
-    tarCtx.moveTo(cx, cy);
-    for (let s = 0; s < 5; s++) {
-      cx += ((s * 47 + c * 19) % 54) - 22;
-      cy += ((s * 31 + c * 23) % 42) - 21;
-      tarCtx.lineTo(cx, cy);
-    }
-    tarCtx.stroke();
-  }
-  for (let lane = 0.25; lane <= 0.75; lane += 0.5) {
-    const g = tarCtx.createLinearGradient(0, 512 * (lane - 0.08), 0, 512 * (lane + 0.08));
-    g.addColorStop(0, 'rgba(18, 20, 24, 0)');
-    g.addColorStop(0.5, 'rgba(18, 20, 24, 0.18)');
-    g.addColorStop(1, 'rgba(18, 20, 24, 0)');
-    tarCtx.fillStyle = g;
-    tarCtx.fillRect(0, 512 * (lane - 0.08), 512, 512 * 0.16);
-  }
-  const urbanTarFloor = finalizeTexture(tarCanvas, anisotropy, 220, 220);
+  paintRealisticAsphalt(tarCtx, 512, 512, '#3a3e44');
+  // Subtle storm grate & tarred crack cross-seams
+  tarCtx.fillStyle = '#25282e';
+  tarCtx.fillRect(110, 180, 26, 18);
+  tarCtx.fillRect(360, 410, 22, 22);
+  const urbanTarFloor = finalizeTexture(tarCanvas, anisotropy, 1100, 1100);
   all.push(urbanTarFloor);
+
+  // Composite real Poly Haven 1K weathered cracked asphalt photo directly into urbanTarFloor when loaded!
+  const asphaltPhotoImg = new Image();
+  asphaltPhotoImg.onload = () => {
+    tarCtx.globalAlpha = 0.86;
+    tarCtx.drawImage(asphaltPhotoImg, 0, 0, 512, 512);
+    tarCtx.globalAlpha = 0.32;
+    tarCtx.fillStyle = '#2c3036';
+    tarCtx.fillRect(0, 0, 512, 512);
+    tarCtx.globalAlpha = 1;
+    // Re-stamp sharp tar repair lines & storm grate so seams stay crisp
+    tarCtx.strokeStyle = 'rgba(10, 12, 15, 0.52)';
+    tarCtx.lineWidth = 2;
+    for (let c = 0; c < 10; c++) {
+      let cx = (c * 197) % 512;
+      let cy = (c * 311) % 512;
+      tarCtx.beginPath();
+      tarCtx.moveTo(cx, cy);
+      for (let s = 0; s < 5; s++) {
+        cx += ((s * 47 + c * 19) % 54) - 22;
+        cy += ((s * 31 + c * 23) % 42) - 21;
+        tarCtx.lineTo(cx, cy);
+      }
+      tarCtx.stroke();
+    }
+    urbanTarFloor.needsUpdate = true;
+  };
+  asphaltPhotoImg.src = '/models/textures/asphalt_04_diff_1k.jpg';
+
+  // Composite Poly Haven pit-lane asphalt detail into highway & street surfaces too
+  const pitLaneImg = new Image();
+  pitLaneImg.onload = () => {
+    hwCtx.save();
+    hwCtx.globalAlpha = 0.5;
+    hwCtx.drawImage(pitLaneImg, 0, 0, 1024, 1024);
+    hwCtx.restore();
+    // Re-draw crisp highway lane stripes on top
+    hwCtx.fillStyle = '#ede8dc';
+    hwCtx.fillRect(0, 26, 1024, 12);
+    hwCtx.fillRect(0, 986, 1024, 12);
+    hwCtx.fillStyle = '#eab308';
+    hwCtx.fillRect(0, 492, 1024, 14);
+    hwCtx.fillRect(0, 518, 1024, 14);
+    hwCtx.fillStyle = '#f8fafc';
+    for (let x = 20; x < 1024; x += 128) {
+      hwCtx.fillRect(x, 256, 68, 10);
+      hwCtx.fillRect(x, 758, 68, 10);
+    }
+    highwayAsphalt.needsUpdate = true;
+
+    stCtx.save();
+    stCtx.globalAlpha = 0.48;
+    stCtx.drawImage(pitLaneImg, 0, 0, 512, 512);
+    stCtx.restore();
+    stCtx.fillStyle = 'rgba(235, 228, 214, 0.72)';
+    stCtx.fillRect(0, 18, 512, 6);
+    stCtx.fillRect(0, 488, 512, 6);
+    stCtx.fillStyle = '#eab308';
+    stCtx.fillRect(0, 245, 512, 7);
+    stCtx.fillRect(0, 260, 512, 7);
+    streetAsphalt.needsUpdate = true;
+
+    cvCtx.save();
+    cvCtx.translate(256, 256);
+    cvCtx.rotate(Math.PI / 2);
+    cvCtx.translate(-256, -256);
+    cvCtx.drawImage(stCanvas, 0, 0);
+    cvCtx.restore();
+    curvedStreetAsphalt.needsUpdate = true;
+  };
+  pitLaneImg.src = '/models/textures/asphalt_pit_lane_diff_1k.jpg';
 
   // 6c. Sun-Baked Dry Sand Terrain (Wind-rippled desert sand & warm ochre grit)
   const sdCanvas = document.createElement('canvas');
@@ -368,7 +430,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
           : 'rgba(196, 162, 106, 0.12)';
     sdCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 2);
   }
-  const drySandTerrain = finalizeTexture(sdCanvas, anisotropy, 220, 220);
+  const drySandTerrain = finalizeTexture(sdCanvas, anisotropy, 1100, 1100);
   all.push(drySandTerrain);
 
   // 6d. Crisp Frostpeak Glacial Ice & Packed Snow Sheet
@@ -400,7 +462,7 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     }
     icCtx.stroke();
   }
-  const iceSnowTerrain = finalizeTexture(icCanvas, anisotropy, 220, 220);
+  const iceSnowTerrain = finalizeTexture(icCanvas, anisotropy, 1100, 1100);
   all.push(iceSnowTerrain);
 
   // 7. Rainy Season Mud & Wet Earth Texture
@@ -856,6 +918,8 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     cobblestoneYard,
     grassTerrain,
     urbanTarFloor,
+    asphaltNormalMap,
+    asphaltRoughMap,
     drySandTerrain,
     iceSnowTerrain,
     wetVillageGround,

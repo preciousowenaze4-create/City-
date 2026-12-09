@@ -154,6 +154,64 @@ export function buildCitiesAndStation(
   const lsKit = buildLosSantosAssetKit(textures);
   disposables.push(lsKit);
 
+  const windTimeUniform = { value: 0 };
+  const windPatchedMats = new Set<string>();
+  const applyWindBreezeShader = (
+    mat: THREE.Material | null | undefined,
+    swayAmp: number,
+    heightFloor: number,
+  ) => {
+    if (!mat || windPatchedMats.has(mat.uuid)) return;
+    windPatchedMats.add(mat.uuid);
+    const cacheTag = `wind-breeze-${swayAmp.toFixed(3)}-${heightFloor.toFixed(2)}`;
+    mat.customProgramCacheKey = () => cacheTag;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = windTimeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uWindTime;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float windMask = clamp((transformed.y - ${heightFloor.toFixed(2)}) * 0.48, 0.0, 2.4);
+          vec3 wBase = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          #ifdef USE_INSTANCING
+            wBase = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          #endif
+          float windGust = sin(uWindTime * 1.9 + wBase.x * 0.075 + wBase.z * 0.055 + transformed.y * 0.38);
+          float crossGust = cos(uWindTime * 1.35 + wBase.z * 0.085 - wBase.x * 0.045);
+          transformed.x += (windGust * 0.72 + crossGust * 0.28) * ${swayAmp.toFixed(4)} * windMask;
+          transformed.z += (crossGust * 0.68 + windGust * 0.24) * ${swayAmp.toFixed(4)} * windMask;`,
+        );
+    };
+    mat.needsUpdate = true;
+  };
+
+  // Breeze sway on California palm fronds, bushes, ferns & tree foliage
+  applyWindBreezeShader(lsKit.palmFrondMaterial, 0.095, 0.25);
+  const attachGroupWind = (grp: THREE.Group, swayAmp: number, heightFloor: number, foliageOnly: boolean) => {
+    grp.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const m = obj as THREE.Mesh;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      mats.forEach((mat) => {
+        if (!mat) return;
+        if (foliageOnly) {
+          const nameHint = `${m.name} ${mat.name}`.toLowerCase();
+          if (/trunk|bark|wood|stem|pot/.test(nameHint)) return;
+        }
+        applyWindBreezeShader(mat, swayAmp, heightFloor);
+      });
+    });
+  };
+  assets.trees.forEach((t) => attachGroupWind(t, 0.065, 5.8, true));
+  assets.bushes.forEach((b) => attachGroupWind(b, 0.085, 0.25, false));
+  attachGroupWind(assets.ghBush, 0.085, 0.28, false);
+  attachGroupWind(assets.phFern, 0.095, 0.16, false);
+
   const towerMaterial = new THREE.MeshStandardMaterial({
     map: textures.towerFacadeMap,
     emissiveMap: textures.towerWindowEmissive,
@@ -281,6 +339,16 @@ export function buildCitiesAndStation(
     phShelf: { template: assets.phShelf, castShadow: false, receiveShadow: true },
     fbxOilDrum: { template: assets.fbxOilDrum, castShadow: !isSoftwareGl, receiveShadow: true },
     fbxWoodenCrate: { template: assets.fbxWoodenCrate, castShadow: !isSoftwareGl, receiveShadow: true },
+    gtaStore: { template: lsKit.gtaCornerStorefront, castShadow: !isSoftwareGl, receiveShadow: true },
+    tireStack: { template: lsKit.tireStackBarrier, castShadow: false, receiveShadow: true },
+    yellowCrossSign: { template: lsKit.yellowCrossSign, castShadow: false, receiveShadow: false },
+    ghCarSedan: { template: assets.ghCarSedan, castShadow: !isSoftwareGl, receiveShadow: true },
+    ghCarSports: { template: assets.ghCarSports, castShadow: !isSoftwareGl, receiveShadow: true },
+    ghCarPolice: { template: assets.ghCarPolice, castShadow: !isSoftwareGl, receiveShadow: true },
+    ghCarTaxi: { template: assets.ghCarTaxi, castShadow: !isSoftwareGl, receiveShadow: true },
+    ghCarSuv: { template: assets.ghCarSuv, castShadow: !isSoftwareGl, receiveShadow: true },
+    ghTire: { template: assets.ghTire, castShadow: false, receiveShadow: true },
+    phOldTyre: { template: assets.phOldTyre, castShadow: false, receiveShadow: true },
   };
 
   const powerLinePolylines: Array<Array<[number, number, number]>> = [];
@@ -291,11 +359,11 @@ export function buildCitiesAndStation(
   // ============================================================================
   // 1. STREETLIGHTS, WIRE NETS, GANTRIES & ARRANGED EXPRESSWAY / RING TREES
   // ============================================================================
-  const hwHalf = HIGHWAY_WIDTH * 0.5; // 26m
-  const poleOff = hwHalf + 2.8; // 28.8m
-  const netOff = hwHalf + 4.2; // 30.2m
-  const fenceOff = hwHalf + 5.0; // 31.0m
-  const treeOff = hwHalf + 9.2; // 35.2m
+  const hwHalf = HIGHWAY_WIDTH * 0.5; // 28m
+  const poleOff = hwHalf + 2.8; // 30.8m
+  const netOff = hwHalf + 4.4; // 32.4m
+  const fenceOff = hwHalf + 5.2; // 33.2m
+  const treeOff = hwHalf + 9.4; // 37.4m
 
   // Vespucci Coastal Boulevard palms, fluted poles, hydrants & power lines
   const vespucciWirePts: Array<[number, number, number]> = [];
@@ -361,12 +429,14 @@ export function buildCitiesAndStation(
     }
   });
 
-  // Main Cross-Continent E-W Expressway ([-9800, 9800], 52m wide)
+  // Main Cross-Continent E-W Expressway ([-9800, 9800], 56m wide)
+  const ewNorthWires: Array<[number, number, number]> = [];
+  const ewSouthWires: Array<[number, number, number]> = [];
   for (let hx = -9800; hx <= 9800; hx += 96) {
     if (Math.abs(hx) < 190) continue;
     const dRiv = distanceToRiver(hx, 0);
     if (dRiv < 260) continue; // Overpass/River Bridge zone
-    const crossesRoad = isOnPavedSurface(hx, -38, 0) || isOnPavedSurface(hx, 38, 0);
+    const crossesRoad = isOnPavedSurface(hx, -44, 0) || isOnPavedSurface(hx, 44, 0);
 
     if (!crossesRoad && !isInCustomDistrict(hx, -poleOff, 4)) {
       pushInst('pole', { x: hx, y: 0.24, z: -poleOff, rotY: -Math.PI / 2, scale: 1.08 });
@@ -376,6 +446,20 @@ export function buildCitiesAndStation(
     }
     if (!crossesRoad && !isInCustomDistrict(hx, 0, 6)) {
       pushInst('doubleLight', { x: hx, y: 0.55, z: 0, rotY: Math.PI / 2, scale: 1.15 });
+    }
+    if (Math.abs(hx) <= 2800 && !crossesRoad) {
+      if (!isInCustomDistrict(hx, -35.8, 3)) {
+        pushInst('utilPole', { x: hx, y: 0.24, z: -35.8, rotY: Math.PI / 2, scale: 1.06 });
+        ewNorthWires.push([hx, 0.24, -35.8]);
+      }
+      if (!isInCustomDistrict(hx, 35.8, 3)) {
+        pushInst('utilPole', { x: hx, y: 0.24, z: 35.8, rotY: Math.PI / 2, scale: 1.06 });
+        ewSouthWires.push([hx, 0.24, 35.8]);
+      }
+      if (Math.abs(hx) % 288 < 96) {
+        pushInst('yellowCrossSign', { x: hx + 18, y: 0.42, z: -29.2, rotY: -Math.PI / 2, scale: 1.08 });
+        pushInst('yellowCrossSign', { x: hx - 18, y: 0.42, z: 29.2, rotY: Math.PI / 2, scale: 1.08 });
+      }
     }
     if (Math.abs(hx) < 3600 && !crossesRoad && !isInCustomDistrict(hx, -fenceOff, 4)) {
       pushInst('fenceUrban', { x: hx, y: 0.2, z: -fenceOff, rotY: 0, scale: 1.35 });
@@ -404,22 +488,26 @@ export function buildCitiesAndStation(
       });
     }
   }
+  if (ewNorthWires.length > 1) powerLinePolylines.push(ewNorthWires);
+  if (ewSouthWires.length > 1) powerLinePolylines.push(ewSouthWires);
 
   // Chain-link steel wire street safety nets along central expressway
   for (let wx = -3600; wx <= 3600; wx += 18) {
     if (Math.abs(wx) < 190 || distanceToRiver(wx, 0) < 260) continue;
-    if (!isOnPavedSurface(wx, -38, 0) && !isInCustomDistrict(wx, -netOff, 4)) {
+    if (!isOnPavedSurface(wx, -44, 0) && !isInCustomDistrict(wx, -netOff, 4)) {
       pushInst('wireNet', { x: wx, y: 0.28, z: -netOff, rotY: 0, scale: 1.0 });
     }
-    if (!isOnPavedSurface(wx, 38, 0) && !isInCustomDistrict(wx, netOff, 4)) {
+    if (!isOnPavedSurface(wx, 44, 0) && !isInCustomDistrict(wx, netOff, 4)) {
       pushInst('wireNet', { x: wx, y: 0.28, z: netOff, rotY: 0, scale: 1.0 });
     }
   }
 
-  // Main Cross-Continent N-S Expressway ([-9800, 9800], 52m wide)
+  // Main Cross-Continent N-S Expressway ([-9800, 9800], 56m wide)
+  const nsWestWires: Array<[number, number, number]> = [];
+  const nsEastWires: Array<[number, number, number]> = [];
   for (let hz = -9800; hz <= 9800; hz += 96) {
     if (Math.abs(hz) < 150) continue;
-    const crossesRoad = isOnPavedSurface(-38, hz, 0) || isOnPavedSurface(38, hz, 0);
+    const crossesRoad = isOnPavedSurface(-44, hz, 0) || isOnPavedSurface(44, hz, 0);
 
     if (!crossesRoad && !isInCustomDistrict(-poleOff, hz, 4)) {
       pushInst('pole', { x: -poleOff, y: 0.24, z: hz, rotY: 0, scale: 1.08 });
@@ -429,6 +517,16 @@ export function buildCitiesAndStation(
     }
     if (!crossesRoad && !isInCustomDistrict(0, hz, 6)) {
       pushInst('doubleLight', { x: 0, y: 0.26, z: hz, rotY: 0, scale: 1.15 });
+    }
+    if (Math.abs(hz) <= 2200 && !crossesRoad) {
+      if (!isInCustomDistrict(-35.8, hz, 3)) {
+        pushInst('utilPole', { x: -35.8, y: 0.24, z: hz, rotY: 0, scale: 1.06 });
+        nsWestWires.push([-35.8, 0.24, hz]);
+      }
+      if (!isInCustomDistrict(35.8, hz, 3)) {
+        pushInst('utilPole', { x: 35.8, y: 0.24, z: hz, rotY: 0, scale: 1.06 });
+        nsEastWires.push([35.8, 0.24, hz]);
+      }
     }
     if (Math.abs(hz) > 220 && Math.abs(hz) < 2200 && !crossesRoad && !isInCustomDistrict(0, hz, 6)) {
       pushInst('wireNet', { x: -netOff, y: 0.26, z: hz, rotY: Math.PI / 2, scale: 1.0 });
@@ -457,6 +555,9 @@ export function buildCitiesAndStation(
     }
   }
 
+  if (nsWestWires.length > 1) powerLinePolylines.push(nsWestWires);
+  if (nsEastWires.length > 1) powerLinePolylines.push(nsEastWires);
+
   // Regional Ring Highway Streetlights & Trees (x = ±5200, z = ±5200)
   [-5200, 5200].forEach((ringCoord) => {
     for (let pos = -7400; pos <= 7400; pos += 160) {
@@ -464,11 +565,11 @@ export function buildCitiesAndStation(
       // E-W ring road at z = ringCoord
       if (distanceToRiver(pos, ringCoord) > 240 && !isInCustomDistrict(pos, ringCoord, 10)) {
         pushInst('doubleLight', { x: pos, y: 0.26, z: ringCoord, rotY: Math.PI / 2, scale: 1.12 });
-        if (pos % 320 === 0 && !isOnPavedSurface(pos, ringCoord - 34, 4)) {
+        if (pos % 320 === 0 && !isOnPavedSurface(pos, ringCoord - 36, 4)) {
           if (isInGlacierState(pos, ringCoord)) {
-            pushInst('ghSnowPine', { x: pos, y: 0, z: ringCoord - 34, rotY: pos * 0.1, scale: 1.0 });
+            pushInst('ghSnowPine', { x: pos, y: 0, z: ringCoord - 36, rotY: pos * 0.1, scale: 1.0 });
           } else if (!isInOilRefineryState(pos, ringCoord)) {
-            pushInst('palm', { x: pos, y: 0, z: ringCoord - 34, rotY: pos * 0.1, scale: 1.1 });
+            pushInst('palm', { x: pos, y: 0, z: ringCoord - 36, rotY: pos * 0.1, scale: 1.1 });
           }
         }
       }
@@ -479,7 +580,7 @@ export function buildCitiesAndStation(
     }
   });
 
-  // Overhead Steel Truss Highway Sign Gantries across main & regional gateways (52m+ wide)
+  // Overhead Steel Truss Highway Sign Gantries across main & regional gateways (56m+ wide)
   [
     { x: -6400, z: 0, rotY: Math.PI / 2 },
     { x: -2980, z: 0, rotY: Math.PI / 2 },
@@ -498,11 +599,11 @@ export function buildCitiesAndStation(
     { x: 5200, z: 5200, rotY: 0 },
   ].forEach((g) => {
     if (!isInCustomDistrict(g.x, g.z, 10)) {
-      pushInst('gantry', { x: g.x, y: 0.24, z: g.z, rotY: g.rotY, scale: 1.1 });
+      pushInst('gantry', { x: g.x, y: 0.24, z: g.z, rotY: g.rotY, scale: 1.22 });
     }
   });
 
-  // Key Intersections
+  // Key Intersections (with signals + yellow diamond crossing signs)
   const keySignals: Array<[number, number]> = [
     [-6800, 0],
     [-5200, 0],
@@ -517,10 +618,113 @@ export function buildCitiesAndStation(
     [0, 1420],
   ];
   keySignals.forEach(([sx, sz]) => {
-    pushInst('trafficLight', { x: sx - 28, y: 0.28, z: sz - 28, rotY: 0, scale: 1.1 });
-    pushInst('trafficLight', { x: sx + 28, y: 0.28, z: sz + 28, rotY: Math.PI, scale: 1.1 });
-    pushInst('signStop', { x: sx + 28, y: 0.28, z: sz - 28, rotY: -Math.PI / 2, scale: 1.1 });
+    pushInst('trafficLight', { x: sx - 31, y: 0.28, z: sz - 31, rotY: 0, scale: 1.1 });
+    pushInst('trafficLight', { x: sx + 31, y: 0.28, z: sz + 31, rotY: Math.PI, scale: 1.1 });
+    pushInst('signStop', { x: sx + 31, y: 0.28, z: sz - 31, rotY: -Math.PI / 2, scale: 1.1 });
+    pushInst('yellowCrossSign', { x: sx - 31, y: 0.28, z: sz + 31, rotY: Math.PI / 2, scale: 1.1 });
   });
+
+  // ============================================================================
+  // 1B. GTA V TEAL CORNER STOREFRONTS, 5-TIRE BARRIERS & PARKED STREET VEHICLES
+  // ============================================================================
+  const carPool = ['ghCarSedan', 'ghCarSports', 'ghCarPolice', 'ghCarTaxi', 'ghCarSuv'] as const;
+
+  // Teal GTA V commercial storefronts along central Los Santos E-W & N-S avenues
+  for (let bx = -2450; bx <= 2350; bx += 155) {
+    if (Math.abs(bx) < 180 || distanceToRiver(bx, 0) < 280) continue;
+    [
+      { z: -47.5, rotY: 0 },
+      { z: 47.5, rotY: Math.PI },
+    ].forEach(({ z, rotY }, sIdx) => {
+      if (
+        !isOnPavedSurface(bx, z, 8) &&
+        !isInCustomDistrict(bx, z, 11) &&
+        Math.abs(terrainHeightAt(bx, z)) < 0.6
+      ) {
+        if ((Math.abs(bx) + sIdx) % 2 === 0) {
+          pushInst('gtaStore', { x: bx, y: 0.2, z, rotY, scale: 1.15 });
+        }
+        // Curbside 5-tire barriers & heavy rubber tire stacks next to shop bays
+        pushInst('tireStack', { x: bx + 12.5, y: 0.24, z: z > 0 ? 31.8 : -31.8, rotY: bx * 0.2, scale: 1.15 });
+        pushInst('phOldTyre', { x: bx - 11.5, y: 0.24, z: z > 0 ? 31.4 : -31.4, rotY: rotY + 0.5, scale: 1.15 });
+      }
+    });
+  }
+  for (let bz = -1800; bz <= 1800; bz += 175) {
+    if (Math.abs(bz) < 190) continue;
+    [
+      { x: -47.5, rotY: Math.PI / 2 },
+      { x: 47.5, rotY: -Math.PI / 2 },
+    ].forEach(({ x, rotY }) => {
+      if (
+        !isOnPavedSurface(x, bz, 8) &&
+        !isInCustomDistrict(x, bz, 11) &&
+        Math.abs(terrainHeightAt(x, bz)) < 0.6
+      ) {
+        pushInst('gtaStore', { x, y: 0.2, z: bz, rotY, scale: 1.12 });
+        pushInst('tireStack', { x: x > 0 ? 31.8 : -31.8, y: 0.24, z: bz + 12, rotY: bz * 0.2, scale: 1.1 });
+      }
+    });
+  }
+
+  // Five-tire roadside safety barriers at overpass ramps, curves, garages & junctions
+  for (let tx = -2700; tx <= 2500; tx += 195) {
+    if (Math.abs(tx) < 185 || distanceToRiver(tx, 0) < 260) continue;
+    const crossN = isOnPavedSurface(tx, -42, 0);
+    const crossS = isOnPavedSurface(tx, 42, 0);
+    if (!crossN) {
+      pushInst('tireStack', { x: tx, y: 0.26, z: -27.2, rotY: 0, scale: 1.1 });
+      for (let k = 0; k < 5; k++) {
+        pushInst('ghTire', { x: tx + (k - 2) * 0.95, y: 0.42, z: -30.2, rotY: k * 0.6, scale: 1.15 });
+      }
+    }
+    if (!crossS) {
+      pushInst('tireStack', { x: tx + 18, y: 0.26, z: 27.2, rotY: Math.PI, scale: 1.1 });
+    }
+  }
+
+  // Parallel Parked Street Vehicles along E-W & N-S Los Santos Expressways & Vespucci Blvd
+  for (let px = -3100; px <= 2500; px += 46) {
+    if (Math.abs(px) < 190 || distanceToRiver(px, 0) < 270) continue;
+    const r = hash01(px, 11.4, 31.9);
+    if (r < 0.34) continue;
+    const carKey = carPool[Math.floor(r * 100) % carPool.length];
+    if (!isOnPavedSurface(px, -44, 0) && !isInCustomDistrict(px, -24.2, 2)) {
+      pushInst(carKey, { x: px, y: 0.23, z: -24.2, rotY: -Math.PI / 2, scale: 1.22 });
+    }
+    if (r > 0.58 && !isOnPavedSurface(px + 14, 44, 0) && !isInCustomDistrict(px + 14, 24.2, 2)) {
+      const carKey2 = carPool[Math.floor(r * 173) % carPool.length];
+      pushInst(carKey2, { x: px + 14, y: 0.23, z: 24.2, rotY: Math.PI / 2, scale: 1.22 });
+    }
+  }
+  for (let pz = -2100; pz <= 2100; pz += 58) {
+    if (Math.abs(pz) < 190) continue;
+    const r = hash01(pz, 19.7, 43.1);
+    if (r < 0.42) continue;
+    const carKey = carPool[Math.floor(r * 89) % carPool.length];
+    if (!isOnPavedSurface(-44, pz, 0) && !isInCustomDistrict(-24.2, pz, 2)) {
+      pushInst(carKey, { x: -24.2, y: 0.24, z: pz, rotY: 0, scale: 1.22 });
+    }
+    if (!isOnPavedSurface(44, pz, 0) && !isInCustomDistrict(24.2, pz, 2)) {
+      const carKey2 = carPool[Math.floor(r * 131) % carPool.length];
+      pushInst(carKey2, { x: 24.2, y: 0.24, z: pz, rotY: Math.PI, scale: 1.22 });
+    }
+  }
+  for (let i = 6; i < VESPUCCI_CURVE_SAMPLES.length - 6; i += 6) {
+    const s = VESPUCCI_CURVE_SAMPLES[i];
+    const len = Math.hypot(s.tx, s.tz) || 1;
+    const nx = -s.tz / len;
+    const nz = s.tx / len;
+    const roadYaw = Math.atan2(s.tx, s.tz);
+    const carKey = carPool[i % carPool.length];
+    pushInst(carKey, {
+      x: s.x + nx * 13.5,
+      y: 0.22,
+      z: s.z + nz * 13.5,
+      rotY: roadYaw,
+      scale: 1.22,
+    });
+  }
 
   // ============================================================================
   // 2. GRAND BRIDGES (GLACIER BAY, EAST HARBOR, BLUE ISLAND & 2 RIVER BRIDGES)
@@ -1407,9 +1611,10 @@ export function buildCitiesAndStation(
     }
   }
 
-  // Emit Chunked Procedural Trees per Sector
+  // Emit Chunked Procedural Trees per Sector (with gentle wind sway on leaf crowns)
   if (procTrunkTransforms.length > 0) {
     const procTree = buildProceduralRealTree(textures);
+    applyWindBreezeShader(procTree.crownMat, 0.12, 9.5);
     disposables.push(procTree.trunkGeo, procTree.trunkMat, procTree.crownGeo, procTree.crownMat);
 
     const bySector = new Map<string, number[]>();
@@ -1559,10 +1764,108 @@ export function buildCitiesAndStation(
   root.add(snowPoints);
   disposables.push(snowGeo, snowMat);
 
+  // ============================================================================
+  // 12. LIVE ANIMATED LOS SANTOS STREET TRAFFIC FLEET
+  // ============================================================================
+  interface MovingTrafficCar {
+    mesh: THREE.Group;
+    axis: 'ew' | 'ns';
+    dir: 1 | -1;
+    laneCoord: number;
+    pos: number;
+    speed: number;
+    minBound: number;
+    maxBound: number;
+  }
+
+  const carTemplates = [
+    assets.ghCarSedan,
+    assets.ghCarSports,
+    assets.ghCarPolice,
+    assets.ghCarTaxi,
+    assets.ghCarSuv,
+  ];
+  const movingCars: MovingTrafficCar[] = [];
+  const spawnTrafficCar = (
+    idx: number,
+    axis: 'ew' | 'ns',
+    dir: 1 | -1,
+    laneCoord: number,
+    initialPos: number,
+    speed: number,
+  ) => {
+    const tpl = carTemplates[idx % carTemplates.length];
+    const car = tpl.clone(true);
+    car.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        (o as THREE.Mesh).castShadow = false;
+        (o as THREE.Mesh).receiveShadow = true;
+      }
+    });
+    car.scale.setScalar(1.24);
+    if (axis === 'ew') {
+      car.rotation.y = dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+      car.position.set(initialPos, 0.25, laneCoord);
+    } else {
+      car.rotation.y = dir === 1 ? 0 : Math.PI;
+      car.position.set(laneCoord, 0.25, initialPos);
+    }
+    root.add(car);
+    movingCars.push({
+      mesh: car,
+      axis,
+      dir,
+      laneCoord,
+      pos: initialPos,
+      speed,
+      minBound: -3400,
+      maxBound: 3400,
+    });
+  };
+
+  // E-W 4-lane expressway traffic (plus several cars visible right in the Route 66 / Diner opening view!)
+  const ewLaneSpecs: Array<{ z: number; dir: 1 | -1; speed: number }> = [
+    { z: -16.5, dir: -1, speed: 21 },
+    { z: -5.5, dir: -1, speed: 29 },
+    { z: 5.5, dir: 1, speed: 28 },
+    { z: 16.5, dir: 1, speed: 20 },
+  ];
+  for (let i = 0; i < 32; i++) {
+    const lane = ewLaneSpecs[i % ewLaneSpecs.length];
+    const startX = -3200 + i * 205 + (i % 3) * 32;
+    spawnTrafficCar(i, 'ew', lane.dir, lane.z, startX, lane.speed + (i % 4) * 2.2);
+  }
+  // N-S expressway traffic
+  const nsLaneSpecs: Array<{ x: number; dir: 1 | -1; speed: number }> = [
+    { x: -14.0, dir: 1, speed: 24 },
+    { x: 14.0, dir: -1, speed: 25 },
+  ];
+  for (let i = 0; i < 12; i++) {
+    const lane = nsLaneSpecs[i % nsLaneSpecs.length];
+    const startZ = -3100 + i * 520;
+    spawnTrafficCar(i + 2, 'ns', lane.dir, lane.x, startZ, lane.speed + (i % 3) * 2.5);
+  }
+
   const SECTOR_CULL_RADIUS_SQ = (isSoftwareGl ? 6200 : 10800) ** 2;
 
-  const updateDynamic = (_dt: number, elapsed: number, camX: number, camZ: number) => {
+  const updateDynamic = (dt: number, elapsed: number, camX: number, camZ: number) => {
     particleTimeUniform.value = elapsed;
+    windTimeUniform.value = elapsed;
+
+    // Smoothly advance live traffic vehicles along expressway lanes
+    const stepDt = Math.min(dt, 0.05);
+    const span = 6800;
+    for (let i = 0; i < movingCars.length; i++) {
+      const c = movingCars[i];
+      c.pos += c.dir * c.speed * stepDt;
+      if (c.pos > c.maxBound) c.pos -= span;
+      else if (c.pos < c.minBound) c.pos += span;
+      if (c.axis === 'ew') {
+        c.mesh.position.x = c.pos;
+      } else {
+        c.mesh.position.z = c.pos;
+      }
+    }
 
     // Smoothly animate Oil Well Pumpjacks when near Refinery State
     const dRefSq = (camX - OIL_REFINERY_STATE.centerX) ** 2 + (camZ - OIL_REFINERY_STATE.centerZ) ** 2;

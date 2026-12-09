@@ -103,20 +103,13 @@ export function buildRoadAndTerrain(
   const sandMixArray = new Float32Array(posAttr.count);
   const iceMixArray = new Float32Array(posAttr.count);
 
-  const cWhite = new THREE.Color(0xffffff);
-  const cHillDry = new THREE.Color(0xd2bd88);
-  const cForestMoss = new THREE.Color(0xb8c99a);
-  const cRefineryConcrete = new THREE.Color(0xd6d2ca);
-  const cSandTint = new THREE.Color(0xf6dfaa);
+  const cWhite = new THREE.Color(0xd8dde4);
+  const cHillDry = new THREE.Color(0x6d675c); // Weathered dry grey-brown hillside rock & earth (NO bright green floor!)
+  const cForestMoss = new THREE.Color(0x889476);
+  const cRefineryConcrete = new THREE.Color(0xc5c2bc);
+  const cSandTint = new THREE.Color(0xf2d9a0);
   const cIceTint = new THREE.Color(0xeef8ff);
   const tmpCol = new THREE.Color();
-
-  // Grass kept strictly in scenic forest states & mountains (Urban/Metro states use Tar Road!)
-  const scenicGrassZones: Array<[number, number, number, number]> = [
-    [-1835, 1360, 290, 220], // Enlarged Southwest Forest Valley
-    [-1240, -2885, 340, 340], // Enlarged Northwest Mountain Ridge
-    [-1680, 2160, 480, 140], // Enlarged Forest Parkway
-  ];
 
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
@@ -146,15 +139,15 @@ export function buildRoadAndTerrain(
       tmpCol.lerp(cSandTint, sandMix * 0.56);
     }
 
-    // 3. Redwood Walkable Deep Forest State (Lush forest floor + clear walkable trails)
+    // 3. Redwood Walkable Deep Forest State ONLY (keep all cities & open hills dark weathered tarmac/stone!)
     const distDeepForest = Math.hypot(
       x - DEEP_FOREST_STATE.centerX,
       z - DEEP_FOREST_STATE.centerZ,
     );
     if (isInDeepForestState(x, z)) {
-      const fMix = THREE.MathUtils.clamp((DEEP_FOREST_STATE.radius - distDeepForest) / 240, 0, 1);
+      const fMix = THREE.MathUtils.clamp((DEEP_FOREST_STATE.radius * 0.8 - distDeepForest) / 260, 0, 1);
       groundMix = Math.max(groundMix, fMix);
-      tmpCol.lerp(cForestMoss, fMix * 0.42);
+      tmpCol.lerp(cForestMoss, fMix * 0.45);
     }
 
     // 4. San Andreas Oil Company & Refinery State (Heavy industrial concrete/tar pad)
@@ -162,25 +155,12 @@ export function buildRoadAndTerrain(
       groundMix = 0;
       sandMix = 0;
       iceMix = 0;
-      tmpCol.lerp(cRefineryConcrete, 0.35);
+      tmpCol.lerp(cRefineryConcrete, 0.3);
     }
 
-    // 5. Outer Hillside Grass (above urban ground level, outside desert & ice)
-    if (y > 7.5 && sandMix < 0.5 && iceMix < 0.5 && !isInOilRefineryState(x, z)) {
-      groundMix = Math.max(groundMix, THREE.MathUtils.clamp((y - 7.5) / 14.0, 0, 1));
-    }
-
-    for (let s = 0; s < scenicGrassZones.length; s++) {
-      const [sx, sz, rx, rz] = scenicGrassZones[s];
-      const normDist = Math.hypot((x - sx) / rx, (z - sz) / rz);
-      if (normDist < 1.25) {
-        const parkMix = THREE.MathUtils.clamp(1 - (normDist - 0.8) / 0.45, 0, 1);
-        groundMix = Math.max(groundMix, parkMix);
-      }
-    }
-
-    if (y > 6 && iceMix < 0.3 && sandMix < 0.3 && !isInDeepForestState(x, z)) {
-      const hillT = THREE.MathUtils.clamp((y - 6) / 38, 0, 0.65);
+    // 5. Outer Hills use weathered rocky chaparral slate-stone + tar aggregate (ZERO green polka-dot grass!)
+    if (y > 6.5 && iceMix < 0.3 && sandMix < 0.3 && !isInDeepForestState(x, z)) {
+      const hillT = THREE.MathUtils.clamp((y - 6.5) / 42, 0, 0.58);
       tmpCol.lerp(cHillDry, hillT);
     }
 
@@ -211,11 +191,11 @@ export function buildRoadAndTerrain(
 
     const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
     const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
-    if (distIsland < BLUE_ISLAND.islandRadius + 18) {
-      groundMix = 1;
+    if (distIsland < BLUE_ISLAND.islandRadius - 42) {
+      groundMix = Math.max(groundMix, 0.72);
     }
     if (
-      (distIsland > BLUE_ISLAND.islandRadius - 36 && distIsland < BLUE_ISLAND.islandRadius + 15) ||
+      (distIsland > BLUE_ISLAND.islandRadius - 42 && distIsland < BLUE_ISLAND.islandRadius + 15) ||
       (distOcean > BLUE_ISLAND.oceanRadius - 55 && distOcean < BLUE_ISLAND.oceanRadius + 24)
     ) {
       sandMix = 1;
@@ -223,9 +203,6 @@ export function buildRoadAndTerrain(
 
     const distHarborIsland = Math.hypot(x - HARBOR_STATE.islandCenterX, z - HARBOR_STATE.islandCenterZ);
     const distHarborOcean = Math.hypot(x - HARBOR_STATE.oceanCenterX, z - HARBOR_STATE.oceanCenterZ);
-    if (distHarborIsland < HARBOR_STATE.islandRadius - 24) {
-      groundMix = Math.max(groundMix, 0.72);
-    }
     if (
       (distHarborIsland > HARBOR_STATE.islandRadius - 60 &&
         distHarborIsland < HARBOR_STATE.islandRadius + 24) ||
@@ -251,12 +228,15 @@ export function buildRoadAndTerrain(
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: textures.grassTerrain,
+    normalMap: textures.asphaltNormalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: textures.asphaltRoughMap,
     vertexColors: true,
-    roughness: 0.9,
-    metalness: 0.03,
-    envMapIntensity: 0.18,
+    roughness: 0.92,
+    metalness: 0.04,
+    envMapIntensity: 0.16,
   });
-  terrainMat.customProgramCacheKey = () => 'terrain-4biome-v3';
+  terrainMat.customProgramCacheKey = () => 'terrain-gta-tar-v4';
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTarMap = { value: textures.urbanTarFloor };
     shader.uniforms.uSandMap = { value: textures.drySandTerrain };
@@ -270,14 +250,16 @@ export function buildRoadAndTerrain(
         attribute float aIceMix;
         varying float vGroundMix;
         varying float vSandMix;
-        varying float vIceMix;`,
+        varying float vIceMix;
+        varying vec3 vWorldPosGta;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vGroundMix = aGroundMix;
         vSandMix = aSandMix;
-        vIceMix = aIceMix;`,
+        vIceMix = aIceMix;
+        vWorldPosGta = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -288,11 +270,17 @@ export function buildRoadAndTerrain(
         uniform sampler2D uIceMap;
         varying float vGroundMix;
         varying float vSandMix;
-        varying float vIceMix;`,
+        varying float vIceMix;
+        varying vec3 vWorldPosGta;`,
       )
       .replace(
         'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
         `vec4 sampledTar = texture2D( uTarMap, vMapUv );
+        // Anti-tiling macro asphalt patches + gritty GTA tar variation
+        float patchA = sin(vWorldPosGta.x * 0.055) * cos(vWorldPosGta.z * 0.062);
+        float patchB = sin((vWorldPosGta.x + vWorldPosGta.z) * 0.019);
+        float grit = fract(sin(dot(floor(vWorldPosGta.xz * 3.2), vec2(12.9898, 78.233))) * 43758.5453);
+        sampledTar.rgb *= 0.88 + 0.12 * patchA + 0.08 * patchB + (grit - 0.5) * 0.08;
         vec4 sampledGrass = texture2D( map, vMapUv );
         vec4 sampledSand = texture2D( uSandMap, vMapUv );
         vec4 sampledIce = texture2D( uIceMap, vMapUv );
@@ -307,15 +295,21 @@ export function buildRoadAndTerrain(
   disposables.push(terrainGeo, terrainMat);
 
   // ============================================================================
-  // 2. SHARED REALISTIC ASPHALT, SIDEWALK & FREEWAY MATERIALS
+  // 2. SHARED REALISTIC ASPHALT, SIDEWALK & FREEWAY MATERIALS (WITH NORMAL MAPS!)
   // ============================================================================
+  const roadNorTexEW = textures.asphaltNormalMap.clone();
+  roadNorTexEW.repeat.set(520, 3);
+  roadNorTexEW.needsUpdate = true;
+
   const highwayTexEW = textures.highwayAsphalt.clone();
   highwayTexEW.repeat.set(420, 1);
   highwayTexEW.needsUpdate = true;
   const highwayMatEW = new THREE.MeshStandardMaterial({
     map: highwayTexEW,
+    normalMap: roadNorTexEW,
+    normalScale: new THREE.Vector2(0.42, 0.42),
     roughness: 0.78,
-    metalness: 0.04,
+    metalness: 0.05,
     envMapIntensity: 0.24,
   });
   const highwayTexNS = textures.highwayAsphalt.clone();
@@ -323,8 +317,10 @@ export function buildRoadAndTerrain(
   highwayTexNS.needsUpdate = true;
   const highwayMatNS = new THREE.MeshStandardMaterial({
     map: highwayTexNS,
+    normalMap: roadNorTexEW,
+    normalScale: new THREE.Vector2(0.42, 0.42),
     roughness: 0.78,
-    metalness: 0.04,
+    metalness: 0.05,
     envMapIntensity: 0.24,
   });
 
@@ -333,13 +329,21 @@ export function buildRoadAndTerrain(
   ringTexEW.needsUpdate = true;
   const ringMatEW = new THREE.MeshStandardMaterial({
     map: ringTexEW,
+    normalMap: roadNorTexEW,
+    normalScale: new THREE.Vector2(0.4, 0.4),
     roughness: 0.78,
-    metalness: 0.04,
+    metalness: 0.05,
     envMapIntensity: 0.24,
   });
 
+  const streetNorTex = textures.asphaltNormalMap.clone();
+  streetNorTex.repeat.set(24, 2);
+  streetNorTex.needsUpdate = true;
+
   const streetMatEW = new THREE.MeshStandardMaterial({
     map: textures.streetAsphalt,
+    normalMap: streetNorTex,
+    normalScale: new THREE.Vector2(0.42, 0.42),
     roughness: 0.8,
     metalness: 0.04,
     envMapIntensity: 0.22,
@@ -348,6 +352,8 @@ export function buildRoadAndTerrain(
   streetTexNS.needsUpdate = true;
   const streetMatNS = new THREE.MeshStandardMaterial({
     map: streetTexNS,
+    normalMap: streetNorTex,
+    normalScale: new THREE.Vector2(0.42, 0.42),
     roughness: 0.8,
     metalness: 0.04,
     envMapIntensity: 0.22,
@@ -355,13 +361,15 @@ export function buildRoadAndTerrain(
 
   const curvedRoadMat = new THREE.MeshStandardMaterial({
     map: textures.curvedStreetAsphalt,
+    normalMap: streetNorTex,
+    normalScale: new THREE.Vector2(0.38, 0.38),
     roughness: 0.78,
     metalness: 0.04,
     envMapIntensity: 0.24,
   });
 
   const sidewalkTex = textures.sidewalkTile.clone();
-  sidewalkTex.repeat.set(220, 1);
+  sidewalkTex.repeat.set(260, 1);
   sidewalkTex.needsUpdate = true;
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: sidewalkTex,
@@ -378,10 +386,17 @@ export function buildRoadAndTerrain(
   });
 
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0xc2b39a,
+    color: 0xb0a798,
     roughness: 0.84,
     metalness: 0.04,
     envMapIntensity: 0.2,
+  });
+
+  const curbMat = new THREE.MeshStandardMaterial({
+    color: 0x9c9589,
+    roughness: 0.82,
+    metalness: 0.04,
+    envMapIntensity: 0.22,
   });
 
   const latticeWallMat = new THREE.MeshStandardMaterial({
@@ -406,13 +421,15 @@ export function buildRoadAndTerrain(
   });
 
   const dirtTrailMat = new THREE.MeshStandardMaterial({
-    color: 0x6f553b,
+    color: 0x5c4732,
     roughness: 0.94,
     metalness: 0.02,
     envMapIntensity: 0.12,
   });
 
   disposables.push(
+    roadNorTexEW,
+    streetNorTex,
     highwayTexEW,
     highwayMatEW,
     highwayTexNS,
@@ -427,6 +444,7 @@ export function buildRoadAndTerrain(
     sidewalkMat,
     curvedSidewalkMat,
     concreteMat,
+    curbMat,
     latticeWallMat,
     lowerWallMat,
     steelDarkMat,
@@ -457,14 +475,30 @@ export function buildRoadAndTerrain(
   root.add(nsHw);
   disposables.push(ewHwGeo, nsHwGeo);
 
-  const hwSidewalkGeo = new THREE.BoxGeometry(ewHwLength, 0.34, SIDEWALK_WIDTH);
+  const hwSidewalkGeo = new THREE.BoxGeometry(ewHwLength, 0.42, SIDEWALK_WIDTH);
+  const hwCurbGeo = new THREE.BoxGeometry(ewHwLength, 0.46, 0.55);
   [-1, 1].forEach((side) => {
     const sw = new THREE.Mesh(hwSidewalkGeo, sidewalkMat);
-    sw.position.set(0, 0.17, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH * 0.5));
+    sw.position.set(0, 0.21, side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH * 0.5));
     sw.receiveShadow = true;
-    root.add(sw);
+    const cb = new THREE.Mesh(hwCurbGeo, curbMat);
+    cb.position.set(0, 0.23, side * (HIGHWAY_WIDTH * 0.5 + 0.28));
+    cb.receiveShadow = true;
+    root.add(sw, cb);
   });
-  disposables.push(hwSidewalkGeo);
+  // N-S Expressway Raised Sidewalks + Curbs along the central urban corridor
+  const nsSidewalkGeo = new THREE.BoxGeometry(SIDEWALK_WIDTH, 0.42, 6200);
+  const nsCurbGeo = new THREE.BoxGeometry(0.55, 0.46, 6200);
+  [-1, 1].forEach((side) => {
+    const sw = new THREE.Mesh(nsSidewalkGeo, sidewalkMat);
+    sw.position.set(side * (HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH * 0.5), 0.21, 0);
+    sw.receiveShadow = true;
+    const cb = new THREE.Mesh(nsCurbGeo, curbMat);
+    cb.position.set(side * (HIGHWAY_WIDTH * 0.5 + 0.28), 0.23, 0);
+    cb.receiveShadow = true;
+    root.add(sw, cb);
+  });
+  disposables.push(hwSidewalkGeo, hwCurbGeo, nsSidewalkGeo, nsCurbGeo);
 
   // 4 Regional Loop Highways (x = ±5200, z = ±5200 spanning [-7800, 7800])
   const ringSpan = 15600;
@@ -949,21 +983,35 @@ export function buildRoadAndTerrain(
 
     if (withSidewalks) {
       const swGeo = new THREE.BoxGeometry(
-        orientation === 'ew' ? len : 3.4,
-        0.34,
-        orientation === 'ew' ? 3.4 : len,
+        orientation === 'ew' ? len : 3.8,
+        0.38,
+        orientation === 'ew' ? 3.8 : len,
       );
-      disposables.push(swGeo);
+      const cbGeo = new THREE.BoxGeometry(
+        orientation === 'ew' ? len : 0.48,
+        0.44,
+        orientation === 'ew' ? 0.48 : len,
+      );
+      disposables.push(swGeo, cbGeo);
       [-1, 1].forEach((side) => {
         const sw = new THREE.Mesh(swGeo, sidewalkMat);
-        const offset = width * 0.5 + 1.7;
+        const offset = width * 0.5 + 1.9;
         sw.position.set(
           orientation === 'ew' ? cx : cx + side * offset,
-          y - 0.02,
+          y - 0.01,
           orientation === 'ew' ? cz + side * offset : cz,
         );
         sw.receiveShadow = true;
-        root.add(sw);
+
+        const cb = new THREE.Mesh(cbGeo, curbMat);
+        const curbOffset = width * 0.5 + 0.24;
+        cb.position.set(
+          orientation === 'ew' ? cx : cx + side * curbOffset,
+          y + 0.02,
+          orientation === 'ew' ? cz + side * curbOffset : cz,
+        );
+        cb.receiveShadow = true;
+        root.add(sw, cb);
       });
     }
   };

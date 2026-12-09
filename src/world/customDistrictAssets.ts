@@ -1122,14 +1122,14 @@ function createSkylineLodKit(textures?: WorldTextureSet): SkylineLodKit {
     envMapIntensity: 0.45,
   });
   const mountainMat = new THREE.MeshStandardMaterial({
-    map: textures?.grassTerrain ?? null,
-    color: textures ? 0xd9e0c8 : 0x4b6334,
-    roughness: 0.9,
-    metalness: 0.02,
+    map: textures?.urbanTarFloor ?? null,
+    color: textures ? 0x8c877c : 0x4c4f54,
+    roughness: 0.92,
+    metalness: 0.03,
   });
   const laneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, metalness: 0.05 });
 
-  const wallColors = [0xebe5da, 0xd4dbe3, 0xe8c7a8, 0xb8d4e8, 0xd4c2b2, 0xe5b899, 0xc7d2de];
+  const wallColors = [0xbcb4a6, 0x9aa4af, 0xbfa189, 0x5c948d, 0xa89787, 0xb88b72, 0x8e9aa6];
   const roofColors = [0x9e4b38, 0x454e59, 0x6b4f3b, 0x35586c];
   const paletteMats = wallColors.map(
     (hex) =>
@@ -1347,9 +1347,9 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier Streaming: lightweight skyline silhouettes far away, full detailed models near camera
-  const MOUNT_RADIUS = isIOS ? 920 : isMobile || isSoftwareGl ? 1200 : 1850;
-  const UNLOAD_RADIUS = isIOS ? 1280 : isMobile || isSoftwareGl ? 1560 : 2450;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 4 : isMobile || isSoftwareGl ? 6 : 10;
+  const MOUNT_RADIUS = isIOS ? 1100 : isMobile || isSoftwareGl ? 1350 : 1950;
+  const UNLOAD_RADIUS = isIOS ? 1420 : isMobile || isSoftwareGl ? 1720 : 2550;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 5 : isMobile || isSoftwareGl ? 7 : 12;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();

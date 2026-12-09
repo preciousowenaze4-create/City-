@@ -173,12 +173,12 @@ export function buildAtmosphere(
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
-  const dayZenith = new THREE.Color(0x1b65dc);
-  const dayHorizon = new THREE.Color(0xb4defc);
-  const daySun = new THREE.Color(0xfff6e8);
+  const dayZenith = new THREE.Color(0x2867c9);
+  const dayHorizon = new THREE.Color(0xbce0f7);
+  const daySun = new THREE.Color(0xfff1dc);
 
   scene.background = dayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xb4defc, 0.000038);
+  scene.fog = new THREE.FogExp2(0xbce0f7, 0.000052);
 
   const update = (
     _hour: number,
@@ -194,10 +194,10 @@ export function buildAtmosphere(
       onAtmosphereUpdate?: (daylight: number, storm: number) => void;
     },
   ) => {
-    // High crisp midday sun direction for sharp architectural silhouettes and bright surfaces
-    const sunX = 0.36;
-    const sunElev = 0.92;
-    const sunZ = 0.28;
+    // High crisp midday sun direction for sharp architectural silhouettes and textured asphalt
+    const sunX = 0.42;
+    const sunElev = 0.86;
+    const sunZ = 0.32;
 
     // Snap shadow camera center every 24m around the active viewport
     const snapX = Math.round(cameraPos.x / 24) * 24;
@@ -222,7 +222,7 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      scene.fog.density = 0.000038;
+      scene.fog.density = 0.000052;
     }
 
     starMat.opacity = 0;
@@ -230,15 +230,15 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = 2.85;
+    sunLight.intensity = 2.15;
 
     _hemiSky.copy(_cHemiDaySky);
     _hemiGround.copy(_cHemiDayGround);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = 0.78;
+    hemiLight.intensity = 0.84;
 
-    rimLight.intensity = 0.52;
+    rimLight.intensity = 0.48;
 
     cityMaterials.towerMaterial.emissiveIntensity = 0.08;
     cityMaterials.streetLampGlowMaterial.emissiveIntensity = 0.08;

@@ -3,11 +3,15 @@ import type { WorldTextureSet } from './proceduralTextures';
 
 export interface LosSantosAssetKit {
   coastalHouses: THREE.Group[];
+  gtaCornerStorefront: THREE.Group;
   californiaPalm: THREE.Group;
+  palmFrondMaterial: THREE.MeshStandardMaterial;
   flutedStreetPole: THREE.Group;
   fireHydrant: THREE.Group;
   utilityPole: THREE.Group;
   streetWireNet: THREE.Group;
+  tireStackBarrier: THREE.Group;
+  yellowCrossSign: THREE.Group;
   highwayGantry: THREE.Group;
   windowGlowMaterial: THREE.MeshStandardMaterial;
   streetBulbGlowMaterial: THREE.MeshStandardMaterial;
@@ -312,7 +316,7 @@ export function buildLosSantosAssetKit(
   // ============================================================================
   // TALL CALIFORNIA FAN PALM (15m tall curved ringed trunk + golden-green fronds!)
   // ============================================================================
-  const buildCaliforniaPalm = (): THREE.Group => {
+  const buildCaliforniaPalm = (): { group: THREE.Group; frondMat: THREE.MeshStandardMaterial } => {
     const g = new THREE.Group();
     const trunkMat = new THREE.MeshStandardMaterial({
       map: textures.palmBark,
@@ -321,7 +325,7 @@ export function buildLosSantosAssetKit(
       envMapIntensity: 0.14,
     });
     const frondMat = new THREE.MeshStandardMaterial({
-      color: 0x627c32,
+      color: 0x5c762e,
       roughness: 0.78,
       metalness: 0.02,
       side: THREE.DoubleSide,
@@ -392,7 +396,7 @@ export function buildLosSantosAssetKit(
       frond.rotation.x = pitch;
       g.add(frond);
     }
-    return g;
+    return { group: g, frondMat };
   };
 
   // ============================================================================
@@ -608,20 +612,154 @@ export function buildLosSantosAssetKit(
     return g;
   };
 
+  // ============================================================================
+  // GTA V TEAL CORNER COMMERCIAL STOREFRONT + ROOFTOP BILLBOARD FRAME (IMG_6090!)
+  // ============================================================================
+  const buildGtaCornerStorefront = (): THREE.Group => {
+    const g = new THREE.Group();
+    const tealMat = makeStucco(0x4b938c);
+    const mintAccentMat = makeStucco(0x7ac3b8);
+    const awningMat = new THREE.MeshStandardMaterial({
+      color: 0xc8bfae,
+      roughness: 0.76,
+      metalness: 0.08,
+      envMapIntensity: 0.2,
+    });
+    const signBoardCanvas = document.createElement('canvas');
+    signBoardCanvas.width = 512;
+    signBoardCanvas.height = 128;
+    const sctx = signBoardCanvas.getContext('2d');
+    if (sctx) {
+      sctx.fillStyle = '#ebe5da';
+      sctx.fillRect(0, 0, 512, 128);
+      sctx.fillStyle = '#0f766e';
+      sctx.fillRect(0, 0, 512, 18);
+      sctx.fillRect(0, 110, 512, 18);
+      sctx.fillStyle = '#1f2937';
+      sctx.font = 'bold 42px sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText('LOS SANTOS LIQUOR & DELI', 256, 78);
+    }
+    const fasciaTex = new THREE.CanvasTexture(signBoardCanvas);
+    fasciaTex.colorSpace = THREE.SRGBColorSpace;
+    fasciaTex.needsUpdate = true;
+    const fasciaMat = new THREE.MeshStandardMaterial({
+      map: fasciaTex,
+      roughness: 0.56,
+      metalness: 0.05,
+    });
+    disposables.push(awningMat, fasciaTex, fasciaMat);
+
+    // Main commercial corner shop block
+    addBox(g, 19.5, 6.2, 13.5, 0, 3.1, -1.0, tealMat);
+    addBox(g, 20.1, 0.75, 14.1, 0, 6.55, -1.0, mintAccentMat);
+    // Deep overhanging flat commercial canopy (matching left storefront in IMG_6090!)
+    addBox(g, 20.8, 0.52, 4.4, 0, 4.35, 7.2, awningMat);
+    addBox(g, 20.8, 0.9, 0.45, 0, 4.9, 9.25, fasciaMat);
+    // Steel awning support columns
+    [-8.6, -2.8, 2.8, 8.6].forEach((cx) => {
+      addBox(g, 0.34, 4.2, 0.34, cx, 2.1, 8.95, tealMat);
+    });
+    // Shopfront dark display glazing + recessed doors
+    addBox(g, 16.4, 2.8, 0.2, 0, 2.0, 5.76, windowGlowMaterial);
+    addBox(g, 2.8, 2.9, 0.24, -4.2, 1.45, 5.8, darkMetalMat);
+    addBox(g, 2.8, 2.9, 0.24, 4.2, 1.45, 5.8, darkMetalMat);
+    // Rooftop steel billboard truss & AC units
+    addBox(g, 1.6, 1.1, 1.6, -5.5, 7.3, -1.5, slateRoofMat);
+    addBox(g, 0.25, 4.8, 0.25, 2.0, 9.0, -3.5, flutedSteelMat);
+    addBox(g, 0.25, 4.8, 0.25, 8.2, 9.0, -3.5, flutedSteelMat);
+    addBox(g, 8.6, 3.8, 0.25, 5.1, 10.6, -3.5, fasciaMat);
+    return g;
+  };
+
+  // ============================================================================
+  // FIVE-TIRE ROADSIDE BARRIER STACK (5 heavy black rubber tires stacked & grouped!)
+  // ============================================================================
+  const buildTireStackBarrier = (): THREE.Group => {
+    const g = new THREE.Group();
+    const rubberMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1c20,
+      roughness: 0.92,
+      metalness: 0.06,
+      envMapIntensity: 0.14,
+    });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0x5c6470,
+      roughness: 0.55,
+      metalness: 0.52,
+    });
+    const tireGeo = new THREE.TorusGeometry(0.42, 0.19, 10, 18);
+    tireGeo.rotateX(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.22, 12);
+    disposables.push(rubberMat, rimMat, tireGeo, rimGeo);
+
+    // Cluster of 5 heavy street tires arranged like a GTA roadside stack
+    const coords: Array<[number, number, number, number]> = [
+      [-0.85, 0.2, 0.0, 0],
+      [0.08, 0.2, 0.12, 0],
+      [1.02, 0.2, -0.08, 0],
+      [-0.38, 0.54, 0.05, 0.06],
+      [0.54, 0.54, 0.02, -0.05],
+    ];
+    coords.forEach(([tx, ty, tz, tilt]) => {
+      const tire = new THREE.Mesh(tireGeo, rubberMat);
+      tire.position.set(tx, ty, tz);
+      tire.rotation.z = tilt;
+      g.add(tire);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.set(tx, ty, tz);
+      rim.rotation.z = tilt;
+      g.add(rim);
+    });
+    return g;
+  };
+
+  // ============================================================================
+  // YELLOW DIAMOND PEDESTRIAN CROSSING SIGN (Matching IMG_6090 Center!)
+  // ============================================================================
+  const buildYellowCrossSign = (): THREE.Group => {
+    const g = new THREE.Group();
+    const signMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.42,
+      metalness: 0.14,
+      envMapIntensity: 0.35,
+    });
+    const postGeo = new THREE.CylinderGeometry(0.055, 0.065, 3.6, 8);
+    const diamondGeo = new THREE.BoxGeometry(0.95, 0.95, 0.06);
+    const figGeo = new THREE.BoxGeometry(0.18, 0.52, 0.08);
+    disposables.push(signMat, postGeo, diamondGeo, figGeo);
+
+    const post = new THREE.Mesh(postGeo, flutedSteelMat);
+    post.position.y = 1.8;
+    const diamond = new THREE.Mesh(diamondGeo, signMat);
+    diamond.position.set(0, 3.5, 0.06);
+    diamond.rotation.z = Math.PI / 4;
+    const fig = new THREE.Mesh(figGeo, darkMetalMat);
+    fig.position.set(0, 3.5, 0.08);
+    g.add(post, diamond, fig);
+    return g;
+  };
+
   const coastalHouses = [
     buildBlueDuplex(),
     buildPeachArchVilla(),
     buildSageTownhouse(),
     buildCraftsmanHouse(),
   ];
+  const palmBuilt = buildCaliforniaPalm();
 
   return {
     coastalHouses,
-    californiaPalm: buildCaliforniaPalm(),
+    gtaCornerStorefront: buildGtaCornerStorefront(),
+    californiaPalm: palmBuilt.group,
+    palmFrondMaterial: palmBuilt.frondMat,
     flutedStreetPole: buildFlutedStreetPole(),
     fireHydrant: buildFireHydrant(),
     utilityPole: buildUtilityPole(),
     streetWireNet: buildStreetWireNet(),
+    tireStackBarrier: buildTireStackBarrier(),
+    yellowCrossSign: buildYellowCrossSign(),
     highwayGantry: buildHighwayGantry(),
     windowGlowMaterial,
     streetBulbGlowMaterial,

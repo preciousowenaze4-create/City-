@@ -66,6 +66,14 @@ export interface WorldAssetBundle {
   phArmchair: THREE.Group;
   phTable: THREE.Group;
   phShelf: THREE.Group;
+  // GTA Street Vehicles & Roadside Tire Assets
+  ghCarSedan: THREE.Group;
+  ghCarSports: THREE.Group;
+  ghCarPolice: THREE.Group;
+  ghCarTaxi: THREE.Group;
+  ghCarSuv: THREE.Group;
+  ghTire: THREE.Group;
+  phOldTyre: THREE.Group;
   // Binary FBX Assets
   fbxOilDrum: THREE.Group;
   fbxWoodenCrate: THREE.Group;
@@ -220,7 +228,7 @@ export async function loadWorldAssets(
   fbxLoader.setResourcePath('/models/');
   const objLoader = new OBJLoader(manager);
 
-  const totalAssets = 58;
+  const totalAssets = 65;
   let completedAssets = 0;
 
   const markDone = () => {
@@ -341,6 +349,13 @@ export async function loadWorldAssets(
     phArmchairGltf,
     phTableGltf,
     phShelfGltf,
+    ghCarSedanGltf,
+    ghCarSportsGltf,
+    ghCarPoliceGltf,
+    ghCarTaxiGltf,
+    ghCarSuvGltf,
+    ghTireGltf,
+    phOldTyreGltf,
     fbxOilDrumGroup,
     fbxWoodenCrateGroup,
   ] = await Promise.all([
@@ -400,6 +415,13 @@ export async function loadWorldAssets(
     loadGltfOne('/models/ph_armchair.glb'),
     loadGltfOne('/models/ph_table.glb'),
     loadGltfOne('/models/ph_shelf.glb'),
+    loadGltfOne('/models/gh_car_sedan.glb'),
+    loadGltfOne('/models/gh_car_sports.glb'),
+    loadGltfOne('/models/gh_car_police.glb'),
+    loadGltfOne('/models/gh_car_taxi.glb'),
+    loadGltfOne('/models/gh_car_suv.glb'),
+    loadGltfOne('/models/gh_tire.glb'),
+    loadGltfOne('/models/ph_old_tyre.glb'),
     loadFbxOne('/models/fbx_oil_drum.fbx'),
     loadFbxOne('/models/fbx_wooden_crate.fbx'),
   ]);
@@ -470,6 +492,13 @@ export async function loadWorldAssets(
   const phArmchair = normalizeStaticModel(phArmchairGltf.scene, 1.05, 0.22);
   const phTable = normalizeStaticModel(phTableGltf.scene, 0.85, 0.22);
   const phShelf = normalizeStaticModel(phShelfGltf.scene, 2.2, 0.22);
+  const ghCarSedan = normalizeStaticModel(ghCarSedanGltf.scene, 1.58, 0.34);
+  const ghCarSports = normalizeStaticModel(ghCarSportsGltf.scene, 1.48, 0.36);
+  const ghCarPolice = normalizeStaticModel(ghCarPoliceGltf.scene, 1.66, 0.36);
+  const ghCarTaxi = normalizeStaticModel(ghCarTaxiGltf.scene, 1.6, 0.34);
+  const ghCarSuv = normalizeStaticModel(ghCarSuvGltf.scene, 1.88, 0.34);
+  const ghTire = normalizeStaticModel(ghTireGltf.scene, 0.72, 0.16);
+  const phOldTyre = normalizeStaticModel(phOldTyreGltf.scene, 0.78, 0.18);
   const fbxOilDrum = normalizeStaticModel(fbxOilDrumGroup, 1.45, 0.3, 0xb91c1c);
   const fbxWoodenCrate = normalizeStaticModel(fbxWoodenCrateGroup, 1.6, 0.2);
 
@@ -540,6 +569,13 @@ export async function loadWorldAssets(
     phArmchair,
     phTable,
     phShelf,
+    ghCarSedan,
+    ghCarSports,
+    ghCarPolice,
+    ghCarTaxi,
+    ghCarSuv,
+    ghTire,
+    phOldTyre,
     fbxOilDrum,
     fbxWoodenCrate,
   ];
@@ -598,6 +634,13 @@ export async function loadWorldAssets(
     phArmchair,
     phTable,
     phShelf,
+    ghCarSedan,
+    ghCarSports,
+    ghCarPolice,
+    ghCarTaxi,
+    ghCarSuv,
+    ghTire,
+    phOldTyre,
     fbxOilDrum,
     fbxWoodenCrate,
     dispose: () => {
