@@ -192,12 +192,12 @@ export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
   ...CUSTOM_DISTRICTS.map((d) => ({
     id: d.id,
     label: d.label.toUpperCase(),
-    category: 'district' as const,
+    category: (d.id === 'cpm_garage' ? 'garage' : 'district') as MapPinCategory,
     color: d.pinColor,
     x: d.centerX,
     z: d.centerZ,
     zoneId: d.id,
-    targetZoom: 2.1,
+    targetZoom: d.id === 'cpm_garage' ? 2.4 : 2.1,
   })),
 ];
 

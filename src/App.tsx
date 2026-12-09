@@ -21,8 +21,8 @@ const INITIAL_STATS: WorldStats = {
   voicesEnabled: false,
   voicesDesired: true,
   caption: null,
-  currentArea: 'Route 66 Diner',
-  activeZone: 'diner',
+  currentArea: 'CPM Tuning Garage',
+  activeZone: 'cpm_garage',
 };
 
 export default function App() {

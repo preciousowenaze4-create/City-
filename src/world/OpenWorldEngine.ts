@@ -574,6 +574,8 @@ export class OpenWorldEngine {
       this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
     }
 
+    this.customDistricts?.updateAnimations(dt);
+
     // Wide skyline visibility across entire 26.4km multi-state continent so every district silhouette stays visible
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;

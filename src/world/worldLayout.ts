@@ -89,6 +89,7 @@ export type WorldZoneId =
   | 'ribbon_valley'
   | 'ronan_sketchup'
   | 'walnut_gallery'
+  | 'cpm_garage'
   | (string & {});
 
 export interface CameraPreset {
@@ -1651,6 +1652,23 @@ const EXTRA_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
     clearMaxZ: 2812,
     pinColor: '#dc2626',
   },
+  {
+    id: 'cpm_garage',
+    label: 'CPM Tuning Garage',
+    url: '/models/districts/cpm_garage_v2.glb',
+    dedupeKey: 'cpm_garage',
+    centerX: -180,
+    centerY: 0.24,
+    centerZ: 189,
+    rotY: Math.PI,
+    scale: 2.35,
+    centerMode: 'none',
+    clearMinX: -316,
+    clearMaxX: -44,
+    clearMinZ: 34,
+    clearMaxZ: 269,
+    pinColor: '#ef4444',
+  },
 ];
 
 const PRIMARY_DISTRICTS: CustomDistrictSpec[] = [
@@ -1678,6 +1696,7 @@ const SATELLITE_EXCLUDED_KEYS = new Set([
   'spa_circuit',
   'army_menu_map',
   'ribbon_valley',
+  'cpm_garage',
 ]);
 
 const SATELLITE_DISTRICTS: CustomDistrictSpec[] = [];
@@ -1763,6 +1782,12 @@ export function isInCustomDistrict(x: number, z: number, margin = 0): boolean {
 }
 
 export const CAMERA_PRESETS: CameraPreset[] = [
+  {
+    id: 'cpm_garage',
+    label: 'CPM Tuning Garage',
+    position: new THREE.Vector3(-218, 16.5, 82),
+    target: new THREE.Vector3(-180, 14.5, 186),
+  },
   {
     id: 'diner',
     label: 'Los Santos Boulevard',

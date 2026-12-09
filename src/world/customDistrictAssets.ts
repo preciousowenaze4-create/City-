@@ -16,6 +16,7 @@ export interface CustomDistrictsHandle {
   root: THREE.Group;
   waitUntilReady: Promise<void>;
   updateStreaming: (focusX: number, focusZ: number) => void;
+  updateAnimations: (dt: number) => void;
   prioritizeZone: (id: WorldZoneId) => void;
   setCameraMoving: (moving: boolean) => void;
   dispose: () => void;
@@ -42,6 +43,8 @@ interface PreparedDistrictTemplate {
     castShadow: boolean;
     receiveShadow: boolean;
   }>;
+  animatedScene?: THREE.Object3D;
+  animations?: THREE.AnimationClip[];
   disposables: Set<{ dispose: () => void }>;
 }
 
@@ -49,6 +52,7 @@ interface ActiveDistrictInstance {
   spec: CustomDistrictSpec;
   group: THREE.Group;
   localDisposables: Set<{ dispose: () => void }>;
+  updateAnimation?: (dt: number) => void;
 }
 
 // Known exact byte sizes across all 39 compressed local base district GLBs (~27.3 MB total)
@@ -110,10 +114,12 @@ const EXPECTED_BYTES: Record<string, number> = {
   ribbon_valley: 536_172,
   ronan_sketchup: 627_552,
   walnut_gallery: 1_068_504,
+  cpm_garage: 461_276,
 };
 
 // Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly
 const BOOT_DEDUPE_KEYS = new Set<string>([
+  'cpm_garage',
   'diner',
   'nfs_garage',
   'cobalt_loft',
@@ -630,17 +636,17 @@ async function parseDistrictScene(
   gltfLoader: GLTFLoader,
   fbxLoader: FBXLoader,
   objLoader: OBJLoader,
-): Promise<THREE.Object3D> {
+): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }> {
   const fmt = detectAssetFormat(url, raw);
   if (fmt === 'fbx') {
-    return fbxLoader.parse(raw, '');
+    return { scene: fbxLoader.parse(raw, ''), animations: [] };
   }
   if (fmt === 'obj') {
     const text = new TextDecoder().decode(raw);
-    return objLoader.parse(text);
+    return { scene: objLoader.parse(text), animations: [] };
   }
   const gltf = await parseGltfAsync(gltfLoader, raw);
-  return gltf.scene;
+  return { scene: gltf.scene, animations: gltf.animations ?? [] };
 }
 
 async function parseAndBakeTemplate(
@@ -660,9 +666,58 @@ async function parseAndBakeTemplate(
   if (!raw) {
     throw new Error(`Missing model buffer for ${spec.label}`);
   }
-  const rawScene = await parseDistrictScene(spec.url, raw, gltfLoader, fbxLoader, objLoader);
+  const parsed = await parseDistrictScene(spec.url, raw, gltfLoader, fbxLoader, objLoader);
+  const rawScene = parsed.scene;
+  const animations = parsed.animations;
   raw = null;
   rawScene.updateMatrixWorld(true);
+
+  // Preserve unmerged animated node hierarchy when the GLB contains animations (e.g. CPM Garage doors)
+  if (animations.length > 0) {
+    const box = new THREE.Box3();
+    const size = new THREE.Vector3();
+    rawScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) {
+        disposables.add(mesh.geometry);
+        mesh.geometry.computeBoundingBox();
+        if (mesh.geometry.boundingBox) {
+          box.copy(mesh.geometry.boundingBox).getSize(size);
+        } else {
+          size.set(0, 0, 0);
+        }
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let i = 0; i < mats.length; i++) {
+        if (mats[i]) {
+          sanitizeAndCollectMaterial(
+            mats[i],
+            maxAnisotropy,
+            isSoftwareGl,
+            isMobile,
+            isIOS,
+            disposables,
+          );
+        }
+      }
+      const fullName = getHierarchicalName(mesh);
+      const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement/i.test(
+        fullName,
+      );
+      const maxHoriz = Math.max(size.x, size.z);
+      mesh.castShadow = !isSoftwareGl && !isMobile && !isGroundOrRoad && size.y >= 1.8 && maxHoriz < 140;
+      mesh.receiveShadow = true;
+    });
+
+    return {
+      dedupeKey: spec.dedupeKey,
+      parts: [],
+      animatedScene: rawScene,
+      animations,
+      disposables,
+    };
+  }
 
   const buckets = new Map<
     string,
@@ -1112,6 +1167,8 @@ function addLocalEdgeCompletionProps(
     addApron(260, 260, 0, -0.04, 0, 0x393d44);
   } else if (dedupeKey === 'walnut_gallery' || dedupeKey === 'onyx_gallery') {
     addApron(105, 96, 0, -0.03, 0, 0x383c43);
+  } else if (dedupeKey === 'cpm_garage') {
+    addApron(118, 108, 0, -0.04, 15, 0x353940);
   }
 }
 
@@ -1305,6 +1362,13 @@ function createSkylineLodGroup(
     return g;
   }
 
+  if (spec.dedupeKey === 'cpm_garage') {
+    addBox(spanX * 0.94, 0.24, spanZ * 0.94, 0, 0.12, 0, kit.tarMat);
+    addBox(spanX * 0.44, 34, spanZ * 0.34, 0, 17, 18, kit.paletteMats[1]);
+    addBox(spanX * 0.46, 3.2, spanZ * 0.36, 0, 35.5, 18, kit.roofMats[0]);
+    return g;
+  }
+
   // Realistic stepped stucco/clay-roof commercial & residential silhouette (No cartoon cones!)
   const wallMat = kit.paletteMats[index % kit.paletteMats.length];
   const altWallMat = kit.paletteMats[(index + 2) % kit.paletteMats.length];
@@ -1321,6 +1385,75 @@ function createSkylineLodGroup(
   return g;
 }
 
+function createGarageDoorShowcaseController(
+  sceneObj: THREE.Object3D,
+  clips: THREE.AnimationClip[],
+): { update: (dt: number) => void; dispose: () => void } | undefined {
+  if (clips.length === 0) return undefined;
+  const openClip =
+    clips.find((c) => /AllDoors_Open/i.test(c.name)) ??
+    clips.find((c) => /Open/i.test(c.name)) ??
+    clips[0];
+  const closeClip = clips.find((c) => /AllDoors_Close/i.test(c.name)) ?? null;
+
+  const mixer = new THREE.AnimationMixer(sceneObj);
+  const openAction = mixer.clipAction(openClip);
+  openAction.setLoop(THREE.LoopOnce, 1);
+  openAction.clampWhenFinished = true;
+
+  const closeAction = closeClip ? mixer.clipAction(closeClip) : null;
+  if (closeAction) {
+    closeAction.setLoop(THREE.LoopOnce, 1);
+    closeAction.clampWhenFinished = true;
+  }
+
+  let phase: 'opening' | 'holdOpen' | 'closing' | 'holdClosed' = 'opening';
+  let holdTimer = 0;
+  // Start slightly partway open so the animated doors & lit bays immediately greet the player
+  openAction.reset().play();
+  mixer.update(1.4);
+
+  return {
+    update: (dt: number) => {
+      if (dt <= 0) return;
+      if (phase === 'opening') {
+        mixer.update(dt);
+        if (!openAction.isRunning() || openAction.time >= openClip.duration - 0.02) {
+          phase = closeAction ? 'holdOpen' : 'opening';
+          holdTimer = 6.0;
+          if (!closeAction) {
+            openAction.reset().play();
+          }
+        }
+      } else if (phase === 'holdOpen') {
+        holdTimer -= dt;
+        if (holdTimer <= 0 && closeAction) {
+          openAction.stop();
+          closeAction.reset().play();
+          phase = 'closing';
+        }
+      } else if (phase === 'closing' && closeAction && closeClip) {
+        mixer.update(dt);
+        if (!closeAction.isRunning() || closeAction.time >= closeClip.duration - 0.02) {
+          phase = 'holdClosed';
+          holdTimer = 2.4;
+        }
+      } else if (phase === 'holdClosed') {
+        holdTimer -= dt;
+        if (holdTimer <= 0) {
+          closeAction?.stop();
+          openAction.reset().play();
+          phase = 'opening';
+        }
+      }
+    },
+    dispose: () => {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(sceneObj);
+    },
+  };
+}
+
 function instantiateDistrictGroup(
   spec: CustomDistrictSpec,
   template: PreparedDistrictTemplate,
@@ -1331,17 +1464,31 @@ function instantiateDistrictGroup(
   group.rotation.y = spec.rotY;
   group.scale.setScalar(spec.scale);
 
-  for (let i = 0; i < template.parts.length; i++) {
-    const part = template.parts[i];
-    const mesh = new THREE.Mesh(part.geometry, part.material);
-    mesh.castShadow = part.castShadow;
-    mesh.receiveShadow = part.receiveShadow;
-    group.add(mesh);
+  const localDisposables = new Set<{ dispose: () => void }>();
+  let updateAnimation: ((dt: number) => void) | undefined;
+
+  if (template.animatedScene) {
+    const clonedScene = template.animatedScene.clone(true);
+    group.add(clonedScene);
+    if (template.animations && template.animations.length > 0) {
+      const controller = createGarageDoorShowcaseController(clonedScene, template.animations);
+      if (controller) {
+        updateAnimation = controller.update;
+        localDisposables.add({ dispose: controller.dispose });
+      }
+    }
+  } else {
+    for (let i = 0; i < template.parts.length; i++) {
+      const part = template.parts[i];
+      const mesh = new THREE.Mesh(part.geometry, part.material);
+      mesh.castShadow = part.castShadow;
+      mesh.receiveShadow = part.receiveShadow;
+      group.add(mesh);
+    }
   }
 
-  const localDisposables = new Set<{ dispose: () => void }>();
   addLocalEdgeCompletionProps(group, spec.dedupeKey, localDisposables);
-  return { spec, group, localDisposables };
+  return { spec, group, localDisposables, updateAnimation };
 }
 
 export function streamCustomDistricts(
@@ -1822,10 +1969,18 @@ export function streamCustomDistricts(
     await syncOnDemandDistricts();
   });
 
+  const updateAnimations = (dt: number) => {
+    if (disposed || dt <= 0) return;
+    activeInstances.forEach((inst) => {
+      inst.updateAnimation?.(dt);
+    });
+  };
+
   return {
     root,
     waitUntilReady,
     updateStreaming,
+    updateAnimations,
     prioritizeZone,
     setCameraMoving,
     dispose: () => {

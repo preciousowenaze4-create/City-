@@ -38,11 +38,11 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: -1909,
-  z: -326,
-  camX: -1650,
-  camZ: -60,
-  yaw: 0,
+  x: -180,
+  z: 186,
+  camX: -218,
+  camZ: 82,
+  yaw: Math.atan2(38, -104),
 };
 
 function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
@@ -87,10 +87,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
-    centerX: -1909,
-    centerZ: -326,
-    targetCenterX: -1909,
-    targetCenterZ: -326,
+    centerX: -180,
+    centerZ: 186,
+    targetCenterX: -180,
+    targetCenterZ: 186,
     zoom: 1.0,
     targetZoom: 1.0,
     dragging: false,
