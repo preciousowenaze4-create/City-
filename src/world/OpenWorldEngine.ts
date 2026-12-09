@@ -215,8 +215,8 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    if (this.isIOS) return Math.min(dpr, 1.15);
-    if (this.isMobile) return Math.min(dpr, 1.35);
+    if (this.isIOS) return Math.min(dpr, 1.0);
+    if (this.isMobile) return Math.min(dpr, 1.25);
     return Math.min(dpr, 2);
   }
 
@@ -579,8 +579,8 @@ export class OpenWorldEngine {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
       const children = this.customDistricts.root.children;
-      const maxLodDistSq = 18500 * 18500;
-      const maxFullDistSq = 2800 * 2800;
+      const maxLodDistSq = (this.isIOS ? 12000 : 18500) ** 2;
+      const maxFullDistSq = (this.isIOS ? 1350 : this.isMobile ? 1950 : 2800) ** 2;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.name.startsWith('lod_')) {

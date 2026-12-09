@@ -51,47 +51,65 @@ interface ActiveDistrictInstance {
   localDisposables: Set<{ dispose: () => void }>;
 }
 
-// Known exact byte sizes across all 39 unique Supabase GLBs (~1.03 GB total)
+// Known exact byte sizes across all 39 compressed local base district GLBs (~27.3 MB total)
 const EXPECTED_BYTES: Record<string, number> = {
-  burgerpiz: 11_956_532,
-  diner: 9_355_968,
-  laundry_main: 7_861_200,
-  laundry_props: 6_311_948,
-  tacos: 12_084_892,
-  trailer_park: 19_554_384,
-  forest_night_road: 29_086_420,
-  american_road: 16_094_392,
-  american_intersection: 31_485_536,
-  cider_house: 36_241_852,
-  art_gallery: 23_246_668,
-  asian_city: 42_715_456,
-  beautiful_city: 43_393_088,
-  san_francisco: 21_837_928,
-  city_building: 6_567_096,
-  city_scene: 45_259_500,
-  cobalt_loft: 35_286_772,
-  free_london_skyscraper: 46_107_920,
-  hongkong: 39_381_028,
-  industrial_study: 10_234_156,
-  loft_interior: 24_059_568,
-  london_city: 10_121_236,
-  maple_lantern: 36_320_424,
-  courtyard_house: 43_409_540,
-  new_york_city: 39_969_252,
-  nfs_garage: 6_217_724,
-  detective_office: 37_735_392,
-  detective_office_1: 27_957_560,
-  street_city_8: 7_050_452,
-  warhammer: 25_924_064,
-  russian_apt: 40_931_560,
-  pine_garden: 29_673_008,
-  road_hub: 26_021_144,
-  road_1: 46_906_056,
-  tunnel_road: 2_586_492,
-  proc_city_5: 41_035_052,
-  proc_city_3: 40_581_800,
-  forest_mountains: 11_748_668,
-  terrain: 33_784_404,
+  burgerpiz: 647_404,
+  diner: 648_276,
+  laundry_main: 535_836,
+  laundry_props: 345_968,
+  tacos: 709_828,
+  trailer_park: 1_334_116,
+  forest_night_road: 599_560,
+  american_road: 515_112,
+  american_intersection: 243_436,
+  cider_house: 353_888,
+  art_gallery: 140_388,
+  asian_city: 759_988,
+  beautiful_city: 637_552,
+  san_francisco: 509_732,
+  city_building: 233_368,
+  city_scene: 2_116_672,
+  cobalt_loft: 2_865_780,
+  free_london_skyscraper: 910_296,
+  hongkong: 687_196,
+  industrial_study: 247_644,
+  loft_interior: 443_688,
+  london_city: 418_728,
+  maple_lantern: 756_408,
+  courtyard_house: 2_336_540,
+  new_york_city: 854_016,
+  nfs_garage: 309_168,
+  detective_office: 437_216,
+  detective_office_1: 440_200,
+  street_city_8: 333_332,
+  warhammer: 584_560,
+  russian_apt: 487_596,
+  pine_garden: 1_237_620,
+  road_hub: 104_520,
+  road_1: 2_677_012,
+  tunnel_road: 8_780,
+  proc_city_5: 1_051_944,
+  proc_city_3: 542_584,
+  forest_mountains: 476_160,
+  terrain: 67_736,
+  // 17 newly integrated compressed user districts (/models/districts/*)
+  arizona_driving: 1_316_856,
+  bahrain_circuit: 1_463_700,
+  basalt_house: 463_424,
+  tower_building: 255_332,
+  canopy_conservatory: 475_488,
+  spa_circuit: 1_508_512,
+  copperleaf_cottage: 739_472,
+  gas_station_lowpoly: 177_840,
+  rawlings_conservatory: 490_884,
+  army_menu_map: 625_848,
+  model_pack: 81_280,
+  old_highway_cpm: 494_040,
+  old_parking_cpm: 1_101_232,
+  onyx_gallery: 318_428,
+  ribbon_valley: 536_172,
+  ronan_sketchup: 627_552,
+  walnut_gallery: 1_068_504,
 };
 
 // Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly
@@ -102,6 +120,9 @@ const BOOT_DEDUPE_KEYS = new Set<string>([
   'street_city_8',
   'tunnel_road',
   'laundry_props',
+  'old_highway_cpm',
+  'old_parking_cpm',
+  'gas_station_lowpoly',
 ]);
 
 const processedTextures = new WeakSet<THREE.Texture>();
@@ -317,8 +338,8 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = 0.28;
   }
 
-  const maxColorDim = isSoftwareGl || isIOS ? 256 : isMobile ? 384 : 768;
-  const maxDataDim = isSoftwareGl || isIOS ? 128 : isMobile ? 192 : 384;
+  const maxColorDim = isSoftwareGl || isIOS || isMobile ? 256 : 512;
+  const maxDataDim = isSoftwareGl || isIOS || isMobile ? 128 : 256;
 
   // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
@@ -877,8 +898,8 @@ async function parseAndBakeTemplate(
   const needsTranslate =
     Math.abs(offsetX) > 1e-4 || Math.abs(offsetY) > 1e-4 || Math.abs(offsetZ) > 1e-4;
 
-  const MAX_DISTRICT_VERTS = isIOS ? 68_000 : isMobile || isSoftwareGl ? 96_000 : 220_000;
-  const MAX_BUCKET_VERTS = isIOS ? 42_000 : isMobile || isSoftwareGl ? 62_000 : 140_000;
+  const MAX_DISTRICT_VERTS = isIOS ? 20_000 : isMobile || isSoftwareGl ? 32_000 : 80_000;
+  const MAX_BUCKET_VERTS = isIOS ? 14_000 : isMobile || isSoftwareGl ? 22_000 : 52_000;
 
   // Phase 1: Merge per-bucket geometries first so we know total non-ground triangle count across this GLB
   const mergedEntries: Array<{
@@ -1083,6 +1104,14 @@ function addLocalEdgeCompletionProps(
     addApron(272, 262, 0, -0.04, 0, 0x373b42);
   } else if (dedupeKey === 'proc_city_3') {
     addApron(162, 172, 0, -0.04, 0, 0x373b42);
+  } else if (dedupeKey === 'gas_station_lowpoly') {
+    addApron(30, 32, 0, -0.02, 0, 0x353940);
+  } else if (dedupeKey === 'tower_building') {
+    addApron(16, 16, 0, -0.02, 0, 0x373b42);
+  } else if (dedupeKey === 'basalt_house' || dedupeKey === 'copperleaf_cottage') {
+    addApron(260, 260, 0, -0.04, 0, 0x393d44);
+  } else if (dedupeKey === 'walnut_gallery' || dedupeKey === 'onyx_gallery') {
+    addApron(105, 96, 0, -0.03, 0, 0x383c43);
   }
 }
 
@@ -1207,7 +1236,13 @@ function createSkylineLodGroup(
     spec.dedupeKey === 'tunnel_road' ||
     spec.dedupeKey === 'american_road' ||
     spec.dedupeKey === 'american_intersection' ||
-    spec.dedupeKey === 'forest_night_road';
+    spec.dedupeKey === 'forest_night_road' ||
+    spec.dedupeKey === 'arizona_driving' ||
+    spec.dedupeKey === 'bahrain_circuit' ||
+    spec.dedupeKey === 'spa_circuit' ||
+    spec.dedupeKey === 'army_menu_map' ||
+    spec.dedupeKey === 'old_highway_cpm' ||
+    spec.dedupeKey === 'old_parking_cpm';
   const isSkyscraper =
     spec.dedupeKey === 'city_building' ||
     spec.dedupeKey === 'free_london_skyscraper' ||
@@ -1220,7 +1255,11 @@ function createSkylineLodGroup(
     spec.dedupeKey === 'asian_city' ||
     spec.dedupeKey === 'proc_city_5' ||
     spec.dedupeKey === 'proc_city_3' ||
-    spec.dedupeKey === 'street_city_8';
+    spec.dedupeKey === 'street_city_8' ||
+    spec.dedupeKey === 'tower_building' ||
+    spec.dedupeKey === 'walnut_gallery' ||
+    spec.dedupeKey === 'onyx_gallery' ||
+    spec.dedupeKey === 'ronan_sketchup';
 
   if (isTerrain) {
     addBox(spanX * 0.72, 26, spanZ * 0.68, 0, 13, 0, kit.mountainMat);
@@ -1346,10 +1385,10 @@ export function streamCustomDistricts(
   const fbxLoader = new FBXLoader(manager);
   const objLoader = new OBJLoader(manager);
 
-  // CPM-style 2-Tier Streaming: lightweight skyline silhouettes far away, full detailed models near camera
-  const MOUNT_RADIUS = isIOS ? 1100 : isMobile || isSoftwareGl ? 1350 : 1950;
-  const UNLOAD_RADIUS = isIOS ? 1420 : isMobile || isSoftwareGl ? 1720 : 2550;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 5 : isMobile || isSoftwareGl ? 7 : 12;
+  // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
+  const MOUNT_RADIUS = isIOS ? 780 : isMobile || isSoftwareGl ? 1050 : 1650;
+  const UNLOAD_RADIUS = isIOS ? 1020 : isMobile || isSoftwareGl ? 1360 : 2150;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 6;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();
@@ -1365,7 +1404,8 @@ export function streamCustomDistricts(
   const bootLoadedBytesByKey = new Map<string, number>();
   const bootTotalBytesByKey = new Map<string, number>();
   const pausedKeys = new Set<string>();
-  const downloadedUrls = new Set<string>();
+  const countedKeys = new Set<string>();
+  const failedUrls = new Map<string, number>();
   const activeInstances = new Map<WorldZoneId, ActiveDistrictInstance>();
   const activeTemplates = new Map<string, PreparedDistrictTemplate>();
   const mountingPromises = new Map<string, Promise<PreparedDistrictTemplate | null>>();
@@ -1493,10 +1533,11 @@ export function streamCustomDistricts(
     if (!tpl) {
       let inFlight = mountingPromises.get(key);
       if (!inFlight) {
-        if (!downloadedUrls.has(spec.url)) return;
+        const retryAt = failedUrls.get(spec.url) ?? 0;
+        if (!preloadedBuffer && retryAt > performance.now()) return;
         inFlight = (async (): Promise<PreparedDistrictTemplate | null> => {
           try {
-            const expected = EXPECTED_BYTES[key] ?? 10_000_000;
+            const expected = EXPECTED_BYTES[key] ?? 650_000;
             const bufferHolder: { buf: ArrayBuffer | null } = {
               buf:
                 preloadedBuffer ??
@@ -1506,7 +1547,13 @@ export function streamCustomDistricts(
                   allowOfflineSkip: true,
                 })),
             };
-            if (!bufferHolder.buf || disposed) return null;
+            if (!bufferHolder.buf || disposed) {
+              if (!disposed) {
+                failedUrls.set(spec.url, performance.now() + 12_000);
+              }
+              return null;
+            }
+            failedUrls.delete(spec.url);
             const prepared = await enqueueParse(isUrgent, () =>
               parseAndBakeTemplate(
                 spec,
@@ -1526,8 +1573,15 @@ export function streamCustomDistricts(
               return null;
             }
             activeTemplates.set(key, prepared);
+            markKeyCountedOnce(specsByKey.get(key) ?? [spec]);
             return prepared;
-          } catch {
+          } catch (err) {
+            if (!disposed) {
+              failedUrls.set(spec.url, performance.now() + 12_000);
+              const error =
+                err instanceof Error ? err : new Error(`On-demand load failed for ${spec.label}`);
+              onDistrictError?.(spec.id, error);
+            }
             return null;
           } finally {
             mountingPromises.delete(key);
@@ -1564,13 +1618,13 @@ export function streamCustomDistricts(
   };
 
   let mountPumpRunning = false;
-  const mountDownloadedClosestFirst = async () => {
+  const syncOnDemandDistricts = async () => {
     if (mountPumpRunning || disposed) return;
     mountPumpRunning = true;
     try {
       while (!disposed) {
         const desired = wantMountedSet(latestFocusX, latestFocusZ);
-        // Unload instances beyond UNLOAD_RADIUS or exceeding MAX_ACTIVE_DISTRICTS
+        // Unload distant instances beyond UNLOAD_RADIUS or exceeding MAX_ACTIVE_DISTRICTS
         const toUnload: Array<{ id: WorldZoneId; dist: number }> = [];
         activeInstances.forEach((inst, id) => {
           const d = distToSpecBounds(inst.spec, latestFocusX, latestFocusZ);
@@ -1585,11 +1639,12 @@ export function streamCustomDistricts(
           disposeInstance(toUnload[i].id);
         }
 
+        const now = performance.now();
         const pending = CUSTOM_DISTRICTS.filter(
           (spec) =>
             desired.has(spec.id) &&
-            downloadedUrls.has(spec.url) &&
-            !activeInstances.has(spec.id),
+            !activeInstances.has(spec.id) &&
+            (failedUrls.get(spec.url) ?? 0) <= now,
         ).sort((a, b) => {
           if (a.id === prioritizedZoneId) return -1;
           if (b.id === prioritizedZoneId) return 1;
@@ -1610,7 +1665,7 @@ export function streamCustomDistricts(
     latestFocusX = focusX;
     latestFocusZ = focusZ;
     if (disposed || !initialReadyDone) return;
-    void mountDownloadedClosestFirst();
+    void syncOnDemandDistricts();
   };
 
   const setCameraMoving = (moving: boolean) => {
@@ -1626,21 +1681,18 @@ export function streamCustomDistricts(
       const dB = Math.min(...b.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
       return dA - dB;
     });
-  const backgroundQueue = allGroups
-    .filter((g) => !BOOT_DEDUPE_KEYS.has(g[0].dedupeKey))
-    .sort((a, b) => {
-      const dA = Math.min(...a.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
-      const dB = Math.min(...b.map((s) => distToSpecBounds(s, initialFocusX, initialFocusZ)));
-      return dA - dB;
-    });
+  const nonBootGroups = allGroups.filter((g) => !BOOT_DEDUPE_KEYS.has(g[0].dedupeKey));
 
   let completedCount = 0;
   const totalCount = CUSTOM_DISTRICTS.length;
   let bootCursor = 0;
-  const BOOT_WORKER_COUNT = isIOS ? 2 : isMobile ? 3 : 5;
-  const WORKER_COUNT = isSoftwareGl ? 2 : isIOS ? 2 : isMobile ? 3 : 5;
+  const BOOT_WORKER_COUNT = isIOS ? 2 : isMobile ? 2 : 4;
 
-  const markGroupDone = (groupSpecs: CustomDistrictSpec[]) => {
+  const markKeyCountedOnce = (groupSpecs: CustomDistrictSpec[]) => {
+    if (groupSpecs.length === 0) return;
+    const key = groupSpecs[0].dedupeKey;
+    if (countedKeys.has(key)) return;
+    countedKeys.add(key);
     for (let i = 0; i < groupSpecs.length; i++) {
       completedCount += 1;
       onProgress?.(completedCount, totalCount);
@@ -1654,7 +1706,7 @@ export function streamCustomDistricts(
       const groupSpecs = bootGroups[idx];
       const primarySpec = groupSpecs[0];
       const key = primarySpec.dedupeKey;
-      const expected = bootTotalBytesByKey.get(key) ?? 10_000_000;
+      const expected = bootTotalBytesByKey.get(key) ?? 650_000;
 
       try {
         const bufferHolder: { buf: ArrayBuffer | null } = {
@@ -1681,13 +1733,11 @@ export function streamCustomDistricts(
         emitPaused();
 
         if (!bufferHolder.buf) {
-          backgroundQueue.push(groupSpecs);
           bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
           emitBootBytes();
           continue;
         }
 
-        downloadedUrls.add(primarySpec.url);
         const tpl = await enqueueParse(true, () =>
           parseAndBakeTemplate(
             primarySpec,
@@ -1721,7 +1771,7 @@ export function streamCustomDistricts(
 
         bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
         emitBootBytes();
-        markGroupDone(groupSpecs);
+        markKeyCountedOnce(groupSpecs);
       } catch (err) {
         pausedKeys.delete(key);
         emitPaused();
@@ -1733,82 +1783,28 @@ export function streamCustomDistricts(
         }
         bootLoadedBytesByKey.set(key, bootTotalBytesByKey.get(key) ?? expected);
         emitBootBytes();
-        markGroupDone(groupSpecs);
+        markKeyCountedOnce(groupSpecs);
       }
     }
   };
 
   // Pre-register already-cached districts with a zero-RAM IndexedDB key check
   const hydratePreCachedKeys = Promise.all(
-    backgroundQueue.map(async (groupSpecs) => {
-      const primary = groupSpecs[0];
-      const cached = await hasCachedGlb(primary.url);
+    nonBootGroups.map(async (groupSpecs) => {
+      const cached = await hasCachedGlb(groupSpecs[0].url);
       if (cached && !disposed) {
-        downloadedUrls.add(primary.url);
-        markGroupDone(groupSpecs);
+        markKeyCountedOnce(groupSpecs);
       }
     }),
   );
-
-  const runBackgroundWorker = async () => {
-    while (!disposed && backgroundQueue.length > 0) {
-      backgroundQueue.sort((a, b) => {
-        const dA = Math.min(...a.map((s) => distToSpecBounds(s, latestFocusX, latestFocusZ)));
-        const dB = Math.min(...b.map((s) => distToSpecBounds(s, latestFocusX, latestFocusZ)));
-        return dA - dB;
-      });
-      const groupSpecs = backgroundQueue.shift();
-      if (!groupSpecs) break;
-      const primarySpec = groupSpecs[0];
-      if (downloadedUrls.has(primarySpec.url)) continue;
-
-      const key = primarySpec.dedupeKey;
-      const expected = EXPECTED_BYTES[key] ?? 15_000_000;
-
-      try {
-        // Download & cache silently to IndexedDB while only mounting into GPU if within MOUNT_RADIUS
-        let buffer: ArrayBuffer | null = await fetchGlbWithProgress(primarySpec.url, {
-          expectedBytes: expected,
-          signal: abortController.signal,
-        });
-        if (disposed) return;
-
-        downloadedUrls.add(primarySpec.url);
-        markGroupDone(groupSpecs);
-
-        for (let i = 0; i < groupSpecs.length; i++) {
-          const spec = groupSpecs[i];
-          const nearPlayer =
-            spec.id === prioritizedZoneId ||
-            distToSpecBounds(spec, latestFocusX, latestFocusZ) <= MOUNT_RADIUS;
-          const passBuf = i === 0 ? buffer : null;
-          if (i === 0) buffer = null;
-          if (nearPlayer && !activeInstances.has(spec.id)) {
-            await ensureMountedFromCache(spec, passBuf ?? undefined);
-          }
-        }
-        buffer = null;
-      } catch (err) {
-        if (disposed) return;
-        const error =
-          err instanceof Error ? err : new Error(`Background load failed for ${primarySpec.label}`);
-        onDistrictError?.(primarySpec.id, error);
-      }
-    }
-  };
 
   const prioritizeZone = (id: WorldZoneId) => {
     const targetSpec = CUSTOM_DISTRICTS.find((d) => d.id === id);
     if (!targetSpec) return;
     prioritizedZoneId = id;
+    failedUrls.delete(targetSpec.url);
     latestFocusX = targetSpec.centerX;
     latestFocusZ = targetSpec.centerZ;
-    // Immediately move target district key to the front of backgroundQueue if not yet downloaded
-    const qIdx = backgroundQueue.findIndex((grp) => grp[0].dedupeKey === targetSpec.dedupeKey);
-    if (qIdx > 0) {
-      const [grp] = backgroundQueue.splice(qIdx, 1);
-      backgroundQueue.unshift(grp);
-    }
     updateStreaming(targetSpec.centerX, targetSpec.centerZ);
   };
 
@@ -1822,29 +1818,8 @@ export function streamCustomDistricts(
     pausedKeys.clear();
     emitPaused();
 
-    // Pre-mount nearest cached districts within MOUNT_RADIUS before revealing world
-    const desired = wantMountedSet(latestFocusX, latestFocusZ);
-    const nearestCached = CUSTOM_DISTRICTS.filter(
-      (spec) =>
-        desired.has(spec.id) &&
-        downloadedUrls.has(spec.url) &&
-        !activeInstances.has(spec.id),
-    ).sort(
-      (a, b) =>
-        distToSpecBounds(a, latestFocusX, latestFocusZ) -
-        distToSpecBounds(b, latestFocusX, latestFocusZ),
-    );
-    for (let i = 0; i < nearestCached.length; i++) {
-      if (disposed) break;
-      await ensureMountedFromCache(nearestCached[i]);
-    }
-
-    if (!disposed) {
-      void mountDownloadedClosestFirst();
-      for (let w = 0; w < WORKER_COUNT; w++) {
-        void runBackgroundWorker();
-      }
-    }
+    // Pure on-demand streaming: mount only the nearest initial districts without bulk background downloads
+    await syncOnDemandDistricts();
   });
 
   return {

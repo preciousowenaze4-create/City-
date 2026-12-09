@@ -72,6 +72,23 @@ export type WorldZoneId =
   | 'east_metro'
   | 'south_metro'
   | 'west_metro'
+  | 'arizona_driving'
+  | 'bahrain_circuit'
+  | 'basalt_house'
+  | 'tower_building'
+  | 'canopy_conservatory'
+  | 'spa_circuit'
+  | 'copperleaf_cottage'
+  | 'gas_station_lowpoly'
+  | 'rawlings_conservatory'
+  | 'army_menu_map'
+  | 'model_pack'
+  | 'old_highway_cpm'
+  | 'old_parking_cpm'
+  | 'onyx_gallery'
+  | 'ribbon_valley'
+  | 'ronan_sketchup'
+  | 'walnut_gallery'
   | (string & {});
 
 export interface CameraPreset {
@@ -357,7 +374,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'diner',
     label: 'Route 66 Diner',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/diner.glb',
+    url: '/models/districts/base_diner.glb',
     dedupeKey: 'diner',
     centerX: -1290,
     centerY: 0.52,
@@ -374,7 +391,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'nfs_garage',
     label: 'NFS No Limits Garage',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/nfs_no_limits_current_garage.glb',
+    url: '/models/districts/base_nfs_garage.glb',
     dedupeKey: 'nfs_garage',
     centerX: -975,
     centerY: 0.34,
@@ -391,7 +408,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'cobalt_loft',
     label: 'Cobalt Loft Showroom',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/cobalt_loft.glb',
+    url: '/models/districts/base_cobalt_loft.glb',
     dedupeKey: 'cobalt_loft',
     centerX: -780,
     centerY: 0.34,
@@ -408,7 +425,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'detective_office',
     label: 'Private Detective Office',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/private_detectives_office.glb',
+    url: '/models/districts/base_detective_office.glb',
     dedupeKey: 'detective_office',
     centerX: -600,
     centerY: 0.32,
@@ -425,7 +442,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'street_city_buildings_8',
     label: 'Westside Commercial Row',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/street_city_buildings_8.glb',
+    url: '/models/districts/base_street_city_8.glb',
     dedupeKey: 'street_city_8',
     centerX: -415,
     centerY: 0.28,
@@ -442,7 +459,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'burgerpiz',
     label: 'Burger & Pizza Plaza',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/burgerpiz.glb',
+    url: '/models/districts/base_burgerpiz.glb',
     dedupeKey: 'burgerpiz',
     centerX: -720,
     centerY: 0.42,
@@ -459,7 +476,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'city_building_c3',
     label: 'North Skyline Tower',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
+    url: '/models/districts/base_city_building.glb',
     dedupeKey: 'city_building',
     centerX: -175,
     centerY: 0.26,
@@ -476,7 +493,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'pine_garden',
     label: 'Pine Garden Washitsu',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/pine_garden_washitsu.glb',
+    url: '/models/districts/base_pine_garden.glb',
     dedupeKey: 'pine_garden',
     centerX: -520,
     centerY: 0.28,
@@ -493,7 +510,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'asian_city',
     label: 'Neon Asian City',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/asian_city_scene_42MB.glb',
+    url: '/models/districts/base_asian_city.glb',
     dedupeKey: 'asian_city',
     centerX: -940,
     centerY: 0.24,
@@ -511,7 +528,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'san_francisco',
     label: 'San Francisco Bay',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/car_driving_simulator_sf_-_san_francisco.glb',
+    url: '/models/districts/base_san_francisco.glb',
     dedupeKey: 'san_francisco',
     centerX: -1620,
     centerY: 0.28,
@@ -529,7 +546,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'scenic_terrain',
     label: 'Northwest Mountain Ridge',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/terrain.glb',
+    url: '/models/districts/base_terrain.glb',
     dedupeKey: 'terrain',
     centerX: -840,
     centerY: 0.1,
@@ -546,7 +563,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'courtyard_house',
     label: 'Vespucci Courtyard Estate',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/modern_courtyard_house_stage_scence.glb',
+    url: '/models/districts/base_courtyard_house.glb',
     dedupeKey: 'courtyard_house',
     centerX: -1450,
     centerY: 0.28,
@@ -563,7 +580,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'laundry_props',
     label: 'Westside Laundry & Props',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry_props.glb',
+    url: '/models/districts/base_laundry_props.glb',
     dedupeKey: 'laundry_props',
     centerX: -1120,
     centerY: 0.42,
@@ -580,7 +597,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'loft_interior',
     label: 'Westside Modern Loft',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/loft_interior_6_for_free.glb',
+    url: '/models/districts/base_loft_interior.glb',
     dedupeKey: 'loft_interior',
     centerX: -780,
     centerY: 0.34,
@@ -597,7 +614,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'russian_apartment',
     label: 'Northside Apartments',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/russian_apartment_building__night_scene.glb',
+    url: '/models/districts/base_russian_apt.glb',
     dedupeKey: 'russian_apt',
     centerX: -500,
     centerY: 0.28,
@@ -614,7 +631,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'trailer_park',
     label: 'San Andreas Trailer Park',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/trailer_park.glb',
+    url: '/models/districts/base_trailer_park.glb',
     dedupeKey: 'trailer_park',
     centerX: -780,
     centerY: 1.0,
@@ -631,7 +648,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'forest_mountains',
     label: 'Southwest Forest Valley',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/the_landscape_is_a_forest_in_the_mountains.glb',
+    url: '/models/districts/base_forest_mountains.glb',
     dedupeKey: 'forest_mountains',
     centerX: -1240,
     centerY: 0.14,
@@ -648,7 +665,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'forest_road_1',
     label: 'Night Forest Parkway',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/a_forest_3_with_a_road_at_night_for_game.glb',
+    url: '/models/districts/base_forest_night_road.glb',
     dedupeKey: 'forest_night_road',
     centerX: -1330,
     centerY: 0.22,
@@ -666,7 +683,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'forest_road_2',
     label: 'Pine Forest Mid',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/a_forest_3_with_a_road_at_night_for_game.glb',
+    url: '/models/districts/base_forest_night_road.glb',
     dedupeKey: 'forest_night_road',
     centerX: -1140,
     centerY: 0.22,
@@ -684,7 +701,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'forest_road_3',
     label: 'Pine Forest East',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/a_forest_3_with_a_road_at_night_for_game.glb',
+    url: '/models/districts/base_forest_night_road.glb',
     dedupeKey: 'forest_night_road',
     centerX: -950,
     centerY: 0.22,
@@ -702,7 +719,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'laundry_copy',
     label: 'State 4 Laundromat',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry%20(1).glb',
+    url: '/models/districts/base_laundry_main.glb',
     dedupeKey: 'laundry_main',
     centerX: -480,
     centerY: 0.42,
@@ -719,7 +736,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'new_york_city',
     label: 'New York City',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/new_york_city.glb',
+    url: '/models/districts/base_new_york_city.glb',
     dedupeKey: 'new_york_city',
     centerX: -360,
     centerY: 0.24,
@@ -736,7 +753,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'art_gallery',
     label: 'Civic Art Gallery',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/art_gallery.glb',
+    url: '/models/districts/base_art_gallery.glb',
     dedupeKey: 'art_gallery',
     centerX: 245,
     centerY: 0.34,
@@ -754,7 +771,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'detective_office_east',
     label: 'East Detective Bureau',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/private_detectives_office%20(1).glb',
+    url: '/models/districts/base_detective_office_1.glb',
     dedupeKey: 'detective_office_1',
     centerX: 520,
     centerY: 0.32,
@@ -771,7 +788,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'warhammer_studio',
     label: 'Warhammer Studio Loft',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/warhammer_painting_studio_bedroom.glb',
+    url: '/models/districts/base_warhammer.glb',
     dedupeKey: 'warhammer',
     centerX: 695,
     centerY: 0.32,
@@ -788,7 +805,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'laundry',
     label: 'City 2 Laundromat',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/laundry.glb',
+    url: '/models/districts/base_laundry_main.glb',
     dedupeKey: 'laundry_main',
     centerX: 1180,
     centerY: 0.42,
@@ -805,7 +822,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'city_road_hub',
     label: 'Central City Road Network',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road.glb',
+    url: '/models/districts/base_road_hub.glb',
     dedupeKey: 'road_hub',
     centerX: 0,
     centerY: 0.22,
@@ -822,7 +839,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'procedural_city_5',
     label: 'North Metro District',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/procedural_city_5.glb',
+    url: '/models/districts/base_proc_city_5.glb',
     dedupeKey: 'proc_city_5',
     centerX: 540,
     centerY: 0.24,
@@ -839,7 +856,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'american_road_1',
     label: 'American Hill Highway',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    url: '/models/districts/base_american_road.glb',
     dedupeKey: 'american_road',
     centerX: 685,
     centerY: 0.28,
@@ -856,7 +873,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'cider_house',
     label: 'Northside Cider House',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/apple_cider_basement_-_fantastic_mr._fox.glb',
+    url: '/models/districts/base_cider_house.glb',
     dedupeKey: 'cider_house',
     centerX: -200,
     centerY: 0.34,
@@ -873,7 +890,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'maple_lantern',
     label: 'Vinewood Maple Estate',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/maple_lantern_house.glb',
+    url: '/models/districts/base_maple_lantern.glb',
     dedupeKey: 'maple_lantern',
     centerX: 210,
     centerY: 0.28,
@@ -890,7 +907,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'london_city',
     label: 'London City',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/london_city.glb',
+    url: '/models/districts/base_london_city.glb',
     dedupeKey: 'london_city',
     centerX: 740,
     centerY: 0.26,
@@ -908,7 +925,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'city_building_s4',
     label: 'South Skyline Tower',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
+    url: '/models/districts/base_city_building.glb',
     dedupeKey: 'city_building',
     centerX: 205,
     centerY: 0.26,
@@ -925,7 +942,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'free_london_skyscraper',
     label: 'London Shard Skyscraper',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/free_london_skyscraper.glb',
+    url: '/models/districts/base_free_london_skyscraper.glb',
     dedupeKey: 'free_london_skyscraper',
     centerX: 500,
     centerY: 0.32,
@@ -942,7 +959,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'city_building_c2',
     label: 'East Skyline Tower',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_building.glb',
+    url: '/models/districts/base_city_building.glb',
     dedupeKey: 'city_building',
     centerX: 785,
     centerY: 0.26,
@@ -959,7 +976,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'city_scene',
     label: 'Downtown Metro',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/city_scene.glb',
+    url: '/models/districts/base_city_scene.glb',
     dedupeKey: 'city_scene',
     centerX: 1120,
     centerY: 0.24,
@@ -976,7 +993,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'beautiful_city',
     label: 'Emerald Metro',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/beautiful_city.glb',
+    url: '/models/districts/base_beautiful_city.glb',
     dedupeKey: 'beautiful_city',
     centerX: 1540,
     centerY: 0.24,
@@ -993,7 +1010,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'tunnel_road_1',
     label: 'La Puerta Tunnel 1',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/tunnel_road.glb',
+    url: '/models/districts/base_tunnel_road.glb',
     dedupeKey: 'tunnel_road',
     centerX: -360,
     centerY: 0.22,
@@ -1010,7 +1027,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'tunnel_road_2',
     label: 'La Puerta Tunnel 2',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/tunnel_road.glb',
+    url: '/models/districts/base_tunnel_road.glb',
     dedupeKey: 'tunnel_road',
     centerX: -225,
     centerY: 0.22,
@@ -1027,7 +1044,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'tunnel_road_3',
     label: 'La Puerta Tunnel 3',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/tunnel_road.glb',
+    url: '/models/districts/base_tunnel_road.glb',
     dedupeKey: 'tunnel_road',
     centerX: -90,
     centerY: 0.22,
@@ -1044,7 +1061,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'tunnel_road_4',
     label: 'La Puerta Tunnel 4',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/tunnel_road.glb',
+    url: '/models/districts/base_tunnel_road.glb',
     dedupeKey: 'tunnel_road',
     centerX: 45,
     centerY: 0.22,
@@ -1061,7 +1078,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'tunnel_road_5',
     label: 'La Puerta Tunnel 5',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/tunnel_road.glb',
+    url: '/models/districts/base_tunnel_road.glb',
     dedupeKey: 'tunnel_road',
     centerX: 180,
     centerY: 0.22,
@@ -1078,7 +1095,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'procedural_city_3',
     label: 'Southside Metro',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/procedural_city_3.glb',
+    url: '/models/districts/base_proc_city_3.glb',
     dedupeKey: 'proc_city_3',
     centerX: 480,
     centerY: 0.24,
@@ -1095,7 +1112,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'american_road_2',
     label: 'East Harbor Highway',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    url: '/models/districts/base_american_road.glb',
     dedupeKey: 'american_road',
     centerX: 870,
     centerY: 0.28,
@@ -1112,7 +1129,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'american_intersection',
     label: 'American Crossroads',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road_intersection.glb',
+    url: '/models/districts/base_american_intersection.glb',
     dedupeKey: 'american_intersection',
     centerX: 1320,
     centerY: 0.24,
@@ -1130,7 +1147,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'hongkong',
     label: 'Hong Kong Metro',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/full_gameready_city_buildings_iii_hongkong.glb',
+    url: '/models/districts/base_hongkong.glb',
     dedupeKey: 'hongkong',
     centerX: 1860,
     centerY: 0.24,
@@ -1147,7 +1164,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'grand_road_boulevard',
     label: 'Grand Highway Boulevard 1',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road__1_.glb',
+    url: '/models/districts/base_road_1.glb',
     dedupeKey: 'road_1',
     centerX: 90,
     centerY: 0.22,
@@ -1164,7 +1181,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'grand_road_boulevard_2',
     label: 'Grand Highway Boulevard 2',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road__1_.glb',
+    url: '/models/districts/base_road_1.glb',
     dedupeKey: 'road_1',
     centerX: 280,
     centerY: 0.22,
@@ -1181,7 +1198,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'grand_road_boulevard_3',
     label: 'Grand Highway Boulevard 3',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road__1_.glb',
+    url: '/models/districts/base_road_1.glb',
     dedupeKey: 'road_1',
     centerX: 470,
     centerY: 0.22,
@@ -1198,7 +1215,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'grand_road_boulevard_4',
     label: 'Grand Highway Boulevard 4',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road__1_.glb',
+    url: '/models/districts/base_road_1.glb',
     dedupeKey: 'road_1',
     centerX: 660,
     centerY: 0.22,
@@ -1215,7 +1232,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'grand_road_boulevard_5',
     label: 'Grand Highway Boulevard 5',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road__1_.glb',
+    url: '/models/districts/base_road_1.glb',
     dedupeKey: 'road_1',
     centerX: 850,
     centerY: 0.22,
@@ -1232,7 +1249,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'city_road_hub_2',
     label: 'Eastside Road Hub',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/road.glb',
+    url: '/models/districts/base_road_hub.glb',
     dedupeKey: 'road_hub',
     centerX: 1320,
     centerY: 0.22,
@@ -1249,7 +1266,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'american_road_3',
     label: 'Vinewood Outer Highway',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    url: '/models/districts/base_american_road.glb',
     dedupeKey: 'american_road',
     centerX: 1320,
     centerY: 0.28,
@@ -1266,7 +1283,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'american_road_4',
     label: 'Westside Canyon Highway',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    url: '/models/districts/base_american_road.glb',
     dedupeKey: 'american_road',
     centerX: -1560,
     centerY: 0.28,
@@ -1283,7 +1300,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'american_road_5',
     label: 'Vespucci South Connector',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/american_road.glb',
+    url: '/models/districts/base_american_road.glb',
     dedupeKey: 'american_road',
     centerX: -1620,
     centerY: 0.28,
@@ -1300,7 +1317,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'industrial_study',
     label: 'Southside Industrial Works',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City234/industrial_building__architectural_study.glb',
+    url: '/models/districts/base_industrial_study.glb',
     dedupeKey: 'industrial_study',
     centerX: 730,
     centerY: 0.28,
@@ -1317,7 +1334,7 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'tacos',
     label: 'Taco Crossroads',
-    url: 'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/City%20online/tacos.glb',
+    url: '/models/districts/base_tacos.glb',
     dedupeKey: 'tacos',
     centerX: 300,
     centerY: 0.42,
@@ -1333,9 +1350,315 @@ const BASE_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
   },
 ];
 
-const PRIMARY_DISTRICTS: CustomDistrictSpec[] = BASE_PRIMARY_DISTRICTS.map(enlargePrimaryDistrict);
+const EXTRA_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
+  {
+    id: 'gas_station_lowpoly',
+    label: 'Los Santos Gas Station',
+    url: '/models/districts/user_gas_station.glb',
+    dedupeKey: 'gas_station_lowpoly',
+    centerX: -2350,
+    centerY: 0.24,
+    centerZ: -110,
+    rotY: 0,
+    scale: 3.4,
+    centerMode: 'bboxMinY',
+    clearMinX: -2396,
+    clearMaxX: -2304,
+    clearMinZ: -158,
+    clearMaxZ: -62,
+    pinColor: '#f59e0b',
+  },
+  {
+    id: 'old_highway_cpm',
+    label: 'Old Highway CPM',
+    url: '/models/districts/dist_12_old_highway_cpm.glb',
+    dedupeKey: 'old_highway_cpm',
+    centerX: -2650,
+    centerY: 0.24,
+    centerZ: -390,
+    rotY: 0,
+    scale: 0.48,
+    centerMode: 'bboxZeroY',
+    groundY: -2.6,
+    clearMinX: -3065,
+    clearMaxX: -2235,
+    clearMinZ: -555,
+    clearMaxZ: -225,
+    pinColor: '#0284c7',
+  },
+  {
+    id: 'old_parking_cpm',
+    label: 'Old Parking Level CPM',
+    url: '/models/districts/dist_13_old_parking_cpm.glb',
+    dedupeKey: 'old_parking_cpm',
+    centerX: -3420,
+    centerY: 0.24,
+    centerZ: 420,
+    rotY: 0,
+    scale: 1.55,
+    centerMode: 'bboxZeroY',
+    groundY: 0.4,
+    clearMinX: -3660,
+    clearMaxX: -3180,
+    clearMinZ: 140,
+    clearMaxZ: 700,
+    pinColor: '#0ea5e9',
+  },
+  {
+    id: 'tower_building',
+    label: 'Downtown Highrise Tower',
+    url: '/models/districts/dist_04_building.glb',
+    dedupeKey: 'tower_building',
+    centerX: -210,
+    centerY: 0.26,
+    centerZ: -145,
+    rotY: 0,
+    scale: 4.5,
+    centerMode: 'bboxMinY',
+    clearMinX: -238,
+    clearMaxX: -182,
+    clearMinZ: -173,
+    clearMaxZ: -117,
+    pinColor: '#6366f1',
+  },
+  {
+    id: 'model_pack',
+    label: 'Boulevard Pavilion Row',
+    url: '/models/districts/user_model_pack.glb',
+    dedupeKey: 'model_pack',
+    centerX: -420,
+    centerY: 0.26,
+    centerZ: 120,
+    rotY: 0,
+    scale: 2.8,
+    centerMode: 'bboxMinY',
+    clearMinX: -520,
+    clearMaxX: -320,
+    clearMinZ: 102,
+    clearMaxZ: 138,
+    pinColor: '#ec4899',
+  },
+  {
+    id: 'basalt_house',
+    label: 'Basalt Modern House',
+    url: '/models/districts/dist_03_basalt_house.glb',
+    dedupeKey: 'basalt_house',
+    centerX: -2950,
+    centerY: 0.24,
+    centerZ: 960,
+    rotY: 0,
+    scale: 1.35,
+    centerMode: 'bboxZeroY',
+    groundY: -0.2,
+    clearMinX: -3122,
+    clearMaxX: -2778,
+    clearMinZ: 788,
+    clearMaxZ: 1132,
+    pinColor: '#10b981',
+  },
+  {
+    id: 'copperleaf_cottage',
+    label: 'Copperleaf Estate',
+    url: '/models/districts/dist_07_copperleaf_cottage.glb',
+    dedupeKey: 'copperleaf_cottage',
+    centerX: -2950,
+    centerY: 0.24,
+    centerZ: 1380,
+    rotY: 0,
+    scale: 1.45,
+    centerMode: 'bboxZeroY',
+    groundY: 0,
+    clearMinX: -3095,
+    clearMaxX: -2805,
+    clearMinZ: 1235,
+    clearMaxZ: 1525,
+    pinColor: '#d97706',
+  },
+  {
+    id: 'canopy_conservatory',
+    label: 'Canopy Conservatory',
+    url: '/models/districts/dist_05_canopy_conservatory.glb',
+    dedupeKey: 'canopy_conservatory',
+    centerX: 1480,
+    centerY: 0.24,
+    centerZ: -1960,
+    rotY: 0,
+    scale: 3.2,
+    centerMode: 'bboxMinY',
+    clearMinX: 1380,
+    clearMaxX: 1580,
+    clearMinZ: -2060,
+    clearMaxZ: -1860,
+    pinColor: '#14b8a6',
+  },
+  {
+    id: 'rawlings_conservatory',
+    label: 'Rawlings Glass Conservatory',
+    url: '/models/districts/dist_09_rawlings_conservatory.glb',
+    dedupeKey: 'rawlings_conservatory',
+    centerX: 1480,
+    centerY: 0.24,
+    centerZ: -1620,
+    rotY: 0,
+    scale: 2.4,
+    centerMode: 'bboxZeroY',
+    groundY: -7.8,
+    clearMinX: 1424,
+    clearMaxX: 1536,
+    clearMinZ: -1763,
+    clearMaxZ: -1477,
+    pinColor: '#06b6d4',
+  },
+  {
+    id: 'onyx_gallery',
+    label: 'Onyx Cultural Gallery',
+    url: '/models/districts/dist_14_onyx_gallery.glb',
+    dedupeKey: 'onyx_gallery',
+    centerX: -1100,
+    centerY: 0.24,
+    centerZ: 1620,
+    rotY: 0,
+    scale: 2.4,
+    centerMode: 'bboxZeroY',
+    groundY: -0.2,
+    clearMinX: -1200,
+    clearMaxX: -1000,
+    clearMinZ: 1520,
+    clearMaxZ: 1720,
+    pinColor: '#8b5cf6',
+  },
+  {
+    id: 'walnut_gallery',
+    label: 'Walnut Grand Gallery',
+    url: '/models/districts/dist_19_walnut_gallery.glb',
+    dedupeKey: 'walnut_gallery',
+    centerX: -1440,
+    centerY: 0.24,
+    centerZ: 1620,
+    rotY: 0,
+    scale: 2.3,
+    centerMode: 'bboxMinY',
+    clearMinX: -1552,
+    clearMaxX: -1328,
+    clearMinZ: 1518,
+    clearMaxZ: 1722,
+    pinColor: '#f43f5e',
+  },
+  {
+    id: 'ronan_sketchup',
+    label: 'Ronan Architectural Complex',
+    url: '/models/districts/user_ronan_building.glb',
+    dedupeKey: 'ronan_sketchup',
+    centerX: 1980,
+    centerY: 0.24,
+    centerZ: -2640,
+    rotY: 0,
+    scale: 1.3,
+    centerMode: 'bboxMinY',
+    clearMinX: 1795,
+    clearMaxX: 2165,
+    clearMinZ: -2807,
+    clearMaxZ: -2473,
+    pinColor: '#3b82f6',
+  },
+  {
+    id: 'ribbon_valley',
+    label: 'Ribbon Valley Park',
+    url: '/models/districts/dist_15_ribbon_valley.glb',
+    dedupeKey: 'ribbon_valley',
+    centerX: -2980,
+    centerY: 0.22,
+    centerZ: -1450,
+    rotY: 0,
+    scale: 1.25,
+    centerMode: 'bboxZeroY',
+    groundY: 0,
+    clearMinX: -3165,
+    clearMaxX: -2795,
+    clearMinZ: -1635,
+    clearMaxZ: -1265,
+    pinColor: '#22c55e',
+  },
+  {
+    id: 'army_menu_map',
+    label: 'Desert Proving Ground',
+    url: '/models/districts/dist_10_army_menu_map.glb',
+    dedupeKey: 'army_menu_map',
+    centerX: -5850,
+    centerY: 0.22,
+    centerZ: -390,
+    rotY: 0,
+    scale: 0.36,
+    centerMode: 'bboxZeroY',
+    groundY: 0,
+    clearMinX: -6135,
+    clearMaxX: -5565,
+    clearMinZ: -595,
+    clearMaxZ: -185,
+    pinColor: '#eab308',
+  },
+  {
+    id: 'arizona_driving',
+    label: 'Arizona Driving School',
+    url: '/models/districts/dist_01_arizona.glb',
+    dedupeKey: 'arizona_driving',
+    centerX: -4250,
+    centerY: 0.22,
+    centerZ: -680,
+    rotY: 0,
+    scale: 0.14,
+    centerMode: 'bboxZeroY',
+    groundY: 0,
+    clearMinX: -4400,
+    clearMaxX: -4100,
+    clearMinZ: -1107,
+    clearMaxZ: -252,
+    pinColor: '#f97316',
+  },
+  {
+    id: 'bahrain_circuit',
+    label: 'Bahrain Grand Prix Circuit',
+    url: '/models/districts/dist_02_bahrain.glb',
+    dedupeKey: 'bahrain_circuit',
+    centerX: -3950,
+    centerY: 0.22,
+    centerZ: 2250,
+    rotY: 0,
+    scale: 0.34,
+    centerMode: 'bboxZeroY',
+    groundY: 99.0,
+    clearMinX: -4250,
+    clearMaxX: -3650,
+    clearMinZ: 1950,
+    clearMaxZ: 2550,
+    pinColor: '#ef4444',
+  },
+  {
+    id: 'spa_circuit',
+    label: 'Spa-Francorchamps Circuit',
+    url: '/models/districts/dist_06_spa_circuit.glb',
+    dedupeKey: 'spa_circuit',
+    centerX: 2320,
+    centerY: 0.22,
+    centerZ: 2280,
+    rotY: 0,
+    scale: 0.18,
+    centerMode: 'bboxZeroY',
+    groundY: -12.0,
+    clearMinX: 2028,
+    clearMaxX: 2612,
+    clearMinZ: 1748,
+    clearMaxZ: 2812,
+    pinColor: '#dc2626',
+  },
+];
 
-// Repeat ALL 46 enlarged user GLBs across 4 Giant Outer Satellite Metropolises
+const PRIMARY_DISTRICTS: CustomDistrictSpec[] = [
+  ...BASE_PRIMARY_DISTRICTS.map(enlargePrimaryDistrict),
+  ...EXTRA_PRIMARY_DISTRICTS,
+];
+
+// Repeat ALL enlarged user GLBs & architectural districts across 4 Giant Outer Satellite Metropolises
 // (North Fierro, East Liberty, South Ventura, West Canyon) — zero extra network fetches!
 const SATELLITE_HUB_OFFSETS: ReadonlyArray<{
   tag: string;
@@ -1349,12 +1672,22 @@ const SATELLITE_HUB_OFFSETS: ReadonlyArray<{
   { tag: 'sat_w', title: 'West Canyon', ox: -2150, oz: 6950 },
 ];
 
+const SATELLITE_EXCLUDED_KEYS = new Set([
+  'arizona_driving',
+  'bahrain_circuit',
+  'spa_circuit',
+  'army_menu_map',
+  'ribbon_valley',
+]);
+
 const SATELLITE_DISTRICTS: CustomDistrictSpec[] = [];
 const satHubBuckets: CustomDistrictSpec[][] = SATELLITE_HUB_OFFSETS.map(() => []);
-PRIMARY_DISTRICTS.forEach((src, idx) => {
-  const hubIdx = idx % SATELLITE_HUB_OFFSETS.length;
-  satHubBuckets[hubIdx].push(src);
-});
+PRIMARY_DISTRICTS.filter((src) => !SATELLITE_EXCLUDED_KEYS.has(src.dedupeKey)).forEach(
+  (src, idx) => {
+    const hubIdx = idx % SATELLITE_HUB_OFFSETS.length;
+    satHubBuckets[hubIdx].push(src);
+  },
+);
 
 satHubBuckets.forEach((items, hubIdx) => {
   const hub = SATELLITE_HUB_OFFSETS[hubIdx];
@@ -1561,6 +1894,48 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     label: 'Vinewood Hills',
     position: new THREE.Vector3(-980, 105, -1750),
     target: new THREE.Vector3(-620, 24, -2200),
+  },
+  {
+    id: 'old_highway_cpm',
+    label: 'Old Highway CPM',
+    position: new THREE.Vector3(-2320, 72, -140),
+    target: new THREE.Vector3(-2650, 12, -390),
+  },
+  {
+    id: 'old_parking_cpm',
+    label: 'Old Parking Level CPM',
+    position: new THREE.Vector3(-3080, 88, 690),
+    target: new THREE.Vector3(-3420, 14, 420),
+  },
+  {
+    id: 'gas_station_lowpoly',
+    label: 'Los Santos Gas Station',
+    position: new THREE.Vector3(-2240, 24, -45),
+    target: new THREE.Vector3(-2350, 8, -110),
+  },
+  {
+    id: 'arizona_driving',
+    label: 'Arizona Driving School',
+    position: new THREE.Vector3(-3960, 110, -340),
+    target: new THREE.Vector3(-4250, 16, -680),
+  },
+  {
+    id: 'bahrain_circuit',
+    label: 'Bahrain Grand Prix Circuit',
+    position: new THREE.Vector3(-3550, 145, 2650),
+    target: new THREE.Vector3(-3950, 18, 2250),
+  },
+  {
+    id: 'spa_circuit',
+    label: 'Spa-Francorchamps Circuit',
+    position: new THREE.Vector3(1880, 145, 2720),
+    target: new THREE.Vector3(2320, 18, 2280),
+  },
+  {
+    id: 'rawlings_conservatory',
+    label: 'Rawlings Glass Conservatory',
+    position: new THREE.Vector3(1240, 68, -1440),
+    target: new THREE.Vector3(1480, 14, -1620),
   },
 ];
 
@@ -1845,6 +2220,15 @@ export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
   // Oil Refinery Internal Perimeter & Spine Roads
   if (Math.abs(x - OIL_REFINERY_STATE.centerX) <= 22 + margin && z >= 4050 && z <= 6350) return true;
   if (Math.abs(z - OIL_REFINERY_STATE.centerZ) <= 22 + margin && x >= 5200 && x <= 7750) return true;
+
+  // Connector roads linking new districts directly to the expressways
+  if (Math.abs(z - -190) <= 22 + margin && x >= -3100 && x <= -2200) return true;
+  if (Math.abs(x - -3040) <= 22 + margin && z >= -1500 && z <= 1550) return true;
+  if (Math.abs(x - -4250) <= 22 + margin && z >= -1120 && z <= 40) return true;
+  if (Math.abs(z - 1650) <= 22 + margin && x >= -1600 && x <= -950) return true;
+  if (Math.abs(x - 1620) <= 22 + margin && z >= -2650 && z <= -1400) return true;
+  if (Math.abs(z - 2280) <= 22 + margin && x >= 1750 && x <= 2650) return true;
+  if (Math.abs(z - 2250) <= 22 + margin && x >= -4300 && x <= -3550) return true;
 
   if (isInCustomDistrict(x, z, margin + 12)) {
     return true;

@@ -191,9 +191,6 @@ export function buildRoadAndTerrain(
 
     const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
     const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
-    if (distIsland < BLUE_ISLAND.islandRadius - 42) {
-      groundMix = Math.max(groundMix, 0.72);
-    }
     if (
       (distIsland > BLUE_ISLAND.islandRadius - 42 && distIsland < BLUE_ISLAND.islandRadius + 15) ||
       (distOcean > BLUE_ISLAND.oceanRadius - 55 && distOcean < BLUE_ISLAND.oceanRadius + 24)
@@ -1108,6 +1105,15 @@ export function buildRoadAndTerrain(
   addScaledSpur(1270, 380, 760, STREET_WIDTH, 'ns', 0.21, true);
   addScaledSpur(565, 970, 380, STREET_WIDTH, 'ns', 0.21, true);
   addScaledSpur(1610, 760, 680, STREET_WIDTH, 'ew', 0.21, true);
+
+  // Tar road connectors linking all 17 newly integrated districts cleanly into the road network
+  addTarConnector(-2650, -190, 900, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-3040, 25, 3050, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-4250, -540, 1160, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(-1275, 1650, 650, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(1620, -2025, 1250, STREET_WIDTH, 'ns', 0.2, true);
+  addTarConnector(2200, 2280, 900, STREET_WIDTH, 'ew', 0.2, true);
+  addTarConnector(-3925, 2250, 750, STREET_WIDTH, 'ew', 0.2, true);
 
   return {
     root,

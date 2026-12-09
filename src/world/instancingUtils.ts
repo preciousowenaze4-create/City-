@@ -6,6 +6,8 @@ export interface ModelTransform {
   z: number;
   rotY: number;
   scale: number;
+  scaleX?: number;
+  scaleZ?: number;
   tintHex?: number;
 }
 
@@ -45,6 +47,7 @@ export function buildInstancedFromGroup(
   const instanceWorld = new THREE.Matrix4();
   const finalMatrix = new THREE.Matrix4();
   const color = new THREE.Color();
+  const hasTints = transforms.some((t) => t.tintHex !== undefined);
   const created: THREE.InstancedMesh[] = [];
 
   for (const sub of subMeshes) {
@@ -56,23 +59,18 @@ export function buildInstancedFromGroup(
     inst.castShadow = castShadow;
     inst.receiveShadow = receiveShadow;
 
-    let hasTints = false;
     for (let i = 0; i < transforms.length; i++) {
       const t = transforms[i];
       dummy.position.set(t.x, t.y, t.z);
       dummy.rotation.set(0, t.rotY, 0);
-      dummy.scale.setScalar(t.scale);
+      dummy.scale.set(t.scale * (t.scaleX ?? 1), t.scale, t.scale * (t.scaleZ ?? 1));
       dummy.updateMatrix();
       instanceWorld.copy(dummy.matrix);
       finalMatrix.multiplyMatrices(instanceWorld, sub.localMatrix);
       inst.setMatrixAt(i, finalMatrix);
 
-      if (t.tintHex !== undefined) {
-        hasTints = true;
-        color.setHex(t.tintHex);
-        inst.setColorAt(i, color);
-      } else if (hasTints) {
-        color.setHex(0xffffff);
+      if (hasTints) {
+        color.setHex(t.tintHex ?? 0xffffff);
         inst.setColorAt(i, color);
       }
     }

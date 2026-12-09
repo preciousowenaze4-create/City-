@@ -61,19 +61,20 @@ export interface WorldAssetBundle {
   phFactoryFacade: THREE.Group;
   phApartmentFacade: THREE.Group;
   phBarrier: THREE.Group;
-  phCoveredCar: THREE.Group;
   phSofa: THREE.Group;
   phArmchair: THREE.Group;
   phTable: THREE.Group;
   phShelf: THREE.Group;
-  // GTA Street Vehicles & Roadside Tire Assets
-  ghCarSedan: THREE.Group;
-  ghCarSports: THREE.Group;
-  ghCarPolice: THREE.Group;
-  ghCarTaxi: THREE.Group;
-  ghCarSuv: THREE.Group;
-  ghTire: THREE.Group;
-  phOldTyre: THREE.Group;
+  // Architectural Houses & Multi-Story Urban Buildings
+  building3Story: THREE.Group;
+  building4Story: THREE.Group;
+  building6Story: THREE.Group;
+  houseBalcony: THREE.Group;
+  houseGable: THREE.Group;
+  houseSide: THREE.Group;
+  storeSign2Story: THREE.Group;
+  villageHouse1: THREE.Group;
+  villageHouse2: THREE.Group;
   // Binary FBX Assets
   fbxOilDrum: THREE.Group;
   fbxWoodenCrate: THREE.Group;
@@ -228,7 +229,7 @@ export async function loadWorldAssets(
   fbxLoader.setResourcePath('/models/');
   const objLoader = new OBJLoader(manager);
 
-  const totalAssets = 65;
+  const totalAssets = 66;
   let completedAssets = 0;
 
   const markDone = () => {
@@ -344,18 +345,19 @@ export async function loadWorldAssets(
     phFactoryFacadeGltf,
     phApartmentFacadeGltf,
     phBarrierGltf,
-    phCoveredCarGltf,
     phSofaGltf,
     phArmchairGltf,
     phTableGltf,
     phShelfGltf,
-    ghCarSedanGltf,
-    ghCarSportsGltf,
-    ghCarPoliceGltf,
-    ghCarTaxiGltf,
-    ghCarSuvGltf,
-    ghTireGltf,
-    phOldTyreGltf,
+    building3StoryGltf,
+    building4StoryGltf,
+    building6StoryGltf,
+    houseBalconyGltf,
+    houseGableGltf,
+    houseSideGltf,
+    storeSign2StoryGltf,
+    villageHouse1Gltf,
+    villageHouse2Gltf,
     fbxOilDrumGroup,
     fbxWoodenCrateGroup,
   ] = await Promise.all([
@@ -410,18 +412,19 @@ export async function loadWorldAssets(
     loadGltfOne('/models/ph_factory_facade.glb'),
     loadGltfOne('/models/ph_apartment_facade.glb'),
     loadGltfOne('/models/ph_barrier.glb'),
-    loadGltfOne('/models/ph_covered_car.glb'),
     loadGltfOne('/models/ph_sofa.glb'),
     loadGltfOne('/models/ph_armchair.glb'),
     loadGltfOne('/models/ph_table.glb'),
     loadGltfOne('/models/ph_shelf.glb'),
-    loadGltfOne('/models/gh_car_sedan.glb'),
-    loadGltfOne('/models/gh_car_sports.glb'),
-    loadGltfOne('/models/gh_car_police.glb'),
-    loadGltfOne('/models/gh_car_taxi.glb'),
-    loadGltfOne('/models/gh_car_suv.glb'),
-    loadGltfOne('/models/gh_tire.glb'),
-    loadGltfOne('/models/ph_old_tyre.glb'),
+    loadGltfOne('/models/building_3story.glb'),
+    loadGltfOne('/models/building_4story.glb'),
+    loadGltfOne('/models/building_6story.glb'),
+    loadGltfOne('/models/house_balcony.glb'),
+    loadGltfOne('/models/house_gable.glb'),
+    loadGltfOne('/models/house_side.glb'),
+    loadGltfOne('/models/store_sign_2story.glb'),
+    loadGltfOne('/models/village_house_1.glb'),
+    loadGltfOne('/models/village_house_2.glb'),
     loadFbxOne('/models/fbx_oil_drum.fbx'),
     loadFbxOne('/models/fbx_wooden_crate.fbx'),
   ]);
@@ -436,9 +439,10 @@ export async function loadWorldAssets(
 
   const normPalm = normalizeStaticModel(palmTree.scene, 20.5, 0.16);
 
+  // Larger, fuller roadside and yard bushes
   const bushes = [
-    normalizeStaticModel(bushGreen.scene, 2.4, 0.14),
-    normalizeStaticModel(bushBerries.scene, 2.5, 0.14),
+    normalizeStaticModel(bushGreen.scene, 4.6, 0.16),
+    normalizeStaticModel(bushBerries.scene, 4.8, 0.16),
   ];
 
   const normFenceUrban = normalizeStaticModel(fenceUrban.scene, 2.3, 0.25);
@@ -451,20 +455,20 @@ export async function loadWorldAssets(
   const normTrashcan = normalizeStaticModel(trashcan.scene, 1.05, 0.25);
 
   // Normalized Real CC0 GitHub GLB Models at Grand CPM+ Scale
-  const ghHouse2Story = normalizeStaticModel(ghHouse2StoryGltf.scene, 16.5, 0.26);
-  const ghTownhouse = normalizeStaticModel(ghTownhouseGltf.scene, 21.0, 0.26);
-  const ghApartment = normalizeStaticModel(ghApartmentGltf.scene, 44.0, 0.28);
-  const ghSkyscraper = normalizeStaticModel(ghSkyscraperGltf.scene, 96.0, 0.34);
-  const ghModernHouse = normalizeStaticModel(ghModernHouseGltf.scene, 14.5, 0.26);
-  const ghVilla = normalizeStaticModel(ghVillaGltf.scene, 15.5, 0.26);
-  const ghMall = normalizeStaticModel(ghMallGltf.scene, 25.0, 0.28);
-  const ghChalet = normalizeStaticModel(ghChaletGltf.scene, 17.5, 0.24);
-  const ghDesertVilla = normalizeStaticModel(ghDesertVillaGltf.scene, 16.5, 0.24);
+  const ghHouse2Story = normalizeStaticModel(ghHouse2StoryGltf.scene, 19.5, 0.26);
+  const ghTownhouse = normalizeStaticModel(ghTownhouseGltf.scene, 25.0, 0.26);
+  const ghApartment = normalizeStaticModel(ghApartmentGltf.scene, 52.0, 0.28);
+  const ghSkyscraper = normalizeStaticModel(ghSkyscraperGltf.scene, 112.0, 0.34);
+  const ghModernHouse = normalizeStaticModel(ghModernHouseGltf.scene, 18.0, 0.26);
+  const ghVilla = normalizeStaticModel(ghVillaGltf.scene, 18.5, 0.26);
+  const ghMall = normalizeStaticModel(ghMallGltf.scene, 28.0, 0.28);
+  const ghChalet = normalizeStaticModel(ghChaletGltf.scene, 19.5, 0.24);
+  const ghDesertVilla = normalizeStaticModel(ghDesertVillaGltf.scene, 18.5, 0.24);
   const ghSnowPine = normalizeStaticModel(ghSnowPineGltf.scene, 24.0, 0.18);
   const ghIceberg = normalizeStaticModel(ghIcebergGltf.scene, 32.0, 0.28);
   const ghCactus = normalizeStaticModel(ghCactusGltf.scene, 9.2, 0.16);
   const ghDesertRock = normalizeStaticModel(ghDesertRockGltf.scene, 8.2, 0.18);
-  const ghBush = normalizeStaticModel(ghBushGltf.scene, 3.2, 0.14);
+  const ghBush = normalizeStaticModel(ghBushGltf.scene, 5.6, 0.16);
   const ghBridge = normalizeStaticModel(ghBridgeGltf.scene, 42.0, 0.3);
 
   // Normalized Photorealistic Poly Haven GLB & Binary FBX Models
@@ -474,7 +478,7 @@ export async function loadWorldAssets(
   const phStone = normalizeStaticModel(phStoneGltf.scene, 2.2, 0.18);
   const phDesertRock = normalizeStaticModel(phDesertRockGltf.scene, 6.5, 0.18);
   const phRock07 = normalizeStaticModel(phRock07Gltf.scene, 3.2, 0.18);
-  const phFern = normalizeStaticModel(phFernGltf.scene, 1.85, 0.14);
+  const phFern = normalizeStaticModel(phFernGltf.scene, 3.2, 0.15);
   const phDeadLog = normalizeStaticModel(phDeadLogGltf.scene, 2.6, 0.14);
   const phStump = normalizeStaticModel(phStumpGltf.scene, 2.2, 0.14);
   const phQuiverTree = normalizeStaticModel(phQuiverTreeGltf.scene, 9.5, 0.16);
@@ -484,21 +488,25 @@ export async function loadWorldAssets(
   const phOilPipes = normalizeStaticModel(phOilPipesGltf.scene, 4.5, 0.28);
   const phCrane = normalizeStaticModel(phCraneGltf.scene, 14.0, 0.26);
   const phGenerator = normalizeStaticModel(phGeneratorGltf.scene, 2.4, 0.26);
-  const phFactoryFacade = normalizeStaticModel(phFactoryFacadeGltf.scene, 26.0, 0.24);
-  const phApartmentFacade = normalizeStaticModel(phApartmentFacadeGltf.scene, 28.0, 0.26);
+  const phFactoryFacade = normalizeStaticModel(phFactoryFacadeGltf.scene, 32.0, 0.24);
+  const phApartmentFacade = normalizeStaticModel(phApartmentFacadeGltf.scene, 34.0, 0.26);
   const phBarrier = normalizeStaticModel(phBarrierGltf.scene, 1.35, 0.22);
-  const phCoveredCar = normalizeStaticModel(phCoveredCarGltf.scene, 1.75, 0.28);
   const phSofa = normalizeStaticModel(phSofaGltf.scene, 0.95, 0.22);
   const phArmchair = normalizeStaticModel(phArmchairGltf.scene, 1.05, 0.22);
   const phTable = normalizeStaticModel(phTableGltf.scene, 0.85, 0.22);
   const phShelf = normalizeStaticModel(phShelfGltf.scene, 2.2, 0.22);
-  const ghCarSedan = normalizeStaticModel(ghCarSedanGltf.scene, 1.58, 0.34);
-  const ghCarSports = normalizeStaticModel(ghCarSportsGltf.scene, 1.48, 0.36);
-  const ghCarPolice = normalizeStaticModel(ghCarPoliceGltf.scene, 1.66, 0.36);
-  const ghCarTaxi = normalizeStaticModel(ghCarTaxiGltf.scene, 1.6, 0.34);
-  const ghCarSuv = normalizeStaticModel(ghCarSuvGltf.scene, 1.88, 0.34);
-  const ghTire = normalizeStaticModel(ghTireGltf.scene, 0.72, 0.16);
-  const phOldTyre = normalizeStaticModel(phOldTyreGltf.scene, 0.78, 0.18);
+
+  // Architectural Multi-Story Urban & Residential GLBs
+  const building3Story = normalizeStaticModel(building3StoryGltf.scene, 24.0, 0.26);
+  const building4Story = normalizeStaticModel(building4StoryGltf.scene, 30.0, 0.28);
+  const building6Story = normalizeStaticModel(building6StoryGltf.scene, 46.0, 0.3);
+  const houseBalcony = normalizeStaticModel(houseBalconyGltf.scene, 18.5, 0.25);
+  const houseGable = normalizeStaticModel(houseGableGltf.scene, 15.5, 0.25);
+  const houseSide = normalizeStaticModel(houseSideGltf.scene, 18.0, 0.25);
+  const storeSign2Story = normalizeStaticModel(storeSign2StoryGltf.scene, 20.0, 0.26);
+  const villageHouse1 = normalizeStaticModel(villageHouse1Gltf.scene, 20.0, 0.25);
+  const villageHouse2 = normalizeStaticModel(villageHouse2Gltf.scene, 21.0, 0.25);
+
   const fbxOilDrum = normalizeStaticModel(fbxOilDrumGroup, 1.45, 0.3, 0xb91c1c);
   const fbxWoodenCrate = normalizeStaticModel(fbxWoodenCrateGroup, 1.6, 0.2);
 
@@ -564,18 +572,19 @@ export async function loadWorldAssets(
     phFactoryFacade,
     phApartmentFacade,
     phBarrier,
-    phCoveredCar,
     phSofa,
     phArmchair,
     phTable,
     phShelf,
-    ghCarSedan,
-    ghCarSports,
-    ghCarPolice,
-    ghCarTaxi,
-    ghCarSuv,
-    ghTire,
-    phOldTyre,
+    building3Story,
+    building4Story,
+    building6Story,
+    houseBalcony,
+    houseGable,
+    houseSide,
+    storeSign2Story,
+    villageHouse1,
+    villageHouse2,
     fbxOilDrum,
     fbxWoodenCrate,
   ];
@@ -629,18 +638,19 @@ export async function loadWorldAssets(
     phFactoryFacade,
     phApartmentFacade,
     phBarrier,
-    phCoveredCar,
     phSofa,
     phArmchair,
     phTable,
     phShelf,
-    ghCarSedan,
-    ghCarSports,
-    ghCarPolice,
-    ghCarTaxi,
-    ghCarSuv,
-    ghTire,
-    phOldTyre,
+    building3Story,
+    building4Story,
+    building6Story,
+    houseBalcony,
+    houseGable,
+    houseSide,
+    storeSign2Story,
+    villageHouse1,
+    villageHouse2,
     fbxOilDrum,
     fbxWoodenCrate,
     dispose: () => {

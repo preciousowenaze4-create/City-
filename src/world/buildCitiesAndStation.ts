@@ -148,6 +148,14 @@ export function buildCitiesAndStation(
   textures: WorldTextureSet,
   isSoftwareGl: boolean,
 ): CitiesAndNatureHandle {
+  const isIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const isMobile =
+    isIOS ||
+    (typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent));
+
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
@@ -332,23 +340,28 @@ export function buildCitiesAndStation(
     phFactoryFacade: { template: assets.phFactoryFacade, castShadow: !isSoftwareGl, receiveShadow: true },
     phApartmentFacade: { template: assets.phApartmentFacade, castShadow: !isSoftwareGl, receiveShadow: true },
     phBarrier: { template: assets.phBarrier, castShadow: false, receiveShadow: true },
-    phCoveredCar: { template: assets.phCoveredCar, castShadow: !isSoftwareGl, receiveShadow: true },
     phSofa: { template: assets.phSofa, castShadow: false, receiveShadow: true },
     phArmchair: { template: assets.phArmchair, castShadow: false, receiveShadow: true },
     phTable: { template: assets.phTable, castShadow: false, receiveShadow: true },
     phShelf: { template: assets.phShelf, castShadow: false, receiveShadow: true },
+    building3Story: { template: assets.building3Story, castShadow: !isSoftwareGl, receiveShadow: true },
+    building4Story: { template: assets.building4Story, castShadow: !isSoftwareGl, receiveShadow: true },
+    building6Story: { template: assets.building6Story, castShadow: !isSoftwareGl, receiveShadow: true },
+    houseBalcony: { template: assets.houseBalcony, castShadow: !isSoftwareGl, receiveShadow: true },
+    houseGable: { template: assets.houseGable, castShadow: !isSoftwareGl, receiveShadow: true },
+    houseSide: { template: assets.houseSide, castShadow: !isSoftwareGl, receiveShadow: true },
+    storeSign2Story: { template: assets.storeSign2Story, castShadow: !isSoftwareGl, receiveShadow: true },
+    villageHouse1: { template: assets.villageHouse1, castShadow: !isSoftwareGl, receiveShadow: true },
+    villageHouse2: { template: assets.villageHouse2, castShadow: !isSoftwareGl, receiveShadow: true },
+    lsHouse0: { template: lsKit.coastalHouses[0], castShadow: !isSoftwareGl, receiveShadow: true },
+    lsHouse1: { template: lsKit.coastalHouses[1], castShadow: !isSoftwareGl, receiveShadow: true },
+    lsHouse2: { template: lsKit.coastalHouses[2], castShadow: !isSoftwareGl, receiveShadow: true },
+    lsHouse3: { template: lsKit.coastalHouses[3], castShadow: !isSoftwareGl, receiveShadow: true },
     fbxOilDrum: { template: assets.fbxOilDrum, castShadow: !isSoftwareGl, receiveShadow: true },
     fbxWoodenCrate: { template: assets.fbxWoodenCrate, castShadow: !isSoftwareGl, receiveShadow: true },
     gtaStore: { template: lsKit.gtaCornerStorefront, castShadow: !isSoftwareGl, receiveShadow: true },
     tireStack: { template: lsKit.tireStackBarrier, castShadow: false, receiveShadow: true },
     yellowCrossSign: { template: lsKit.yellowCrossSign, castShadow: false, receiveShadow: false },
-    ghCarSedan: { template: assets.ghCarSedan, castShadow: !isSoftwareGl, receiveShadow: true },
-    ghCarSports: { template: assets.ghCarSports, castShadow: !isSoftwareGl, receiveShadow: true },
-    ghCarPolice: { template: assets.ghCarPolice, castShadow: !isSoftwareGl, receiveShadow: true },
-    ghCarTaxi: { template: assets.ghCarTaxi, castShadow: !isSoftwareGl, receiveShadow: true },
-    ghCarSuv: { template: assets.ghCarSuv, castShadow: !isSoftwareGl, receiveShadow: true },
-    ghTire: { template: assets.ghTire, castShadow: false, receiveShadow: true },
-    phOldTyre: { template: assets.phOldTyre, castShadow: false, receiveShadow: true },
   };
 
   const powerLinePolylines: Array<Array<[number, number, number]>> = [];
@@ -625,12 +638,10 @@ export function buildCitiesAndStation(
   });
 
   // ============================================================================
-  // 1B. GTA V TEAL CORNER STOREFRONTS, 5-TIRE BARRIERS & PARKED STREET VEHICLES
+  // 1B. GTA V TEAL CORNER STOREFRONTS, ROADSIDE TIRE STACKS & BOULEVARD BUSHES
   // ============================================================================
-  const carPool = ['ghCarSedan', 'ghCarSports', 'ghCarPolice', 'ghCarTaxi', 'ghCarSuv'] as const;
-
   // Teal GTA V commercial storefronts along central Los Santos E-W & N-S avenues
-  for (let bx = -2450; bx <= 2350; bx += 155) {
+  for (let bx = -2450; bx <= 2350; bx += 145) {
     if (Math.abs(bx) < 180 || distanceToRiver(bx, 0) < 280) continue;
     [
       { z: -47.5, rotY: 0 },
@@ -642,88 +653,57 @@ export function buildCitiesAndStation(
         Math.abs(terrainHeightAt(bx, z)) < 0.6
       ) {
         if ((Math.abs(bx) + sIdx) % 2 === 0) {
-          pushInst('gtaStore', { x: bx, y: 0.2, z, rotY, scale: 1.15 });
+          pushInst('gtaStore', { x: bx, y: 0.2, z, rotY, scale: 1.25 });
         }
-        // Curbside 5-tire barriers & heavy rubber tire stacks next to shop bays
-        pushInst('tireStack', { x: bx + 12.5, y: 0.24, z: z > 0 ? 31.8 : -31.8, rotY: bx * 0.2, scale: 1.15 });
-        pushInst('phOldTyre', { x: bx - 11.5, y: 0.24, z: z > 0 ? 31.4 : -31.4, rotY: rotY + 0.5, scale: 1.15 });
+        // Curbside 5-tire barriers & large lush boulevard bushes
+        pushInst('tireStack', { x: bx + 12.5, y: 0.24, z: z > 0 ? 31.8 : -31.8, rotY: bx * 0.2, scale: 1.18 });
+        pushInst(sIdx === 0 ? 'ghBush' : 'bush_0', {
+          x: bx - 12.0,
+          y: 0.22,
+          z: z > 0 ? 35.8 : -35.8,
+          rotY: bx * 0.3,
+          scale: 1.28,
+        });
       }
     });
   }
-  for (let bz = -1800; bz <= 1800; bz += 175) {
+  for (let bz = -1800; bz <= 1800; bz += 165) {
     if (Math.abs(bz) < 190) continue;
     [
       { x: -47.5, rotY: Math.PI / 2 },
       { x: 47.5, rotY: -Math.PI / 2 },
-    ].forEach(({ x, rotY }) => {
+    ].forEach(({ x, rotY }, sIdx) => {
       if (
         !isOnPavedSurface(x, bz, 8) &&
         !isInCustomDistrict(x, bz, 11) &&
         Math.abs(terrainHeightAt(x, bz)) < 0.6
       ) {
-        pushInst('gtaStore', { x, y: 0.2, z: bz, rotY, scale: 1.12 });
-        pushInst('tireStack', { x: x > 0 ? 31.8 : -31.8, y: 0.24, z: bz + 12, rotY: bz * 0.2, scale: 1.1 });
+        pushInst('gtaStore', { x, y: 0.2, z: bz, rotY, scale: 1.22 });
+        pushInst('tireStack', { x: x > 0 ? 31.8 : -31.8, y: 0.24, z: bz + 12, rotY: bz * 0.2, scale: 1.15 });
+        pushInst(sIdx === 0 ? 'bush_1' : 'ghBush', {
+          x: x > 0 ? 35.8 : -35.8,
+          y: 0.22,
+          z: bz - 11,
+          rotY: bz * 0.25,
+          scale: 1.25,
+        });
       }
     });
   }
 
-  // Five-tire roadside safety barriers at overpass ramps, curves, garages & junctions
-  for (let tx = -2700; tx <= 2500; tx += 195) {
+  // Five-tire roadside safety barriers & lush boulevard median bushes along expressways
+  for (let tx = -2700; tx <= 2500; tx += 155) {
     if (Math.abs(tx) < 185 || distanceToRiver(tx, 0) < 260) continue;
     const crossN = isOnPavedSurface(tx, -42, 0);
     const crossS = isOnPavedSurface(tx, 42, 0);
     if (!crossN) {
-      pushInst('tireStack', { x: tx, y: 0.26, z: -27.2, rotY: 0, scale: 1.1 });
-      for (let k = 0; k < 5; k++) {
-        pushInst('ghTire', { x: tx + (k - 2) * 0.95, y: 0.42, z: -30.2, rotY: k * 0.6, scale: 1.15 });
-      }
+      pushInst('tireStack', { x: tx, y: 0.26, z: -27.2, rotY: 0, scale: 1.15 });
+      pushInst(tx % 2 === 0 ? 'ghBush' : 'bush_0', { x: tx + 32, y: 0.22, z: -34.2, rotY: tx * 0.17, scale: 1.35 });
     }
     if (!crossS) {
-      pushInst('tireStack', { x: tx + 18, y: 0.26, z: 27.2, rotY: Math.PI, scale: 1.1 });
+      pushInst('tireStack', { x: tx + 18, y: 0.26, z: 27.2, rotY: Math.PI, scale: 1.15 });
+      pushInst(tx % 2 === 0 ? 'bush_1' : 'ghBush', { x: tx - 26, y: 0.22, z: 34.2, rotY: tx * 0.23, scale: 1.35 });
     }
-  }
-
-  // Parallel Parked Street Vehicles along E-W & N-S Los Santos Expressways & Vespucci Blvd
-  for (let px = -3100; px <= 2500; px += 46) {
-    if (Math.abs(px) < 190 || distanceToRiver(px, 0) < 270) continue;
-    const r = hash01(px, 11.4, 31.9);
-    if (r < 0.34) continue;
-    const carKey = carPool[Math.floor(r * 100) % carPool.length];
-    if (!isOnPavedSurface(px, -44, 0) && !isInCustomDistrict(px, -24.2, 2)) {
-      pushInst(carKey, { x: px, y: 0.23, z: -24.2, rotY: -Math.PI / 2, scale: 1.22 });
-    }
-    if (r > 0.58 && !isOnPavedSurface(px + 14, 44, 0) && !isInCustomDistrict(px + 14, 24.2, 2)) {
-      const carKey2 = carPool[Math.floor(r * 173) % carPool.length];
-      pushInst(carKey2, { x: px + 14, y: 0.23, z: 24.2, rotY: Math.PI / 2, scale: 1.22 });
-    }
-  }
-  for (let pz = -2100; pz <= 2100; pz += 58) {
-    if (Math.abs(pz) < 190) continue;
-    const r = hash01(pz, 19.7, 43.1);
-    if (r < 0.42) continue;
-    const carKey = carPool[Math.floor(r * 89) % carPool.length];
-    if (!isOnPavedSurface(-44, pz, 0) && !isInCustomDistrict(-24.2, pz, 2)) {
-      pushInst(carKey, { x: -24.2, y: 0.24, z: pz, rotY: 0, scale: 1.22 });
-    }
-    if (!isOnPavedSurface(44, pz, 0) && !isInCustomDistrict(24.2, pz, 2)) {
-      const carKey2 = carPool[Math.floor(r * 131) % carPool.length];
-      pushInst(carKey2, { x: 24.2, y: 0.24, z: pz, rotY: Math.PI, scale: 1.22 });
-    }
-  }
-  for (let i = 6; i < VESPUCCI_CURVE_SAMPLES.length - 6; i += 6) {
-    const s = VESPUCCI_CURVE_SAMPLES[i];
-    const len = Math.hypot(s.tx, s.tz) || 1;
-    const nx = -s.tz / len;
-    const nz = s.tx / len;
-    const roadYaw = Math.atan2(s.tx, s.tz);
-    const carKey = carPool[i % carPool.length];
-    pushInst(carKey, {
-      x: s.x + nx * 13.5,
-      y: 0.22,
-      z: s.z + nz * 13.5,
-      rotY: roadYaw,
-      scale: 1.22,
-    });
   }
 
   // ============================================================================
@@ -751,6 +731,13 @@ export function buildCitiesAndStation(
     'tunnel_road',
     'terrain',
     'forest_mountains',
+    'arizona_driving',
+    'bahrain_circuit',
+    'spa_circuit',
+    'army_menu_map',
+    'old_highway_cpm',
+    'old_parking_cpm',
+    'ribbon_valley',
   ]);
   CUSTOM_DISTRICTS.forEach((d, dIdx) => {
     if (SKIP_PERIMETER_KEYS.has(d.dedupeKey)) return;
@@ -771,6 +758,7 @@ export function buildCitiesAndStation(
       }
       if (cIdx === 0) {
         pushInst('trashcan', { x: px + 2, y: 0.2, z: pz + 2, rotY: 0.4, scale: 1.0 });
+        pushInst('ghBush', { x: px + 5, y: 0.2, z: pz + 5, rotY: dIdx * 0.7, scale: 1.25 });
       }
       if (cIdx === 1 && dIdx % 2 === 0) {
         pushInst('hydrant', { x: px - 2, y: 0.2, z: pz + 2, rotY: 0, scale: 1.0 });
@@ -779,11 +767,24 @@ export function buildCitiesAndStation(
   });
 
   // ============================================================================
-  // 3. 2,500+ REAL PBR BUILDINGS ACROSS CENTRAL & 4 GIANT SATELLITE CITIES
+  // 3. MASSIVE TALL, LONG & VIBRANT BUILDINGS + BUSHES ACROSS CENTRAL & SATELLITES
   // ============================================================================
+  const VIBRANT_FACADE_PALETTE = [
+    0xffffff,
+    0xffe4b5, // Warm apricot stucco
+    0xfca5a5, // Sunset coral terracotta
+    0xfde047, // Sunny California gold
+    0x93c5fd, // Sky coastal blue
+    0x6ee7b7, // Mint emerald facade
+    0xfdba74, // Vibrant tangerine
+    0xd8b4fe, // Soft twilight lavender
+    0xfef08a, // Bright cream yellow
+    0x67e8f9, // Coastal cyan
+  ];
+
   const placedBuildings: Array<{ x: number; z: number }> = [];
-  const canPlaceBuilding = (bx: number, bz: number, minDist = 66): boolean => {
-    for (let i = placedBuildings.length - 1; i >= Math.max(0, placedBuildings.length - 160); i--) {
+  const canPlaceBuilding = (bx: number, bz: number, minDist = 54): boolean => {
+    for (let i = placedBuildings.length - 1; i >= Math.max(0, placedBuildings.length - 200); i--) {
       const dx = bx - placedBuildings[i].x;
       const dz = bz - placedBuildings[i].z;
       if (dx * dx + dz * dz < minDist * minDist) return false;
@@ -806,81 +807,287 @@ export function buildCitiesAndStation(
         const r1 = hash01(gx, gz, 1.3);
         const r2 = hash01(gx, gz, 2.7);
         const r3 = hash01(gx, gz, 4.1);
-        const bx = gx + (r1 - 0.5) * 18;
-        const bz = gz + (r2 - 0.5) * 18;
+        const r4 = hash01(gx, gz, 5.9);
+        const bx = gx + (r1 - 0.5) * 14;
+        const bz = gz + (r2 - 0.5) * 14;
 
         if (isInDesertState(bx, bz) || isInGlacierState(bx, bz)) continue;
         if (isInDeepForestState(bx, bz) || isInOilRefineryState(bx, bz)) continue;
-        if (isOnPavedSurface(bx, bz, 30) || isInCustomDistrict(bx, bz, 34)) continue;
+        if (isOnPavedSurface(bx, bz, 26) || isInCustomDistrict(bx, bz, 28)) continue;
         const by = terrainHeightAt(bx, bz);
         if (Math.abs(by) > 0.35) continue;
-        if (!canPlaceBuilding(bx, bz, 66)) continue;
+        if (!canPlaceBuilding(bx, bz, 54)) continue;
 
         placedBuildings.push({ x: bx, z: bz });
         const rotCardinal = Math.floor(r3 * 4) * (Math.PI / 2);
         const distCenter = Math.hypot(bx - centerX, bz - centerZ);
-        const nearCorridor = Math.abs(bx) < 420 || Math.abs(bz) < 420 || Math.abs(Math.abs(bx) - 5200) < 340 || Math.abs(Math.abs(bz) - 5200) < 340;
+        const nearCorridor =
+          Math.abs(bx) < 420 ||
+          Math.abs(bz) < 420 ||
+          Math.abs(Math.abs(bx) - 5200) < 340 ||
+          Math.abs(Math.abs(bz) - 5200) < 340;
+        const tintHex = VIBRANT_FACADE_PALETTE[Math.floor(r4 * VIBRANT_FACADE_PALETTE.length)];
+        const stretchX = 1.05 + r2 * 0.65; // Make buildings longer & wider
+        const stretchZ = 1.05 + r3 * 0.48;
 
-        if (distCenter < downtownRadius || (nearCorridor && r3 < 0.58)) {
-          if (r1 < 0.24) {
-            pushInst('ghSkyscraper', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 0.9 + r2 * 0.38 });
-          } else if (r1 < 0.48) {
-            pushInst('ghApartment', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 0.95 + r2 * 0.32 });
+        if (distCenter < downtownRadius || (nearCorridor && r3 < 0.64)) {
+          if (r1 < 0.18) {
+            pushInst('ghSkyscraper', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.05 + r2 * 0.42,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (r1 < 0.36) {
+            pushInst('building6Story', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.1 + r2 * 0.36,
+              scaleX: 1.15 + r4 * 0.55,
+              scaleZ: 1.08 + r3 * 0.42,
+              tintHex,
+            });
+          } else if (r1 < 0.54) {
+            pushInst('ghApartment', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.08 + r2 * 0.34,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
           } else if (r1 < 0.68) {
-            pushInst('phApartmentFacade', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 0.95 + r2 * 0.22 });
-          } else if (r1 < 0.85) {
-            pushInst('ghMall', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 0.95 + r2 * 0.24 });
+            pushInst('building4Story', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.12 + r2 * 0.32,
+              scaleX: 1.0 + r4 * 0.4,
+              scaleZ: 1.1 + r3 * 0.45,
+              tintHex,
+            });
+          } else if (r1 < 0.80) {
+            pushInst('phApartmentFacade', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.08 + r2 * 0.28,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (r1 < 0.91) {
+            pushInst('ghMall', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.08 + r2 * 0.28,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
           } else {
-            pushInst('ghTownhouse', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 1.05 + r2 * 0.25 });
+            pushInst('building3Story', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.12 + r2 * 0.3,
+              scaleX: 1.1 + r4 * 0.5,
+              scaleZ: 1.08 + r3 * 0.4,
+              tintHex,
+            });
           }
         } else {
-          if (r1 < 0.28) {
-            pushInst('ghHouse2Story', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 1.0 + r2 * 0.25 });
-          } else if (r1 < 0.52) {
-            pushInst('ghModernHouse', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 1.0 + r2 * 0.25 });
-          } else if (r1 < 0.74) {
-            pushInst('ghVilla', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 0.95 + r2 * 0.25 });
-          } else if (r1 < 0.90) {
-            pushInst('ghTownhouse', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 1.0 + r2 * 0.22 });
+          const yardHousePick = r1;
+          if (yardHousePick < 0.14) {
+            pushInst('houseBalcony', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.12 + r2 * 0.28,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.27) {
+            pushInst('houseSide', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.14 + r2 * 0.26,
+              scaleX: 1.12 + r4 * 0.5,
+              scaleZ: 1.08 + r3 * 0.4,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.40) {
+            pushInst('storeSign2Story', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.12 + r2 * 0.26,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.52) {
+            pushInst('villageHouse1', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.15 + r2 * 0.28,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.64) {
+            pushInst('villageHouse2', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.15 + r2 * 0.26,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.74) {
+            pushInst('ghHouse2Story', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.14 + r2 * 0.28,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.84) {
+            pushInst('ghModernHouse', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.14 + r2 * 0.26,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
+          } else if (yardHousePick < 0.92) {
+            pushInst('houseGable', {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.16 + r2 * 0.26,
+              scaleX: stretchX,
+              scaleZ: stretchZ,
+              tintHex,
+            });
           } else {
-            pushInst('phApartmentFacade', { x: bx, y: by, z: bz, rotY: rotCardinal, scale: 0.85 + r2 * 0.2 });
+            const lsIdx = Math.floor(r4 * 4) % 4;
+            pushInst(`lsHouse${lsIdx}`, {
+              x: bx,
+              y: by,
+              z: bz,
+              rotY: rotCardinal,
+              scale: 1.2 + r2 * 0.3,
+              scaleX: 1.05 + r4 * 0.35,
+              scaleZ: 1.05 + r3 * 0.3,
+            });
           }
+        }
 
-          const yardX = bx + 24;
-          const yardZ = bz + 20;
-          if (!isOnPavedSurface(yardX, yardZ, 8) && !isInCustomDistrict(yardX, yardZ, 12)) {
-            pushInst('ghBush', { x: yardX, y: by, z: yardZ, rotY: r2 * 6.2, scale: 1.0 + r3 * 0.35 });
-            if (r2 > 0.5) {
-              pushInst(`tree_${Math.floor(r1 * 10) % 3}`, {
-                x: bx - 24,
-                y: by,
-                z: bz + 18,
-                rotY: r1 * 6.2,
-                scale: 1.0 + r3 * 0.22,
-              });
-            }
+        // Dense lush large yard & sidewalk bushes around every block
+        const yardX = bx + 22;
+        const yardZ = bz + 18;
+        if (!isOnPavedSurface(yardX, yardZ, 6) && !isInCustomDistrict(yardX, yardZ, 8)) {
+          const bushKey = r4 < 0.45 ? 'ghBush' : r4 < 0.75 ? 'bush_0' : 'bush_1';
+          pushInst(bushKey, {
+            x: yardX,
+            y: by,
+            z: yardZ,
+            rotY: r2 * 6.28,
+            scale: 1.15 + r3 * 0.65,
+          });
+          if (r2 > 0.35 && !isOnPavedSurface(bx - 22, bz - 16, 6)) {
+            pushInst(r1 > 0.5 ? 'bush_1' : 'phFern', {
+              x: bx - 22,
+              y: by,
+              z: bz - 16,
+              rotY: r1 * 6.28,
+              scale: 1.2 + r4 * 0.55,
+            });
+          }
+          if (r2 > 0.48 && !isOnPavedSurface(bx - 24, bz + 18, 6)) {
+            pushInst(`tree_${Math.floor(r1 * 10) % 3}`, {
+              x: bx - 24,
+              y: by,
+              z: bz + 18,
+              rotY: r1 * 6.28,
+              scale: 1.05 + r3 * 0.28,
+            });
           }
         }
       }
     }
   };
 
-  // Populate Central Metro + 4 Satellite Cities (~2,500+ total buildings!)
-  populateUrbanRegion(-2750, 2750, -2750, 2750, 108, 0, 0, 1180);
-  populateUrbanRegion(-4450, -650, -8600, -5350, 114, -2550, -6950, 950); // North Fierro Metro
-  populateUrbanRegion(5500, 9100, -3500, -150, 116, 7250, -1750, 950); // East Liberty Metro
-  populateUrbanRegion(300, 3900, 5400, 8600, 114, 1950, 6950, 950); // South Ventura Metro
-  populateUrbanRegion(-3650, -350, 5400, 8600, 114, -2150, 6950, 950); // South Canyon Metro
+  // Populate Central Metro + 4 Satellite Cities cleanly & densely with tall colorful buildings
+  populateUrbanRegion(-2850, 2850, -2850, 2850, 88, 0, 0, 1280);
+  populateUrbanRegion(-4450, -650, -8600, -5350, 92, -2550, -6950, 1020); // North Fierro Metro
+  populateUrbanRegion(5500, 9100, -3500, -150, 94, 7250, -1750, 1020); // East Liberty Metro
+  populateUrbanRegion(300, 3900, 5400, 8600, 92, 1950, 6950, 1020); // South Ventura Metro
+  populateUrbanRegion(-3650, -350, 5400, 8600, 92, -2150, 6950, 1020); // South Canyon Metro
 
-  // Roadside Suburban Developments along Regional Ring Boulevards
-  for (let rx = -4600; rx <= 4600; rx += 140) {
+  // Roadside Suburban Developments & Large Bushes along Regional Ring Boulevards
+  for (let rx = -4600; rx <= 4600; rx += 118) {
     [-5310, -5090, 5090, 5310].forEach((rz) => {
       if (isInGlacierState(rx, rz) || isInDeepForestState(rx, rz) || isInOilRefineryState(rx, rz)) return;
-      if (isOnPavedSurface(rx, rz, 28) || isInCustomDistrict(rx, rz, 34)) return;
+      if (isOnPavedSurface(rx, rz, 26) || isInCustomDistrict(rx, rz, 30)) return;
       if (Math.abs(terrainHeightAt(rx, rz)) > 0.4) return;
       const r = hash01(rx, rz, 9.4);
-      const id = r < 0.35 ? 'ghHouse2Story' : r < 0.7 ? 'ghModernHouse' : 'ghMall';
-      pushInst(id, { x: rx, y: 0, z: rz, rotY: rz > 0 ? 0 : Math.PI, scale: 1.05 });
+      const cTint = VIBRANT_FACADE_PALETTE[Math.floor(r * 10) % VIBRANT_FACADE_PALETTE.length];
+      const id =
+        r < 0.25
+          ? 'houseBalcony'
+          : r < 0.5
+            ? 'building3Story'
+            : r < 0.75
+              ? 'ghHouse2Story'
+              : 'storeSign2Story';
+      pushInst(id, {
+        x: rx,
+        y: 0,
+        z: rz,
+        rotY: rz > 0 ? 0 : Math.PI,
+        scale: 1.15,
+        scaleX: 1.25,
+        scaleZ: 1.15,
+        tintHex: cTint,
+      });
+      pushInst(r > 0.5 ? 'ghBush' : 'bush_0', {
+        x: rx + 26,
+        y: 0,
+        z: rz > 0 ? rz - 24 : rz + 24,
+        rotY: r * 6.28,
+        scale: 1.35,
+      });
     });
   }
 
@@ -1539,8 +1746,8 @@ export function buildCitiesAndStation(
     pushInst('phShelf', { x: shx, y: ly + 0.5, z: shz, rotY: loc.rotY, scale: 1.7 });
 
     if (loc.isShowroom) {
-      const [carX, carZ] = toWorld(5, 1);
-      pushInst('phCoveredCar', { x: carX, y: ly + 0.5, z: carZ, rotY: loc.rotY + 0.4, scale: 1.35 });
+      const [crX, crZ] = toWorld(6, 2);
+      pushInst('phTable', { x: crX, y: ly + 0.5, z: crZ, rotY: loc.rotY + 0.4, scale: 2.1 });
     } else {
       const [crX, crZ] = toWorld(9, -3);
       pushInst('fbxWoodenCrate', { x: crX, y: ly + 0.5, z: crZ, rotY: loc.rotY + 0.3, scale: 1.4 });
@@ -1667,7 +1874,7 @@ export function buildCitiesAndStation(
 
   const particleTimeUniform = { value: 0 };
 
-  const dustCount = isSoftwareGl ? 650 : 1400;
+  const dustCount = isSoftwareGl || isIOS ? 450 : isMobile ? 750 : 1400;
   const dustPositions = new Float32Array(dustCount * 3);
   const dustSeeds = new Float32Array(dustCount);
   for (let i = 0; i < dustCount; i++) {
@@ -1718,7 +1925,7 @@ export function buildCitiesAndStation(
   root.add(dustPoints);
   disposables.push(dustGeo, dustMat);
 
-  const snowCount = isSoftwareGl ? 500 : 1100;
+  const snowCount = isSoftwareGl || isIOS ? 350 : isMobile ? 600 : 1100;
   const snowPositions = new Float32Array(snowCount * 3);
   const snowSeeds = new Float32Array(snowCount);
   for (let i = 0; i < snowCount; i++) {
@@ -1764,108 +1971,13 @@ export function buildCitiesAndStation(
   root.add(snowPoints);
   disposables.push(snowGeo, snowMat);
 
-  // ============================================================================
-  // 12. LIVE ANIMATED LOS SANTOS STREET TRAFFIC FLEET
-  // ============================================================================
-  interface MovingTrafficCar {
-    mesh: THREE.Group;
-    axis: 'ew' | 'ns';
-    dir: 1 | -1;
-    laneCoord: number;
-    pos: number;
-    speed: number;
-    minBound: number;
-    maxBound: number;
-  }
+  const SECTOR_CULL_RADIUS_SQ = (
+    isIOS ? 4200 : isMobile ? 5600 : isSoftwareGl ? 6200 : 10800
+  ) ** 2;
 
-  const carTemplates = [
-    assets.ghCarSedan,
-    assets.ghCarSports,
-    assets.ghCarPolice,
-    assets.ghCarTaxi,
-    assets.ghCarSuv,
-  ];
-  const movingCars: MovingTrafficCar[] = [];
-  const spawnTrafficCar = (
-    idx: number,
-    axis: 'ew' | 'ns',
-    dir: 1 | -1,
-    laneCoord: number,
-    initialPos: number,
-    speed: number,
-  ) => {
-    const tpl = carTemplates[idx % carTemplates.length];
-    const car = tpl.clone(true);
-    car.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) {
-        (o as THREE.Mesh).castShadow = false;
-        (o as THREE.Mesh).receiveShadow = true;
-      }
-    });
-    car.scale.setScalar(1.24);
-    if (axis === 'ew') {
-      car.rotation.y = dir === 1 ? Math.PI / 2 : -Math.PI / 2;
-      car.position.set(initialPos, 0.25, laneCoord);
-    } else {
-      car.rotation.y = dir === 1 ? 0 : Math.PI;
-      car.position.set(laneCoord, 0.25, initialPos);
-    }
-    root.add(car);
-    movingCars.push({
-      mesh: car,
-      axis,
-      dir,
-      laneCoord,
-      pos: initialPos,
-      speed,
-      minBound: -3400,
-      maxBound: 3400,
-    });
-  };
-
-  // E-W 4-lane expressway traffic (plus several cars visible right in the Route 66 / Diner opening view!)
-  const ewLaneSpecs: Array<{ z: number; dir: 1 | -1; speed: number }> = [
-    { z: -16.5, dir: -1, speed: 21 },
-    { z: -5.5, dir: -1, speed: 29 },
-    { z: 5.5, dir: 1, speed: 28 },
-    { z: 16.5, dir: 1, speed: 20 },
-  ];
-  for (let i = 0; i < 32; i++) {
-    const lane = ewLaneSpecs[i % ewLaneSpecs.length];
-    const startX = -3200 + i * 205 + (i % 3) * 32;
-    spawnTrafficCar(i, 'ew', lane.dir, lane.z, startX, lane.speed + (i % 4) * 2.2);
-  }
-  // N-S expressway traffic
-  const nsLaneSpecs: Array<{ x: number; dir: 1 | -1; speed: number }> = [
-    { x: -14.0, dir: 1, speed: 24 },
-    { x: 14.0, dir: -1, speed: 25 },
-  ];
-  for (let i = 0; i < 12; i++) {
-    const lane = nsLaneSpecs[i % nsLaneSpecs.length];
-    const startZ = -3100 + i * 520;
-    spawnTrafficCar(i + 2, 'ns', lane.dir, lane.x, startZ, lane.speed + (i % 3) * 2.5);
-  }
-
-  const SECTOR_CULL_RADIUS_SQ = (isSoftwareGl ? 6200 : 10800) ** 2;
-
-  const updateDynamic = (dt: number, elapsed: number, camX: number, camZ: number) => {
+  const updateDynamic = (_dt: number, elapsed: number, camX: number, camZ: number) => {
     particleTimeUniform.value = elapsed;
     windTimeUniform.value = elapsed;
-
-    // Smoothly advance live traffic vehicles along expressway lanes
-    const stepDt = Math.min(dt, 0.05);
-    const span = 6800;
-    for (let i = 0; i < movingCars.length; i++) {
-      const c = movingCars[i];
-      c.pos += c.dir * c.speed * stepDt;
-      if (c.pos > c.maxBound) c.pos -= span;
-      else if (c.pos < c.minBound) c.pos += span;
-      if (c.axis === 'ew') {
-        c.mesh.position.x = c.pos;
-      } else {
-        c.mesh.position.z = c.pos;
-      }
-    }
 
     // Smoothly animate Oil Well Pumpjacks when near Refinery State
     const dRefSq = (camX - OIL_REFINERY_STATE.centerX) ** 2 + (camZ - OIL_REFINERY_STATE.centerZ) ** 2;

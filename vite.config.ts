@@ -53,7 +53,7 @@ export default defineConfig(() => {
           navigateFallback: '/index.html',
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,glb,gltf,fbx,jpg,wasm}'],
-          globIgnores: ['assets/aistudio/**'],
+          globIgnores: ['assets/aistudio/**', 'models/districts/**'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -89,7 +89,7 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'local-world-assets-cache',
                 expiration: {
-                  maxEntries: 160,
+                  maxEntries: 260,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
