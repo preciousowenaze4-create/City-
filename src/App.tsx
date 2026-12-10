@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
 import { WorldMapHud } from './components/WorldMapHud';
@@ -32,6 +33,7 @@ export default function App() {
   const [stats, setStats] = useState<WorldStats>(INITIAL_STATS);
   const [contextLost, setContextLost] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [inGarageLobby, setInGarageLobby] = useState(true);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -58,6 +60,30 @@ export default function App() {
     engineRef.current?.flyToCoordinates(x, z);
   }, []);
 
+  const handleStartExplore = useCallback(() => {
+    engineRef.current?.unlockAudioOnGesture();
+    engineRef.current?.setGarageLocked(false);
+    setInGarageLobby(false);
+  }, []);
+
+  const handleReturnToGarage = useCallback(() => {
+    engineRef.current?.unlockAudioOnGesture();
+    engineRef.current?.setGarageLocked(true);
+    setInGarageLobby(true);
+  }, []);
+
+  const handleCycleGarageView = useCallback(() => {
+    engineRef.current?.cycleGarageCornerView();
+  }, []);
+
+  const handleResetGarageCamera = useCallback(() => {
+    engineRef.current?.resetGarageShowcase();
+  }, []);
+
+  const handleToggleVoices = useCallback(() => {
+    engineRef.current?.toggleVoices();
+  }, []);
+
   const [loadingDismissed, setLoadingDismissed] = useState(false);
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
@@ -68,15 +94,26 @@ export default function App() {
   }, []);
 
   return (
-    <div className="fixed inset-0 h-full w-full overflow-hidden bg-[#0b1220]">
+    <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#0b1220]">
       <div ref={mountRef} className="h-full w-full" />
 
-      <WorldMapHud
-        engineRef={engineRef}
-        stats={stats}
-        onSelectZone={handleSelectZone}
-        onSelectCoordinates={handleSelectCoordinates}
-      />
+      {inGarageLobby ? (
+        <GarageLobbyHud
+          stats={stats}
+          onStartExplore={handleStartExplore}
+          onCycleGarageView={handleCycleGarageView}
+          onResetGarageCamera={handleResetGarageCamera}
+          onToggleVoices={handleToggleVoices}
+        />
+      ) : (
+        <WorldMapHud
+          engineRef={engineRef}
+          stats={stats}
+          onSelectZone={handleSelectZone}
+          onSelectCoordinates={handleSelectCoordinates}
+          onReturnToGarage={handleReturnToGarage}
+        />
+      )}
 
       <PWAOverlay />
 

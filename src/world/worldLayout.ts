@@ -1781,12 +1781,34 @@ export function isInCustomDistrict(x: number, z: number, margin = 0): boolean {
   return false;
 }
 
+export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
+  label: string;
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+}> = [
+  {
+    label: 'Garage Showcase',
+    position: new THREE.Vector3(-216, 15.0, 88),
+    target: new THREE.Vector3(-172, 13.5, 184),
+  },
+  {
+    label: 'Right Corner View',
+    position: new THREE.Vector3(-142, 15.5, 94),
+    target: new THREE.Vector3(-184, 13.5, 184),
+  },
+  {
+    label: 'Front Bay Overview',
+    position: new THREE.Vector3(-180, 17.5, 78),
+    target: new THREE.Vector3(-180, 13.5, 186),
+  },
+];
+
 export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'CPM Tuning Garage',
-    position: new THREE.Vector3(-218, 16.5, 82),
-    target: new THREE.Vector3(-180, 14.5, 186),
+    position: new THREE.Vector3(-216, 15.0, 88),
+    target: new THREE.Vector3(-172, 13.5, 184),
   },
   {
     id: 'diner',

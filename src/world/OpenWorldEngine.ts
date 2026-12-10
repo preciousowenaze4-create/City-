@@ -22,6 +22,7 @@ import {
   CAMERA_PRESETS,
   CUSTOM_DISTRICTS,
   describeCameraContext,
+  GARAGE_SHOWCASE_VIEWS,
   terrainHeightAt,
   type WorldZoneId,
 } from './worldLayout';
@@ -114,6 +115,8 @@ export class OpenWorldEngine {
 
   private isFlying = false;
   private isUserInteracting = false;
+  private garageLocked = true;
+  private garageViewIdx = 0;
   private keys: Record<string, boolean> = {};
 
   private clock = new THREE.Clock();
@@ -167,7 +170,9 @@ export class OpenWorldEngine {
     pmremGenerator.dispose();
 
     // Near=2.0, Far=28000 covers the 26.4km Multi-State San Andreas continent + Pacific Ocean horizon cleanly
-    this.camera = new THREE.PerspectiveCamera(55, width / height, 2.0, 28000);
+    const startAspect = width / Math.max(height, 1);
+    const startFov = startAspect < 1 ? 66 : 55;
+    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 2.0, 28000);
     const startPreset = CAMERA_PRESETS[0];
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
@@ -180,10 +185,8 @@ export class OpenWorldEngine {
     this.controls.rotateSpeed = 0.85;
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.15;
-    this.controls.minDistance = 4;
-    this.controls.maxDistance = 5200;
-    this.controls.maxPolarAngle = Math.PI * 0.488;
     this.controls.screenSpacePanning = false;
+    this.applyCameraControlConstraints();
     this.controls.update();
 
     this.controls.addEventListener('start', () => {
@@ -228,6 +231,67 @@ export class OpenWorldEngine {
       this.emitStats(true);
     }
   };
+
+  private applyCameraControlConstraints(): void {
+    if (this.garageLocked) {
+      // Permanent CPM Garage lobby lock: slight orbit & slight zoom to inspect garage corners only; no wall clipping
+      this.controls.enablePan = false;
+      this.controls.rotateSpeed = 0.48;
+      this.controls.zoomSpeed = 0.55;
+      this.controls.minDistance = 74;
+      this.controls.maxDistance = 122;
+      this.controls.minAzimuthAngle = 2.45;
+      this.controls.maxAzimuthAngle = -2.45;
+      this.controls.minPolarAngle = 1.26;
+      this.controls.maxPolarAngle = 1.525;
+    } else {
+      this.controls.enablePan = true;
+      this.controls.rotateSpeed = 0.85;
+      this.controls.zoomSpeed = 1.15;
+      this.controls.minDistance = 4;
+      this.controls.maxDistance = 5200;
+      this.controls.minAzimuthAngle = -Infinity;
+      this.controls.maxAzimuthAngle = Infinity;
+      this.controls.minPolarAngle = 0;
+      this.controls.maxPolarAngle = Math.PI * 0.488;
+    }
+  }
+
+  public setGarageLocked(locked: boolean): void {
+    this.garageLocked = locked;
+    if (locked) {
+      this.garageViewIdx = 0;
+      const view = GARAGE_SHOWCASE_VIEWS[0];
+      this.activeZone = 'cpm_garage';
+      this.currentArea = 'CPM Tuning Garage';
+      _camFlyPos.copy(view.position);
+      _camFlyTarget.copy(view.target);
+      this.isFlying = true;
+      this.customDistricts?.prioritizeZone('cpm_garage');
+      this.emitStats(true);
+    }
+    this.applyCameraControlConstraints();
+  }
+
+  public cycleGarageCornerView(): void {
+    this.unlockAudioOnGesture();
+    this.garageViewIdx = (this.garageViewIdx + 1) % GARAGE_SHOWCASE_VIEWS.length;
+    const view = GARAGE_SHOWCASE_VIEWS[this.garageViewIdx];
+    _camFlyPos.copy(view.position);
+    _camFlyTarget.copy(view.target);
+    this.isFlying = true;
+  }
+
+  public resetGarageShowcase(): void {
+    this.unlockAudioOnGesture();
+    this.garageViewIdx = 0;
+    const view = GARAGE_SHOWCASE_VIEWS[0];
+    this.garageLocked = true;
+    this.applyCameraControlConstraints();
+    _camFlyPos.copy(view.position);
+    _camFlyTarget.copy(view.target);
+    this.isFlying = true;
+  }
 
   public setOverlayVisible(visible: boolean): void {
     this.overlayVisible = visible;
@@ -416,8 +480,10 @@ export class OpenWorldEngine {
   private handleResize = (): void => {
     if (this.disposed) return;
     const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = w / h;
+    const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 1 ? 66 : 55;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
@@ -603,33 +669,35 @@ export class OpenWorldEngine {
 
     const flySpeed = 120 * dt;
     let moved = false;
-    _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    _forwardXZ.y = 0;
-    if (_forwardXZ.lengthSq() > 0.0001) _forwardXZ.normalize();
-    _rightXZ.crossVectors(_forwardXZ, THREE.Object3D.DEFAULT_UP).normalize();
+    if (!this.garageLocked) {
+      _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      _forwardXZ.y = 0;
+      if (_forwardXZ.lengthSq() > 0.0001) _forwardXZ.normalize();
+      _rightXZ.crossVectors(_forwardXZ, THREE.Object3D.DEFAULT_UP).normalize();
 
-    if (this.keys['KeyW'] || this.keys['ArrowUp']) {
-      this.camera.position.addScaledVector(_forwardXZ, flySpeed);
-      this.controls.target.addScaledVector(_forwardXZ, flySpeed);
-      moved = true;
-    }
-    if (this.keys['KeyS'] || this.keys['ArrowDown']) {
-      this.camera.position.addScaledVector(_forwardXZ, -flySpeed);
-      this.controls.target.addScaledVector(_forwardXZ, -flySpeed);
-      moved = true;
-    }
-    if (this.keys['KeyA'] || this.keys['ArrowLeft']) {
-      this.camera.position.addScaledVector(_rightXZ, -flySpeed);
-      this.controls.target.addScaledVector(_rightXZ, -flySpeed);
-      moved = true;
-    }
-    if (this.keys['KeyD'] || this.keys['ArrowRight']) {
-      this.camera.position.addScaledVector(_rightXZ, flySpeed);
-      this.controls.target.addScaledVector(_rightXZ, flySpeed);
-      moved = true;
-    }
-    if (moved) {
-      this.isFlying = false;
+      if (this.keys['KeyW'] || this.keys['ArrowUp']) {
+        this.camera.position.addScaledVector(_forwardXZ, flySpeed);
+        this.controls.target.addScaledVector(_forwardXZ, flySpeed);
+        moved = true;
+      }
+      if (this.keys['KeyS'] || this.keys['ArrowDown']) {
+        this.camera.position.addScaledVector(_forwardXZ, -flySpeed);
+        this.controls.target.addScaledVector(_forwardXZ, -flySpeed);
+        moved = true;
+      }
+      if (this.keys['KeyA'] || this.keys['ArrowLeft']) {
+        this.camera.position.addScaledVector(_rightXZ, -flySpeed);
+        this.controls.target.addScaledVector(_rightXZ, -flySpeed);
+        moved = true;
+      }
+      if (this.keys['KeyD'] || this.keys['ArrowRight']) {
+        this.camera.position.addScaledVector(_rightXZ, flySpeed);
+        this.controls.target.addScaledVector(_rightXZ, flySpeed);
+        moved = true;
+      }
+      if (moved) {
+        this.isFlying = false;
+      }
     }
     this.customDistricts?.setCameraMoving(this.isFlying || this.isUserInteracting || moved);
 

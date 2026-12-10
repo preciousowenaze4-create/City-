@@ -35,6 +35,7 @@ interface WorldMapHudProps {
   stats: WorldStats;
   onSelectZone: (zone: WorldZoneId) => void;
   onSelectCoordinates: (x: number, z: number) => void;
+  onReturnToGarage?: () => void;
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
@@ -76,6 +77,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   stats,
   onSelectZone,
   onSelectCoordinates,
+  onReturnToGarage,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -541,6 +543,19 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         >
           <canvas ref={miniCanvasRef} className="block h-full w-full" />
         </button>
+
+        {onReturnToGarage && (
+          <div className="pointer-events-none fixed top-3 right-3 pt-safe sm:top-4 sm:right-4">
+            <button
+              type="button"
+              onClick={onReturnToGarage}
+              className="pointer-events-auto flex items-center gap-1.5 rounded border border-white/20 bg-slate-900/80 px-3 py-2 font-display text-xs font-bold tracking-wider uppercase text-white shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-transform hover:bg-slate-800 active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <Wrench className="h-3.5 w-3.5 text-amber-400" />
+              <span>Garage</span>
+            </button>
+          </div>
+        )}
       </div>
     );
   }
