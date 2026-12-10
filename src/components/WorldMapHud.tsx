@@ -39,11 +39,11 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: -180,
-  z: 186,
-  camX: -218,
-  camZ: 82,
-  yaw: Math.atan2(38, -104),
+  x: -178,
+  z: 190,
+  camX: -202,
+  camZ: 112,
+  yaw: Math.atan2(24, -78),
 };
 
 function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {
@@ -77,7 +77,6 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   stats,
   onSelectZone,
   onSelectCoordinates,
-  onReturnToGarage,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -89,10 +88,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
-    centerX: -180,
-    centerZ: 186,
-    targetCenterX: -180,
-    targetCenterZ: 186,
+    centerX: -178,
+    centerZ: 190,
+    targetCenterX: -178,
+    targetCenterZ: 190,
     zoom: 1.0,
     targetZoom: 1.0,
     dragging: false,
@@ -103,10 +102,11 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake the offscreen 2048x2048 real-world map once on mount
+  // Bake the offscreen 2048x2048 real-world map on mount & re-bake with OpenWorld state streets/buildings once loaded
   useEffect(() => {
-    bakedMapRef.current = bakeWorldMapCanvas();
-  }, []);
+    const data = engineRef.current?.getOpenWorldMapData() ?? null;
+    bakedMapRef.current = bakeWorldMapCanvas(data);
+  }, [stats.loaded, engineRef]);
 
   // Keyboard shortcuts: M toggles map, Escape closes map (ignored while typing)
   useEffect(() => {
@@ -196,8 +196,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.fillStyle = 'rgba(28, 32, 38, 0.56)';
           ctx.fillRect(0, 0, cssW, cssH);
 
-          // Map scale: ~210m radius visible inside the circular radar
-          const pxPerMeter = radius / 205;
+          // Map scale: ~185m radius visible inside the circular radar
+          const pxPerMeter = radius / 185;
           const sheetScale = (pxPerMeter * (WORLD_HALF_EXTENT * 2)) / MAP_CANVAS_SIZE;
           const focusPxX = worldToMapPx(pose.x);
           const focusPxY = worldToMapPx(pose.z);
@@ -209,9 +209,25 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
           ctx.restore();
 
-          // Upright POI badges around the circular radar
+          // Project live traffic dots & POI badges in rotated radar frame
           const cosY = Math.cos(-pose.yaw);
           const sinY = Math.sin(-pose.yaw);
+          const traffic = engineRef.current?.getTrafficPositions() ?? [];
+          for (let i = 0; i < traffic.length; i++) {
+            const t = traffic[i];
+            const dx = (t.x - pose.x) * pxPerMeter;
+            const dy = (t.z - pose.z) * pxPerMeter;
+            const rx = dx * cosY - dy * sinY;
+            const ry = dx * sinY + dy * cosY;
+            if (rx * rx + ry * ry <= (radius - 4) * (radius - 4)) {
+              ctx.beginPath();
+              ctx.arc(cx + rx, cy + ry, 2.3, 0, Math.PI * 2);
+              ctx.fillStyle = t.isPolice ? '#38bdf8' : '#fde047';
+              ctx.fill();
+            }
+          }
+
+          // Upright POI badges around the circular radar
           const hidden = hiddenIdsRef.current;
           for (let i = 0; i < WORLD_MAP_LOCATIONS.length; i++) {
             const loc = WORLD_MAP_LOCATIONS[i];
@@ -222,7 +238,6 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             const ry = dx * sinY + dy * cosY;
             const dist = Math.hypot(rx, ry);
             if (dist > radius - 4) {
-              // Clamp important nearby markers along rim if within 1200m
               if (Math.hypot(loc.x - pose.x, loc.z - pose.z) > 1200) continue;
               const clampScale = (radius - 9) / Math.max(dist, 1);
               drawMapIconBadge(
@@ -238,9 +253,29 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             }
           }
 
-          // Center black directional chevron arrow pointing UP (like IMG_6003)
+          // Center directional chevron arrow pointing UP
           drawPlayerArrow(ctx, cx, cy, 0, 8.5);
 
+          ctx.restore();
+
+          // Rotating North "N" compass pill on the outer circular rim (outside clip)
+          const northAngle = -pose.yaw - Math.PI * 0.5;
+          const nx = cx + Math.cos(northAngle) * (radius - 3);
+          const ny = cy + Math.sin(northAngle) * (radius - 3);
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          ctx.beginPath();
+          ctx.arc(nx, ny, 7.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#0f172a';
+          ctx.fill();
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+          ctx.fillStyle = '#facc15';
+          ctx.font = '800 8px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('N', nx, ny + 0.5);
           ctx.restore();
         }
       }
@@ -291,7 +326,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
           const originY = cssH * 0.5;
 
-          const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 3800;
+          const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
           const pxPerMeter = basePxPerMeter * v.zoom;
           const sheetScale = (pxPerMeter * (WORLD_HALF_EXTENT * 2)) / MAP_CANVAS_SIZE;
 
@@ -342,6 +377,19 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               ctx.fillStyle = isSel ? '#fde047' : '#ffffff';
               ctx.fillText(loc.label, sx, sy + pinRadius + 3);
             }
+          }
+
+          // Live traffic dots on fullscreen map
+          const traffic = engineRef.current?.getTrafficPositions() ?? [];
+          for (let i = 0; i < traffic.length; i++) {
+            const t = traffic[i];
+            const tx = originX + (t.x - v.centerX) * pxPerMeter;
+            const ty = originY + (t.z - v.centerZ) * pxPerMeter;
+            if (tx < -10 || tx > cssW + 10 || ty < -10 || ty > cssH + 10) continue;
+            ctx.beginPath();
+            ctx.arc(tx, ty, v.zoom > 1.2 ? 3.2 : 2.4, 0, Math.PI * 2);
+            ctx.fillStyle = t.isPolice ? '#38bdf8' : '#fde047';
+            ctx.fill();
           }
 
           // Draw Player/Camera directional chevron arrow at live camera focus
@@ -444,7 +492,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const cssW = canvas.clientWidth || window.innerWidth;
     const cssH = canvas.clientHeight || window.innerHeight;
     const leftPanelReserve = cssW >= 640 ? 196 : 164;
-    const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 3800;
+    const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
 
     if (ds.activePointers.size === 2) {
       const pts = Array.from(ds.activePointers.values());
@@ -501,7 +549,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         const leftPanelReserve = cssW >= 640 ? 196 : 164;
         const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
         const originY = cssH * 0.5;
-        const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 3800;
+        const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
         const pxPerMeter = basePxPerMeter * viewRef.current.zoom;
 
         let nearest: WorldMapLocation | null = null;
@@ -534,28 +582,15 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   if (!mapOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none">
-        {/* Top-Left Circular Radar Minimap ONLY (Easy thumb reach, clean open screen) */}
+        {/* Top-Left Circular Radar Minimap ONLY (placed strictly on LEFT side per request) */}
         <button
           type="button"
           onClick={() => setMapOpen(true)}
           aria-label="Open world map"
-          className="pointer-events-auto fixed top-3 left-3 pt-safe sm:top-4 sm:left-4 h-[96px] w-[96px] sm:h-[112px] sm:w-[112px] rounded-full overflow-hidden border border-white/25 shadow-[0_6px_22px_rgba(0,0,0,0.45)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
+          className="pointer-events-auto fixed top-3 left-3 pt-safe sm:top-4 sm:left-4 h-[104px] w-[104px] sm:h-[120px] sm:w-[120px] rounded-full overflow-hidden border-2 border-white/40 shadow-[0_6px_24px_rgba(0,0,0,0.5)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
         >
           <canvas ref={miniCanvasRef} className="block h-full w-full" />
         </button>
-
-        {onReturnToGarage && (
-          <div className="pointer-events-none fixed top-3 right-3 pt-safe sm:top-4 sm:right-4">
-            <button
-              type="button"
-              onClick={onReturnToGarage}
-              className="pointer-events-auto flex items-center gap-1.5 rounded border border-white/20 bg-slate-900/80 px-3 py-2 font-display text-xs font-bold tracking-wider uppercase text-white shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-transform hover:bg-slate-800 active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
-            >
-              <Wrench className="h-3.5 w-3.5 text-amber-400" />
-              <span>Garage</span>
-            </button>
-          </div>
-        )}
       </div>
     );
   }

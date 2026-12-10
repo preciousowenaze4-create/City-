@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
+import { TouchDriveHud } from './components/TouchDriveHud';
 import { WorldMapHud } from './components/WorldMapHud';
 import {
   OpenWorldEngine,
   type WorldStats,
 } from './world/OpenWorldEngine';
+import type { TouchControlInput } from './world/openWorldActors';
 import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 
 const INITIAL_STATS: WorldStats = {
@@ -24,6 +26,11 @@ const INITIAL_STATS: WorldStats = {
   caption: null,
   currentArea: 'CPM Tuning Garage',
   activeZone: 'cpm_garage',
+  inVehicle: false,
+  nearVehicle: false,
+  vehicleLabel: 'Sports Coupe',
+  speedKmh: 0,
+  freeCam: false,
 };
 
 export default function App() {
@@ -84,6 +91,22 @@ export default function App() {
     engineRef.current?.toggleVoices();
   }, []);
 
+  const handleTouchChange = useCallback((next: Partial<TouchControlInput>) => {
+    engineRef.current?.setTouchControl(next);
+  }, []);
+
+  const handleEnterOrExitVehicle = useCallback(() => {
+    engineRef.current?.enterOrExitVehicle();
+  }, []);
+
+  const handleSummonCar = useCallback(() => {
+    engineRef.current?.summonCarNearPlayer();
+  }, []);
+
+  const handleToggleFreeCam = useCallback(() => {
+    engineRef.current?.toggleFreeCam();
+  }, []);
+
   const [loadingDismissed, setLoadingDismissed] = useState(false);
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
@@ -106,13 +129,22 @@ export default function App() {
           onToggleVoices={handleToggleVoices}
         />
       ) : (
-        <WorldMapHud
-          engineRef={engineRef}
-          stats={stats}
-          onSelectZone={handleSelectZone}
-          onSelectCoordinates={handleSelectCoordinates}
-          onReturnToGarage={handleReturnToGarage}
-        />
+        <>
+          <WorldMapHud
+            engineRef={engineRef}
+            stats={stats}
+            onSelectZone={handleSelectZone}
+            onSelectCoordinates={handleSelectCoordinates}
+          />
+          <TouchDriveHud
+            stats={stats}
+            onTouchChange={handleTouchChange}
+            onEnterOrExitVehicle={handleEnterOrExitVehicle}
+            onSummonCar={handleSummonCar}
+            onToggleFreeCam={handleToggleFreeCam}
+            onReturnToGarage={handleReturnToGarage}
+          />
+        </>
       )}
 
       <PWAOverlay />

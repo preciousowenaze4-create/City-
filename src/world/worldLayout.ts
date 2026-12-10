@@ -99,223 +99,15 @@ export interface CameraPreset {
   target: THREE.Vector3;
 }
 
-// Massive 26.4 km x 26.4 km (3x Expanded) Multi-State San Andreas Continent
-export const WORLD_HALF_EXTENT = 13200;
+// 14.4 km x 14.4 km Urban Continent enclosing Open-World City + All User GLB Districts
+export const WORLD_HALF_EXTENT = 7200;
 
-export const HIGHWAY_WIDTH = 56;
-export const STREET_WIDTH = 42;
-export const SIDEWALK_WIDTH = 5.2;
-
-// ============================================================================
-// EXPANDED BIOME STATES, OIL COMPANY REFINERY, DEEP FOREST & BRIDGES
-// ============================================================================
-
-export const GLACIER_STATE = {
-  centerX: 6600,
-  centerZ: -6400,
-  radius: 2950,
-  channelCenterX: 4100,
-  channelCenterZ: -5200,
-  bridgeStartX: 3650,
-  bridgeEndX: 4550,
-  bridgeZ: -5200,
-};
-
-export const DESERT_STATE = {
-  centerX: -7200,
-  centerZ: 300,
-  minX: -10200,
-  maxX: -4800,
-  minZ: -2600,
-  maxZ: 4000,
-  canyonBridgeX: -5200,
-  canyonBridgeZ: 0,
-};
-
-export const DEEP_FOREST_STATE = {
-  centerX: -6200,
-  centerZ: 6400,
-  radius: 2450,
-};
-
-export const OIL_REFINERY_STATE = {
-  centerX: 6400,
-  centerZ: 5200,
-  minX: 5250,
-  maxX: 7750,
-  minZ: 4050,
-  maxZ: 6350,
-};
-
-export const HARBOR_STATE = {
-  islandCenterX: 8450,
-  islandCenterZ: 1850,
-  islandRadius: 1150,
-  oceanCenterX: 8450,
-  oceanCenterZ: 1850,
-  oceanRadius: 1820,
-  bridgeStartX: 6150,
-  bridgeEndX: 7350,
-  bridgeZ: 1850,
-};
+export const HIGHWAY_WIDTH = 36;
+export const STREET_WIDTH = 24;
+export const SIDEWALK_WIDTH = 4.2;
 
 // ============================================================================
-// SWEEPING SAN ANDREAS WINDING RIVER & CURVED BOULEVARDS
-// ============================================================================
-
-export const SAN_ANDREAS_RIVER_POINTS: ReadonlyArray<[number, number]> = [
-  [4600, -6800],
-  [3800, -4500],
-  [2980, -2300],
-  [2760, -800],
-  [2840, 0], // Crossed by E-W Grand River Bridge!
-  [3100, 1200],
-  [3780, 2900],
-  [4520, 4400],
-  [4780, 5200], // Crossed by South-East Refinery Highway Bridge!
-  [5250, 7200],
-  [6500, 9400],
-  [7900, 11400],
-];
-
-export const VESPUCCI_BOULEVARD_POINTS: ReadonlyArray<[number, number]> = [
-  [-1750, -420],
-  [-2100, -590],
-  [-2480, -360],
-  [-2620, 0],
-  [-2500, 440],
-  [-2240, 820],
-  [-1840, 900],
-  [-1400, 700],
-  [-1060, 460],
-  [-860, 410],
-];
-
-export const LA_PUERTA_LOOP_POINTS: ReadonlyArray<[number, number]> = [
-  [-660, -250],
-  [-410, -600],
-  [0, -720],
-  [430, -620],
-  [680, -280],
-  [690, 220],
-  [470, 620],
-  [0, 720],
-  [-460, 600],
-  [-660, 260],
-];
-
-export const VINEWOOD_PARKWAY_POINTS: ReadonlyArray<[number, number]> = [
-  [-1750, -420],
-  [-1950, -950],
-  [-1750, -1340],
-  [-1240, -1950],
-  [-620, -2200],
-  [0, -2100],
-  [620, -2120],
-  [1210, -1810],
-  [1510, -1240],
-  [1440, -650],
-  [1270, -420],
-];
-
-export const BAYFRONT_PARKWAY_POINTS: ReadonlyArray<[number, number]> = [
-  [-1750, -1340],
-  [-2100, -1690],
-  [-2460, -1810],
-  [-2990, -1600],
-  [-3020, -1010],
-  [-2640, -620],
-  [-2100, -590],
-];
-
-export const SOUTH_COAST_HIGHWAY_POINTS: ReadonlyArray<[number, number]> = [
-  [-2240, 820],
-  [-2480, 1360],
-  [-2250, 1980],
-  [-1600, 2250],
-  [-770, 2380],
-  [0, 2300],
-  [800, 2250],
-  [1540, 1900],
-  [1980, 1400],
-  [2260, 740],
-  [2180, 220],
-  [1750, 0],
-];
-
-export interface CurvedRoadSample {
-  x: number;
-  z: number;
-  tx: number;
-  tz: number;
-}
-
-function sampleCurvePoints(
-  pts: ReadonlyArray<[number, number]>,
-  closed: boolean,
-  segments: number,
-): CurvedRoadSample[] {
-  const vecs = pts.map(([x, z]) => new THREE.Vector3(x, 0, z));
-  const curve = new THREE.CatmullRomCurve3(vecs, closed, 'catmullrom', 0.5);
-  const out: CurvedRoadSample[] = [];
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const p = curve.getPointAt(t);
-    const tan = curve.getTangentAt(t);
-    out.push({ x: p.x, z: p.z, tx: tan.x, tz: tan.z });
-  }
-  return out;
-}
-
-export const RIVER_CURVE_SAMPLES = sampleCurvePoints(SAN_ANDREAS_RIVER_POINTS, false, 240);
-export const VESPUCCI_CURVE_SAMPLES = sampleCurvePoints(VESPUCCI_BOULEVARD_POINTS, false, 160);
-export const LA_PUERTA_CURVE_SAMPLES = sampleCurvePoints(LA_PUERTA_LOOP_POINTS, true, 160);
-export const VINEWOOD_CURVE_SAMPLES = sampleCurvePoints(VINEWOOD_PARKWAY_POINTS, false, 160);
-export const BAYFRONT_CURVE_SAMPLES = sampleCurvePoints(BAYFRONT_PARKWAY_POINTS, false, 140);
-export const SOUTH_COAST_CURVE_SAMPLES = sampleCurvePoints(SOUTH_COAST_HIGHWAY_POINTS, false, 180);
-
-export const ALL_CURVED_ROADS = [
-  { id: 'vespucci', width: 34, sidewalk: 4.8, samples: VESPUCCI_CURVE_SAMPLES, hasMedian: false },
-  { id: 'lapuerta', width: 36, sidewalk: 4.5, samples: LA_PUERTA_CURVE_SAMPLES, hasMedian: false },
-  { id: 'vinewood', width: 32, sidewalk: 4.2, samples: VINEWOOD_CURVE_SAMPLES, hasMedian: false },
-  { id: 'bayfront', width: 32, sidewalk: 4.4, samples: BAYFRONT_CURVE_SAMPLES, hasMedian: false },
-  { id: 'southcoast', width: 34, sidewalk: 4.6, samples: SOUTH_COAST_CURVE_SAMPLES, hasMedian: false },
-] as const;
-
-export function distanceToCurveSamples(
-  x: number,
-  z: number,
-  samples: readonly CurvedRoadSample[],
-): number {
-  let minD2 = Infinity;
-  for (let i = 0; i < samples.length; i++) {
-    const dx = x - samples[i].x;
-    const dz = z - samples[i].z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < minD2) minD2 = d2;
-  }
-  return Math.sqrt(minD2);
-}
-
-// ============================================================================
-// NATURAL ISLAND LANDMARK (BLUE ISLAND)
-// ============================================================================
-
-export const BLUE_ISLAND = {
-  oceanCenterX: 4400,
-  oceanCenterZ: -2200,
-  oceanRadius: 960,
-  islandCenterX: 4400,
-  islandCenterZ: -2200,
-  islandRadius: 460,
-  bridgeStartX: 3150,
-  bridgeEndX: 3960,
-  bridgeZ: -2200,
-};
-
-// ============================================================================
-// ALL 46 REAL-TIME SUPABASE GLB CITIES (ENLARGED ~1.4x LONGER & WIDER)
-// + REPEATED ACROSS OUTER SATELLITE CITIES IN THE 26.4 KM CONTINENT
+// ALL REAL-TIME SUPABASE GLB DISTRICTS (ENLARGED TO MATCH OPEN-WORLD SCALE)
 // ============================================================================
 
 export type CenterMode =
@@ -346,11 +138,22 @@ export interface CustomDistrictSpec {
   isSatellite?: boolean;
 }
 
-// Expand central 46 primary GLBs by 1.48x coordinate spread & 1.38x geometry scale
-// so every house, road, and city is bigger, longer, and wider with zero overlap!
+export const SAVED_GARAGE_CONFIG = {
+  id: 'cpm_garage' as const,
+  modelUrl: '/models/districts/cpm_garage_v2.glb',
+  center: { x: -180, y: 0.24, z: 189 },
+  rotY: Math.PI,
+  scale: 2.35,
+  bayEntry: { x: -180, y: 0.34, z: 192 },
+  spawnOutside: { x: -180, z: 142 },
+  clearBounds: { minX: -316, maxX: -44, minZ: 34, maxZ: 269 },
+} as const;
+
+// Expand central 46 primary GLBs by 1.56x coordinate spread & 1.58x geometry scale
+// so every user house, building, and city matches real multi-story open-world scale!
 function enlargePrimaryDistrict(d: CustomDistrictSpec): CustomDistrictSpec {
-  const COORD_MUL = 1.48;
-  const SCALE_MUL = 1.38;
+  const COORD_MUL = 1.56;
+  const SCALE_MUL = 1.58;
   const oldCX = d.centerX;
   const oldCZ = d.centerZ;
   const newCX = Math.round(oldCX * COORD_MUL);
@@ -1427,16 +1230,16 @@ const EXTRA_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
     label: 'Boulevard Pavilion Row',
     url: '/models/districts/user_model_pack.glb',
     dedupeKey: 'model_pack',
-    centerX: -420,
+    centerX: -465,
     centerY: 0.26,
     centerZ: 120,
     rotY: 0,
-    scale: 2.8,
+    scale: 3.78,
     centerMode: 'bboxMinY',
-    clearMinX: -520,
-    clearMaxX: -320,
-    clearMinZ: 102,
-    clearMaxZ: 138,
+    clearMinX: -600,
+    clearMaxX: -330,
+    clearMinZ: 96,
+    clearMaxZ: 144,
     pinColor: '#ec4899',
   },
   {
@@ -1448,13 +1251,13 @@ const EXTRA_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerY: 0.24,
     centerZ: 960,
     rotY: 0,
-    scale: 1.35,
+    scale: 1.96,
     centerMode: 'bboxZeroY',
     groundY: -0.2,
-    clearMinX: -3122,
-    clearMaxX: -2778,
-    clearMinZ: 788,
-    clearMaxZ: 1132,
+    clearMinX: -3200,
+    clearMaxX: -2700,
+    clearMinZ: 710,
+    clearMaxZ: 1210,
     pinColor: '#10b981',
   },
   {
@@ -1466,13 +1269,13 @@ const EXTRA_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerY: 0.24,
     centerZ: 1380,
     rotY: 0,
-    scale: 1.45,
+    scale: 2.1,
     centerMode: 'bboxZeroY',
     groundY: 0,
-    clearMinX: -3095,
-    clearMaxX: -2805,
-    clearMinZ: 1235,
-    clearMaxZ: 1525,
+    clearMinX: -3160,
+    clearMaxX: -2740,
+    clearMinZ: 1170,
+    clearMaxZ: 1590,
     pinColor: '#d97706',
   },
   {
@@ -1676,95 +1479,7 @@ const PRIMARY_DISTRICTS: CustomDistrictSpec[] = [
   ...EXTRA_PRIMARY_DISTRICTS,
 ];
 
-// Repeat ALL enlarged user GLBs & architectural districts across 4 Giant Outer Satellite Metropolises
-// (North Fierro, East Liberty, South Ventura, West Canyon) — zero extra network fetches!
-const SATELLITE_HUB_OFFSETS: ReadonlyArray<{
-  tag: string;
-  title: string;
-  ox: number;
-  oz: number;
-}> = [
-  { tag: 'sat_n', title: 'North Fierro', ox: -2550, oz: -6950 },
-  { tag: 'sat_e', title: 'East Liberty', ox: 7250, oz: -1750 },
-  { tag: 'sat_s', title: 'South Ventura', ox: 1950, oz: 6950 },
-  { tag: 'sat_w', title: 'West Canyon', ox: -2150, oz: 6950 },
-];
-
-const SATELLITE_EXCLUDED_KEYS = new Set([
-  'arizona_driving',
-  'bahrain_circuit',
-  'spa_circuit',
-  'army_menu_map',
-  'ribbon_valley',
-  'cpm_garage',
-]);
-
-const SATELLITE_DISTRICTS: CustomDistrictSpec[] = [];
-const satHubBuckets: CustomDistrictSpec[][] = SATELLITE_HUB_OFFSETS.map(() => []);
-PRIMARY_DISTRICTS.filter((src) => !SATELLITE_EXCLUDED_KEYS.has(src.dedupeKey)).forEach(
-  (src, idx) => {
-    const hubIdx = idx % SATELLITE_HUB_OFFSETS.length;
-    satHubBuckets[hubIdx].push(src);
-  },
-);
-
-satHubBuckets.forEach((items, hubIdx) => {
-  const hub = SATELLITE_HUB_OFFSETS[hubIdx];
-  const rowsCount = 3;
-  const colsPerRow = Math.ceil(items.length / rowsCount);
-  // Precompute row depths and total widths to center neatly around (hub.ox, hub.oz)
-  const rowWidths: number[] = [];
-  const rowDepths: number[] = [];
-  const gap = 95;
-  for (let r = 0; r < rowsCount; r++) {
-    const slice = items.slice(r * colsPerRow, (r + 1) * colsPerRow);
-    let sumW = 0;
-    let maxD = 0;
-    for (const s of slice) {
-      const w = Math.max(240, s.clearMaxX - s.clearMinX);
-      const d = Math.max(240, s.clearMaxZ - s.clearMinZ);
-      sumW += w;
-      if (d > maxD) maxD = d;
-    }
-    sumW += Math.max(0, slice.length - 1) * gap;
-    rowWidths.push(sumW);
-    rowDepths.push(maxD);
-  }
-  const totalDepth = rowDepths.reduce((a, b) => a + b, 0) + Math.max(0, rowsCount - 1) * gap;
-  let curZ = hub.oz - totalDepth * 0.5;
-
-  for (let r = 0; r < rowsCount; r++) {
-    const slice = items.slice(r * colsPerRow, (r + 1) * colsPerRow);
-    const czBase = curZ + rowDepths[r] * 0.5;
-    let curX = hub.ox - rowWidths[r] * 0.5;
-    slice.forEach((src, cIdx) => {
-      const halfW = Math.max(120, (src.clearMaxX - src.clearMinX) * 0.5);
-      const halfD = Math.max(120, (src.clearMaxZ - src.clearMinZ) * 0.5);
-      const cx = Math.round(curX + halfW);
-      const cz = Math.round(czBase);
-      curX += halfW * 2 + gap;
-      SATELLITE_DISTRICTS.push({
-        ...src,
-        id: `${hub.tag}_${src.id}`,
-        label: `${hub.title} · ${src.label}`,
-        centerX: cx,
-        centerZ: cz,
-        rotY: (src.rotY + ((cIdx % 4) * Math.PI) / 2) % (Math.PI * 2),
-        clearMinX: Math.round(cx - halfW),
-        clearMaxX: Math.round(cx + halfW),
-        clearMinZ: Math.round(cz - halfD),
-        clearMaxZ: Math.round(cz + halfD),
-        isSatellite: true,
-      });
-    });
-    curZ += rowDepths[r] + gap;
-  }
-});
-
-export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
-  ...PRIMARY_DISTRICTS,
-  ...SATELLITE_DISTRICTS,
-];
+export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = PRIMARY_DISTRICTS;
 
 export function isInCustomDistrict(x: number, z: number, margin = 0): boolean {
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
@@ -1788,18 +1503,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-216, 15.0, 88),
-    target: new THREE.Vector3(-172, 13.5, 184),
+    position: new THREE.Vector3(-202, 10.5, 112),
+    target: new THREE.Vector3(-178, 6.2, 190),
   },
   {
     label: 'Right Corner View',
-    position: new THREE.Vector3(-142, 15.5, 94),
-    target: new THREE.Vector3(-184, 13.5, 184),
+    position: new THREE.Vector3(-148, 12.0, 114),
+    target: new THREE.Vector3(-182, 7.0, 190),
   },
   {
     label: 'Front Bay Overview',
-    position: new THREE.Vector3(-180, 17.5, 78),
-    target: new THREE.Vector3(-180, 13.5, 186),
+    position: new THREE.Vector3(-180, 14.5, 96),
+    target: new THREE.Vector3(-180, 7.5, 190),
   },
 ];
 
@@ -1807,140 +1522,56 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'CPM Tuning Garage',
-    position: new THREE.Vector3(-216, 15.0, 88),
-    target: new THREE.Vector3(-172, 13.5, 184),
+    position: new THREE.Vector3(-202, 10.5, 112),
+    target: new THREE.Vector3(-178, 6.2, 190),
   },
   {
     id: 'diner',
-    label: 'Los Santos Boulevard',
-    position: new THREE.Vector3(-1960, 8.8, 16),
-    target: new THREE.Vector3(-1480, 7.2, -32),
-  },
-  {
-    id: 'oil_refinery',
-    label: 'San Andreas Oil Refinery',
-    position: new THREE.Vector3(5750, 145, 5880),
-    target: new THREE.Vector3(6400, 24, 5200),
-  },
-  {
-    id: 'deep_forest',
-    label: 'Redwood Deep Forest',
-    position: new THREE.Vector3(-5650, 78, 6950),
-    target: new THREE.Vector3(-6200, 12, 6400),
-  },
-  {
-    id: 'river_valley',
-    label: 'San Andreas River Bridge',
-    position: new THREE.Vector3(2420, 120, 320),
-    target: new THREE.Vector3(2840, 10, 0),
-  },
-  {
-    id: 'glacier_state',
-    label: 'Frostpeak Ice State',
-    position: new THREE.Vector3(5650, 185, -5500),
-    target: new THREE.Vector3(6600, 26, -6400),
-  },
-  {
-    id: 'desert_state',
-    label: 'Bone County Sand Desert',
-    position: new THREE.Vector3(-6250, 130, 850),
-    target: new THREE.Vector3(-6800, 16, 250),
-  },
-  {
-    id: 'harbor_state',
-    label: 'East Harbor Island',
-    position: new THREE.Vector3(7650, 145, 2420),
-    target: new THREE.Vector3(8450, 20, 1850),
-  },
-  {
-    id: 'red_bridge',
-    label: 'Glacier Suspension Bridge',
-    position: new THREE.Vector3(3550, 110, -4820),
-    target: new THREE.Vector3(4100, 20, -5200),
-  },
-  {
-    id: 'north_metro',
-    label: 'North Fierro Metro',
-    position: new THREE.Vector3(-2950, 195, -6250),
-    target: new THREE.Vector3(-2550, 30, -6950),
-  },
-  {
-    id: 'east_metro',
-    label: 'East Liberty Metro',
-    position: new THREE.Vector3(6550, 185, -1080),
-    target: new THREE.Vector3(7250, 30, -1750),
-  },
-  {
-    id: 'south_metro',
-    label: 'South Ventura Metro',
-    position: new THREE.Vector3(1350, 185, 7600),
-    target: new THREE.Vector3(1950, 30, 6950),
-  },
-  {
-    id: 'west_metro',
-    label: 'South Canyon Metro',
-    position: new THREE.Vector3(-2750, 175, 7600),
-    target: new THREE.Vector3(-2150, 30, 6950),
+    label: 'Route 66 Diner',
+    position: new THREE.Vector3(-2160, 28, -210),
+    target: new THREE.Vector3(-2012, 8, -343),
   },
   {
     id: 'san_francisco',
     label: 'San Francisco Bay',
-    position: new THREE.Vector3(-1900, 220, -1900),
-    target: new THREE.Vector3(-2398, 36, -2486),
+    position: new THREE.Vector3(-1900, 180, -1900),
+    target: new THREE.Vector3(-2527, 28, -2621),
   },
   {
     id: 'new_york_city',
     label: 'New York City',
-    position: new THREE.Vector3(-140, 210, 2860),
-    target: new THREE.Vector3(-533, 45, 2516),
+    position: new THREE.Vector3(-140, 180, 2860),
+    target: new THREE.Vector3(-562, 36, 2652),
   },
   {
     id: 'london_city',
     label: 'London City',
-    position: new THREE.Vector3(620, 215, -2260),
-    target: new THREE.Vector3(1095, 42, -2753),
+    position: new THREE.Vector3(620, 185, -2260),
+    target: new THREE.Vector3(1154, 36, -2902),
   },
   {
     id: 'hongkong',
     label: 'Hong Kong Metro',
-    position: new THREE.Vector3(2350, 165, 1380),
-    target: new THREE.Vector3(2753, 42, 1095),
+    position: new THREE.Vector3(2350, 145, 1380),
+    target: new THREE.Vector3(2902, 36, 1154),
   },
   {
     id: 'city_scene',
     label: 'Downtown Metro',
-    position: new THREE.Vector3(1380, 120, 580),
-    target: new THREE.Vector3(1658, 28, 340),
+    position: new THREE.Vector3(1380, 110, 580),
+    target: new THREE.Vector3(1747, 24, 359),
   },
   {
     id: 'beautiful_city',
     label: 'Emerald Metro',
-    position: new THREE.Vector3(1960, 128, 620),
-    target: new THREE.Vector3(2279, 32, 363),
+    position: new THREE.Vector3(1960, 120, 620),
+    target: new THREE.Vector3(2402, 28, 382),
   },
   {
     id: 'asian_city',
     label: 'Neon Asian City',
-    position: new THREE.Vector3(-1140, 110, -1460),
-    target: new THREE.Vector3(-1391, 24, -1746),
-  },
-  {
-    id: 'island',
-    label: 'Blue Island',
-    position: new THREE.Vector3(3880, 82, -1980),
-    target: new THREE.Vector3(4400, 6, -2200),
-  },
-  {
-    id: 'vespucci',
-    label: 'Vespucci Coast',
-    position: new THREE.Vector3(-2420, 42, 480),
-    target: new THREE.Vector3(-2620, 10, 0),
-  },
-  {
-    id: 'vinewood',
-    label: 'Vinewood Hills',
-    position: new THREE.Vector3(-980, 105, -1750),
-    target: new THREE.Vector3(-620, 24, -2200),
+    position: new THREE.Vector3(-1140, 105, -1460),
+    target: new THREE.Vector3(-1466, 22, -1841),
   },
   {
     id: 'old_highway_cpm',
@@ -1989,323 +1620,24 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 export function sanAndreasCoastRadius(x: number, z: number): number {
   const ang = Math.atan2(z, x);
   return (
-    10850 +
-    Math.sin(ang * 3 + 0.5) * 620 +
-    Math.cos(ang * 5 - 1.1) * 410 +
-    Math.sin(ang * 2 + 2.2) * 480
+    6350 +
+    Math.sin(ang * 3 + 0.5) * 320 +
+    Math.cos(ang * 5 - 1.1) * 210 +
+    Math.sin(ang * 2 + 2.2) * 240
   );
-}
-
-export function isInGlacierState(x: number, z: number): boolean {
-  return Math.hypot(x - GLACIER_STATE.centerX, z - GLACIER_STATE.centerZ) <= GLACIER_STATE.radius;
-}
-
-export function isInDesertState(x: number, z: number): boolean {
-  return (
-    x >= DESERT_STATE.minX &&
-    x <= DESERT_STATE.maxX &&
-    z >= DESERT_STATE.minZ &&
-    z <= DESERT_STATE.maxZ
-  );
-}
-
-export function isInDeepForestState(x: number, z: number): boolean {
-  return (
-    Math.hypot(x - DEEP_FOREST_STATE.centerX, z - DEEP_FOREST_STATE.centerZ) <=
-    DEEP_FOREST_STATE.radius
-  );
-}
-
-export function isInOilRefineryState(x: number, z: number): boolean {
-  return (
-    x >= OIL_REFINERY_STATE.minX &&
-    x <= OIL_REFINERY_STATE.maxX &&
-    z >= OIL_REFINERY_STATE.minZ &&
-    z <= OIL_REFINERY_STATE.maxZ
-  );
-}
-
-export function distanceToRiver(x: number, z: number): number {
-  return distanceToCurveSamples(x, z, RIVER_CURVE_SAMPLES);
 }
 
 export function terrainHeightAt(x: number, z: number): number {
-  const distBlueOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
-  if (distBlueOcean < BLUE_ISLAND.oceanRadius) {
-    const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
-    if (distIsland < BLUE_ISLAND.islandRadius) {
-      const shoreT = THREE.MathUtils.clamp((BLUE_ISLAND.islandRadius - distIsland) / 68, 0, 1);
-      const interiorBump =
-        Math.sin(x * 0.018) * Math.cos(z * 0.018) * 1.8 * Math.max(0, 1 - distIsland / 300);
-      return THREE.MathUtils.lerp(-4.0, 2.2 + Math.max(0, interiorBump), shoreT);
-    }
-    const basinT = THREE.MathUtils.clamp((BLUE_ISLAND.oceanRadius - distBlueOcean) / 140, 0, 1);
-    return THREE.MathUtils.lerp(0, -9.5, basinT);
-  }
-
-  // East Harbor Bay & Island
-  const distHarborOcean = Math.hypot(x - HARBOR_STATE.oceanCenterX, z - HARBOR_STATE.oceanCenterZ);
-  if (distHarborOcean < HARBOR_STATE.oceanRadius) {
-    const distHarborIsland = Math.hypot(
-      x - HARBOR_STATE.islandCenterX,
-      z - HARBOR_STATE.islandCenterZ,
-    );
-    if (distHarborIsland < HARBOR_STATE.islandRadius) {
-      const shoreT = THREE.MathUtils.clamp((HARBOR_STATE.islandRadius - distHarborIsland) / 85, 0, 1);
-      return THREE.MathUtils.lerp(-4.5, 2.0, shoreT);
-    }
-    const basinT = THREE.MathUtils.clamp((HARBOR_STATE.oceanRadius - distHarborOcean) / 150, 0, 1);
-    return THREE.MathUtils.lerp(0, -11.0, basinT);
-  }
-
-  // Glacial Bay Channel separating NE Glacier State from mainland
-  const distGlacierBay = Math.hypot(
-    x - GLACIER_STATE.channelCenterX,
-    z - GLACIER_STATE.channelCenterZ,
-  );
-  if (distGlacierBay < 640) {
-    const t = THREE.MathUtils.clamp((640 - distGlacierBay) / 160, 0, 1);
-    return THREE.MathUtils.lerp(0, -8.5, t);
-  }
-
   const radial = Math.hypot(x, z);
   const coastR = sanAndreasCoastRadius(x, z);
   if (radial > coastR - 140) {
     const coastDepth = THREE.MathUtils.clamp((radial - (coastR - 140)) / 360, 0, 1);
     return THREE.MathUtils.lerp(0, -15.0, coastDepth);
   }
-
-  // San Andreas Winding River Channel (150m wide carved riverbed)
-  const dRiver = distanceToRiver(x, z);
-  if (dRiver < 115) {
-    const bankT = THREE.MathUtils.clamp((115 - dRiver) / 55, 0, 1);
-    return THREE.MathUtils.lerp(0, -5.8, bankT);
-  }
-
-  // Keep Regional Expressway Corridors, Satellite Hubs & All GLB Districts Flat
-  const inMainEW = x >= -10100 && x <= 10100 && Math.abs(z) <= 220;
-  const inMainNS = z >= -10100 && z <= 10100 && Math.abs(x) <= 220;
-  const inRegionalRing =
-    (Math.abs(x - 5200) <= 180 && z >= -7500 && z <= 7500) ||
-    (Math.abs(x - -5200) <= 180 && z >= -7500 && z <= 7500) ||
-    (Math.abs(z - 5200) <= 180 && x >= -7500 && x <= 7500) ||
-    (Math.abs(z - -5200) <= 180 && x >= -7500 && x <= 7500);
-
-  if (inMainEW || inMainNS || inRegionalRing || isInCustomDistrict(x, z, 65)) {
-    return 0;
-  }
-
-  // Satellite Hub Flat Basins & Oil Refinery Flat Industrial Pad
-  if (
-    isInOilRefineryState(x, z) ||
-    Math.hypot(x - -2550, z - -6950) < 2250 ||
-    Math.hypot(x - 7250, z - -1750) < 2150 ||
-    Math.hypot(x - 1950, z - 6950) < 2150 ||
-    Math.hypot(x - -2150, z - 6950) < 2150
-  ) {
-    return 0;
-  }
-
-  // Central Metro Urban Basin Flat Floor (all enlarged primary cities & suburbs)
-  if (Math.abs(x) < 2850 && Math.abs(z) < 2850) {
-    return 0;
-  }
-
-  // Flat Glacier Town Core & Desert Oasis Town Core
-  const distGlacierTown = Math.hypot(x - GLACIER_STATE.centerX, z - GLACIER_STATE.centerZ);
-  if (distGlacierTown < 1550) return 0;
-
-  if (isInDesertState(x, z)) {
-    if (Math.abs(z) < 620 || Math.abs(x - -6800) < 520) return 0;
-  }
-
-  // Flat Deep Forest clearing trails so users can walk inside forest & bushes comfortably
-  const distForest = Math.hypot(x - DEEP_FOREST_STATE.centerX, z - DEEP_FOREST_STATE.centerZ);
-  if (distForest < 1300) {
-    const gentleTrail =
-      Math.sin(x * 0.004) * Math.cos(z * 0.004) * 3.5 *
-      THREE.MathUtils.clamp((distForest - 400) / 900, 0, 1);
-    return Math.max(0, gentleTrail);
-  }
-
-  let minCurveDist = Infinity;
-  for (const cr of ALL_CURVED_ROADS) {
-    const d = distanceToCurveSamples(x, z, cr.samples);
-    if (d < minCurveDist) minCurveDist = d;
-  }
-  if (minCurveDist < 55) return 0;
-
-  const coastTaper = THREE.MathUtils.clamp((coastR - 180 - radial) / 480, 0, 1);
-  const riverTaper = THREE.MathUtils.clamp((dRiver - 115) / 140, 0, 1);
-
-  // Bone County Desert Sand Dunes
-  if (isInDesertState(x, z)) {
-    const dune =
-      Math.sin(x * 0.0032 + z * 0.0018) * 22 +
-      Math.cos(z * 0.0042 - x * 0.0014) * 14 +
-      24;
-    return Math.max(0, dune * coastTaper * riverTaper);
-  }
-
-  // Frostpeak Giant Glacier Mountains
-  if (isInGlacierState(x, z)) {
-    const glacierBlend = THREE.MathUtils.clamp((distGlacierTown - 1550) / 450, 0, 1);
-    const icePeaks =
-      (Math.abs(Math.sin(x * 0.0038) * Math.cos(z * 0.0036)) * 115 +
-        Math.sin(x * 0.009) * 24 +
-        36) *
-      glacierBlend;
-    return Math.max(0, icePeaks * coastTaper * riverTaper);
-  }
-
-  // Rolling Foothills & Outer Mountain Ranges across the 26.4 km Continent
-  const hills =
-    Math.sin(x * 0.0022) * Math.cos(z * 0.0025) * 62 +
-    Math.sin(x * 0.0065 + 1.4) * Math.sin(z * 0.006) * 26 +
-    46;
-
-  return Math.max(0, hills * coastTaper * riverTaper);
-}
-
-export function isOnPavedSurface(x: number, z: number, margin = 0): boolean {
-  const radial = Math.hypot(x, z);
-  const coastR = sanAndreasCoastRadius(x, z);
-  if (radial > coastR - 140 - margin) {
-    return true;
-  }
-
-  // River Channel Water
-  if (distanceToRiver(x, z) < 92 + margin) {
-    return true;
-  }
-
-  // Blue Island Ocean & Island Ring
-  const distOcean = Math.hypot(x - BLUE_ISLAND.oceanCenterX, z - BLUE_ISLAND.oceanCenterZ);
-  const distIsland = Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ);
-  if (distOcean < BLUE_ISLAND.oceanRadius && distIsland > BLUE_ISLAND.islandRadius - 30) {
-    return true;
-  }
-  if (Math.abs(distIsland - 220) < 20 + margin) return true;
-  if (
-    z >= BLUE_ISLAND.bridgeZ - 22 - margin &&
-    z <= BLUE_ISLAND.bridgeZ + 22 + margin &&
-    x >= 2950 &&
-    x <= 4420
-  ) {
-    return true;
-  }
-
-  // East Harbor Bay & Bridge
-  const distHarborOcean = Math.hypot(x - HARBOR_STATE.oceanCenterX, z - HARBOR_STATE.oceanCenterZ);
-  const distHarborIsland = Math.hypot(
-    x - HARBOR_STATE.islandCenterX,
-    z - HARBOR_STATE.islandCenterZ,
-  );
-  if (
-    distHarborOcean < HARBOR_STATE.oceanRadius &&
-    distHarborIsland > HARBOR_STATE.islandRadius - 32
-  ) {
-    return true;
-  }
-  if (
-    z >= HARBOR_STATE.bridgeZ - 24 - margin &&
-    z <= HARBOR_STATE.bridgeZ + 24 + margin &&
-    x >= 5200 &&
-    x <= 9100
-  ) {
-    return true;
-  }
-
-  // Glacial Bay & Suspension Bridge
-  if (
-    Math.hypot(x - GLACIER_STATE.channelCenterX, z - GLACIER_STATE.channelCenterZ) <
-    640 + margin
-  ) {
-    return true;
-  }
-  if (
-    z >= GLACIER_STATE.bridgeZ - 24 - margin &&
-    z <= GLACIER_STATE.bridgeZ + 24 + margin &&
-    x >= 0 &&
-    x <= 7200
-  ) {
-    return true;
-  }
-  if (
-    Math.abs(x - GLACIER_STATE.centerX) <= 24 + margin &&
-    z >= -7800 &&
-    z <= -4800
-  ) {
-    return true;
-  }
-
-  for (const cr of ALL_CURVED_ROADS) {
-    const roadHalf = cr.width * 0.5 + cr.sidewalk + margin;
-    if (distanceToCurveSamples(x, z, cr.samples) <= roadHalf) {
-      return true;
-    }
-  }
-
-  // Main Cross-Continent Expressways ([-10000, 10000])
-  const hwHalf = HIGHWAY_WIDTH * 0.5 + SIDEWALK_WIDTH + margin;
-  if (x >= -10000 && x <= 10000 && Math.abs(z) <= hwHalf) return true;
-  if (z >= -10000 && z <= 10000 && Math.abs(x) <= hwHalf) return true;
-
-  // Regional Ring Highways (x = ±5200, z = ±5200)
-  if (x >= -7800 && x <= 7800 && (Math.abs(z - 5200) <= hwHalf || Math.abs(z - -5200) <= hwHalf)) {
-    return true;
-  }
-  if (z >= -7800 && z <= 7800 && (Math.abs(x - 5200) <= hwHalf || Math.abs(x - -5200) <= hwHalf)) {
-    return true;
-  }
-
-  // Desert N-S Boulevard (-6800) & Deep Forest Trails (-6200, 6400)
-  if (Math.abs(x - -6800) <= 24 + margin && z >= -2400 && z <= 3600) return true;
-  if (Math.abs(x - DEEP_FOREST_STATE.centerX) <= 20 + margin && z >= 4600 && z <= 7900) return true;
-  if (Math.abs(z - DEEP_FOREST_STATE.centerZ) <= 20 + margin && x >= -7800 && x <= -4800) return true;
-
-  // Oil Refinery Internal Perimeter & Spine Roads
-  if (Math.abs(x - OIL_REFINERY_STATE.centerX) <= 22 + margin && z >= 4050 && z <= 6350) return true;
-  if (Math.abs(z - OIL_REFINERY_STATE.centerZ) <= 22 + margin && x >= 5200 && x <= 7750) return true;
-
-  // Connector roads linking new districts directly to the expressways
-  if (Math.abs(z - -190) <= 22 + margin && x >= -3100 && x <= -2200) return true;
-  if (Math.abs(x - -3040) <= 22 + margin && z >= -1500 && z <= 1550) return true;
-  if (Math.abs(x - -4250) <= 22 + margin && z >= -1120 && z <= 40) return true;
-  if (Math.abs(z - 1650) <= 22 + margin && x >= -1600 && x <= -950) return true;
-  if (Math.abs(x - 1620) <= 22 + margin && z >= -2650 && z <= -1400) return true;
-  if (Math.abs(z - 2280) <= 22 + margin && x >= 1750 && x <= 2650) return true;
-  if (Math.abs(z - 2250) <= 22 + margin && x >= -4300 && x <= -3550) return true;
-
-  if (isInCustomDistrict(x, z, margin + 12)) {
-    return true;
-  }
-
-  return false;
+  return 0;
 }
 
 export function describeCameraContext(x: number, z: number): string {
-  if (Math.hypot(x - BLUE_ISLAND.islandCenterX, z - BLUE_ISLAND.islandCenterZ) < 620) {
-    return 'Blue Island';
-  }
-  if (isInOilRefineryState(x, z)) {
-    return 'San Andreas Oil Refinery';
-  }
-  if (isInDeepForestState(x, z)) {
-    return 'Redwood Deep Forest';
-  }
-  if (isInGlacierState(x, z)) {
-    return 'Frostpeak Ice State';
-  }
-  if (Math.hypot(x - HARBOR_STATE.islandCenterX, z - HARBOR_STATE.islandCenterZ) < 1200) {
-    return 'East Harbor Island';
-  }
-  if (isInDesertState(x, z)) {
-    return 'Bone County Sand Desert';
-  }
-  if (distanceToRiver(x, z) < 190) {
-    return 'San Andreas River';
-  }
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const d = CUSTOM_DISTRICTS[i];
     if (
@@ -2317,11 +1649,6 @@ export function describeCameraContext(x: number, z: number): string {
       return d.label;
     }
   }
-  if (Math.hypot(x - -2550, z - -6950) < 2250) return 'North Fierro Metro';
-  if (Math.hypot(x - 7250, z - -1750) < 2150) return 'East Liberty Metro';
-  if (Math.hypot(x - 1950, z - 6950) < 2150) return 'South Ventura Metro';
-  if (Math.hypot(x - -2150, z - 6950) < 2150) return 'South Canyon Metro';
-  if (x < -1900 && Math.abs(z) < 950) return 'Vespucci Coast';
-  if (z < -1600 && Math.abs(x) < 1200) return 'Vinewood Hills';
-  return 'San Andreas Expressway';
+  if (x >= -600 && x <= 1350 && z >= -450 && z <= 1500) return 'Davis City';
+  return 'Open World City';
 }

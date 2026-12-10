@@ -7,7 +7,6 @@ import {
   buildCitiesAndStation,
   type CitiesAndNatureHandle,
 } from './buildCitiesAndStation';
-import { buildCrowdSystem, type CrowdSystemHandle } from './buildCrowdSystem';
 import {
   buildRoadAndTerrain,
   type RoadAndTerrainHandle,
@@ -16,13 +15,24 @@ import {
   streamCustomDistricts,
   type CustomDistrictsHandle,
 } from './customDistrictAssets';
-import { loadWorldAssets, type WorldAssetBundle } from './glbAssetPool';
+import {
+  createOpenWorldActors,
+  type OpenWorldActorsHandle,
+  type TouchControlInput,
+  type TrafficDotInfo,
+} from './openWorldActors';
+import {
+  createOpenWorldState,
+  type OpenWorldMapData,
+  type OpenWorldStateHandle,
+} from './openWorldState';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import {
   CAMERA_PRESETS,
   CUSTOM_DISTRICTS,
   describeCameraContext,
   GARAGE_SHOWCASE_VIEWS,
+  SAVED_GARAGE_CONFIG,
   terrainHeightAt,
   type WorldZoneId,
 } from './worldLayout';
@@ -44,6 +54,11 @@ export interface WorldStats {
   caption: VoiceCaption | null;
   currentArea: string;
   activeZone: WorldZoneId;
+  inVehicle: boolean;
+  nearVehicle: boolean;
+  vehicleLabel: string;
+  speedKmh: number;
+  freeCam: boolean;
 }
 
 export interface CameraPose {
@@ -80,10 +95,10 @@ export class OpenWorldEngine {
   private roads: RoadAndTerrainHandle;
   private voices: AmbientVoicesEngine;
   private maxAnisotropy: number;
-  private assets: WorldAssetBundle | null = null;
   private cities: CitiesAndNatureHandle | null = null;
-  private crowd: CrowdSystemHandle | null = null;
   private customDistricts: CustomDistrictsHandle | null = null;
+  private openWorldState: OpenWorldStateHandle | null = null;
+  private openWorldActors: OpenWorldActorsHandle | null = null;
 
   private isIOS =
     typeof navigator !== 'undefined' &&
@@ -108,7 +123,6 @@ export class OpenWorldEngine {
   private isContextLost = false;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
-  // Voices start desired=true and unlock cleanly on user's first hand swipe/tap
   private voicesDesired = true;
   private voicesUnlocked = false;
   private caption: VoiceCaption | null = null;
@@ -116,8 +130,17 @@ export class OpenWorldEngine {
   private isFlying = false;
   private isUserInteracting = false;
   private garageLocked = true;
+  private freeCam = false;
   private garageViewIdx = 0;
   private keys: Record<string, boolean> = {};
+  private touchControl: TouchControlInput = {
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    jump: false,
+    brake: false,
+    boost: false,
+  };
 
   private clock = new THREE.Clock();
   private frameId = 0;
@@ -169,10 +192,9 @@ export class OpenWorldEngine {
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    // Near=2.0, Far=28000 covers the 26.4km Multi-State San Andreas continent + Pacific Ocean horizon cleanly
     const startAspect = width / Math.max(height, 1);
     const startFov = startAspect < 1 ? 66 : 55;
-    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 2.0, 28000);
+    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 28000);
     const startPreset = CAMERA_PRESETS[0];
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
@@ -234,17 +256,18 @@ export class OpenWorldEngine {
 
   private applyCameraControlConstraints(): void {
     if (this.garageLocked) {
-      // Permanent CPM Garage lobby lock: slight orbit & slight zoom to inspect garage corners only; no wall clipping
+      this.controls.enabled = true;
       this.controls.enablePan = false;
       this.controls.rotateSpeed = 0.48;
       this.controls.zoomSpeed = 0.55;
-      this.controls.minDistance = 74;
+      this.controls.minDistance = 54;
       this.controls.maxDistance = 122;
-      this.controls.minAzimuthAngle = 2.45;
-      this.controls.maxAzimuthAngle = -2.45;
-      this.controls.minPolarAngle = 1.26;
-      this.controls.maxPolarAngle = 1.525;
-    } else {
+      this.controls.minAzimuthAngle = 2.35;
+      this.controls.maxAzimuthAngle = -2.35;
+      this.controls.minPolarAngle = 1.24;
+      this.controls.maxPolarAngle = 1.535;
+    } else if (this.freeCam) {
+      this.controls.enabled = true;
       this.controls.enablePan = true;
       this.controls.rotateSpeed = 0.85;
       this.controls.zoomSpeed = 1.15;
@@ -254,12 +277,16 @@ export class OpenWorldEngine {
       this.controls.maxAzimuthAngle = Infinity;
       this.controls.minPolarAngle = 0;
       this.controls.maxPolarAngle = Math.PI * 0.488;
+    } else {
+      // Third-person Play Mode: openWorldActors drives chase camera cleanly
+      this.controls.enabled = false;
     }
   }
 
   public setGarageLocked(locked: boolean): void {
     this.garageLocked = locked;
     if (locked) {
+      this.freeCam = false;
       this.garageViewIdx = 0;
       const view = GARAGE_SHOWCASE_VIEWS[0];
       this.activeZone = 'cpm_garage';
@@ -268,9 +295,51 @@ export class OpenWorldEngine {
       _camFlyTarget.copy(view.target);
       this.isFlying = true;
       this.customDistricts?.prioritizeZone('cpm_garage');
-      this.emitStats(true);
+    } else {
+      this.isFlying = false;
+      const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.bayEntry;
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
+      this.customDistricts?.updateStreaming(focus.x, focus.z);
     }
     this.applyCameraControlConstraints();
+    this.emitStats(true);
+  }
+
+  public toggleFreeCam(): void {
+    if (this.garageLocked) return;
+    this.freeCam = !this.freeCam;
+    if (this.freeCam) {
+      const p = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
+      this.controls.target.set(p.x, 1.8, p.z);
+      this.camera.position.set(p.x - 16, 14, p.z + 22);
+      this.controls.update();
+    }
+    this.applyCameraControlConstraints();
+    this.emitStats(true);
+  }
+
+  public setTouchControl(next: Partial<TouchControlInput>): void {
+    Object.assign(this.touchControl, next);
+  }
+
+  public enterOrExitVehicle(): void {
+    this.unlockAudioOnGesture();
+    this.openWorldActors?.enterOrExitVehicle();
+    this.emitStats(true);
+  }
+
+  public summonCarNearPlayer(): void {
+    this.unlockAudioOnGesture();
+    this.openWorldActors?.summonCarNearPlayer();
+    this.emitStats(true);
+  }
+
+  public getOpenWorldMapData(): OpenWorldMapData | null {
+    return this.openWorldState?.getMapRenderData() ?? null;
+  }
+
+  public getTrafficPositions(): readonly TrafficDotInfo[] {
+    return this.openWorldActors?.getTrafficPositions() ?? [];
   }
 
   public cycleGarageCornerView(): void {
@@ -312,18 +381,22 @@ export class OpenWorldEngine {
 
   private async initAsyncAssets(): Promise<void> {
     try {
-      let localRatio = 0;
+      let stateRatio = 0;
+      let actorsRatio = 0;
       let districtByteRatio = 0;
       const updateCombinedProgress = () => {
         if (this.disposed || this.isLoaded) return;
-        const pct = Math.min(96, 2 + Math.round(localRatio * 22 + districtByteRatio * 72));
+        const pct = Math.min(
+          96,
+          2 + Math.round(stateRatio * 20 + actorsRatio * 18 + districtByteRatio * 56),
+        );
         if (pct > this.loadProgress) {
           this.loadProgress = pct;
           this.emitStats(true);
         }
       };
 
-      // Cache ALL Supabase GLBs into IndexedDB automatically while mounting nearby districts first
+      // 1. Stream all user Supabase district GLBs (with cpm_garage prioritized first)
       this.customDistricts = streamCustomDistricts({
         initialFocusX: this.controls.target.x,
         initialFocusZ: this.controls.target.z,
@@ -346,37 +419,48 @@ export class OpenWorldEngine {
       });
       this.scene.add(this.customDistricts.root);
 
-      const assetsPromise = loadWorldAssets(
-        (completed, total) => {
-          if (this.disposed) return;
-          localRatio = Math.min(1, completed / Math.max(total, 1));
-          updateCombinedProgress();
-        },
-        () => {},
-      );
+      this.cities = buildCitiesAndStation(this.textures, this.isSoftwareGl);
+      this.scene.add(this.cities.root);
 
-      const assets = await assetsPromise;
+      // 2. Load real Open-World state geometry (Davis OSM city grid 5x5 across continent)
+      const statePromise = createOpenWorldState({
+        maxAnisotropy: this.maxAnisotropy,
+        isIOS: this.isIOS,
+        isMobile: this.isMobile,
+        isSoftwareGl: this.isSoftwareGl,
+      }).then((state) => {
+        stateRatio = 1;
+        updateCombinedProgress();
+        return state;
+      });
+
+      const [openState] = await Promise.all([statePromise, this.customDistricts.waitUntilReady]);
       if (this.disposed) {
-        assets.dispose();
+        openState.dispose();
         return;
       }
 
-      this.assets = assets;
-      localRatio = 1;
-      updateCombinedProgress();
+      this.openWorldState = openState;
+      this.scene.add(openState.root);
 
-      this.cities = buildCitiesAndStation(assets, this.textures, this.isSoftwareGl);
-      this.scene.add(this.cities.root);
+      // 3. Load animated human (man.glb / woman.glb) + drivable vehicles & live traffic
+      const actors = await createOpenWorldActors({
+        worldState: openState,
+        maxAnisotropy: this.maxAnisotropy,
+        isIOS: this.isIOS,
+        isMobile: this.isMobile,
+        isSoftwareGl: this.isSoftwareGl,
+        domElement: this.renderer.domElement,
+      });
+      if (this.disposed) {
+        actors.dispose();
+        return;
+      }
 
-      this.crowd = buildCrowdSystem(assets, this.isSoftwareGl);
-      this.scene.add(this.crowd.root);
-      this.peopleCount = this.crowd.totalPeopleCount;
-      this.emitStats(true);
-
-      // Wait until the fast boot zone GLBs are downloaded, merged, and mounted in scene (remaining 600MB stream in background)
-      await this.customDistricts.waitUntilReady;
-      if (this.disposed) return;
-
+      this.openWorldActors = actors;
+      this.scene.add(actors.root);
+      this.peopleCount = actors.peopleCount;
+      actorsRatio = 1;
       this.loadProgress = 98;
       this.emitStats(true);
 
@@ -397,7 +481,6 @@ export class OpenWorldEngine {
       await this.compileSceneSafe();
       if (this.disposed) return;
 
-      // Pre-warm GPU textures & buffers with 1 hidden frame when active in foreground
       if (!this.isPageHidden && !this.isContextLost) {
         this.renderer.render(this.scene, this.camera);
       }
@@ -409,12 +492,17 @@ export class OpenWorldEngine {
     } catch (err) {
       if (this.disposed) return;
       const msg =
-        err instanceof Error ? err.message : 'Failed to load open-world GLB assets.';
+        err instanceof Error ? err.message : 'Failed to load open-world state assets.';
       this.listeners.onError(msg);
     }
   }
 
   public getCameraPose(out: CameraPose): CameraPose {
+    if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
+      this.openWorldActors.setActiveCameraPose(out, this.camera);
+      return out;
+    }
+
     const dx = this.controls.target.x - this.camera.position.x;
     const dz = this.controls.target.z - this.camera.position.z;
     const lenSq = dx * dx + dz * dz;
@@ -500,6 +588,13 @@ export class OpenWorldEngine {
     ) {
       return;
     }
+    if (!e.repeat && !this.garageLocked) {
+      if (e.code === 'KeyF') {
+        this.enterOrExitVehicle();
+      } else if (e.code === 'KeyC') {
+        this.toggleFreeCam();
+      }
+    }
     this.keys[e.code] = true;
   };
 
@@ -525,7 +620,32 @@ export class OpenWorldEngine {
 
   public flyToZone(zoneId: WorldZoneId): void {
     this.unlockAudioOnGesture();
+    const spec = CUSTOM_DISTRICTS.find((d) => d.id === zoneId);
     const preset = CAMERA_PRESETS.find((p) => p.id === zoneId);
+
+    if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
+      const tx = spec
+        ? spec.centerX
+        : preset
+          ? preset.target.x
+          : SAVED_GARAGE_CONFIG.spawnOutside.x;
+      const tz = spec
+        ? spec.centerZ
+        : preset
+          ? preset.target.z
+          : SAVED_GARAGE_CONFIG.spawnOutside.z;
+      const safeX = zoneId === 'cpm_garage' ? SAVED_GARAGE_CONFIG.bayEntry.x : tx;
+      const safeZ = zoneId === 'cpm_garage' ? SAVED_GARAGE_CONFIG.bayEntry.z : tz;
+      this.activeZone = zoneId;
+      this.currentArea = spec?.label ?? preset?.label ?? describeCameraContext(safeX, safeZ);
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), safeX, safeZ);
+      this.openWorldActors.teleportPlayer(safeX, safeZ);
+      this.customDistricts?.prioritizeZone(zoneId);
+      this.customDistricts?.updateStreaming(safeX, safeZ);
+      this.emitStats(true);
+      return;
+    }
+
     if (preset) {
       this.activeZone = zoneId;
       this.currentArea = preset.label;
@@ -536,7 +656,6 @@ export class OpenWorldEngine {
       this.emitStats(true);
       return;
     }
-    const spec = CUSTOM_DISTRICTS.find((d) => d.id === zoneId);
     if (spec) {
       this.activeZone = zoneId;
       this.currentArea = spec.label;
@@ -556,12 +675,21 @@ export class OpenWorldEngine {
 
   public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
     this.unlockAudioOnGesture();
+    if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
+      this.openWorldActors.teleportPlayer(x, z);
+      this.customDistricts?.updateStreaming(x, z);
+      this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
+      this.emitStats(true);
+      return;
+    }
+
     const groundY = Math.max(0, terrainHeightAt(x, z));
     _camFlyTarget.set(x, groundY + 4, z);
     _camFlyPos.set(x - distOffset * 0.55, groundY + heightOffset, z + distOffset * 0.85);
     this.isFlying = true;
     this.customDistricts?.updateStreaming(x, z);
-    this.currentArea = describeCameraContext(x, z);
+    this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
     this.emitStats(true);
   }
 
@@ -596,26 +724,50 @@ export class OpenWorldEngine {
       this.timeOfDay = (this.timeOfDay + dt * 0.25) % 24;
     }
 
+    const mode: 'garage' | 'play' | 'freecam' = this.garageLocked
+      ? 'garage'
+      : this.freeCam
+        ? 'freecam'
+        : 'play';
+
     this.roads.updateWater(elapsed);
-    if (elapsed - this.lastEnvCheck > 0.45) {
+
+    const playerPt = this.openWorldActors?.getFocusPoint();
+    const focusX =
+      mode === 'play' && playerPt
+        ? playerPt.x
+        : this.isFlying
+          ? _camFlyTarget.x
+          : this.controls.target.x;
+    const focusZ =
+      mode === 'play' && playerPt
+        ? playerPt.z
+        : this.isFlying
+          ? _camFlyTarget.z
+          : this.controls.target.z;
+
+    this.openWorldState?.update(dt, elapsed, focusX, focusZ);
+    this.openWorldActors?.update(
+      dt,
+      elapsed,
+      mode,
+      this.camera,
+      this.keys,
+      this.touchControl,
+    );
+
+    if (elapsed - this.lastEnvCheck > 0.35) {
       this.lastEnvCheck = elapsed;
-      const focusX = this.isFlying ? _camFlyTarget.x : this.controls.target.x;
-      const focusZ = this.isFlying ? _camFlyTarget.z : this.controls.target.z;
       this.customDistricts?.updateStreaming(focusX, focusZ);
-      this.voices.updateEnvironment(
-        this.controls.target.x,
-        this.controls.target.z,
-        this.weather,
-      );
-      const nextArea = describeCameraContext(
-        this.controls.target.x,
-        this.controls.target.z,
-      );
+      this.voices.updateEnvironment(focusX, focusZ, this.weather);
+      const nextArea =
+        this.openWorldState?.describeLocation(focusX, focusZ) ??
+        describeCameraContext(focusX, focusZ);
       if (nextArea !== this.currentArea) {
         this.currentArea = nextArea;
-        if (this.isUserInteracting) {
-          this.emitStats(false);
-        }
+      }
+      if (mode === 'play') {
+        this.emitStats(false);
       }
     }
 
@@ -636,13 +788,8 @@ export class OpenWorldEngine {
       );
     }
 
-    if (this.crowd) {
-      this.crowd.update(dt, elapsed, this.camera.position.x, this.camera.position.z);
-    }
-
     this.customDistricts?.updateAnimations(dt);
 
-    // Wide skyline visibility across entire 26.4km multi-state continent so every district silhouette stays visible
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
@@ -667,97 +814,101 @@ export class OpenWorldEngine {
       }
     }
 
-    const flySpeed = 120 * dt;
-    let moved = false;
-    if (!this.garageLocked) {
-      _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      _forwardXZ.y = 0;
-      if (_forwardXZ.lengthSq() > 0.0001) _forwardXZ.normalize();
-      _rightXZ.crossVectors(_forwardXZ, THREE.Object3D.DEFAULT_UP).normalize();
+    if (mode !== 'play') {
+      const flySpeed = 120 * dt;
+      let moved = false;
+      if (!this.garageLocked) {
+        _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        _forwardXZ.y = 0;
+        if (_forwardXZ.lengthSq() > 0.0001) _forwardXZ.normalize();
+        _rightXZ.crossVectors(_forwardXZ, THREE.Object3D.DEFAULT_UP).normalize();
 
-      if (this.keys['KeyW'] || this.keys['ArrowUp']) {
-        this.camera.position.addScaledVector(_forwardXZ, flySpeed);
-        this.controls.target.addScaledVector(_forwardXZ, flySpeed);
-        moved = true;
+        if (this.keys['KeyW'] || this.keys['ArrowUp']) {
+          this.camera.position.addScaledVector(_forwardXZ, flySpeed);
+          this.controls.target.addScaledVector(_forwardXZ, flySpeed);
+          moved = true;
+        }
+        if (this.keys['KeyS'] || this.keys['ArrowDown']) {
+          this.camera.position.addScaledVector(_forwardXZ, -flySpeed);
+          this.controls.target.addScaledVector(_forwardXZ, -flySpeed);
+          moved = true;
+        }
+        if (this.keys['KeyA'] || this.keys['ArrowLeft']) {
+          this.camera.position.addScaledVector(_rightXZ, -flySpeed);
+          this.controls.target.addScaledVector(_rightXZ, -flySpeed);
+          moved = true;
+        }
+        if (this.keys['KeyD'] || this.keys['ArrowRight']) {
+          this.camera.position.addScaledVector(_rightXZ, flySpeed);
+          this.controls.target.addScaledVector(_rightXZ, flySpeed);
+          moved = true;
+        }
+        if (moved) {
+          this.isFlying = false;
+        }
       }
-      if (this.keys['KeyS'] || this.keys['ArrowDown']) {
-        this.camera.position.addScaledVector(_forwardXZ, -flySpeed);
-        this.controls.target.addScaledVector(_forwardXZ, -flySpeed);
-        moved = true;
+      this.customDistricts?.setCameraMoving(this.isFlying || this.isUserInteracting || moved);
+
+      if (this.isFlying) {
+        this.camera.position.x = THREE.MathUtils.damp(
+          this.camera.position.x,
+          _camFlyPos.x,
+          5.5,
+          dt,
+        );
+        this.camera.position.y = THREE.MathUtils.damp(
+          this.camera.position.y,
+          _camFlyPos.y,
+          5.5,
+          dt,
+        );
+        this.camera.position.z = THREE.MathUtils.damp(
+          this.camera.position.z,
+          _camFlyPos.z,
+          5.5,
+          dt,
+        );
+        this.controls.target.x = THREE.MathUtils.damp(
+          this.controls.target.x,
+          _camFlyTarget.x,
+          6.5,
+          dt,
+        );
+        this.controls.target.y = THREE.MathUtils.damp(
+          this.controls.target.y,
+          _camFlyTarget.y,
+          6.5,
+          dt,
+        );
+        this.controls.target.z = THREE.MathUtils.damp(
+          this.controls.target.z,
+          _camFlyTarget.z,
+          6.5,
+          dt,
+        );
+
+        if (
+          this.camera.position.distanceTo(_camFlyPos) < 0.4 &&
+          this.controls.target.distanceTo(_camFlyTarget) < 0.3
+        ) {
+          this.isFlying = false;
+        }
       }
-      if (this.keys['KeyA'] || this.keys['ArrowLeft']) {
-        this.camera.position.addScaledVector(_rightXZ, -flySpeed);
-        this.controls.target.addScaledVector(_rightXZ, -flySpeed);
-        moved = true;
+
+      this.controls.update();
+
+      const groundY = Math.max(
+        0,
+        terrainHeightAt(this.camera.position.x, this.camera.position.z),
+      );
+      if (this.camera.position.y < groundY + 1.6) {
+        this.camera.position.y = groundY + 1.6;
       }
-      if (this.keys['KeyD'] || this.keys['ArrowRight']) {
-        this.camera.position.addScaledVector(_rightXZ, flySpeed);
-        this.controls.target.addScaledVector(_rightXZ, flySpeed);
-        moved = true;
-      }
-      if (moved) {
-        this.isFlying = false;
-      }
+    } else {
+      this.customDistricts?.setCameraMoving(true);
     }
-    this.customDistricts?.setCameraMoving(this.isFlying || this.isUserInteracting || moved);
 
-    if (this.isFlying) {
-      this.camera.position.x = THREE.MathUtils.damp(
-        this.camera.position.x,
-        _camFlyPos.x,
-        5.5,
-        dt,
-      );
-      this.camera.position.y = THREE.MathUtils.damp(
-        this.camera.position.y,
-        _camFlyPos.y,
-        5.5,
-        dt,
-      );
-      this.camera.position.z = THREE.MathUtils.damp(
-        this.camera.position.z,
-        _camFlyPos.z,
-        5.5,
-        dt,
-      );
-      this.controls.target.x = THREE.MathUtils.damp(
-        this.controls.target.x,
-        _camFlyTarget.x,
-        6.5,
-        dt,
-      );
-      this.controls.target.y = THREE.MathUtils.damp(
-        this.controls.target.y,
-        _camFlyTarget.y,
-        6.5,
-        dt,
-      );
-      this.controls.target.z = THREE.MathUtils.damp(
-        this.controls.target.z,
-        _camFlyTarget.z,
-        6.5,
-        dt,
-      );
-
-      if (
-        this.camera.position.distanceTo(_camFlyPos) < 0.4 &&
-        this.controls.target.distanceTo(_camFlyTarget) < 0.3
-      ) {
-        this.isFlying = false;
-      }
-    }
-
-    this.controls.update();
-
-    const groundY = Math.max(
-      0,
-      terrainHeightAt(this.camera.position.x, this.camera.position.z),
-    );
-    if (this.camera.position.y < groundY + 1.6) {
-      this.camera.position.y = groundY + 1.6;
-    }
-
-    if (!this.isUserInteracting && elapsed - this.lastUiEmit > 0.85) {
+    if (!this.isUserInteracting && elapsed - this.lastUiEmit > 0.25) {
       this.lastUiEmit = elapsed;
       this.emitStats(false);
     }
@@ -822,6 +973,7 @@ export class OpenWorldEngine {
 
   private emitStats(force: boolean): void {
     if (!force && this.disposed) return;
+    const pStatus = this.openWorldActors?.getPlayerStatus();
     this.listeners.onStatsChange({
       loaded: this.isLoaded,
       loadProgress: this.loadProgress,
@@ -837,6 +989,11 @@ export class OpenWorldEngine {
       caption: this.caption,
       currentArea: this.currentArea,
       activeZone: this.activeZone,
+      inVehicle: pStatus?.inVehicle ?? false,
+      nearVehicle: pStatus?.nearVehicle ?? false,
+      vehicleLabel: pStatus?.vehicleLabel ?? 'Sports Coupe',
+      speedKmh: pStatus?.speedKmh ?? 0,
+      freeCam: this.freeCam,
     });
   }
 
@@ -861,9 +1018,9 @@ export class OpenWorldEngine {
     this.atmosphere.dispose();
     this.roads.dispose();
     this.cities?.dispose();
-    this.crowd?.dispose();
+    this.openWorldActors?.dispose();
+    this.openWorldState?.dispose();
     this.customDistricts?.dispose();
-    this.assets?.dispose();
     this.textures.dispose();
     this.envRT?.dispose();
     this.scene.environment = null;
