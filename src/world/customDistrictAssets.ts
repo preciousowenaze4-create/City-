@@ -1364,8 +1364,8 @@ function createSkylineLodGroup(
 
   if (spec.dedupeKey === 'cpm_garage') {
     addBox(spanX * 0.94, 0.24, spanZ * 0.94, 0, 0.12, 0, kit.tarMat);
-    addBox(spanX * 0.44, 34, spanZ * 0.34, 0, 17, 18, kit.paletteMats[1]);
-    addBox(spanX * 0.46, 3.2, spanZ * 0.36, 0, 35.5, 18, kit.roofMats[0]);
+    addBox(spanX * 0.44, 13, spanZ * 0.34, 0, 6.5, 18, kit.paletteMats[1]);
+    addBox(spanX * 0.46, 1.8, spanZ * 0.36, 0, 13.8, 18, kit.roofMats[0]);
     return g;
   }
 
@@ -1394,57 +1394,23 @@ function createGarageDoorShowcaseController(
     clips.find((c) => /AllDoors_Open/i.test(c.name)) ??
     clips.find((c) => /Open/i.test(c.name)) ??
     clips[0];
-  const closeClip = clips.find((c) => /AllDoors_Close/i.test(c.name)) ?? null;
 
   const mixer = new THREE.AnimationMixer(sceneObj);
   const openAction = mixer.clipAction(openClip);
   openAction.setLoop(THREE.LoopOnce, 1);
   openAction.clampWhenFinished = true;
-
-  const closeAction = closeClip ? mixer.clipAction(closeClip) : null;
-  if (closeAction) {
-    closeAction.setLoop(THREE.LoopOnce, 1);
-    closeAction.clampWhenFinished = true;
-  }
-
-  let phase: 'opening' | 'holdOpen' | 'closing' | 'holdClosed' = 'opening';
-  let holdTimer = 0;
-  // Start slightly partway open so the animated doors & lit bays immediately greet the player
   openAction.reset().play();
-  mixer.update(1.4);
+  // Start nearly fully open and glide to full open, then stay permanently open for CPM car showcase
+  mixer.update(Math.max(0, openClip.duration - 0.9));
+
+  let settled = false;
 
   return {
     update: (dt: number) => {
-      if (dt <= 0) return;
-      if (phase === 'opening') {
-        mixer.update(dt);
-        if (!openAction.isRunning() || openAction.time >= openClip.duration - 0.02) {
-          phase = closeAction ? 'holdOpen' : 'opening';
-          holdTimer = 6.0;
-          if (!closeAction) {
-            openAction.reset().play();
-          }
-        }
-      } else if (phase === 'holdOpen') {
-        holdTimer -= dt;
-        if (holdTimer <= 0 && closeAction) {
-          openAction.stop();
-          closeAction.reset().play();
-          phase = 'closing';
-        }
-      } else if (phase === 'closing' && closeAction && closeClip) {
-        mixer.update(dt);
-        if (!closeAction.isRunning() || closeAction.time >= closeClip.duration - 0.02) {
-          phase = 'holdClosed';
-          holdTimer = 2.4;
-        }
-      } else if (phase === 'holdClosed') {
-        holdTimer -= dt;
-        if (holdTimer <= 0) {
-          closeAction?.stop();
-          openAction.reset().play();
-          phase = 'opening';
-        }
+      if (settled || dt <= 0) return;
+      mixer.update(dt);
+      if (!openAction.isRunning() || openAction.time >= openClip.duration - 0.01) {
+        settled = true;
       }
     },
     dispose: () => {

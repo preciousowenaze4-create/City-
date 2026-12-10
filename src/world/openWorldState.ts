@@ -33,6 +33,7 @@ import {
 import {
   CUSTOM_DISTRICTS,
   describeCameraContext,
+  SAVED_GARAGE_CONFIG,
   terrainHeightAt,
 } from './worldLayout';
 
@@ -322,12 +323,12 @@ function colorFromTag(tag?: string): THREE.Color | null {
 }
 
 function isInsideCpmGarageBay(x: number, z: number, margin = 0): boolean {
-  // Exact CPM Garage interior + front apron clearance around (-180, 189)
+  const b = SAVED_GARAGE_CONFIG.clearBounds;
   return (
-    x >= -276 - margin &&
-    x <= -84 + margin &&
-    z >= 68 - margin &&
-    z <= 268 + margin
+    x >= b.minX - margin &&
+    x <= b.maxX + margin &&
+    z >= b.minZ - margin &&
+    z <= b.maxZ + margin
   );
 }
 
@@ -961,6 +962,15 @@ function buildChunkGeometry(
       const segPts = clippedSegs[si];
       if (segPts.length < 2) continue;
 
+      // Skip any road/service/path segment entering the CPM Garage compound before adding traffic routes or tarmac
+      const midPt = segPts[Math.floor(segPts.length * 0.5)];
+      if (
+        isInsideCpmGarageBay(midPt[0], midPt[1], 4) ||
+        segPts.some(([px, pz]) => isInsideCpmGarageBay(px, pz, 2))
+      ) {
+        continue;
+      }
+
       const worldRoad: ProjectedRoad = {
         ...br,
         p: segPts,
@@ -982,10 +992,6 @@ function buildChunkGeometry(
           });
         }
       }
-
-      // Skip laying road tarmac inside the actual CPM Garage bay interior
-      const midPt = segPts[Math.floor(segPts.length * 0.5)];
-      if (isInsideCpmGarageBay(midPt[0], midPt[1], -4)) continue;
 
       if (br.kind === 'car') {
         const roadY = br.br ? 0.35 : ROAD_DECK_Y;

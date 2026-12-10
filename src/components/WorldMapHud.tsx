@@ -39,11 +39,11 @@ interface WorldMapHudProps {
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
-  x: -178,
-  z: 190,
-  camX: -202,
-  camZ: 112,
-  yaw: Math.atan2(24, -78),
+  x: -180,
+  z: 178,
+  camX: -195,
+  camZ: 134,
+  yaw: Math.atan2(15, -44),
 };
 
 function CategoryBadgeIcon({ category }: { category: MapPinCategory }) {

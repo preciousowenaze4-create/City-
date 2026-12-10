@@ -627,14 +627,24 @@ export async function createOpenWorldActors(options: {
   };
 
   // ==========================================================================
-  // PLAYER HUMAN INSIDE CPM GARAGE + EXISTING OPEN-WORLD VEHICLES ON STREETS
+  // PLAYER HUMAN (HIDDEN IN GARAGE LOBBY; SPAWNS ON STREET WHEN PRESSING START)
   // ==========================================================================
   if (!manAsset) {
     throw new Error('Failed to load open-world character GLB (/openworld/characters/man.glb)');
   }
-  const bayPt = SAVED_GARAGE_CONFIG.bayEntry;
   const outsidePt = SAVED_GARAGE_CONFIG.spawnOutside;
+  const isNearGarageCompound = (x: number, z: number, pad = 28): boolean => {
+    const b = SAVED_GARAGE_CONFIG.clearBounds;
+    return (
+      x >= b.minX - pad &&
+      x <= b.maxX + pad &&
+      z >= b.minZ - pad &&
+      z <= b.maxZ + pad
+    );
+  };
+
   const playerRig = buildAnimatedCharacterRig(manAsset, 1.82);
+  playerRig.root.visible = false;
   root.add(playerRig.root);
 
   const playerState: {
@@ -653,17 +663,17 @@ export async function createOpenWorldActors(options: {
     camDist: number;
     lookIdleT: number;
   } = {
-    x: bayPt.x,
-    y: bayPt.y,
-    z: bayPt.z,
+    x: outsidePt.x,
+    y: worldState.groundAt(outsidePt.x, outsidePt.z),
+    z: outsidePt.z,
     vy: 0,
-    yaw: 0,
+    yaw: Math.PI,
     speed: 0,
     grounded: true,
     wIdle: 1,
     wWalk: 0,
     wRun: 0,
-    camYaw: 0,
+    camYaw: Math.PI,
     camPitch: 0.22,
     camDist: 6.2,
     lookIdleT: 0,
@@ -671,11 +681,11 @@ export async function createOpenWorldActors(options: {
   playerRig.root.position.set(playerState.x, playerState.y, playerState.z);
   playerRig.root.rotation.y = playerState.yaw;
 
-  // Existing open-world vehicles placed cleanly on streets outside the garage (garage bay stays open for player!)
+  // Existing open-world vehicles placed on city streets strictly outside & clear of the garage compound
   const parkedCars: DrivableCarInstance[] = [];
-  const mainRoad = worldState.nearestRoad(outsidePt.x, outsidePt.z, 90);
-  const mainCarX = mainRoad ? mainRoad.x : outsidePt.x;
-  const mainCarZ = mainRoad ? mainRoad.z : outsidePt.z;
+  const mainRoad = worldState.nearestRoad(outsidePt.x - 14, outsidePt.z - 8, 90);
+  const mainCarX = mainRoad && !isNearGarageCompound(mainRoad.x, mainRoad.z, 34) ? mainRoad.x : outsidePt.x - 14;
+  const mainCarZ = mainRoad && !isNearGarageCompound(mainRoad.x, mainRoad.z, 34) ? mainRoad.z : outsidePt.z;
   const mainCar = createOrientedCar('sedan-sports', mainCarX, mainCarZ, -Math.PI * 0.5);
   if (mainCar) parkedCars.push(mainCar);
 
@@ -688,6 +698,7 @@ export async function createOpenWorldActors(options: {
     const rHit = worldState.nearestRoad(ps.x, ps.z, 80);
     const px = rHit ? rHit.x : ps.x;
     const pz = rHit ? rHit.z : ps.z;
+    if (isNearGarageCompound(px, pz, 34)) continue;
     const pc = createOrientedCar(ps.type, px, pz, ps.yaw);
     if (pc) parkedCars.push(pc);
   }
@@ -823,6 +834,7 @@ export async function createOpenWorldActors(options: {
       const s = 3 + trafficRand() * (len - 6);
       const x = a[0] + ((b[0] - a[0]) * s) / len;
       const z = a[1] + ((b[1] - a[1]) * s) / len;
+      if (isNearGarageCompound(x, z, 42)) continue;
       const dist = Math.hypot(x - fx, z - fz);
       if (dist < minD || dist > maxD) continue;
       if (trafficCars.some((c) => Math.hypot(c.x - x, c.z - z) < 22)) continue;
@@ -890,6 +902,7 @@ export async function createOpenWorldActors(options: {
     const swOffset = road.hw + 1.5;
     const px = a[0] + tx * s - tz * swOffset * side;
     const pz = a[1] + tz * s + tx * swOffset * side;
+    if (isNearGarageCompound(px, pz, 48)) continue;
     const asset = (i % 2 === 0 ? manAsset : womanAsset) ?? manAsset;
     if (!asset) continue;
     const rig = buildAnimatedCharacterRig(asset, 1.7 + pedRand() * 0.12, PED_TINTS[i % PED_TINTS.length]);
@@ -1081,6 +1094,8 @@ export async function createOpenWorldActors(options: {
     for (let i = 0; i < trafficCars.length; i++) {
       const c = trafficCars[i];
       if (c.dead) continue;
+      // Never show traffic cars inside or beside the garage compound during showcase
+      if (currentMode === 'garage' && isNearGarageCompound(c.x, c.z, 95)) continue;
       const im = trafficInstances.get(c.type);
       if (!im) continue;
       const idx = counts.get(c.type) ?? 0;
@@ -1142,9 +1157,12 @@ export async function createOpenWorldActors(options: {
       p.z = sa[1] + tz * p.s + tx * swOff * p.side;
       p.y = worldState.groundAt(p.x, p.z);
       p.yaw = Math.atan2(-tx, -tz);
+      p.rig.root.visible = !isNearGarageCompound(p.x, p.z, 52) && currentMode !== 'garage';
       p.rig.root.position.set(p.x, p.y, p.z);
       p.rig.root.rotation.y = p.yaw;
-      p.rig.mixer?.update(dt);
+      if (p.rig.root.visible) {
+        p.rig.mixer?.update(dt);
+      }
     }
   };
 
@@ -1486,13 +1504,16 @@ export async function createOpenWorldActors(options: {
       updatePedestrians(dt);
 
       if (mode === 'garage') {
-        // Keep human waiting visibly inside the open garage showcase bay on idle animation
-        playerRig.root.visible = true;
-        playerRig.actions.idle?.setEffectiveWeight(1);
-        playerRig.actions.walk?.setEffectiveWeight(0);
-        playerRig.actions.run?.setEffectiveWeight(0);
-        playerRig.mixer?.update(dt);
+        // Keep garage showcase completely clear: no human or street cars inside/beside the garage
+        playerRig.root.visible = false;
+        for (const pc of parkedCars) {
+          pc.root.visible = false;
+        }
         return;
+      }
+
+      for (const pc of parkedCars) {
+        pc.root.visible = true;
       }
 
       if (mode === 'play') {
@@ -1504,6 +1525,7 @@ export async function createOpenWorldActors(options: {
         updateChaseCamera(dt, camera);
       } else {
         // Free-cam mode: still tick idle animations on player & parked cars
+        playerRig.root.visible = !activeVehicle;
         playerRig.mixer?.update(dt);
       }
     },

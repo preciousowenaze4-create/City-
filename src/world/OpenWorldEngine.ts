@@ -193,15 +193,16 @@ export class OpenWorldEngine {
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
-    const startFov = startAspect < 1 ? 66 : 55;
+    const startFov = startAspect < 1 ? 66 : 52;
     this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 28000);
     const startPreset = CAMERA_PRESETS[0];
+    const startView = GARAGE_SHOWCASE_VIEWS[0];
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
-    this.camera.position.copy(startPreset.position);
+    this.camera.position.copy(startView.position);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.copy(startPreset.target);
+    this.controls.target.copy(startView.target);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.075;
     this.controls.rotateSpeed = 0.85;
@@ -260,12 +261,12 @@ export class OpenWorldEngine {
       this.controls.enablePan = false;
       this.controls.rotateSpeed = 0.48;
       this.controls.zoomSpeed = 0.55;
-      this.controls.minDistance = 54;
-      this.controls.maxDistance = 122;
-      this.controls.minAzimuthAngle = 2.35;
-      this.controls.maxAzimuthAngle = -2.35;
+      this.controls.minDistance = 32;
+      this.controls.maxDistance = 68;
+      this.controls.minAzimuthAngle = 2.48;
+      this.controls.maxAzimuthAngle = -2.48;
       this.controls.minPolarAngle = 1.24;
-      this.controls.maxPolarAngle = 1.535;
+      this.controls.maxPolarAngle = 1.49;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -297,7 +298,7 @@ export class OpenWorldEngine {
       this.customDistricts?.prioritizeZone('cpm_garage');
     } else {
       this.isFlying = false;
-      const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.bayEntry;
+      const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
       this.customDistricts?.updateStreaming(focus.x, focus.z);
     }
@@ -571,7 +572,7 @@ export class OpenWorldEngine {
     const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
     const aspect = w / h;
     this.camera.aspect = aspect;
-    this.camera.fov = aspect < 1 ? 66 : 55;
+    this.camera.fov = aspect < 1 ? 66 : 52;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
@@ -634,8 +635,8 @@ export class OpenWorldEngine {
         : preset
           ? preset.target.z
           : SAVED_GARAGE_CONFIG.spawnOutside.z;
-      const safeX = zoneId === 'cpm_garage' ? SAVED_GARAGE_CONFIG.bayEntry.x : tx;
-      const safeZ = zoneId === 'cpm_garage' ? SAVED_GARAGE_CONFIG.bayEntry.z : tz;
+      const safeX = zoneId === 'cpm_garage' ? SAVED_GARAGE_CONFIG.spawnOutside.x : tx;
+      const safeZ = zoneId === 'cpm_garage' ? SAVED_GARAGE_CONFIG.spawnOutside.z : tz;
       this.activeZone = zoneId;
       this.currentArea = spec?.label ?? preset?.label ?? describeCameraContext(safeX, safeZ);
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), safeX, safeZ);

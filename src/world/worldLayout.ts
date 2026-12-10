@@ -143,10 +143,10 @@ export const SAVED_GARAGE_CONFIG = {
   modelUrl: '/models/districts/cpm_garage_v2.glb',
   center: { x: -180, y: 0.24, z: 189 },
   rotY: Math.PI,
-  scale: 2.35,
-  bayEntry: { x: -180, y: 0.34, z: 192 },
-  spawnOutside: { x: -180, z: 142 },
-  clearBounds: { minX: -316, maxX: -44, minZ: 34, maxZ: 269 },
+  scale: 1.15,
+  bayEntry: { x: -180, y: 0.28, z: 176 },
+  spawnOutside: { x: -179, z: 62 },
+  clearBounds: { minX: -248, maxX: -112, minZ: 112, maxZ: 234 },
 } as const;
 
 // Expand central 46 primary GLBs by 1.56x coordinate spread & 1.58x geometry scale
@@ -1464,12 +1464,12 @@ const EXTRA_PRIMARY_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerY: 0.24,
     centerZ: 189,
     rotY: Math.PI,
-    scale: 2.35,
+    scale: 1.15,
     centerMode: 'none',
-    clearMinX: -316,
-    clearMaxX: -44,
-    clearMinZ: 34,
-    clearMaxZ: 269,
+    clearMinX: -248,
+    clearMaxX: -112,
+    clearMinZ: 112,
+    clearMaxZ: 234,
     pinColor: '#ef4444',
   },
 ];
@@ -1503,18 +1503,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-202, 10.5, 112),
-    target: new THREE.Vector3(-178, 6.2, 190),
+    position: new THREE.Vector3(-195, 9.2, 134),
+    target: new THREE.Vector3(-180, 4.2, 178),
+  },
+  {
+    label: 'Front Center Bay',
+    position: new THREE.Vector3(-180, 8.2, 131),
+    target: new THREE.Vector3(-180, 4.2, 178),
   },
   {
     label: 'Right Corner View',
-    position: new THREE.Vector3(-148, 12.0, 114),
-    target: new THREE.Vector3(-182, 7.0, 190),
-  },
-  {
-    label: 'Front Bay Overview',
-    position: new THREE.Vector3(-180, 14.5, 96),
-    target: new THREE.Vector3(-180, 7.5, 190),
+    position: new THREE.Vector3(-164, 9.2, 134),
+    target: new THREE.Vector3(-180, 4.2, 178),
   },
 ];
 
@@ -1522,8 +1522,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'CPM Tuning Garage',
-    position: new THREE.Vector3(-202, 10.5, 112),
-    target: new THREE.Vector3(-178, 6.2, 190),
+    position: new THREE.Vector3(-195, 9.2, 134),
+    target: new THREE.Vector3(-180, 4.2, 178),
   },
   {
     id: 'diner',
