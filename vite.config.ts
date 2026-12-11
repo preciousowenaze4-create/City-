@@ -55,7 +55,7 @@ export default defineConfig(() => {
           navigateFallback: '/index.html',
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,glb,gltf,fbx,jpg,wasm}'],
-          globIgnores: ['assets/aistudio/**', 'models/districts/**'],
+          globIgnores: ['assets/aistudio/**', 'models/districts/**', 'opengeoworld/facades/**'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -86,12 +86,12 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/(?:models|draco|assets)\/.*/i,
+              urlPattern: /\/(?:models|draco|assets|opengeoworld)\/.*/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'local-world-assets-cache',
                 expiration: {
-                  maxEntries: 260,
+                  maxEntries: 320,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

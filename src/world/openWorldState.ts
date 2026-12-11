@@ -31,6 +31,12 @@ import {
   type Vec3Tuple,
 } from './openWorldGeo';
 import {
+  ADJACENT_OGW_SECTORS,
+  streamOpenGeoWorldCity,
+  type OpenGeoWorldCityEntry,
+  type StreamedOpenGeoWorldSector,
+} from './openGeoWorldTiles';
+import {
   CUSTOM_DISTRICTS,
   describeCameraContext,
   SAVED_GARAGE_CONFIG,
@@ -184,6 +190,7 @@ export interface OpenWorldMapData {
   buildings: readonly ProjectedBuilding[];
   gridMinT: number;
   gridMaxT: number;
+  ogwSectors: readonly StreamedOpenGeoWorldSector[];
 }
 
 export interface OpenWorldStateHandle {
@@ -200,6 +207,7 @@ export interface OpenWorldStateHandle {
   getCarRoadsNear: (x: number, z: number, radius: number) => ProjectedRoad[];
   addObstacle: (obs: DynamicObstacleProvider) => void;
   removeObstacle: (obs: DynamicObstacleProvider) => void;
+  loadOpenGeoWorldCity: (city: OpenGeoWorldCityEntry, sectorId?: string) => Promise<StreamedOpenGeoWorldSector>;
   getMapRenderData: () => OpenWorldMapData;
   dispose: () => void;
 }
@@ -613,17 +621,19 @@ function buildBuildingsInto(
 
     let wallKey: OpenWorldMaterialKey = 'stucco';
     if (style === 'house') {
-      wallKey = r(1) < 0.62 ? 'siding' : r(1) < 0.86 ? 'stucco' : 'brick';
+      wallKey = r(1) < 0.56 ? 'siding' : r(1) < 0.8 ? 'stucco' : r(1) < 0.92 ? 'brick' : 'ogw_stone';
     } else if (style === 'shopfront') {
-      wallKey = r(1) < 0.4 ? 'brick' : r(1) < 0.72 ? 'brick_light' : 'stucco';
+      wallKey = r(1) < 0.34 ? 'ogw_shop' : r(1) < 0.62 ? 'brick' : r(1) < 0.82 ? 'brick_light' : 'ogw_stone';
     } else if (style === 'apartments') {
-      wallKey = r(1) < 0.45 ? 'stucco' : r(1) < 0.75 ? 'brick' : 'siding';
+      wallKey = lay.levels >= 5 || lay.h >= 16
+        ? (r(1) < 0.62 ? 'ogw_modern' : 'ogw_stone')
+        : (r(1) < 0.36 ? 'ogw_stone' : r(1) < 0.68 ? 'stucco' : 'brick');
     } else if (style === 'civic') {
-      wallKey = r(1) < 0.42 ? 'concrete' : r(1) < 0.75 ? 'brick' : 'stucco';
+      wallKey = r(1) < 0.45 ? 'ogw_stone' : r(1) < 0.78 ? 'concrete' : 'brick';
     } else if (style === 'warehouse') {
       wallKey = r(1) < 0.65 ? 'metal' : 'concrete';
     } else if (style === 'church') {
-      wallKey = r(1) < 0.55 ? 'brick' : 'stucco';
+      wallKey = r(1) < 0.6 ? 'ogw_stone' : 'brick';
     } else if (style === 'shed') {
       wallKey = r(1) < 0.5 ? 'siding' : 'metal';
     }
@@ -631,6 +641,9 @@ function buildBuildingsInto(
     let wallCol = colorFromTag(b.colour);
     if (wallCol) {
       if (wallKey !== 'brick' && wallKey !== 'brick_light') wallKey = 'stucco';
+    } else if (wallKey === 'ogw_modern' || wallKey === 'ogw_stone' || wallKey === 'ogw_shop') {
+      const tintVal = 0.92 + r(2) * 0.14;
+      wallCol = new THREE.Color(tintVal, tintVal, tintVal);
     } else if (PAINT_PALETTE[wallKey]) {
       wallCol = new THREE.Color(pickFrom(PAINT_PALETTE[wallKey], r(2)));
     } else {
@@ -642,13 +655,17 @@ function buildBuildingsInto(
       style === 'house' ||
       style === 'church' ||
       (style === 'shed' && r(3) < 0.6) ||
-      (style === 'apartments' && b.area < 450 && r(3) < 0.45);
+      (style === 'apartments' && b.area < 450 && lay.h < 15 && r(3) < 0.45);
     const roofKey: OpenWorldMaterialKey = pitched
-      ? r(4) < 0.7
+      ? r(4) < 0.45
         ? 'shingles'
-        : 'clay_tiles'
+        : r(4) < 0.75
+          ? 'ogw_slate'
+          : 'clay_tiles'
       : 'gravel';
-    const roofCol = new THREE.Color(pickFrom(ROOF_PALETTE[roofKey], r(5)));
+    const roofCol = roofKey === 'ogw_slate'
+      ? new THREE.Color(0.95, 0.96, 1.0)
+      : new THREE.Color(pickFrom(ROOF_PALETTE[roofKey], r(5)));
     const trimCol = TINT.trim;
     const doorCol = new THREE.Color(pickFrom(DOOR_COLORS, r(6)));
     const awningCol = new THREE.Color(pickFrom(AWNING_COLORS, r(7)));
@@ -745,8 +762,8 @@ function buildBuildingsInto(
       }
     }
 
-    // Facade windows, doors, shopfronts & awnings
-    if (style === 'canopy') continue;
+    // Facade windows, doors, shopfronts & awnings (modern photo-textured walls already display baked curtain-wall glass)
+    if (style === 'canopy' || wallKey === 'ogw_modern') continue;
 
     let frontIdx = 0;
     let bestLen = 0;
@@ -1236,8 +1253,9 @@ export async function createOpenWorldState(options: {
   isIOS: boolean;
   isMobile: boolean;
   isSoftwareGl: boolean;
+  onMapDataUpdated?: () => void;
 }): Promise<OpenWorldStateHandle> {
-  const { maxAnisotropy, isIOS, isMobile, isSoftwareGl } = options;
+  const { maxAnisotropy, isIOS, isMobile, isSoftwareGl, onMapDataUpdated } = options;
   const root = new THREE.Group();
   root.name = 'OpenWorldStateRoot';
 
@@ -1259,7 +1277,7 @@ export async function createOpenWorldState(options: {
     raw.extent ?? TILE_EXTENT,
   );
 
-  // Project tile data once into local meters for tile (0, 0)
+  // Project Davis base tile data once into local meters for tile (0, 0)
   const baseBuildings: ProjectedBuilding[] = [];
   for (const rb of raw.buildings ?? []) {
     if (!Array.isArray(rb.o) || rb.o.length < 3) continue;
@@ -1353,10 +1371,12 @@ export async function createOpenWorldState(options: {
   const matSet = createOpenWorldMaterials(maxAnisotropy, isIOS, isMobile, isSoftwareGl);
   const treeAssets = createTreeAssets(maxAnisotropy, isIOS, isMobile);
 
-  // Authentic single city tile from data/detail/14/2651/6288.json (zero duplicated clone grids)
+  // Authentic single Davis city tile + adjacent & real-time streamed OpenGeoWorld cities
   const GRID_MIN_T = 0;
   const GRID_MAX_T = 0;
   const activeChunks = new Map<string, ActiveChunk>();
+  const ogwSectors = new Map<string, StreamedOpenGeoWorldSector>();
+  const ogwLoading = new Map<string, Promise<StreamedOpenGeoWorldSector>>();
   const obstacles = new Set<DynamicObstacleProvider>();
 
   const buildRadius = isIOS ? 760 : isMobile ? 980 : 1380;
@@ -1398,6 +1418,114 @@ export async function createOpenWorldState(options: {
     return chunk;
   };
 
+  const ensureOgwChunk = (
+    sector: StreamedOpenGeoWorldSector,
+    cx: number,
+    cz: number,
+  ): ActiveChunk => {
+    const key = `ogw_${sector.sectorId}_${cx}_${cz}`;
+    const existing = activeChunks.get(key);
+    if (existing) return existing;
+
+    const gridN = 2;
+    const spanX = (sector.rect.maxX - sector.rect.minX) / gridN;
+    const spanZ = (sector.rect.maxZ - sector.rect.minZ) / gridN;
+    const rect: Rect2D = {
+      minX: sector.rect.minX + cx * spanX,
+      maxX: sector.rect.minX + (cx + 1) * spanX,
+      minZ: sector.rect.minZ + cz * spanZ,
+      maxZ: sector.rect.minZ + (cz + 1) * spanZ,
+    };
+
+    const chunk = buildChunkGeometry(
+      99,
+      99,
+      cx,
+      cz,
+      rect,
+      0,
+      0,
+      sector.areas,
+      sector.roads,
+      sector.buildings,
+      sector.trees,
+      matSet,
+      treeAssets,
+      isMobile,
+      isSoftwareGl,
+    );
+    chunk.key = key;
+    activeChunks.set(key, chunk);
+    root.add(chunk.group);
+    return chunk;
+  };
+
+  const disposeSectorChunks = (sectorId: string) => {
+    const prefix = `ogw_${sectorId}_`;
+    for (const [k, ch] of activeChunks.entries()) {
+      if (k.startsWith(prefix)) {
+        root.remove(ch.group);
+        ch.disposables.forEach((g) => g.dispose());
+        activeChunks.delete(k);
+      }
+    }
+  };
+
+  const loadOpenGeoWorldCity = async (
+    city: OpenGeoWorldCityEntry,
+    explicitSectorId?: string,
+  ): Promise<StreamedOpenGeoWorldSector> => {
+    for (const sec of ogwSectors.values()) {
+      if (sec.cityId === city.id || (Math.abs(sec.lat - city.lat) < 0.008 && Math.abs(sec.lon - city.lon) < 0.008)) {
+        for (let cx = 0; cx < 2; cx++) {
+          for (let cz = 0; cz < 2; cz++) {
+            ensureOgwChunk(sec, cx, cz);
+          }
+        }
+        return sec;
+      }
+    }
+
+    const sectorId = explicitSectorId || city.sectorId || 'ogw_global';
+    const existingJob = ogwLoading.get(sectorId);
+    if (existingJob) {
+      const done = await existingJob;
+      if (done.cityId === city.id) return done;
+    }
+
+    const anchor =
+      ADJACENT_OGW_SECTORS.find((a) => a.sectorId === sectorId) ??
+      ADJACENT_OGW_SECTORS[ADJACENT_OGW_SECTORS.length - 1];
+
+    const job = (async () => {
+      const sector = await streamOpenGeoWorldCity({
+        sectorId: anchor.sectorId,
+        city,
+        offsetX: anchor.offsetX,
+        offsetZ: anchor.offsetZ,
+        radiusM: anchor.radiusM,
+      });
+      disposeSectorChunks(anchor.sectorId);
+      ogwSectors.set(anchor.sectorId, sector);
+      for (let cx = 0; cx < 2; cx++) {
+        for (let cz = 0; cz < 2; cz++) {
+          ensureOgwChunk(sector, cx, cz);
+        }
+      }
+      onMapDataUpdated?.();
+      return sector;
+    })();
+
+    ogwLoading.set(sectorId, job);
+    try {
+      return await job;
+    } finally {
+      if (ogwLoading.get(sectorId) === job) {
+        ogwLoading.delete(sectorId);
+      }
+    }
+  };
+
   // Eagerly build central chunks around CPM Tuning Garage (-180, 189) & city downtown
   const bootCenters: Array<[number, number]> = [
     [-180, 189],
@@ -1416,6 +1544,8 @@ export async function createOpenWorldState(options: {
   }
 
   let lastStreamCheck = -10;
+  let nextBgSectorIdx = 0;
+  let lastBgSectorAttempt = 1.5;
 
   const nearChunks = (x: number, z: number, r = 0): ActiveChunk[] => {
     const out: ActiveChunk[] = [];
@@ -1599,6 +1729,31 @@ export async function createOpenWorldState(options: {
       if (elapsed - lastStreamCheck < 0.16) return;
       lastStreamCheck = elapsed;
 
+      // Lazy staggered streaming of adjacent OpenGeoWorld real-world city sectors
+      if (nextBgSectorIdx < ADJACENT_OGW_SECTORS.length && elapsed - lastBgSectorAttempt > 1.8) {
+        lastBgSectorAttempt = elapsed;
+        const anchor = ADJACENT_OGW_SECTORS[nextBgSectorIdx++];
+        if (!ogwSectors.has(anchor.sectorId) && !ogwLoading.has(anchor.sectorId)) {
+          void loadOpenGeoWorldCity(anchor.defaultCity, anchor.sectorId).catch(() => {});
+        }
+      }
+
+      // Stream any nearby OpenGeoWorld sector if player approaches directly
+      for (const anchor of ADJACENT_OGW_SECTORS) {
+        if (Math.hypot(focusX - anchor.offsetX, focusZ - anchor.offsetZ) < 1950) {
+          const loadedSec = ogwSectors.get(anchor.sectorId);
+          if (!loadedSec && !ogwLoading.has(anchor.sectorId)) {
+            void loadOpenGeoWorldCity(anchor.defaultCity, anchor.sectorId).catch(() => {});
+          } else if (loadedSec) {
+            for (let cx = 0; cx < 2; cx++) {
+              for (let cz = 0; cz < 2; cz++) {
+                ensureOgwChunk(loadedSec, cx, cz);
+              }
+            }
+          }
+        }
+      }
+
       // Unload distant chunks
       for (const [key, ch] of activeChunks.entries()) {
         if (Math.hypot(ch.centerX - focusX, ch.centerZ - focusZ) > unloadRadius) {
@@ -1608,7 +1763,7 @@ export async function createOpenWorldState(options: {
         }
       }
 
-      // Build nearest missing chunk within buildRadius (max 1 per tick to keep frame time smooth)
+      // Build nearest missing Davis chunk within buildRadius (max 1 per tick)
       let bestCandidate: { tx: number; tz: number; cx: number; cz: number; dist: number } | null = null;
       const minTx = clamp(Math.floor((focusX - buildRadius - baseRect.minX) / tileSpan), GRID_MIN_T, GRID_MAX_T);
       const maxTx = clamp(Math.floor((focusX + buildRadius - baseRect.minX) / tileSpan), GRID_MIN_T, GRID_MAX_T);
@@ -1645,8 +1800,23 @@ export async function createOpenWorldState(options: {
     nearestRoad,
     describeLocation: (x: number, z: number) => {
       if (isInsideCpmGarageBay(x, z, 18)) return 'CPM Tuning Garage';
+      let ogwCity: string | null = null;
+      for (const sec of ogwSectors.values()) {
+        if (
+          x >= sec.rect.minX &&
+          x <= sec.rect.maxX &&
+          z >= sec.rect.minZ &&
+          z <= sec.rect.maxZ
+        ) {
+          ogwCity = sec.cityName;
+          break;
+        }
+      }
       const roadHit = nearestRoad(x, z, 28);
-      if (roadHit?.road.n) return roadHit.road.n;
+      if (roadHit?.road.n) {
+        return ogwCity ? `${roadHit.road.n} · ${ogwCity}` : roadHit.road.n;
+      }
+      if (ogwCity) return ogwCity;
       const chunks = nearChunks(x, z, 4);
       for (let i = 0; i < chunks.length; i++) {
         for (let j = 0; j < chunks[i].areas.length; j++) {
@@ -1680,6 +1850,7 @@ export async function createOpenWorldState(options: {
     removeObstacle: (obs: DynamicObstacleProvider) => {
       obstacles.delete(obs);
     },
+    loadOpenGeoWorldCity,
     getMapRenderData: () => ({
       tileSpan,
       tileRect: baseRect,
@@ -1688,6 +1859,7 @@ export async function createOpenWorldState(options: {
       buildings: baseBuildings,
       gridMinT: GRID_MIN_T,
       gridMaxT: GRID_MAX_T,
+      ogwSectors: Array.from(ogwSectors.values()),
     }),
     dispose: () => {
       for (const ch of activeChunks.values()) {
@@ -1695,6 +1867,7 @@ export async function createOpenWorldState(options: {
         ch.disposables.forEach((g) => g.dispose());
       }
       activeChunks.clear();
+      ogwSectors.clear();
       matSet.dispose();
       treeAssets.dispose();
     },

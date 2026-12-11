@@ -9,6 +9,7 @@ import {
   type WorldStats,
 } from './world/OpenWorldEngine';
 import type { TouchControlInput } from './world/openWorldActors';
+import type { OpenGeoWorldCityEntry } from './world/openGeoWorldTiles';
 import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 
 const INITIAL_STATS: WorldStats = {
@@ -31,6 +32,7 @@ const INITIAL_STATS: WorldStats = {
   vehicleLabel: 'Sports Coupe',
   speedKmh: 0,
   freeCam: false,
+  mapRevision: 0,
 };
 
 export default function App() {
@@ -65,6 +67,10 @@ export default function App() {
 
   const handleSelectCoordinates = useCallback((x: number, z: number) => {
     engineRef.current?.flyToCoordinates(x, z);
+  }, []);
+
+  const handleSelectWorldCity = useCallback((city: OpenGeoWorldCityEntry) => {
+    return engineRef.current?.travelToOpenGeoWorldCity(city) ?? Promise.resolve(null);
   }, []);
 
   const handleStartExplore = useCallback(() => {
@@ -135,6 +141,7 @@ export default function App() {
             stats={stats}
             onSelectZone={handleSelectZone}
             onSelectCoordinates={handleSelectCoordinates}
+            onSelectWorldCity={handleSelectWorldCity}
           />
           <TouchDriveHud
             stats={stats}

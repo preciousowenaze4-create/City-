@@ -21,6 +21,7 @@ import {
   type TouchControlInput,
   type TrafficDotInfo,
 } from './openWorldActors';
+import type { OpenGeoWorldCityEntry } from './openGeoWorldTiles';
 import {
   createOpenWorldState,
   type OpenWorldMapData,
@@ -59,6 +60,7 @@ export interface WorldStats {
   vehicleLabel: string;
   speedKmh: number;
   freeCam: boolean;
+  mapRevision: number;
 }
 
 export interface CameraPose {
@@ -121,6 +123,7 @@ export class OpenWorldEngine {
   private overlayVisible = true;
   private isPageHidden = typeof document !== 'undefined' ? document.hidden : false;
   private isContextLost = false;
+  private mapRevision = 0;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   private voicesDesired = true;
@@ -423,12 +426,17 @@ export class OpenWorldEngine {
       this.cities = buildCitiesAndStation(this.textures, this.isSoftwareGl);
       this.scene.add(this.cities.root);
 
-      // 2. Load real Open-World state geometry (Davis OSM city grid 5x5 across continent)
+      // 2. Load real Open-World state geometry (Davis OSM city + real-time OpenGeoWorld cities)
       const statePromise = createOpenWorldState({
         maxAnisotropy: this.maxAnisotropy,
         isIOS: this.isIOS,
         isMobile: this.isMobile,
         isSoftwareGl: this.isSoftwareGl,
+        onMapDataUpdated: () => {
+          if (this.disposed) return;
+          this.mapRevision += 1;
+          this.emitStats(true);
+        },
       }).then((state) => {
         stateRatio = 1;
         updateCombinedProgress();
@@ -692,6 +700,41 @@ export class OpenWorldEngine {
     this.customDistricts?.updateStreaming(x, z);
     this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
     this.emitStats(true);
+  }
+
+  public async travelToOpenGeoWorldCity(city: OpenGeoWorldCityEntry): Promise<{
+    x: number;
+    z: number;
+    cityName: string;
+  } | null> {
+    this.unlockAudioOnGesture();
+    if (!this.openWorldState) return null;
+    const prevArea = this.currentArea;
+    this.currentArea = `${city.name}, ${city.country}`;
+    this.emitStats(true);
+
+    try {
+      const sector = await this.openWorldState.loadOpenGeoWorldCity(city, city.sectorId);
+      if (this.disposed) return null;
+      this.currentArea = sector.cityName;
+      this.openWorldState.update(0.016, this.clock.getElapsedTime(), sector.spawnX, sector.spawnZ);
+      this.customDistricts?.updateStreaming(sector.spawnX, sector.spawnZ);
+
+      if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
+        this.openWorldActors.teleportPlayer(sector.spawnX, sector.spawnZ, sector.spawnYaw);
+      } else {
+        _camFlyTarget.set(sector.spawnX, 8, sector.spawnZ);
+        _camFlyPos.set(sector.spawnX - 75, 68, sector.spawnZ + 95);
+        this.isFlying = true;
+      }
+      this.mapRevision += 1;
+      this.emitStats(true);
+      return { x: sector.spawnX, z: sector.spawnZ, cityName: sector.cityName };
+    } catch {
+      this.currentArea = prevArea;
+      this.emitStats(true);
+      return null;
+    }
   }
 
   public setTimeMode(_mode: TimeMode): void {
@@ -995,6 +1038,7 @@ export class OpenWorldEngine {
       vehicleLabel: pStatus?.vehicleLabel ?? 'Sports Coupe',
       speedKmh: pStatus?.speedKmh ?? 0,
       freeCam: this.freeCam,
+      mapRevision: this.mapRevision,
     });
   }
 

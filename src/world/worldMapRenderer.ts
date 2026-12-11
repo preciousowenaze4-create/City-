@@ -1,3 +1,7 @@
+import {
+  ADJACENT_OGW_SECTORS,
+  type StreamedOpenGeoWorldSector,
+} from './openGeoWorldTiles';
 import type { OpenWorldMapData } from './openWorldState';
 import {
   CUSTOM_DISTRICTS,
@@ -27,6 +31,7 @@ export interface WorldMapLocation {
   x: number;
   z: number;
   zoneId?: WorldZoneId;
+  ogwSectorId?: string;
   targetZoom?: number;
 }
 
@@ -40,27 +45,58 @@ export function worldDistToMapPx(meters: number): number {
   return (meters / (WORLD_HALF_EXTENT * 2)) * MAP_CANVAS_SIZE;
 }
 
-export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = [
-  {
-    id: 'open_world_downtown',
-    label: 'DAVIS CITY (OPEN WORLD)',
-    category: 'city',
-    color: '#0ea5e9',
-    x: 374,
-    z: 524,
-    targetZoom: 2.0,
-  },
-  ...CUSTOM_DISTRICTS.map((d) => ({
-    id: d.id,
-    label: d.label.toUpperCase(),
-    category: (d.id === 'cpm_garage' ? 'garage' : 'district') as MapPinCategory,
-    color: d.pinColor,
-    x: d.centerX,
-    z: d.centerZ,
-    zoneId: d.id,
-    targetZoom: d.id === 'cpm_garage' ? 2.6 : 2.1,
-  })),
-];
+export function buildWorldMapLocations(
+  ogwSectors?: readonly StreamedOpenGeoWorldSector[] | null,
+): WorldMapLocation[] {
+  const sectorMap = new Map<string, StreamedOpenGeoWorldSector>();
+  if (ogwSectors) {
+    for (const sec of ogwSectors) {
+      sectorMap.set(sec.sectorId, sec);
+    }
+  }
+
+  const adjacentCityPins: WorldMapLocation[] = ADJACENT_OGW_SECTORS.map((anchor) => {
+    const streamed = sectorMap.get(anchor.sectorId);
+    const label = streamed
+      ? `${streamed.cityName.toUpperCase()}`
+      : `${anchor.defaultCity.name.toUpperCase()}`;
+    return {
+      id: `ogw_pin_${anchor.sectorId}`,
+      label,
+      category: 'city',
+      color: anchor.color,
+      x: streamed ? streamed.spawnX : anchor.offsetX,
+      z: streamed ? streamed.spawnZ : anchor.offsetZ,
+      ogwSectorId: anchor.sectorId,
+      targetZoom: 1.9,
+    };
+  });
+
+  return [
+    {
+      id: 'open_world_downtown',
+      label: 'DAVIS CITY (OPEN WORLD)',
+      category: 'city',
+      color: '#0ea5e9',
+      x: 374,
+      z: 524,
+      targetZoom: 2.0,
+    },
+    ...adjacentCityPins,
+    ...CUSTOM_DISTRICTS.map((d) => ({
+      id: d.id,
+      label: d.label.toUpperCase(),
+      category: (d.id === 'cpm_garage' ? 'garage' : 'district') as MapPinCategory,
+      color: d.pinColor,
+      x: d.centerX,
+      z: d.centerZ,
+      zoneId: d.id,
+      targetZoom: d.id === 'cpm_garage' ? 2.6 : 2.1,
+    })),
+  ];
+}
+
+export const WORLD_MAP_LOCATIONS: readonly WorldMapLocation[] = buildWorldMapLocations();
 
 function fillWorldRect(
   ctx: CanvasRenderingContext2D,
@@ -96,7 +132,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
   ctx.fillStyle = '#0c4a6e';
   ctx.fillRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
 
-  // Urban continent landmass + sandy beach border enclosing Open-World + Supabase GLB districts
+  // Urban continent landmass + sandy beach border enclosing Open-World + OpenGeoWorld + GLB districts
   ctx.beginPath();
   const coastSteps = 220;
   for (let i = 0; i <= coastSteps; i++) {
@@ -116,22 +152,30 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
   ctx.strokeStyle = 'rgba(214, 184, 128, 0.55)';
   ctx.stroke();
 
-  // Clean connector corridors linking user Supabase GLB districts directly into the Open-World city
+  // Highway corridors linking Davis Open-World, Supabase GLB districts, and OpenGeoWorld city sectors
+  const roadCorridors: Array<[number, number, number, number]> = [
+    [-3250, -180, 5300, STREET_WIDTH],
+    [2250, 380, 1850, STREET_WIDTH],
+    [180, -1950, STREET_WIDTH, 3050],
+    [-320, 2180, STREET_WIDTH, 1450],
+    [-4250, 780, STREET_WIDTH, 3100],
+    [2320, 1900, STREET_WIDTH, 1100],
+    [3480, -100, 1550, STREET_WIDTH],
+    [180, -3720, STREET_WIDTH, 1680],
+    [-320, 3450, STREET_WIDTH, 1750],
+    [2750, -2850, 1450, STREET_WIDTH],
+    [3280, 2350, 1550, STREET_WIDTH],
+  ];
+
   ctx.fillStyle = '#8b8f96';
-  fillWorldRect(ctx, -3250, -180, 5300, STREET_WIDTH + 6);
-  fillWorldRect(ctx, 2250, 380, 1850, STREET_WIDTH + 6);
-  fillWorldRect(ctx, 180, -1950, STREET_WIDTH + 6, 3050);
-  fillWorldRect(ctx, -320, 2180, STREET_WIDTH + 6, 1450);
-  fillWorldRect(ctx, -4250, 780, STREET_WIDTH + 6, 3100);
-  fillWorldRect(ctx, 2320, 1900, STREET_WIDTH + 6, 1100);
+  for (const [cx, cz, w, h] of roadCorridors) {
+    fillWorldRect(ctx, cx, cz, w + 6, h + 6);
+  }
 
   ctx.fillStyle = '#cbd5e1';
-  fillWorldRect(ctx, -3250, -180, 5300, STREET_WIDTH);
-  fillWorldRect(ctx, 2250, 380, 1850, STREET_WIDTH);
-  fillWorldRect(ctx, 180, -1950, STREET_WIDTH, 3050);
-  fillWorldRect(ctx, -320, 2180, STREET_WIDTH, 1450);
-  fillWorldRect(ctx, -4250, 780, STREET_WIDTH, 3100);
-  fillWorldRect(ctx, 2320, 1900, STREET_WIDTH, 1100);
+  for (const [cx, cz, w, h] of roadCorridors) {
+    fillWorldRect(ctx, cx, cz, w, h);
+  }
 
   // Render authentic OpenWorld existing city map (6288.json) in classic OpenWorld cartography
   if (openWorldData) {
@@ -235,6 +279,122 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
         }
       }
     }
+  }
+
+  // Render adjacent & streamed OpenGeoWorld Real-Time Cities onto the joined map
+  const streamedById = new Map<string, StreamedOpenGeoWorldSector>();
+  if (openWorldData?.ogwSectors) {
+    for (const sec of openWorldData.ogwSectors) {
+      streamedById.set(sec.sectorId, sec);
+    }
+  }
+
+  for (const anchor of ADJACENT_OGW_SECTORS) {
+    if (!streamedById.has(anchor.sectorId)) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+      ctx.lineWidth = 1.2;
+      const sx = worldToMapPx(anchor.offsetX - anchor.radiusM);
+      const sz = worldToMapPx(anchor.offsetZ - anchor.radiusM);
+      const sw = worldDistToMapPx(anchor.radiusM * 2);
+      ctx.fillRect(sx, sz, sw, sw);
+      ctx.strokeRect(sx, sz, sw, sw);
+      ctx.restore();
+    }
+  }
+
+  for (const sec of streamedById.values()) {
+    const sx = worldToMapPx(sec.rect.minX);
+    const sz = worldToMapPx(sec.rect.minZ);
+    const sw = worldDistToMapPx(sec.rect.maxX - sec.rect.minX);
+    const sh = worldDistToMapPx(sec.rect.maxZ - sec.rect.minZ);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sx, sz, sw, sh);
+    ctx.clip();
+
+    ctx.fillStyle = '#d4d6d1';
+    ctx.fillRect(sx, sz, sw, sh);
+
+    for (const a of sec.areas) {
+      if (a.o.length < 3) continue;
+      ctx.beginPath();
+      a.o.forEach(([x, z], idx) => {
+        const px = worldToMapPx(x);
+        const pz = worldToMapPx(z);
+        if (idx === 0) ctx.moveTo(px, pz);
+        else ctx.lineTo(px, pz);
+      });
+      ctx.closePath();
+      ctx.fillStyle =
+        a.k === 'water'
+          ? '#86c8e8'
+          : a.k === 'parking'
+            ? '#c9cbcf'
+            : a.k === 'plaza'
+              ? '#dad8d0'
+              : '#9bd17d';
+      ctx.fill();
+    }
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const rd of sec.roads) {
+      if (rd.kind === 'path' || rd.p.length < 2) continue;
+      ctx.beginPath();
+      rd.p.forEach(([x, z], idx) => {
+        const px = worldToMapPx(x);
+        const pz = worldToMapPx(z);
+        if (idx === 0) ctx.moveTo(px, pz);
+        else ctx.lineTo(px, pz);
+      });
+      ctx.lineWidth = Math.max(1.4, worldDistToMapPx(rd.hw * 2 + 2.2));
+      ctx.strokeStyle = '#8b8f96';
+      ctx.stroke();
+    }
+
+    for (const rd of sec.roads) {
+      if (rd.kind === 'path' || rd.p.length < 2) continue;
+      ctx.beginPath();
+      rd.p.forEach(([x, z], idx) => {
+        const px = worldToMapPx(x);
+        const pz = worldToMapPx(z);
+        if (idx === 0) ctx.moveTo(px, pz);
+        else ctx.lineTo(px, pz);
+      });
+      ctx.lineWidth = Math.max(0.9, worldDistToMapPx(rd.hw * 2));
+      ctx.strokeStyle =
+        rd.t === 'primary' || rd.t === 'trunk' || rd.t === 'motorway'
+          ? '#ffffff'
+          : rd.kind === 'service'
+            ? '#eceef1'
+            : '#f8fafc';
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#e4dccd';
+    ctx.strokeStyle = '#b6ab9a';
+    ctx.lineWidth = 0.6;
+    for (const b of sec.buildings) {
+      if (b.outer.length < 3) continue;
+      ctx.beginPath();
+      b.outer.forEach(([x, z], idx) => {
+        const px = worldToMapPx(x);
+        const pz = worldToMapPx(z);
+        if (idx === 0) ctx.moveTo(px, pz);
+        else ctx.lineTo(px, pz);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sx, sz, sw, sh);
+    ctx.restore();
   }
 
   // Real Supabase User GLB District Footprints (CPM Garage + All Houses + Cities) joined onto the same map

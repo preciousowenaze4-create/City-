@@ -489,6 +489,10 @@ export type OpenWorldMaterialKey =
   | 'metal'
   | 'shingles'
   | 'clay_tiles'
+  | 'ogw_modern'
+  | 'ogw_stone'
+  | 'ogw_shop'
+  | 'ogw_slate'
   | 'plain'
   | 'paint'
   | 'glass'
@@ -545,6 +549,19 @@ export function createOpenWorldMaterials(
     return tex;
   };
 
+  const loadFacadeTex = (file: string): THREE.Texture => {
+    const key = `ogw:${file}`;
+    const existing = loadedTex.get(key);
+    if (existing) return existing;
+    const tex = loader.load(`/opengeoworld/facades/${file}`);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = aniso;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    loadedTex.set(key, tex);
+    disposables.push(tex);
+    return tex;
+  };
+
   const makeTextured = (
     texName: string,
     roughness = 0.9,
@@ -561,6 +578,23 @@ export function createOpenWorldMaterials(
       envMapIntensity: 0.42,
     });
     if (layer > 0) applyGroundLayerBias(mat, layer);
+    disposables.push(mat);
+    return mat;
+  };
+
+  const makeFacade = (
+    file: string,
+    roughness = 0.82,
+    metalness = 0.04,
+    envMapIntensity = 0.55,
+  ): THREE.MeshStandardMaterial => {
+    const mat = new THREE.MeshStandardMaterial({
+      map: loadFacadeTex(file),
+      vertexColors: true,
+      roughness,
+      metalness,
+      envMapIntensity,
+    });
     disposables.push(mat);
     return mat;
   };
@@ -638,6 +672,10 @@ export function createOpenWorldMaterials(
     metal: makeTextured('metal', 0.58, 0.85, 0),
     shingles: makeTextured('shingles', 0.9, 0.85, 0),
     clay_tiles: makeTextured('clay_tiles', 0.88, 0.85, 0),
+    ogw_modern: makeFacade('modern-1.jpg', 0.25, 0.32, 0.95),
+    ogw_stone: makeFacade('stone-1.jpg', 0.88, 0.02, 0.42),
+    ogw_shop: makeFacade('shop-2.jpg', 0.82, 0.05, 0.5),
+    ogw_slate: makeFacade('roof-slate.jpg', 0.86, 0.05, 0.45),
     plain,
     paint,
     glass,
@@ -660,6 +698,10 @@ export function createOpenWorldMaterials(
     metal: 3,
     shingles: 1.6,
     clay_tiles: 1.4,
+    ogw_modern: 3.4,
+    ogw_stone: 3.0,
+    ogw_shop: 4.2,
+    ogw_slate: 2.5,
     plain: 1,
     paint: 1,
     glass: 1,

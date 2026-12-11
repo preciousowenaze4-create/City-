@@ -7,20 +7,29 @@ import {
   Flag,
   Fuel,
   Gamepad2,
+  Globe,
   Home,
+  Loader2,
   Minus,
   Navigation,
   Palmtree,
   Plus,
+  Search,
   Store,
   Trophy,
   Wrench,
   X,
 } from 'lucide-react';
 import type { CameraPose, OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
+import {
+  searchOpenGeoWorldCities,
+  WORLD_CITY_DIRECTORY,
+  type OpenGeoWorldCityEntry,
+} from '../world/openGeoWorldTiles';
 import { WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
 import {
   bakeWorldMapCanvas,
+  buildWorldMapLocations,
   drawMapIconBadge,
   drawPlayerArrow,
   MAP_CANVAS_SIZE,
@@ -35,6 +44,9 @@ interface WorldMapHudProps {
   stats: WorldStats;
   onSelectZone: (zone: WorldZoneId) => void;
   onSelectCoordinates: (x: number, z: number) => void;
+  onSelectWorldCity: (
+    city: OpenGeoWorldCityEntry,
+  ) => Promise<{ x: number; z: number; cityName: string } | null>;
   onReturnToGarage?: () => void;
 }
 
@@ -77,14 +89,26 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   stats,
   onSelectZone,
   onSelectCoordinates,
+  onSelectWorldCity,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<'locations' | 'world'>('locations');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Record<string, boolean>>({});
+  const [mapLocations, setMapLocations] = useState<WorldMapLocation[]>([...WORLD_MAP_LOCATIONS]);
+
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<OpenGeoWorldCityEntry[]>([
+    ...WORLD_CITY_DIRECTORY,
+  ]);
+  const [searchingCities, setSearchingCities] = useState(false);
+  const [streamingCityName, setStreamingCityName] = useState<string | null>(null);
 
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fullCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bakedMapRef = useRef<HTMLCanvasElement | null>(null);
+  const locationsRef = useRef<WorldMapLocation[]>(mapLocations);
+  locationsRef.current = mapLocations;
 
   // Fullscreen map camera state (smoothed target pan & zoom)
   const viewRef = useRef({
@@ -102,13 +126,52 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake the offscreen 2048x2048 real-world map on mount & re-bake with OpenWorld state streets/buildings once loaded
+  // Bake & refresh joined 2048x2048 world map + dynamic pins whenever base data or OpenGeoWorld sectors stream
   useEffect(() => {
     const data = engineRef.current?.getOpenWorldMapData() ?? null;
     bakedMapRef.current = bakeWorldMapCanvas(data);
-  }, [stats.loaded, engineRef]);
+    setMapLocations(buildWorldMapLocations(data?.ogwSectors));
+  }, [stats.loaded, stats.mapRevision, engineRef]);
 
-  // Keyboard shortcuts: M toggles map, Escape closes map (ignored while typing)
+  // Debounced live global city search across curated directory + OpenStreetMap Nominatim
+  useEffect(() => {
+    let active = true;
+    const trimmed = cityQuery.trim();
+    if (!trimmed) {
+      setCityResults([...WORLD_CITY_DIRECTORY]);
+      setSearchingCities(false);
+      return;
+    }
+
+    const qLower = trimmed.toLowerCase();
+    const immediateLocal = WORLD_CITY_DIRECTORY.filter(
+      (c) =>
+        c.name.toLowerCase().includes(qLower) ||
+        c.country.toLowerCase().includes(qLower) ||
+        c.region.toLowerCase().includes(qLower),
+    );
+    setCityResults(immediateLocal);
+    setSearchingCities(true);
+
+    const timer = window.setTimeout(() => {
+      searchOpenGeoWorldCities(trimmed)
+        .then((res) => {
+          if (!active) return;
+          setCityResults(res);
+          setSearchingCities(false);
+        })
+        .catch(() => {
+          if (active) setSearchingCities(false);
+        });
+    }, 320);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [cityQuery]);
+
+  // Keyboard shortcuts: M toggles map, Escape closes map (ignored while typing in search)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -192,7 +255,6 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.arc(cx, cy, radius, 0, Math.PI * 2);
           ctx.clip();
 
-          // Translucent grey/charcoal radar backing matching IMG_6003
           ctx.fillStyle = 'rgba(28, 32, 38, 0.56)';
           ctx.fillRect(0, 0, cssW, cssH);
 
@@ -229,8 +291,9 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
           // Upright POI badges around the circular radar
           const hidden = hiddenIdsRef.current;
-          for (let i = 0; i < WORLD_MAP_LOCATIONS.length; i++) {
-            const loc = WORLD_MAP_LOCATIONS[i];
+          const locs = locationsRef.current;
+          for (let i = 0; i < locs.length; i++) {
+            const loc = locs[i];
             if (hidden[loc.id]) continue;
             const dx = (loc.x - pose.x) * pxPerMeter;
             const dy = (loc.z - pose.z) * pxPerMeter;
@@ -258,7 +321,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
           ctx.restore();
 
-          // Rotating North "N" compass pill on the outer circular rim (outside clip)
+          // Rotating North "N" compass pill on the outer circular rim
           const northAngle = -pose.yaw - Math.PI * 0.5;
           const nx = cx + Math.cos(northAngle) * (radius - 3);
           const ny = cy + Math.sin(northAngle) * (radius - 3);
@@ -321,8 +384,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.scale(dpr, dpr);
           ctx.clearRect(0, 0, cssW, cssH);
 
-          // Leave subtle space for the left POI column so focused places sit centered cleanly
-          const leftPanelReserve = cssW >= 640 ? 196 : 164;
+          // Leave space for the left joined map + World Cities column
+          const leftPanelReserve = cssW >= 640 ? 228 : 178;
           const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
           const originY = cssH * 0.5;
 
@@ -333,14 +396,14 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           const focusPxX = worldToMapPx(v.centerX);
           const focusPxY = worldToMapPx(v.centerZ);
 
-          // Draw real-world roads, houses, buildings, ocean, island, and Seattle Circuit
+          // Draw Davis Open-World, OpenGeoWorld real-time cities, and GLB districts
           ctx.save();
           ctx.translate(originX, originY);
           ctx.scale(sheetScale, sheetScale);
           ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
           ctx.restore();
 
-          // Draw subtle navigation crosshair centered on player camera spot (like IMG_6004)
+          // Subtle navigation crosshair centered on player camera spot
           const camScreenX = originX + (pose.x - v.centerX) * pxPerMeter;
           const camScreenY = originY + (pose.z - v.centerZ) * pxPerMeter;
 
@@ -353,15 +416,16 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.lineTo(cssW, camScreenY);
           ctx.stroke();
 
-          // Draw all visible POI circular badges with crisp compact white names when zoomed
+          // Draw all visible POI circular badges with crisp compact white names
           const hidden = hiddenIdsRef.current;
           const activeSel = selectedIdRef.current;
+          const locs = locationsRef.current;
           ctx.font = '600 10px system-ui, -apple-system, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
 
-          for (let i = 0; i < WORLD_MAP_LOCATIONS.length; i++) {
-            const loc = WORLD_MAP_LOCATIONS[i];
+          for (let i = 0; i < locs.length; i++) {
+            const loc = locs[i];
             if (hidden[loc.id]) continue;
             const sx = originX + (loc.x - v.centerX) * pxPerMeter;
             const sy = originY + (loc.z - v.centerZ) * pxPerMeter;
@@ -371,7 +435,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             const pinRadius = isSel ? 12.5 : v.zoom > 1.25 ? 10.5 : 9;
             drawMapIconBadge(ctx, loc.category, sx, sy, pinRadius, loc.color, isSel);
 
-            if (isSel || v.zoom >= 1.15) {
+            if (isSel || v.zoom >= 0.9 || loc.ogwSectorId) {
               ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
               ctx.fillText(loc.label, sx + 1, sy + pinRadius + 4);
               ctx.fillStyle = isSel ? '#fde047' : '#ffffff';
@@ -392,7 +456,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             ctx.fill();
           }
 
-          // Draw Player/Camera directional chevron arrow at live camera focus
+          // Player directional chevron arrow
           drawPlayerArrow(ctx, camScreenX, camScreenY, pose.yaw, 10);
 
           ctx.restore();
@@ -406,19 +470,44 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [mapOpen, engineRef]);
 
+  // Select any World City from the directory or live search
+  const handleSelectGlobalCity = useCallback(
+    async (city: OpenGeoWorldCityEntry) => {
+      setStreamingCityName(city.name);
+      try {
+        const res = await onSelectWorldCity(city);
+        if (res) {
+          const targetSectorId = city.sectorId ?? 'ogw_global';
+          setSelectedId(`ogw_pin_${targetSectorId}`);
+          scrollFullMapTo(res.x, res.z, 2.0);
+        }
+      } finally {
+        setStreamingCityName(null);
+      }
+    },
+    [onSelectWorldCity, scrollFullMapTo],
+  );
+
   // Select a location from the left list or by tapping directly on a map pin
   const handleSelectLocation = useCallback(
     (loc: WorldMapLocation) => {
       setSelectedId(loc.id);
       setHiddenIds((prev) => (prev[loc.id] ? { ...prev, [loc.id]: false } : prev));
       scrollFullMapTo(loc.x, loc.z, loc.targetZoom ?? 1.85);
+      if (loc.ogwSectorId) {
+        const cityMatch = WORLD_CITY_DIRECTORY.find((c) => c.sectorId === loc.ogwSectorId);
+        if (cityMatch) {
+          void handleSelectGlobalCity(cityMatch);
+          return;
+        }
+      }
       if (loc.zoneId) {
         onSelectZone(loc.zoneId);
       } else {
         onSelectCoordinates(loc.x, loc.z);
       }
     },
-    [scrollFullMapTo, onSelectZone, onSelectCoordinates],
+    [scrollFullMapTo, handleSelectGlobalCity, onSelectZone, onSelectCoordinates],
   );
 
   // Recenter map onto current live camera position
@@ -433,13 +522,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     setHiddenIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  const allHidden = WORLD_MAP_LOCATIONS.every((l) => hiddenIds[l.id]);
+  const allHidden = mapLocations.every((l) => hiddenIds[l.id]);
   const handleToggleAll = useCallback(() => {
     if (allHidden) {
       setHiddenIds({});
     } else {
       const next: Record<string, boolean> = {};
-      WORLD_MAP_LOCATIONS.forEach((l) => {
+      locationsRef.current.forEach((l) => {
         next[l.id] = true;
       });
       setHiddenIds(next);
@@ -491,7 +580,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     if (!canvas) return;
     const cssW = canvas.clientWidth || window.innerWidth;
     const cssH = canvas.clientHeight || window.innerHeight;
-    const leftPanelReserve = cssW >= 640 ? 196 : 164;
+    const leftPanelReserve = cssW >= 640 ? 228 : 178;
     const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
 
     if (ds.activePointers.size === 2) {
@@ -539,14 +628,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     if (ds.activePointers.size === 0) {
       viewRef.current.dragging = false;
 
-      // Tap directly on a POI badge on the fullscreen map to scroll & go there
       if (!ds.moved && fullCanvasRef.current) {
         const rect = fullCanvasRef.current.getBoundingClientRect();
         const tapX = e.clientX - rect.left;
         const tapY = e.clientY - rect.top;
         const cssW = rect.width;
         const cssH = rect.height;
-        const leftPanelReserve = cssW >= 640 ? 196 : 164;
+        const leftPanelReserve = cssW >= 640 ? 228 : 178;
         const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
         const originY = cssH * 0.5;
         const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
@@ -554,7 +642,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
         let nearest: WorldMapLocation | null = null;
         let bestDist = 24;
-        for (const loc of WORLD_MAP_LOCATIONS) {
+        for (const loc of locationsRef.current) {
           if (hiddenIds[loc.id]) continue;
           const sx = originX + (loc.x - viewRef.current.centerX) * pxPerMeter;
           const sy = originY + (loc.z - viewRef.current.centerZ) * pxPerMeter;
@@ -608,75 +696,178 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* Left Vertical Column matching IMG_6004: HIDE ALL, MY VIEW, and arranged white-label rows */}
-      <div className="pointer-events-auto fixed top-2.5 bottom-2.5 left-2.5 z-40 flex w-[166px] sm:w-[196px] flex-col gap-1 pt-safe pb-safe">
-        <button
-          type="button"
-          onClick={handleToggleAll}
-          className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded bg-sky-600/95 px-2 text-xs font-bold tracking-wider text-white shadow transition-colors hover:bg-sky-500 active:scale-[0.98]"
-        >
-          {allHidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-          <span>{allHidden ? 'SHOW ALL' : 'HIDE ALL'}</span>
-        </button>
+      {/* Left Vertical Column: Map Controls + Mode Switch (ALL MAP / WORLD CITIES) */}
+      <div className="pointer-events-auto fixed top-2.5 bottom-2.5 left-2.5 z-40 flex w-[178px] sm:w-[228px] flex-col gap-1 pt-safe pb-safe">
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={handleToggleAll}
+            className="flex h-7 flex-1 items-center justify-center gap-1 rounded bg-sky-600/95 px-1.5 text-[10px] font-bold tracking-wider text-white shadow transition-colors hover:bg-sky-500 active:scale-[0.98]"
+          >
+            {allHidden ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+            <span>{allHidden ? 'SHOW ALL' : 'HIDE ALL'}</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={handleRecenterOnPlayer}
-          className="flex h-7 shrink-0 items-center gap-2 rounded bg-amber-400/95 px-2.5 text-[11px] font-bold tracking-wider text-slate-950 shadow transition-colors hover:bg-amber-300 active:scale-[0.98]"
-        >
-          <Navigation className="h-3 w-3 fill-slate-950" />
-          <span>PLAYER</span>
-        </button>
-
-        <div className="flex-1 overflow-y-auto pr-0.5 space-y-1 no-scrollbar">
-          {WORLD_MAP_LOCATIONS.map((loc) => {
-            const isHidden = Boolean(hiddenIds[loc.id]);
-            const isSelected = selectedId === loc.id;
-            return (
-              <div key={loc.id} className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => toggleVisibility(loc.id)}
-                  aria-label={isHidden ? `Show ${loc.label}` : `Hide ${loc.label}`}
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded border transition-colors ${
-                    isHidden
-                      ? 'border-white/10 bg-slate-900/45 text-slate-500'
-                      : 'border-white/15 bg-slate-900/80 text-white hover:bg-slate-800'
-                  }`}
-                >
-                  {isHidden ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectLocation(loc)}
-                  className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded border px-1.5 text-left transition-colors active:scale-[0.98] ${
-                    isSelected
-                      ? 'border-amber-300 bg-slate-800/95 text-amber-200'
-                      : 'border-white/10 bg-slate-900/75 text-white hover:bg-slate-800/90'
-                  } ${isHidden ? 'opacity-55' : ''}`}
-                >
-                  <span
-                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/80"
-                    style={{ backgroundColor: loc.color }}
-                  >
-                    <CategoryBadgeIcon category={loc.category} />
-                  </span>
-                  <span className="truncate text-[10.5px] font-semibold tracking-wide text-white">
-                    {loc.label}
-                  </span>
-                </button>
-              </div>
-            );
-          })}
+          <button
+            type="button"
+            onClick={handleRecenterOnPlayer}
+            className="flex h-7 items-center gap-1 rounded bg-amber-400/95 px-2 text-[10px] font-bold tracking-wider text-slate-950 shadow transition-colors hover:bg-amber-300 active:scale-[0.98]"
+          >
+            <Navigation className="h-3 w-3 fill-slate-950" />
+            <span>PLAYER</span>
+          </button>
         </div>
+
+        {/* Mode Switcher Tabs: ALL MAP vs WORLD CITIES */}
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() => setPanelTab('locations')}
+            className={`flex h-7 items-center justify-center gap-1 rounded border text-[10px] font-bold tracking-wider transition-colors ${
+              panelTab === 'locations'
+                ? 'border-sky-400 bg-slate-800/95 text-sky-300'
+                : 'border-white/15 bg-slate-900/75 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Building2 className="h-3 w-3" />
+            <span>ALL MAP</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanelTab('world')}
+            className={`flex h-7 items-center justify-center gap-1 rounded border text-[10px] font-bold tracking-wider transition-colors ${
+              panelTab === 'world'
+                ? 'border-emerald-400 bg-slate-800/95 text-emerald-300'
+                : 'border-white/15 bg-slate-900/75 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Globe className="h-3 w-3" />
+            <span>WORLD CITIES</span>
+          </button>
+        </div>
+
+        {streamingCityName && (
+          <div className="flex items-center gap-1.5 rounded border border-emerald-400/40 bg-emerald-950/90 px-2 py-1 text-[10px] font-semibold text-emerald-200 shadow">
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+            <span className="truncate">Streaming {streamingCityName}...</span>
+          </div>
+        )}
+
+        {panelTab === 'locations' ? (
+          <div className="flex-1 overflow-y-auto pr-0.5 space-y-1 no-scrollbar">
+            {mapLocations.map((loc) => {
+              const isHidden = Boolean(hiddenIds[loc.id]);
+              const isSelected = selectedId === loc.id;
+              return (
+                <div key={loc.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleVisibility(loc.id)}
+                    aria-label={isHidden ? `Show ${loc.label}` : `Hide ${loc.label}`}
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded border transition-colors ${
+                      isHidden
+                        ? 'border-white/10 bg-slate-900/45 text-slate-500'
+                        : 'border-white/15 bg-slate-900/80 text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {isHidden ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLocation(loc)}
+                    className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded border px-1.5 text-left transition-colors active:scale-[0.98] ${
+                      isSelected
+                        ? 'border-amber-300 bg-slate-800/95 text-amber-200'
+                        : 'border-white/10 bg-slate-900/75 text-white hover:bg-slate-800/90'
+                    } ${isHidden ? 'opacity-55' : ''}`}
+                  >
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/80"
+                      style={{ backgroundColor: loc.color }}
+                    >
+                      <CategoryBadgeIcon category={loc.category} />
+                    </span>
+                    <span className="truncate text-[10.5px] font-semibold tracking-wide text-white">
+                      {loc.label}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                placeholder="Search any city..."
+                aria-label="Search any world city"
+                className="h-8 w-full rounded border border-white/20 bg-slate-900/90 pr-7 pl-7 text-[11px] font-medium text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none"
+              />
+              {searchingCities ? (
+                <Loader2 className="absolute right-2 h-3.5 w-3.5 animate-spin text-emerald-400" />
+              ) : (
+                cityQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCityQuery('')}
+                    aria-label="Clear city search"
+                    className="absolute right-1.5 rounded p-0.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto pr-0.5 space-y-1 no-scrollbar">
+              {cityResults.length === 0 ? (
+                <div className="rounded border border-white/10 bg-slate-900/75 px-2.5 py-2 text-[10.5px] text-slate-300">
+                  {searchingCities
+                    ? 'Searching world cities...'
+                    : 'No matching city found. Try another city name.'}
+                </div>
+              ) : (
+                cityResults.map((city) => (
+                  <button
+                    key={city.id}
+                    type="button"
+                    onClick={() => void handleSelectGlobalCity(city)}
+                    className="flex w-full items-center gap-1.5 rounded border border-white/10 bg-slate-900/80 px-2 py-1.5 text-left transition-colors hover:border-emerald-400/50 hover:bg-slate-800/95 active:scale-[0.98]"
+                  >
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/80"
+                      style={{ backgroundColor: city.color }}
+                    >
+                      <Globe className="h-2.5 w-2.5 text-white" />
+                    </span>
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <div className="truncate text-[10.5px] font-semibold text-white">
+                        {city.name}
+                      </div>
+                      <div className="truncate text-[9px] text-slate-400">
+                        {city.country}
+                        {city.sectorId ? ' · Joined Map' : ' · Live Stream'}
+                      </div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </>
+        )}
       </div>
 
-      {/* Top-Right Close (X), Center Pin & Zoom Controls matching IMG_6004 */}
+      {/* Top-Right Close (X), Center Pin & Zoom Controls */}
       <div className="pointer-events-auto fixed top-3 right-3 z-40 flex flex-col items-center gap-2.5 pt-safe sm:top-4 sm:right-4">
         <button
           type="button"

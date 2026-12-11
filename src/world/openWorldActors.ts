@@ -70,7 +70,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 7.5,
     rollFactor: 0.045,
     pitchFactor: 0.028,
-    camDist: 7.6,
+    camDist: 8.9,
   },
   'sedan-sports': {
     label: 'Sports Coupe',
@@ -82,7 +82,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 9.2,
     rollFactor: 0.032,
     pitchFactor: 0.022,
-    camDist: 7.4,
+    camDist: 8.6,
   },
   'hatchback-sports': {
     label: 'Hot Hatch',
@@ -94,7 +94,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 8.6,
     rollFactor: 0.038,
     pitchFactor: 0.025,
-    camDist: 7.2,
+    camDist: 8.4,
   },
   police: {
     label: 'Police Cruiser',
@@ -106,7 +106,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 8.8,
     rollFactor: 0.036,
     pitchFactor: 0.024,
-    camDist: 7.6,
+    camDist: 9.2,
   },
   suv: {
     label: 'City SUV',
@@ -118,7 +118,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 6.8,
     rollFactor: 0.06,
     pitchFactor: 0.034,
-    camDist: 8.4,
+    camDist: 9.8,
   },
   'suv-luxury': {
     label: 'Luxury SUV',
@@ -130,7 +130,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 7.4,
     rollFactor: 0.05,
     pitchFactor: 0.03,
-    camDist: 8.4,
+    camDist: 9.8,
   },
   taxi: {
     label: 'City Taxi',
@@ -142,7 +142,7 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 7.2,
     rollFactor: 0.048,
     pitchFactor: 0.03,
-    camDist: 7.6,
+    camDist: 8.9,
   },
   van: {
     label: 'Cargo Van',
@@ -154,12 +154,12 @@ const CAR_SPECS: Record<CarModelKey, CarHandlingSpec> = {
     grip: 5.8,
     rollFactor: 0.068,
     pitchFactor: 0.038,
-    camDist: 9.0,
+    camDist: 10.5,
   },
 };
 
-const BODY_SCALE = new THREE.Vector3(1.5, 1.15, 2.0);
-const WHEEL_SCALE = 1.15;
+const BODY_SCALE = new THREE.Vector3(1.72, 1.44, 2.16);
+const WHEEL_SCALE = 1.44;
 
 interface ParsedWheel {
   name: string;
@@ -513,7 +513,7 @@ export async function createOpenWorldActors(options: {
         const geo = m.geometry.clone();
         if (m.name.startsWith('wheel')) {
           const isRoadWheel = /-(left|right)$/.test(m.name);
-          geo.scale(isRoadWheel ? 0.65 : WHEEL_SCALE, WHEEL_SCALE, WHEEL_SCALE);
+          geo.scale(isRoadWheel ? 0.82 : WHEEL_SCALE, WHEEL_SCALE, WHEEL_SCALE);
           const worldPos = m.getWorldPosition(new THREE.Vector3()).multiply(BODY_SCALE);
           geo.computeBoundingBox();
           const c = geo.boundingBox!.getCenter(new THREE.Vector3());
@@ -521,7 +521,7 @@ export async function createOpenWorldActors(options: {
           worldPos.add(c);
           geo.computeBoundingBox();
           const posAttr = geo.attributes.position;
-          let radius = 0.34;
+          let radius = 0.42;
           for (let i = 0; i < posAttr.count; i++) {
             const r = Math.hypot(posAttr.getY(i), posAttr.getZ(i));
             if (r > radius) radius = r;
@@ -550,13 +550,13 @@ export async function createOpenWorldActors(options: {
       const halfWidth = (body.boundingBox!.max.x - body.boundingBox!.min.x) * 0.5;
       let minWheelBottomY = 0;
       let firstWheel = true;
-      let wheelRadius = 0.35;
+      let wheelRadius = 0.43;
       for (const w of wheels) {
         w.geometry.computeBoundingBox();
         if (/-(left|right)$/.test(w.name)) {
           const sign = Math.sign(w.position.x) || (w.name.includes('right') ? 1 : -1);
           const tireHalfW = (w.geometry.boundingBox!.max.x - w.geometry.boundingBox!.min.x) * 0.5;
-          w.position.x = sign * Math.max(0.55, halfWidth - tireHalfW * 0.85);
+          w.position.x = sign * Math.max(0.68, halfWidth - tireHalfW * 0.85);
         }
         const bot = w.position.y + w.geometry.boundingBox!.min.y;
         if (firstWheel || bot < minWheelBottomY) {
@@ -712,8 +712,8 @@ export async function createOpenWorldActors(options: {
       for (const c of parkedCars) {
         if (c === activeVehicle) continue;
         list.push(
-          { x: c.x + c.fx * 1.25, z: c.z + c.fz * 1.25, r: 1.05 },
-          { x: c.x - c.fx * 1.25, z: c.z - c.fz * 1.25, r: 1.05 },
+          { x: c.x + c.fx * 1.48, z: c.z + c.fz * 1.48, r: 1.32 },
+          { x: c.x - c.fx * 1.48, z: c.z - c.fz * 1.48, r: 1.32 },
         );
       }
       return list;
@@ -749,8 +749,8 @@ export async function createOpenWorldActors(options: {
       for (let i = 0; i < trafficCars.length; i++) {
         const c = trafficCars[i];
         list.push(
-          { x: c.x + c.fx * 1.3, z: c.z + c.fz * 1.3, r: 0.95 },
-          { x: c.x - c.fx * 1.3, z: c.z - c.fz * 1.3, r: 0.95 },
+          { x: c.x + c.fx * 1.52, z: c.z + c.fz * 1.52, r: 1.24 },
+          { x: c.x - c.fx * 1.52, z: c.z - c.fz * 1.52, r: 1.24 },
         );
       }
       return list;
@@ -1010,25 +1010,25 @@ export async function createOpenWorldActors(options: {
         const rz = oz - c.z;
         const along = rx * c.fx + rz * c.fz;
         const lat = Math.abs(rx * c.fz - rz * c.fx);
-        if (along > 0 && along < 45 && lat < 2.2) {
+        if (along > 0 && along < 48 && lat < 2.6) {
           minGap = Math.min(minGap, along - lenPad);
         }
       };
 
       for (let j = 0; j < trafficCars.length; j++) {
-        if (i !== j) testGap(trafficCars[j].x, trafficCars[j].z, 4.8);
+        if (i !== j) testGap(trafficCars[j].x, trafficCars[j].z, 5.8);
       }
       if (activeVehicle) {
-        testGap(activeVehicle.x, activeVehicle.z, 4.8);
+        testGap(activeVehicle.x, activeVehicle.z, 5.8);
       } else if (currentMode === 'play') {
-        testGap(playerState.x, playerState.z, 2.5);
+        testGap(playerState.x, playerState.z, 2.8);
       }
       for (const pc of parkedCars) {
-        if (pc !== activeVehicle) testGap(pc.x, pc.z, 4.8);
+        if (pc !== activeVehicle) testGap(pc.x, pc.z, 5.8);
       }
 
-      if (minGap < 20) {
-        targetSpeed = Math.min(targetSpeed, Math.max(0, (minGap - 2.6) * 0.9));
+      if (minGap < 22) {
+        targetSpeed = Math.min(targetSpeed, Math.max(0, (minGap - 3.2) * 0.9));
       }
 
       const accelRate = c.speed < targetSpeed ? 3.2 : 8.5;
@@ -1124,9 +1124,24 @@ export async function createOpenWorldActors(options: {
     }
   };
 
-  const updatePedestrians = (dt: number) => {
+  const updatePedestrians = (dt: number, fx: number, fz: number) => {
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i];
+      if (Math.hypot(p.x - fx, p.z - fz) > 380 && cachedRoads.length > 0) {
+        const road = cachedRoads[Math.floor(pedRand() * cachedRoads.length)];
+        if (road && road.p.length >= 2) {
+          const k = Math.floor(pedRand() * (road.p.length - 1));
+          const pa = road.p[k];
+          const pb = road.p[k + 1];
+          const plen = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+          if (plen >= 6) {
+            p.road = road;
+            p.k = k;
+            p.dir = 1;
+            p.s = pedRand() * plen;
+          }
+        }
+      }
       const a = p.road.p[p.k];
       const b = p.road.p[p.k + p.dir];
       if (!a || !b) continue;
@@ -1306,7 +1321,7 @@ export async function createOpenWorldActors(options: {
 
     const nx = car.x + car.fx * car.speed * dt;
     const nz = car.z + car.fz * car.speed * dt;
-    const [rx, rz] = worldState.resolveCircle(nx, nz, 1.38, null);
+    const [rx, rz] = worldState.resolveCircle(nx, nz, 1.65, null);
     if (Math.hypot(rx - nx, rz - nz) > 0.04) {
       car.speed *= 0.45;
     }
@@ -1315,7 +1330,7 @@ export async function createOpenWorldActors(options: {
     car.y = worldState.groundAt(car.x, car.z);
 
     // Wheel spin & steering visual + suspension tilt
-    car.wheelSpin += (car.speed * dt) / 0.36;
+    car.wheelSpin += (car.speed * dt) / 0.44;
     car.frontLeftPivot.rotation.y = car.steerAngle;
     car.frontRightPivot.rotation.y = car.steerAngle;
     for (let i = 0; i < car.wheelMeshes.length; i++) {
@@ -1345,7 +1360,7 @@ export async function createOpenWorldActors(options: {
   };
 
   const updateChaseCamera = (dt: number, camera: THREE.PerspectiveCamera) => {
-    const targetH = activeVehicle ? 1.55 : 1.48;
+    const targetH = activeVehicle ? 1.95 : 1.48;
     _lookVec.set(playerState.x, playerState.y + targetH, playerState.z);
     if (activeVehicle) {
       const lead = clamp(activeVehicle.speed * 0.06, -0.6, 2.2);
@@ -1353,7 +1368,7 @@ export async function createOpenWorldActors(options: {
       _lookVec.z += activeVehicle.fz * lead;
     }
 
-    const dist = activeVehicle ? (CAR_SPECS[activeVehicle.type]?.camDist ?? 7.8) : playerState.camDist;
+    const dist = activeVehicle ? (CAR_SPECS[activeVehicle.type]?.camDist ?? 9.2) : playerState.camDist;
     const cp = Math.cos(playerState.camPitch);
     const sp = Math.sin(playerState.camPitch);
     // Camera sits behind look target (+sin(camYaw), +cos(camYaw))
@@ -1372,7 +1387,7 @@ export async function createOpenWorldActors(options: {
     camera.lookAt(_lookVec);
   };
 
-  const findNearestEnterableCar = (maxD = 4.8): DrivableCarInstance | null => {
+  const findNearestEnterableCar = (maxD = 5.6): DrivableCarInstance | null => {
     let best: DrivableCarInstance | null = null;
     let bestD = maxD;
     for (const pc of parkedCars) {
@@ -1391,8 +1406,8 @@ export async function createOpenWorldActors(options: {
       const rightX = Math.cos(activeVehicle.yaw);
       const rightZ = -Math.sin(activeVehicle.yaw);
       const [ex, ez] = worldState.resolveCircle(
-        activeVehicle.x - rightX * 2.1,
-        activeVehicle.z - rightZ * 2.1,
+        activeVehicle.x - rightX * 2.45,
+        activeVehicle.z - rightZ * 2.45,
         0.4,
       );
       activeVehicle.speed = 0;
@@ -1409,7 +1424,7 @@ export async function createOpenWorldActors(options: {
     }
 
     // Check parked drivable cars first
-    const nearParked = findNearestEnterableCar(5.2);
+    const nearParked = findNearestEnterableCar(5.8);
     if (nearParked) {
       activeVehicle = nearParked;
       playerState.camYaw = nearParked.yaw;
@@ -1418,11 +1433,11 @@ export async function createOpenWorldActors(options: {
       return;
     }
 
-    // Or take a passing civilian traffic car within 6m
+    // Or take a passing civilian traffic car within 6.5m
     for (let i = 0; i < trafficCars.length; i++) {
       const tc = trafficCars[i];
       if (tc.type === 'police') continue;
-      if (Math.hypot(tc.x - playerState.x, tc.z - playerState.z) < 6.0) {
+      if (Math.hypot(tc.x - playerState.x, tc.z - playerState.z) < 6.5) {
         const yaw = Math.atan2(-tc.fx, -tc.fz);
         const type = tc.type;
         trafficCars.splice(i, 1);
@@ -1443,13 +1458,13 @@ export async function createOpenWorldActors(options: {
     const targetCar = activeVehicle ?? mainCar ?? parkedCars[0];
     if (!targetCar) return;
     const nearR = worldState.nearestRoad(playerState.x, playerState.z, 35);
-    let tx = playerState.x + 4.2;
-    let tz = playerState.z + 2.5;
+    let tx = playerState.x + 4.8;
+    let tz = playerState.z + 2.8;
     if (nearR) {
       tx = nearR.x;
       tz = nearR.z;
     }
-    const [rx, rz] = worldState.resolveCircle(tx, tz, 1.4, null);
+    const [rx, rz] = worldState.resolveCircle(tx, tz, 1.65, null);
     targetCar.x = rx;
     targetCar.z = rz;
     targetCar.y = worldState.groundAt(rx, rz);
@@ -1463,7 +1478,7 @@ export async function createOpenWorldActors(options: {
   };
 
   const teleportPlayer = (x: number, z: number, yaw?: number) => {
-    const [rx, rz] = worldState.resolveCircle(x, z, activeVehicle ? 1.4 : 0.4, null);
+    const [rx, rz] = worldState.resolveCircle(x, z, activeVehicle ? 1.65 : 0.4, null);
     const ry = worldState.groundAt(rx, rz);
     const ny = typeof yaw === 'number' ? yaw : playerState.yaw;
     playerState.x = rx;
@@ -1501,7 +1516,7 @@ export async function createOpenWorldActors(options: {
 
       refreshNearbyRoadGraph(focusX, focusZ);
       updateTraffic(dt, focusX, focusZ);
-      updatePedestrians(dt);
+      updatePedestrians(dt, focusX, focusZ);
 
       if (mode === 'garage') {
         // Keep garage showcase completely clear: no human or street cars inside/beside the garage
@@ -1542,12 +1557,12 @@ export async function createOpenWorldActors(options: {
     summonCarNearPlayer,
     teleportPlayer,
     getPlayerStatus: () => {
-      const nearCar = activeVehicle ?? findNearestEnterableCar(5.5);
+      const nearCar = activeVehicle ?? findNearestEnterableCar(5.8);
       const nearTraffic = !nearCar && !activeVehicle
         ? trafficCars.some(
             (tc) =>
               tc.type !== 'police' &&
-              Math.hypot(tc.x - playerState.x, tc.z - playerState.z) < 6.0,
+              Math.hypot(tc.x - playerState.x, tc.z - playerState.z) < 6.5,
           )
         : false;
       return {

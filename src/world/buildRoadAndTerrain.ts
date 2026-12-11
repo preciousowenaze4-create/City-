@@ -150,13 +150,18 @@ export function buildRoadAndTerrain(
     disposables.push(geo);
   };
 
-  // West / East / North / South District Corridor Connectors (outside 6288 tile [-582..1331, -433..1481])
+  // West / East / North / South District & OpenGeoWorld Sector Connectors
   addConnectorRoad(-3250, -180, 5300, STREET_WIDTH, 'ew'); // Links Davis West edge out to Arizona / Old Hwy / Diner
   addConnectorRoad(2250, 380, 1850, STREET_WIDTH, 'ew'); // Links Davis East edge to Emerald Metro & Hong Kong
   addConnectorRoad(180, -1950, 3050, STREET_WIDTH, 'ns'); // Links Davis North edge to North Metro / London / Cider
   addConnectorRoad(-320, 2180, 1450, STREET_WIDTH, 'ns'); // Links Davis South edge to New York / Spa Circuit
   addConnectorRoad(-4250, 780, 3100, STREET_WIDTH, 'ns'); // Links West Arizona Driving School <-> Bahrain Circuit
   addConnectorRoad(2320, 1900, 1100, STREET_WIDTH, 'ns'); // Links East districts <-> Spa Circuit
+  addConnectorRoad(3480, -100, 1550, STREET_WIDTH, 'ew'); // Links East districts -> East OpenGeoWorld Sector (Sacramento)
+  addConnectorRoad(180, -3720, 1680, STREET_WIDTH, 'ns'); // Links North Metro -> North OpenGeoWorld Sector (Paris)
+  addConnectorRoad(-320, 3450, 1750, STREET_WIDTH, 'ns'); // Links South Metro -> South OpenGeoWorld Sector (Tokyo)
+  addConnectorRoad(2750, -2850, 1450, STREET_WIDTH, 'ew'); // Links NE -> Northeast OpenGeoWorld Sector (London)
+  addConnectorRoad(3280, 2350, 1550, STREET_WIDTH, 'ew'); // Links SE -> Global OpenGeoWorld Sector (Live World City)
 
   // 3. Surrounding Pacific Ocean Horizon Plane
   const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.3, WORLD_HALF_EXTENT * 2.3);
