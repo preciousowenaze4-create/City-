@@ -62,33 +62,90 @@ export interface AdjacentSectorAnchor {
   color: string;
 }
 
-// Adjacent Real-World OpenGeoWorld City Sectors placed cleanly on open dry land
-// around Davis City (6288.json) & Supabase GLB districts, linked via highway connectors.
+// Adjacent Real-World OpenGeoWorld City Sectors (US, Nigeria, Europe, Asia) placed cleanly
+// on open dry land around Davis City & GTA district grid, linked via highway boulevards.
 export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
   {
     sectorId: 'ogw_east',
-    offsetX: 4250,
+    offsetX: 4350,
     offsetZ: -100,
-    radiusM: 560,
+    radiusM: 540,
     color: '#0ea5e9',
     defaultCity: {
       id: 'sacramento_us',
       name: 'Sacramento Downtown',
       country: 'United States',
-      region: 'North America',
+      region: 'Americas',
       lat: 38.5816,
       lon: -121.4944,
       color: '#0ea5e9',
       sectorId: 'ogw_east',
-      worldX: 4250,
+      worldX: 4350,
       worldZ: -100,
+    },
+  },
+  {
+    sectorId: 'ogw_nw',
+    offsetX: -3650,
+    offsetZ: -3450,
+    radiusM: 540,
+    color: '#2563eb',
+    defaultCity: {
+      id: 'nyc_us',
+      name: 'New York Midtown',
+      country: 'United States',
+      region: 'Americas',
+      lat: 40.7549,
+      lon: -73.984,
+      color: '#2563eb',
+      sectorId: 'ogw_nw',
+      worldX: -3650,
+      worldZ: -3450,
+    },
+  },
+  {
+    sectorId: 'ogw_global',
+    offsetX: 3750,
+    offsetZ: 2250,
+    radiusM: 540,
+    color: '#f59e0b',
+    defaultCity: {
+      id: 'lagos_ng',
+      name: 'Lagos Victoria Island',
+      country: 'Nigeria',
+      region: 'Africa',
+      lat: 6.4281,
+      lon: 3.4219,
+      color: '#f59e0b',
+      sectorId: 'ogw_global',
+      worldX: 3750,
+      worldZ: 2250,
+    },
+  },
+  {
+    sectorId: 'ogw_sw',
+    offsetX: -2050,
+    offsetZ: 3950,
+    radiusM: 540,
+    color: '#d97706',
+    defaultCity: {
+      id: 'abuja_ng',
+      name: 'Abuja Central',
+      country: 'Nigeria',
+      region: 'Africa',
+      lat: 9.0765,
+      lon: 7.3986,
+      color: '#d97706',
+      sectorId: 'ogw_sw',
+      worldX: -2050,
+      worldZ: 3950,
     },
   },
   {
     sectorId: 'ogw_north',
     offsetX: 180,
-    offsetZ: -4550,
-    radiusM: 560,
+    offsetZ: -4350,
+    radiusM: 540,
     color: '#8b5cf6',
     defaultCity: {
       id: 'paris_fr',
@@ -100,14 +157,14 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
       color: '#8b5cf6',
       sectorId: 'ogw_north',
       worldX: 180,
-      worldZ: -4550,
+      worldZ: -4350,
     },
   },
   {
     sectorId: 'ogw_south',
-    offsetX: -320,
+    offsetX: 180,
     offsetZ: 4350,
-    radiusM: 560,
+    radiusM: 540,
     color: '#ec4899',
     defaultCity: {
       id: 'tokyo_jp',
@@ -118,15 +175,15 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
       lon: 139.6917,
       color: '#ec4899',
       sectorId: 'ogw_south',
-      worldX: -320,
+      worldX: 180,
       worldZ: 4350,
     },
   },
   {
     sectorId: 'ogw_ne',
-    offsetX: 3450,
-    offsetZ: -2850,
-    radiusM: 560,
+    offsetX: 3350,
+    offsetZ: -2950,
+    radiusM: 540,
     color: '#10b981',
     defaultCity: {
       id: 'london_uk',
@@ -137,27 +194,8 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
       lon: -0.1276,
       color: '#10b981',
       sectorId: 'ogw_ne',
-      worldX: 3450,
-      worldZ: -2850,
-    },
-  },
-  {
-    sectorId: 'ogw_global',
-    offsetX: 4050,
-    offsetZ: 2350,
-    radiusM: 560,
-    color: '#f59e0b',
-    defaultCity: {
-      id: 'lagos_ng',
-      name: 'Lagos Victoria Island',
-      country: 'Nigeria',
-      region: 'Africa',
-      lat: 6.4281,
-      lon: 3.4219,
-      color: '#f59e0b',
-      sectorId: 'ogw_global',
-      worldX: 4050,
-      worldZ: 2350,
+      worldX: 3350,
+      worldZ: -2950,
     },
   },
 ];
@@ -167,7 +205,6 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
 export const WORLD_CITY_DIRECTORY: readonly OpenGeoWorldCityEntry[] = [
   ...ADJACENT_OGW_SECTORS.map((s) => s.defaultCity),
   // Africa
-  { id: 'abuja_ng', name: 'Abuja', country: 'Nigeria', region: 'Africa', lat: 9.0765, lon: 7.3986, color: '#f59e0b' },
   { id: 'ikeja_ng', name: 'Lagos Mainland', country: 'Nigeria', region: 'Africa', lat: 6.6018, lon: 3.3515, color: '#f59e0b' },
   { id: 'lekki_ng', name: 'Lekki Phase 1', country: 'Nigeria', region: 'Africa', lat: 6.4474, lon: 3.4723, color: '#f59e0b' },
   { id: 'port_harcourt_ng', name: 'Port Harcourt', country: 'Nigeria', region: 'Africa', lat: 4.8156, lon: 7.0498, color: '#f59e0b' },
@@ -187,7 +224,6 @@ export const WORLD_CITY_DIRECTORY: readonly OpenGeoWorldCityEntry[] = [
   { id: 'tunis_tn', name: 'Tunis', country: 'Tunisia', region: 'Africa', lat: 36.8065, lon: 10.1815, color: '#f59e0b' },
   { id: 'algiers_dz', name: 'Algiers', country: 'Algeria', region: 'Africa', lat: 36.7538, lon: 3.0588, color: '#f59e0b' },
   // North & South America
-  { id: 'nyc_us', name: 'New York Midtown', country: 'United States', region: 'Americas', lat: 40.7549, lon: -73.984, color: '#2563eb' },
   { id: 'los_angeles_us', name: 'Los Angeles Downtown', country: 'United States', region: 'Americas', lat: 34.0522, lon: -118.2437, color: '#2563eb' },
   { id: 'san_francisco_us', name: 'San Francisco Market St', country: 'United States', region: 'Americas', lat: 37.7897, lon: -122.4014, color: '#2563eb' },
   { id: 'chicago_us', name: 'Chicago Loop', country: 'United States', region: 'Americas', lat: 41.8781, lon: -87.6298, color: '#2563eb' },
@@ -500,23 +536,36 @@ function clipRingRect(ring: Vec2Tuple[], E: number): Vec2Tuple[] {
   return out;
 }
 
-function dedupeRing(pts: Vec2Tuple[]): Vec2Tuple[] {
+function dedupeRing(pts: Vec2Tuple[], minStep = 0.08): Vec2Tuple[] {
   const clean: Vec2Tuple[] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     const prev = clean[clean.length - 1];
-    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.08) {
+    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > minStep) {
       clean.push(p);
     }
   }
   if (clean.length > 1) {
     const first = clean[0];
     const last = clean[clean.length - 1];
-    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.08) {
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < minStep) {
       clean.pop();
     }
   }
   return clean;
+}
+
+function simplifyRing(pts: Vec2Tuple[], minStep = 1.1, maxPts = 32): Vec2Tuple[] {
+  let simplified = dedupeRing(pts, minStep);
+  if (simplified.length > maxPts) {
+    const stride = Math.ceil(simplified.length / maxPts);
+    const decimated: Vec2Tuple[] = [];
+    for (let i = 0; i < simplified.length; i += stride) {
+      decimated.push(simplified[i]);
+    }
+    simplified = decimated;
+  }
+  return simplified;
 }
 
 async function fetchTileBytes(z: number, x: number, y: number): Promise<ArrayBuffer | null> {
@@ -630,9 +679,20 @@ export async function streamOpenGeoWorldCity(options: {
   const trees: ProjectedTree[] = [];
   const heritagePts: Array<{ x: number; z: number; kind: string }> = [];
 
+  const MAX_BUILDINGS = 850;
+  const MAX_ROADS = 460;
+  const MAX_AREAS = 200;
   let nextId = Math.abs(Math.round(lat * 10000) * 131 + Math.round(lon * 10000)) % 900000 + 100000;
+  let yieldStart = performance.now();
+  const maybeYield = async () => {
+    if (performance.now() - yieldStart >= 8) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      yieldStart = performance.now();
+    }
+  };
 
   for (let ti = 0; ti < tileResults.length; ti++) {
+    await maybeYield();
     const { tx, ty, buf } = tileResults[ti];
     if (!buf) continue;
     const layers = decodeMvtTile(buf, wantedLayers);
@@ -662,11 +722,12 @@ export async function streamOpenGeoWorldCity(options: {
       }
     }
 
-    // Buildings
+    // Buildings (simplified & capped so super-dense skylines like Dubai never stall frame budget)
     const bLayer = layers.building;
-    if (bLayer) {
+    if (bLayer && buildings.length < MAX_BUILDINGS) {
       const toWorld = projectLayerPt(bLayer.extent);
-      for (let fi = 0; fi < bLayer.features.length; fi++) {
+      for (let fi = 0; fi < bLayer.features.length && buildings.length < MAX_BUILDINGS; fi++) {
+        if (fi % 80 === 79) await maybeYield();
         const f = bLayer.features[fi];
         if (f.type !== 3 || f.props.hide_3d) continue;
         const rawH = Number(f.props.render_height) || 0;
@@ -674,13 +735,15 @@ export async function streamOpenGeoWorldCity(options: {
         const h = rawH > minH ? rawH - minH : 0;
         const polys = mvtPolygons(f.geom);
 
-        for (let pi = 0; pi < polys.length; pi++) {
+        for (let pi = 0; pi < polys.length && buildings.length < MAX_BUILDINGS; pi++) {
           const clippedOuter = clipRingRect(polys[pi].outer, bLayer.extent);
           if (clippedOuter.length < 3 || Math.abs(polyArea(clippedOuter)) < 1) continue;
-          const worldOuter = ensureCCW(dedupeRing(clippedOuter.map(([px, py]) => toWorld(px, py))));
+          const worldOuter = ensureCCW(
+            simplifyRing(clippedOuter.map(([px, py]) => toWorld(px, py)), 1.1, 32),
+          );
           if (worldOuter.length < 3) continue;
           const area = Math.abs(polyArea(worldOuter));
-          if (area < 9) continue;
+          if (area < 12) continue;
 
           const bbox = bboxOf(worldOuter);
           const cx = (bbox.minX + bbox.maxX) * 0.5;
@@ -695,7 +758,7 @@ export async function streamOpenGeoWorldCity(options: {
           }
 
           const holes = polys[pi].holes
-            .map((hr) => dedupeRing(clipRingRect(hr, bLayer.extent).map(([px, py]) => toWorld(px, py))))
+            .map((hr) => simplifyRing(clipRingRect(hr, bLayer.extent).map(([px, py]) => toWorld(px, py)), 1.2, 24))
             .filter((hr) => hr.length >= 3);
 
           const colour = typeof f.props.colour === 'string' ? f.props.colour : undefined;
@@ -730,18 +793,20 @@ export async function streamOpenGeoWorldCity(options: {
     // Areas (water, landcover wood/grass, parks)
     const addAreas = (layerName: string, mapKind: (pr: Record<string, MvtPropVal>) => string | null) => {
       const L = layers[layerName];
-      if (!L) return;
+      if (!L || areas.length >= MAX_AREAS) return;
       const toWorld = projectLayerPt(L.extent);
-      for (let fi = 0; fi < L.features.length; fi++) {
+      for (let fi = 0; fi < L.features.length && areas.length < MAX_AREAS; fi++) {
         const f = L.features[fi];
         if (f.type !== 3) continue;
         const kind = mapKind(f.props);
         if (!kind) continue;
         const polys = mvtPolygons(f.geom);
-        for (let pi = 0; pi < polys.length; pi++) {
+        for (let pi = 0; pi < polys.length && areas.length < MAX_AREAS; pi++) {
           const clipped = clipRingRect(polys[pi].outer, L.extent);
           if (clipped.length < 3 || Math.abs(polyArea(clipped)) < 2) continue;
-          const worldOuter = ensureCCW(dedupeRing(clipped.map(([px, py]) => toWorld(px, py))));
+          const worldOuter = ensureCCW(
+            simplifyRing(clipped.map(([px, py]) => toWorld(px, py)), 1.8, 36),
+          );
           if (worldOuter.length < 3) continue;
           const bbox = bboxOf(worldOuter);
           const acx = (bbox.minX + bbox.maxX) * 0.5;
@@ -755,14 +820,14 @@ export async function streamOpenGeoWorldCity(options: {
             continue;
           }
           const holes = polys[pi].holes
-            .map((hr) => dedupeRing(clipRingRect(hr, L.extent).map(([px, py]) => toWorld(px, py))))
+            .map((hr) => simplifyRing(clipRingRect(hr, L.extent).map(([px, py]) => toWorld(px, py)), 2.0, 24))
             .filter((hr) => hr.length >= 3);
 
           areas.push({ k: kind, o: worldOuter, i: holes, bbox });
 
           if (kind === 'wood' || kind === 'grass') {
             const areaM2 = Math.abs(polyArea(worldOuter));
-            const treeGoal = Math.min(10, Math.floor(areaM2 / 1400));
+            const treeGoal = Math.min(8, Math.floor(areaM2 / 1500));
             for (let t = 0; t < treeGoal; t++) {
               const sA = hash01(nextId + t * 31);
               const sB = hash01(nextId + t * 73 + 11);
@@ -795,9 +860,10 @@ export async function streamOpenGeoWorldCity(options: {
 
     // Transportation (roads, paths)
     const T = layers.transportation;
-    if (T) {
+    if (T && roads.length < MAX_ROADS) {
       const toWorld = projectLayerPt(T.extent);
-      for (let fi = 0; fi < T.features.length; fi++) {
+      for (let fi = 0; fi < T.features.length && roads.length < MAX_ROADS; fi++) {
+        if (fi % 100 === 99) await maybeYield();
         const f = T.features[fi];
         if (f.type !== 2) continue;
         const pr = f.props;
@@ -817,12 +883,12 @@ export async function streamOpenGeoWorldCity(options: {
             : 'path';
         const roadName = typeof pr.name === 'string' && pr.name ? pr.name : `${city.name} St`;
 
-        for (let gi = 0; gi < f.geom.length; gi++) {
+        for (let gi = 0; gi < f.geom.length && roads.length < MAX_ROADS; gi++) {
           const line = f.geom[gi];
           if (line.length < 2) continue;
           const worldPts = line.map(([px, py]) => toWorld(px, py));
           const pieces = clipPolyline(worldPts, sectorRect);
-          for (let pi = 0; pi < pieces.length; pi++) {
+          for (let pi = 0; pi < pieces.length && roads.length < MAX_ROADS; pi++) {
             const seg = pieces[pi];
             if (seg.length < 2) continue;
             roads.push({

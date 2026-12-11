@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AmbientVoicesEngine, type VoiceCaption } from './ambientVoices';
 import { buildAtmosphere, type AtmosphereHandle, type WeatherMode } from './buildAtmosphere';
 import {
@@ -171,7 +170,7 @@ export class OpenWorldEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = this.isMobile
@@ -189,10 +188,48 @@ export class OpenWorldEngine {
 
     this.scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(50, 24, 16);
+    const envMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uTop: { value: new THREE.Color(0x2568cf) },
+        uHorizon: { value: new THREE.Color(0xb8dcf5) },
+        uGround: { value: new THREE.Color(0x6d7a55) },
+        uSunDir: { value: new THREE.Vector3(0.42, 0.86, 0.32).normalize() },
+        uSunColor: { value: new THREE.Color(0xfff4e0) },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vDir;
+        uniform vec3 uTop;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        void main() {
+          float y = vDir.y;
+          vec3 col = y >= 0.0
+            ? mix(uHorizon, uTop, pow(y, 0.55))
+            : mix(uHorizon, uGround, pow(-y, 0.45));
+          float s = max(dot(vDir, uSunDir), 0.0);
+          col += uSunColor * pow(s, 24.0) * 0.45;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const envSphere = new THREE.Mesh(envGeo, envMat);
+    envScene.add(envSphere);
+    this.envRT = pmremGenerator.fromScene(envScene, 0.02);
     this.scene.environment = this.envRT.texture;
-    roomEnv.dispose();
+    envGeo.dispose();
+    envMat.dispose();
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
@@ -598,9 +635,7 @@ export class OpenWorldEngine {
       return;
     }
     if (!e.repeat && !this.garageLocked) {
-      if (e.code === 'KeyF') {
-        this.enterOrExitVehicle();
-      } else if (e.code === 'KeyC') {
+      if (e.code === 'KeyC') {
         this.toggleFreeCam();
       }
     }
@@ -1033,9 +1068,9 @@ export class OpenWorldEngine {
       caption: this.caption,
       currentArea: this.currentArea,
       activeZone: this.activeZone,
-      inVehicle: pStatus?.inVehicle ?? false,
-      nearVehicle: pStatus?.nearVehicle ?? false,
-      vehicleLabel: pStatus?.vehicleLabel ?? 'Sports Coupe',
+      inVehicle: false,
+      nearVehicle: false,
+      vehicleLabel: '',
       speedKmh: pStatus?.speedKmh ?? 0,
       freeCam: this.freeCam,
       mapRevision: this.mapRevision,

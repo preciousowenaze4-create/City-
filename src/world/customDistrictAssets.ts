@@ -339,9 +339,9 @@ function sanitizeAndCollectMaterial(
     std.roughness = Math.min(std.roughness ?? 0.1, 0.12);
     std.metalness = Math.max(std.metalness ?? 0.1, 0.12);
     std.depthWrite = false;
-    std.envMapIntensity = 0.72;
+    std.envMapIntensity = 0.95;
   } else if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = 0.28;
+    std.envMapIntensity = 0.78;
   }
 
   const maxColorDim = isSoftwareGl || isIOS || isMobile ? 256 : 512;
@@ -931,9 +931,42 @@ async function parseAndBakeTemplate(
   let offsetX = 0;
   let offsetY = 0;
   let offsetZ = 0;
+
+  // Compute robust floorY ignoring deep stray foundation outliers (e.g. underground pipes/pilings)
+  const sampledY: number[] = [];
+  if (!overallBox.isEmpty()) {
+    let totalVerts = 0;
+    for (const bucket of buckets.values()) {
+      for (let g = 0; g < bucket.geos.length; g++) {
+        totalVerts += bucket.geos[g].attributes.position?.count ?? 0;
+      }
+    }
+    const stride = Math.max(1, Math.floor(totalVerts / 4000));
+    let seen = 0;
+    for (const bucket of buckets.values()) {
+      for (let g = 0; g < bucket.geos.length; g++) {
+        const pos = bucket.geos[g].attributes.position;
+        if (!pos) continue;
+        for (let k = 0; k < pos.count; k++) {
+          if (seen % stride === 0) sampledY.push(pos.getY(k));
+          seen++;
+        }
+      }
+    }
+  }
+  sampledY.sort((a, b) => a - b);
+  const p01Y =
+    sampledY.length >= 20
+      ? sampledY[Math.floor(sampledY.length * 0.01)]
+      : overallBox.min.y;
+  const robustMinY =
+    !overallBox.isEmpty() && Math.abs(p01Y - overallBox.min.y) > 4.0
+      ? p01Y
+      : overallBox.min.y;
+
   if (spec.centerMode === 'bboxMinY' && !overallBox.isEmpty()) {
     offsetX = -(overallBox.min.x + overallBox.max.x) * 0.5;
-    offsetY = -overallBox.min.y;
+    offsetY = -robustMinY;
     offsetZ = -(overallBox.min.z + overallBox.max.z) * 0.5;
   } else if (spec.centerMode === 'bboxZeroY' && !overallBox.isEmpty()) {
     offsetX = -(overallBox.min.x + overallBox.max.x) * 0.5;
@@ -952,7 +985,7 @@ async function parseAndBakeTemplate(
   } else if (spec.centerMode === 'russianCore' && !overallBox.isEmpty()) {
     const core = russianCoreBox.isEmpty() ? overallBox : russianCoreBox;
     offsetX = -(core.min.x + core.max.x) * 0.5;
-    offsetY = -overallBox.min.y;
+    offsetY = -robustMinY;
     offsetZ = -(core.min.z + core.max.z) * 0.5;
   }
 
@@ -1062,14 +1095,17 @@ async function parseAndBakeTemplate(
 function addLocalEdgeCompletionProps(
   group: THREE.Group,
   dedupeKey: string,
+  scale: number,
   disposables: Set<{ dispose: () => void }>,
 ): void {
+  const safeScale = Math.max(scale, 0.02);
+  const apronY = -0.015 / safeScale;
   const addApron = (w: number, d: number, x: number, y: number, z: number, color: number) => {
     const mat = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.88,
       metalness: 0.03,
-      envMapIntensity: 0.16,
+      envMapIntensity: 0.32,
     });
     const geo = new THREE.PlaneGeometry(w, d);
     geo.rotateX(-Math.PI / 2);
@@ -1082,97 +1118,67 @@ function addLocalEdgeCompletionProps(
   };
 
   if (dedupeKey === 'laundry_main') {
-    const roadMat = new THREE.MeshStandardMaterial({
-      color: 0x393d44,
-      roughness: 0.84,
-      metalness: 0.04,
-      envMapIntensity: 0.2,
-    });
-    const curbMat = new THREE.MeshStandardMaterial({
-      color: 0xc2b7a3,
-      roughness: 0.86,
-      metalness: 0.03,
-      envMapIntensity: 0.18,
-    });
-    const bridgeGeo = new THREE.PlaneGeometry(114, 14.8);
-    bridgeGeo.rotateX(-Math.PI / 2);
-    const bridge = new THREE.Mesh(bridgeGeo, roadMat);
-    bridge.position.set(174.5, -0.125, 4.85);
-    bridge.receiveShadow = true;
-
-    const curbGeo = new THREE.BoxGeometry(112, 0.26, 1.4);
-    const curbN = new THREE.Mesh(curbGeo, curbMat);
-    curbN.position.set(175.5, -0.02, -3.2);
-    curbN.receiveShadow = true;
-    const curbS = new THREE.Mesh(curbGeo, curbMat);
-    curbS.position.set(175.5, -0.02, 12.9);
-    curbS.receiveShadow = true;
-
-    group.add(bridge, curbN, curbS);
-    disposables.add(roadMat);
-    disposables.add(curbMat);
-    disposables.add(bridgeGeo);
-    disposables.add(curbGeo);
+    addApron(325, 240, 0, apronY, 0, 0x3b3f46);
   } else if (dedupeKey === 'diner') {
-    addApron(98, 12.0, 0, -0.095, 17.5, 0x3f434a);
+    addApron(92, 90, 0, apronY, 0, 0x3f434a);
   } else if (dedupeKey === 'laundry_props') {
-    addApron(96, 98, -16, -0.155, -8, 0x373b42);
+    addApron(112, 108, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'asian_city') {
-    addApron(22.5, 14.0, 0, -0.015, 0, 0x373b42);
+    addApron(22.5, 14.0, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'beautiful_city') {
-    addApron(20.5, 15.0, 0, -0.015, 0, 0x3a3e45);
+    addApron(20.5, 15.0, 0, apronY, 0, 0x3a3e45);
   } else if (dedupeKey === 'city_scene') {
-    addApron(118, 158, 0, -0.04, 0, 0x3b3f46);
+    addApron(118, 158, 0, apronY, 0, 0x3b3f46);
   } else if (dedupeKey === 'city_building') {
-    addApron(140, 176, 0, -0.05, 0, 0xc2b7a3);
+    addApron(140, 176, 0, apronY, 0, 0xc2b7a3);
   } else if (dedupeKey === 'art_gallery') {
-    addApron(40, 24, 0, -0.03, 0, 0xcabca6);
+    addApron(40, 24, 0, apronY, 0, 0xcabca6);
   } else if (dedupeKey === 'cider_house') {
-    addApron(9.5, 8.5, 0, -0.02, 0, 0x3b3f46);
+    addApron(9.5, 8.5, 0, apronY, 0, 0x3b3f46);
   } else if (dedupeKey === 'forest_night_road') {
-    addApron(19.6, 11.8, 0, -0.022, 0, 0x2f3339);
+    addApron(19.6, 11.8, 0, apronY, 0, 0x2f3339);
   } else if (dedupeKey === 'nfs_garage') {
-    addApron(0.56, 0.56, 0, -0.001, 0, 0x262930);
+    addApron(0.56, 0.56, 0, apronY, 0, 0x262930);
   } else if (dedupeKey === 'cobalt_loft') {
-    addApron(26, 26, 0, -0.03, 0, 0x393d44);
+    addApron(26, 26, 0, apronY, 0, 0x393d44);
   } else if (dedupeKey === 'loft_interior') {
-    addApron(44, 44, 0, -0.03, 0, 0xcabca6);
+    addApron(44, 44, 0, apronY, 0, 0xcabca6);
   } else if (dedupeKey === 'free_london_skyscraper') {
-    addApron(74, 74, 0, -0.04, 0, 0x3a3e45);
+    addApron(74, 74, 0, apronY, 0, 0x3a3e45);
   } else if (dedupeKey === 'courtyard_house') {
-    addApron(64, 52, 0, -0.03, 0, 0x454950);
+    addApron(64, 52, 0, apronY, 0, 0x454950);
   } else if (dedupeKey === 'industrial_study') {
-    addApron(82, 42, 0, -0.03, 0, 0x43464b);
+    addApron(82, 42, 0, apronY, 0, 0x43464b);
   } else if (dedupeKey === 'maple_lantern') {
-    addApron(165, 155, 0, -0.04, 0, 0x393d44);
+    addApron(165, 155, 0, apronY, 0, 0x393d44);
   } else if (dedupeKey === 'hongkong') {
-    addApron(120, 112, 0, -0.03, 0, 0x373b42);
+    addApron(120, 112, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'new_york_city') {
-    addApron(270, 215, 0, -0.03, 0, 0x363a41);
+    addApron(270, 215, 0, apronY, 0, 0x363a41);
   } else if (dedupeKey === 'london_city') {
-    addApron(780, 1220, 0, -10.5, 0, 0x373b42);
+    addApron(820, 1280, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'warhammer') {
-    addApron(9.5, 8.5, 0, -0.02, 0, 0x3b3f46);
+    addApron(9.5, 8.5, 0, apronY, 0, 0x3b3f46);
   } else if (dedupeKey === 'detective_office' || dedupeKey === 'detective_office_1') {
-    addApron(11.0, 9.0, 0, -0.02, 0, 0x3b3f46);
+    addApron(11.0, 9.0, 0, apronY, 0, 0x3b3f46);
   } else if (dedupeKey === 'street_city_8') {
-    addApron(22, 26, 0, -0.03, 0, 0x3b3f46);
+    addApron(22, 26, 0, apronY, 0, 0x3b3f46);
   } else if (dedupeKey === 'russian_apt') {
-    addApron(64, 42, 0, -0.04, 0, 0x383c43);
+    addApron(64, 42, 0, apronY, 0, 0x383c43);
   } else if (dedupeKey === 'pine_garden') {
-    addApron(12.5, 12.5, 0, -0.02, 0, 0x393d44);
+    addApron(12.5, 12.5, 0, apronY, 0, 0x393d44);
   } else if (dedupeKey === 'proc_city_5') {
-    addApron(272, 262, 0, -0.04, 0, 0x373b42);
+    addApron(272, 262, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'proc_city_3') {
-    addApron(162, 172, 0, -0.04, 0, 0x373b42);
+    addApron(162, 172, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'gas_station_lowpoly') {
-    addApron(30, 32, 0, -0.02, 0, 0x353940);
+    addApron(30, 32, 0, apronY, 0, 0x353940);
   } else if (dedupeKey === 'tower_building') {
-    addApron(16, 16, 0, -0.02, 0, 0x373b42);
+    addApron(16, 16, 0, apronY, 0, 0x373b42);
   } else if (dedupeKey === 'basalt_house' || dedupeKey === 'copperleaf_cottage') {
-    addApron(260, 260, 0, -0.04, 0, 0x393d44);
+    addApron(260, 260, 0, apronY, 0, 0x393d44);
   } else if (dedupeKey === 'walnut_gallery' || dedupeKey === 'onyx_gallery') {
-    addApron(105, 96, 0, -0.03, 0, 0x383c43);
+    addApron(105, 96, 0, apronY, 0, 0x383c43);
   } else if (dedupeKey === 'cpm_garage') {
     addApron(118, 108, 0, -0.04, 15, 0x353940);
   }
@@ -1194,42 +1200,45 @@ function createSkylineLodKit(textures?: WorldTextureSet): SkylineLodKit {
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 
   const tarMat = new THREE.MeshStandardMaterial({
-    map: textures?.urbanTarFloor ?? null,
-    color: textures ? 0xffffff : 0x373b42,
-    roughness: 0.88,
+    map: textures?.streetAsphalt ?? textures?.urbanTarFloor ?? null,
+    color: textures ? 0xdde2e8 : 0x3d424b,
+    roughness: 0.86,
     metalness: 0.04,
+    envMapIntensity: 0.35,
   });
   const glassMat = new THREE.MeshStandardMaterial({
     map: textures?.towerFacadeMap ?? null,
-    color: 0xaed2ed,
-    roughness: 0.25,
-    metalness: 0.55,
-    envMapIntensity: 0.6,
+    color: 0xc2def4,
+    roughness: 0.18,
+    metalness: 0.42,
+    envMapIntensity: 0.95,
   });
   const towerMat = new THREE.MeshStandardMaterial({
     map: textures?.towerFacadeMap ?? null,
-    color: 0xd8e4ef,
-    roughness: 0.36,
-    metalness: 0.44,
-    envMapIntensity: 0.45,
+    color: 0xe6eff7,
+    roughness: 0.3,
+    metalness: 0.35,
+    envMapIntensity: 0.78,
   });
   const mountainMat = new THREE.MeshStandardMaterial({
-    map: textures?.urbanTarFloor ?? null,
-    color: textures ? 0x8c877c : 0x4c4f54,
-    roughness: 0.92,
-    metalness: 0.03,
+    map: textures?.grassTerrain ?? null,
+    color: textures ? 0x99ab78 : 0x6d7a55,
+    roughness: 0.94,
+    metalness: 0.02,
+    envMapIntensity: 0.3,
   });
   const laneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, metalness: 0.05 });
 
-  const wallColors = [0xbcb4a6, 0x9aa4af, 0xbfa189, 0x5c948d, 0xa89787, 0xb88b72, 0x8e9aa6];
-  const roofColors = [0x9e4b38, 0x454e59, 0x6b4f3b, 0x35586c];
+  const wallColors = [0xd6cfc3, 0xb8c2cd, 0xd4b69e, 0x76aba4, 0xc3b4a4, 0xcfa48c, 0xadb8c4];
+  const roofColors = [0xb35c47, 0x56616e, 0x82634c, 0x456b82];
   const paletteMats = wallColors.map(
     (hex) =>
       new THREE.MeshStandardMaterial({
         map: textures?.stuccoWall ?? null,
         color: hex,
-        roughness: 0.82,
-        metalness: 0.05,
+        roughness: 0.78,
+        metalness: 0.06,
+        envMapIntensity: 0.58,
       }),
   );
   const roofMats = roofColors.map(
@@ -1237,8 +1246,9 @@ function createSkylineLodKit(textures?: WorldTextureSet): SkylineLodKit {
       new THREE.MeshStandardMaterial({
         map: idx === 0 ? textures?.clayRoofTiles ?? null : textures?.corrugatedMetal ?? null,
         color: idx === 0 && textures ? 0xffffff : hex,
-        roughness: 0.84,
-        metalness: 0.08,
+        roughness: 0.78,
+        metalness: 0.1,
+        envMapIntensity: 0.52,
       }),
   );
 
@@ -1275,7 +1285,7 @@ function createSkylineLodGroup(
   const cz = (spec.clearMinZ + spec.clearMaxZ) * 0.5;
   const spanX = Math.max(24, spec.clearMaxX - spec.clearMinX - 8);
   const spanZ = Math.max(24, spec.clearMaxZ - spec.clearMinZ - 8);
-  g.position.set(cx, 0.2, cz);
+  g.position.set(cx, 0.01, cz);
 
   const addBox = (
     w: number,
@@ -1459,7 +1469,7 @@ function instantiateDistrictGroup(
     }
   }
 
-  addLocalEdgeCompletionProps(group, spec.dedupeKey, localDisposables);
+  addLocalEdgeCompletionProps(group, spec.dedupeKey, spec.scale, localDisposables);
   return { spec, group, localDisposables, updateAnimation };
 }
 

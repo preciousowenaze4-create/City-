@@ -41,8 +41,8 @@ const _cMoonLight = new THREE.Color(0x93c5fd);
 const _cDaySun = new THREE.Color(0xffe9bf);
 const _cGoldenSun = new THREE.Color(0xffca7a);
 const _cSunsetSun = new THREE.Color(0xfb8532);
-const _cHemiDaySky = new THREE.Color(0x6db3f2);
-const _cHemiDayGround = new THREE.Color(0x6b553b);
+const _cHemiDaySky = new THREE.Color(0x8ec5ff);
+const _cHemiDayGround = new THREE.Color(0x6d7a55);
 
 export function buildAtmosphere(
   scene: THREE.Scene,
@@ -55,10 +55,10 @@ export function buildAtmosphere(
     depthWrite: false,
     fog: false,
     uniforms: {
-      uZenith: { value: new THREE.Color(0x1348b8) },
-      uHorizon: { value: new THREE.Color(0xa6d2f5) },
-      uSunDir: { value: new THREE.Vector3(0.4, 0.45, 0.3).normalize() },
-      uSunGlow: { value: new THREE.Color(0xffca7a) },
+      uZenith: { value: new THREE.Color(0x2262c9) },
+      uHorizon: { value: new THREE.Color(0xb8dcf5) },
+      uSunDir: { value: new THREE.Vector3(0.42, 0.86, 0.32).normalize() },
+      uSunGlow: { value: new THREE.Color(0xfff4e0) },
       uNightFactor: { value: 0 },
     },
     vertexShader: `
@@ -145,14 +145,14 @@ export function buildAtmosphere(
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
   scene.add(rainMesh);
 
-  // 4. Crisp Bright Midday Sunlight Rig (Sharp outdoor daylight contrast)
-  const hemiLight = new THREE.HemisphereLight(0x7cc4ff, 0x6f5b42, 0.78);
+  // 4. Crisp Bright Midday Sunlight Rig (Reference OpenWorld atmosphere contrast)
+  const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x6d7a55, 1.05);
   scene.add(hemiLight);
 
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xfff6e8, 2.85);
+  const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.75);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
   const shadowSize = isSoftwareGl || isMobile ? 1024 : 2048;
@@ -169,16 +169,16 @@ export function buildAtmosphere(
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x8ec5ff, 0.52);
+  const rimLight = new THREE.DirectionalLight(0x8ec5ff, 0.45);
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
-  const dayZenith = new THREE.Color(0x2867c9);
-  const dayHorizon = new THREE.Color(0xbce0f7);
-  const daySun = new THREE.Color(0xfff1dc);
+  const dayZenith = new THREE.Color(0x2262c9);
+  const dayHorizon = new THREE.Color(0xb8dcf5);
+  const daySun = new THREE.Color(0xfff4e0);
 
   scene.background = dayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xbce0f7, 0.000052);
+  scene.fog = new THREE.FogExp2(0xb8dcf5, 0.000038);
 
   const update = (
     _hour: number,
@@ -194,7 +194,7 @@ export function buildAtmosphere(
       onAtmosphereUpdate?: (daylight: number, storm: number) => void;
     },
   ) => {
-    // High crisp midday sun direction for sharp architectural silhouettes and textured asphalt
+    // High crisp midday sun direction for sharp architectural silhouettes and natural ground contrast
     const sunX = 0.42;
     const sunElev = 0.86;
     const sunZ = 0.32;
@@ -222,7 +222,7 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      scene.fog.density = 0.000052;
+      scene.fog.density = 0.000038;
     }
 
     starMat.opacity = 0;
@@ -230,15 +230,15 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = 2.15;
+    sunLight.intensity = 2.75;
 
     _hemiSky.copy(_cHemiDaySky);
     _hemiGround.copy(_cHemiDayGround);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = 0.84;
+    hemiLight.intensity = 1.05;
 
-    rimLight.intensity = 0.48;
+    rimLight.intensity = 0.45;
 
     cityMaterials.towerMaterial.emissiveIntensity = 0.08;
     cityMaterials.streetLampGlowMaterial.emissiveIntensity = 0.08;

@@ -277,7 +277,7 @@ const AREA_Y: Record<string, number> = {
 };
 
 const TINT = {
-  grass: new THREE.Color(0.92, 1.28, 0.72),
+  grass: new THREE.Color(0.95, 1.32, 0.76),
   wood: new THREE.Color(0.78, 1.0, 0.68),
   pitch: new THREE.Color(0.95, 1.35, 0.78),
   farm: new THREE.Color(1.32, 1.15, 0.78),
@@ -621,19 +621,48 @@ function buildBuildingsInto(
 
     let wallKey: OpenWorldMaterialKey = 'stucco';
     if (style === 'house') {
-      wallKey = r(1) < 0.56 ? 'siding' : r(1) < 0.8 ? 'stucco' : r(1) < 0.92 ? 'brick' : 'ogw_stone';
+      wallKey =
+        r(1) < 0.34
+          ? 'ogw_house'
+          : r(1) < 0.58
+            ? 'siding'
+            : r(1) < 0.78
+              ? 'ogw_render'
+              : r(1) < 0.9
+                ? 'ogw_brick'
+                : 'ogw_stone';
     } else if (style === 'shopfront') {
-      wallKey = r(1) < 0.34 ? 'ogw_shop' : r(1) < 0.62 ? 'brick' : r(1) < 0.82 ? 'brick_light' : 'ogw_stone';
+      wallKey =
+        r(1) < 0.25
+          ? 'ogw_shop'
+          : r(1) < 0.48
+            ? 'ogw_shop_alt'
+            : r(1) < 0.72
+              ? 'ogw_brick'
+              : r(1) < 0.88
+                ? 'brick_light'
+                : 'ogw_stone';
     } else if (style === 'apartments') {
-      wallKey = lay.levels >= 5 || lay.h >= 16
-        ? (r(1) < 0.62 ? 'ogw_modern' : 'ogw_stone')
-        : (r(1) < 0.36 ? 'ogw_stone' : r(1) < 0.68 ? 'stucco' : 'brick');
+      wallKey =
+        lay.levels >= 5 || lay.h >= 16
+          ? r(1) < 0.45
+            ? 'ogw_modern'
+            : r(1) < 0.8
+              ? 'ogw_modern_alt'
+              : 'ogw_stone'
+          : r(1) < 0.32
+            ? 'ogw_render'
+            : r(1) < 0.62
+              ? 'ogw_stone'
+              : r(1) < 0.85
+                ? 'ogw_brick'
+                : 'brick';
     } else if (style === 'civic') {
-      wallKey = r(1) < 0.45 ? 'ogw_stone' : r(1) < 0.78 ? 'concrete' : 'brick';
+      wallKey = r(1) < 0.45 ? 'ogw_stone' : r(1) < 0.78 ? 'ogw_render' : 'ogw_brick';
     } else if (style === 'warehouse') {
       wallKey = r(1) < 0.65 ? 'metal' : 'concrete';
     } else if (style === 'church') {
-      wallKey = r(1) < 0.6 ? 'ogw_stone' : 'brick';
+      wallKey = r(1) < 0.65 ? 'ogw_stone' : 'ogw_brick';
     } else if (style === 'shed') {
       wallKey = r(1) < 0.5 ? 'siding' : 'metal';
     }
@@ -641,9 +670,9 @@ function buildBuildingsInto(
     let wallCol = colorFromTag(b.colour);
     if (wallCol) {
       if (wallKey !== 'brick' && wallKey !== 'brick_light') wallKey = 'stucco';
-    } else if (wallKey === 'ogw_modern' || wallKey === 'ogw_stone' || wallKey === 'ogw_shop') {
-      const tintVal = 0.92 + r(2) * 0.14;
-      wallCol = new THREE.Color(tintVal, tintVal, tintVal);
+    } else if (wallKey.startsWith('ogw_')) {
+      const tintVal = 0.94 + r(2) * 0.12;
+      wallCol = new THREE.Color(tintVal, tintVal, tintVal * 0.98);
     } else if (PAINT_PALETTE[wallKey]) {
       wallCol = new THREE.Color(pickFrom(PAINT_PALETTE[wallKey], r(2)));
     } else {
@@ -657,15 +686,17 @@ function buildBuildingsInto(
       (style === 'shed' && r(3) < 0.6) ||
       (style === 'apartments' && b.area < 450 && lay.h < 15 && r(3) < 0.45);
     const roofKey: OpenWorldMaterialKey = pitched
-      ? r(4) < 0.45
-        ? 'shingles'
-        : r(4) < 0.75
+      ? r(4) < 0.32
+        ? 'ogw_tiles'
+        : r(4) < 0.64
           ? 'ogw_slate'
-          : 'clay_tiles'
+          : r(4) < 0.85
+            ? 'ogw_zinc'
+            : 'clay_tiles'
       : 'gravel';
-    const roofCol = roofKey === 'ogw_slate'
-      ? new THREE.Color(0.95, 0.96, 1.0)
-      : new THREE.Color(pickFrom(ROOF_PALETTE[roofKey], r(5)));
+    const roofCol = roofKey.startsWith('ogw_')
+      ? new THREE.Color(0.96, 0.97, 1.0)
+      : new THREE.Color(pickFrom(ROOF_PALETTE[roofKey] ?? ROOF_PALETTE.gravel, r(5)));
     const trimCol = TINT.trim;
     const doorCol = new THREE.Color(pickFrom(DOOR_COLORS, r(6)));
     const awningCol = new THREE.Color(pickFrom(AWNING_COLORS, r(7)));
@@ -763,7 +794,7 @@ function buildBuildingsInto(
     }
 
     // Facade windows, doors, shopfronts & awnings (modern photo-textured walls already display baked curtain-wall glass)
-    if (style === 'canopy' || wallKey === 'ogw_modern') continue;
+    if (style === 'canopy' || wallKey === 'ogw_modern' || wallKey === 'ogw_modern_alt') continue;
 
     let frontIdx = 0;
     let bestLen = 0;
@@ -1510,6 +1541,7 @@ export async function createOpenWorldState(options: {
       for (let cx = 0; cx < 2; cx++) {
         for (let cz = 0; cz < 2; cz++) {
           ensureOgwChunk(sector, cx, cz);
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         }
       }
       onMapDataUpdated?.();

@@ -22,19 +22,19 @@ export function buildRoadAndTerrain(
   const disposables: Array<{ dispose: () => void }> = [];
   const raceFloodMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // 1. Clean 14.4 km x 14.4 km Asphalt Land Base + Sandy Shoreline
+  // 1. Clean 14.4 km x 14.4 km Sunlit Green Earth Terrain + Sandy Shoreline
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
     WORLD_HALF_EXTENT * 2,
-    64,
-    64,
+    72,
+    72,
   );
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   const colorArray = new Float32Array(posAttr.count * 3);
   const sandMixArray = new Float32Array(posAttr.count);
 
-  const cBase = new THREE.Color(0xcbd1d8);
+  const cBase = new THREE.Color(0x8fa86b);
   const cSand = new THREE.Color(0xe6cf9e);
   const tmpCol = new THREE.Color();
 
@@ -42,7 +42,7 @@ export function buildRoadAndTerrain(
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
     const y = terrainHeightAt(x, z);
-    // Keep urban ground slightly below OpenWorld city tile chunks (0) so real streets sit crisply on top
+    // Keep surrounding continent slightly below city decks/roads (0.0) so paved roads and aprons sit cleanly above turf
     posAttr.setY(i, y >= 0 ? -0.05 : y);
 
     tmpCol.copy(cBase);
@@ -51,7 +51,7 @@ export function buildRoadAndTerrain(
     const coastR = sanAndreasCoastRadius(x, z);
     if (radial > coastR - 210) {
       sandMix = THREE.MathUtils.clamp((radial - (coastR - 180)) / 95, 0, 1);
-      tmpCol.lerp(cSand, sandMix * 0.72);
+      tmpCol.lerp(cSand, sandMix * 0.78);
     }
 
     sandMixArray[i] = sandMix;
@@ -64,18 +64,24 @@ export function buildRoadAndTerrain(
   terrainGeo.setAttribute('aSandMix', new THREE.BufferAttribute(sandMixArray, 1));
   terrainGeo.computeVertexNormals();
 
+  const terrainGrassTex = textures.grassTerrain.clone();
+  terrainGrassTex.repeat.set(540, 540);
+  terrainGrassTex.needsUpdate = true;
+
+  const terrainSandTex = textures.drySandTerrain.clone();
+  terrainSandTex.repeat.set(540, 540);
+  terrainSandTex.needsUpdate = true;
+
   const terrainMat = new THREE.MeshStandardMaterial({
-    map: textures.urbanTarFloor,
-    normalMap: textures.asphaltNormalMap,
-    normalScale: new THREE.Vector2(0.35, 0.35),
+    map: terrainGrassTex,
     vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.03,
-    envMapIntensity: 0.16,
+    roughness: 0.94,
+    metalness: 0.01,
+    envMapIntensity: 0.25,
   });
-  terrainMat.customProgramCacheKey = () => 'terrain-openworld-base-v2';
+  terrainMat.customProgramCacheKey = () => 'terrain-openworld-grass-v3';
   terrainMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSandMap = { value: textures.drySandTerrain };
+    shader.uniforms.uSandMap = { value: terrainSandTex };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -97,18 +103,18 @@ export function buildRoadAndTerrain(
       )
       .replace(
         'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
-        `vec4 sampledTar = texture2D( map, vMapUv );
+        `vec4 sampledGrass = texture2D( map, vMapUv );
         vec4 sampledSand = texture2D( uSandMap, vMapUv );
-        vec4 sampledDiffuseColor = mix( sampledTar, sampledSand, clamp( vSandMix, 0.0, 1.0 ) );`,
+        vec4 sampledDiffuseColor = mix( sampledGrass, sampledSand, clamp( vSandMix, 0.0, 1.0 ) );`,
       );
   };
 
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   root.add(terrain);
-  disposables.push(terrainGeo, terrainMat);
+  disposables.push(terrainGeo, terrainMat, terrainGrassTex, terrainSandTex);
 
-  // 2. Clean Connector Roads linking the Open-World City Tile out to User Supabase Districts
+  // 2. Clean GTA Boulevard Connectors linking Davis City, Districts, and OpenGeoWorld Hubs (US + Nigeria + Global)
   const roadNorTex = textures.asphaltNormalMap.clone();
   roadNorTex.repeat.set(160, 2);
   roadNorTex.needsUpdate = true;
@@ -150,18 +156,18 @@ export function buildRoadAndTerrain(
     disposables.push(geo);
   };
 
-  // West / East / North / South District & OpenGeoWorld Sector Connectors
-  addConnectorRoad(-3250, -180, 5300, STREET_WIDTH, 'ew'); // Links Davis West edge out to Arizona / Old Hwy / Diner
-  addConnectorRoad(2250, 380, 1850, STREET_WIDTH, 'ew'); // Links Davis East edge to Emerald Metro & Hong Kong
-  addConnectorRoad(180, -1950, 3050, STREET_WIDTH, 'ns'); // Links Davis North edge to North Metro / London / Cider
-  addConnectorRoad(-320, 2180, 1450, STREET_WIDTH, 'ns'); // Links Davis South edge to New York / Spa Circuit
-  addConnectorRoad(-4250, 780, 3100, STREET_WIDTH, 'ns'); // Links West Arizona Driving School <-> Bahrain Circuit
-  addConnectorRoad(2320, 1900, 1100, STREET_WIDTH, 'ns'); // Links East districts <-> Spa Circuit
-  addConnectorRoad(3480, -100, 1550, STREET_WIDTH, 'ew'); // Links East districts -> East OpenGeoWorld Sector (Sacramento)
-  addConnectorRoad(180, -3720, 1680, STREET_WIDTH, 'ns'); // Links North Metro -> North OpenGeoWorld Sector (Paris)
-  addConnectorRoad(-320, 3450, 1750, STREET_WIDTH, 'ns'); // Links South Metro -> South OpenGeoWorld Sector (Tokyo)
-  addConnectorRoad(2750, -2850, 1450, STREET_WIDTH, 'ew'); // Links NE -> Northeast OpenGeoWorld Sector (London)
-  addConnectorRoad(3280, 2350, 1550, STREET_WIDTH, 'ew'); // Links SE -> Global OpenGeoWorld Sector (Live World City)
+  // West / East / North / South GTA Arteries outside Davis City (-680..1420, -520..1520)
+  addConnectorRoad(-2815, -40, 4270, STREET_WIDTH, 'ew'); // Davis West (-680) -> West districts & Desert Proving Ground (-4950)
+  addConnectorRoad(2885, -40, 2930, STREET_WIDTH, 'ew'); // Davis East (1420) -> East Skyline & Sacramento Downtown (4350)
+  addConnectorRoad(275, -1850, 6150, STREET_WIDTH, 'ew'); // North Cross-Metro: SF Bay (-2800) <-> London <-> London Westminster (3350)
+  addConnectorRoad(675, 2250, 6150, STREET_WIDTH, 'ew'); // South Cross-Metro: West (-2400) <-> NYC / Spa <-> Lagos Victoria Island (3750)
+  addConnectorRoad(-1250, 200, 4600, STREET_WIDTH, 'ns'); // West N-S Boulevard (-2100..2500)
+  addConnectorRoad(-3650, -1025, 4850, STREET_WIDTH, 'ns'); // Outer West N-S Artery: New York Midtown NW (-3450) <-> Bahrain (1400)
+  addConnectorRoad(180, -2435, 3830, STREET_WIDTH, 'ns'); // Central North N-S Artery: Davis North (-520) -> Paris Central (-4350)
+  addConnectorRoad(180, 2935, 2830, STREET_WIDTH, 'ns'); // Central South N-S Artery: Davis South (1520) -> Tokyo Shinjuku (4350)
+  addConnectorRoad(2250, 25, 4450, STREET_WIDTH, 'ns'); // East N-S Boulevard (-2200..2250)
+  addConnectorRoad(3350, -350, 5200, STREET_WIDTH, 'ns'); // Outer East N-S Artery: London Westminster (-2950) <-> Lagos Link (2250)
+  addConnectorRoad(-2050, 3100, 1700, STREET_WIDTH, 'ns'); // Southwest Boulevard Spur -> Abuja Central Nigeria (3950)
 
   // 3. Surrounding Pacific Ocean Horizon Plane
   const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.3, WORLD_HALF_EXTENT * 2.3);

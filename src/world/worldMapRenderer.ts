@@ -121,7 +121,17 @@ function fillWorldRect(
   }
 }
 
-export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
+let cachedBaseCanvas: HTMLCanvasElement | null = null;
+let cachedBaseKey = '';
+
+function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
+  const key = openWorldData
+    ? `${openWorldData.tileSpan}_${openWorldData.buildings.length}_${openWorldData.roads.length}`
+    : 'none';
+  if (cachedBaseCanvas && cachedBaseKey === key) {
+    return cachedBaseCanvas;
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = MAP_CANVAS_SIZE;
   canvas.height = MAP_CANVAS_SIZE;
@@ -132,7 +142,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
   ctx.fillStyle = '#0c4a6e';
   ctx.fillRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
 
-  // Urban continent landmass + sandy beach border enclosing Open-World + OpenGeoWorld + GLB districts
+  // Sunlit green landmass + sandy beach border enclosing Open-World + OpenGeoWorld + GLB districts
   ctx.beginPath();
   const coastSteps = 220;
   for (let i = 0; i <= coastSteps; i++) {
@@ -146,7 +156,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
     else ctx.lineTo(px, py);
   }
   ctx.closePath();
-  ctx.fillStyle = '#2b313b';
+  ctx.fillStyle = '#4d6442';
   ctx.fill();
   ctx.lineWidth = worldDistToMapPx(80);
   ctx.strokeStyle = 'rgba(214, 184, 128, 0.55)';
@@ -154,25 +164,25 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
 
   // Highway corridors linking Davis Open-World, Supabase GLB districts, and OpenGeoWorld city sectors
   const roadCorridors: Array<[number, number, number, number]> = [
-    [-3250, -180, 5300, STREET_WIDTH],
-    [2250, 380, 1850, STREET_WIDTH],
-    [180, -1950, STREET_WIDTH, 3050],
-    [-320, 2180, STREET_WIDTH, 1450],
-    [-4250, 780, STREET_WIDTH, 3100],
-    [2320, 1900, STREET_WIDTH, 1100],
-    [3480, -100, 1550, STREET_WIDTH],
-    [180, -3720, STREET_WIDTH, 1680],
-    [-320, 3450, STREET_WIDTH, 1750],
-    [2750, -2850, 1450, STREET_WIDTH],
-    [3280, 2350, 1550, STREET_WIDTH],
+    [-2815, -40, 4270, STREET_WIDTH],
+    [2885, -40, 2930, STREET_WIDTH],
+    [275, -1850, 6150, STREET_WIDTH],
+    [675, 2250, 6150, STREET_WIDTH],
+    [-1250, 200, STREET_WIDTH, 4600],
+    [-3650, -1025, STREET_WIDTH, 4850],
+    [180, -2435, STREET_WIDTH, 3830],
+    [180, 2935, STREET_WIDTH, 2830],
+    [2250, 25, STREET_WIDTH, 4450],
+    [3350, -350, STREET_WIDTH, 5200],
+    [-2050, 3100, STREET_WIDTH, 1700],
   ];
 
-  ctx.fillStyle = '#8b8f96';
+  ctx.fillStyle = '#64748b';
   for (const [cx, cz, w, h] of roadCorridors) {
     fillWorldRect(ctx, cx, cz, w + 6, h + 6);
   }
 
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = '#e2e8f0';
   for (const [cx, cz, w, h] of roadCorridors) {
     fillWorldRect(ctx, cx, cz, w, h);
   }
@@ -192,8 +202,8 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
       const toTZ = (wz: number) => ((wz - r.minZ) / tileSpan) * tilePx;
       const toTPx = (m: number) => (m / tileSpan) * tilePx;
 
-      // Ground tile backdrop matching OpenWorld minimap.js
-      tCtx.fillStyle = '#d4d6d1';
+      // Ground tile backdrop matching sunlit green terrain
+      tCtx.fillStyle = '#a3b88c';
       tCtx.fillRect(0, 0, tilePx, tilePx);
 
       // Areas (parks, grass, water, parking, plazas)
@@ -208,12 +218,12 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
         tCtx.closePath();
         tCtx.fillStyle =
           a.k === 'water'
-            ? '#86c8e8'
+            ? '#74bce0'
             : a.k === 'parking'
-              ? '#c9cbcf'
+              ? '#c5c9cf'
               : a.k === 'plaza'
-                ? '#dad8d0'
-                : '#9bd17d';
+                ? '#dbd8cf'
+                : '#88c468';
         tCtx.fill();
       }
 
@@ -230,7 +240,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
           else tCtx.lineTo(px, pz);
         });
         tCtx.lineWidth = Math.max(1.8, toTPx(rd.hw * 2 + 2.2));
-        tCtx.strokeStyle = '#8b8f96';
+        tCtx.strokeStyle = '#64748b';
         tCtx.stroke();
       }
 
@@ -253,9 +263,9 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
         tCtx.stroke();
       }
 
-      // Authentic OpenWorld Building Footprints (#e4dccd fill + #b6ab9a outline)
-      tCtx.fillStyle = '#e4dccd';
-      tCtx.strokeStyle = '#b6ab9a';
+      // Authentic OpenWorld Building Footprints (#efe7d6 fill + #b6ab9a outline)
+      tCtx.fillStyle = '#efe7d6';
+      tCtx.strokeStyle = '#a89f8e';
       tCtx.lineWidth = 0.8;
       for (const b of buildings) {
         tCtx.beginPath();
@@ -281,6 +291,21 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
     }
   }
 
+  cachedBaseCanvas = canvas;
+  cachedBaseKey = key;
+  return canvas;
+}
+
+export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
+  const baseCanvas = buildStaticWorldBaseCanvas(openWorldData);
+  const canvas = document.createElement('canvas');
+  canvas.width = MAP_CANVAS_SIZE;
+  canvas.height = MAP_CANVAS_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.drawImage(baseCanvas, 0, 0);
+
   // Render adjacent & streamed OpenGeoWorld Real-Time Cities onto the joined map
   const streamedById = new Map<string, StreamedOpenGeoWorldSector>();
   if (openWorldData?.ogwSectors) {
@@ -292,8 +317,8 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
   for (const anchor of ADJACENT_OGW_SECTORS) {
     if (!streamedById.has(anchor.sectorId)) {
       ctx.save();
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+      ctx.fillStyle = 'rgba(136, 196, 104, 0.25)';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
       ctx.lineWidth = 1.2;
       const sx = worldToMapPx(anchor.offsetX - anchor.radiusM);
       const sz = worldToMapPx(anchor.offsetZ - anchor.radiusM);
@@ -315,7 +340,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
     ctx.rect(sx, sz, sw, sh);
     ctx.clip();
 
-    ctx.fillStyle = '#d4d6d1';
+    ctx.fillStyle = '#a3b88c';
     ctx.fillRect(sx, sz, sw, sh);
 
     for (const a of sec.areas) {
@@ -330,12 +355,12 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
       ctx.closePath();
       ctx.fillStyle =
         a.k === 'water'
-          ? '#86c8e8'
+          ? '#74bce0'
           : a.k === 'parking'
-            ? '#c9cbcf'
+            ? '#c5c9cf'
             : a.k === 'plaza'
-              ? '#dad8d0'
-              : '#9bd17d';
+              ? '#dbd8cf'
+              : '#88c468';
       ctx.fill();
     }
 
@@ -351,7 +376,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
         else ctx.lineTo(px, pz);
       });
       ctx.lineWidth = Math.max(1.4, worldDistToMapPx(rd.hw * 2 + 2.2));
-      ctx.strokeStyle = '#8b8f96';
+      ctx.strokeStyle = '#64748b';
       ctx.stroke();
     }
 
@@ -374,8 +399,8 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#e4dccd';
-    ctx.strokeStyle = '#b6ab9a';
+    ctx.fillStyle = '#efe7d6';
+    ctx.strokeStyle = '#a89f8e';
     ctx.lineWidth = 0.6;
     for (const b of sec.buildings) {
       if (b.outer.length < 3) continue;
@@ -417,10 +442,10 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
       ctx.fillStyle = 'rgba(132, 184, 106, 0.72)';
       fillWorldRect(ctx, cx, cz, w, h);
     } else if (ROAD_KEYS.has(d.dedupeKey)) {
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
       fillWorldRect(ctx, cx, cz, w, h);
     } else {
-      ctx.fillStyle = d.id === 'cpm_garage' ? 'rgba(239, 68, 68, 0.62)' : 'rgba(228, 220, 205, 0.85)';
+      ctx.fillStyle = d.id === 'cpm_garage' ? 'rgba(239, 68, 68, 0.72)' : 'rgba(239, 231, 214, 0.9)';
       fillWorldRect(ctx, cx, cz, w, h);
     }
   });

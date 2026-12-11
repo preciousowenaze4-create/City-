@@ -490,9 +490,16 @@ export type OpenWorldMaterialKey =
   | 'shingles'
   | 'clay_tiles'
   | 'ogw_modern'
+  | 'ogw_modern_alt'
   | 'ogw_stone'
+  | 'ogw_render'
+  | 'ogw_brick'
+  | 'ogw_house'
   | 'ogw_shop'
+  | 'ogw_shop_alt'
   | 'ogw_slate'
+  | 'ogw_tiles'
+  | 'ogw_zinc'
   | 'plain'
   | 'paint'
   | 'glass'
@@ -617,7 +624,7 @@ export function createOpenWorldMaterials(
     vertexColors: true,
     roughness: 0.14,
     metalness: 0.22,
-    envMapIntensity: 1.2,
+    envMapIntensity: 1.28,
   });
 
   const water = new THREE.MeshStandardMaterial({
@@ -672,10 +679,17 @@ export function createOpenWorldMaterials(
     metal: makeTextured('metal', 0.58, 0.85, 0),
     shingles: makeTextured('shingles', 0.9, 0.85, 0),
     clay_tiles: makeTextured('clay_tiles', 0.88, 0.85, 0),
-    ogw_modern: makeFacade('modern-1.jpg', 0.25, 0.32, 0.95),
-    ogw_stone: makeFacade('stone-1.jpg', 0.88, 0.02, 0.42),
-    ogw_shop: makeFacade('shop-2.jpg', 0.82, 0.05, 0.5),
-    ogw_slate: makeFacade('roof-slate.jpg', 0.86, 0.05, 0.45),
+    ogw_modern: makeFacade('modern-1.jpg', 0.32, 0.25, 0.95),
+    ogw_modern_alt: makeFacade('modern-3.jpg', 0.34, 0.22, 0.92),
+    ogw_stone: makeFacade('stone-1.jpg', 0.86, 0.02, 0.45),
+    ogw_render: makeFacade('render-2.jpg', 0.88, 0.02, 0.42),
+    ogw_brick: makeFacade('brick-2.jpg', 0.88, 0.02, 0.4),
+    ogw_house: makeFacade('house-render-1.jpg', 0.84, 0.03, 0.48),
+    ogw_shop: makeFacade('shop-2.jpg', 0.62, 0.05, 0.55),
+    ogw_shop_alt: makeFacade('shop-5.jpg', 0.62, 0.05, 0.55),
+    ogw_slate: makeFacade('roof-slate.jpg', 0.82, 0.06, 0.48),
+    ogw_tiles: makeFacade('roof-tiles.jpg', 0.82, 0.04, 0.45),
+    ogw_zinc: makeFacade('roof-zinc.jpg', 0.55, 0.25, 0.72),
     plain,
     paint,
     glass,
@@ -698,10 +712,17 @@ export function createOpenWorldMaterials(
     metal: 3,
     shingles: 1.6,
     clay_tiles: 1.4,
-    ogw_modern: 3.4,
-    ogw_stone: 3.0,
+    ogw_modern: 4.0,
+    ogw_modern_alt: 4.0,
+    ogw_stone: 3.4,
+    ogw_render: 3.2,
+    ogw_brick: 2.8,
+    ogw_house: 3.4,
     ogw_shop: 4.2,
+    ogw_shop_alt: 4.2,
     ogw_slate: 2.5,
+    ogw_tiles: 2.4,
+    ogw_zinc: 2.8,
     plain: 1,
     paint: 1,
     glass: 1,

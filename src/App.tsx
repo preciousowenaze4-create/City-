@@ -29,7 +29,7 @@ const INITIAL_STATS: WorldStats = {
   activeZone: 'cpm_garage',
   inVehicle: false,
   nearVehicle: false,
-  vehicleLabel: 'Sports Coupe',
+  vehicleLabel: '',
   speedKmh: 0,
   freeCam: false,
   mapRevision: 0,
@@ -101,14 +101,6 @@ export default function App() {
     engineRef.current?.setTouchControl(next);
   }, []);
 
-  const handleEnterOrExitVehicle = useCallback(() => {
-    engineRef.current?.enterOrExitVehicle();
-  }, []);
-
-  const handleSummonCar = useCallback(() => {
-    engineRef.current?.summonCarNearPlayer();
-  }, []);
-
   const handleToggleFreeCam = useCallback(() => {
     engineRef.current?.toggleFreeCam();
   }, []);
@@ -146,8 +138,6 @@ export default function App() {
           <TouchDriveHud
             stats={stats}
             onTouchChange={handleTouchChange}
-            onEnterOrExitVehicle={handleEnterOrExitVehicle}
-            onSummonCar={handleSummonCar}
             onToggleFreeCam={handleToggleFreeCam}
             onReturnToGarage={handleReturnToGarage}
           />
