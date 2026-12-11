@@ -259,14 +259,14 @@ export class OpenWorldEngine {
     if (this.garageLocked) {
       this.controls.enabled = true;
       this.controls.enablePan = false;
-      this.controls.rotateSpeed = 0.48;
+      this.controls.rotateSpeed = 0.45;
       this.controls.zoomSpeed = 0.55;
-      this.controls.minDistance = 32;
-      this.controls.maxDistance = 68;
-      this.controls.minAzimuthAngle = 2.48;
-      this.controls.maxAzimuthAngle = -2.48;
-      this.controls.minPolarAngle = 1.24;
-      this.controls.maxPolarAngle = 1.49;
+      this.controls.minDistance = 15;
+      this.controls.maxDistance = 33;
+      this.controls.minAzimuthAngle = 2.28;
+      this.controls.maxAzimuthAngle = -2.28;
+      this.controls.minPolarAngle = 1.28;
+      this.controls.maxPolarAngle = 1.50;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;

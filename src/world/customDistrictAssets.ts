@@ -356,7 +356,9 @@ function sanitizeAndCollectMaterial(
       tex.anisotropy = isIOS ? 1 : Math.min(maxAnisotropy, isMobile ? 2 : 8);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
+      if (tex.image) {
+        tex.needsUpdate = true;
+      }
       disposables.add(tex);
     }
   }
@@ -389,7 +391,9 @@ function sanitizeAndCollectMaterial(
     if (std.alphaMap) {
       downscaleTextureIfOversized(std.alphaMap, maxDataDim);
       std.alphaMap.anisotropy = 1;
-      std.alphaMap.needsUpdate = true;
+      if (std.alphaMap.image) {
+        std.alphaMap.needsUpdate = true;
+      }
       disposables.add(std.alphaMap);
     }
     mat.needsUpdate = true;
@@ -412,7 +416,9 @@ function sanitizeAndCollectMaterial(
       if (tex) {
         downscaleTextureIfOversized(tex, maxDataDim);
         tex.anisotropy = Math.min(maxAnisotropy, 4);
-        tex.needsUpdate = true;
+        if (tex.image) {
+          tex.needsUpdate = true;
+        }
         disposables.add(tex);
       }
     }
@@ -1401,7 +1407,7 @@ function createGarageDoorShowcaseController(
   openAction.clampWhenFinished = true;
   openAction.reset().play();
   // Start nearly fully open and glide to full open, then stay permanently open for CPM car showcase
-  mixer.update(Math.max(0, openClip.duration - 0.9));
+  mixer.update(Math.max(0, openClip.duration - 0.5));
 
   let settled = false;
 
