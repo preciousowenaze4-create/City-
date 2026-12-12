@@ -64,6 +64,9 @@ export interface WorldStats {
   nearVehicle: boolean;
   vehicleLabel: string;
   speedKmh: number;
+  rpm: number;
+  gearLabel: string;
+  wheelSteerRad: number;
   freeCam: boolean;
   mapRevision: number;
 }
@@ -161,11 +164,24 @@ export class OpenWorldEngine {
   private touchControl: TouchControlInput = {
     moveX: 0,
     moveY: 0,
+    steer: 0,
+    throttle: 0,
+    brake: false,
+    handbrake: false,
+    boost: false,
+    sportMode: false,
+    cruiseControl: false,
+    gear: 'D',
+    manualGear: 1,
+    driveCameraIdx: 0,
     sprint: false,
     jump: false,
-    brake: false,
-    boost: false,
   };
+
+  private showroomGroup: THREE.Group | null = null;
+  private showroomCurrentUrl: string | null = null;
+  private showroomLoadSeq = 0;
+  private showroomDraco: { dispose: () => void } | null = null;
 
   private clock = new THREE.Clock();
   private frameId = 0;
@@ -393,6 +409,21 @@ export class OpenWorldEngine {
     Object.assign(this.touchControl, next);
   }
 
+  public getDriveTelemetry(): {
+    speedKmh: number;
+    rpm: number;
+    gearLabel: string;
+    wheelSteerRad: number;
+  } {
+    const pStatus = this.openWorldActors?.getPlayerStatus();
+    return {
+      speedKmh: pStatus?.speedKmh ?? 0,
+      rpm: pStatus?.rpm ?? 850,
+      gearLabel: pStatus?.gearLabel ?? 'D1',
+      wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
+    };
+  }
+
   public enterOrExitVehicle(): void {
     this.unlockAudioOnGesture();
     this.openWorldActors?.enterOrExitVehicle();
@@ -422,15 +453,118 @@ export class OpenWorldEngine {
     this.isFlying = true;
   }
 
-  public resetGarageShowcase(): void {
+  public focusGarageView(index: number): void {
     this.unlockAudioOnGesture();
-    this.garageViewIdx = 0;
-    const view = GARAGE_SHOWCASE_VIEWS[0];
+    const len = GARAGE_SHOWCASE_VIEWS.length;
+    this.garageViewIdx = ((index % len) + len) % len;
+    const view = GARAGE_SHOWCASE_VIEWS[this.garageViewIdx];
     this.garageLocked = true;
     this.applyCameraControlConstraints();
     _camFlyPos.copy(view.position);
     _camFlyTarget.copy(view.target);
     this.isFlying = true;
+  }
+
+  public resetGarageShowcase(): void {
+    this.focusGarageView(0);
+  }
+
+  private disposeObject3DTree(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) {
+        mesh.geometry.dispose();
+      }
+      if (mesh.material) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          for (const value of Object.values(mat as unknown as Record<string, unknown>)) {
+            if (value && typeof value === 'object' && 'isTexture' in value) {
+              (value as THREE.Texture).dispose();
+            }
+          }
+          mat.dispose();
+        }
+      }
+    });
+  }
+
+  public clearShowroomCar(): void {
+    this.showroomLoadSeq += 1;
+    this.showroomCurrentUrl = null;
+    if (this.showroomGroup) {
+      this.scene.remove(this.showroomGroup);
+      this.disposeObject3DTree(this.showroomGroup);
+      this.showroomGroup = null;
+    }
+  }
+
+  public async previewShowroomCar(modelUrl: string | null): Promise<void> {
+    if (this.disposed) return;
+    if (!modelUrl || !modelUrl.trim()) {
+      this.clearShowroomCar();
+      return;
+    }
+    if (this.showroomCurrentUrl === modelUrl && this.showroomGroup) {
+      return;
+    }
+
+    const seq = ++this.showroomLoadSeq;
+    try {
+      const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
+        import('three/addons/loaders/GLTFLoader.js'),
+        import('three/addons/loaders/DRACOLoader.js'),
+      ]);
+      if (this.disposed || seq !== this.showroomLoadSeq) return;
+
+      const loader = new GLTFLoader();
+      if (!this.showroomDraco) {
+        const draco = new DRACOLoader();
+        draco.setDecoderPath('/draco/');
+        this.showroomDraco = draco;
+      }
+      loader.setDRACOLoader(
+        this.showroomDraco as unknown as InstanceType<typeof DRACOLoader>,
+      );
+
+      const gltf = await loader.loadAsync(modelUrl);
+      if (this.disposed || seq !== this.showroomLoadSeq) {
+        this.disposeObject3DTree(gltf.scene);
+        return;
+      }
+
+      this.clearShowroomCar();
+      this.showroomLoadSeq = seq;
+      this.showroomCurrentUrl = modelUrl;
+
+      const wrapper = new THREE.Group();
+      const model = gltf.scene;
+      model.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
+
+      wrapper.add(model);
+      wrapper.rotation.y = Math.PI * 0.18;
+      wrapper.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(wrapper);
+      const center = box.getCenter(new THREE.Vector3());
+      const bay = SAVED_GARAGE_CONFIG.bayEntry;
+      wrapper.position.set(
+        bay.x - center.x,
+        bay.y - box.min.y,
+        174 - center.z,
+      );
+
+      this.scene.add(wrapper);
+      this.showroomGroup = wrapper;
+    } catch {
+      // Ignore failed showroom load cleanly without crashing 3D viewport
+    }
   }
 
   public setOverlayVisible(visible: boolean): void {
@@ -1258,6 +1392,9 @@ export class OpenWorldEngine {
       nearVehicle: false,
       vehicleLabel: '',
       speedKmh: pStatus?.speedKmh ?? 0,
+      rpm: pStatus?.rpm ?? 850,
+      gearLabel: pStatus?.gearLabel ?? 'D1',
+      wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,
       mapRevision: this.mapRevision,
     });
@@ -1278,6 +1415,10 @@ export class OpenWorldEngine {
     dom.removeEventListener('pointerdown', this.unlockAudioOnGesture);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.clearShowroomCar();
+    this.showroomDraco?.dispose();
+    this.showroomDraco = null;
 
     this.voices.dispose();
     this.controls.dispose();

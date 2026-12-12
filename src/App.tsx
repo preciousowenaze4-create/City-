@@ -11,6 +11,7 @@ import {
 import type { TouchControlInput } from './world/openWorldActors';
 import type { OpenGeoWorldCityEntry } from './world/openGeoWorldTiles';
 import type { SpawnDestination } from './world/spawnCatalog';
+import { DEFAULT_DRIVE_CAPABILITIES } from './world/vehicleCapabilities';
 import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 
 const INITIAL_STATS: WorldStats = {
@@ -32,6 +33,9 @@ const INITIAL_STATS: WorldStats = {
   nearVehicle: false,
   vehicleLabel: '',
   speedKmh: 0,
+  rpm: 850,
+  gearLabel: 'D1',
+  wheelSteerRad: 0,
   freeCam: false,
   mapRevision: 0,
 };
@@ -44,6 +48,7 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [inGarageLobby, setInGarageLobby] = useState(true);
+  const [spawnLoadingVisible, setSpawnLoadingVisible] = useState(false);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -82,16 +87,22 @@ export default function App() {
 
   const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
     const engine = engineRef.current;
+    setSpawnLoadingVisible(true);
     engine?.unlockAudioOnGesture();
+    engine?.clearShowroomCar();
     engine?.setGarageLocked(false);
     setInGarageLobby(false);
-    if (!engine) return;
 
-    if (dest.kind === 'zone') {
-      engine.flyToZone(dest.zoneId);
-    } else if (dest.kind === 'coords') {
-      engine.flyToCoordinates(dest.x, dest.z);
+    if (engine) {
+      if (dest.kind === 'zone') {
+        engine.flyToZone(dest.zoneId);
+      } else if (dest.kind === 'coords') {
+        engine.flyToCoordinates(dest.x, dest.z);
+      }
     }
+
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+    setSpawnLoadingVisible(false);
   }, []);
 
   const handleReturnToGarage = useCallback(() => {
@@ -153,9 +164,12 @@ export default function App() {
             onSelectWorldCity={handleSelectWorldCity}
           />
           <TouchDriveHud
+            engineRef={engineRef}
             stats={stats}
+            capabilities={DEFAULT_DRIVE_CAPABILITIES}
             onTouchChange={handleTouchChange}
             onToggleFreeCam={handleToggleFreeCam}
+            onToggleVoices={handleToggleVoices}
             onReturnToGarage={handleReturnToGarage}
           />
         </>
@@ -165,6 +179,19 @@ export default function App() {
 
       {!loadingDismissed && !errorMessage && (
         <LoadingScreen stats={stats} onEnter={handleEnterWorld} />
+      )}
+
+      {/* Clean Black Loading Board shown when launching into a selected city/spawn */}
+      {spawnLoadingVisible && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black text-white select-none"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="font-display text-2xl sm:text-3xl font-bold tracking-[0.2em] uppercase text-white">
+            Loading...
+          </span>
+        </div>
       )}
 
       {contextLost && (

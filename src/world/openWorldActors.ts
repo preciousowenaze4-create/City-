@@ -1,15 +1,24 @@
 import * as THREE from 'three';
 import { angleDelta, clamp, damp } from './openWorldGeo';
 import type { OpenWorldStateHandle } from './openWorldState';
+import type { GearMode } from './vehicleCapabilities';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
 
 export interface TouchControlInput {
-  moveX: number; // -1..1 (strafe/turn)
+  moveX: number; // -1..1
   moveY: number; // -1..1 (+1 forward, -1 backward)
+  steer: number; // -1..1 (-1 full left, +1 full right)
+  throttle: number; // 0..1 accelerator pedal
+  brake: boolean; // brake pedal
+  handbrake: boolean; // handbrake latch
+  boost: boolean; // nitrous / sport burst
+  sportMode: boolean; // sport gear tuning
+  cruiseControl: boolean; // hold cruise speed
+  gear: GearMode; // P, R, N, D, M
+  manualGear: number; // 1..6 when gear === 'M'
+  driveCameraIdx: number; // 0 chase, 1 far chase, 2 hood view
   sprint: boolean;
   jump: boolean;
-  brake: boolean;
-  boost: boolean;
 }
 
 export interface PlayerActorStatus {
@@ -17,6 +26,9 @@ export interface PlayerActorStatus {
   nearVehicle: boolean;
   vehicleLabel: string;
   speedKmh: number;
+  rpm: number;
+  gearLabel: string;
+  wheelSteerRad: number;
   x: number;
   z: number;
   yaw: number;
@@ -61,6 +73,8 @@ export interface OpenWorldActorsHandle {
 
 const EMPTY_TRAFFIC: readonly TrafficDotInfo[] = [];
 
+const MAX_FRONT_STEER_RAD = (32 * Math.PI) / 180;
+
 export async function createOpenWorldActors(options: {
   worldState: OpenWorldStateHandle;
   maxAnisotropy: number;
@@ -81,10 +95,14 @@ export async function createOpenWorldActors(options: {
     z: outsidePt.z as number,
     vy: 0,
     yaw: Math.PI,
-    speed: 0,
+    speed: 0, // signed m/s (+ forward, - reverse)
+    rpm: 850,
+    gearLabel: 'D1',
+    wheelSteerRad: 0,
+    cruiseTargetSpeed: 0,
     grounded: true,
     camYaw: Math.PI,
-    camPitch: 0.2,
+    camPitch: 0.16,
     camDist: 6.4,
   };
 
@@ -107,7 +125,7 @@ export async function createOpenWorldActors(options: {
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
     explorerState.camYaw -= dx * 0.0055;
-    explorerState.camPitch = clamp(explorerState.camPitch + dy * 0.0045, -0.18, 1.15);
+    explorerState.camPitch = clamp(explorerState.camPitch + dy * 0.0045, -0.14, 1.15);
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -135,60 +153,160 @@ export async function createOpenWorldActors(options: {
     keys: Record<string, boolean>,
     touch: TouchControlInput,
   ) => {
-    let inX = touch.moveX;
-    let inY = touch.moveY;
-    if (keys['KeyW'] || keys['ArrowUp']) inY += 1;
-    if (keys['KeyS'] || keys['ArrowDown']) inY -= 1;
-    if (keys['KeyD'] || keys['ArrowRight']) inX += 1;
-    if (keys['KeyA'] || keys['ArrowLeft']) inX -= 1;
+    // Keyboard + Steering Wheel combined directly with ZERO lag
+    const keySteer =
+      (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
+      (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+    const steerInput = clamp(touch.steer + keySteer + touch.moveX * 0.9, -1, 1);
 
-    const mag = Math.hypot(inX, inY);
-    if (mag > 1) {
-      inX /= mag;
-      inY /= mag;
+    // Front wheel physical angle follows steering wheel instantaneously (0ms lag)
+    explorerState.wheelSteerRad = steerInput * MAX_FRONT_STEER_RAD;
+
+    const keyThrottle = keys['KeyW'] || keys['ArrowUp'] ? 1 : 0;
+    const keyBrake = Boolean(keys['KeyS'] || keys['ArrowDown']);
+    const throttleInput = clamp(
+      Math.max(touch.throttle, Math.max(0, touch.moveY), keyThrottle),
+      0,
+      1,
+    );
+    const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake;
+    const handbrakeInput = touch.handbrake || Boolean(keys['Space']);
+
+    const sportFactor = touch.sportMode ? 1.25 : 1.0;
+    const boostFactor = touch.boost ? 1.55 : 1.0;
+    const topForwardSpeed = 58 * sportFactor * (touch.boost ? 1.22 : 1.0); // ~208–260 km/h scaled open world
+    const topReverseSpeed = 16;
+
+    // Speed-sensitive steering yaw rate
+    const absSpeed = Math.abs(explorerState.speed);
+    if (Math.abs(steerInput) > 0.01) {
+      const forwardSign = explorerState.speed >= -0.25 ? 1 : -1;
+      const moveScale = absSpeed > 0.25 ? clamp(absSpeed / 4.5, 0.35, 1.35) : 0.72;
+      const steerRate = 1.95 * moveScale * forwardSign;
+      // Right (+1) turns yaw clockwise (-), Left (-1) turns yaw counter-clockwise (+)
+      const deltaYaw = -steerInput * steerRate * dt;
+      explorerState.yaw += deltaYaw;
+      if (lookPointerId === null) {
+        explorerState.camYaw += deltaYaw;
+      }
     }
 
-    const sprinting =
-      touch.sprint || Boolean(keys['ShiftLeft'] || keys['ShiftRight']) || mag > 0.85;
-    const maxSpeed = sprinting ? 14.0 : 6.4;
+    // Re-center chase camera gently behind heading when not dragging look
+    if (lookPointerId === null && (absSpeed > 0.8 || Math.abs(steerInput) > 0.02)) {
+      explorerState.camYaw +=
+        angleDelta(explorerState.camYaw, explorerState.yaw) * (1 - Math.exp(-7.5 * dt));
+    }
 
-    const sinC = Math.sin(explorerState.camYaw);
-    const cosC = Math.cos(explorerState.camYaw);
-    const fwdX = -sinC;
-    const fwdZ = -cosC;
-    const rightX = cosC;
-    const rightZ = -sinC;
+    // Drivetrain / Gear simulation (P, R, N, D, M)
+    const activeGear = touch.gear;
+    let targetGearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
 
-    const wishX = fwdX * inY + rightX * inX;
-    const wishZ = fwdZ * inY + rightZ * inX;
-    const wishLen = Math.hypot(wishX, wishZ);
-
-    if (wishLen > 0.05) {
-      const targetYaw = Math.atan2(-wishX, -wishZ);
-      explorerState.yaw +=
-        angleDelta(explorerState.yaw, targetYaw) * (1 - Math.exp(-12 * dt));
-      explorerState.speed = damp(
-        explorerState.speed,
-        maxSpeed * Math.min(1, wishLen),
-        10,
-        dt,
-      );
+    if (handbrakeInput) {
+      explorerState.speed = damp(explorerState.speed, 0, 9.5, dt);
+      explorerState.cruiseTargetSpeed = 0;
+    } else if (activeGear === 'P' || activeGear === 'N') {
+      explorerState.speed = damp(explorerState.speed, 0, 2.2, dt);
+      explorerState.cruiseTargetSpeed = 0;
+    } else if (activeGear === 'R') {
+      if (brakeInput) {
+        explorerState.speed = damp(explorerState.speed, 0, 10.5, dt);
+      } else if (throttleInput > 0.02) {
+        explorerState.speed = Math.max(
+          -topReverseSpeed,
+          explorerState.speed - 24 * throttleInput * dt,
+        );
+      } else {
+        explorerState.speed = damp(explorerState.speed, 0, 2.0, dt);
+      }
     } else {
-      explorerState.speed = damp(explorerState.speed, 0, 12, dt);
+      // D (Automatic) or M (Manual 1..6)
+      const manualTopRatio =
+        activeGear === 'M' ? clamp(0.24 + (touch.manualGear - 1) * 0.16, 0.24, 1.05) : 1.0;
+      const gearMaxSpeed = topForwardSpeed * manualTopRatio;
+
+      if (brakeInput) {
+        explorerState.cruiseTargetSpeed = 0;
+        if (explorerState.speed > 0.2) {
+          explorerState.speed = Math.max(0, explorerState.speed - 36 * dt);
+        } else {
+          // Slight creep brake hold at 0
+          explorerState.speed = damp(explorerState.speed, 0, 12, dt);
+        }
+      } else if (throttleInput > 0.02) {
+        const accel = 22 * sportFactor * boostFactor * throttleInput;
+        explorerState.speed = Math.min(gearMaxSpeed, explorerState.speed + accel * dt);
+        if (touch.cruiseControl) {
+          explorerState.cruiseTargetSpeed = explorerState.speed;
+        }
+      } else if (touch.cruiseControl && explorerState.speed > 2.5) {
+        if (explorerState.cruiseTargetSpeed < 2.5) {
+          explorerState.cruiseTargetSpeed = explorerState.speed;
+        }
+        explorerState.speed = damp(
+          explorerState.speed,
+          explorerState.cruiseTargetSpeed,
+          2.5,
+          dt,
+        );
+      } else {
+        explorerState.cruiseTargetSpeed = 0;
+        explorerState.speed = damp(explorerState.speed, 0, 1.4, dt);
+      }
     }
 
+    // Live Speedometer km/h + Analog Tachometer RPM calculation
+    const speedKmh = Math.abs(explorerState.speed) * 3.6;
+    let targetRpm = 850;
+    if (activeGear === 'P' || activeGear === 'N') {
+      targetRpm = 850 + throttleInput * 6400 + (touch.boost ? 500 : 0);
+    } else if (activeGear === 'R') {
+      targetRpm = 900 + (speedKmh / 55) * 4800 + throttleInput * 1100;
+    } else if (activeGear === 'M') {
+      const g = clamp(touch.manualGear, 1, 6);
+      const gearSpeedBand = g * 34;
+      const ratio = clamp(speedKmh / gearSpeedBand, 0, 1.12);
+      targetRpm = 950 + ratio * 6500 + throttleInput * 450;
+      targetGearLabel = String(g);
+    } else {
+      // Automatic 6-speed shift curve
+      const autoGear =
+        speedKmh < 24
+          ? 1
+          : speedKmh < 54
+            ? 2
+            : speedKmh < 92
+              ? 3
+              : speedKmh < 136
+                ? 4
+                : speedKmh < 184
+                  ? 5
+                  : 6;
+      const bandTop = autoGear * 36;
+      const bandLow = (autoGear - 1) * 24;
+      const bandFrac = clamp((speedKmh - bandLow) / Math.max(18, bandTop - bandLow), 0, 1);
+      targetRpm = 920 + bandFrac * 5600 + throttleInput * 950 + (touch.sportMode ? 480 : 0);
+      targetGearLabel = `D${autoGear}`;
+    }
+
+    explorerState.rpm = damp(explorerState.rpm, clamp(targetRpm, 820, 7950), 14, dt);
+    explorerState.gearLabel = targetGearLabel;
+
+    // Move along world heading with collision resolution
     const moveX = -Math.sin(explorerState.yaw) * explorerState.speed * dt;
     const moveZ = -Math.cos(explorerState.yaw) * explorerState.speed * dt;
     const [rx, rz] = worldState.resolveCircle(
       explorerState.x + moveX,
       explorerState.z + moveZ,
-      0.4,
+      0.7,
     );
+    if (Math.hypot(rx - (explorerState.x + moveX), rz - (explorerState.z + moveZ)) > 0.22) {
+      explorerState.speed *= 0.45;
+    }
     explorerState.x = rx;
     explorerState.z = rz;
 
     const groundY = worldState.groundAt(explorerState.x, explorerState.z);
-    if ((touch.jump || keys['Space']) && explorerState.grounded) {
+    if (touch.jump && explorerState.grounded) {
       explorerState.vy = 6.2;
       explorerState.grounded = false;
     }
@@ -201,17 +319,34 @@ export async function createOpenWorldActors(options: {
     }
   };
 
-  const updateCamera = (dt: number, camera: THREE.PerspectiveCamera) => {
-    _lookVec.set(explorerState.x, explorerState.y + 1.65, explorerState.z);
+  const updateCamera = (
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    touch: TouchControlInput,
+  ) => {
+    const camMode = ((touch.driveCameraIdx % 3) + 3) % 3;
+    const eyeHeight = camMode === 2 ? 1.32 : 1.7;
+    const targetDist = camMode === 2 ? 0.35 : camMode === 1 ? 10.5 : explorerState.camDist;
 
-    const dist = explorerState.camDist;
+    _lookVec.set(explorerState.x, explorerState.y + eyeHeight, explorerState.z);
+
+    if (camMode === 2) {
+      // Hood / windshield driver view
+      const aheadX = _lookVec.x - Math.sin(explorerState.camYaw) * 14;
+      const aheadZ = _lookVec.z - Math.cos(explorerState.camYaw) * 14;
+      _camTargetPos.set(_lookVec.x, _lookVec.y, _lookVec.z);
+      camera.position.lerp(_camTargetPos, 1 - Math.exp(-18 * dt));
+      camera.lookAt(aheadX, _lookVec.y - 0.35, aheadZ);
+      return;
+    }
+
     const cp = Math.cos(explorerState.camPitch);
     const sp = Math.sin(explorerState.camPitch);
-    const camX = _lookVec.x + Math.sin(explorerState.camYaw) * cp * dist;
-    const camZ = _lookVec.z + Math.cos(explorerState.camYaw) * cp * dist;
+    const camX = _lookVec.x + Math.sin(explorerState.camYaw) * cp * targetDist;
+    const camZ = _lookVec.z + Math.cos(explorerState.camYaw) * cp * targetDist;
     const camY = Math.max(
-      _lookVec.y + sp * dist,
-      worldState.groundAt(camX, camZ) + 0.7,
+      _lookVec.y + sp * targetDist,
+      worldState.groundAt(camX, camZ) + 0.8,
     );
 
     _camTargetPos.set(camX, camY, camZ);
@@ -220,7 +355,7 @@ export async function createOpenWorldActors(options: {
   };
 
   const teleportPlayer = (x: number, z: number, yaw?: number) => {
-    const [rx, rz] = worldState.resolveCircle(x, z, 0.4, null);
+    const [rx, rz] = worldState.resolveCircle(x, z, 0.7, null);
     const ry = worldState.groundAt(rx, rz);
     const ny = typeof yaw === 'number' ? yaw : explorerState.yaw;
     explorerState.x = rx;
@@ -228,6 +363,7 @@ export async function createOpenWorldActors(options: {
     explorerState.z = rz;
     explorerState.vy = 0;
     explorerState.speed = 0;
+    explorerState.rpm = 850;
     explorerState.yaw = ny;
     explorerState.camYaw = ny;
   };
@@ -239,7 +375,7 @@ export async function createOpenWorldActors(options: {
       currentMode = mode;
       if (mode !== 'play') return;
       updateExplorerMotion(dt, keys, touch);
-      updateCamera(dt, camera);
+      updateCamera(dt, camera, touch);
     },
     setActiveCameraPose: (out, camera) => {
       if (currentMode === 'play') {
@@ -257,7 +393,10 @@ export async function createOpenWorldActors(options: {
       inVehicle: false,
       nearVehicle: false,
       vehicleLabel: '',
-      speedKmh: Math.round(explorerState.speed * 3.6),
+      speedKmh: Math.round(Math.abs(explorerState.speed) * 3.6),
+      rpm: Math.round(explorerState.rpm),
+      gearLabel: explorerState.gearLabel,
+      wheelSteerRad: explorerState.wheelSteerRad,
       x: explorerState.x,
       z: explorerState.z,
       yaw: explorerState.yaw,

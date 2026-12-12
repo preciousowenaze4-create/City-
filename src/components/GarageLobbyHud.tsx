@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronLeft,
   Compass,
   Crown,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { SpawnDestination } from '../world/spawnCatalog';
+import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
 
 export type LobbyPanelId =
@@ -182,20 +184,45 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 }) => {
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
   const [startFlowOpen, setStartFlowOpen] = useState(false);
+  const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars'>('main');
+
+  const handleTopLeftClick = () => {
+    if (lobbyView === 'new_cars') {
+      setLobbyView('garage');
+      return;
+    }
+    if (lobbyView === 'garage') {
+      engineRef.current?.clearShowroomCar();
+      onResetGarageCamera();
+      setLobbyView('main');
+      return;
+    }
+    setActivePanel((p) => (p === 'settings' ? null : 'settings'));
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
-      {/* CPM Top White Navigation Bar matching IMG_6100 (hidden while mode/spawn selector is open) */}
+      {/* CPM Top White Navigation Bar (preserved across Main, Garage, and New Cars) */}
       {!startFlowOpen && (
       <header className="pointer-events-auto fixed top-0 inset-x-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
-        {/* Left Blue Square Settings Button */}
+        {/* Left Blue Square Settings / Back Button */}
         <button
           type="button"
-          onClick={() => setActivePanel((p) => (p === 'settings' ? null : 'settings'))}
-          aria-label="Garage settings"
+          onClick={handleTopLeftClick}
+          aria-label={
+            lobbyView === 'new_cars'
+              ? 'Back to garage'
+              : lobbyView === 'garage'
+                ? 'Back to lobby'
+                : 'Garage settings'
+          }
           className="flex h-full w-11 sm:w-12 shrink-0 items-center justify-center bg-[#135b8d] text-white transition-colors hover:bg-[#0f4a73] active:brightness-90"
         >
-          <Settings className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2]" />
+          {lobbyView === 'main' ? (
+            <Settings className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2]" />
+          ) : (
+            <ChevronLeft className="h-6 w-6 sm:h-7 sm:w-7 stroke-[2.6]" />
+          )}
         </button>
 
         {/* Scrollable horizontal bar content so portrait and landscape never wrap or clip */}
@@ -285,8 +312,8 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       </header>
       )}
 
-      {/* Left Curved 3-Button Arc floating over the 3D Garage Bay */}
-      {!startFlowOpen && (
+      {/* Left Curved 3-Button Arc floating over the 3D Garage Bay (Main Lobby) */}
+      {!startFlowOpen && lobbyView === 'main' && (
       <nav
         aria-label="Garage navigation"
         className="pointer-events-none fixed inset-y-0 left-0 z-20 flex flex-col justify-center pt-10"
@@ -307,10 +334,13 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             </span>
           </button>
 
-          {/* 2. GARAGE (middle, curved outward right -> cycles corner showcase angles) */}
+          {/* 2. GARAGE (middle, opens Owned Cars / New Cars / World Sale / Car Upgrade view) */}
           <button
             type="button"
-            onClick={onCycleGarageView}
+            onClick={() => {
+              setActivePanel(null);
+              setLobbyView('garage');
+            }}
             className="pointer-events-auto ml-11 sm:ml-16 md:ml-20 flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-white"
           >
             <GarageBayIcon />
@@ -332,6 +362,17 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           </button>
         </div>
       </nav>
+      )}
+
+      {/* Garage & New Cars Showroom Sub-Views */}
+      {!startFlowOpen && lobbyView !== 'main' && (
+        <GarageShowroomViews
+          mode={lobbyView}
+          engineRef={engineRef}
+          onOpenNewCars={() => setLobbyView('new_cars')}
+          onBackToGarage={() => setLobbyView('garage')}
+          onCycleGarageView={onCycleGarageView}
+        />
       )}
 
       {/* CPM-Style Two-Step Start Flow: Select Game Mode -> Select Spawn Point */}
