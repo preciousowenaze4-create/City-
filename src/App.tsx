@@ -91,8 +91,6 @@ export default function App() {
       engine.flyToZone(dest.zoneId);
     } else if (dest.kind === 'coords') {
       engine.flyToCoordinates(dest.x, dest.z);
-    } else if (dest.kind === 'ogw') {
-      await engine.travelToOpenGeoWorldCity(dest.city);
     }
   }, []);
 

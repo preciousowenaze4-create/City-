@@ -19,6 +19,7 @@ export interface CustomDistrictsHandle {
   updateAnimations: (dt: number) => void;
   prioritizeZone: (id: WorldZoneId) => void;
   setCameraMoving: (moving: boolean) => void;
+  withZoneMountedForSnapshot: (id: WorldZoneId, fn: () => void) => boolean;
   dispose: () => void;
 }
 
@@ -1958,6 +1959,30 @@ export function streamCustomDistricts(
     });
   };
 
+  const withZoneMountedForSnapshot = (id: WorldZoneId, fn: () => void): boolean => {
+    if (disposed) return false;
+    if (activeInstances.has(id)) {
+      fn();
+      return true;
+    }
+    const spec = CUSTOM_DISTRICTS.find((d) => d.id === id);
+    if (!spec) return false;
+    const tpl = activeTemplates.get(spec.dedupeKey);
+    if (!tpl) return false;
+
+    const inst = instantiateDistrictGroup(spec, tpl);
+    root.add(inst.group);
+    setLodHidden(id, true);
+    try {
+      fn();
+    } finally {
+      root.remove(inst.group);
+      inst.localDisposables.forEach((d) => d.dispose());
+      setLodHidden(id, false);
+    }
+    return true;
+  };
+
   return {
     root,
     waitUntilReady,
@@ -1965,6 +1990,7 @@ export function streamCustomDistricts(
     updateAnimations,
     prioritizeZone,
     setCameraMoving,
+    withZoneMountedForSnapshot,
     dispose: () => {
       disposed = true;
       abortController.abort();

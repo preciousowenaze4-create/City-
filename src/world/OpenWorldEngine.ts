@@ -29,6 +29,11 @@ import {
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
 import {
+  getStoredStreetPreview,
+  setStoredStreetPreview,
+  SPAWN_LOCATIONS,
+} from './spawnCatalog';
+import {
   CAMERA_PRESETS,
   CUSTOM_DISTRICTS,
   describeCameraContext,
@@ -81,6 +86,19 @@ const _camFlyPos = new THREE.Vector3();
 const _camFlyTarget = new THREE.Vector3();
 const _forwardXZ = new THREE.Vector3();
 const _rightXZ = new THREE.Vector3();
+
+const LINEAR_TO_SRGB_LUT = (() => {
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const lin = i / 255;
+    const srgb =
+      lin <= 0.0031308
+        ? lin * 12.92
+        : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+    lut[i] = Math.min(255, Math.max(0, Math.round(srgb * 255)));
+  }
+  return lut;
+})();
 
 export class OpenWorldEngine {
   private container: HTMLElement;
@@ -423,21 +441,21 @@ export class OpenWorldEngine {
   }
 
   public canCaptureLivePreview(zoneId?: WorldZoneId): boolean {
-    if (this.disposed || this.isContextLost || !this.isLoaded || this.isSoftwareGl) {
+    if (this.disposed || this.isContextLost || !this.isLoaded) {
       return false;
     }
     if (!zoneId) return true;
-    if (!this.customDistricts) return false;
-    const prefix = `district_${zoneId}`;
-    return this.customDistricts.root.children.some((c) => c.name === prefix);
+    return Boolean(this.customDistricts);
   }
 
   public captureStreetPreview(
     camPos: { x: number; y: number; z: number },
     targetPos: { x: number; y: number; z: number },
     zoneId?: WorldZoneId,
+    allowDuringBoot = false,
   ): string | null {
-    if (!this.canCaptureLivePreview(zoneId)) return null;
+    if (this.disposed || this.isContextLost) return null;
+    if (!allowDuringBoot && !this.isLoaded) return null;
 
     const w = 220;
     const h = 308;
@@ -465,54 +483,33 @@ export class OpenWorldEngine {
     cam.lookAt(targetPos.x, targetPos.y, targetPos.z);
     cam.updateMatrixWorld();
 
-    // Save & temporarily adjust district LOD/full visibility around preview camera
-    const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
-    if (this.customDistricts) {
-      const children = this.customDistricts.root.children;
-      const maxLodDistSq = 18500 * 18500;
-      const maxFullDistSq = 2800 * 2800;
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        savedVis.push({ obj: child, vis: child.visible });
-        if (child.name.startsWith('lod_')) {
-          if (child.userData.hiddenByFullGlb) {
-            child.visible = false;
-          } else {
+    const runRender = () => {
+      const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+      if (this.customDistricts) {
+        const children = this.customDistricts.root.children;
+        const maxLodDistSq = 18500 * 18500;
+        const maxFullDistSq = 2800 * 2800;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          savedVis.push({ obj: child, vis: child.visible });
+          if (child.name.startsWith('lod_')) {
+            if (child.userData.hiddenByFullGlb) {
+              child.visible = false;
+            } else {
+              const dx = child.position.x - camPos.x;
+              const dz = child.position.z - camPos.z;
+              child.visible = dx * dx + dz * dz <= maxLodDistSq;
+            }
+          } else if (child.name.startsWith('district_')) {
             const dx = child.position.x - camPos.x;
             const dz = child.position.z - camPos.z;
-            child.visible = dx * dx + dz * dz <= maxLodDistSq;
+            child.visible = dx * dx + dz * dz <= maxFullDistSq;
           }
-        } else if (child.name.startsWith('district_')) {
-          const dx = child.position.x - camPos.x;
-          const dz = child.position.z - camPos.z;
-          child.visible = dx * dx + dz * dz <= maxFullDistSq;
         }
       }
-    }
 
-    if (this.cities) {
-      this.atmosphere.update(this.timeOfDay, this.weather, 0, cam.position, {
-        towerMaterial: this.cities.towerMaterial,
-        streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-        stationGlowMaterial: this.cities.stationGlowMaterial,
-        windowGlowMaterial: this.cities.windowGlowMaterial,
-        raceFloodMaterials: this.roads.raceFloodMaterials,
-      });
-    }
-
-    const prevRT = this.renderer.getRenderTarget();
-    try {
-      this.renderer.setRenderTarget(rt);
-      this.renderer.clear();
-      this.renderer.render(this.scene, cam);
-      this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
-    } finally {
-      this.renderer.setRenderTarget(prevRT);
-      for (let i = 0; i < savedVis.length; i++) {
-        savedVis[i].obj.visible = savedVis[i].vis;
-      }
       if (this.cities) {
-        this.atmosphere.update(this.timeOfDay, this.weather, 0, this.camera.position, {
+        this.atmosphere.update(this.timeOfDay, this.weather, 0, cam.position, {
           towerMaterial: this.cities.towerMaterial,
           streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
           stationGlowMaterial: this.cities.stationGlowMaterial,
@@ -520,18 +517,77 @@ export class OpenWorldEngine {
           raceFloodMaterials: this.roads.raceFloodMaterials,
         });
       }
+
+      const prevRT = this.renderer.getRenderTarget();
+      try {
+        this.renderer.setRenderTarget(rt);
+        this.renderer.clear();
+        this.renderer.render(this.scene, cam);
+        this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+      } finally {
+        this.renderer.setRenderTarget(prevRT);
+        for (let i = 0; i < savedVis.length; i++) {
+          savedVis[i].obj.visible = savedVis[i].vis;
+        }
+        if (this.cities) {
+          this.atmosphere.update(this.timeOfDay, this.weather, 0, this.camera.position, {
+            towerMaterial: this.cities.towerMaterial,
+            streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
+            stationGlowMaterial: this.cities.stationGlowMaterial,
+            windowGlowMaterial: this.cities.windowGlowMaterial,
+            raceFloodMaterials: this.roads.raceFloodMaterials,
+          });
+        }
+      }
+    };
+
+    try {
+      if (zoneId && this.customDistricts) {
+        const mounted = this.customDistricts.withZoneMountedForSnapshot(zoneId, runRender);
+        if (!mounted) {
+          runRender();
+        }
+      } else {
+        runRender();
+      }
+    } catch {
+      return null;
     }
 
-    // Flip WebGL bottom-up pixels onto top-down Canvas2D
+    // Flip WebGL bottom-up pixels onto top-down Canvas2D with linear -> sRGB gamma
+    const lut = LINEAR_TO_SRGB_LUT;
     const imgData = ctx.createImageData(w, h);
+    const dst = imgData.data;
     const rowBytes = w * 4;
     for (let y = 0; y < h; y++) {
       const srcOffset = (h - 1 - y) * rowBytes;
       const dstOffset = y * rowBytes;
-      imgData.data.set(pixels.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
+      for (let i = 0; i < rowBytes; i += 4) {
+        dst[dstOffset + i] = lut[pixels[srcOffset + i]];
+        dst[dstOffset + i + 1] = lut[pixels[srcOffset + i + 1]];
+        dst[dstOffset + i + 2] = lut[pixels[srcOffset + i + 2]];
+        dst[dstOffset + i + 3] = 255;
+      }
     }
     ctx.putImageData(imgData, 0, 0);
-    return outCanvas.toDataURL('image/jpeg', 0.85);
+    return outCanvas.toDataURL('image/jpeg', 0.84);
+  }
+
+  private prewarmBootSpawnPreviews(): void {
+    if (this.disposed || this.isContextLost) return;
+    for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
+      const loc = SPAWN_LOCATIONS[i];
+      if (getStoredStreetPreview(loc.id)) continue;
+      const snap = this.captureStreetPreview(
+        { x: loc.previewCam.x, y: loc.previewCam.y, z: loc.previewCam.z },
+        { x: loc.previewCam.tx, y: loc.previewCam.ty, z: loc.previewCam.tz },
+        loc.previewCam.zoneId,
+        true,
+      );
+      if (snap) {
+        setStoredStreetPreview(loc.id, snap);
+      }
+    }
   }
 
   private async compileSceneSafe(): Promise<void> {
@@ -653,6 +709,7 @@ export class OpenWorldEngine {
       if (this.disposed) return;
 
       if (!this.isPageHidden && !this.isContextLost) {
+        this.prewarmBootSpawnPreviews();
         this.renderer.render(this.scene, this.camera);
       }
 
