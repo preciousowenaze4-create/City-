@@ -125,6 +125,10 @@ export class OpenWorldEngine {
   private isContextLost = false;
   private mapRevision = 0;
   private envRT: THREE.WebGLRenderTarget | null = null;
+  private previewRT: THREE.WebGLRenderTarget | null = null;
+  private previewCam: THREE.PerspectiveCamera | null = null;
+  private previewPixels: Uint8Array | null = null;
+  private previewCanvas: HTMLCanvasElement | null = null;
 
   private voicesDesired = true;
   private voicesUnlocked = false;
@@ -416,6 +420,118 @@ export class OpenWorldEngine {
     if (!visible) {
       this.clock.getDelta();
     }
+  }
+
+  public canCaptureLivePreview(zoneId?: WorldZoneId): boolean {
+    if (this.disposed || this.isContextLost || !this.isLoaded || this.isSoftwareGl) {
+      return false;
+    }
+    if (!zoneId) return true;
+    if (!this.customDistricts) return false;
+    const prefix = `district_${zoneId}`;
+    return this.customDistricts.root.children.some((c) => c.name === prefix);
+  }
+
+  public captureStreetPreview(
+    camPos: { x: number; y: number; z: number },
+    targetPos: { x: number; y: number; z: number },
+    zoneId?: WorldZoneId,
+  ): string | null {
+    if (!this.canCaptureLivePreview(zoneId)) return null;
+
+    const w = 220;
+    const h = 308;
+    if (!this.previewRT) {
+      this.previewRT = new THREE.WebGLRenderTarget(w, h, {
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: true,
+      });
+      this.previewCam = new THREE.PerspectiveCamera(56, w / h, 0.5, 16000);
+      this.previewPixels = new Uint8Array(w * h * 4);
+      this.previewCanvas = document.createElement('canvas');
+      this.previewCanvas.width = w;
+      this.previewCanvas.height = h;
+    }
+
+    const cam = this.previewCam!;
+    const rt = this.previewRT;
+    const pixels = this.previewPixels!;
+    const outCanvas = this.previewCanvas!;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return null;
+
+    cam.position.set(camPos.x, camPos.y, camPos.z);
+    cam.lookAt(targetPos.x, targetPos.y, targetPos.z);
+    cam.updateMatrixWorld();
+
+    // Save & temporarily adjust district LOD/full visibility around preview camera
+    const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    if (this.customDistricts) {
+      const children = this.customDistricts.root.children;
+      const maxLodDistSq = 18500 * 18500;
+      const maxFullDistSq = 2800 * 2800;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        savedVis.push({ obj: child, vis: child.visible });
+        if (child.name.startsWith('lod_')) {
+          if (child.userData.hiddenByFullGlb) {
+            child.visible = false;
+          } else {
+            const dx = child.position.x - camPos.x;
+            const dz = child.position.z - camPos.z;
+            child.visible = dx * dx + dz * dz <= maxLodDistSq;
+          }
+        } else if (child.name.startsWith('district_')) {
+          const dx = child.position.x - camPos.x;
+          const dz = child.position.z - camPos.z;
+          child.visible = dx * dx + dz * dz <= maxFullDistSq;
+        }
+      }
+    }
+
+    if (this.cities) {
+      this.atmosphere.update(this.timeOfDay, this.weather, 0, cam.position, {
+        towerMaterial: this.cities.towerMaterial,
+        streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
+        stationGlowMaterial: this.cities.stationGlowMaterial,
+        windowGlowMaterial: this.cities.windowGlowMaterial,
+        raceFloodMaterials: this.roads.raceFloodMaterials,
+      });
+    }
+
+    const prevRT = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(rt);
+      this.renderer.clear();
+      this.renderer.render(this.scene, cam);
+      this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+    } finally {
+      this.renderer.setRenderTarget(prevRT);
+      for (let i = 0; i < savedVis.length; i++) {
+        savedVis[i].obj.visible = savedVis[i].vis;
+      }
+      if (this.cities) {
+        this.atmosphere.update(this.timeOfDay, this.weather, 0, this.camera.position, {
+          towerMaterial: this.cities.towerMaterial,
+          streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
+          stationGlowMaterial: this.cities.stationGlowMaterial,
+          windowGlowMaterial: this.cities.windowGlowMaterial,
+          raceFloodMaterials: this.roads.raceFloodMaterials,
+        });
+      }
+    }
+
+    // Flip WebGL bottom-up pixels onto top-down Canvas2D
+    const imgData = ctx.createImageData(w, h);
+    const rowBytes = w * 4;
+    for (let y = 0; y < h; y++) {
+      const srcOffset = (h - 1 - y) * rowBytes;
+      const dstOffset = y * rowBytes;
+      imgData.data.set(pixels.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return outCanvas.toDataURL('image/jpeg', 0.85);
   }
 
   private async compileSceneSafe(): Promise<void> {
@@ -1116,6 +1232,10 @@ export class OpenWorldEngine {
     this.customDistricts?.dispose();
     this.textures.dispose();
     this.envRT?.dispose();
+    this.previewRT?.dispose();
+    this.previewRT = null;
+    this.previewPixels = null;
+    this.previewCanvas = null;
     this.scene.environment = null;
 
     this.renderer.dispose();

@@ -12,7 +12,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { WorldStats } from '../world/OpenWorldEngine';
+import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
+import type { SpawnDestination } from '../world/spawnCatalog';
+import { GarageStartFlowModal } from './GarageStartFlowModal';
 
 export type LobbyPanelId =
   | 'settings'
@@ -25,8 +27,10 @@ export type LobbyPanelId =
   | null;
 
 interface GarageLobbyHudProps {
+  engineRef: React.RefObject<OpenWorldEngine | null>;
   stats: WorldStats;
   onStartExplore: () => void;
+  onLaunchSpawn: (dest: SpawnDestination) => Promise<void> | void;
   onCycleGarageView: () => void;
   onResetGarageCamera: () => void;
   onToggleVoices: () => void;
@@ -168,17 +172,21 @@ function DriverHelmetIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className
 }
 
 export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
+  engineRef,
   stats,
-  onStartExplore,
+  onStartExplore: _onStartExplore,
+  onLaunchSpawn,
   onCycleGarageView,
   onResetGarageCamera,
   onToggleVoices,
 }) => {
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
+  const [startFlowOpen, setStartFlowOpen] = useState(false);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
-      {/* CPM Top White Navigation Bar matching IMG_6100 */}
+      {/* CPM Top White Navigation Bar matching IMG_6100 (hidden while mode/spawn selector is open) */}
+      {!startFlowOpen && (
       <header className="pointer-events-auto fixed top-0 inset-x-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
         {/* Left Blue Square Settings Button */}
         <button
@@ -275,17 +283,22 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           <HexRankBadge className="h-7 w-7 sm:h-8 sm:w-8" />
         </button>
       </header>
+      )}
 
       {/* Left Curved 3-Button Arc floating over the 3D Garage Bay */}
+      {!startFlowOpen && (
       <nav
         aria-label="Garage navigation"
         className="pointer-events-none fixed inset-y-0 left-0 z-20 flex flex-col justify-center pt-10"
       >
         <div className="flex flex-col items-start gap-2.5 sm:gap-5">
-          {/* 1. START (top, slight curve left -> enters open-world exploration) */}
+          {/* 1. START (top, opens Select Game Mode -> Select Spawn Point flow) */}
           <button
             type="button"
-            onClick={onStartExplore}
+            onClick={() => {
+              setActivePanel(null);
+              setStartFlowOpen(true);
+            }}
             className="pointer-events-auto ml-4 sm:ml-8 md:ml-10 flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-white"
           >
             <CheckeredFlagIcon />
@@ -319,6 +332,19 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           </button>
         </div>
       </nav>
+      )}
+
+      {/* CPM-Style Two-Step Start Flow: Select Game Mode -> Select Spawn Point */}
+      {startFlowOpen && (
+        <GarageStartFlowModal
+          engineRef={engineRef}
+          onClose={() => setStartFlowOpen(false)}
+          onLaunchSpawn={async (dest) => {
+            setStartFlowOpen(false);
+            await onLaunchSpawn(dest);
+          }}
+        />
+      )}
 
       {/* Interactive Modal for Settings / Driver / Top Bar Actions */}
       {activePanel && (
@@ -512,12 +538,12 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                   type="button"
                   onClick={() => {
                     setActivePanel(null);
-                    onStartExplore();
+                    setStartFlowOpen(true);
                   }}
                   className="flex items-center gap-1.5 rounded bg-sky-500 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-slate-950 hover:bg-sky-400"
                 >
                   <Compass className="h-3.5 w-3.5" />
-                  Start Free-Roam
+                  Select Map & Start
                 </button>
               </div>
             </div>

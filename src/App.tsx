@@ -10,6 +10,7 @@ import {
 } from './world/OpenWorldEngine';
 import type { TouchControlInput } from './world/openWorldActors';
 import type { OpenGeoWorldCityEntry } from './world/openGeoWorldTiles';
+import type { SpawnDestination } from './world/spawnCatalog';
 import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 
 const INITIAL_STATS: WorldStats = {
@@ -79,6 +80,22 @@ export default function App() {
     setInGarageLobby(false);
   }, []);
 
+  const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
+    const engine = engineRef.current;
+    engine?.unlockAudioOnGesture();
+    engine?.setGarageLocked(false);
+    setInGarageLobby(false);
+    if (!engine) return;
+
+    if (dest.kind === 'zone') {
+      engine.flyToZone(dest.zoneId);
+    } else if (dest.kind === 'coords') {
+      engine.flyToCoordinates(dest.x, dest.z);
+    } else if (dest.kind === 'ogw') {
+      await engine.travelToOpenGeoWorldCity(dest.city);
+    }
+  }, []);
+
   const handleReturnToGarage = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
     engineRef.current?.setGarageLocked(true);
@@ -120,8 +137,10 @@ export default function App() {
 
       {inGarageLobby ? (
         <GarageLobbyHud
+          engineRef={engineRef}
           stats={stats}
           onStartExplore={handleStartExplore}
+          onLaunchSpawn={handleLaunchSpawn}
           onCycleGarageView={handleCycleGarageView}
           onResetGarageCamera={handleResetGarageCamera}
           onToggleVoices={handleToggleVoices}
