@@ -1,3 +1,8 @@
+import type {
+  VehicleCapabilities,
+  VehiclePhysicsProfile,
+} from './vehicleCapabilities';
+
 export interface GarageVehicleSpec {
   id: string;
   name: string;
@@ -8,14 +13,64 @@ export interface GarageVehicleSpec {
   horsepower: number;
   weightKg: number;
   drivetrain: 'RWD' | 'FWD' | 'AWD';
+  physics: VehiclePhysicsProfile;
+  capabilities: Partial<VehicleCapabilities>;
   thumbnailUrl?: string;
 }
 
+export const GTR_GT1_MODEL_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2011_nissan_gt-r_gt1_jr_motorsports_22_animated.glb';
+
 /**
- * Populated automatically when user uploads car models later.
- * Kept strictly empty until real vehicles are uploaded.
+ * Uploaded user vehicles catalog.
+ * 2011 Nissan GT-R GT1 (JR Motorsports #22) calibrated to real FIA GT1 VK56DE 5.6L V8 specs.
  */
-export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [];
+export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
+  {
+    id: 'nissan_gtr_gt1_jrm_22',
+    name: 'GT-R GT1 #22',
+    brand: 'Nissan',
+    modelUrl: GTR_GT1_MODEL_URL,
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 600,
+    weightKg: 1250,
+    drivetrain: 'RWD',
+    physics: {
+      engineProfile: 'gtr_gt1_vk56_v8',
+      horsepower: 600,
+      weightKg: 1250,
+      topSpeedKmh: 312,
+      zeroToHundredSec: 3.1,
+      redlineRpm: 7800,
+      idleRpm: 880,
+      drivetrain: 'RWD',
+      maxSteerDeg: 33,
+      gears: 6,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      // Race-spec GT1 has headlights & brake lights, no side turn-signal blinkers
+      hasTurnSignals: false,
+      hasHazardLights: false,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: true,
+      hasOpeningTrunk: true,
+    },
+  },
+];
 
 interface PersistedGarageCarsState {
   ownedIds: string[];
@@ -23,12 +78,12 @@ interface PersistedGarageCarsState {
   selectedOwnedId: string | null;
 }
 
-const STORAGE_KEY = 'city_online_garage_vehicles_v1';
+const STORAGE_KEY = 'city_online_garage_vehicles_v2';
 
 let state: PersistedGarageCarsState = {
-  ownedIds: [],
+  ownedIds: ['nissan_gtr_gt1_jrm_22'],
   favoriteIds: [],
-  selectedOwnedId: null,
+  selectedOwnedId: 'nissan_gtr_gt1_jrm_22',
 };
 let hydrated = false;
 const listeners = new Set<() => void>();
@@ -44,15 +99,17 @@ function hydrateState(): void {
     const ownedIds = Array.isArray(parsed.ownedIds)
       ? parsed.ownedIds.filter((id) => validIds.has(id))
       : [];
+    const safeOwned =
+      ownedIds.length > 0 ? ownedIds : [UPLOADED_GARAGE_CARS[0].id];
     const favoriteIds = Array.isArray(parsed.favoriteIds)
-      ? parsed.favoriteIds.filter((id) => ownedIds.includes(id))
+      ? parsed.favoriteIds.filter((id) => safeOwned.includes(id))
       : [];
     const selectedOwnedId =
       typeof parsed.selectedOwnedId === 'string' &&
-      ownedIds.includes(parsed.selectedOwnedId)
+      safeOwned.includes(parsed.selectedOwnedId)
         ? parsed.selectedOwnedId
-        : (ownedIds[0] ?? null);
-    state = { ownedIds, favoriteIds, selectedOwnedId };
+        : (safeOwned[0] ?? null);
+    state = { ownedIds: safeOwned, favoriteIds, selectedOwnedId };
   } catch {
     // Ignore storage access failures cleanly
   }
@@ -86,6 +143,16 @@ export function getOwnedVehicles(): GarageVehicleSpec[] {
   return state.ownedIds
     .map((id) => byId.get(id))
     .filter((c): c is GarageVehicleSpec => Boolean(c));
+}
+
+export function getSelectedVehicleSpec(): GarageVehicleSpec {
+  hydrateState();
+  const owned = getOwnedVehicles();
+  return (
+    owned.find((c) => c.id === state.selectedOwnedId) ??
+    owned[0] ??
+    UPLOADED_GARAGE_CARS[0]
+  );
 }
 
 export function isVehicleOwned(id: string): boolean {

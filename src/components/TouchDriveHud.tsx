@@ -13,6 +13,7 @@ import {
   LockOpen,
   Pause,
   Play,
+  Power,
   RotateCcw,
   Settings,
   Siren,
@@ -38,6 +39,8 @@ interface TouchDriveHudProps {
   stats: WorldStats;
   capabilities: VehicleCapabilities;
   onTouchChange: (next: Partial<TouchControlInput>) => void;
+  onToggleIgnition: () => void;
+  onRepairVehicle: () => void;
   onToggleFreeCam: () => void;
   onToggleVoices: () => void;
   onReturnToGarage: () => void;
@@ -311,6 +314,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   stats,
   capabilities,
   onTouchChange,
+  onToggleIgnition,
+  onRepairVehicle,
   onToggleFreeCam,
   onToggleVoices,
   onReturnToGarage,
@@ -339,6 +344,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
   // Special car feature toggles (automatically visible only when active vehicle has them)
   const [sirenOn, setSirenOn] = useState(false);
+  const [doorsOpen, setDoorsOpen] = useState(false);
+  const [hoodOpen, setHoodOpen] = useState(false);
   const [trunkOpen, setTrunkOpen] = useState(false);
   const [wingsDeployed, setWingsDeployed] = useState(false);
 
@@ -516,6 +523,41 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     vehicleHornAudio.setActive(active);
   };
 
+  const handleToggleLowBeam = () => {
+    const next = !lowBeam;
+    setLowBeam(next);
+    onTouchChange({ lowBeam: next });
+    showNotice(next ? 'Headlights: Low Beam On' : 'Headlights Off');
+  };
+
+  const handleToggleHighBeam = () => {
+    const next = !highBeam;
+    setHighBeam(next);
+    onTouchChange({ highBeam: next });
+    showNotice(next ? 'High Beams On' : 'High Beams Off');
+  };
+
+  const handleToggleDoors = () => {
+    const next = !doorsOpen;
+    setDoorsOpen(next);
+    onTouchChange({ doorsOpen: next });
+    showNotice(next ? 'Doors Opened' : 'Doors Closed');
+  };
+
+  const handleToggleHood = () => {
+    const next = !hoodOpen;
+    setHoodOpen(next);
+    onTouchChange({ hoodOpen: next });
+    showNotice(next ? 'Hood Opened' : 'Hood Closed');
+  };
+
+  const handleToggleTrunk = () => {
+    const next = !trunkOpen;
+    setTrunkOpen(next);
+    onTouchChange({ bootOpen: next });
+    showNotice(next ? 'Rear Boot Opened' : 'Rear Boot Closed');
+  };
+
   const leftLampLit = (leftSignal || hazardOn) && blinkPhase;
   const rightLampLit = (rightSignal || hazardOn) && blinkPhase;
   const hazardLampLit = hazardOn && blinkPhase;
@@ -566,7 +608,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             <CpmCircleBtn
               label="Low Beam Headlights"
               active={lowBeam}
-              onClick={() => setLowBeam((v) => !v)}
+              onClick={handleToggleLowBeam}
             >
               <HeadlightBeamIcon highBeam={false} />
             </CpmCircleBtn>
@@ -648,7 +690,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             <CpmCircleBtn
               label="High Beam Headlights"
               active={highBeam}
-              onClick={() => setHighBeam((v) => !v)}
+              onClick={handleToggleHighBeam}
             >
               <HeadlightBeamIcon highBeam />
             </CpmCircleBtn>
@@ -770,7 +812,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   <CpmCircleBtn
                     label="Toggle Low Beams"
                     active={lowBeam}
-                    onClick={() => setLowBeam((v) => !v)}
+                    onClick={handleToggleLowBeam}
                     className="h-7 w-7 sm:h-8 sm:w-8"
                   >
                     <HeadlightBeamIcon highBeam={false} className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -828,7 +870,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   <CpmCircleBtn
                     label="Toggle High Beams"
                     active={highBeam}
-                    onClick={() => setHighBeam((v) => !v)}
+                    onClick={handleToggleHighBeam}
                     className="h-7 w-7 sm:h-8 sm:w-8"
                   >
                     <HeadlightBeamIcon highBeam className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -838,102 +880,166 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </div>
           )}
 
-          {/* BOTTOM-CENTER: Real-Time Tachometer + Speedometer, Transfer Case, Mini Pedals, Handbrake, Shifter, Lock & Special Car Features */}
-          <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-3">
-            {/* Analog Tachometer (0-8) + Digital KM/H Speedometer + PRND */}
-            <div className="relative flex items-end gap-1 rounded-xl border border-white/15 bg-black/50 px-2 py-1.5 backdrop-blur-[2px]">
-              <div className="relative h-[86px] w-[86px] sm:h-[108px] sm:w-[108px]">
-                <svg viewBox="0 0 100 100" className="h-full w-full" aria-hidden="true">
-                  {/* Outer gauge track */}
-                  <path
-                    d="M 18 78 A 42 42 0 1 1 82 78"
-                    fill="none"
-                    stroke="rgba(255,255,255,0.22)"
-                    strokeWidth="4.5"
-                    strokeLinecap="round"
-                  />
-                  {/* Redline zone 7-8 */}
-                  <path
-                    d="M 88 45 A 42 42 0 0 1 82 78"
-                    fill="none"
-                    stroke="#ef4444"
-                    strokeWidth="4.5"
-                    strokeLinecap="round"
-                  />
-                  {/* Tick numbers 0..8 */}
-                  {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => {
-                    const deg = -220 + (n / 8) * 240;
-                    const rad = (deg * Math.PI) / 180;
-                    const tx = 50 + Math.cos(rad) * 32;
-                    const ty = 50 + Math.sin(rad) * 32;
-                    return (
-                      <text
-                        key={n}
-                        x={tx}
-                        y={ty + 2.5}
-                        textAnchor="middle"
-                        fontSize="7.5"
-                        fontWeight="700"
-                        fill={n >= 7 ? '#f87171' : '#e2e8f0'}
-                      >
-                        {n}
-                      </text>
-                    );
-                  })}
-                  {/* Rotating live RPM needle */}
-                  <line
-                    ref={needleRef}
-                    x1="50"
-                    y1="54"
-                    x2="50"
-                    y2="16"
-                    stroke="#ffffff"
-                    strokeWidth="2.4"
-                    strokeLinecap="round"
-                    transform="rotate(-130 50 50)"
-                  />
-                  <circle cx="50" cy="50" r="4" fill="#e2e8f0" />
-                </svg>
+          {/* BOTTOM-CENTER: ENGINE START, Real-Time Tachometer + Speedometer, Damage/Repair, Mini Pedals, Handbrake, Shifter & Car Doors/Hood/Boot */}
+          <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2.5">
+            {/* CPM Engine Start / Stop Push-Button */}
+            <div className="flex flex-col items-center gap-1">
+              {stats.vehicleHealth < 100 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRepairVehicle();
+                    showNotice('Vehicle Repaired (100%)');
+                  }}
+                  aria-label="Repair vehicle damage"
+                  className="flex items-center gap-1 rounded-full border border-amber-400/70 bg-amber-950/85 px-2 py-0.5 font-display text-[10px] font-bold uppercase text-amber-200 shadow hover:bg-amber-900"
+                >
+                  <Wrench className="h-3 w-3" />
+                  <span>{stats.vehicleHealth}% Fix</span>
+                </button>
+              )}
 
-                {/* Digital KM/H Speedometer readout + Gear indicator */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-1.5 flex flex-col items-center leading-none">
-                  <div className="flex items-baseline gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleIgnition();
+                }}
+                aria-label={
+                  stats.engineState === 'running'
+                    ? 'Stop Engine'
+                    : stats.engineState === 'cranking'
+                      ? 'Engine Cranking'
+                      : 'Start Engine'
+                }
+                className={`flex h-12 w-12 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-full border-2 font-display transition-all active:scale-95 ${
+                  stats.engineState === 'running'
+                    ? 'border-emerald-400 bg-emerald-950/75 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.5)]'
+                    : stats.engineState === 'cranking'
+                      ? 'animate-pulse border-amber-400 bg-amber-950/80 text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.5)]'
+                      : 'animate-pulse border-rose-400 bg-black/80 text-white shadow-[0_0_14px_rgba(244,63,94,0.45)] hover:border-emerald-400'
+                }`}
+              >
+                <Power className="h-4 w-4 sm:h-5 sm:w-5" />
+                <span className="mt-0.5 text-[7px] sm:text-[8px] font-extrabold tracking-wider uppercase leading-none">
+                  {stats.engineState === 'running'
+                    ? 'STOP'
+                    : stats.engineState === 'cranking'
+                      ? 'CRANK'
+                      : 'START'}
+                </span>
+              </button>
+            </div>
+
+            {/* Analog Tachometer (0-8) + Digital KM/H Speedometer + PRND + Chassis Health Bar */}
+            <div className="relative flex flex-col gap-1 rounded-xl border border-white/15 bg-black/55 px-2 py-1.5 backdrop-blur-[2px]">
+              <div className="flex items-end gap-1">
+                <div className="relative h-[86px] w-[86px] sm:h-[108px] sm:w-[108px]">
+                  <svg viewBox="0 0 100 100" className="h-full w-full" aria-hidden="true">
+                    {/* Outer gauge track */}
+                    <path
+                      d="M 18 78 A 42 42 0 1 1 82 78"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                    />
+                    {/* Redline zone 7-8 */}
+                    <path
+                      d="M 88 45 A 42 42 0 0 1 82 78"
+                      fill="none"
+                      stroke="#ef4444"
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                    />
+                    {/* Tick numbers 0..8 */}
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => {
+                      const deg = -220 + (n / 8) * 240;
+                      const rad = (deg * Math.PI) / 180;
+                      const tx = 50 + Math.cos(rad) * 32;
+                      const ty = 50 + Math.sin(rad) * 32;
+                      return (
+                        <text
+                          key={n}
+                          x={tx}
+                          y={ty + 2.5}
+                          textAnchor="middle"
+                          fontSize="7.5"
+                          fontWeight="700"
+                          fill={n >= 7 ? '#f87171' : '#e2e8f0'}
+                        >
+                          {n}
+                        </text>
+                      );
+                    })}
+                    {/* Rotating live RPM needle */}
+                    <line
+                      ref={needleRef}
+                      x1="50"
+                      y1="54"
+                      x2="50"
+                      y2="16"
+                      stroke="#ffffff"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      transform="rotate(-130 50 50)"
+                    />
+                    <circle cx="50" cy="50" r="4" fill="#e2e8f0" />
+                  </svg>
+
+                  {/* Digital KM/H Speedometer readout + Gear indicator */}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-1.5 flex flex-col items-center leading-none">
+                    <div className="flex items-baseline gap-1">
+                      <span
+                        ref={speedTextRef}
+                        className="font-display text-sm sm:text-base font-extrabold tabular-nums text-white"
+                      >
+                        {stats.speedKmh}
+                      </span>
+                      <span className="text-[7px] sm:text-[8px] font-bold text-slate-300 uppercase">
+                        KM/H
+                      </span>
+                    </div>
                     <span
-                      ref={speedTextRef}
-                      className="font-display text-sm sm:text-base font-extrabold tabular-nums text-white"
+                      ref={gearBadgeRef}
+                      className="mt-0.5 rounded bg-white/15 px-1.5 py-[1px] font-display text-[9px] font-bold tabular-nums text-sky-300"
                     >
-                      {stats.speedKmh}
-                    </span>
-                    <span className="text-[7px] sm:text-[8px] font-bold text-slate-300 uppercase">
-                      KM/H
+                      {stats.gearLabel}
                     </span>
                   </div>
-                  <span
-                    ref={gearBadgeRef}
-                    className="mt-0.5 rounded bg-white/15 px-1.5 py-[1px] font-display text-[9px] font-bold tabular-nums text-sky-300"
-                  >
-                    {stats.gearLabel}
-                  </span>
+                </div>
+
+                {/* Compact PRND Strip beside Dial */}
+                <div className="hidden sm:flex flex-col items-center justify-between rounded border border-white/25 bg-black/60 px-1 py-1 font-display text-[9px] font-extrabold leading-tight">
+                  {(['P', 'R', 'N', 'D'] as const).map((g) => {
+                    const isCur = gear === g || (g === 'D' && gear === 'M');
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => handleCycleGear(g)}
+                        className={`px-0.5 transition-colors ${
+                          isCur ? 'text-red-400 scale-110' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {g}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Compact PRND Strip beside Dial */}
-              <div className="hidden sm:flex flex-col items-center justify-between rounded border border-white/25 bg-black/60 px-1 py-1 font-display text-[9px] font-extrabold leading-tight">
-                {(['P', 'R', 'N', 'D'] as const).map((g) => {
-                  const isCur = gear === g || (g === 'D' && gear === 'M');
-                  return (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => handleCycleGear(g)}
-                      className={`px-0.5 transition-colors ${
-                        isCur ? 'text-red-400 scale-110' : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  );
-                })}
+              {/* Thin live chassis integrity bar */}
+              <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className={`h-full transition-all ${
+                    stats.vehicleHealth > 60
+                      ? 'bg-emerald-400'
+                      : stats.vehicleHealth > 30
+                        ? 'bg-amber-400'
+                        : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${stats.vehicleHealth}%` }}
+                />
               </div>
             </div>
 
@@ -1077,12 +1183,22 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 <Siren className="h-4 w-4" />
               </CpmCircleBtn>
             )}
+            {capabilities.hasOpeningHood && (
+              <CpmCircleBtn
+                label="Open / Close Hood"
+                active={hoodOpen}
+                onClick={handleToggleHood}
+                className="hidden sm:flex h-9 w-9"
+              >
+                <span className="font-display text-[9px] font-extrabold">HOOD</span>
+              </CpmCircleBtn>
+            )}
             {capabilities.hasOpeningTrunk && (
               <CpmCircleBtn
-                label="Open / Close Trunk"
+                label="Open / Close Boot"
                 active={trunkOpen}
-                onClick={() => setTrunkOpen((v) => !v)}
-                className="h-9 w-9"
+                onClick={handleToggleTrunk}
+                className="hidden sm:flex h-9 w-9"
               >
                 <Unlock className="h-4 w-4" />
               </CpmCircleBtn>
@@ -1191,10 +1307,15 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
                 <div className="flex items-center gap-1">
                   <CpmCircleBtn
-                    label="Vehicle Status"
-                    onClick={() =>
-                      showNotice('No car uploaded yet — upload a car next to drive it here')
-                    }
+                    label={capabilities.hasOpeningDoors ? 'Open / Close Doors' : 'Vehicle Status'}
+                    active={doorsOpen}
+                    onClick={() => {
+                      if (capabilities.hasOpeningDoors) {
+                        handleToggleDoors();
+                      } else {
+                        showNotice(`${stats.vehicleLabel} · ${stats.vehicleHealth}% Hull`);
+                      }
+                    }}
                     className="h-8 w-8 sm:h-9 sm:w-9"
                   >
                     <Car className="h-4 w-4" />
@@ -1225,6 +1346,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture(e.pointerId);
+                  engineRef.current?.unlockAudioOnGesture();
+                  if (stats.engineState === 'off') {
+                    showNotice('Tap START to crank & fire up the V8');
+                  }
                   setThrottlePressed(true);
                   onTouchChange({ throttle: 1 });
                 }}

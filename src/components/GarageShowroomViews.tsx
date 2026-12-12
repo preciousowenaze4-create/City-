@@ -254,6 +254,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     if (!activeCatalogCar) return;
     const added = acquireGarageVehicle(activeCatalogCar.id);
     if (added) {
+      void engineRef.current?.setActiveGarageVehicle(activeCatalogCar);
       setGarageNotice(`${activeCatalogCar.name} added to your Garage`);
     }
   };
@@ -500,6 +501,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   onClick={() => {
                     selectOwnedVehicle(car.id);
                     void engineRef.current?.previewShowroomCar(car.modelUrl);
+                    void engineRef.current?.setActiveGarageVehicle(car);
                   }}
                   className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-2 text-left transition-colors shadow-md ${
                     isSelected

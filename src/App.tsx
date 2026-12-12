@@ -29,11 +29,14 @@ const INITIAL_STATS: WorldStats = {
   caption: null,
   currentArea: 'CPM Tuning Garage',
   activeZone: 'cpm_garage',
-  inVehicle: false,
-  nearVehicle: false,
-  vehicleLabel: '',
+  inVehicle: true,
+  nearVehicle: true,
+  vehicleLabel: 'Nissan GT-R GT1 #22',
+  vehicleHealth: 100,
+  engineState: 'off',
+  capabilities: DEFAULT_DRIVE_CAPABILITIES,
   speedKmh: 0,
-  rpm: 850,
+  rpm: 0,
   gearLabel: 'D1',
   wheelSteerRad: 0,
   freeCam: false,
@@ -127,6 +130,14 @@ export default function App() {
     engineRef.current?.setTouchControl(next);
   }, []);
 
+  const handleToggleIgnition = useCallback(() => {
+    engineRef.current?.toggleVehicleIgnition();
+  }, []);
+
+  const handleRepairVehicle = useCallback(() => {
+    engineRef.current?.repairPlayerVehicle();
+  }, []);
+
   const handleToggleFreeCam = useCallback(() => {
     engineRef.current?.toggleFreeCam();
   }, []);
@@ -166,8 +177,10 @@ export default function App() {
           <TouchDriveHud
             engineRef={engineRef}
             stats={stats}
-            capabilities={DEFAULT_DRIVE_CAPABILITIES}
+            capabilities={stats.capabilities}
             onTouchChange={handleTouchChange}
+            onToggleIgnition={handleToggleIgnition}
+            onRepairVehicle={handleRepairVehicle}
             onToggleFreeCam={handleToggleFreeCam}
             onToggleVoices={handleToggleVoices}
             onReturnToGarage={handleReturnToGarage}

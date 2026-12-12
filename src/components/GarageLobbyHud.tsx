@@ -192,7 +192,6 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       return;
     }
     if (lobbyView === 'garage') {
-      engineRef.current?.clearShowroomCar();
       onResetGarageCamera();
       setLobbyView('main');
       return;
@@ -524,10 +523,10 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 
               {activePanel === 'shop' && (
                 <div className="rounded border border-white/10 bg-white/5 p-3.5 space-y-2">
-                  <p className="font-semibold text-white">Garage Bay Ready</p>
+                  <p className="font-semibold text-white">Garage Showroom & Shop</p>
                   <p className="text-xs text-slate-300">
-                    No cars uploaded to the bay yet. Upload your car model next and it will park
-                    centered inside this CPM Tuning Garage bay.
+                    Open GARAGE to view your active vehicles ({stats.vehicleLabel}) or browse NEW CARS
+                    to inspect uploaded rides parked on the bay apron.
                   </p>
                 </div>
               )}

@@ -2,6 +2,27 @@ import type * as THREE from 'three';
 
 export type GearMode = 'P' | 'R' | 'N' | 'D' | 'M';
 export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
+export type EngineIgnitionState = 'off' | 'cranking' | 'running';
+
+export type EngineSoundProfile =
+  | 'gtr_gt1_vk56_v8'
+  | 'gtr_r35_vr38_v6'
+  | 'lamborghini_v10'
+  | 'lamborghini_v12'
+  | 'inline_4_sport';
+
+export interface VehiclePhysicsProfile {
+  engineProfile: EngineSoundProfile;
+  horsepower: number;
+  weightKg: number;
+  topSpeedKmh: number;
+  zeroToHundredSec: number;
+  redlineRpm: number;
+  idleRpm: number;
+  drivetrain: 'RWD' | 'FWD' | 'AWD';
+  maxSteerDeg: number;
+  gears: number;
+}
 
 export interface VehicleCapabilities {
   hasSteerableFrontWheels: boolean;
@@ -19,11 +40,13 @@ export interface VehicleCapabilities {
   hasManualShifter: boolean;
   hasCruiseControl: boolean;
   hasTractionControl: boolean;
-  // Auto-discovered per uploaded car model when cars are added later
+  hasOpeningDoors: boolean;
+  hasOpeningHood: boolean;
+  hasOpeningTrunk: boolean;
+  // Special car abilities discovered from .glb parts/bones/animations:
   hasSiren: boolean;
   hasSpoilerWing: boolean;
   hasConvertibleRoof: boolean;
-  hasOpeningTrunk: boolean;
   hasFlyingWings: boolean;
 }
 
@@ -31,29 +54,27 @@ export const DEFAULT_DRIVE_CAPABILITIES: VehicleCapabilities = {
   hasSteerableFrontWheels: true,
   hasLowBeamLights: true,
   hasHighBeamLights: true,
-  hasTurnSignals: true,
-  hasHazardLights: true,
+  hasTurnSignals: false,
+  hasHazardLights: false,
   hasHorn: true,
   hasHandbrake: true,
   hasParkingBrake: true,
   hasSportMode: true,
   hasNitrous: true,
-  hasDrivetrainSwitch: true,
+  hasDrivetrainSwitch: false,
   hasDoorLocks: true,
   hasManualShifter: true,
   hasCruiseControl: true,
   hasTractionControl: true,
+  hasOpeningDoors: false,
+  hasOpeningHood: false,
+  hasOpeningTrunk: false,
   hasSiren: false,
   hasSpoilerWing: false,
   hasConvertibleRoof: false,
-  hasOpeningTrunk: false,
   hasFlyingWings: false,
 };
 
-/**
- * Inspects a loaded 3D vehicle scene graph so controls automatically adapt to
- * whatever physical features (headlights, sirens, trunk, wings, roof) exist on the car.
- */
 export function inspectModelCapabilities(
   root: THREE.Object3D | null | undefined,
   animationNames: readonly string[] = [],
@@ -63,27 +84,38 @@ export function inspectModelCapabilities(
     ...DEFAULT_DRIVE_CAPABILITIES,
     ...base,
   };
-  if (!root) return caps;
 
-  const foundNames: string[] = [...animationNames.map((n) => n.toLowerCase())];
-  root.traverse((obj) => {
-    if (obj.name) foundNames.push(obj.name.toLowerCase());
-  });
-  const joined = foundNames.join(' ');
+  const animLower = animationNames.map((n) => n.toLowerCase());
+  const nodeLower: string[] = [];
+  if (root) {
+    root.traverse((obj) => {
+      if (obj.name) nodeLower.push(obj.name.toLowerCase());
+    });
+  }
 
-  if (/siren|police_light|lightbar|beacon/.test(joined)) {
+  const allText = [...animLower, ...nodeLower].join(' ');
+
+  if (/door_left_open|door_right_open/.test(allText)) caps.hasOpeningDoors = true;
+  if (/hood_open/.test(allText)) caps.hasOpeningHood = true;
+  if (/boot_open|trunk|tailgate/.test(allText)) caps.hasOpeningTrunk = true;
+  if (/headlight|frontbumper_mm_lights|body_mm_lights/.test(allText)) {
+    caps.hasLowBeamLights = true;
+    caps.hasHighBeamLights = true;
+  }
+  if (/turn_signal|blinker|indicator_left|indicator_right/.test(allText)) {
+    caps.hasTurnSignals = true;
+    caps.hasHazardLights = true;
+  }
+  if (/siren|police_light|lightbar|beacon/.test(allText)) {
     caps.hasSiren = true;
   }
-  if (/wing_fly|flight_wing|hover_wing|jet_wing|transform/.test(joined)) {
+  if (/wing_fly|flight_wing|hover_wing|jet_wing/.test(allText)) {
     caps.hasFlyingWings = true;
   }
-  if (/trunk|boot|tailgate|rear_hatch/.test(joined)) {
-    caps.hasOpeningTrunk = true;
-  }
-  if (/spoiler|aero_wing|rear_wing/.test(joined)) {
+  if (/active_spoiler|aero_wing/.test(allText)) {
     caps.hasSpoilerWing = true;
   }
-  if (/convertible|soft_top|roof_open|sunroof/.test(joined)) {
+  if (/convertible|soft_top|roof_open/.test(allText)) {
     caps.hasConvertibleRoof = true;
   }
 
@@ -128,11 +160,11 @@ class VehicleHornAudio {
 
       const oscA = this.ctx.createOscillator();
       oscA.type = 'sawtooth';
-      oscA.frequency.value = 405;
+      oscA.frequency.value = 415;
 
       const oscB = this.ctx.createOscillator();
       oscB.type = 'sawtooth';
-      oscB.frequency.value = 510;
+      oscB.frequency.value = 523;
 
       oscA.connect(filter);
       oscB.connect(filter);
