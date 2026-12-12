@@ -27,6 +27,7 @@ import {
   type OpenWorldStateHandle,
 } from './openWorldState';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
+import { installCascadeShadowChunk } from './shadowCascade';
 import {
   CAMERA_PRESETS,
   CUSTOM_DISTRICTS,
@@ -164,6 +165,10 @@ export class OpenWorldEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    if (!this.isSoftwareGl) {
+      installCascadeShadowChunk(2);
+    }
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
@@ -219,14 +224,16 @@ export class OpenWorldEngine {
             ? mix(uHorizon, uTop, pow(y, 0.55))
             : mix(uHorizon, uGround, pow(-y, 0.45));
           float s = max(dot(vDir, uSunDir), 0.0);
-          col += uSunColor * pow(s, 24.0) * 0.45;
+          col += uSunColor * (pow(s, 18.0) * 0.52 + pow(s, 160.0) * 1.15);
+          float fresnelBand = smoothstep(0.28, 0.0, abs(y));
+          col = mix(col, uHorizon * 1.08, fresnelBand * 0.25);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
     const envSphere = new THREE.Mesh(envGeo, envMat);
     envScene.add(envSphere);
-    this.envRT = pmremGenerator.fromScene(envScene, 0.02);
+    this.envRT = pmremGenerator.fromScene(envScene, 0.015);
     this.scene.environment = this.envRT.texture;
     envGeo.dispose();
     envMat.dispose();
@@ -234,7 +241,7 @@ export class OpenWorldEngine {
 
     const startAspect = width / Math.max(height, 1);
     const startFov = startAspect < 1 ? 66 : 52;
-    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 28000);
+    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 45000);
     const startPreset = CAMERA_PRESETS[0];
     const startView = GARAGE_SHOWCASE_VIEWS[0];
     this.activeZone = startPreset.id;
@@ -269,7 +276,7 @@ export class OpenWorldEngine {
 
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
-    this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl);
+    this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl, this.maxAnisotropy);
     this.scene.add(this.roads.root);
 
     this.bindEvents();
@@ -351,8 +358,9 @@ export class OpenWorldEngine {
     this.freeCam = !this.freeCam;
     if (this.freeCam) {
       const p = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
-      this.controls.target.set(p.x, 1.8, p.z);
-      this.camera.position.set(p.x - 16, 14, p.z + 22);
+      const gy = Math.max(0, this.openWorldState?.groundAt(p.x, p.z) ?? 0);
+      this.controls.target.set(p.x, gy + 1.8, p.z);
+      this.camera.position.set(p.x - 16, gy + 14, p.z + 22);
       this.controls.update();
     }
     this.applyCameraControlConstraints();
@@ -487,6 +495,7 @@ export class OpenWorldEngine {
       }
 
       this.openWorldState = openState;
+      openState.setExtraTerrainProvider(this.roads);
       this.scene.add(openState.root);
 
       // 3. Load animated human (man.glb / woman.glb) + drivable vehicles & live traffic
@@ -728,7 +737,10 @@ export class OpenWorldEngine {
       return;
     }
 
-    const groundY = Math.max(0, terrainHeightAt(x, z));
+    const groundY = Math.max(
+      0,
+      this.openWorldState?.groundAt(x, z) ?? terrainHeightAt(x, z),
+    );
     _camFlyTarget.set(x, groundY + 4, z);
     _camFlyPos.set(x - distOffset * 0.55, groundY + heightOffset, z + distOffset * 0.85);
     this.isFlying = true;
@@ -978,7 +990,8 @@ export class OpenWorldEngine {
 
       const groundY = Math.max(
         0,
-        terrainHeightAt(this.camera.position.x, this.camera.position.z),
+        this.openWorldState?.groundAt(this.camera.position.x, this.camera.position.z) ??
+          terrainHeightAt(this.camera.position.x, this.camera.position.z),
       );
       if (this.camera.position.y < groundY + 1.6) {
         this.camera.position.y = groundY + 1.6;

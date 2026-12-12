@@ -312,7 +312,7 @@ const memoryTileCache = new Map<string, ArrayBuffer | null>();
 
 async function resolveTileUrlTemplate(): Promise<string> {
   if (!tileTemplatePromise) {
-    tileTemplatePromise = fetch(OFM_TILEJSON, { signal: AbortSignal.timeout(7000) })
+    tileTemplatePromise = fetch(OFM_TILEJSON, { signal: AbortSignal.timeout(3500) })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((tj: { tiles?: string[] }) => {
         if (tj?.tiles?.[0]) return tj.tiles[0];
@@ -568,25 +568,24 @@ function simplifyRing(pts: Vec2Tuple[], minStep = 1.1, maxPts = 32): Vec2Tuple[]
   return simplified;
 }
 
-async function fetchTileBytes(z: number, x: number, y: number): Promise<ArrayBuffer | null> {
-  const key = `${z}/${x}/${y}`;
-  if (memoryTileCache.has(key)) {
-    return memoryTileCache.get(key) ?? null;
-  }
-
-  const tpl = await resolveTileUrlTemplate();
+async function fetchMvtFromTemplate(
+  tpl: string,
+  z: number,
+  x: number,
+  y: number,
+  timeoutMs: number,
+): Promise<{ status: number; buf: ArrayBuffer | null }> {
   const url = tpl
     .replace('{z}', String(z))
     .replace('{x}', String(x))
     .replace('{y}', String(y));
 
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(14000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (res.status === 204 || res.status === 404) {
-      memoryTileCache.set(key, null);
-      return null;
+      return { status: res.status, buf: null };
     }
-    if (!res.ok) return null;
+    if (!res.ok) return { status: res.status, buf: null };
     let buf = await res.arrayBuffer();
     const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
     if (head[0] === 0x1f && head[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
@@ -594,10 +593,154 @@ async function fetchTileBytes(z: number, x: number, y: number): Promise<ArrayBuf
         new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip')),
       ).arrayBuffer();
     }
-    memoryTileCache.set(key, buf);
-    return buf;
+    return { status: res.status, buf };
   } catch {
-    return null;
+    return { status: 0, buf: null };
+  }
+}
+
+async function fetchTileBytes(z: number, x: number, y: number): Promise<ArrayBuffer | null> {
+  const key = `${z}/${x}/${y}`;
+  if (memoryTileCache.has(key)) {
+    return memoryTileCache.get(key) ?? null;
+  }
+
+  const tpl = await resolveTileUrlTemplate();
+  const primary = await fetchMvtFromTemplate(tpl, z, x, y, 3800);
+  if (primary.buf) {
+    memoryTileCache.set(key, primary.buf);
+    return primary.buf;
+  }
+
+  if (tpl !== CARTO_TILES) {
+    const backup = await fetchMvtFromTemplate(CARTO_TILES, z, x, y, 3800);
+    if (backup.buf) {
+      memoryTileCache.set(key, backup.buf);
+      return backup.buf;
+    }
+  }
+
+  if (primary.status === 204 || primary.status === 404) {
+    memoryTileCache.set(key, null);
+  }
+  return null;
+}
+
+function populateDeterministicCityFallback(options: {
+  cityName: string;
+  offsetX: number;
+  offsetZ: number;
+  radiusM: number;
+  seedBase: number;
+  buildings: ProjectedBuilding[];
+  roads: ProjectedRoad[];
+  areas: ProjectedArea[];
+  trees: ProjectedTree[];
+}): void {
+  const { cityName, offsetX, offsetZ, radiusM, seedBase, buildings, roads, areas, trees } = options;
+  const span = Math.min(radiusM * 0.85, 420);
+  const step = 105;
+  let id = seedBase + 500000;
+
+  // Central green park + avenue grid
+  const parkRect: Vec2Tuple[] = [
+    [offsetX - 75, offsetZ - 75],
+    [offsetX + 75, offsetZ - 75],
+    [offsetX + 75, offsetZ + 75],
+    [offsetX - 75, offsetZ + 75],
+  ];
+  areas.push({
+    k: 'grass',
+    o: ensureCCW(parkRect),
+    i: [],
+    bbox: bboxOf(parkRect),
+    n: `${cityName} Central Park`,
+  });
+
+  for (let gx = -3; gx <= 3; gx++) {
+    const x = offsetX + gx * step;
+    const isPrimary = gx === 0 || Math.abs(gx) === 2;
+    roads.push({
+      id: id++,
+      t: isPrimary ? 'primary' : 'residential',
+      kind: 'car',
+      p: [
+        [x, offsetZ - span],
+        [x, offsetZ + span],
+      ],
+      bbox: { minX: x - 6, maxX: x + 6, minZ: offsetZ - span, maxZ: offsetZ + span },
+      hw: isPrimary ? 5.2 : 3.6,
+      n: gx === 0 ? `${cityName} Boulevard` : `${cityName} Cross St ${gx + 4}`,
+      ow: false,
+      lanes: isPrimary ? 2 : 1,
+      sw: 'yes',
+      br: false,
+    });
+  }
+
+  for (let gz = -3; gz <= 3; gz++) {
+    const z = offsetZ + gz * step;
+    const isPrimary = gz === 0 || Math.abs(gz) === 2;
+    roads.push({
+      id: id++,
+      t: isPrimary ? 'primary' : 'residential',
+      kind: 'car',
+      p: [
+        [offsetX - span, z],
+        [offsetX + span, z],
+      ],
+      bbox: { minX: offsetX - span, maxX: offsetX + span, minZ: z - 6, maxZ: z + 6 },
+      hw: isPrimary ? 5.2 : 3.6,
+      n: gz === 0 ? `${cityName} Central Ave` : `${cityName} Ave ${gz + 4}`,
+      ow: false,
+      lanes: isPrimary ? 2 : 1,
+      sw: 'yes',
+      br: false,
+    });
+  }
+
+  for (let bx = -3; bx < 3; bx++) {
+    for (let bz = -3; bz < 3; bz++) {
+      const cellCx = offsetX + (bx + 0.5) * step;
+      const cellCz = offsetZ + (bz + 0.5) * step;
+      if (Math.hypot(cellCx - offsetX, cellCz - offsetZ) < 82) {
+        trees.push({
+          x: cellCx,
+          z: cellCz,
+          conifer: hash01(id++) < 0.35,
+          scale: 0.95,
+        });
+        continue;
+      }
+      for (const ox of [-22, 22]) {
+        for (const oz of [-22, 22]) {
+          const s = hash01(id * 37 + bx * 13 + bz * 29);
+          const w = 13 + s * 11;
+          const d = 13 + hash01(id * 19 + 3) * 11;
+          const bCx = cellCx + ox;
+          const bCz = cellCz + oz;
+          const outer = ensureCCW([
+            [bCx - w, bCz - d],
+            [bCx + w, bCz - d],
+            [bCx + w, bCz + d],
+            [bCx - w, bCz + d],
+          ]);
+          const nearCore = Math.hypot(bCx - offsetX, bCz - offsetZ) < 210;
+          const levels = nearCore ? 4 + Math.floor(s * 9) : 1 + Math.floor(s * 3);
+          buildings.push({
+            id: id++,
+            outer,
+            holes: [],
+            bbox: bboxOf(outer),
+            cx: bCx,
+            cz: bCz,
+            area: w * d * 4,
+            type: nearCore ? 'apartments' : s > 0.5 ? 'commercial' : 'house',
+            tagLevels: levels,
+          });
+        }
+      }
+    }
   }
 }
 
@@ -923,6 +1066,21 @@ export async function streamOpenGeoWorldCity(options: {
     }
   }
 
+  // Ensure every selected world city / country always renders rich urban blocks + roads even if offline/coastal
+  if (roads.length === 0 && buildings.length === 0) {
+    populateDeterministicCityFallback({
+      cityName: city.name,
+      offsetX,
+      offsetZ,
+      radiusM,
+      seedBase: nextId,
+      buildings,
+      roads,
+      areas,
+      trees,
+    });
+  }
+
   // Pick a crisp center-most car road for instant spawning when teleporting to this city
   let spawnX = offsetX;
   let spawnZ = offsetZ;
@@ -974,6 +1132,7 @@ export async function streamOpenGeoWorldCity(options: {
 
 export async function searchOpenGeoWorldCities(
   query: string,
+  externalSignal?: AbortSignal,
 ): Promise<OpenGeoWorldCityEntry[]> {
   const trimmed = query.trim();
   if (!trimmed) return [...WORLD_CITY_DIRECTORY];
@@ -988,9 +1147,13 @@ export async function searchOpenGeoWorldCities(
 
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=12&q=${encodeURIComponent(trimmed)}`;
+    const timeoutSig = AbortSignal.timeout(3500);
+    const sig = externalSignal
+      ? AbortSignal.any([externalSignal, timeoutSig])
+      : timeoutSig;
     const res = await fetch(url, {
       headers: { 'Accept-Language': 'en' },
-      signal: AbortSignal.timeout(8000),
+      signal: sig,
     });
     if (!res.ok) return localMatches;
     const hits = (await res.json()) as Array<{

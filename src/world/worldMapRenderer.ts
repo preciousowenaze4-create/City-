@@ -5,7 +5,11 @@ import {
 import type { OpenWorldMapData } from './openWorldState';
 import {
   CUSTOM_DISTRICTS,
+  METRO_GP_CIRCUIT,
   sanAndreasCoastRadius,
+  SF_OFFSET_X,
+  SF_OFFSET_Z,
+  SF_WORLD_BOUNDS,
   STREET_WIDTH,
   WORLD_HALF_EXTENT,
   type WorldZoneId,
@@ -74,6 +78,54 @@ export function buildWorldMapLocations(
 
   return [
     {
+      id: 'sf_downtown',
+      label: 'SAN FRANCISCO BAY',
+      category: 'city',
+      color: '#f97316',
+      x: 1980 + SF_OFFSET_X,
+      z: -1650 + SF_OFFSET_Z,
+      zoneId: 'sf_downtown',
+      targetZoom: 1.3,
+    },
+    {
+      id: 'sf_golden_gate',
+      label: 'GOLDEN GATE BRIDGE',
+      category: 'tower',
+      color: '#ea580c',
+      x: -4742 + SF_OFFSET_X,
+      z: -3520 + SF_OFFSET_Z,
+      zoneId: 'sf_golden_gate',
+      targetZoom: 1.5,
+    },
+    {
+      id: 'sf_twin_peaks',
+      label: 'TWIN PEAKS & SUTRO',
+      category: 'island',
+      color: '#14b8a6',
+      x: -2947 + SF_OFFSET_X,
+      z: 2182 + SF_OFFSET_Z,
+      targetZoom: 1.5,
+    },
+    {
+      id: 'pacific_bay_bridge',
+      label: 'PACIFIC BAY BRIDGE',
+      category: 'city',
+      color: '#f59e0b',
+      x: -7550,
+      z: -40,
+      targetZoom: 1.4,
+    },
+    {
+      id: 'metro_gp_circuit',
+      label: 'METRO GP SPEEDWAY',
+      category: 'race',
+      color: '#ef4444',
+      x: METRO_GP_CIRCUIT.centerX,
+      z: METRO_GP_CIRCUIT.centerZ,
+      zoneId: 'metro_gp_circuit',
+      targetZoom: 2.2,
+    },
+    {
       id: 'open_world_downtown',
       label: 'DAVIS CITY (OPEN WORLD)',
       category: 'city',
@@ -121,18 +173,49 @@ function fillWorldRect(
   }
 }
 
+let sfMapImg: HTMLImageElement | null = null;
+let sfMapImgLoaded = false;
+let sfMapImgLoading = false;
+const sfMapCallbacks = new Set<() => void>();
+
+export function ensureSfMapBaseLoaded(onLoaded?: () => void): void {
+  if (sfMapImgLoaded) {
+    return;
+  }
+  if (onLoaded) {
+    sfMapCallbacks.add(onLoaded);
+  }
+  if (sfMapImgLoading || typeof Image === 'undefined') return;
+  sfMapImgLoading = true;
+  const img = new Image();
+  img.onload = () => {
+    sfMapImg = img;
+    sfMapImgLoaded = true;
+    sfMapImgLoading = false;
+    cachedBaseKey = '';
+    sfMapCallbacks.forEach((cb) => cb());
+    sfMapCallbacks.clear();
+  };
+  img.onerror = () => {
+    sfMapImgLoading = false;
+    sfMapCallbacks.clear();
+  };
+  img.src = '/sfmap/map_base.png';
+}
+
 let cachedBaseCanvas: HTMLCanvasElement | null = null;
 let cachedBaseKey = '';
+let cachedJoinedCanvas: HTMLCanvasElement | null = null;
+let cachedJoinedBaseKey = '';
+const stampedSectorCities = new Map<string, string>();
 
 function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
-  const key = openWorldData
-    ? `${openWorldData.tileSpan}_${openWorldData.buildings.length}_${openWorldData.roads.length}`
-    : 'none';
+  const key = `${openWorldData ? `${openWorldData.tileSpan}_${openWorldData.buildings.length}_${openWorldData.roads.length}` : 'none'}_sf${sfMapImgLoaded ? 1 : 0}`;
   if (cachedBaseCanvas && cachedBaseKey === key) {
     return cachedBaseCanvas;
   }
 
-  const canvas = document.createElement('canvas');
+  const canvas = cachedBaseCanvas || document.createElement('canvas');
   canvas.width = MAP_CANVAS_SIZE;
   canvas.height = MAP_CANVAS_SIZE;
   const ctx = canvas.getContext('2d');
@@ -141,6 +224,18 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
   // Surrounding ocean backdrop
   ctx.fillStyle = '#0c4a6e';
   ctx.fillRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
+
+  // Stamp full 1:1 San Francisco Peninsula cartography on the western ocean bay
+  const sfX = worldToMapPx(SF_WORLD_BOUNDS.minX);
+  const sfY = worldToMapPx(SF_WORLD_BOUNDS.minZ);
+  const sfW = worldDistToMapPx(SF_WORLD_BOUNDS.maxX - SF_WORLD_BOUNDS.minX);
+  const sfH = worldDistToMapPx(SF_WORLD_BOUNDS.maxZ - SF_WORLD_BOUNDS.minZ);
+  if (sfMapImg && sfMapImgLoaded) {
+    ctx.drawImage(sfMapImg, sfX, sfY, sfW, sfH);
+  } else {
+    ctx.fillStyle = 'rgba(77, 100, 66, 0.72)';
+    ctx.fillRect(sfX, sfY, sfW, sfH);
+  }
 
   // Sunlit green landmass + sandy beach border enclosing Open-World + OpenGeoWorld + GLB districts
   ctx.beginPath();
@@ -158,9 +253,31 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
   ctx.closePath();
   ctx.fillStyle = '#4d6442';
   ctx.fill();
-  ctx.lineWidth = worldDistToMapPx(80);
+  ctx.lineWidth = Math.max(1.5, worldDistToMapPx(80));
   ctx.strokeStyle = 'rgba(214, 184, 128, 0.55)';
   ctx.stroke();
+
+  // Pacific Bay Expressway Bridge linking West Highway (-5150) across the Bay into SF (-9900)
+  ctx.fillStyle = '#94a3b8';
+  fillWorldRect(ctx, -7525, -40, 4760, 46);
+  ctx.fillStyle = '#f59e0b';
+  fillWorldRect(ctx, -7525, -40, 4750, 26);
+
+  // Metro Grand Prix Speedway circuit oval & pit pad
+  const gpX = worldToMapPx(METRO_GP_CIRCUIT.centerX);
+  const gpY = worldToMapPx(METRO_GP_CIRCUIT.centerZ);
+  const gpRx = worldDistToMapPx(260);
+  const gpRy = worldDistToMapPx(235);
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(gpX, gpY, gpRx, gpRy, 0, 0, Math.PI * 2);
+  ctx.lineWidth = Math.max(2.5, worldDistToMapPx(36));
+  ctx.strokeStyle = '#ef4444';
+  ctx.stroke();
+  ctx.lineWidth = Math.max(1.4, worldDistToMapPx(22));
+  ctx.strokeStyle = '#1e293b';
+  ctx.stroke();
+  ctx.restore();
 
   // Highway corridors linking Davis Open-World, Supabase GLB districts, and OpenGeoWorld city sectors
   const roadCorridors: Array<[number, number, number, number]> = [
@@ -175,6 +292,7 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     [2250, 25, STREET_WIDTH, 4450],
     [3350, -350, STREET_WIDTH, 5200],
     [-2050, 3100, STREET_WIDTH, 1700],
+    [2700, -1200, STREET_WIDTH, 1180],
   ];
 
   ctx.fillStyle = '#64748b';
@@ -187,7 +305,7 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     fillWorldRect(ctx, cx, cz, w, h);
   }
 
-  // Render authentic OpenWorld existing city map (6288.json) in classic OpenWorld cartography
+  // Render authentic OpenWorld existing city map (6288.json)
   if (openWorldData) {
     const { tileSpan, areas, roads, buildings, gridMinT, gridMaxT } = openWorldData;
 
@@ -202,11 +320,9 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
       const toTZ = (wz: number) => ((wz - r.minZ) / tileSpan) * tilePx;
       const toTPx = (m: number) => (m / tileSpan) * tilePx;
 
-      // Ground tile backdrop matching sunlit green terrain
       tCtx.fillStyle = '#a3b88c';
       tCtx.fillRect(0, 0, tilePx, tilePx);
 
-      // Areas (parks, grass, water, parking, plazas)
       for (const a of areas) {
         tCtx.beginPath();
         a.o.forEach(([x, z], idx) => {
@@ -227,7 +343,6 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
         tCtx.fill();
       }
 
-      // Roads (casing + crisp white road fill matching OpenWorld minimap.js)
       tCtx.lineCap = 'round';
       tCtx.lineJoin = 'round';
       for (const rd of roads) {
@@ -263,7 +378,6 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
         tCtx.stroke();
       }
 
-      // Authentic OpenWorld Building Footprints (#efe7d6 fill + #b6ab9a outline)
       tCtx.fillStyle = '#efe7d6';
       tCtx.strokeStyle = '#a89f8e';
       tCtx.lineWidth = 0.8;
@@ -291,138 +405,21 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     }
   }
 
-  cachedBaseCanvas = canvas;
-  cachedBaseKey = key;
-  return canvas;
-}
-
-export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
-  const baseCanvas = buildStaticWorldBaseCanvas(openWorldData);
-  const canvas = document.createElement('canvas');
-  canvas.width = MAP_CANVAS_SIZE;
-  canvas.height = MAP_CANVAS_SIZE;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  ctx.drawImage(baseCanvas, 0, 0);
-
-  // Render adjacent & streamed OpenGeoWorld Real-Time Cities onto the joined map
-  const streamedById = new Map<string, StreamedOpenGeoWorldSector>();
-  if (openWorldData?.ogwSectors) {
-    for (const sec of openWorldData.ogwSectors) {
-      streamedById.set(sec.sectorId, sec);
-    }
-  }
-
+  // Adjacent OGW sector placeholders (drawn cleanly underneath streamed overlays)
   for (const anchor of ADJACENT_OGW_SECTORS) {
-    if (!streamedById.has(anchor.sectorId)) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(136, 196, 104, 0.25)';
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
-      ctx.lineWidth = 1.2;
-      const sx = worldToMapPx(anchor.offsetX - anchor.radiusM);
-      const sz = worldToMapPx(anchor.offsetZ - anchor.radiusM);
-      const sw = worldDistToMapPx(anchor.radiusM * 2);
-      ctx.fillRect(sx, sz, sw, sw);
-      ctx.strokeRect(sx, sz, sw, sw);
-      ctx.restore();
-    }
-  }
-
-  for (const sec of streamedById.values()) {
-    const sx = worldToMapPx(sec.rect.minX);
-    const sz = worldToMapPx(sec.rect.minZ);
-    const sw = worldDistToMapPx(sec.rect.maxX - sec.rect.minX);
-    const sh = worldDistToMapPx(sec.rect.maxZ - sec.rect.minZ);
-
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(sx, sz, sw, sh);
-    ctx.clip();
-
-    ctx.fillStyle = '#a3b88c';
-    ctx.fillRect(sx, sz, sw, sh);
-
-    for (const a of sec.areas) {
-      if (a.o.length < 3) continue;
-      ctx.beginPath();
-      a.o.forEach(([x, z], idx) => {
-        const px = worldToMapPx(x);
-        const pz = worldToMapPx(z);
-        if (idx === 0) ctx.moveTo(px, pz);
-        else ctx.lineTo(px, pz);
-      });
-      ctx.closePath();
-      ctx.fillStyle =
-        a.k === 'water'
-          ? '#74bce0'
-          : a.k === 'parking'
-            ? '#c5c9cf'
-            : a.k === 'plaza'
-              ? '#dbd8cf'
-              : '#88c468';
-      ctx.fill();
-    }
-
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const rd of sec.roads) {
-      if (rd.kind === 'path' || rd.p.length < 2) continue;
-      ctx.beginPath();
-      rd.p.forEach(([x, z], idx) => {
-        const px = worldToMapPx(x);
-        const pz = worldToMapPx(z);
-        if (idx === 0) ctx.moveTo(px, pz);
-        else ctx.lineTo(px, pz);
-      });
-      ctx.lineWidth = Math.max(1.4, worldDistToMapPx(rd.hw * 2 + 2.2));
-      ctx.strokeStyle = '#64748b';
-      ctx.stroke();
-    }
-
-    for (const rd of sec.roads) {
-      if (rd.kind === 'path' || rd.p.length < 2) continue;
-      ctx.beginPath();
-      rd.p.forEach(([x, z], idx) => {
-        const px = worldToMapPx(x);
-        const pz = worldToMapPx(z);
-        if (idx === 0) ctx.moveTo(px, pz);
-        else ctx.lineTo(px, pz);
-      });
-      ctx.lineWidth = Math.max(0.9, worldDistToMapPx(rd.hw * 2));
-      ctx.strokeStyle =
-        rd.t === 'primary' || rd.t === 'trunk' || rd.t === 'motorway'
-          ? '#ffffff'
-          : rd.kind === 'service'
-            ? '#eceef1'
-            : '#f8fafc';
-      ctx.stroke();
-    }
-
-    ctx.fillStyle = '#efe7d6';
-    ctx.strokeStyle = '#a89f8e';
-    ctx.lineWidth = 0.6;
-    for (const b of sec.buildings) {
-      if (b.outer.length < 3) continue;
-      ctx.beginPath();
-      b.outer.forEach(([x, z], idx) => {
-        const px = worldToMapPx(x);
-        const pz = worldToMapPx(z);
-        if (idx === 0) ctx.moveTo(px, pz);
-        else ctx.lineTo(px, pz);
-      });
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(sx, sz, sw, sh);
+    ctx.fillStyle = 'rgba(136, 196, 104, 0.25)';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.lineWidth = 1.2;
+    const sx = worldToMapPx(anchor.offsetX - anchor.radiusM);
+    const sz = worldToMapPx(anchor.offsetZ - anchor.radiusM);
+    const sw = worldDistToMapPx(anchor.radiusM * 2);
+    ctx.fillRect(sx, sz, sw, sw);
+    ctx.strokeRect(sx, sz, sw, sw);
     ctx.restore();
   }
 
-  // Real Supabase User GLB District Footprints (CPM Garage + All Houses + Cities) joined onto the same map
+  // Real User GLB District Footprints (CPM Garage + All Houses + Cities) joined onto the same map
   const TERRAIN_KEYS = new Set(['terrain', 'forest_mountains']);
   const ROAD_KEYS = new Set([
     'american_road',
@@ -450,7 +447,132 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
     }
   });
 
+  cachedBaseCanvas = canvas;
+  cachedBaseKey = key;
   return canvas;
+}
+
+function stampOgwSector(ctx: CanvasRenderingContext2D, sec: StreamedOpenGeoWorldSector): void {
+  const sx = worldToMapPx(sec.rect.minX);
+  const sz = worldToMapPx(sec.rect.minZ);
+  const sw = worldDistToMapPx(sec.rect.maxX - sec.rect.minX);
+  const sh = worldDistToMapPx(sec.rect.maxZ - sec.rect.minZ);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(sx, sz, sw, sh);
+  ctx.clip();
+
+  ctx.fillStyle = '#a3b88c';
+  ctx.fillRect(sx, sz, sw, sh);
+
+  for (const a of sec.areas) {
+    if (a.o.length < 3) continue;
+    ctx.beginPath();
+    a.o.forEach(([x, z], idx) => {
+      const px = worldToMapPx(x);
+      const pz = worldToMapPx(z);
+      if (idx === 0) ctx.moveTo(px, pz);
+      else ctx.lineTo(px, pz);
+    });
+    ctx.closePath();
+    ctx.fillStyle =
+      a.k === 'water'
+        ? '#74bce0'
+        : a.k === 'parking'
+          ? '#c5c9cf'
+          : a.k === 'plaza'
+            ? '#dbd8cf'
+            : '#88c468';
+    ctx.fill();
+  }
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const rd of sec.roads) {
+    if (rd.kind === 'path' || rd.p.length < 2) continue;
+    ctx.beginPath();
+    rd.p.forEach(([x, z], idx) => {
+      const px = worldToMapPx(x);
+      const pz = worldToMapPx(z);
+      if (idx === 0) ctx.moveTo(px, pz);
+      else ctx.lineTo(px, pz);
+    });
+    ctx.lineWidth = Math.max(1.4, worldDistToMapPx(rd.hw * 2 + 2.2));
+    ctx.strokeStyle = '#64748b';
+    ctx.stroke();
+  }
+
+  for (const rd of sec.roads) {
+    if (rd.kind === 'path' || rd.p.length < 2) continue;
+    ctx.beginPath();
+    rd.p.forEach(([x, z], idx) => {
+      const px = worldToMapPx(x);
+      const pz = worldToMapPx(z);
+      if (idx === 0) ctx.moveTo(px, pz);
+      else ctx.lineTo(px, pz);
+    });
+    ctx.lineWidth = Math.max(0.9, worldDistToMapPx(rd.hw * 2));
+    ctx.strokeStyle =
+      rd.t === 'primary' || rd.t === 'trunk' || rd.t === 'motorway'
+        ? '#ffffff'
+        : rd.kind === 'service'
+          ? '#eceef1'
+          : '#f8fafc';
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#efe7d6';
+  ctx.strokeStyle = '#a89f8e';
+  ctx.lineWidth = 0.6;
+  for (const b of sec.buildings) {
+    if (b.outer.length < 3) continue;
+    ctx.beginPath();
+    b.outer.forEach(([x, z], idx) => {
+      const px = worldToMapPx(x);
+      const pz = worldToMapPx(z);
+      if (idx === 0) ctx.moveTo(px, pz);
+      else ctx.lineTo(px, pz);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(sx, sz, sw, sh);
+  ctx.restore();
+}
+
+export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
+  const baseCanvas = buildStaticWorldBaseCanvas(openWorldData);
+
+  if (!cachedJoinedCanvas) {
+    cachedJoinedCanvas = document.createElement('canvas');
+    cachedJoinedCanvas.width = MAP_CANVAS_SIZE;
+    cachedJoinedCanvas.height = MAP_CANVAS_SIZE;
+  }
+  const ctx = cachedJoinedCanvas.getContext('2d');
+  if (!ctx) return cachedJoinedCanvas;
+
+  if (cachedJoinedBaseKey !== cachedBaseKey) {
+    ctx.drawImage(baseCanvas, 0, 0);
+    cachedJoinedBaseKey = cachedBaseKey;
+    stampedSectorCities.clear();
+  }
+
+  const sectors = openWorldData?.ogwSectors;
+  if (sectors) {
+    for (let i = 0; i < sectors.length; i++) {
+      const sec = sectors[i];
+      if (stampedSectorCities.get(sec.sectorId) === sec.cityId) continue;
+      stampOgwSector(ctx, sec);
+      stampedSectorCities.set(sec.sectorId, sec.cityId);
+    }
+  }
+
+  return cachedJoinedCanvas;
 }
 
 export function drawMapIconBadge(

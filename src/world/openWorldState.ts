@@ -37,8 +37,13 @@ import {
   type StreamedOpenGeoWorldSector,
 } from './openGeoWorldTiles';
 import {
+  createSfCityStreamer,
+  type SfCityStreamerHandle,
+} from './sfCityStreamer';
+import {
   CUSTOM_DISTRICTS,
   describeCameraContext,
+  isInsideSanFranciscoBounds,
   SAVED_GARAGE_CONFIG,
   terrainHeightAt,
 } from './worldLayout';
@@ -182,6 +187,11 @@ interface ActiveChunk {
   areas: ProjectedArea[];
 }
 
+export interface ExtraTerrainProvider {
+  groundAt: (x: number, z: number) => number | null;
+  resolveCircle: (x: number, z: number, r: number) => [number, number];
+}
+
 export interface OpenWorldMapData {
   tileSpan: number;
   tileRect: Rect2D;
@@ -191,6 +201,7 @@ export interface OpenWorldMapData {
   gridMinT: number;
   gridMaxT: number;
   ogwSectors: readonly StreamedOpenGeoWorldSector[];
+  sfReady: boolean;
 }
 
 export interface OpenWorldStateHandle {
@@ -208,6 +219,7 @@ export interface OpenWorldStateHandle {
   addObstacle: (obs: DynamicObstacleProvider) => void;
   removeObstacle: (obs: DynamicObstacleProvider) => void;
   loadOpenGeoWorldCity: (city: OpenGeoWorldCityEntry, sectorId?: string) => Promise<StreamedOpenGeoWorldSector>;
+  setExtraTerrainProvider: (provider: ExtraTerrainProvider | null) => void;
   getMapRenderData: () => OpenWorldMapData;
   dispose: () => void;
 }
@@ -1401,6 +1413,17 @@ export async function createOpenWorldState(options: {
 
   const matSet = createOpenWorldMaterials(maxAnisotropy, isIOS, isMobile, isSoftwareGl);
   const treeAssets = createTreeAssets(maxAnisotropy, isIOS, isMobile);
+  const sfCity: SfCityStreamerHandle = createSfCityStreamer({
+    maxAnisotropy,
+    isIOS,
+    isMobile,
+    isSoftwareGl,
+    treeAssets,
+    onReady: () => onMapDataUpdated?.(),
+  });
+  root.add(sfCity.root);
+
+  let extraTerrain: ExtraTerrainProvider | null = null;
 
   // Authentic single Davis city tile + adjacent & real-time streamed OpenGeoWorld cities
   const GRID_MIN_T = 0;
@@ -1623,6 +1646,10 @@ export async function createOpenWorldState(options: {
   };
 
   const groundAt = (x: number, z: number): number => {
+    const extraH = extraTerrain?.groundAt(x, z);
+    if (extraH !== null && extraH !== undefined) return extraH;
+    const sfH = sfCity.groundAt(x, z);
+    if (sfH !== null) return sfH;
     const th = terrainHeightAt(x, z);
     if (th < -0.5 || th > 0.8) return th;
     if (isInsideCpmGarageBay(x, z, 0)) return 0.24;
@@ -1745,6 +1772,24 @@ export async function createOpenWorldState(options: {
         }
       }
 
+      if (extraTerrain) {
+        const [ex, ez] = extraTerrain.resolveCircle(cx, cz, r);
+        if (ex !== cx || ez !== cz) {
+          cx = ex;
+          cz = ez;
+          moved = true;
+        }
+      }
+
+      if (isInsideSanFranciscoBounds(cx, cz)) {
+        const [sx, sz] = sfCity.resolveCircle(cx, cz, r);
+        if (sx !== cx || sz !== cz) {
+          cx = sx;
+          cz = sz;
+          moved = true;
+        }
+      }
+
       if (!moved) break;
     }
     return [cx, cz];
@@ -1757,6 +1802,7 @@ export async function createOpenWorldState(options: {
     update: (_dt: number, elapsed: number, focusX: number, focusZ: number) => {
       matSet.updateWater(elapsed);
       treeAssets.windTimeUniform.value = elapsed;
+      sfCity.update(elapsed, focusX, focusZ);
 
       if (elapsed - lastStreamCheck < 0.16) return;
       lastStreamCheck = elapsed;
@@ -1858,6 +1904,8 @@ export async function createOpenWorldState(options: {
           }
         }
       }
+      const sfPlace = sfCity.describeLocation(x, z);
+      if (sfPlace) return sfPlace;
       return describeCameraContext(x, z);
     },
     getCarRoadsNear: (x: number, z: number, radius: number) => {
@@ -1883,6 +1931,9 @@ export async function createOpenWorldState(options: {
       obstacles.delete(obs);
     },
     loadOpenGeoWorldCity,
+    setExtraTerrainProvider: (provider: ExtraTerrainProvider | null) => {
+      extraTerrain = provider;
+    },
     getMapRenderData: () => ({
       tileSpan,
       tileRect: baseRect,
@@ -1892,8 +1943,10 @@ export async function createOpenWorldState(options: {
       gridMinT: GRID_MIN_T,
       gridMaxT: GRID_MAX_T,
       ogwSectors: Array.from(ogwSectors.values()),
+      sfReady: sfCity.isReady(),
     }),
     dispose: () => {
+      sfCity.dispose();
       for (const ch of activeChunks.values()) {
         root.remove(ch.group);
         ch.disposables.forEach((g) => g.dispose());

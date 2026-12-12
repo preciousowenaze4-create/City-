@@ -48,8 +48,8 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
 ): AtmosphereHandle {
-  // 1. Dynamic 24h Sky Dome Shader (expanded to match 26.4km San Andreas continent + ocean horizon)
-  const skyGeo = new THREE.SphereGeometry(16000, 32, 20);
+  // 1. Dynamic 24h Sky Dome Shader (expanded to match 48 km continent + San Francisco Peninsula)
+  const skyGeo = new THREE.SphereGeometry(34000, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -95,7 +95,7 @@ export function buildAtmosphere(
   for (let i = 0; i < starCount; i++) {
     const theta = (i * 2.39996) % (Math.PI * 2);
     const phi = Math.acos(0.15 + ((i * 0.6180339) % 0.85));
-    const r = 15200;
+    const r = 32000;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi);
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -145,31 +145,51 @@ export function buildAtmosphere(
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
   scene.add(rainMesh);
 
-  // 4. Crisp Bright Midday Sunlight Rig (Reference OpenWorld atmosphere contrast)
+  // 4. Crisp Bright Midday Sunlight Rig + Dual-Cascade Shadow System
   const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x6d7a55, 1.05);
   scene.add(hemiLight);
 
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.75);
+  const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.8);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
   const shadowSize = isSoftwareGl || isMobile ? 1024 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
-  sunLight.shadow.camera.near = 15;
-  sunLight.shadow.camera.far = 680;
-  const d = 175;
-  sunLight.shadow.camera.left = -d;
-  sunLight.shadow.camera.right = d;
-  sunLight.shadow.camera.top = d;
-  sunLight.shadow.camera.bottom = -d;
-  sunLight.shadow.bias = -0.00035;
-  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.camera.near = 12;
+  sunLight.shadow.camera.far = 620;
+  const nearBox = isSoftwareGl ? 175 : 78;
+  sunLight.shadow.camera.left = -nearBox;
+  sunLight.shadow.camera.right = nearBox;
+  sunLight.shadow.camera.top = nearBox;
+  sunLight.shadow.camera.bottom = -nearBox;
+  sunLight.shadow.bias = -0.00028;
+  sunLight.shadow.normalBias = 0.022;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x8ec5ff, 0.45);
+  // Far Cascade Shadow Light (black intensity 0, matched direction -> blended automatically by shadowCascade.ts)
+  let farSunLight: THREE.DirectionalLight | null = null;
+  if (!isSoftwareGl) {
+    farSunLight = new THREE.DirectionalLight(0x000000, 0);
+    farSunLight.position.set(140, 210, 95);
+    farSunLight.castShadow = true;
+    farSunLight.shadow.mapSize.set(isMobile ? 1024 : 1536, isMobile ? 1024 : 1536);
+    farSunLight.shadow.camera.near = 20;
+    farSunLight.shadow.camera.far = 960;
+    const farBox = 320;
+    farSunLight.shadow.camera.left = -farBox;
+    farSunLight.shadow.camera.right = farBox;
+    farSunLight.shadow.camera.top = farBox;
+    farSunLight.shadow.camera.bottom = -farBox;
+    farSunLight.shadow.bias = -0.0006;
+    farSunLight.shadow.normalBias = 0.04;
+    scene.add(farSunLight);
+    scene.add(farSunLight.target);
+  }
+
+  const rimLight = new THREE.DirectionalLight(0x8ec5ff, 0.48);
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
@@ -178,7 +198,7 @@ export function buildAtmosphere(
   const daySun = new THREE.Color(0xfff4e0);
 
   scene.background = dayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xb8dcf5, 0.000038);
+  scene.fog = new THREE.FogExp2(0xb8dcf5, 0.000034);
 
   const update = (
     _hour: number,
@@ -199,15 +219,28 @@ export function buildAtmosphere(
     const sunElev = 0.86;
     const sunZ = 0.32;
 
-    // Snap shadow camera center every 24m around the active viewport
-    const snapX = Math.round(cameraPos.x / 24) * 24;
-    const snapZ = Math.round(cameraPos.z / 24) * 24;
-    sunLight.target.position.set(snapX, 0, snapZ);
+    // Snap near cascade shadow center every 12m for crisp shadow edges without shimmer
+    const snapNearX = Math.round(cameraPos.x / 12) * 12;
+    const snapNearZ = Math.round(cameraPos.z / 12) * 12;
+    const baseY = Math.max(0, cameraPos.y * 0.25);
+    sunLight.target.position.set(snapNearX, baseY, snapNearZ);
     sunLight.position.set(
-      snapX + sunX * 195,
-      sunElev * 245,
-      snapZ + sunZ * 145,
+      snapNearX + sunX * 260,
+      baseY + sunElev * 320,
+      snapNearZ + sunZ * 200,
     );
+
+    if (farSunLight) {
+      const snapFarX = Math.round(cameraPos.x / 48) * 48;
+      const snapFarZ = Math.round(cameraPos.z / 48) * 48;
+      farSunLight.target.position.set(snapFarX, baseY, snapFarZ);
+      farSunLight.position.set(
+        snapFarX + sunX * 360,
+        baseY + sunElev * 440,
+        snapFarZ + sunZ * 280,
+      );
+    }
+
     skyMat.uniforms.uSunDir.value.set(sunX, sunElev, sunZ).normalize();
 
     _zenithColor.copy(dayZenith);

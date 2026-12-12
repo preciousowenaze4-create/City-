@@ -32,12 +32,37 @@ import {
   buildWorldMapLocations,
   drawMapIconBadge,
   drawPlayerArrow,
+  ensureSfMapBaseLoaded,
   MAP_CANVAS_SIZE,
   WORLD_MAP_LOCATIONS,
   worldToMapPx,
   type MapPinCategory,
   type WorldMapLocation,
 } from '../world/worldMapRenderer';
+
+type WorldRegionFilter = 'ALL' | 'USA' | 'NIGERIA' | 'EUROPE' | 'ASIA' | 'AFRICA';
+
+const WORLD_REGION_CHIPS: ReadonlyArray<{ id: WorldRegionFilter; label: string }> = [
+  { id: 'ALL', label: 'All' },
+  { id: 'USA', label: 'USA' },
+  { id: 'NIGERIA', label: 'Nigeria' },
+  { id: 'EUROPE', label: 'Europe' },
+  { id: 'ASIA', label: 'Asia' },
+  { id: 'AFRICA', label: 'Africa' },
+];
+
+function matchesRegionFilter(
+  city: OpenGeoWorldCityEntry,
+  filter: WorldRegionFilter,
+): boolean {
+  if (filter === 'ALL') return true;
+  if (filter === 'USA') return city.country === 'United States';
+  if (filter === 'NIGERIA') return city.country === 'Nigeria';
+  if (filter === 'EUROPE') return city.region === 'Europe';
+  if (filter === 'ASIA') return city.region === 'Asia';
+  if (filter === 'AFRICA') return city.region === 'Africa';
+  return true;
+}
 
 interface WorldMapHudProps {
   engineRef: React.RefObject<OpenWorldEngine | null>;
@@ -98,15 +123,18 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const [mapLocations, setMapLocations] = useState<WorldMapLocation[]>([...WORLD_MAP_LOCATIONS]);
 
   const [cityQuery, setCityQuery] = useState('');
+  const [regionFilter, setRegionFilter] = useState<WorldRegionFilter>('ALL');
   const [cityResults, setCityResults] = useState<OpenGeoWorldCityEntry[]>([
     ...WORLD_CITY_DIRECTORY,
   ]);
   const [searchingCities, setSearchingCities] = useState(false);
   const [streamingCityName, setStreamingCityName] = useState<string | null>(null);
+  const [sfMapTick, setSfMapTick] = useState(0);
 
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fullCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bakedMapRef = useRef<HTMLCanvasElement | null>(null);
+  const mapDirtyRef = useRef(true);
   const locationsRef = useRef<WorldMapLocation[]>(mapLocations);
   locationsRef.current = mapLocations;
 
@@ -126,25 +154,33 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
 
-  // Bake & refresh joined 2048x2048 world map + dynamic pins whenever base data or OpenGeoWorld sectors stream
+  useEffect(() => {
+    ensureSfMapBaseLoaded(() => setSfMapTick((t) => t + 1));
+  }, []);
+
+  // Bake & refresh joined 2048x2048 world map + dynamic pins incrementally
   useEffect(() => {
     const data = engineRef.current?.getOpenWorldMapData() ?? null;
     bakedMapRef.current = bakeWorldMapCanvas(data);
     setMapLocations(buildWorldMapLocations(data?.ogwSectors));
-  }, [stats.loaded, stats.mapRevision, engineRef]);
+    mapDirtyRef.current = true;
+  }, [stats.loaded, stats.mapRevision, sfMapTick, engineRef]);
 
-  // Debounced live global city search across curated directory + OpenStreetMap Nominatim
+  // Instant local region filtering + debounced abortable Nominatim global city search
   useEffect(() => {
     let active = true;
     const trimmed = cityQuery.trim();
+    const regionBase = WORLD_CITY_DIRECTORY.filter((c) =>
+      matchesRegionFilter(c, regionFilter),
+    );
     if (!trimmed) {
-      setCityResults([...WORLD_CITY_DIRECTORY]);
+      setCityResults(regionBase);
       setSearchingCities(false);
       return;
     }
 
     const qLower = trimmed.toLowerCase();
-    const immediateLocal = WORLD_CITY_DIRECTORY.filter(
+    const immediateLocal = regionBase.filter(
       (c) =>
         c.name.toLowerCase().includes(qLower) ||
         c.country.toLowerCase().includes(qLower) ||
@@ -153,23 +189,33 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     setCityResults(immediateLocal);
     setSearchingCities(true);
 
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      searchOpenGeoWorldCities(trimmed)
+      searchOpenGeoWorldCities(trimmed, controller.signal)
         .then((res) => {
           if (!active) return;
-          setCityResults(res);
+          const filtered =
+            regionFilter === 'ALL'
+              ? res
+              : res.filter(
+                  (c) =>
+                    matchesRegionFilter(c, regionFilter) ||
+                    c.id.startsWith('nom_'),
+                );
+          setCityResults(filtered.length > 0 ? filtered : immediateLocal);
           setSearchingCities(false);
         })
         .catch(() => {
           if (active) setSearchingCities(false);
         });
-    }, 320);
+    }, 240);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [cityQuery]);
+  }, [cityQuery, regionFilter]);
 
   // Keyboard shortcuts: M toggles map, Escape closes map (ignored while typing in search)
   useEffect(() => {
@@ -200,8 +246,9 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     v.targetCenterX = Math.max(-WORLD_HALF_EXTENT, Math.min(WORLD_HALF_EXTENT, worldX));
     v.targetCenterZ = Math.max(-WORLD_HALF_EXTENT, Math.min(WORLD_HALF_EXTENT, worldZ));
     if (typeof zoom === 'number') {
-      v.targetZoom = Math.max(0.12, Math.min(6.5, zoom));
+      v.targetZoom = Math.max(0.075, Math.min(8.5, zoom));
     }
+    mapDirtyRef.current = true;
   }, []);
 
   // When opening the fullscreen map, center smoothly on the live 3D camera location
@@ -214,8 +261,9 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     v.centerZ = pose.z;
     v.targetCenterX = pose.x;
     v.targetCenterZ = pose.z;
-    v.zoom = 1.05;
-    v.targetZoom = 1.05;
+    v.zoom = 0.85;
+    v.targetZoom = 0.85;
+    mapDirtyRef.current = true;
   }, [mapOpen, engineRef]);
 
   // Circular Radar Minimap 60fps loop (runs ONLY while mapOpen is false)
@@ -349,11 +397,20 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [mapOpen, engineRef]);
 
-  // Fullscreen Map 60fps loop (runs ONLY while mapOpen is true)
+  // Fullscreen Map smart loop (redraws only when camera/pan/zoom/pins move)
   useEffect(() => {
     if (!mapOpen) return;
     let rafId = 0;
     const pose: CameraPose = { ...DEFAULT_CAM_POSE };
+    let lastCx = NaN;
+    let lastCz = NaN;
+    let lastZoom = NaN;
+    let lastPx = NaN;
+    let lastPz = NaN;
+    let lastPyaw = NaN;
+    let lastSel: string | null = null;
+    let lastHidden = hiddenIdsRef.current;
+    let lastSheet: HTMLCanvasElement | null = null;
 
     const drawFullMap = () => {
       const canvas = fullCanvasRef.current;
@@ -367,99 +424,117 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
+          mapDirtyRef.current = true;
         }
 
         const v = viewRef.current;
         if (!v.dragging) {
-          v.centerX += (v.targetCenterX - v.centerX) * 0.16;
-          v.centerZ += (v.targetCenterZ - v.centerZ) * 0.16;
+          const dx = v.targetCenterX - v.centerX;
+          const dz = v.targetCenterZ - v.centerZ;
+          if (Math.abs(dx) > 0.05) v.centerX += dx * 0.16;
+          else v.centerX = v.targetCenterX;
+          if (Math.abs(dz) > 0.05) v.centerZ += dz * 0.16;
+          else v.centerZ = v.targetCenterZ;
         }
-        v.zoom += (v.targetZoom - v.zoom) * 0.18;
+        const dZoom = v.targetZoom - v.zoom;
+        if (Math.abs(dZoom) > 0.0005) v.zoom += dZoom * 0.18;
+        else v.zoom = v.targetZoom;
 
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          engineRef.current?.getCameraPose(pose);
+        engineRef.current?.getCameraPose(pose);
 
-          ctx.save();
-          ctx.scale(dpr, dpr);
-          ctx.clearRect(0, 0, cssW, cssH);
+        const activeSel = selectedIdRef.current;
+        const hidden = hiddenIdsRef.current;
+        const viewChanged =
+          mapDirtyRef.current ||
+          v.dragging ||
+          Math.abs(v.centerX - lastCx) > 0.05 ||
+          Math.abs(v.centerZ - lastCz) > 0.05 ||
+          Math.abs(v.zoom - lastZoom) > 0.0004 ||
+          Math.abs(pose.x - lastPx) > 0.1 ||
+          Math.abs(pose.z - lastPz) > 0.1 ||
+          Math.abs(pose.yaw - lastPyaw) > 0.01 ||
+          activeSel !== lastSel ||
+          hidden !== lastHidden ||
+          mapSheet !== lastSheet;
 
-          // Leave space for the left joined map + World Cities column
-          const leftPanelReserve = cssW >= 640 ? 228 : 178;
-          const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
-          const originY = cssH * 0.5;
+        if (viewChanged) {
+          mapDirtyRef.current = false;
+          lastCx = v.centerX;
+          lastCz = v.centerZ;
+          lastZoom = v.zoom;
+          lastPx = pose.x;
+          lastPz = pose.z;
+          lastPyaw = pose.yaw;
+          lastSel = activeSel;
+          lastHidden = hidden;
+          lastSheet = mapSheet;
 
-          const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
-          const pxPerMeter = basePxPerMeter * v.zoom;
-          const sheetScale = (pxPerMeter * (WORLD_HALF_EXTENT * 2)) / MAP_CANVAS_SIZE;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.clearRect(0, 0, cssW, cssH);
 
-          const focusPxX = worldToMapPx(v.centerX);
-          const focusPxY = worldToMapPx(v.centerZ);
+            // Leave space for the left joined map + World Cities column
+            const leftPanelReserve = cssW >= 640 ? 228 : 178;
+            const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
+            const originY = cssH * 0.5;
 
-          // Draw Davis Open-World, OpenGeoWorld real-time cities, and GLB districts
-          ctx.save();
-          ctx.translate(originX, originY);
-          ctx.scale(sheetScale, sheetScale);
-          ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
-          ctx.restore();
+            const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 4800;
+            const pxPerMeter = basePxPerMeter * v.zoom;
+            const sheetScale = (pxPerMeter * (WORLD_HALF_EXTENT * 2)) / MAP_CANVAS_SIZE;
 
-          // Subtle navigation crosshair centered on player camera spot
-          const camScreenX = originX + (pose.x - v.centerX) * pxPerMeter;
-          const camScreenY = originY + (pose.z - v.centerZ) * pxPerMeter;
+            const focusPxX = worldToMapPx(v.centerX);
+            const focusPxY = worldToMapPx(v.centerZ);
 
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(camScreenX, 0);
-          ctx.lineTo(camScreenX, cssH);
-          ctx.moveTo(0, camScreenY);
-          ctx.lineTo(cssW, camScreenY);
-          ctx.stroke();
+            // Draw joined continent: 1:1 SF + Bay Bridge + Davis + Metro GP + World Cities + Districts
+            ctx.save();
+            ctx.translate(originX, originY);
+            ctx.scale(sheetScale, sheetScale);
+            ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
+            ctx.restore();
 
-          // Draw all visible POI circular badges with crisp compact white names
-          const hidden = hiddenIdsRef.current;
-          const activeSel = selectedIdRef.current;
-          const locs = locationsRef.current;
-          ctx.font = '600 10px system-ui, -apple-system, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
+            const camScreenX = originX + (pose.x - v.centerX) * pxPerMeter;
+            const camScreenY = originY + (pose.z - v.centerZ) * pxPerMeter;
 
-          for (let i = 0; i < locs.length; i++) {
-            const loc = locs[i];
-            if (hidden[loc.id]) continue;
-            const sx = originX + (loc.x - v.centerX) * pxPerMeter;
-            const sy = originY + (loc.z - v.centerZ) * pxPerMeter;
-            if (sx < -40 || sx > cssW + 40 || sy < -40 || sy > cssH + 40) continue;
-
-            const isSel = activeSel === loc.id;
-            const pinRadius = isSel ? 12.5 : v.zoom > 1.25 ? 10.5 : 9;
-            drawMapIconBadge(ctx, loc.category, sx, sy, pinRadius, loc.color, isSel);
-
-            if (isSel || v.zoom >= 0.9 || loc.ogwSectorId) {
-              ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-              ctx.fillText(loc.label, sx + 1, sy + pinRadius + 4);
-              ctx.fillStyle = isSel ? '#fde047' : '#ffffff';
-              ctx.fillText(loc.label, sx, sy + pinRadius + 3);
-            }
-          }
-
-          // Live traffic dots on fullscreen map
-          const traffic = engineRef.current?.getTrafficPositions() ?? [];
-          for (let i = 0; i < traffic.length; i++) {
-            const t = traffic[i];
-            const tx = originX + (t.x - v.centerX) * pxPerMeter;
-            const ty = originY + (t.z - v.centerZ) * pxPerMeter;
-            if (tx < -10 || tx > cssW + 10 || ty < -10 || ty > cssH + 10) continue;
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.arc(tx, ty, v.zoom > 1.2 ? 3.2 : 2.4, 0, Math.PI * 2);
-            ctx.fillStyle = t.isPolice ? '#38bdf8' : '#fde047';
-            ctx.fill();
+            ctx.moveTo(camScreenX, 0);
+            ctx.lineTo(camScreenX, cssH);
+            ctx.moveTo(0, camScreenY);
+            ctx.lineTo(cssW, camScreenY);
+            ctx.stroke();
+
+            const locs = locationsRef.current;
+            ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+
+            for (let i = 0; i < locs.length; i++) {
+              const loc = locs[i];
+              if (hidden[loc.id]) continue;
+              const sx = originX + (loc.x - v.centerX) * pxPerMeter;
+              const sy = originY + (loc.z - v.centerZ) * pxPerMeter;
+              if (sx < -40 || sx > cssW + 40 || sy < -40 || sy > cssH + 40) continue;
+
+              const isSel = activeSel === loc.id;
+              const pinRadius = isSel ? 12.5 : v.zoom > 1.25 ? 10.5 : 9;
+              drawMapIconBadge(ctx, loc.category, sx, sy, pinRadius, loc.color, isSel);
+
+              if (isSel || v.zoom >= 0.8 || loc.ogwSectorId || loc.zoneId === 'sf_downtown' || loc.zoneId === 'sf_golden_gate' || loc.zoneId === 'metro_gp_circuit') {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+                ctx.fillText(loc.label, sx + 1, sy + pinRadius + 4);
+                ctx.fillStyle = isSel ? '#fde047' : '#ffffff';
+                ctx.fillText(loc.label, sx, sy + pinRadius + 3);
+              }
+            }
+
+            // Player directional chevron arrow
+            drawPlayerArrow(ctx, camScreenX, camScreenY, pose.yaw, 10);
+
+            ctx.restore();
           }
-
-          // Player directional chevron arrow
-          drawPlayerArrow(ctx, camScreenX, camScreenY, pose.yaw, 10);
-
-          ctx.restore();
         }
       }
 
@@ -581,7 +656,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const cssW = canvas.clientWidth || window.innerWidth;
     const cssH = canvas.clientHeight || window.innerHeight;
     const leftPanelReserve = cssW >= 640 ? 228 : 178;
-    const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
+    const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 4800;
 
     if (ds.activePointers.size === 2) {
       const pts = Array.from(ds.activePointers.values());
@@ -589,12 +664,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       if (ds.lastPinchDist && ds.lastPinchDist > 4) {
         const factor = dist / ds.lastPinchDist;
         viewRef.current.targetZoom = Math.max(
-          0.12,
-          Math.min(6.5, viewRef.current.targetZoom * factor),
+          0.075,
+          Math.min(8.5, viewRef.current.targetZoom * factor),
         );
       }
       ds.lastPinchDist = dist;
       ds.moved = true;
+      mapDirtyRef.current = true;
       return;
     }
 
@@ -619,6 +695,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     viewRef.current.centerZ = nz;
     viewRef.current.targetCenterX = nx;
     viewRef.current.targetCenterZ = nz;
+    mapDirtyRef.current = true;
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -637,7 +714,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         const leftPanelReserve = cssW >= 640 ? 228 : 178;
         const originX = leftPanelReserve + (cssW - leftPanelReserve) * 0.5;
         const originY = cssH * 0.5;
-        const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 2800;
+        const basePxPerMeter = Math.min(cssW - leftPanelReserve, cssH) / 4800;
         const pxPerMeter = basePxPerMeter * viewRef.current.zoom;
 
         let nearest: WorldMapLocation | null = null;
@@ -662,9 +739,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const factor = e.deltaY < 0 ? 1.16 : 0.86;
     viewRef.current.targetZoom = Math.max(
-      0.12,
-      Math.min(6.5, viewRef.current.targetZoom * factor),
+      0.075,
+      Math.min(8.5, viewRef.current.targetZoom * factor),
     );
+    mapDirtyRef.current = true;
   };
 
   if (!mapOpen) {
@@ -829,6 +907,26 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               )}
             </div>
 
+            <div className="flex flex-wrap gap-1">
+              {WORLD_REGION_CHIPS.map((chip) => {
+                const active = regionFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setRegionFilter(chip.id)}
+                    className={`rounded border px-1.5 py-0.5 text-[9px] font-bold tracking-wide transition-colors ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                        : 'border-white/15 bg-slate-900/75 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex-1 overflow-y-auto pr-0.5 space-y-1 no-scrollbar">
               {cityResults.length === 0 ? (
                 <div className="rounded border border-white/10 bg-slate-900/75 px-2.5 py-2 text-[10.5px] text-slate-300">
@@ -890,7 +988,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         <button
           type="button"
           onClick={() => {
-            viewRef.current.targetZoom = Math.min(6.5, viewRef.current.targetZoom * 1.3);
+            viewRef.current.targetZoom = Math.min(8.5, viewRef.current.targetZoom * 1.3);
+            mapDirtyRef.current = true;
           }}
           aria-label="Zoom in map"
           className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/70 text-white border border-white/20 shadow-lg transition-transform hover:bg-slate-800 active:scale-95"
@@ -901,7 +1000,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         <button
           type="button"
           onClick={() => {
-            viewRef.current.targetZoom = Math.max(0.12, viewRef.current.targetZoom * 0.77);
+            viewRef.current.targetZoom = Math.max(0.075, viewRef.current.targetZoom * 0.77);
+            mapDirtyRef.current = true;
           }}
           aria-label="Zoom out map"
           className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/70 text-white border border-white/20 shadow-lg transition-transform hover:bg-slate-800 active:scale-95"

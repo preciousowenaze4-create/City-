@@ -99,8 +99,33 @@ export interface CameraPreset {
   target: THREE.Vector3;
 }
 
-// 14.4 km x 14.4 km Urban Continent enclosing Open-World City + All User GLB Districts
-export const WORLD_HALF_EXTENT = 7200;
+// 48 km x 48 km Urban Continent enclosing Open-World Davis + All User GLB Districts + 1:1 San Francisco Peninsula
+export const WORLD_HALF_EXTENT = 24000;
+
+// 1:1 San Francisco Peninsula / Bay Metropolis spatial placement (strictly west of West Districts -5140, zero overlap)
+export const SF_OFFSET_X = -12400;
+export const SF_OFFSET_Z = 0;
+export const SF_WORLD_BOUNDS = {
+  minX: -10240 + SF_OFFSET_X,
+  maxX: 6144 + SF_OFFSET_X,
+  minZ: -8192 + SF_OFFSET_Z,
+  maxZ: 8704 + SF_OFFSET_Z,
+} as const;
+
+export const METRO_GP_CIRCUIT = {
+  centerX: 2700,
+  centerZ: -1700,
+  halfSpan: 340,
+} as const;
+
+export function isInsideSanFranciscoBounds(x: number, z: number, pad = 0): boolean {
+  return (
+    x >= SF_WORLD_BOUNDS.minX - pad &&
+    x <= SF_WORLD_BOUNDS.maxX + pad &&
+    z >= SF_WORLD_BOUNDS.minZ - pad &&
+    z <= SF_WORLD_BOUNDS.maxZ + pad
+  );
+}
 
 export const HIGHWAY_WIDTH = 36;
 export const STREET_WIDTH = 24;
@@ -1605,6 +1630,24 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     position: new THREE.Vector3(920, 62, -1540),
     target: new THREE.Vector3(1100, 12, -1720),
   },
+  {
+    id: 'metro_gp_circuit',
+    label: 'Metro Grand Prix Speedway',
+    position: new THREE.Vector3(2440, 62, -1420),
+    target: new THREE.Vector3(2700, 4, -1700),
+  },
+  {
+    id: 'sf_downtown',
+    label: 'San Francisco Market & Towers',
+    position: new THREE.Vector3(-10780, 95, -2060),
+    target: new THREE.Vector3(-10936, 18, -2249),
+  },
+  {
+    id: 'sf_golden_gate',
+    label: 'Golden Gate Bridge',
+    position: new THREE.Vector3(-16950, 125, -3150),
+    target: new THREE.Vector3(-17142, 42, -3520),
+  },
 ];
 
 export function sanAndreasCoastRadius(x: number, z: number): number {
@@ -1618,6 +1661,10 @@ export function sanAndreasCoastRadius(x: number, z: number): number {
 }
 
 export function terrainHeightAt(x: number, z: number): number {
+  // Inside San Francisco 1:1 bounds, drop the fallback coarse plane well below Bay seabed so 4m terrain + water shine cleanly
+  if (isInsideSanFranciscoBounds(x, z, 220)) {
+    return -35;
+  }
   const radial = Math.hypot(x, z);
   const coastR = sanAndreasCoastRadius(x, z);
   if (radial > coastR - 140) {
@@ -1628,6 +1675,18 @@ export function terrainHeightAt(x: number, z: number): number {
 }
 
 export function describeCameraContext(x: number, z: number): string {
+  if (
+    Math.abs(x - METRO_GP_CIRCUIT.centerX) <= METRO_GP_CIRCUIT.halfSpan &&
+    Math.abs(z - METRO_GP_CIRCUIT.centerZ) <= METRO_GP_CIRCUIT.halfSpan
+  ) {
+    return 'Metro Grand Prix Speedway';
+  }
+  if (x >= -9950 && x <= -5140 && Math.abs(z + 40) <= 65) {
+    return 'Pacific Bay Expressway Bridge';
+  }
+  if (isInsideSanFranciscoBounds(x, z)) {
+    return 'San Francisco Bay Metropolis';
+  }
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
     const d = CUSTOM_DISTRICTS[i];
     if (
