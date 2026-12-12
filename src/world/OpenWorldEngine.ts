@@ -28,7 +28,10 @@ import {
   type OpenWorldMapData,
   type OpenWorldStateHandle,
 } from './openWorldState';
-import { loadVehicleGltfCached } from './playerVehicleManager';
+import {
+  cloneVehicleSceneWithUniqueMaterials,
+  loadVehicleGltfCached,
+} from './playerVehicleManager';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
 import {
@@ -343,7 +346,7 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     if (this.isIOS) return Math.min(dpr, 1.0);
     if (this.isMobile) return Math.min(dpr, 1.25);
-    return Math.min(dpr, 2);
+    return Math.min(dpr, 1.5);
   }
 
   public unlockAudioOnGesture = (): void => {
@@ -360,14 +363,14 @@ export class OpenWorldEngine {
     if (this.garageLocked) {
       this.controls.enabled = true;
       this.controls.enablePan = false;
-      this.controls.rotateSpeed = 0.45;
-      this.controls.zoomSpeed = 0.55;
-      this.controls.minDistance = 15;
-      this.controls.maxDistance = 33;
+      this.controls.rotateSpeed = 0.5;
+      this.controls.zoomSpeed = 0.65;
+      this.controls.minDistance = 7.5;
+      this.controls.maxDistance = 26;
       this.controls.minAzimuthAngle = 2.28;
       this.controls.maxAzimuthAngle = -2.28;
-      this.controls.minPolarAngle = 1.28;
-      this.controls.maxPolarAngle = 1.50;
+      this.controls.minPolarAngle = 1.24;
+      this.controls.maxPolarAngle = 1.51;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -560,34 +563,15 @@ export class OpenWorldEngine {
       this.showroomCurrentUrl = modelUrl;
 
       const wrapper = new THREE.Group();
-      const model = gltf.scene.clone(true);
-      const clonedMats = new Map<THREE.Material, THREE.Material>();
-      model.traverse((node) => {
-        const mesh = node as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        if (Array.isArray(mesh.material)) {
-          mesh.material = mesh.material.map((m) => {
-            let c = clonedMats.get(m);
-            if (!c) {
-              c = m.clone();
-              clonedMats.set(m, c);
-            }
-            return c;
-          });
-        } else if (mesh.material) {
-          let c = clonedMats.get(mesh.material);
-          if (!c) {
-            c = mesh.material.clone();
-            clonedMats.set(mesh.material, c);
-          }
-          mesh.material = c;
-        }
-      });
+      const model = cloneVehicleSceneWithUniqueMaterials(
+        gltf.scene,
+        this.maxAnisotropy,
+        this.isMobile || this.isIOS,
+        this.isSoftwareGl,
+      );
 
       wrapper.add(model);
-      // Orient +Z-front car nose toward the front-left garage camera (-186, 3.7, 155.5)
+      // Orient +Z-front car nose toward the front-left garage showcase camera
       wrapper.rotation.y = Math.PI * 0.84;
       wrapper.updateMatrixWorld(true);
 
@@ -602,6 +586,10 @@ export class OpenWorldEngine {
 
       this.scene.add(wrapper);
       this.showroomGroup = wrapper;
+
+      if (this.isLoaded && !this.isSoftwareGl) {
+        void this.compileSceneSafe();
+      }
     } catch {
       // Ignore failed showroom load cleanly without crashing 3D viewport
     }
@@ -747,20 +735,29 @@ export class OpenWorldEngine {
     return outCanvas.toDataURL('image/jpeg', 0.84);
   }
 
-  private prewarmBootSpawnPreviews(): void {
+  private async prewarmBootSpawnPreviews(): Promise<void> {
     if (this.disposed || this.isContextLost) return;
-    for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
-      const loc = SPAWN_LOCATIONS[i];
-      if (getStoredStreetPreview(loc.id)) continue;
-      const snap = this.captureStreetPreview(
-        { x: loc.previewCam.x, y: loc.previewCam.y, z: loc.previewCam.z },
-        { x: loc.previewCam.tx, y: loc.previewCam.ty, z: loc.previewCam.tz },
-        loc.previewCam.zoneId,
-        true,
-      );
-      if (snap) {
-        setStoredStreetPreview(loc.id, snap);
+    const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
+    this.renderer.shadowMap.autoUpdate = false;
+    try {
+      for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
+        if (this.disposed || this.isContextLost) break;
+        const loc = SPAWN_LOCATIONS[i];
+        if (getStoredStreetPreview(loc.id)) continue;
+        const snap = this.captureStreetPreview(
+          { x: loc.previewCam.x, y: loc.previewCam.y, z: loc.previewCam.z },
+          { x: loc.previewCam.tx, y: loc.previewCam.ty, z: loc.previewCam.tz },
+          loc.previewCam.zoneId,
+          true,
+        );
+        if (snap) {
+          setStoredStreetPreview(loc.id, snap);
+        }
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       }
+    } finally {
+      this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
+      this.renderer.shadowMap.needsUpdate = true;
     }
   }
 
@@ -844,25 +841,34 @@ export class OpenWorldEngine {
       openState.setExtraTerrainProvider(this.roads);
       this.scene.add(openState.root);
 
-      // 3. Load animated human (man.glb / woman.glb) + drivable vehicles & live traffic
-      const actors = await createOpenWorldActors({
-        worldState: openState,
-        maxAnisotropy: this.maxAnisotropy,
-        isIOS: this.isIOS,
-        isMobile: this.isMobile,
-        isSoftwareGl: this.isSoftwareGl,
-        domElement: this.renderer.domElement,
-      });
+      // 3. Load player drivable vehicle & mount garage showroom car BEFORE reaching 100%
+      const selected = getSelectedVehicleSpec();
+      const [actors] = await Promise.all([
+        createOpenWorldActors({
+          worldState: openState,
+          maxAnisotropy: this.maxAnisotropy,
+          isIOS: this.isIOS,
+          isMobile: this.isMobile,
+          isSoftwareGl: this.isSoftwareGl,
+          domElement: this.renderer.domElement,
+        }),
+        this.garageLocked && selected?.modelUrl
+          ? this.previewShowroomCar(selected.modelUrl)
+          : Promise.resolve(),
+      ]);
       if (this.disposed) {
         actors.dispose();
         return;
       }
 
       this.openWorldActors = actors;
+      await actors.whenVehicleReady();
+      if (this.disposed) return;
+
       this.scene.add(actors.root);
       this.peopleCount = actors.peopleCount;
       actorsRatio = 1;
-      this.loadProgress = 98;
+      this.loadProgress = 97;
       this.emitStats(true);
 
       this.atmosphere.update(
@@ -879,19 +885,20 @@ export class OpenWorldEngine {
         },
       );
 
+      // Compile all Garage + Car + Open World shaders while behind LoadingScreen
       await this.compileSceneSafe();
       if (this.disposed) return;
 
-      if (!this.isPageHidden && !this.isContextLost) {
-        this.prewarmBootSpawnPreviews();
-        this.renderer.render(this.scene, this.camera);
-      }
+      this.loadProgress = 99;
+      this.emitStats(true);
 
-      if (this.garageLocked) {
-        const selected = getSelectedVehicleSpec();
-        if (selected?.modelUrl) {
-          void this.previewShowroomCar(selected.modelUrl);
-        }
+      if (!this.isPageHidden && !this.isContextLost) {
+        await this.prewarmBootSpawnPreviews();
+        if (this.disposed) return;
+        // Render 2 full warmed frames so GPU buffers & car shadow maps are hot before reveal
+        this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.render(this.scene, this.camera);
       }
 
       this.connectionPaused = false;
@@ -1191,7 +1198,7 @@ export class OpenWorldEngine {
           ? _camFlyTarget.z
           : this.controls.target.z;
 
-    this.openWorldState?.update(dt, elapsed, focusX, focusZ);
+    this.openWorldState?.update(dt, elapsed, focusX, focusZ, mode === 'garage');
     this.openWorldActors?.update(
       dt,
       elapsed,
@@ -1203,7 +1210,9 @@ export class OpenWorldEngine {
 
     if (elapsed - this.lastEnvCheck > 0.35) {
       this.lastEnvCheck = elapsed;
-      this.customDistricts?.updateStreaming(focusX, focusZ);
+      if (mode !== 'garage') {
+        this.customDistricts?.updateStreaming(focusX, focusZ);
+      }
       this.voices.updateEnvironment(focusX, focusZ, this.weather);
       const nextArea =
         this.openWorldState?.describeLocation(focusX, focusZ) ??

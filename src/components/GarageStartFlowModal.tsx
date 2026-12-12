@@ -163,7 +163,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-40 flex flex-col bg-slate-950/60 backdrop-blur-[2px] select-none"
+      className="pointer-events-auto fixed inset-0 z-40 flex flex-col bg-slate-950/75 select-none"
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -411,7 +411,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
       {/* Clean Non-Blocking Online Notice */}
       {onlineNoticeOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
           onClick={() => setOnlineNoticeOpen(false)}
         >
           <div

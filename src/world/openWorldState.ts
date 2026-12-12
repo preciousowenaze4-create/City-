@@ -208,7 +208,13 @@ export interface OpenWorldStateHandle {
   root: THREE.Group;
   tileSpan: number;
   baseRect: Rect2D;
-  update: (dt: number, elapsed: number, focusX: number, focusZ: number) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    focusX: number,
+    focusZ: number,
+    pauseBgStreaming?: boolean,
+  ) => void;
   groundAt: (x: number, z: number) => number;
   onRoad: (x: number, z: number, pad?: number) => boolean;
   onSidewalk: (x: number, z: number) => boolean;
@@ -1799,9 +1805,16 @@ export async function createOpenWorldState(options: {
     root,
     tileSpan,
     baseRect,
-    update: (_dt: number, elapsed: number, focusX: number, focusZ: number) => {
+    update: (
+      _dt: number,
+      elapsed: number,
+      focusX: number,
+      focusZ: number,
+      pauseBgStreaming = false,
+    ) => {
       matSet.updateWater(elapsed);
       treeAssets.windTimeUniform.value = elapsed;
+      if (pauseBgStreaming) return;
       sfCity.update(elapsed, focusX, focusZ);
 
       if (elapsed - lastStreamCheck < 0.16) return;

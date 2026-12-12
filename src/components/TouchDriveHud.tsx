@@ -931,7 +931,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </div>
 
             {/* Analog Tachometer (0-8) + Digital KM/H Speedometer + PRND + Chassis Health Bar */}
-            <div className="relative flex flex-col gap-1 rounded-xl border border-white/15 bg-black/55 px-2 py-1.5 backdrop-blur-[2px]">
+            <div className="relative flex flex-col gap-1 rounded-xl border border-white/15 bg-black/75 px-2 py-1.5">
               <div className="flex items-end gap-1">
                 <div className="relative h-[86px] w-[86px] sm:h-[108px] sm:w-[108px]">
                   <svg viewBox="0 0 100 100" className="h-full w-full" aria-hidden="true">
@@ -1409,7 +1409,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       {/* Pause / Menu / Settings Modal */}
       {hudModal && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
           onClick={() => setHudModal(null)}
         >
           <div

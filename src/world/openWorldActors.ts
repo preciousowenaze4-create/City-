@@ -81,6 +81,7 @@ export interface OpenWorldActorsHandle {
     camera: THREE.PerspectiveCamera,
   ) => void;
   setActiveVehicle: (spec: GarageVehicleSpec) => Promise<void>;
+  whenVehicleReady: () => Promise<void>;
   toggleIgnition: () => void;
   setIgnitionOff: () => void;
   repairVehicle: () => void;
@@ -142,13 +143,17 @@ export async function createOpenWorldActors(options: {
     camDist: 6.8,
   };
 
-  // Start loading the user's selected car immediately in background
+  // Start loading the user's selected car immediately and track completion for boot await
   const mountVehicleSpec = async (spec: GarageVehicleSpec) => {
     const seq = ++vehicleLoadSeq;
     activeSpec = spec;
     carAudioEngine.setProfile(spec.physics.engineProfile);
     try {
-      const instance = await createPlayerVehicleInstance(spec);
+      const instance = await createPlayerVehicleInstance(spec, {
+        maxAnisotropy: options.maxAnisotropy,
+        isMobile: options.isMobile || options.isIOS,
+        isSoftwareGl: options.isSoftwareGl,
+      });
       if (seq !== vehicleLoadSeq) {
         instance.dispose();
         return;
@@ -171,7 +176,7 @@ export async function createOpenWorldActors(options: {
   let lastPointerY = 0;
   let currentMode: 'garage' | 'play' | 'freecam' = 'garage';
 
-  void mountVehicleSpec(activeSpec);
+  const initialMountPromise = mountVehicleSpec(activeSpec);
 
   const onPointerDown = (e: PointerEvent) => {
     if (currentMode !== 'play' || lookPointerId !== null) return;
@@ -735,6 +740,7 @@ export async function createOpenWorldActors(options: {
       }
     },
     setActiveVehicle: mountVehicleSpec,
+    whenVehicleReady: () => initialMountPromise,
     toggleIgnition,
     setIgnitionOff,
     repairVehicle,

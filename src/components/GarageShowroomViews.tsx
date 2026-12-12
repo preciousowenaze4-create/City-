@@ -281,7 +281,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </div>
 
             {activeCatalogCar && (
-              <div className="flex items-center gap-2.5 rounded border border-white/25 bg-slate-950/80 px-3 py-1.5 text-white backdrop-blur-sm shadow-lg">
+              <div className="flex items-center gap-2.5 rounded border border-white/25 bg-slate-950/90 px-3 py-1.5 text-white shadow-lg">
                 <div className="text-left">
                   <p className="font-display text-xs sm:text-sm font-bold uppercase tracking-wide leading-tight">
                     {activeCatalogCar.brand} {activeCatalogCar.name}
@@ -380,7 +380,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               </button>
             </div>
           ) : (
-            <div className="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-3 rounded border border-white/20 bg-slate-950/75 px-3.5 py-2.5 text-white backdrop-blur-sm shadow-lg">
+            <div className="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-3 rounded border border-white/20 bg-slate-950/90 px-3.5 py-2.5 text-white shadow-lg">
               <div className="min-w-0">
                 <p className="font-display text-xs sm:text-sm font-bold uppercase tracking-wide">
                   New Cars Showroom Empty
@@ -524,7 +524,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               );
             })
           ) : (
-            <div className="rounded border border-white/15 bg-slate-950/60 p-2.5 text-center text-white backdrop-blur-sm">
+            <div className="rounded border border-white/15 bg-slate-950/85 p-2.5 text-center text-white">
               <p className="font-display text-[11px] font-bold uppercase tracking-wide text-slate-100">
                 {rightTab === 'favorite' ? 'No Favorite Cars' : 'No Owned Cars'}
               </p>
@@ -585,7 +585,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       {/* Inline Detail Drawer for WORLD SALE or CAR UPGRADE */}
       {inlineSheet && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4"
           onClick={() => setInlineSheet(null)}
         >
           <div

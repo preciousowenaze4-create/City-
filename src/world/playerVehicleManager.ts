@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { fetchGlbWithProgress } from './glbCache';
 import type { GarageVehicleSpec } from './garageVehicles';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 
@@ -58,7 +59,16 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   const existing = cachedGltfPromises.get(url);
   if (existing) return existing;
   const loader = getLoader();
-  const promise = loader.loadAsync(url).catch((err) => {
+  const promise = (async () => {
+    const cachedBuf = await fetchGlbWithProgress(url, {
+      expectedBytes: 900_000,
+      allowOfflineSkip: true,
+    });
+    if (cachedBuf) {
+      return await loader.parseAsync(cachedBuf, '');
+    }
+    return await loader.loadAsync(url);
+  })().catch((err) => {
     cachedGltfPromises.delete(url);
     throw err;
   });
@@ -66,19 +76,78 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   return promise;
 }
 
-function cloneSceneWithUniqueMaterials(src: THREE.Object3D): THREE.Group {
+/**
+ * Strips heavy GPU passes (KHR_materials_transmission double world pass, redundant clearcoat,
+ * and interior micro-mesh shadow casters) so uploaded vehicles run at solid 60fps.
+ */
+export function sanitizeVehicleMaterial(
+  mat: THREE.Material,
+  maxAnisotropy = 4,
+  isMobile = false,
+): void {
+  const std = mat as THREE.MeshPhysicalMaterial & {
+    specularColorMap?: THREE.Texture | null;
+    clearcoatMap?: THREE.Texture | null;
+    clearcoatRoughnessMap?: THREE.Texture | null;
+  };
+  if ('transmission' in std && typeof std.transmission === 'number' && std.transmission > 0) {
+    std.transmission = 0;
+    std.transparent = true;
+    std.opacity = Math.min(std.opacity || 1, 0.42);
+    std.roughness = Math.min(std.roughness ?? 0.08, 0.1);
+    std.metalness = Math.max(std.metalness ?? 0.12, 0.15);
+    std.depthWrite = false;
+  }
+  if (isMobile) {
+    if ('clearcoat' in std && typeof std.clearcoat === 'number') std.clearcoat = 0;
+    if ('sheen' in std && typeof std.sheen === 'number') std.sheen = 0;
+  }
+  if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
+    std.envMapIntensity = Math.min(std.envMapIntensity || 0.85, 0.9);
+  }
+  const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
+  const texList = [std.map, std.emissiveMap, std.normalMap, std.roughnessMap];
+  for (let i = 0; i < texList.length; i++) {
+    const tex = texList[i];
+    if (tex) {
+      tex.anisotropy = texAniso;
+    }
+  }
+}
+
+function isExteriorShadowMesh(mesh: THREE.Mesh): boolean {
+  const name = (mesh.name || '').toLowerCase();
+  if (
+    /int_|interior|steering|seat|cockpit|pedal|glass|window|light_glass|emiss_g|badge/.test(
+      name,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function cloneVehicleSceneWithUniqueMaterials(
+  src: THREE.Object3D,
+  maxAnisotropy = 4,
+  isMobile = false,
+  isSoftwareGl = false,
+): THREE.Group {
   const cloned = src.clone(true) as THREE.Group;
   const clonedMats = new Map<THREE.Material, THREE.Material>();
   cloned.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    const isExtCaster = !isSoftwareGl && isExteriorShadowMesh(mesh);
+    mesh.castShadow = isExtCaster;
+    mesh.receiveShadow = isExtCaster;
+    mesh.frustumCulled = true;
     if (Array.isArray(mesh.material)) {
       mesh.material = mesh.material.map((m) => {
         let copy = clonedMats.get(m);
         if (!copy) {
           copy = m.clone();
+          sanitizeVehicleMaterial(copy, maxAnisotropy, isMobile);
           clonedMats.set(m, copy);
         }
         return copy;
@@ -87,6 +156,7 @@ function cloneSceneWithUniqueMaterials(src: THREE.Object3D): THREE.Group {
       let copy = clonedMats.get(mesh.material);
       if (!copy) {
         copy = mesh.material.clone();
+        sanitizeVehicleMaterial(copy, maxAnisotropy, isMobile);
         clonedMats.set(mesh.material, copy);
       }
       mesh.material = copy;
@@ -123,6 +193,7 @@ function findNodeMatching(root: THREE.Object3D, pattern: RegExp): THREE.Object3D
 
 export async function createPlayerVehicleInstance(
   spec: GarageVehicleSpec,
+  options?: { maxAnisotropy?: number; isMobile?: boolean; isSoftwareGl?: boolean },
 ): Promise<PlayerVehicleInstance> {
   const gltf = await loadVehicleGltfCached(spec.modelUrl);
   const root = new THREE.Group();
@@ -132,7 +203,12 @@ export async function createPlayerVehicleInstance(
   chassisGroup.name = 'VehicleSprungChassis';
   root.add(chassisGroup);
 
-  const model = cloneSceneWithUniqueMaterials(gltf.scene);
+  const model = cloneVehicleSceneWithUniqueMaterials(
+    gltf.scene,
+    options?.maxAnisotropy ?? 4,
+    options?.isMobile ?? false,
+    options?.isSoftwareGl ?? false,
+  );
   // GT-R / Sketchfab standard cars point +Z forward; rotate PI so -Z points forward along yaw
   model.rotation.y = Math.PI;
   chassisGroup.add(model);

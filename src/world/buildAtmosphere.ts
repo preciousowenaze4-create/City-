@@ -155,7 +155,7 @@ export function buildAtmosphere(
   const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.8);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
-  const shadowSize = isSoftwareGl || isMobile ? 1024 : 2048;
+  const shadowSize = isSoftwareGl || isMobile ? 1024 : 1536;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 12;
   sunLight.shadow.camera.far = 620;
@@ -175,7 +175,8 @@ export function buildAtmosphere(
     farSunLight = new THREE.DirectionalLight(0x000000, 0);
     farSunLight.position.set(140, 210, 95);
     farSunLight.castShadow = true;
-    farSunLight.shadow.mapSize.set(isMobile ? 1024 : 1536, isMobile ? 1024 : 1536);
+    const farSize = isMobile ? 512 : 1024;
+    farSunLight.shadow.mapSize.set(farSize, farSize);
     farSunLight.shadow.camera.near = 20;
     farSunLight.shadow.camera.far = 960;
     const farBox = 320;

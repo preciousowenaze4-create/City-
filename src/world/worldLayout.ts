@@ -1518,18 +1518,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-186.0, 3.7, 155.5),
-    target: new THREE.Vector3(-180, 2.1, 181),
+    position: new THREE.Vector3(-185.4, 2.35, 163.8),
+    target: new THREE.Vector3(-180.0, 1.35, 174.5),
   },
   {
     label: 'Front Center Bay',
-    position: new THREE.Vector3(-180, 3.5, 155.0),
-    target: new THREE.Vector3(-180, 2.1, 182),
+    position: new THREE.Vector3(-180.0, 2.25, 163.0),
+    target: new THREE.Vector3(-180.0, 1.3, 174.5),
   },
   {
     label: 'Right Corner View',
-    position: new THREE.Vector3(-173.5, 3.7, 155.5),
-    target: new THREE.Vector3(-180, 2.1, 181),
+    position: new THREE.Vector3(-174.4, 2.35, 163.8),
+    target: new THREE.Vector3(-180.0, 1.35, 174.5),
   },
 ];
 
@@ -1537,8 +1537,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'CPM Tuning Garage',
-    position: new THREE.Vector3(-186.0, 3.7, 155.5),
-    target: new THREE.Vector3(-180, 2.1, 181),
+    position: new THREE.Vector3(-185.4, 2.35, 163.8),
+    target: new THREE.Vector3(-180.0, 1.35, 174.5),
   },
   {
     id: 'diner',
