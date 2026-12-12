@@ -25,7 +25,7 @@ const INITIAL_STATS: WorldStats = {
   timeMode: 'day',
   weather: 'clear',
   voicesEnabled: false,
-  voicesDesired: true,
+  voicesDesired: false,
   caption: null,
   currentArea: 'CPM Tuning Garage',
   activeZone: 'cpm_garage',

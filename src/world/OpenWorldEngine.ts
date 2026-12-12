@@ -165,8 +165,8 @@ export class OpenWorldEngine {
   private previewPixels: Uint8Array | null = null;
   private previewCanvas: HTMLCanvasElement | null = null;
 
-  private voicesDesired = true;
-  private voicesUnlocked = false;
+  private voicesDesired = false;
+  private voicesUnlocked = true;
   private caption: VoiceCaption | null = null;
 
   private isFlying = false;
@@ -351,12 +351,6 @@ export class OpenWorldEngine {
 
   public unlockAudioOnGesture = (): void => {
     void carAudioEngine.unlock();
-    if (this.voicesUnlocked) return;
-    this.voicesUnlocked = true;
-    if (this.voicesDesired) {
-      this.voices.setEnabled(true);
-      this.emitStats(true);
-    }
   };
 
   private applyCameraControlConstraints(): void {
@@ -553,6 +547,7 @@ export class OpenWorldEngine {
 
     const seq = ++this.showroomLoadSeq;
     try {
+      console.log('[OpenWorldEngine] Loading showroom car from:', modelUrl);
       const gltf = await loadVehicleGltfCached(modelUrl);
       if (this.disposed || seq !== this.showroomLoadSeq) {
         return;
@@ -563,35 +558,64 @@ export class OpenWorldEngine {
       this.showroomCurrentUrl = modelUrl;
 
       const wrapper = new THREE.Group();
+      wrapper.name = 'ShowroomCarWrapper';
+      wrapper.visible = true;
+
       const model = cloneVehicleSceneWithUniqueMaterials(
         gltf.scene,
         this.maxAnisotropy,
         this.isMobile || this.isIOS,
         this.isSoftwareGl,
       );
-
+      model.visible = true;
       wrapper.add(model);
+
       // Orient +Z-front car nose toward the front-left garage showcase camera
       wrapper.rotation.y = Math.PI * 0.84;
       wrapper.updateMatrixWorld(true);
 
       const box = new THREE.Box3().setFromObject(wrapper);
+      const size = box.getSize(new THREE.Vector3());
+      console.log('[OpenWorldEngine] Showroom car raw box size:', size);
+
+      // Auto-scale safeguard: if model was saved with 0.01 FBX scale (tiny matchbox), scale it up to real-world meters
+      if (size.length() < 1.0) {
+        model.scale.setScalar(100);
+        wrapper.updateMatrixWorld(true);
+        box.setFromObject(wrapper);
+        box.getSize(size);
+        console.log('[OpenWorldEngine] Auto-scaled car 100x up to real meters:', size);
+      }
+
       const center = box.getCenter(new THREE.Vector3());
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
       wrapper.position.set(
         bay.x - center.x,
         bay.y - box.min.y,
-        173.5 - center.z,
+        174.5 - center.z,
       );
+      wrapper.updateMatrixWorld(true);
+
+      // Crisp showroom overhead & fill lights so the car's bodywork, decals, and rims shine
+      const showroomSpot = new THREE.SpotLight(0xfff8ee, 4.2, 32, Math.PI * 0.32, 0.45, 1.2);
+      showroomSpot.position.set(0, 5.5, -2.4);
+      showroomSpot.target.position.set(0, 0.7, 0);
+      wrapper.add(showroomSpot);
+      wrapper.add(showroomSpot.target);
+
+      const showroomFill = new THREE.PointLight(0xbad7ff, 2.0, 20);
+      showroomFill.position.set(-3.2, 2.2, 3.2);
+      wrapper.add(showroomFill);
 
       this.scene.add(wrapper);
       this.showroomGroup = wrapper;
+      console.log('[OpenWorldEngine] Showroom car mounted successfully at:', wrapper.position, 'visible:', wrapper.visible);
 
       if (this.isLoaded && !this.isSoftwareGl) {
         void this.compileSceneSafe();
       }
-    } catch {
-      // Ignore failed showroom load cleanly without crashing 3D viewport
+    } catch (err) {
+      console.error('[OpenWorldEngine] Failed to load showroom car:', err);
     }
   }
 

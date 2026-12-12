@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { fetchGlbWithProgress } from './glbCache';
 import type { GarageVehicleSpec } from './garageVehicles';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 
@@ -55,23 +54,50 @@ function getLoader(): GLTFLoader {
   return loader;
 }
 
+export const GTR_SUPABASE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2011_nissan_gt-r_gt1_jr_motorsports_22_animated.glb';
+export const GTR_LOCAL_URL = '/models/vehicles/nissan_gtr_gt1.glb';
+
 export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   const existing = cachedGltfPromises.get(url);
   if (existing) return existing;
   const loader = getLoader();
+
+  const isGtr =
+    url.includes('nissan_gt-r') ||
+    url.includes('nissan_gtr') ||
+    url.includes('2011_nissan');
+  const fallbackUrl = isGtr
+    ? url === GTR_SUPABASE_URL
+      ? GTR_LOCAL_URL
+      : GTR_SUPABASE_URL
+    : null;
+
   const promise = (async () => {
-    const cachedBuf = await fetchGlbWithProgress(url, {
-      expectedBytes: 900_000,
-      allowOfflineSkip: true,
-    });
-    if (cachedBuf) {
-      return await loader.parseAsync(cachedBuf, '');
+    console.log('[loadVehicleGltfCached] Loading vehicle model from:', url);
+    try {
+      const gltf = await loader.loadAsync(url);
+      console.log('[loadVehicleGltfCached] Successfully loaded vehicle from:', url);
+      return gltf;
+    } catch (primaryErr) {
+      console.warn('[loadVehicleGltfCached] Primary URL failed:', url, primaryErr);
+      if (fallbackUrl) {
+        console.log('[loadVehicleGltfCached] Trying fallback URL:', fallbackUrl);
+        try {
+          const gltfFallback = await loader.loadAsync(fallbackUrl);
+          console.log('[loadVehicleGltfCached] Fallback load succeeded from:', fallbackUrl);
+          return gltfFallback;
+        } catch (fallbackErr) {
+          console.error('[loadVehicleGltfCached] Fallback URL failed as well:', fallbackErr);
+        }
+      }
+      throw primaryErr;
     }
-    return await loader.loadAsync(url);
   })().catch((err) => {
     cachedGltfPromises.delete(url);
     throw err;
   });
+
   cachedGltfPromises.set(url, promise);
   return promise;
 }
@@ -85,6 +111,8 @@ export function sanitizeVehicleMaterial(
   maxAnisotropy = 4,
   isMobile = false,
 ): void {
+  mat.visible = true;
+  mat.side = THREE.DoubleSide;
   const std = mat as THREE.MeshPhysicalMaterial & {
     specularColorMap?: THREE.Texture | null;
     clearcoatMap?: THREE.Texture | null;
@@ -134,6 +162,7 @@ export function cloneVehicleSceneWithUniqueMaterials(
   isSoftwareGl = false,
 ): THREE.Group {
   const cloned = src.clone(true) as THREE.Group;
+  cloned.visible = true;
   const clonedMats = new Map<THREE.Material, THREE.Material>();
   cloned.traverse((node) => {
     const mesh = node as THREE.Mesh;
@@ -141,7 +170,8 @@ export function cloneVehicleSceneWithUniqueMaterials(
     const isExtCaster = !isSoftwareGl && isExteriorShadowMesh(mesh);
     mesh.castShadow = isExtCaster;
     mesh.receiveShadow = isExtCaster;
-    mesh.frustumCulled = true;
+    mesh.frustumCulled = false;
+    mesh.visible = true;
     if (Array.isArray(mesh.material)) {
       mesh.material = mesh.material.map((m) => {
         let copy = clonedMats.get(m);
@@ -213,6 +243,13 @@ export async function createPlayerVehicleInstance(
   model.rotation.y = Math.PI;
   chassisGroup.add(model);
   root.updateMatrixWorld(true);
+
+  const initialBox = new THREE.Box3().setFromObject(model);
+  const initialSize = initialBox.getSize(new THREE.Vector3());
+  if (initialSize.length() < 1.0) {
+    model.scale.setScalar(100);
+    root.updateMatrixWorld(true);
+  }
 
   const detectedCaps = inspectModelCapabilities(
     model,

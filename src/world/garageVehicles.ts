@@ -18,7 +18,10 @@ export interface GarageVehicleSpec {
   thumbnailUrl?: string;
 }
 
-export const GTR_GT1_MODEL_URL = '/models/vehicles/nissan_gtr_gt1.glb';
+export const GTR_GT1_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2011_nissan_gt-r_gt1_jr_motorsports_22_animated.glb';
+export const GTR_GT1_LOCAL_URL = '/models/vehicles/nissan_gtr_gt1.glb';
+export const GTR_GT1_MODEL_URL = GTR_GT1_REMOTE_URL;
 
 /**
  * Uploaded user vehicles catalog.

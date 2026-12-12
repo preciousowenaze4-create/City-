@@ -166,8 +166,8 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.visible = currentMode !== 'garage';
       activeVehicle.setDamageVisual(1 - carState.health / 100);
       root.add(activeVehicle.root);
-    } catch {
-      // Ignore network load errors gracefully
+    } catch (err) {
+      console.error('[openWorldActors] Failed to mount player vehicle:', err);
     }
   };
 
@@ -703,14 +703,14 @@ export async function createOpenWorldActors(options: {
       }
 
       if (mode === 'garage') {
-        // Gentle quiet GT-R idle purr while parked in the garage
+        // Engine is completely off in garage showroom until the user drives and starts ignition
         carAudioEngine.update({
-          ignition: 'running',
-          rpm: activeSpec.physics.idleRpm,
+          ignition: 'off',
+          rpm: 0,
           throttle: 0,
           speedKmh: 0,
           slip: 0,
-          garageSoftMode: true,
+          garageSoftMode: false,
         });
         return;
       }
