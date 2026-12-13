@@ -523,7 +523,7 @@ export async function createOpenWorldActors(options: {
     // 7. Wheel Rolling (anti-aliased for 10-spoke rims) + 4-Corner Terrain Contact
     const wheelR = activeVehicle?.wheelRadius ?? 0.42;
     const rawRollDelta = (carState.speed * dt) / Math.max(0.2, wheelR);
-    const maxVisDelta = 0.25;
+    const maxVisDelta = 0.29;
     const visRollDelta =
       Math.abs(rawRollDelta) > maxVisDelta
         ? Math.sign(rawRollDelta) * maxVisDelta

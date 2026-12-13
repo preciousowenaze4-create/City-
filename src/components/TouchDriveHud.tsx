@@ -799,6 +799,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   onPointerMove={handleWheelPointerMove}
                   onPointerUp={handleWheelPointerUp}
                   onPointerCancel={handleWheelPointerUp}
+                  onLostPointerCapture={handleWheelPointerUp}
                   className="relative h-[108px] w-[108px] sm:h-[138px] sm:w-[138px] md:h-[154px] md:w-[154px] cursor-grab active:cursor-grabbing touch-none"
                 >
                   <div ref={wheelInnerRef} className="h-full w-full will-change-transform">
@@ -1010,16 +1011,22 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 </div>
 
                 {/* PRND Strip beside Dial (visible on all screen sizes so user can tap D immediately) */}
-                <div className="flex flex-col items-center justify-between rounded border border-white/25 bg-black/65 px-1.5 py-1 font-display text-[10px] font-extrabold leading-tight">
+                <div className="flex flex-col items-center justify-between gap-0.5 rounded border border-white/25 bg-black/65 px-1 py-1 font-display text-[11px] font-extrabold leading-tight">
                   {(['P', 'R', 'N', 'D'] as const).map((g) => {
                     const isCur = gear === g || (g === 'D' && gear === 'M');
+                    const cueDrive =
+                      g === 'D' && gear === 'P' && stats.engineState === 'running';
                     return (
                       <button
                         key={g}
                         type="button"
                         onClick={() => handleCycleGear(g)}
-                        className={`px-0.5 transition-colors ${
-                          isCur ? 'text-red-400 scale-110' : 'text-slate-400 hover:text-white'
+                        className={`min-w-[22px] rounded px-1 py-0.5 transition-colors ${
+                          isCur
+                            ? 'bg-red-500/25 text-red-400 scale-105'
+                            : cueDrive
+                              ? 'animate-pulse bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/70'
+                              : 'text-slate-400 hover:text-white'
                         }`}
                       >
                         {g}
@@ -1274,6 +1281,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   setBrakePressed(false);
                   onTouchChange({ brake: false });
                 }}
+                onLostPointerCapture={() => {
+                  setBrakePressed(false);
+                  onTouchChange({ brake: false });
+                }}
                 className={`flex h-12 w-16 sm:h-14 sm:w-20 items-center justify-center rounded-lg border-2 transition-transform touch-none ${
                   brakePressed
                     ? 'scale-95 border-red-400 bg-red-950/60 shadow-inner'
@@ -1362,6 +1373,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   onTouchChange({ throttle: 0 });
                 }}
                 onPointerCancel={() => {
+                  setThrottlePressed(false);
+                  onTouchChange({ throttle: 0 });
+                }}
+                onLostPointerCapture={() => {
                   setThrottlePressed(false);
                   onTouchChange({ throttle: 0 });
                 }}
