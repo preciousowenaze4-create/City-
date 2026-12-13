@@ -383,15 +383,13 @@ export class OpenWorldEngine {
   };
 
   private computeTargetFov(aspect: number): number {
-    if (aspect >= 1) {
-      return this.garageLocked ? 46 : 48;
-    }
     if (this.garageLocked) {
+      const baseFovDeg = aspect >= 1.7 ? 42 : aspect >= 1.3 ? 45 : 50;
       const fovRad =
-        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(24.5)) / Math.max(aspect, 0.45));
-      return Math.min(78, Math.max(58, Math.round(THREE.MathUtils.radToDeg(fovRad))));
+        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFovDeg * 0.5)) / Math.max(aspect, 0.42));
+      return Math.min(78, Math.max(40, Math.round(THREE.MathUtils.radToDeg(fovRad))));
     }
-    return 58;
+    return aspect >= 1 ? 48 : 58;
   }
 
   private updateCameraFov(): void {
