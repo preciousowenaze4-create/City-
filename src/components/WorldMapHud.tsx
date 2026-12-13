@@ -350,43 +350,43 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             const dist = Math.hypot(rx, ry);
             if (dist > radius - 4) {
               if (Math.hypot(loc.x - pose.x, loc.z - pose.z) > 1200) continue;
-              const clampScale = (radius - 9) / Math.max(dist, 1);
+              const clampScale = (radius - 7) / Math.max(dist, 1);
               drawMapIconBadge(
                 ctx,
                 loc.category,
                 cx + rx * clampScale,
                 cy + ry * clampScale,
-                6.5,
+                4.8,
                 loc.color,
               );
             } else {
-              drawMapIconBadge(ctx, loc.category, cx + rx, cy + ry, 7.5, loc.color);
+              drawMapIconBadge(ctx, loc.category, cx + rx, cy + ry, 5.4, loc.color);
             }
           }
 
           // Center directional chevron arrow pointing UP
-          drawPlayerArrow(ctx, cx, cy, 0, 8.5);
+          drawPlayerArrow(ctx, cx, cy, 0, 6.8);
 
           ctx.restore();
 
           // Rotating North "N" compass pill on the outer circular rim
           const northAngle = -pose.yaw - Math.PI * 0.5;
-          const nx = cx + Math.cos(northAngle) * (radius - 3);
-          const ny = cy + Math.sin(northAngle) * (radius - 3);
+          const nx = cx + Math.cos(northAngle) * (radius - 2.5);
+          const ny = cy + Math.sin(northAngle) * (radius - 2.5);
           ctx.save();
           ctx.scale(dpr, dpr);
           ctx.beginPath();
-          ctx.arc(nx, ny, 7.2, 0, Math.PI * 2);
+          ctx.arc(nx, ny, 5.4, 0, Math.PI * 2);
           ctx.fillStyle = '#0f172a';
           ctx.fill();
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.2;
           ctx.strokeStyle = '#ffffff';
           ctx.stroke();
           ctx.fillStyle = '#facc15';
-          ctx.font = '800 8px system-ui, sans-serif';
+          ctx.font = '800 6.8px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('N', nx, ny + 0.5);
+          ctx.fillText('N', nx, ny + 0.4);
           ctx.restore();
         }
       }
@@ -748,18 +748,18 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   if (!mapOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none">
-        {/* Top-Left Circular Radar Minimap with corner bracket */}
-        <div className="pointer-events-auto fixed top-3 left-3 pt-safe sm:top-4 sm:left-4">
+        {/* Top-Left Compact Circular Radar Minimap with corner bracket */}
+        <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[max(env(safe-area-inset-left),10px)]">
           <button
             type="button"
             onClick={() => setMapOpen(true)}
             aria-label="Open world map"
-            className="relative h-[94px] w-[94px] sm:h-[108px] sm:w-[108px] rounded-full overflow-hidden border border-white/35 bg-neutral-900/30 shadow-[0_4px_18px_rgba(0,0,0,0.45)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
+            className="relative h-[60px] w-[60px] sm:h-[68px] sm:w-[68px] md:h-[78px] md:w-[78px] rounded-full overflow-hidden border border-white/35 bg-neutral-900/30 shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
           >
             <canvas ref={miniCanvasRef} className="block h-full w-full grayscale-[0.72] contrast-110 opacity-90" />
           </button>
           {/* Crisp bottom-right corner bracket: ⌟ */}
-          <div className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-3 w-3 border-r-[2.5px] border-b-[2.5px] border-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+          <div className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 border-r-[2px] border-b-[2px] border-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
         </div>
       </div>
     );
