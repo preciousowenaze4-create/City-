@@ -13,8 +13,19 @@ export type EngineSoundProfile =
 export interface VehicleAudioClips {
   start: string;
   idle: string;
-  rev: string;
+  onLow: string;
+  onHigh: string;
+  offLow: string;
+  offHigh: string;
+  limiter?: string;
   pop?: string;
+  stemRpms?: {
+    idle?: number;
+    onLow?: number;
+    onHigh?: number;
+    offLow?: number;
+    offHigh?: number;
+  };
 }
 
 export interface VehiclePhysicsProfile {

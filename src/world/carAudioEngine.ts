@@ -4,61 +4,91 @@ import type {
   VehicleAudioClips,
 } from './vehicleCapabilities';
 
+type StemKey = 'idle' | 'onLow' | 'onHigh' | 'offLow' | 'offHigh' | 'limiter';
+
+interface LoopVoice {
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  refRpm: number;
+}
+
+const DEFAULT_CLIPS: VehicleAudioClips = {
+  start: '/audio/vehicles/bmw_m2_cs/start.wav',
+  idle: '/audio/vehicles/bmw_m2_cs/idle.wav',
+  onLow: '/audio/vehicles/bmw_m2_cs/on_low.wav',
+  onHigh: '/audio/vehicles/bmw_m2_cs/on_high.wav',
+  offLow: '/audio/vehicles/bmw_m2_cs/off_low.wav',
+  offHigh: '/audio/vehicles/bmw_m2_cs/off_high.wav',
+  limiter: '/audio/vehicles/bmw_m2_cs/limiter.wav',
+  pop: '/audio/vehicles/bmw_m2_cs/pop.wav',
+  stemRpms: {
+    idle: 780,
+    onLow: 2850,
+    onHigh: 5900,
+    offLow: 3000,
+    offHigh: 6100,
+  },
+};
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
 /**
- * Single-Voice BMW M2 CS (S58 3.0L Twin-Turbo Inline-6) Acoustic Engine.
+ * Equal-power crossfade helper (0..1 across [start, end]).
+ * Returns [highGain, lowGain] summing in power to 1.0.
+ */
+function equalPowerFade(value: number, start: number, end: number): [number, number] {
+  const x = clamp((value - start) / Math.max(1e-5, end - start), 0, 1);
+  return [
+    Math.cos((1 - x) * 0.5 * Math.PI),
+    Math.cos(x * 0.5 * Math.PI),
+  ];
+}
+
+/**
+ * Real Multi-Band Recorded Car Audio Engine.
  *
- * - Zero fake background loops, voices, or music.
- * - Zero conflicting dual-MP3 loops fighting each other.
- * - Completely silent when ignition === 'off' or page is hidden.
- * - Crisp mechanical starter crank -> loud sweet cold-start fire bark ->
- *   clean cut down into a rich, phone-speaker-audible "boiling" idle ->
- *   full-range Inline-6 pull, twin-turbo boost spool, blow-off flutter,
- *   and exhaust fire pops/crackles on shifts & overrun.
+ * - Plays authentic recorded `.wav` vehicle stems (zero synthetic engine oscillators).
+ * - Zero fake background/garage loops: 100% silent when ignition === 'off', in garage, or hidden.
+ * - Clean startup handoff: plays recorded `start` clip once with zero overlapping idle underneath,
+ *   then crossfades smoothly into recorded `idle` as the cold-start bark settles.
+ * - Real load & RPM crossfading across Idle <-> On-Throttle (Low/High) <-> Off-Throttle Decel (Low/High)
+ *   plus real rev-limiter clip, real exhaust fire pops, and real tire-slip scrub during drifts.
  */
 export class CarAudioEngine {
   private ctx: AudioContext | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
-  private bodyFormant: BiquadFilterNode | null = null;
-  private presenceFormant: BiquadFilterNode | null = null;
-  private exhaustLowpass: BiquadFilterNode | null = null;
-  private exhaustDrive: WaveShaperNode | null = null;
-
-  // Unified continuous engine nodes (active ONLY while cranking/running)
-  private nodesActive = false;
   private engineBus: GainNode | null = null;
-  private fireOsc: OscillatorNode | null = null;
-  private fireGain: GainNode | null = null;
-  private subOsc: OscillatorNode | null = null;
-  private subGain: GainNode | null = null;
-  private octaveOsc: OscillatorNode | null = null;
-  private octaveGain: GainNode | null = null;
-  private turbSrc: AudioBufferSourceNode | null = null;
-  private turbFilter: BiquadFilterNode | null = null;
-  private turbGain: GainNode | null = null;
-  private turboOsc: OscillatorNode | null = null;
-  private turboGain: GainNode | null = null;
-  private boilLfo: OscillatorNode | null = null;
-  private boilPitchGain: GainNode | null = null;
-  private boilAmpGain: GainNode | null = null;
-
-  // Cached procedural buffers & waves
-  private i6Wave: PeriodicWave | null = null;
-  private octaveWave: PeriodicWave | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
-  private shaperCurve: Float32Array<ArrayBuffer> | null = null;
+  private exhaustFilter: BiquadFilterNode | null = null;
 
   private profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6';
+  private clips: VehicleAudioClips = DEFAULT_CLIPS;
+  private clipSetKey = '';
   private idleRpm = 780;
   private redlineRpm = 7200;
 
+  private buffers = new Map<string, AudioBuffer>();
+  private loadingUrls = new Set<string>();
+
+  // Continuous loop voices (active ONLY while running)
+  private loopVoices: Partial<Record<StemKey, LoopVoice>> = {};
+  private activeStartSrc: AudioBufferSourceNode | null = null;
+  private activeStartGain: GainNode | null = null;
+
+  // Tire screech noise buffer (only active when sliding/drifting)
+  private tireNoiseBuffer: AudioBuffer | null = null;
+  private tireSrc: AudioBufferSourceNode | null = null;
+  private tireFilter: BiquadFilterNode | null = null;
+  private tireGain: GainNode | null = null;
+
   private prevIgnition: EngineIgnitionState = 'off';
-  private crankStartedAt = 0;
-  private lastCrankPulseIdx = -1;
+  private runningStartedAt = 0;
   private prevThrottle = 0;
-  private boostPressure = 0;
+  private smoothedLoad = 0;
+  private boostEnergy = 0;
   private lastPopMs = 0;
-  private lastBlowOffMs = 0;
   private initialized = false;
   private muted = false;
   private suspendedByVisibility = false;
@@ -82,48 +112,88 @@ export class CarAudioEngine {
       this.initialized = true;
 
       this.compressor = this.ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -10;
-      this.compressor.knee.value = 8;
-      this.compressor.ratio.value = 5.5;
+      this.compressor.threshold.value = -9;
+      this.compressor.knee.value = 10;
+      this.compressor.ratio.value = 4.5;
       this.compressor.attack.value = 0.004;
-      this.compressor.release.value = 0.12;
+      this.compressor.release.value = 0.14;
       this.compressor.connect(this.ctx.destination);
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.92;
+      this.masterGain.gain.value = this.muted ? 0 : 0.96;
       this.masterGain.connect(this.compressor);
 
-      // Chesty low-mid exhaust body
-      this.bodyFormant = this.ctx.createBiquadFilter();
-      this.bodyFormant.type = 'peaking';
-      this.bodyFormant.frequency.value = 185;
-      this.bodyFormant.Q.value = 0.85;
-      this.bodyFormant.gain.value = 4.2;
-      this.bodyFormant.connect(this.masterGain);
+      this.exhaustFilter = this.ctx.createBiquadFilter();
+      this.exhaustFilter.type = 'lowpass';
+      this.exhaustFilter.frequency.value = 6400;
+      this.exhaustFilter.Q.value = 0.6;
+      this.exhaustFilter.connect(this.masterGain);
 
-      // Midrange exhaust presence so idle & revs read clearly on phone speakers
-      this.presenceFormant = this.ctx.createBiquadFilter();
-      this.presenceFormant.type = 'peaking';
-      this.presenceFormant.frequency.value = 580;
-      this.presenceFormant.Q.value = 0.85;
-      this.presenceFormant.gain.value = 4.8;
-      this.presenceFormant.connect(this.bodyFormant);
+      this.engineBus = this.ctx.createGain();
+      this.engineBus.gain.value = 0.0001;
+      this.engineBus.connect(this.exhaustFilter);
 
-      this.exhaustLowpass = this.ctx.createBiquadFilter();
-      this.exhaustLowpass.type = 'lowpass';
-      this.exhaustLowpass.frequency.value = 1550;
-      this.exhaustLowpass.Q.value = 1.05;
-      this.exhaustLowpass.connect(this.presenceFormant);
+      this.tireNoiseBuffer = this.buildTireNoiseBuffer(this.ctx);
+    }
 
-      this.shaperCurve = this.buildWarmExhaustCurve(1.65);
-      this.exhaustDrive = this.ctx.createWaveShaper();
-      this.exhaustDrive.curve = this.shaperCurve;
-      this.exhaustDrive.oversample = '2x';
-      this.exhaustDrive.connect(this.exhaustLowpass);
+    void this.preloadClips(this.clips);
+  }
 
-      this.i6Wave = this.buildInline6Wave(this.ctx, false);
-      this.octaveWave = this.buildInline6Wave(this.ctx, true);
-      this.noiseBuffer = this.buildExhaustNoiseBuffer(this.ctx);
+  private buildTireNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      last = last * 0.72 + white * 0.28;
+      data[i] = last;
+    }
+    const fade = 1024;
+    for (let i = 0; i < fade; i++) {
+      const t = i / fade;
+      data[i] = data[i] * t + data[len - fade + i] * (1 - t);
+    }
+    return buf;
+  }
+
+  private async preloadClips(clips: VehicleAudioClips): Promise<void> {
+    if (!this.ctx) return;
+    const key = JSON.stringify(clips);
+    this.clipSetKey = key;
+
+    const urls = [
+      clips.start,
+      clips.idle,
+      clips.onLow,
+      clips.onHigh,
+      clips.offLow,
+      clips.offHigh,
+      clips.limiter,
+      clips.pop,
+    ].filter((u): u is string => Boolean(u));
+
+    await Promise.all(urls.map((u) => this.loadBuffer(u)));
+  }
+
+  private async loadBuffer(url: string): Promise<AudioBuffer | null> {
+    if (!this.ctx) return null;
+    const cached = this.buffers.get(url);
+    if (cached) return cached;
+    if (this.loadingUrls.has(url)) return null;
+
+    this.loadingUrls.add(url);
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      const arr = await resp.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr);
+      this.buffers.set(url, decoded);
+      return decoded;
+    } catch {
+      return null;
+    } finally {
+      this.loadingUrls.delete(url);
     }
   }
 
@@ -131,9 +201,9 @@ export class CarAudioEngine {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
-        muted ? 0 : 0.92,
+        muted ? 0 : 0.96,
         this.ctx.currentTime,
-        0.03,
+        0.025,
       );
     }
   }
@@ -146,7 +216,7 @@ export class CarAudioEngine {
     this.suspendedByVisibility = hidden;
     if (!this.ctx) return;
     if (hidden) {
-      this.stopEngineNodes(true);
+      this.stopAllAudio(true);
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
@@ -157,7 +227,7 @@ export class CarAudioEngine {
 
   public setProfile(
     profile: EngineSoundProfile,
-    _clips?: VehicleAudioClips,
+    clips?: VehicleAudioClips,
     rpmRange?: { idleRpm: number; redlineRpm: number },
   ): void {
     this.profile = profile;
@@ -165,357 +235,258 @@ export class CarAudioEngine {
       this.idleRpm = rpmRange.idleRpm;
       this.redlineRpm = rpmRange.redlineRpm;
     }
+    if (clips) {
+      const nextKey = JSON.stringify(clips);
+      if (nextKey !== this.clipSetKey) {
+        this.clips = clips;
+        this.stopAllAudio(true);
+        if (this.ctx) {
+          void this.preloadClips(clips);
+        }
+      }
+    }
   }
 
-  private buildWarmExhaustCurve(drive: number): Float32Array<ArrayBuffer> {
-    const n = 2048;
-    const buf = new ArrayBuffer(n * 4);
-    const curve = new Float32Array(buf);
-    for (let i = 0; i < n; i++) {
-      const x = (i * 2) / n - 1;
-      // Subtle asymmetric soft-clip saturation mimics exhaust pulse harmonics
-      curve[i] = Math.tanh((x + 0.08 * x * x) * drive);
-    }
-    return curve;
-  }
+  private playStartClip(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    this.stopStartClip(true);
 
-  private buildInline6Wave(ctx: AudioContext, overtoneFocus: boolean): PeriodicWave {
-    // 16 harmonics shaped for smooth, throaty BMW S58 Inline-6 combustion
-    const real = new Float32Array(17);
-    const imag = new Float32Array(17);
-    const weights = overtoneFocus
-      ? [0, 0.35, 0.85, 0.65, 0.48, 0.28, 0.36, 0.16, 0.22, 0.11, 0.12, 0.06, 0.07, 0.03, 0.03, 0.015, 0.01]
-      : [0, 1.0, 0.78, 0.56, 0.42, 0.22, 0.3, 0.12, 0.18, 0.08, 0.09, 0.04, 0.05, 0.025, 0.02, 0.01, 0.008];
-    for (let k = 1; k < weights.length; k++) {
-      imag[k] = weights[k];
-      real[k] = (k % 2 === 0 ? 0.18 : -0.09) * weights[k];
+    const startUrl = this.clips.start;
+    const buf = this.buffers.get(startUrl);
+    if (!buf) {
+      void this.loadBuffer(startUrl).then((loaded) => {
+        if (loaded && this.prevIgnition === 'cranking') {
+          this.playStartClip();
+        }
+      });
+      return;
     }
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
-  }
-
-  private buildExhaustNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const len = ctx.sampleRate * 2;
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    // Warm pink/brown exhaust turbulence noise (loop-safe crossfade)
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.996 * b0 + white * 0.055;
-      b1 = 0.975 * b1 + white * 0.115;
-      b2 = 0.86 * b2 + white * 0.18;
-      data[i] = (b0 + b1 + b2) * 0.55;
-    }
-    // Zero-seam crossfade across last 2048 samples
-    const fade = 2048;
-    for (let i = 0; i < fade; i++) {
-      const t = i / fade;
-      const tailIdx = len - fade + i;
-      data[i] = data[i] * t + data[tailIdx] * (1 - t);
-    }
-    return buf;
-  }
-
-  private startEngineNodes(): void {
-    if (!this.ctx || !this.exhaustDrive || this.nodesActive) return;
 
     const now = this.ctx.currentTime;
-    const baseFireHz = (this.idleRpm / 60) * 3;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = false;
 
-    const bus = this.ctx.createGain();
-    bus.gain.setValueAtTime(0.0001, now);
-    bus.connect(this.exhaustDrive);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.95, now + 0.03);
 
-    const fireGain = this.ctx.createGain();
-    fireGain.gain.setValueAtTime(0.55, now);
-    fireGain.connect(bus);
+    src.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
 
-    const fireOsc = this.ctx.createOscillator();
-    if (this.i6Wave) fireOsc.setPeriodicWave(this.i6Wave);
-    fireOsc.frequency.setValueAtTime(baseFireHz, now);
-    fireOsc.connect(fireGain);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore cleanup
+      }
+      if (this.activeStartSrc === src) {
+        this.activeStartSrc = null;
+        this.activeStartGain = null;
+      }
+    };
 
-    const subGain = this.ctx.createGain();
-    subGain.gain.setValueAtTime(0.32, now);
-    subGain.connect(bus);
-
-    const subOsc = this.ctx.createOscillator();
-    subOsc.type = 'triangle';
-    subOsc.frequency.setValueAtTime(baseFireHz * 0.5, now);
-    subOsc.connect(subGain);
-
-    const octaveGain = this.ctx.createGain();
-    octaveGain.gain.setValueAtTime(0.16, now);
-    octaveGain.connect(bus);
-
-    const octaveOsc = this.ctx.createOscillator();
-    if (this.octaveWave) octaveOsc.setPeriodicWave(this.octaveWave);
-    octaveOsc.frequency.setValueAtTime(baseFireHz * 2, now);
-    octaveOsc.connect(octaveGain);
-
-    // Exhaust gas flow turbulence ("boiling" wet burble layer)
-    const turbFilter = this.ctx.createBiquadFilter();
-    turbFilter.type = 'bandpass';
-    turbFilter.frequency.setValueAtTime(240, now);
-    turbFilter.Q.setValueAtTime(1.7, now);
-
-    const turbGain = this.ctx.createGain();
-    turbGain.gain.setValueAtTime(0.24, now);
-    turbFilter.connect(turbGain);
-    turbGain.connect(bus);
-
-    const turbSrc = this.ctx.createBufferSource();
-    if (this.noiseBuffer) turbSrc.buffer = this.noiseBuffer;
-    turbSrc.loop = true;
-    turbSrc.connect(turbFilter);
-
-    // Twin-turbo compressor spool whistle (audible under boost)
-    const turboGain = this.ctx.createGain();
-    turboGain.gain.setValueAtTime(0, now);
-    if (this.masterGain) turboGain.connect(this.masterGain);
-
-    const turboOsc = this.ctx.createOscillator();
-    turboOsc.type = 'sine';
-    turboOsc.frequency.setValueAtTime(1900, now);
-    turboOsc.connect(turboGain);
-
-    // Organic cam-chop LFO for realistic boiling idle pulse
-    const boilLfo = this.ctx.createOscillator();
-    boilLfo.type = 'sine';
-    boilLfo.frequency.setValueAtTime(8.2, now);
-
-    const boilPitchGain = this.ctx.createGain();
-    boilPitchGain.gain.setValueAtTime(1.15, now);
-    boilLfo.connect(boilPitchGain);
-    boilPitchGain.connect(fireOsc.frequency);
-
-    const boilAmpGain = this.ctx.createGain();
-    boilAmpGain.gain.setValueAtTime(0.08, now);
-    boilLfo.connect(boilAmpGain);
-    boilAmpGain.connect(turbGain.gain);
-
-    fireOsc.start(now);
-    subOsc.start(now);
-    octaveOsc.start(now);
-    turbSrc.start(now);
-    turboOsc.start(now);
-    boilLfo.start(now);
-
-    this.engineBus = bus;
-    this.fireOsc = fireOsc;
-    this.fireGain = fireGain;
-    this.subOsc = subOsc;
-    this.subGain = subGain;
-    this.octaveOsc = octaveOsc;
-    this.octaveGain = octaveGain;
-    this.turbSrc = turbSrc;
-    this.turbFilter = turbFilter;
-    this.turbGain = turbGain;
-    this.turboOsc = turboOsc;
-    this.turboGain = turboGain;
-    this.boilLfo = boilLfo;
-    this.boilPitchGain = boilPitchGain;
-    this.boilAmpGain = boilAmpGain;
-    this.nodesActive = true;
+    this.activeStartSrc = src;
+    this.activeStartGain = gain;
   }
 
-  private stopEngineNodes(immediate = false): void {
-    if (!this.nodesActive) return;
-    this.nodesActive = false;
+  private stopStartClip(immediate = false): void {
+    const src = this.activeStartSrc;
+    const gain = this.activeStartGain;
+    if (!src || !gain) return;
+    this.activeStartSrc = null;
+    this.activeStartGain = null;
 
-    const bus = this.engineBus;
-    const fireOsc = this.fireOsc;
-    const subOsc = this.subOsc;
-    const octaveOsc = this.octaveOsc;
-    const turbSrc = this.turbSrc;
-    const turboOsc = this.turboOsc;
-    const boilLfo = this.boilLfo;
-    const toDisconnect: (AudioNode | null)[] = [
-      this.fireGain,
-      this.subGain,
-      this.octaveGain,
-      this.turbFilter,
-      this.turbGain,
-      this.turboGain,
-      this.boilPitchGain,
-      this.boilAmpGain,
-      bus,
+    if (!this.ctx || immediate) {
+      try {
+        src.stop();
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setTargetAtTime(0.0001, now, 0.055);
+    window.setTimeout(() => {
+      try {
+        src.stop();
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore
+      }
+    }, 240);
+  }
+
+  private ensureRunningVoices(): boolean {
+    if (!this.ctx || !this.engineBus || !this.masterGain) return false;
+
+    const stemMap: { key: StemKey; url?: string; refRpm: number }[] = [
+      {
+        key: 'idle',
+        url: this.clips.idle,
+        refRpm: this.clips.stemRpms?.idle ?? this.idleRpm,
+      },
+      {
+        key: 'onLow',
+        url: this.clips.onLow,
+        refRpm: this.clips.stemRpms?.onLow ?? 2850,
+      },
+      {
+        key: 'onHigh',
+        url: this.clips.onHigh,
+        refRpm: this.clips.stemRpms?.onHigh ?? 5900,
+      },
+      {
+        key: 'offLow',
+        url: this.clips.offLow,
+        refRpm: this.clips.stemRpms?.offLow ?? 3000,
+      },
+      {
+        key: 'offHigh',
+        url: this.clips.offHigh,
+        refRpm: this.clips.stemRpms?.offHigh ?? 6100,
+      },
+      {
+        key: 'limiter',
+        url: this.clips.limiter,
+        refRpm: this.redlineRpm,
+      },
     ];
 
-    this.engineBus = null;
-    this.fireOsc = null;
-    this.fireGain = null;
-    this.subOsc = null;
-    this.subGain = null;
-    this.octaveOsc = null;
-    this.octaveGain = null;
-    this.turbSrc = null;
-    this.turbFilter = null;
-    this.turbGain = null;
-    this.turboOsc = null;
-    this.turboGain = null;
-    this.boilLfo = null;
-    this.boilPitchGain = null;
-    this.boilAmpGain = null;
+    const now = this.ctx.currentTime;
+    let readyCount = 0;
 
-    const stopAt =
-      this.ctx && !immediate ? this.ctx.currentTime + 0.09 : this.ctx?.currentTime ?? 0;
-    if (bus && this.ctx && !immediate) {
-      bus.gain.cancelScheduledValues(this.ctx.currentTime);
-      bus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.025);
+    for (const item of stemMap) {
+      if (!item.url) continue;
+      if (this.loopVoices[item.key]) {
+        readyCount++;
+        continue;
+      }
+      const buf = this.buffers.get(item.url);
+      if (!buf) {
+        void this.loadBuffer(item.url);
+        continue;
+      }
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0, now);
+
+      src.connect(gain);
+      gain.connect(this.engineBus);
+      // Slight staggered offset avoids phase flanging if stems share start points
+      src.start(now, (readyCount * 0.13) % Math.max(0.1, buf.duration * 0.5));
+
+      this.loopVoices[item.key] = {
+        src,
+        gain,
+        refRpm: item.refRpm,
+      };
+      readyCount++;
     }
 
-    const cleanup = () => {
-      for (const osc of [fireOsc, subOsc, octaveOsc, turbSrc, turboOsc, boilLfo]) {
+    if (!this.tireSrc && this.tireNoiseBuffer) {
+      const tireFilter = this.ctx.createBiquadFilter();
+      tireFilter.type = 'bandpass';
+      tireFilter.frequency.setValueAtTime(1450, now);
+      tireFilter.Q.setValueAtTime(2.6, now);
+
+      const tireGain = this.ctx.createGain();
+      tireGain.gain.setValueAtTime(0, now);
+
+      const tireSrc = this.ctx.createBufferSource();
+      tireSrc.buffer = this.tireNoiseBuffer;
+      tireSrc.loop = true;
+      tireSrc.connect(tireFilter);
+      tireFilter.connect(tireGain);
+      tireGain.connect(this.masterGain);
+      tireSrc.start(now);
+
+      this.tireSrc = tireSrc;
+      this.tireFilter = tireFilter;
+      this.tireGain = tireGain;
+    }
+
+    return readyCount > 0;
+  }
+
+  private stopAllAudio(immediate = false): void {
+    this.stopStartClip(immediate);
+
+    const voices = Object.values(this.loopVoices);
+    this.loopVoices = {};
+    const tireSrc = this.tireSrc;
+    const tireFilter = this.tireFilter;
+    const tireGain = this.tireGain;
+    this.tireSrc = null;
+    this.tireFilter = null;
+    this.tireGain = null;
+
+    if (!this.ctx || immediate) {
+      for (const v of voices) {
+        if (!v) continue;
         try {
-          osc?.stop();
-          osc?.disconnect();
+          v.src.stop();
+          v.src.disconnect();
+          v.gain.disconnect();
         } catch {
           // Ignore
         }
       }
-      for (const node of toDisconnect) {
+      try {
+        tireSrc?.stop();
+        tireSrc?.disconnect();
+        tireFilter?.disconnect();
+        tireGain?.disconnect();
+      } catch {
+        // Ignore
+      }
+      if (this.engineBus && this.ctx) {
+        this.engineBus.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (this.engineBus) {
+      this.engineBus.gain.cancelScheduledValues(now);
+      this.engineBus.gain.setTargetAtTime(0.0001, now, 0.035);
+    }
+    if (tireGain) {
+      tireGain.gain.cancelScheduledValues(now);
+      tireGain.gain.setTargetAtTime(0, now, 0.03);
+    }
+
+    window.setTimeout(() => {
+      for (const v of voices) {
+        if (!v) continue;
         try {
-          node?.disconnect();
+          v.src.stop();
+          v.src.disconnect();
+          v.gain.disconnect();
         } catch {
           // Ignore
         }
       }
-    };
-
-    if (immediate || !this.ctx) {
-      cleanup();
-    } else {
-      window.setTimeout(cleanup, Math.max(40, (stopAt - this.ctx.currentTime) * 1000 + 35));
-    }
-  }
-
-  /**
-   * Short crisp starter pinion whine + compression pulse ("chug") during cranking.
-   */
-  private triggerCrankPulse(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
-    const now = this.ctx.currentTime;
-
-    // Starter pinion electrical/gear whine
-    const whine = this.ctx.createOscillator();
-    whine.type = 'triangle';
-    whine.frequency.setValueAtTime(280, now);
-    whine.frequency.linearRampToValueAtTime(360, now + 0.065);
-    whine.frequency.linearRampToValueAtTime(295, now + 0.11);
-
-    const whineFilter = this.ctx.createBiquadFilter();
-    whineFilter.type = 'bandpass';
-    whineFilter.frequency.setValueAtTime(420, now);
-    whineFilter.Q.setValueAtTime(2.2, now);
-
-    const whineGain = this.ctx.createGain();
-    whineGain.gain.setValueAtTime(0.001, now);
-    whineGain.gain.linearRampToValueAtTime(0.28, now + 0.02);
-    whineGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-
-    whine.connect(whineFilter);
-    whineFilter.connect(whineGain);
-    whineGain.connect(this.masterGain);
-    whine.start(now);
-    whine.stop(now + 0.13);
-
-    // Compression cylinder thump
-    const chug = this.ctx.createOscillator();
-    chug.type = 'sine';
-    chug.frequency.setValueAtTime(115, now);
-    chug.frequency.exponentialRampToValueAtTime(52, now + 0.09);
-
-    const chugGain = this.ctx.createGain();
-    chugGain.gain.setValueAtTime(0.001, now);
-    chugGain.gain.linearRampToValueAtTime(0.42, now + 0.015);
-    chugGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-
-    chug.connect(chugGain);
-    chugGain.connect(this.masterGain);
-    chug.start(now);
-    chug.stop(now + 0.11);
-
-    chug.onended = () => {
-      whine.disconnect();
-      whineFilter.disconnect();
-      whineGain.disconnect();
-      chug.disconnect();
-      chugGain.disconnect();
-    };
-  }
-
-  /**
-   * Sweet cold-start ignition exhaust flare burst right as the engine catches,
-   * then decays cleanly into the unified boiling idle (no overlapping loop!).
-   */
-  private triggerColdStartBark(): void {
-    if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(420, now);
-    bp.frequency.exponentialRampToValueAtTime(760, now + 0.1);
-    bp.frequency.exponentialRampToValueAtTime(240, now + 0.42);
-    bp.Q.setValueAtTime(1.3, now);
-
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.46, now + 0.045);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
-
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.masterGain);
-    src.start(now);
-    src.stop(now + 0.48);
-    src.onended = () => {
-      src.disconnect();
-      bp.disconnect();
-      g.disconnect();
-    };
-  }
-
-  private triggerBlowOff(strength: number): void {
-    if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuffer) return;
-    const nowMs = performance.now();
-    if (nowMs - this.lastBlowOffMs < 480) return;
-    this.lastBlowOffMs = nowMs;
-
-    const now = this.ctx.currentTime;
-    const amt = Math.min(1, Math.max(0.2, strength));
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(3200, now);
-    bp.frequency.exponentialRampToValueAtTime(1350, now + 0.22);
-    bp.Q.setValueAtTime(3.2, now);
-
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.18 * amt, now + 0.025);
-    g.gain.setValueAtTime(0.07 * amt, now + 0.09);
-    g.gain.linearRampToValueAtTime(0.13 * amt, now + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.masterGain);
-    src.start(now);
-    src.stop(now + 0.25);
-    src.onended = () => {
-      src.disconnect();
-      bp.disconnect();
-      g.disconnect();
-    };
+      try {
+        tireSrc?.stop();
+        tireSrc?.disconnect();
+        tireFilter?.disconnect();
+        tireGain?.disconnect();
+      } catch {
+        // Ignore
+      }
+    }, 180);
   }
 
   public update(params: {
@@ -533,212 +504,211 @@ export class CarAudioEngine {
     }
 
     const now = this.ctx.currentTime;
-    const { ignition, rpm, throttle, garageSoftMode, inGear = false, sportMode = false } = params;
+    const {
+      ignition,
+      rpm,
+      throttle,
+      speedKmh,
+      slip,
+      garageSoftMode,
+      inGear = false,
+      sportMode = false,
+    } = params;
 
-    // Never run any background loop in garage or when ignition is OFF
+    // 100% silent in garage or when ignition is OFF (zero fake idle loops)
     if (ignition === 'off' || garageSoftMode) {
-      this.stopEngineNodes(false);
+      if (this.prevIgnition !== 'off') {
+        this.stopAllAudio(false);
+      }
       this.prevIgnition = 'off';
-      this.lastCrankPulseIdx = -1;
       this.prevThrottle = 0;
-      this.boostPressure = 0;
+      this.smoothedLoad = 0;
+      this.boostEnergy = 0;
       return;
     }
 
-    // Cranking stage: crisp starter motor crank pulses ONLY (no clashing idle loop underneath)
+    // Cranking stage: play real recorded cold-start clip cleanly ONCE without overlapping idle
     if (ignition === 'cranking') {
       if (this.prevIgnition !== 'cranking') {
-        this.crankStartedAt = now;
-        this.lastCrankPulseIdx = -1;
-      }
-      this.stopEngineNodes(true);
-      const elapsed = now - this.crankStartedAt;
-      const pulseIdx = Math.floor(elapsed / 0.135);
-      if (pulseIdx > this.lastCrankPulseIdx && pulseIdx < 4) {
-        this.lastCrankPulseIdx = pulseIdx;
-        this.triggerCrankPulse();
+        // Stop any running loops first, then fire recorded startup clip
+        this.stopAllAudio(true);
+        this.playStartClip();
       }
       this.prevIgnition = 'cranking';
       return;
     }
 
-    // Running stage: single cohesive Inline-6 voice
-    this.startEngineNodes();
+    // Running stage: ensure continuous multi-band real WAV loops are running
     if (this.prevIgnition === 'cranking') {
-      this.triggerColdStartBark();
+      this.runningStartedAt = now;
+      // Gently let the final ~180ms tail of start.wav hand off into idle.wav
+      this.stopStartClip(false);
     }
-
-    if (
-      !this.engineBus ||
-      !this.fireOsc ||
-      !this.fireGain ||
-      !this.subOsc ||
-      !this.subGain ||
-      !this.octaveOsc ||
-      !this.octaveGain ||
-      !this.turbFilter ||
-      !this.turbGain ||
-      !this.turboOsc ||
-      !this.turboGain ||
-      !this.boilLfo ||
-      !this.boilPitchGain ||
-      !this.boilAmpGain ||
-      !this.exhaustLowpass ||
-      !this.presenceFormant
-    ) {
-      return;
-    }
-
-    const safeRpm = Math.max(this.idleRpm * 0.85, Math.min(this.redlineRpm + 250, rpm));
-    const rpmNorm = Math.min(
-      1,
-      Math.max(0, (safeRpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm)),
-    );
-    const load = Math.min(1, Math.max(0, throttle));
-
-    // Smooth twin-turbo boost spool (stronger when pulling in gear)
-    const targetBoost =
-      load > 0.25 && rpmNorm > 0.14
-        ? Math.min(1, load * (0.45 + rpmNorm * 0.65) * (inGear ? 1.15 : 0.72))
-        : 0;
-    const prevBoost = this.boostPressure;
-    this.boostPressure += (targetBoost - this.boostPressure) * (targetBoost > prevBoost ? 0.12 : 0.08);
-
-    // Diverter blow-off + overrun fire pops when lifting off throttle at high boost/RPM
-    if (this.prevThrottle > 0.5 && load < 0.1) {
-      if (prevBoost > 0.35) {
-        this.triggerBlowOff(prevBoost);
-      }
-      if (safeRpm > this.idleRpm + 1600) {
-        this.triggerShiftPop(sportMode ? 1.0 : 0.75);
-      }
-    }
-    this.prevThrottle = this.prevThrottle * 0.78 + load * 0.22;
-
-    // Inline-6 firing frequency: 3 combustion strokes per crankshaft revolution
-    const firingHz = Math.max(28, (safeRpm / 60) * 3);
-
-    this.fireOsc.frequency.setTargetAtTime(firingHz, now, 0.025);
-    this.subOsc.frequency.setTargetAtTime(firingHz * 0.5, now, 0.025);
-    this.octaveOsc.frequency.setTargetAtTime(firingHz * 2.0, now, 0.025);
-
-    // At idle, "boiling" cam chop (~8Hz) pulses gently; smooths out cleanly as RPM climbs
-    const idleMix = Math.max(0, 1 - rpmNorm * 3.2);
-    this.boilLfo.frequency.setTargetAtTime(7.6 + rpmNorm * 6.0, now, 0.06);
-    this.boilPitchGain.gain.setTargetAtTime(idleMix * 1.35 + 0.25, now, 0.05);
-    this.boilAmpGain.gain.setTargetAtTime(idleMix * 0.1 + 0.02, now, 0.05);
-
-    // Voice balance: chesty + boiling at idle, aggressive metallic growl under throttle & RPM
-    const loadLift = load * (inGear ? 0.24 : 0.16);
-    const overallGain = 0.56 + rpmNorm * 0.28 + loadLift;
-    this.engineBus.gain.setTargetAtTime(overallGain, now, 0.03);
-
-    this.fireGain.gain.setTargetAtTime(0.62 - rpmNorm * 0.14, now, 0.04);
-    this.subGain.gain.setTargetAtTime(0.38 - rpmNorm * 0.2, now, 0.04);
-    this.octaveGain.gain.setTargetAtTime(0.18 + rpmNorm * 0.44 + load * 0.18, now, 0.04);
-
-    // Wet boiling exhaust turbulence tracks firing order
-    const turbCenterHz = Math.min(1850, Math.max(195, firingHz * 3.6 + load * 260));
-    this.turbFilter.frequency.setTargetAtTime(turbCenterHz, now, 0.04);
-    this.turbGain.gain.setTargetAtTime(0.24 + idleMix * 0.08 + load * 0.16, now, 0.04);
-
-    // Twin-turbo compressor whistle
-    const turboHz = 1850 + this.boostPressure * 2250 + rpmNorm * 550;
-    this.turboOsc.frequency.setTargetAtTime(turboHz, now, 0.05);
-    this.turboGain.gain.setTargetAtTime(
-      Math.max(0, (this.boostPressure - 0.18) * (inGear ? 0.095 : 0.05)),
-      now,
-      0.05,
-    );
-
-    // Open exhaust resonance & presence as RPM and load increase
-    const cutoffHz =
-      this.profile === 'bmw_m2_cs_s58_i6'
-        ? 1500 + rpmNorm * 3100 + load * 1100
-        : 1700 + rpmNorm * 3400 + load * 1200;
-    this.exhaustLowpass.frequency.setTargetAtTime(cutoffHz, now, 0.04);
-    this.presenceFormant.gain.setTargetAtTime(4.5 + load * 3.0 + rpmNorm * 1.5, now, 0.05);
-
+    this.ensureRunningVoices();
     this.prevIgnition = 'running';
+
+    if (!this.engineBus || !this.exhaustFilter) return;
+
+    const safeRpm = clamp(rpm, this.idleRpm * 0.85, this.redlineRpm + 250);
+    const loadInput = clamp(throttle, 0, 1);
+    this.smoothedLoad += (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.25 : 0.14);
+
+    // Track turbo/load energy for overrun exhaust pops when snapping off throttle
+    const targetBoost =
+      loadInput > 0.25 && safeRpm > this.idleRpm + 900
+        ? clamp(loadInput * (inGear ? 1.0 : 0.72), 0, 1)
+        : 0;
+    this.boostEnergy += (targetBoost - this.boostEnergy) * 0.12;
+
+    if (this.prevThrottle > 0.48 && loadInput < 0.08 && safeRpm > this.idleRpm + 1550) {
+      this.triggerShiftPop(sportMode ? 1.0 : 0.76);
+    }
+    this.prevThrottle = this.prevThrottle * 0.72 + loadInput * 0.28;
+
+    // Smooth entry gain over first 180ms after startup bark finishes so handoff has zero bump
+    const handoffFade = this.runningStartedAt > 0
+      ? clamp((now - this.runningStartedAt) / 0.18, 0.12, 1.0)
+      : 1.0;
+
+    // Crossfade curves across real BMW Inline-6 RPM bands:
+    // 1) Idle -> Drive stems (crossfades smoothly from 980 -> 2050 RPM)
+    const [driveWeight, idleWeight] = equalPowerFade(safeRpm, 980, 2050);
+
+    // 2) Low RPM stem -> High RPM stem (crossfades smoothly from 2800 -> 5400 RPM)
+    const [highWeight, lowWeight] = equalPowerFade(safeRpm, 2800, 5400);
+
+    // 3) On-Throttle Load -> Off-Throttle Engine Braking Decel
+    // When idle or lightly loaded in gear, bias toward rich low/off rumble; pressing gas opens On-Load
+    const onMixTarget = clamp(this.smoothedLoad * 1.18, 0, 1);
+    const [onWeight, offWeight] = equalPowerFade(onMixTarget, 0.04, 0.42);
+
+    // 4) Redline limiter blend near rev limit
+    const limiterWeight =
+      safeRpm >= this.redlineRpm - 260 && loadInput > 0.4
+        ? clamp((safeRpm - (this.redlineRpm - 260)) / 240, 0, 1)
+        : 0;
+
+    const gearLoadBoost = inGear ? 1.12 : 0.96;
+    const sportPresence = sportMode ? 1.08 : 1.0;
+    const masterEngineGain =
+      handoffFade *
+      (0.76 + clamp((safeRpm - this.idleRpm) / 6400, 0, 1) * 0.22 + this.smoothedLoad * 0.14) *
+      gearLoadBoost *
+      sportPresence;
+
+    this.engineBus.gain.setTargetAtTime(masterEngineGain, now, 0.03);
+
+    // Subtle acoustic filter opening as RPM and throttle rise
+    const rpmNorm = clamp((safeRpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm), 0, 1);
+    const filterHz = 2800 + rpmNorm * 4600 + this.smoothedLoad * 1400 + (sportMode ? 700 : 0);
+    this.exhaustFilter.frequency.setTargetAtTime(filterHz, now, 0.04);
+
+    // Apply playback rates + gains per real recorded stem
+    const idleVoice = this.loopVoices.idle;
+    if (idleVoice) {
+      const rate = clamp(Math.pow(safeRpm / idleVoice.refRpm, 0.65), 0.85, 1.55);
+      idleVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
+      // Keep tiny idle warmth in gear at low RPM so entering D/S/R sounds loaded
+      const idleHold = inGear && safeRpm < 1400 ? Math.max(idleWeight, 0.35) : idleWeight;
+      idleVoice.gain.gain.setTargetAtTime(idleHold * 0.98, now, 0.035);
+    }
+
+    const onLowVoice = this.loopVoices.onLow;
+    if (onLowVoice) {
+      const rate = clamp(Math.pow(safeRpm / onLowVoice.refRpm, 0.72), 0.56, 1.55);
+      onLowVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
+      onLowVoice.gain.gain.setTargetAtTime(driveWeight * lowWeight * onWeight * 0.95, now, 0.03);
+    }
+
+    const onHighVoice = this.loopVoices.onHigh;
+    if (onHighVoice) {
+      const rate = clamp(Math.pow(safeRpm / onHighVoice.refRpm, 0.74), 0.54, 1.28);
+      onHighVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
+      onHighVoice.gain.gain.setTargetAtTime(driveWeight * highWeight * onWeight * 1.02, now, 0.03);
+    }
+
+    const offLowVoice = this.loopVoices.offLow;
+    if (offLowVoice) {
+      const rate = clamp(Math.pow(safeRpm / offLowVoice.refRpm, 0.72), 0.54, 1.48);
+      offLowVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
+      offLowVoice.gain.gain.setTargetAtTime(driveWeight * lowWeight * offWeight * 0.86, now, 0.035);
+    }
+
+    const offHighVoice = this.loopVoices.offHigh;
+    if (offHighVoice) {
+      const rate = clamp(Math.pow(safeRpm / offHighVoice.refRpm, 0.74), 0.52, 1.25);
+      offHighVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
+      offHighVoice.gain.gain.setTargetAtTime(driveWeight * highWeight * offWeight * 0.92, now, 0.035);
+    }
+
+    const limiterVoice = this.loopVoices.limiter;
+    if (limiterVoice) {
+      limiterVoice.gain.gain.setTargetAtTime(limiterWeight * 0.65, now, 0.02);
+    }
+
+    // Real drift / tire slip screech (silent when rolling cleanly)
+    if (this.tireGain && this.tireFilter) {
+      const slipAmt = speedKmh > 14 ? clamp((slip - 0.16) / 0.84, 0, 1) : 0;
+      const tireVol = slipAmt * clamp(speedKmh / 55, 0.25, 1.0) * 0.28;
+      this.tireGain.gain.setTargetAtTime(tireVol, now, 0.04);
+      this.tireFilter.frequency.setTargetAtTime(1250 + slipAmt * 950, now, 0.05);
+    }
   }
 
   /**
-   * Exhaust fire crackle / gearshift pop ("the sound of the fire").
+   * Real recorded BMW S58 exhaust fire pop / crackle on shifts & overrun.
    */
   public triggerShiftPop(intensity = 0.85): void {
-    if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuffer) {
+    if (!this.ctx || !this.masterGain || this.muted || this.suspendedByVisibility) {
       return;
     }
     const nowMs = performance.now();
-    if (nowMs - this.lastPopMs < 190) return;
+    if (nowMs - this.lastPopMs < 180) return;
     this.lastPopMs = nowMs;
 
-    const now = this.ctx.currentTime;
-    const amp = Math.min(1.15, Math.max(0.35, intensity));
-
-    // Fire 1-2 crisp staggered exhaust pops
-    const hits = amp > 0.78 ? [0, 0.075] : [0];
-    for (let i = 0; i < hits.length; i++) {
-      const t = now + hits[i];
-      const decay = i === 0 ? 0.11 : 0.085;
-      const hitAmp = (i === 0 ? 0.55 : 0.36) * amp;
-
-      // Sharp exhaust crack
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(820 + Math.random() * 540, t);
-      bp.Q.setValueAtTime(1.9, t);
-
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(hitAmp, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.001, t + decay);
-
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(this.masterGain);
-      src.start(t);
-      src.stop(t + decay + 0.02);
-
-      // Low exhaust pipe boom
-      const boom = this.ctx.createOscillator();
-      boom.type = 'sine';
-      boom.frequency.setValueAtTime(135, t);
-      boom.frequency.exponentialRampToValueAtTime(52, t + 0.085);
-
-      const bg = this.ctx.createGain();
-      bg.gain.setValueAtTime(0.38 * amp, t);
-      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-
-      boom.connect(bg);
-      bg.connect(this.masterGain);
-      boom.start(t);
-      boom.stop(t + 0.1);
-
-      boom.onended = () => {
-        src.disconnect();
-        bp.disconnect();
-        g.disconnect();
-        boom.disconnect();
-        bg.disconnect();
-      };
+    const popUrl = this.clips.pop;
+    if (!popUrl) return;
+    const buf = this.buffers.get(popUrl);
+    if (!buf) {
+      void this.loadBuffer(popUrl);
+      return;
     }
+
+    const now = this.ctx.currentTime;
+    const amp = clamp(intensity, 0.35, 1.15);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    // Slight natural pitch variation across consecutive pops
+    src.playbackRate.setValueAtTime(0.94 + Math.random() * 0.14, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.75 * amp, now);
+
+    src.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        g.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
   }
 
   public triggerImpact(severity: number): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
-    const s = Math.min(1, Math.max(0.15, severity));
+    const s = clamp(severity, 0.15, 1);
     const now = this.ctx.currentTime;
 
-    const dur = 0.2;
+    const dur = 0.22;
     const len = Math.floor(this.ctx.sampleRate * dur);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      const env = Math.exp(-i / (len * 0.25));
+      const env = Math.exp(-i / (len * 0.24));
       data[i] = (Math.random() * 2 - 1) * env;
     }
     const noiseSrc = this.ctx.createBufferSource();
@@ -749,24 +719,23 @@ export class CarAudioEngine {
     filter.frequency.setValueAtTime(240 + s * 220, now);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.5 * s, now);
+    g.gain.setValueAtTime(0.55 * s, now);
     noiseSrc.connect(filter);
     filter.connect(g);
     g.connect(this.masterGain);
     noiseSrc.start(now);
     noiseSrc.onended = () => {
+      noiseSrc.disconnect();
       filter.disconnect();
       g.disconnect();
     };
   }
 
   public dispose(): void {
-    this.stopEngineNodes(true);
+    this.stopAllAudio(true);
     try {
-      this.exhaustDrive?.disconnect();
-      this.exhaustLowpass?.disconnect();
-      this.presenceFormant?.disconnect();
-      this.bodyFormant?.disconnect();
+      this.engineBus?.disconnect();
+      this.exhaustFilter?.disconnect();
       this.masterGain?.disconnect();
       this.compressor?.disconnect();
       if (this.ctx && this.ctx.state !== 'closed') {
@@ -775,10 +744,9 @@ export class CarAudioEngine {
     } catch {
       // Ignore cleanup failures
     }
-    this.exhaustDrive = null;
-    this.exhaustLowpass = null;
-    this.presenceFormant = null;
-    this.bodyFormant = null;
+    this.buffers.clear();
+    this.engineBus = null;
+    this.exhaustFilter = null;
     this.masterGain = null;
     this.compressor = null;
     this.ctx = null;
