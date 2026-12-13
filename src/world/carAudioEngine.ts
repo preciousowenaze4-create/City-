@@ -23,10 +23,10 @@ const DEFAULT_CLIPS: VehicleAudioClips = {
   pop: '/audio/vehicles/bmw_m2_cs/pop.wav',
   stemRpms: {
     idle: 780,
-    onLow: 2850,
-    onHigh: 5900,
-    offLow: 3000,
-    offHigh: 6100,
+    onLow: 2100,
+    onHigh: 4900,
+    offLow: 2150,
+    offHigh: 5000,
   },
 };
 
@@ -34,10 +34,6 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-/**
- * Equal-power crossfade helper (0..1 across [start, end]).
- * Returns [highGain, lowGain] summing in power to 1.0.
- */
 function equalPowerFade(value: number, start: number, end: number): [number, number] {
   const x = clamp((value - start) / Math.max(1e-5, end - start), 0, 1);
   return [
@@ -47,14 +43,12 @@ function equalPowerFade(value: number, start: number, end: number): [number, num
 }
 
 /**
- * Real Multi-Band Recorded Car Audio Engine.
+ * Real Multi-Band Recorded BMW S58 Audio Engine.
  *
- * - Plays authentic recorded `.wav` vehicle stems (zero synthetic engine oscillators).
- * - Zero fake background/garage loops: 100% silent when ignition === 'off', in garage, or hidden.
- * - Clean startup handoff: plays recorded `start` clip once with zero overlapping idle underneath,
- *   then crossfades smoothly into recorded `idle` as the cold-start bark settles.
- * - Real load & RPM crossfading across Idle <-> On-Throttle (Low/High) <-> Off-Throttle Decel (Low/High)
- *   plus real rev-limiter clip, real exhaust fire pops, and real tire-slip scrub during drifts.
+ * - 100% genuine recorded BMW S58 stems (startup, calm boiling idle, low/high throttle, decel, pops).
+ * - Zero fake background/garage loops: completely silent when ignition === 'off', in garage, or hidden.
+ * - Seamless Start -> Calm Boiling Idle handoff (start clip settles right into idle with zero silence gap).
+ * - Tight RPM-locked crossfade so engine pitch & load track real wheel/road speed 1:1.
  */
 export class CarAudioEngine {
   private ctx: AudioContext | null = null;
@@ -63,35 +57,60 @@ export class CarAudioEngine {
   private engineBus: GainNode | null = null;
   private exhaustFilter: BiquadFilterNode | null = null;
 
-  private profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6';
   private clips: VehicleAudioClips = DEFAULT_CLIPS;
   private clipSetKey = '';
   private idleRpm = 780;
   private redlineRpm = 7200;
 
   private buffers = new Map<string, AudioBuffer>();
-  private loadingUrls = new Set<string>();
+  private rawPromises = new Map<string, Promise<ArrayBuffer | null>>();
+  private decodingUrls = new Set<string>();
 
-  // Continuous loop voices (active ONLY while running)
   private loopVoices: Partial<Record<StemKey, LoopVoice>> = {};
   private activeStartSrc: AudioBufferSourceNode | null = null;
   private activeStartGain: GainNode | null = null;
 
-  // Tire screech noise buffer (only active when sliding/drifting)
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
   private tireFilter: BiquadFilterNode | null = null;
   private tireGain: GainNode | null = null;
 
   private prevIgnition: EngineIgnitionState = 'off';
-  private runningStartedAt = 0;
   private prevThrottle = 0;
   private smoothedLoad = 0;
-  private boostEnergy = 0;
   private lastPopMs = 0;
   private initialized = false;
   private muted = false;
   private suspendedByVisibility = false;
+
+  constructor() {
+    // Prefetch raw WAV bytes early so hitting Start triggers instant zero-lag playback
+    if (typeof window !== 'undefined') {
+      this.prefetchRawClips(this.clips);
+    }
+  }
+
+  private prefetchRawClips(clips: VehicleAudioClips): void {
+    const urls = [
+      clips.start,
+      clips.idle,
+      clips.onLow,
+      clips.onHigh,
+      clips.offLow,
+      clips.offHigh,
+      clips.limiter,
+      clips.pop,
+    ].filter((u): u is string => Boolean(u));
+
+    for (const url of urls) {
+      if (!this.rawPromises.has(url)) {
+        const p = fetch(url)
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .catch(() => null);
+        this.rawPromises.set(url, p);
+      }
+    }
+  }
 
   public async unlock(): Promise<void> {
     if (typeof window === 'undefined') return;
@@ -112,21 +131,21 @@ export class CarAudioEngine {
       this.initialized = true;
 
       this.compressor = this.ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -9;
+      this.compressor.threshold.value = -10;
       this.compressor.knee.value = 10;
-      this.compressor.ratio.value = 4.5;
+      this.compressor.ratio.value = 4.2;
       this.compressor.attack.value = 0.004;
       this.compressor.release.value = 0.14;
       this.compressor.connect(this.ctx.destination);
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.96;
+      this.masterGain.gain.value = this.muted ? 0 : 0.98;
       this.masterGain.connect(this.compressor);
 
       this.exhaustFilter = this.ctx.createBiquadFilter();
       this.exhaustFilter.type = 'lowpass';
-      this.exhaustFilter.frequency.value = 6400;
-      this.exhaustFilter.Q.value = 0.6;
+      this.exhaustFilter.frequency.value = 6200;
+      this.exhaustFilter.Q.value = 0.55;
       this.exhaustFilter.connect(this.masterGain);
 
       this.engineBus = this.ctx.createGain();
@@ -136,7 +155,7 @@ export class CarAudioEngine {
       this.tireNoiseBuffer = this.buildTireNoiseBuffer(this.ctx);
     }
 
-    void this.preloadClips(this.clips);
+    await this.preloadClips(this.clips);
   }
 
   private buildTireNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -159,8 +178,8 @@ export class CarAudioEngine {
 
   private async preloadClips(clips: VehicleAudioClips): Promise<void> {
     if (!this.ctx) return;
-    const key = JSON.stringify(clips);
-    this.clipSetKey = key;
+    this.clipSetKey = JSON.stringify(clips);
+    this.prefetchRawClips(clips);
 
     const urls = [
       clips.start,
@@ -180,20 +199,27 @@ export class CarAudioEngine {
     if (!this.ctx) return null;
     const cached = this.buffers.get(url);
     if (cached) return cached;
-    if (this.loadingUrls.has(url)) return null;
+    if (this.decodingUrls.has(url)) return null;
 
-    this.loadingUrls.add(url);
+    this.decodingUrls.add(url);
     try {
-      const resp = await fetch(url);
-      if (!resp.ok) return null;
-      const arr = await resp.arrayBuffer();
-      const decoded = await this.ctx.decodeAudioData(arr);
+      let rawPromise = this.rawPromises.get(url);
+      if (!rawPromise) {
+        rawPromise = fetch(url)
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .catch(() => null);
+        this.rawPromises.set(url, rawPromise);
+      }
+      const arr = await rawPromise;
+      if (!arr) return null;
+      // Clone slice because decodeAudioData detaches the ArrayBuffer
+      const decoded = await this.ctx.decodeAudioData(arr.slice(0));
       this.buffers.set(url, decoded);
       return decoded;
     } catch {
       return null;
     } finally {
-      this.loadingUrls.delete(url);
+      this.decodingUrls.delete(url);
     }
   }
 
@@ -201,7 +227,7 @@ export class CarAudioEngine {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
-        muted ? 0 : 0.96,
+        muted ? 0 : 0.98,
         this.ctx.currentTime,
         0.025,
       );
@@ -226,11 +252,10 @@ export class CarAudioEngine {
   }
 
   public setProfile(
-    profile: EngineSoundProfile,
+    _profile: EngineSoundProfile,
     clips?: VehicleAudioClips,
     rpmRange?: { idleRpm: number; redlineRpm: number },
   ): void {
-    this.profile = profile;
     if (rpmRange) {
       this.idleRpm = rpmRange.idleRpm;
       this.redlineRpm = rpmRange.redlineRpm;
@@ -240,6 +265,7 @@ export class CarAudioEngine {
       if (nextKey !== this.clipSetKey) {
         this.clips = clips;
         this.stopAllAudio(true);
+        this.prefetchRawClips(clips);
         if (this.ctx) {
           void this.preloadClips(clips);
         }
@@ -269,7 +295,7 @@ export class CarAudioEngine {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.95, now + 0.03);
+    gain.gain.linearRampToValueAtTime(1.0, now + 0.025);
 
     src.connect(gain);
     gain.connect(this.masterGain);
@@ -310,9 +336,10 @@ export class CarAudioEngine {
       return;
     }
 
+    // Smooth 320ms tail fade so start.wav overlaps cleanly into idle.wav without any volume drop
     const now = this.ctx.currentTime;
     gain.gain.cancelScheduledValues(now);
-    gain.gain.setTargetAtTime(0.0001, now, 0.055);
+    gain.gain.setTargetAtTime(0.0001, now, 0.11);
     window.setTimeout(() => {
       try {
         src.stop();
@@ -321,11 +348,11 @@ export class CarAudioEngine {
       } catch {
         // Ignore
       }
-    }, 240);
+    }, 360);
   }
 
-  private ensureRunningVoices(): boolean {
-    if (!this.ctx || !this.engineBus || !this.masterGain) return false;
+  private ensureRunningVoices(): void {
+    if (!this.ctx || !this.engineBus || !this.masterGain) return;
 
     const stemMap: { key: StemKey; url?: string; refRpm: number }[] = [
       {
@@ -336,22 +363,22 @@ export class CarAudioEngine {
       {
         key: 'onLow',
         url: this.clips.onLow,
-        refRpm: this.clips.stemRpms?.onLow ?? 2850,
+        refRpm: this.clips.stemRpms?.onLow ?? 2100,
       },
       {
         key: 'onHigh',
         url: this.clips.onHigh,
-        refRpm: this.clips.stemRpms?.onHigh ?? 5900,
+        refRpm: this.clips.stemRpms?.onHigh ?? 4900,
       },
       {
         key: 'offLow',
         url: this.clips.offLow,
-        refRpm: this.clips.stemRpms?.offLow ?? 3000,
+        refRpm: this.clips.stemRpms?.offLow ?? 2150,
       },
       {
         key: 'offHigh',
         url: this.clips.offHigh,
-        refRpm: this.clips.stemRpms?.offHigh ?? 6100,
+        refRpm: this.clips.stemRpms?.offHigh ?? 5000,
       },
       {
         key: 'limiter',
@@ -361,14 +388,13 @@ export class CarAudioEngine {
     ];
 
     const now = this.ctx.currentTime;
-    let readyCount = 0;
+    let idx = 0;
 
     for (const item of stemMap) {
+      idx++;
       if (!item.url) continue;
-      if (this.loopVoices[item.key]) {
-        readyCount++;
-        continue;
-      }
+      if (this.loopVoices[item.key]) continue;
+
       const buf = this.buffers.get(item.url);
       if (!buf) {
         void this.loadBuffer(item.url);
@@ -380,19 +406,18 @@ export class CarAudioEngine {
       src.loop = true;
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0, now);
+      // Start idle immediately audible at calm idle volume so zero silence gap occurs
+      gain.gain.setValueAtTime(item.key === 'idle' ? 0.92 : 0, now);
 
       src.connect(gain);
       gain.connect(this.engineBus);
-      // Slight staggered offset avoids phase flanging if stems share start points
-      src.start(now, (readyCount * 0.13) % Math.max(0.1, buf.duration * 0.5));
+      src.start(now, (idx * 0.17) % Math.max(0.1, buf.duration * 0.5));
 
       this.loopVoices[item.key] = {
         src,
         gain,
         refRpm: item.refRpm,
       };
-      readyCount++;
     }
 
     if (!this.tireSrc && this.tireNoiseBuffer) {
@@ -416,8 +441,6 @@ export class CarAudioEngine {
       this.tireFilter = tireFilter;
       this.tireGain = tireGain;
     }
-
-    return readyCount > 0;
   }
 
   private stopAllAudio(immediate = false): void {
@@ -515,7 +538,7 @@ export class CarAudioEngine {
       sportMode = false,
     } = params;
 
-    // 100% silent in garage or when ignition is OFF (zero fake idle loops)
+    // 100% silent in garage or when ignition is OFF
     if (ignition === 'off' || garageSoftMode) {
       if (this.prevIgnition !== 'off') {
         this.stopAllAudio(false);
@@ -523,14 +546,12 @@ export class CarAudioEngine {
       this.prevIgnition = 'off';
       this.prevThrottle = 0;
       this.smoothedLoad = 0;
-      this.boostEnergy = 0;
       return;
     }
 
-    // Cranking stage: play real recorded cold-start clip cleanly ONCE without overlapping idle
+    // Cranking stage: play real recorded start.wav cleanly once
     if (ignition === 'cranking') {
       if (this.prevIgnition !== 'cranking') {
-        // Stop any running loops first, then fire recorded startup clip
         this.stopAllAudio(true);
         this.playStartClip();
       }
@@ -538,10 +559,9 @@ export class CarAudioEngine {
       return;
     }
 
-    // Running stage: ensure continuous multi-band real WAV loops are running
+    // Running stage: keep idle & RPM stems alive cleanly
     if (this.prevIgnition === 'cranking') {
-      this.runningStartedAt = now;
-      // Gently let the final ~180ms tail of start.wav hand off into idle.wav
+      // Fade tail of start.wav slowly into already-active calm idle.wav
       this.stopStartClip(false);
     }
     this.ensureRunningVoices();
@@ -551,113 +571,116 @@ export class CarAudioEngine {
 
     const safeRpm = clamp(rpm, this.idleRpm * 0.85, this.redlineRpm + 250);
     const loadInput = clamp(throttle, 0, 1);
-    this.smoothedLoad += (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.25 : 0.14);
+    this.smoothedLoad +=
+      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.24 : 0.14);
 
-    // Track turbo/load energy for overrun exhaust pops when snapping off throttle
-    const targetBoost =
-      loadInput > 0.25 && safeRpm > this.idleRpm + 900
-        ? clamp(loadInput * (inGear ? 1.0 : 0.72), 0, 1)
-        : 0;
-    this.boostEnergy += (targetBoost - this.boostEnergy) * 0.12;
-
-    if (this.prevThrottle > 0.48 && loadInput < 0.08 && safeRpm > this.idleRpm + 1550) {
-      this.triggerShiftPop(sportMode ? 1.0 : 0.76);
+    if (this.prevThrottle > 0.48 && loadInput < 0.08 && safeRpm > this.idleRpm + 1600) {
+      this.triggerShiftPop(sportMode ? 1.0 : 0.78);
     }
     this.prevThrottle = this.prevThrottle * 0.72 + loadInput * 0.28;
 
-    // Smooth entry gain over first 180ms after startup bark finishes so handoff has zero bump
-    const handoffFade = this.runningStartedAt > 0
-      ? clamp((now - this.runningStartedAt) / 0.18, 0.12, 1.0)
-      : 1.0;
+    // Smooth crossfade bands calibrated to genuine BMW S58 RPM range:
+    // 1) Calm Boiling Idle (780..1150) -> Low Pull (1150..2400)
+    const [driveWeight, idleWeight] = equalPowerFade(safeRpm, 1050, 2250);
 
-    // Crossfade curves across real BMW Inline-6 RPM bands:
-    // 1) Idle -> Drive stems (crossfades smoothly from 980 -> 2050 RPM)
-    const [driveWeight, idleWeight] = equalPowerFade(safeRpm, 980, 2050);
+    // 2) Low Pull (2100) -> High Pull (4900)
+    const [highWeight, lowWeight] = equalPowerFade(safeRpm, 2400, 4950);
 
-    // 2) Low RPM stem -> High RPM stem (crossfades smoothly from 2800 -> 5400 RPM)
-    const [highWeight, lowWeight] = equalPowerFade(safeRpm, 2800, 5400);
+    // 3) On-Throttle vs Off-Throttle Engine Braking Decel
+    const onMixTarget = clamp(this.smoothedLoad * 1.2, 0, 1);
+    const [onWeight, offWeight] = equalPowerFade(onMixTarget, 0.04, 0.4);
 
-    // 3) On-Throttle Load -> Off-Throttle Engine Braking Decel
-    // When idle or lightly loaded in gear, bias toward rich low/off rumble; pressing gas opens On-Load
-    const onMixTarget = clamp(this.smoothedLoad * 1.18, 0, 1);
-    const [onWeight, offWeight] = equalPowerFade(onMixTarget, 0.04, 0.42);
-
-    // 4) Redline limiter blend near rev limit
+    // 4) Redline limiter blend
     const limiterWeight =
-      safeRpm >= this.redlineRpm - 260 && loadInput > 0.4
-        ? clamp((safeRpm - (this.redlineRpm - 260)) / 240, 0, 1)
+      safeRpm >= this.redlineRpm - 250 && loadInput > 0.4
+        ? clamp((safeRpm - (this.redlineRpm - 250)) / 240, 0, 1)
         : 0;
 
-    const gearLoadBoost = inGear ? 1.12 : 0.96;
-    const sportPresence = sportMode ? 1.08 : 1.0;
-    const masterEngineGain =
-      handoffFade *
-      (0.76 + clamp((safeRpm - this.idleRpm) / 6400, 0, 1) * 0.22 + this.smoothedLoad * 0.14) *
-      gearLoadBoost *
+    // Audible calm idle presence right after starting, swelling steadily with load & RPM
+    const rpmNorm = clamp(
+      (safeRpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm),
+      0,
+      1,
+    );
+    const gearPresence = inGear ? 1.06 : 1.0;
+    const sportPresence = sportMode ? 1.06 : 1.0;
+    const busLevel =
+      (0.86 + rpmNorm * 0.24 + this.smoothedLoad * 0.14) *
+      gearPresence *
       sportPresence;
 
-    this.engineBus.gain.setTargetAtTime(masterEngineGain, now, 0.03);
+    this.engineBus.gain.setTargetAtTime(busLevel, now, 0.035);
 
-    // Subtle acoustic filter opening as RPM and throttle rise
-    const rpmNorm = clamp((safeRpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm), 0, 1);
-    const filterHz = 2800 + rpmNorm * 4600 + this.smoothedLoad * 1400 + (sportMode ? 700 : 0);
+    const filterHz =
+      2600 + rpmNorm * 4400 + this.smoothedLoad * 1200 + (sportMode ? 600 : 0);
     this.exhaustFilter.frequency.setTargetAtTime(filterHz, now, 0.04);
 
-    // Apply playback rates + gains per real recorded stem
+    // Pitch tracks RPM tightly so engine note NEVER runs ahead of actual speed
     const idleVoice = this.loopVoices.idle;
     if (idleVoice) {
-      const rate = clamp(Math.pow(safeRpm / idleVoice.refRpm, 0.65), 0.85, 1.55);
+      const rate = clamp(Math.pow(safeRpm / idleVoice.refRpm, 0.58), 0.88, 1.48);
       idleVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
-      // Keep tiny idle warmth in gear at low RPM so entering D/S/R sounds loaded
-      const idleHold = inGear && safeRpm < 1400 ? Math.max(idleWeight, 0.35) : idleWeight;
-      idleVoice.gain.gain.setTargetAtTime(idleHold * 0.98, now, 0.035);
+      idleVoice.gain.gain.setTargetAtTime(idleWeight * 1.02, now, 0.035);
     }
 
     const onLowVoice = this.loopVoices.onLow;
     if (onLowVoice) {
-      const rate = clamp(Math.pow(safeRpm / onLowVoice.refRpm, 0.72), 0.56, 1.55);
+      const rate = clamp(Math.pow(safeRpm / onLowVoice.refRpm, 0.68), 0.64, 1.48);
       onLowVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
-      onLowVoice.gain.gain.setTargetAtTime(driveWeight * lowWeight * onWeight * 0.95, now, 0.03);
+      onLowVoice.gain.gain.setTargetAtTime(
+        driveWeight * lowWeight * onWeight * 0.96,
+        now,
+        0.03,
+      );
     }
 
     const onHighVoice = this.loopVoices.onHigh;
     if (onHighVoice) {
-      const rate = clamp(Math.pow(safeRpm / onHighVoice.refRpm, 0.74), 0.54, 1.28);
+      const rate = clamp(Math.pow(safeRpm / onHighVoice.refRpm, 0.7), 0.58, 1.32);
       onHighVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
-      onHighVoice.gain.gain.setTargetAtTime(driveWeight * highWeight * onWeight * 1.02, now, 0.03);
+      onHighVoice.gain.gain.setTargetAtTime(
+        driveWeight * highWeight * onWeight * 1.0,
+        now,
+        0.03,
+      );
     }
 
     const offLowVoice = this.loopVoices.offLow;
     if (offLowVoice) {
-      const rate = clamp(Math.pow(safeRpm / offLowVoice.refRpm, 0.72), 0.54, 1.48);
+      const rate = clamp(Math.pow(safeRpm / offLowVoice.refRpm, 0.68), 0.62, 1.42);
       offLowVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
-      offLowVoice.gain.gain.setTargetAtTime(driveWeight * lowWeight * offWeight * 0.86, now, 0.035);
+      offLowVoice.gain.gain.setTargetAtTime(
+        driveWeight * lowWeight * offWeight * 0.85,
+        now,
+        0.035,
+      );
     }
 
     const offHighVoice = this.loopVoices.offHigh;
     if (offHighVoice) {
-      const rate = clamp(Math.pow(safeRpm / offHighVoice.refRpm, 0.74), 0.52, 1.25);
+      const rate = clamp(Math.pow(safeRpm / offHighVoice.refRpm, 0.7), 0.56, 1.28);
       offHighVoice.src.playbackRate.setTargetAtTime(rate, now, 0.03);
-      offHighVoice.gain.gain.setTargetAtTime(driveWeight * highWeight * offWeight * 0.92, now, 0.035);
+      offHighVoice.gain.gain.setTargetAtTime(
+        driveWeight * highWeight * offWeight * 0.88,
+        now,
+        0.035,
+      );
     }
 
     const limiterVoice = this.loopVoices.limiter;
     if (limiterVoice) {
-      limiterVoice.gain.gain.setTargetAtTime(limiterWeight * 0.65, now, 0.02);
+      limiterVoice.gain.gain.setTargetAtTime(limiterWeight * 0.55, now, 0.02);
     }
 
-    // Real drift / tire slip screech (silent when rolling cleanly)
+    // Tire screech strictly during real cornering/drift slip
     if (this.tireGain && this.tireFilter) {
-      const slipAmt = speedKmh > 14 ? clamp((slip - 0.16) / 0.84, 0, 1) : 0;
-      const tireVol = slipAmt * clamp(speedKmh / 55, 0.25, 1.0) * 0.28;
+      const slipAmt = speedKmh > 16 ? clamp((slip - 0.22) / 0.78, 0, 1) : 0;
+      const tireVol = slipAmt * clamp(speedKmh / 60, 0.22, 1.0) * 0.25;
       this.tireGain.gain.setTargetAtTime(tireVol, now, 0.04);
-      this.tireFilter.frequency.setTargetAtTime(1250 + slipAmt * 950, now, 0.05);
+      this.tireFilter.frequency.setTargetAtTime(1250 + slipAmt * 900, now, 0.05);
     }
   }
 
-  /**
-   * Real recorded BMW S58 exhaust fire pop / crackle on shifts & overrun.
-   */
   public triggerShiftPop(intensity = 0.85): void {
     if (!this.ctx || !this.masterGain || this.muted || this.suspendedByVisibility) {
       return;
@@ -679,7 +702,6 @@ export class CarAudioEngine {
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    // Slight natural pitch variation across consecutive pops
     src.playbackRate.setValueAtTime(0.94 + Math.random() * 0.14, now);
 
     const g = this.ctx.createGain();
@@ -745,6 +767,7 @@ export class CarAudioEngine {
       // Ignore cleanup failures
     }
     this.buffers.clear();
+    this.rawPromises.clear();
     this.engineBus = null;
     this.exhaustFilter = null;
     this.masterGain = null;
