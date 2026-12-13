@@ -296,7 +296,7 @@ export class OpenWorldEngine {
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
-    const startFov = startAspect < 1 ? 58 : 48;
+    const startFov = this.computeTargetFov(startAspect);
     this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 45000);
     const startPreset = CAMERA_PRESETS[0];
     const startView = GARAGE_SHOWCASE_VIEWS[0];
@@ -353,6 +353,24 @@ export class OpenWorldEngine {
     void carAudioEngine.unlock();
   };
 
+  private computeTargetFov(aspect: number): number {
+    if (aspect >= 1) return 48;
+    if (this.garageLocked) {
+      const fovRad =
+        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(26)) / Math.max(aspect, 0.52));
+      return Math.min(74, Math.max(58, Math.round(THREE.MathUtils.radToDeg(fovRad))));
+    }
+    return 58;
+  }
+
+  private updateCameraFov(): void {
+    const nextFov = this.computeTargetFov(this.camera.aspect);
+    if (this.camera.fov !== nextFov) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private applyCameraControlConstraints(): void {
     if (this.garageLocked) {
       this.controls.enabled = true;
@@ -364,7 +382,7 @@ export class OpenWorldEngine {
       this.controls.minAzimuthAngle = 2.28;
       this.controls.maxAzimuthAngle = -2.28;
       this.controls.minPolarAngle = 1.05;
-      this.controls.maxPolarAngle = 1.53;
+      this.controls.maxPolarAngle = 1.65;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -408,6 +426,7 @@ export class OpenWorldEngine {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
       this.customDistricts?.updateStreaming(focus.x, focus.z);
     }
+    this.updateCameraFov();
     this.applyCameraControlConstraints();
     this.emitStats(true);
   }
@@ -574,8 +593,8 @@ export class OpenWorldEngine {
       model.visible = true;
       wrapper.add(model);
 
-      // Orient +Z-front car nose toward the front-left garage showcase camera
-      wrapper.rotation.y = Math.PI * 0.86;
+      // Orient +Z-front car nose left (+X) with driver side facing the garage camera
+      wrapper.rotation.y = Math.PI * 0.5;
       wrapper.updateMatrixWorld(true);
       const updateShowroomSkeletons = () => {
         const seen = new Set<THREE.Skeleton>();
@@ -592,8 +611,8 @@ export class OpenWorldEngine {
       const box = new THREE.Box3().setFromObject(wrapper);
       const size = box.getSize(new THREE.Vector3());
 
-      // Match 1.24x big muscular stance (and 100x safeguard if model was 0.01 scale)
-      let showroomScale = 1.24;
+      // Match big muscular CPM stance (and 100x safeguard if model was 0.01 scale)
+      let showroomScale = 1.28;
       if (size.length() > 0.01 && size.length() < 1.0) {
         showroomScale *= 100;
       }
@@ -657,20 +676,20 @@ export class OpenWorldEngine {
       wrapper.position.set(
         bay.x - center.x,
         bay.y - box.min.y,
-        174.5 - center.z,
+        bay.z - center.z,
       );
       wrapper.updateMatrixWorld(true);
       updateShowroomSkeletons();
 
-      // Crisp showroom overhead & fill lights so the car's bodywork, decals, and rims shine
+      // Crisp showroom overhead & fill lights on the camera-facing (+X local) side so bodywork & rims shine
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
-      showroomSpot.position.set(0, 5.5, -2.4);
+      showroomSpot.position.set(2.2, 5.8, 0.4);
       showroomSpot.target.position.set(0, 0.7, 0);
       wrapper.add(showroomSpot);
       wrapper.add(showroomSpot.target);
 
       const showroomFill = new THREE.PointLight(0xbad7ff, 2.5, 22);
-      showroomFill.position.set(-3.2, 2.2, 3.2);
+      showroomFill.position.set(3.6, 2.3, 1.6);
       wrapper.add(showroomFill);
 
       this.scene.add(wrapper);
@@ -1035,6 +1054,8 @@ export class OpenWorldEngine {
     window.addEventListener('pageshow', this.handlePageShow);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
+    window.addEventListener('pointerdown', this.unlockAudioOnGesture, { passive: true });
+    window.addEventListener('keydown', this.unlockAudioOnGesture, { passive: true });
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.unlockAudioOnGesture);
     dom.addEventListener('webglcontextlost', this.handleContextLost);
@@ -1077,7 +1098,7 @@ export class OpenWorldEngine {
     const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
     const aspect = w / h;
     this.camera.aspect = aspect;
-    this.camera.fov = aspect < 1 ? 58 : 48;
+    this.camera.fov = this.computeTargetFov(aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
@@ -1296,6 +1317,7 @@ export class OpenWorldEngine {
       this.camera,
       this.keys,
       this.touchControl,
+      Boolean(this.showroomGroup),
     );
 
     if (elapsed - this.lastEnvCheck > 0.35) {
@@ -1560,6 +1582,8 @@ export class OpenWorldEngine {
     window.removeEventListener('pageshow', this.handlePageShow);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
+    window.removeEventListener('pointerdown', this.unlockAudioOnGesture);
+    window.removeEventListener('keydown', this.unlockAudioOnGesture);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.unlockAudioOnGesture);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);

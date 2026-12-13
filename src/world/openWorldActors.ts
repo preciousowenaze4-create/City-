@@ -69,6 +69,7 @@ export interface OpenWorldActorsHandle {
     camera: THREE.PerspectiveCamera,
     keys: Record<string, boolean>,
     touch: TouchControlInput,
+    hasShowroomCar?: boolean,
   ) => void;
   setActiveCameraPose: (
     out: {
@@ -730,7 +731,7 @@ export async function createOpenWorldActors(options: {
   return {
     root,
     peopleCount: 0,
-    update: (dt, elapsed, mode, camera, keys, touch) => {
+    update: (dt, elapsed, mode, camera, keys, touch, hasShowroomCar = true) => {
       currentMode = mode;
 
       if (activeVehicle) {
@@ -738,14 +739,13 @@ export async function createOpenWorldActors(options: {
       }
 
       if (mode === 'garage') {
-        // Engine is completely off in garage showroom until the user drives and starts ignition
         carAudioEngine.update({
-          ignition: 'off',
-          rpm: 0,
+          ignition: hasShowroomCar ? 'running' : 'off',
+          rpm: hasShowroomCar ? activeSpec.physics.idleRpm || 780 : 0,
           throttle: 0,
           speedKmh: 0,
           slip: 0,
-          garageSoftMode: false,
+          garageSoftMode: hasShowroomCar,
         });
         return;
       }

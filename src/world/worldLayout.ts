@@ -169,7 +169,7 @@ export const SAVED_GARAGE_CONFIG = {
   center: { x: -180, y: 0.24, z: 189 },
   rotY: Math.PI,
   scale: 1.15,
-  bayEntry: { x: -180, y: 0.28, z: 176 },
+  bayEntry: { x: -197.8, y: 0.256, z: 181.2 },
   spawnOutside: { x: -179, z: 62 },
   clearBounds: { minX: -248, maxX: -112, minZ: 112, maxZ: 234 },
 } as const;
@@ -1518,18 +1518,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-183.6, 1.52, 169.4),
-    target: new THREE.Vector3(-180.0, 0.94, 174.5),
+    position: new THREE.Vector3(-195.8, 1.72, 172.8),
+    target: new THREE.Vector3(-197.8, 1.98, 181.2),
   },
   {
-    label: 'Front Center Bay',
-    position: new THREE.Vector3(-180.0, 1.56, 168.5),
-    target: new THREE.Vector3(-180.0, 0.94, 174.5),
+    label: 'Front Quarter Bay',
+    position: new THREE.Vector3(-192.2, 1.88, 174.8),
+    target: new THREE.Vector3(-197.8, 1.48, 181.2),
   },
   {
-    label: 'Right Corner View',
-    position: new THREE.Vector3(-176.4, 1.52, 169.4),
-    target: new THREE.Vector3(-180.0, 0.94, 174.5),
+    label: 'Rear Quarter View',
+    position: new THREE.Vector3(-203.2, 1.88, 174.6),
+    target: new THREE.Vector3(-197.8, 1.48, 181.2),
   },
 ];
 
@@ -1537,8 +1537,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'CPM Tuning Garage',
-    position: new THREE.Vector3(-183.6, 1.52, 169.4),
-    target: new THREE.Vector3(-180.0, 0.94, 174.5),
+    position: new THREE.Vector3(-195.8, 1.72, 172.8),
+    target: new THREE.Vector3(-197.8, 1.98, 181.2),
   },
   {
     id: 'diner',

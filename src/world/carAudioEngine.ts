@@ -256,7 +256,7 @@ export class CarAudioEngine {
     }
 
     const now = this.ctx.currentTime;
-    const { ignition, rpm, throttle } = params;
+    const { ignition, rpm, throttle, garageSoftMode } = params;
 
     if (ignition === 'off') {
       this.idleGain.gain.setTargetAtTime(0, now, 0.06);
@@ -276,13 +276,29 @@ export class CarAudioEngine {
       return;
     }
 
-    // Play the real recorded BMW starter crank + catch bark ONCE on crank start
-    if (ignition === 'cranking' && !this.crankStartedForCycle && this.decodedBank.start) {
+    // Play the real recorded BMW starter crank + catch bark ONCE on crank start (never in soft garage mode)
+    if (
+      !garageSoftMode &&
+      ignition === 'cranking' &&
+      !this.crankStartedForCycle &&
+      this.decodedBank.start
+    ) {
       this.crankStartedForCycle = true;
       this.triggerCrankSound();
     }
 
     this.ensureLoopsRunning();
+
+    if (garageSoftMode) {
+      this.idleGain.gain.setTargetAtTime(0.22, now, 0.22);
+      this.revGain.gain.setTargetAtTime(0, now, 0.08);
+      this.engineFilter.frequency.setTargetAtTime(980, now, 0.12);
+      if (this.idleSrc) {
+        this.idleSrc.playbackRate.setTargetAtTime(1.0, now, 0.08);
+      }
+      this.prevIgnition = 'running';
+      return;
+    }
 
     if (ignition === 'cranking') {
       const crankElapsed = now - this.crankStartedAt;
