@@ -13,6 +13,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { carAudioEngine } from '../world/carAudioEngine';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { SpawnDestination } from '../world/spawnCatalog';
 import { GarageShowroomViews } from './GarageShowroomViews';
@@ -180,11 +181,12 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   onLaunchSpawn,
   onCycleGarageView,
   onResetGarageCamera,
-  onToggleVoices,
+  onToggleVoices: _onToggleVoices,
 }) => {
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
   const [startFlowOpen, setStartFlowOpen] = useState(false);
   const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars'>('main');
+  const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
 
   const handleTopLeftClick = () => {
     if (lobbyView === 'new_cars') {
@@ -421,23 +423,28 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                 <>
                   <div className="flex items-center justify-between rounded border border-white/10 bg-white/5 px-3.5 py-2.5">
                     <div className="flex items-center gap-2.5">
-                      {stats.voicesEnabled ? (
+                      {!engineMuted ? (
                         <Volume2 className="h-4 w-4 text-sky-400" />
                       ) : (
                         <VolumeX className="h-4 w-4 text-slate-400" />
                       )}
-                      <span>Ambient World Sound</span>
+                      <span>Car Engine Audio</span>
                     </div>
                     <button
                       type="button"
-                      onClick={onToggleVoices}
+                      onClick={() => {
+                        engineRef.current?.unlockAudioOnGesture();
+                        const next = !engineMuted;
+                        setEngineMuted(next);
+                        carAudioEngine.setMuted(next);
+                      }}
                       className={`rounded px-3 py-1 text-xs font-bold uppercase ${
-                        stats.voicesEnabled
+                        !engineMuted
                           ? 'bg-sky-500 text-slate-950'
                           : 'bg-slate-700 text-slate-200'
                       }`}
                     >
-                      {stats.voicesEnabled ? 'On' : 'Off'}
+                      {!engineMuted ? 'On' : 'Muted'}
                     </button>
                   </div>
 

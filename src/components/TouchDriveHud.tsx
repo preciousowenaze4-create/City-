@@ -110,7 +110,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   onToggleIgnition,
   onRepairVehicle,
   onToggleFreeCam,
-  onToggleVoices,
+  onToggleVoices: _onToggleVoices,
   onReturnToGarage,
 }) => {
   // Lights & Turn Indicators
@@ -452,12 +452,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     const nextMuted = !audioMuted;
     setAudioMuted(nextMuted);
     carAudioEngine.setMuted(nextMuted);
-    if (nextMuted && stats.voicesEnabled) {
-      onToggleVoices();
-    } else if (!nextMuted && !stats.voicesEnabled) {
-      onToggleVoices();
+    if (nextMuted) {
+      vehicleHornAudio.setActive(false);
     }
-    showNotice(nextMuted ? 'Vehicle Sound Muted' : 'Vehicle Sound On');
+    showNotice(nextMuted ? 'Car Audio Muted' : 'Car Audio On');
   };
 
   const handleToggleLowBeam = () => {
@@ -1918,7 +1916,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   ) : (
                     <VolumeX className="h-4 w-4 text-slate-400" />
                   )}
-                  Vehicle & World Audio
+                  Car Engine Audio
                 </span>
                 <span className="font-display text-xs font-bold uppercase text-sky-300">
                   {!audioMuted ? 'On' : 'Muted'}

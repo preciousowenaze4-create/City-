@@ -233,9 +233,9 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 1.15;
+      carState.crankTimer = 0.54;
       carState.flareTimer = 0;
-      carState.rpm = 280;
+      carState.rpm = 300;
     } else {
       carState.engineState = 'off';
       carState.crankTimer = 0;
@@ -332,14 +332,14 @@ export async function createOpenWorldActors(options: {
     const steerInput = clamp(touch.steer + keySteer + touch.moveX * 0.9, -1, 1);
     carState.wheelSteerRad = damp(carState.wheelSteerRad, steerInput * maxSteerRad, 22, dt);
 
-    // 2. Ignition Crank -> Natural Catch -> Calm Steady Idle state machine
+    // 2. Ignition Crank -> Cold-Start Fire Bark -> Clean Cut to Boiling Idle
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
-      carState.rpm = damp(carState.rpm, 320 + Math.sin(elapsed * 22) * 20, 12, dt);
+      carState.rpm = damp(carState.rpm, 310 + Math.sin(elapsed * 26) * 28, 14, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0;
-        carState.rpm = phys.idleRpm;
+        carState.flareTimer = 0.92;
+        carState.rpm = phys.idleRpm + 900;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -461,20 +461,25 @@ export async function createOpenWorldActors(options: {
       carState.gearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
     } else if (carState.engineState === 'running') {
       let targetRpm = phys.idleRpm;
+      // Cold-start bark flare: rapid sweep up to ~2,460 RPM, then clean cut down to boiling idle
+      const flareProgress = carState.flareTimer > 0 ? 1 - carState.flareTimer / 0.92 : 1;
       const flareBoost =
         carState.flareTimer > 0
-          ? Math.sin((carState.flareTimer / 0.28) * Math.PI) * 320
+          ? flareProgress < 0.22
+            ? (flareProgress / 0.22) * 1680
+            : Math.pow(Math.max(0, 1 - (flareProgress - 0.22) / 0.78), 1.65) * 1680
           : 0;
 
       if (activeGear === 'P' || activeGear === 'N') {
-        const limiterBounce =
-          throttleInput > 0.9 && carState.rpm > phys.redlineRpm - 320
-            ? Math.sin(elapsed * 42) * 110
-            : 0;
+        const atLimiter = throttleInput > 0.88 && carState.rpm > phys.redlineRpm - 280;
+        const limiterBounce = atLimiter ? Math.sin(elapsed * 46) * 140 : 0;
+        if (atLimiter && Math.sin(elapsed * 46) > 0.92) {
+          carAudioEngine.triggerShiftPop(0.95);
+        }
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          throttleInput * (phys.redlineRpm - phys.idleRpm - 250) +
+          throttleInput * (phys.redlineRpm - phys.idleRpm - 200) +
           limiterBounce;
       } else if (activeGear === 'R') {
         targetRpm = phys.idleRpm + (speedKmh / 65) * 4800 + throttleInput * 950;
@@ -662,7 +667,7 @@ export async function createOpenWorldActors(options: {
       activeVehicle.updateAnimation(dt);
     }
 
-    // 8. Drive Live Audio Engine (real BMW M Inline-6 recordings blended by RPM & load)
+    // 8. Drive Live Audio Engine (unified S58 Inline-6 voice)
     const slip =
       absSpeed > 7 && Math.abs(carState.wheelSteerRad) > 0.28
         ? clamp((absSpeed / 45) * (Math.abs(carState.wheelSteerRad) / 0.58), 0, 1)
@@ -674,6 +679,8 @@ export async function createOpenWorldActors(options: {
       speedKmh,
       slip,
       garageSoftMode: false,
+      inGear: activeGear !== 'P' && activeGear !== 'N',
+      sportMode: touch.sportMode,
     });
   };
 
@@ -750,12 +757,12 @@ export async function createOpenWorldActors(options: {
 
       if (mode === 'garage') {
         carAudioEngine.update({
-          ignition: hasShowroomCar ? 'running' : 'off',
-          rpm: hasShowroomCar ? activeSpec.physics.idleRpm || 780 : 0,
+          ignition: 'off',
+          rpm: 0,
           throttle: 0,
           speedKmh: 0,
           slip: 0,
-          garageSoftMode: hasShowroomCar,
+          garageSoftMode: false,
         });
         return;
       }
@@ -763,7 +770,7 @@ export async function createOpenWorldActors(options: {
       if (mode !== 'play') {
         carAudioEngine.update({
           ignition: carState.engineState,
-          rpm: carState.rpm,
+          rpm: carState.engineState === 'running' ? activeSpec.physics.idleRpm || 780 : 0,
           throttle: 0,
           speedKmh: 0,
           slip: 0,

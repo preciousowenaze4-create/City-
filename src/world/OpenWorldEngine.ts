@@ -1072,6 +1072,7 @@ export class OpenWorldEngine {
   private handleVisibilityChange = (): void => {
     if (this.disposed) return;
     this.isPageHidden = document.hidden;
+    carAudioEngine.setHidden(this.isPageHidden);
     if (this.isPageHidden) {
       this.stopLoop();
     } else if (!this.isContextLost) {
@@ -1085,12 +1086,14 @@ export class OpenWorldEngine {
   private handlePageHide = (): void => {
     if (this.disposed) return;
     this.isPageHidden = true;
+    carAudioEngine.setHidden(true);
     this.stopLoop();
   };
 
   private handlePageShow = (): void => {
     if (this.disposed) return;
     this.isPageHidden = typeof document !== 'undefined' ? document.hidden : false;
+    carAudioEngine.setHidden(this.isPageHidden);
     if (!this.isPageHidden && !this.isContextLost) {
       this.clock.getDelta();
       if (!this.frameId) {
@@ -1283,9 +1286,8 @@ export class OpenWorldEngine {
   }
 
   public toggleVoices(): void {
-    this.voicesDesired = !this.voicesDesired;
-    this.voicesUnlocked = true;
-    this.voices.setEnabled(this.voicesDesired);
+    this.voicesDesired = false;
+    this.voices.setEnabled(false);
     this.emitStats(true);
   }
 
