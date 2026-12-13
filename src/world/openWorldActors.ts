@@ -117,7 +117,7 @@ export async function createOpenWorldActors(options: {
     x: outsidePt.x as number,
     y: worldState.groundAt(outsidePt.x, outsidePt.z),
     z: outsidePt.z as number,
-    yaw: Math.PI,
+    yaw: 0,
     speed: 0, // signed m/s (+ forward, - reverse)
     prevSpeed: 0,
     rpm: 0,
@@ -138,9 +138,9 @@ export async function createOpenWorldActors(options: {
     doorsOpen: false,
     hoodOpen: false,
     bootOpen: false,
-    camYaw: Math.PI,
-    camPitch: 0.16,
-    camDist: 6.8,
+    camYaw: 0,
+    camPitch: 0.14,
+    camDist: 4.9,
   };
 
   // Start loading the user's selected car immediately and track completion for boot await
@@ -227,7 +227,7 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 1.05;
+      carState.crankTimer = 0.90;
       carState.flareTimer = 0;
       carState.rpm = 260;
     } else {
@@ -250,11 +250,11 @@ export async function createOpenWorldActors(options: {
   };
 
   const resolveCarHullCollisions = (elapsed: number): number => {
-    // 3 overlapping hull circles along centerline so nose/rear never clip into houses!
+    // 3 overlapping hull circles along centerline scaled to 1.24x chassis so nose/rear never clip into houses
     const fwdX = -Math.sin(carState.yaw);
     const fwdZ = -Math.cos(carState.yaw);
-    const hullOffsets = [1.38, 0.0, -1.38];
-    const hullRadius = 1.04;
+    const hullOffsets = [1.65, 0.0, -1.65];
+    const hullRadius = 1.22;
     let totalPushX = 0;
     let totalPushZ = 0;
     let maxPush = 0;
@@ -319,20 +319,20 @@ export async function createOpenWorldActors(options: {
     const phys = activeSpec.physics;
     const maxSteerRad = (phys.maxSteerDeg * Math.PI) / 180;
 
-    // 1. Zero-lag Front Wheel Steering
+    // 1. Responsive smoothed Front Wheel Steering (zero jitter, crisp wheel turn)
     const keySteer =
       (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
       (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
     const steerInput = clamp(touch.steer + keySteer + touch.moveX * 0.9, -1, 1);
-    carState.wheelSteerRad = steerInput * maxSteerRad;
+    carState.wheelSteerRad = damp(carState.wheelSteerRad, steerInput * maxSteerRad, 22, dt);
 
-    // 2. Ignition Crank -> Flare -> Running state machine
+    // 2. Ignition Crank -> Smooth Catch -> Steady Idle state machine
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
-      carState.rpm = damp(carState.rpm, 280 + Math.sin(elapsed * 26) * 28, 12, dt);
+      carState.rpm = damp(carState.rpm, 280 + Math.sin(elapsed * 26) * 24, 12, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0.72;
+        carState.flareTimer = 0.28;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -347,13 +347,13 @@ export async function createOpenWorldActors(options: {
     const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake;
     const handbrakeInput = touch.handbrake || Boolean(keys['Space']);
 
-    // 3. Real 2026 BMW M2 CS Acceleration & Creep (~302 km/h, 0-100 in ~3.7s)
+    // 3. Real 2026 BMW M2 CS Acceleration, 1700 kg Weight & Creep (~302 km/h, 0-100 in ~3.7s)
     const topForwardSpeed =
       (phys.topSpeedKmh / 3.6) * (touch.sportMode ? 1.05 : 1.0) * (touch.boost ? 1.15 : 1.0);
     const topReverseSpeed = 18.5; // ~67 km/h reverse
-    const sportMul = touch.sportMode ? 1.16 : 1.0;
-    const boostMul = touch.boost ? 1.35 : 1.0;
-    const powerRatio = (phys.horsepower / phys.weightKg) * 21.8;
+    const sportMul = touch.sportMode ? 1.15 : 1.0;
+    const boostMul = touch.boost ? 1.32 : 1.0;
+    const powerRatio = (phys.horsepower / phys.weightKg) * 19.5;
 
     carState.prevSpeed = carState.speed;
     const activeGear = touch.gear;
@@ -456,7 +456,7 @@ export async function createOpenWorldActors(options: {
       let targetRpm = phys.idleRpm;
       const flareBoost =
         carState.flareTimer > 0
-          ? Math.sin((carState.flareTimer / 0.72) * Math.PI) * 1650
+          ? Math.sin((carState.flareTimer / 0.28) * Math.PI) * 320
           : 0;
 
       if (activeGear === 'P' || activeGear === 'N') {
@@ -556,28 +556,28 @@ export async function createOpenWorldActors(options: {
       const avgGroundY = (yFL + yFR + yRL + yRR) * 0.25;
       carState.y = avgGroundY;
 
-      // Damped suspension spring bounce from curbs / bumps / longitudinal G
+      // Damped 1700 kg suspension spring bounce from curbs / bumps / longitudinal G
       const roadChatter =
         absSpeed > 1.2
-          ? Math.sin(elapsed * 22 + carState.x * 0.7) * clamp(absSpeed / 70, 0, 1) * 0.007
+          ? Math.sin(elapsed * 20 + carState.x * 0.65) * clamp(absSpeed / 70, 0, 1) * 0.008
           : 0;
-      const springForce = -115 * carState.chassisBounceY - 12 * carState.chassisBounceVel;
+      const springForce = -78 * carState.chassisBounceY - 9.5 * carState.chassisBounceVel;
       carState.chassisBounceVel += springForce * dt;
       carState.chassisBounceY = clamp(
         carState.chassisBounceY + carState.chassisBounceVel * dt + roadChatter,
-        -0.06,
-        0.06,
+        -0.075,
+        0.075,
       );
 
       // Pitch (+nose up on acceleration, -nose down under hard braking) + terrain incline
       const frontAvg = (yFL + yFR) * 0.5;
       const rearAvg = (yRL + yRR) * 0.5;
       const terrainPitch = Math.atan2(frontAvg - rearAvg, activeVehicle.wheelbase);
-      const accelPitch = clamp(longAccel * 0.0028, -0.045, 0.045);
+      const accelPitch = clamp(longAccel * 0.0042, -0.055, 0.055);
       carState.chassisPitch = damp(
         carState.chassisPitch,
         terrainPitch + accelPitch,
-        11,
+        9.5,
         dt,
       );
 
@@ -585,11 +585,11 @@ export async function createOpenWorldActors(options: {
       const leftAvg = (yFL + yRL) * 0.5;
       const rightAvg = (yFR + yRR) * 0.5;
       const terrainRoll = Math.atan2(rightAvg - leftAvg, activeVehicle.trackWidth);
-      const cornerRoll = clamp(-latAccel * 0.0045, -0.055, 0.055);
+      const cornerRoll = clamp(-latAccel * 0.0068, -0.072, 0.072);
       carState.chassisRoll = damp(
         carState.chassisRoll,
         terrainRoll + cornerRoll,
-        11,
+        9.5,
         dt,
       );
 
@@ -602,7 +602,7 @@ export async function createOpenWorldActors(options: {
       for (let i = 0; i < units.length; i++) {
         const unit = units[i];
         if (!unit) continue;
-        const deltaGround = clamp(groundSamples[i] - avgGroundY, -0.18, 0.22);
+        const deltaGround = clamp(groundSamples[i] - avgGroundY, -0.22, 0.24);
         unit.shockOffset = damp(unit.shockOffset, deltaGround, 18, dt);
         shockOffsets[i] = unit.shockOffset;
       }
@@ -620,11 +620,13 @@ export async function createOpenWorldActors(options: {
         shockOffsets,
       });
 
-      // Update real Headlights + Brake lights + Built-in Doors/Hood/Boot animations
+      // Update real Headlights + Taillights + Brake Lights + Reverse Lights + Doors/Hood/Boot
       activeVehicle.setLights(
         touch.lowBeam,
         touch.highBeam,
-        brakeInput || handbrakeInput || activeGear === 'R',
+        brakeInput || handbrakeInput,
+        engineRunning,
+        activeGear === 'R',
       );
 
       if (touch.doorsOpen !== carState.doorsOpen) {
@@ -669,21 +671,21 @@ export async function createOpenWorldActors(options: {
       const fwdX = -Math.sin(carState.yaw);
       const fwdZ = -Math.cos(carState.yaw);
       _camTargetPos.set(
-        carState.x + fwdX * 0.15,
-        carState.y + 1.12,
-        carState.z + fwdZ * 0.15,
+        carState.x + fwdX * 0.18,
+        carState.y + 1.32,
+        carState.z + fwdZ * 0.18,
       );
       camera.position.lerp(_camTargetPos, 1 - Math.exp(-20 * dt));
       camera.lookAt(
         carState.x + fwdX * 22,
-        carState.y + 0.85,
+        carState.y + 1.0,
         carState.z + fwdZ * 22,
       );
       return;
     }
 
     _lookVec.set(carState.x, carState.y + 1.15, carState.z);
-    const targetDist = camMode === 1 ? 9.8 : carState.camDist;
+    const targetDist = camMode === 1 ? 7.2 : carState.camDist;
     const cp = Math.cos(carState.camPitch);
     const sp = Math.sin(carState.camPitch);
     const camX = _lookVec.x + Math.sin(carState.camYaw) * cp * targetDist;

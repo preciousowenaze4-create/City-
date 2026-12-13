@@ -477,7 +477,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     e.stopPropagation();
     const el = wheelRef.current;
     const width = el ? el.getBoundingClientRect().width : 140;
-    const sensitivity = Math.max(68, width * 0.56);
+    const sensitivity = Math.max(58, width * 0.48);
     const next = Math.max(
       -1,
       Math.min(1, steerStartValRef.current + (e.clientX - steerStartXRef.current) / sensitivity),
@@ -497,12 +497,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     const target =
       nextGear ?? GEAR_MODES[(GEAR_MODES.indexOf(gear) + 1) % GEAR_MODES.length];
     setGear(target);
-    if (target !== 'P' && parkingBrakeOn) {
-      setParkingBrakeOn(false);
+    const nextParking = target !== 'P' ? false : parkingBrakeOn;
+    if (nextParking !== parkingBrakeOn) {
+      setParkingBrakeOn(nextParking);
     }
     onTouchChange({
       gear: target,
-      handbrake: handbrakeOn || parkingBrakeOn,
+      handbrake: handbrakeOn || nextParking,
     });
   };
 
@@ -1008,8 +1009,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   </div>
                 </div>
 
-                {/* Compact PRND Strip beside Dial */}
-                <div className="hidden sm:flex flex-col items-center justify-between rounded border border-white/25 bg-black/60 px-1 py-1 font-display text-[9px] font-extrabold leading-tight">
+                {/* PRND Strip beside Dial (visible on all screen sizes so user can tap D immediately) */}
+                <div className="flex flex-col items-center justify-between rounded border border-white/25 bg-black/65 px-1.5 py-1 font-display text-[10px] font-extrabold leading-tight">
                   {(['P', 'R', 'N', 'D'] as const).map((g) => {
                     const isCur = gear === g || (g === 'D' && gear === 'M');
                     return (
@@ -1349,6 +1350,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   engineRef.current?.unlockAudioOnGesture();
                   if (stats.engineState === 'off') {
                     showNotice('Tap START to crank engine');
+                  } else if (gear === 'P') {
+                    showNotice('In PARK (P) — Tap D to drive');
                   }
                   setThrottlePressed(true);
                   onTouchChange({ throttle: 1 });

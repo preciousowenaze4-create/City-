@@ -30,6 +30,8 @@ export interface ChassisDynamicsInput {
   shockOffsets: [number, number, number, number];
 }
 
+export const VEHICLE_WORLD_SCALE = 1.24;
+
 export interface PlayerVehicleInstance {
   spec: GarageVehicleSpec;
   capabilities: VehicleCapabilities;
@@ -48,7 +50,13 @@ export interface PlayerVehicleInstance {
   headlightRight: THREE.SpotLight;
   headlightTargetL: THREE.Object3D;
   headlightTargetR: THREE.Object3D;
-  setLights: (lowBeam: boolean, highBeam: boolean, braking: boolean) => void;
+  setLights: (
+    lowBeam: boolean,
+    highBeam: boolean,
+    braking: boolean,
+    engineRunning?: boolean,
+    reversing?: boolean,
+  ) => void;
   setDoorsOpen: (open: boolean) => void;
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
@@ -270,22 +278,39 @@ export async function createPlayerVehicleInstance(
 
   const initialBox = new THREE.Box3().setFromObject(model);
   const initialSize = initialBox.getSize(new THREE.Vector3());
+  let appliedScale = VEHICLE_WORLD_SCALE;
   if (initialSize.length() > 0.01 && initialSize.length() < 1.0) {
-    model.scale.setScalar(100);
-    root.updateMatrixWorld(true);
-    model.traverse((node) => {
-      const skinned = node as THREE.SkinnedMesh;
-      if (skinned.isSkinnedMesh && skinned.skeleton) {
-        skinned.skeleton.update();
-      }
-    });
+    appliedScale *= 100;
   }
+  model.scale.setScalar(appliedScale);
+  root.updateMatrixWorld(true);
+  model.traverse((node) => {
+    const skinned = node as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton) {
+      skinned.skeleton.update();
+    }
+  });
 
   const detectedCaps = inspectModelCapabilities(
     model,
     gltf.animations.map((a) => a.name),
     spec.capabilities,
   );
+
+  // Collect all Wheel1A meshes so we can measure exact wheel radius & ground offset
+  const wheelMeshes: Array<{ mesh: THREE.Mesh; center: THREE.Vector3; box: THREE.Box3 }> = [];
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const hasWheelMat = mats.some((mat) => /wheel1a|tire|wheel/i.test(mat?.name || ''));
+    if (hasWheelMat) {
+      const box = new THREE.Box3().setFromObject(m);
+      if (!box.isEmpty()) {
+        wheelMeshes.push({ mesh: m, center: box.getCenter(new THREE.Vector3()), box });
+      }
+    }
+  });
 
   // Detect whether this vehicle uses skeletal Bone wheels (e.g. 2026 BMW M2 CS)
   const boneWheelDefs: Array<{
@@ -346,16 +371,28 @@ export async function createPlayerVehicleInstance(
       if (!steerBone || !spinBone) continue;
 
       steerBone.getWorldPosition(worldPos);
-      // Approximate wheel radius from mesh bounds or bone height above ground (0.34m)
+      // Match closest wheel mesh by XZ position (works even if mesh nodes were renamed Object_*)
+      let matchedBox: THREE.Box3 | null = null;
       const wheelMeshNode = findNodeMatching(model, def.meshPattern);
+      if (wheelMeshNode) {
+        const b = new THREE.Box3().setFromObject(wheelMeshNode);
+        if (!b.isEmpty()) matchedBox = b;
+      } else if (wheelMeshes.length > 0) {
+        let bestDist = Infinity;
+        for (const wm of wheelMeshes) {
+          const d = Math.hypot(wm.center.x - worldPos.x, wm.center.z - worldPos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            matchedBox = wm.box;
+          }
+        }
+      }
+
       let radius = Math.max(0.28, worldPos.y);
       let bottomY = 0;
-      if (wheelMeshNode) {
-        const wBox = new THREE.Box3().setFromObject(wheelMeshNode);
-        if (!wBox.isEmpty()) {
-          radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
-          bottomY = wBox.min.y;
-        }
+      if (matchedBox && !matchedBox.isEmpty()) {
+        radius = Math.max(0.28, (matchedBox.max.y - matchedBox.min.y) * 0.5);
+        bottomY = matchedBox.min.y;
       }
       minWheelRadius = Math.min(minWheelRadius, radius);
       globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
@@ -498,7 +535,7 @@ export async function createPlayerVehicleInstance(
   let bootTarget = 0;
   let bootCurrent = 0;
 
-  // Collect headlight & taillight materials + add real 3D SpotLight beams ahead of the car
+  // Collect headlight & taillight materials + add crisp 3D front/rear light glow & ground SpotLights
   const frontLightMats: THREE.MeshStandardMaterial[] = [];
   const brakeLightMats: THREE.MeshStandardMaterial[] = [];
   const tailGlassMats: THREE.MeshStandardMaterial[] = [];
@@ -519,6 +556,9 @@ export async function createPlayerVehicleInstance(
         nodeName.includes('headlight') ||
         nodeName.includes('chassislight')
       ) {
+        if (std.map && !std.emissiveMap) {
+          std.emissiveMap = std.map;
+        }
         if (!frontLightMats.includes(std)) frontLightMats.push(std);
       } else if (matName === 'glassred' || matName.includes('emiss_g')) {
         if (!brakeLightMats.includes(std)) brakeLightMats.push(std);
@@ -528,28 +568,76 @@ export async function createPlayerVehicleInstance(
     }
   });
 
-  const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 56, Math.PI * 0.24, 0.55, 1.35);
+  const s = VEHICLE_WORLD_SCALE;
+  const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.25, 0.5, 1.2);
   headlightLeft.castShadow = false;
-  headlightLeft.position.set(-0.68, 0.68, -2.08);
+  headlightLeft.position.set(-0.68 * s, 0.72 * s, -2.05 * s);
 
-  const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 56, Math.PI * 0.24, 0.55, 1.35);
+  const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.25, 0.5, 1.2);
   headlightRight.castShadow = false;
-  headlightRight.position.set(0.68, 0.68, -2.08);
+  headlightRight.position.set(0.68 * s, 0.72 * s, -2.05 * s);
 
   const headlightTargetL = new THREE.Object3D();
-  headlightTargetL.position.set(-0.82, 0.05, -24);
+  headlightTargetL.position.set(-0.85 * s, 0.05, -26 * s);
   const headlightTargetR = new THREE.Object3D();
-  headlightTargetR.position.set(0.82, 0.05, -24);
+  headlightTargetR.position.set(0.85 * s, 0.05, -26 * s);
 
-  chassisGroup.add(headlightLeft, headlightRight, headlightTargetL, headlightTargetR);
+  // Real physical lens glow bulbs/halos for front headlights & rear taillights/brake lights
+  const haloGeo = new THREE.SphereGeometry(0.085 * s, 12, 10);
+  const headHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const headHaloL = new THREE.Mesh(haloGeo, headHaloMat);
+  headHaloL.position.set(-0.69 * s, 0.71 * s, -2.04 * s);
+  headHaloL.scale.set(1.4, 0.75, 0.5);
+  const headHaloR = new THREE.Mesh(haloGeo, headHaloMat);
+  headHaloR.position.set(0.69 * s, 0.71 * s, -2.04 * s);
+  headHaloR.scale.set(1.4, 0.75, 0.5);
+
+  const tailHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xff1a1a,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const tailHaloL = new THREE.Mesh(haloGeo, tailHaloMat);
+  tailHaloL.position.set(-0.68 * s, 0.87 * s, 2.08 * s);
+  tailHaloL.scale.set(1.9, 0.65, 0.45);
+  const tailHaloR = new THREE.Mesh(haloGeo, tailHaloMat);
+  tailHaloR.position.set(0.68 * s, 0.87 * s, 2.08 * s);
+  tailHaloR.scale.set(1.9, 0.65, 0.45);
+
+  const tailPointGlow = new THREE.PointLight(0xff1e1e, 0, 5.5 * s, 1.8);
+  tailPointGlow.position.set(0, 0.86 * s, 2.35 * s);
+
+  chassisGroup.add(
+    headlightLeft,
+    headlightRight,
+    headlightTargetL,
+    headlightTargetR,
+    headHaloL,
+    headHaloR,
+    tailHaloL,
+    tailHaloR,
+    tailPointGlow,
+  );
   headlightLeft.target = headlightTargetL;
   headlightRight.target = headlightTargetR;
 
-  const setLights = (lowBeam: boolean, highBeam: boolean, braking: boolean) => {
+  const setLights = (
+    lowBeam: boolean,
+    highBeam: boolean,
+    braking: boolean,
+    engineRunning = false,
+    reversing = false,
+  ) => {
     const headlightsOn = lowBeam || highBeam;
-    const beamIntensity = highBeam ? 44 : lowBeam ? 22 : 0;
-    const beamDistance = highBeam ? 72 : 42;
-    const beamAngle = highBeam ? Math.PI * 0.3 : Math.PI * 0.22;
+    const beamIntensity = highBeam ? 130 : lowBeam ? 65 : 0;
+    const beamDistance = highBeam ? 85 : 52;
+    const beamAngle = highBeam ? Math.PI * 0.3 : Math.PI * 0.24;
 
     headlightLeft.intensity = beamIntensity;
     headlightRight.intensity = beamIntensity;
@@ -558,21 +646,32 @@ export async function createPlayerVehicleInstance(
     headlightLeft.angle = beamAngle;
     headlightRight.angle = beamAngle;
 
+    headHaloMat.opacity = highBeam ? 0.92 : lowBeam ? 0.72 : engineRunning ? 0.34 : 0;
+    headHaloL.visible = headHaloMat.opacity > 0.02;
+    headHaloR.visible = headHaloMat.opacity > 0.02;
+
+    const rearIntensity = braking ? 0.92 : reversing ? 0.78 : headlightsOn ? 0.55 : engineRunning ? 0.36 : 0;
+    tailHaloMat.color.setHex(reversing && !braking ? 0xf8fafc : 0xff1e1e);
+    tailHaloMat.opacity = rearIntensity;
+    tailHaloL.visible = rearIntensity > 0.02;
+    tailHaloR.visible = rearIntensity > 0.02;
+    tailPointGlow.intensity = braking ? 4.2 : headlightsOn ? 1.8 : engineRunning ? 0.75 : 0;
+
     for (const mat of frontLightMats) {
-      mat.emissive.setHex(headlightsOn ? 0xfff8e7 : 0x000000);
-      mat.emissiveIntensity = highBeam ? 4.2 : lowBeam ? 2.4 : 0;
+      mat.emissive.setHex(headlightsOn || engineRunning ? 0xfff8e7 : 0x000000);
+      mat.emissiveIntensity = highBeam ? 5.5 : lowBeam ? 3.5 : engineRunning ? 1.5 : 0;
     }
     for (const mat of tailGlassMats) {
-      mat.emissive.setHex(headlightsOn || braking ? 0xdc2626 : 0x000000);
-      mat.emissiveIntensity = braking ? 2.2 : headlightsOn ? 0.9 : 0;
+      mat.emissive.setHex(headlightsOn || braking || engineRunning ? 0xdc2626 : 0x000000);
+      mat.emissiveIntensity = braking ? 3.6 : headlightsOn ? 1.8 : engineRunning ? 0.9 : 0;
     }
     for (const mat of brakeLightMats) {
-      mat.emissive.setHex(braking || headlightsOn ? 0xff1e1e : 0x330000);
-      mat.emissiveIntensity = braking ? 4.5 : headlightsOn ? 1.2 : 0.2;
+      mat.emissive.setHex(braking || headlightsOn || engineRunning ? 0xff1e1e : 0x220000);
+      mat.emissiveIntensity = braking ? 5.2 : headlightsOn ? 2.1 : engineRunning ? 1.1 : 0.2;
     }
   };
 
-  setLights(false, false, false);
+  setLights(false, false, false, false, false);
 
   const _qDelta = new THREE.Quaternion();
   const _euler = new THREE.Euler();
@@ -591,13 +690,13 @@ export async function createPlayerVehicleInstance(
       shockOffsets,
     } = input;
 
-    // 1. Sprung body pitch, roll, and vertical bounce
+    // 1. Sprung body pitch, roll, and vertical bounce (normalized by appliedScale for bone positions)
     if (usesBoneRig && bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
       chassisGroup.position.y = bottomOffsetY;
       chassisGroup.rotation.set(0, 0, 0);
       bodyBone.position.set(
         bodyBoneBasePos.x,
-        bodyBoneBasePos.y + chassisBounceY + idleVibration,
+        bodyBoneBasePos.y + (chassisBounceY + idleVibration) / appliedScale,
         bodyBoneBasePos.z,
       );
       _euler.set(-chassisPitch, 0, -chassisRoll, 'YXZ');
@@ -608,9 +707,9 @@ export async function createPlayerVehicleInstance(
       chassisGroup.rotation.set(chassisPitch, 0, chassisRoll);
     }
 
-    // 2. Interior steering wheel bone
+    // 2. Interior steering wheel bone (-steerRad turns clockwise when steering right)
     if (steeringWheelBone && steeringWheelBaseQuat) {
-      _qDelta.setFromAxisAngle(_axisZ, steerRad * 4.5);
+      _qDelta.setFromAxisAngle(_axisZ, -steerRad * 4.5);
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
@@ -622,11 +721,11 @@ export async function createPlayerVehicleInstance(
       const shock = shockOffsets[i];
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
-        // Parent GLTF_created_0_rootJoint has local +Z pointing down
+        // Parent GLTF_created_0_rootJoint has local +Z pointing down; divide by appliedScale
         unit.steerPivot.position.set(
           unit.baseLocalPos.x,
           unit.baseLocalPos.y,
-          unit.baseLocalPos.z - shock,
+          unit.baseLocalPos.z - shock / appliedScale,
         );
         if (unit.label === 'fl' || unit.label === 'fr') {
           _qDelta.setFromAxisAngle(_axisY, -steerRad);

@@ -296,7 +296,7 @@ export class OpenWorldEngine {
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
-    const startFov = startAspect < 1 ? 66 : 52;
+    const startFov = startAspect < 1 ? 58 : 48;
     this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 45000);
     const startPreset = CAMERA_PRESETS[0];
     const startView = GARAGE_SHOWCASE_VIEWS[0];
@@ -359,12 +359,12 @@ export class OpenWorldEngine {
       this.controls.enablePan = false;
       this.controls.rotateSpeed = 0.5;
       this.controls.zoomSpeed = 0.65;
-      this.controls.minDistance = 7.5;
-      this.controls.maxDistance = 26;
+      this.controls.minDistance = 4.2;
+      this.controls.maxDistance = 13.5;
       this.controls.minAzimuthAngle = 2.28;
       this.controls.maxAzimuthAngle = -2.28;
-      this.controls.minPolarAngle = 1.24;
-      this.controls.maxPolarAngle = 1.51;
+      this.controls.minPolarAngle = 1.05;
+      this.controls.maxPolarAngle = 1.53;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -575,7 +575,7 @@ export class OpenWorldEngine {
       wrapper.add(model);
 
       // Orient +Z-front car nose toward the front-left garage showcase camera
-      wrapper.rotation.y = Math.PI * 0.84;
+      wrapper.rotation.y = Math.PI * 0.86;
       wrapper.updateMatrixWorld(true);
       const updateShowroomSkeletons = () => {
         const seen = new Set<THREE.Skeleton>();
@@ -591,17 +591,36 @@ export class OpenWorldEngine {
 
       const box = new THREE.Box3().setFromObject(wrapper);
       const size = box.getSize(new THREE.Vector3());
-      console.log('[OpenWorldEngine] Showroom car raw box size:', size);
 
-      // Auto-scale safeguard: if model was saved with 0.01 FBX scale (tiny matchbox), scale it up to real-world meters
+      // Match 1.24x big muscular stance (and 100x safeguard if model was 0.01 scale)
+      let showroomScale = 1.24;
       if (size.length() > 0.01 && size.length() < 1.0) {
-        model.scale.setScalar(100);
-        wrapper.updateMatrixWorld(true);
-        updateShowroomSkeletons();
-        box.setFromObject(wrapper);
-        box.getSize(size);
-        console.log('[OpenWorldEngine] Auto-scaled car 100x up to real meters:', size);
+        showroomScale *= 100;
       }
+      model.scale.setScalar(showroomScale);
+      wrapper.updateMatrixWorld(true);
+      updateShowroomSkeletons();
+      box.setFromObject(wrapper);
+
+      // Illuminate signature BMW front angel-eyes & rear red LED taillights in showroom
+      model.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          if (!std || !('emissive' in std)) continue;
+          const matName = (std.name || '').toLowerCase();
+          if (matName === 'lighta') {
+            if (std.map && !std.emissiveMap) std.emissiveMap = std.map;
+            std.emissive.setHex(0xfff8e7);
+            std.emissiveIntensity = 2.2;
+          } else if (matName === 'glassred') {
+            std.emissive.setHex(0xff1e1e);
+            std.emissiveIntensity = 1.6;
+          }
+        }
+      });
 
       const center = box.getCenter(new THREE.Vector3());
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
@@ -614,13 +633,13 @@ export class OpenWorldEngine {
       updateShowroomSkeletons();
 
       // Crisp showroom overhead & fill lights so the car's bodywork, decals, and rims shine
-      const showroomSpot = new THREE.SpotLight(0xfff8ee, 4.2, 32, Math.PI * 0.32, 0.45, 1.2);
+      const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
       showroomSpot.position.set(0, 5.5, -2.4);
       showroomSpot.target.position.set(0, 0.7, 0);
       wrapper.add(showroomSpot);
       wrapper.add(showroomSpot.target);
 
-      const showroomFill = new THREE.PointLight(0xbad7ff, 2.0, 20);
+      const showroomFill = new THREE.PointLight(0xbad7ff, 2.5, 22);
       showroomFill.position.set(-3.2, 2.2, 3.2);
       wrapper.add(showroomFill);
 
@@ -1028,7 +1047,7 @@ export class OpenWorldEngine {
     const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
     const aspect = w / h;
     this.camera.aspect = aspect;
-    this.camera.fov = aspect < 1 ? 66 : 52;
+    this.camera.fov = aspect < 1 ? 58 : 48;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.getTargetPixelRatio());

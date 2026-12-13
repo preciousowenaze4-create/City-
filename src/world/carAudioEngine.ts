@@ -273,50 +273,54 @@ export class CarAudioEngine {
     this.ensureLoopsRunning();
 
     if (ignition === 'cranking') {
-      // Keep loops silent while the starter motor recording cranks; smoothly bring idle in as engine catches
-      this.idleGain.gain.setTargetAtTime(0.06, now, 0.25);
-      this.revGain.gain.setTargetAtTime(0, now, 0.08);
+      // Let starter cranking recording play cleanly, then softly warm up idle near end of crank
+      this.idleGain.gain.setTargetAtTime(0.04, now, 0.35);
+      this.revGain.gain.setTargetAtTime(0, now, 0.05);
       if (this.idleSrc) {
-        this.idleSrc.playbackRate.setTargetAtTime(0.92, now, 0.08);
+        this.idleSrc.playbackRate.setTargetAtTime(1.0, now, 0.08);
       }
       this.prevIgnition = 'cranking';
       return;
     }
 
-    // Running: blend real idle + high-rev Inline-6 exhaust recordings smoothly by RPM & throttle
+    // Running: keep steady BMW M Inline-6 idle purr at idle; blend rev loop strictly by RPM & throttle
     const rpmNorm = Math.min(
       1,
       Math.max(0, (rpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm)),
     );
     const load = Math.min(1, Math.max(0, throttle));
 
-    // Overrun crackle pop when snapping off throttle at higher RPM
-    if (this.prevThrottle > 0.55 && load < 0.08 && rpm > this.idleRpm + 2100) {
+    // Overrun crackle pop only when lifting off higher RPM throttle
+    if (this.prevThrottle > 0.55 && load < 0.08 && rpm > this.idleRpm + 2300) {
       this.triggerShiftPop();
     }
     this.prevThrottle = this.prevThrottle * 0.8 + load * 0.2;
 
-    const blendToRev = Math.min(1, Math.max(0, rpmNorm * 0.92 + load * 0.35 - 0.12));
-    const idleVol = (1 - blendToRev * 0.85) * 0.52;
-    const revVol = Math.pow(blendToRev, 1.1) * (0.48 + load * 0.32);
+    // Zero rev bleed at idle so car never raises its voice by itself
+    const revActivation = Math.min(
+      1,
+      Math.max(0, (rpmNorm - 0.08) * 1.15 + load * 0.28),
+    );
+    const idleVol = (1 - revActivation * 0.88) * (0.46 + load * 0.12);
+    const revVol = Math.pow(revActivation, 1.35) * (0.46 + load * 0.42);
 
-    this.idleGain.gain.setTargetAtTime(idleVol, now, 0.05);
-    this.revGain.gain.setTargetAtTime(revVol, now, 0.05);
+    this.idleGain.gain.setTargetAtTime(idleVol, now, 0.06);
+    this.revGain.gain.setTargetAtTime(revVol, now, 0.06);
 
-    const idleRate = 0.88 + rpmNorm * 0.42;
-    const revRate = 0.66 + rpmNorm * 0.62;
+    const idleRate = 0.98 + rpmNorm * 0.36;
+    const revRate = 0.72 + rpmNorm * 0.62;
     if (this.idleSrc) {
-      this.idleSrc.playbackRate.setTargetAtTime(idleRate, now, 0.05);
+      this.idleSrc.playbackRate.setTargetAtTime(idleRate, now, 0.06);
     }
     if (this.revSrc) {
-      this.revSrc.playbackRate.setTargetAtTime(revRate, now, 0.05);
+      this.revSrc.playbackRate.setTargetAtTime(revRate, now, 0.06);
     }
 
     // Open exhaust resonance brightness as throttle & RPM rise
     const cutoffHz =
       this.profile === 'bmw_m2_cs_s58_i6'
-        ? 1400 + rpmNorm * 4200 + load * 1600
-        : 1600 + rpmNorm * 4800 + load * 1800;
+        ? 1300 + rpmNorm * 4400 + load * 1600
+        : 1500 + rpmNorm * 4800 + load * 1800;
     this.engineFilter.frequency.setTargetAtTime(cutoffHz, now, 0.06);
 
     this.prevIgnition = 'running';
