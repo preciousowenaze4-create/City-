@@ -101,6 +101,10 @@ export class CarAudioEngine {
     }
   }
 
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
   public setProfile(
     profile: EngineSoundProfile,
     clips?: VehicleAudioClips,

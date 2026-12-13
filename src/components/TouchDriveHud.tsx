@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronDown,
+  ChevronUp,
   Play,
   RotateCcw,
   Volume2,
@@ -8,6 +10,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { carAudioEngine } from '../world/carAudioEngine';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { TouchControlInput } from '../world/openWorldActors';
 import {
@@ -16,9 +19,6 @@ import {
   type GearMode,
   type VehicleCapabilities,
 } from '../world/vehicleCapabilities';
-
-export const CPM_HUD_IMAGE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/IMG_6196.jpeg';
 
 interface TouchDriveHudProps {
   engineRef: React.RefObject<OpenWorldEngine | null>;
@@ -34,6 +34,74 @@ interface TouchDriveHudProps {
 
 const DRIVE_TRAIN_MODES: readonly DriveTrainMode[] = ['4H', '4L', '2H', 'AWD'];
 
+type DriveStep =
+  | { kind: 'mode'; gear: GearMode; sport: boolean; label: string }
+  | { kind: 'seq'; manualGear: number; label: string };
+
+const DRIVE_STEPS: readonly DriveStep[] = [
+  { kind: 'mode', gear: 'P', sport: false, label: 'P' },
+  { kind: 'mode', gear: 'R', sport: false, label: 'R' },
+  { kind: 'mode', gear: 'N', sport: false, label: 'N' },
+  { kind: 'mode', gear: 'D', sport: false, label: 'D' },
+  { kind: 'mode', gear: 'D', sport: true, label: 'S' },
+  { kind: 'seq', manualGear: 1, label: '1' },
+  { kind: 'seq', manualGear: 2, label: '2' },
+  { kind: 'seq', manualGear: 3, label: '3' },
+  { kind: 'seq', manualGear: 4, label: '4' },
+  { kind: 'seq', manualGear: 5, label: '5' },
+  { kind: 'seq', manualGear: 6, label: '6' },
+  { kind: 'seq', manualGear: 7, label: '7' },
+  { kind: 'seq', manualGear: 8, label: '8' },
+];
+
+const TACH_CX = 82;
+const TACH_CY = 82;
+const TACH_R = 66;
+const TACH_START_DEG = -132; // 0 RPM (~7:30 o'clock)
+const TACH_REDLINE_DEG = 55.5; // ~7.4k RPM
+const TACH_END_DEG = 96; // 9000 RPM (~3:15 o'clock)
+
+function polarPoint(cx: number, cy: number, r: number, angleDeg: number): [number, number] {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return [cx + Math.cos(rad) * r, cy + Math.sin(rad) * r];
+}
+
+function describeArc(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const [sx, sy] = polarPoint(cx, cy, r, startDeg);
+  const [ex, ey] = polarPoint(cx, cy, r, endDeg);
+  const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+  return `M ${sx.toFixed(2)} ${sy.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+}
+
+const TACH_TICKS = Array.from({ length: 19 }, (_, idx) => {
+  const value = idx * 0.5;
+  const frac = value / 9;
+  const angle = TACH_START_DEG + frac * (TACH_END_DEG - TACH_START_DEG);
+  const isMajor = idx % 2 === 0;
+  const isRed = value >= 7.5;
+  const [x1, y1] = polarPoint(TACH_CX, TACH_CY, TACH_R, angle);
+  const [x2, y2] = polarPoint(TACH_CX, TACH_CY, isMajor ? TACH_R - 7 : TACH_R - 4, angle);
+  const [lx, ly] = polarPoint(TACH_CX, TACH_CY, TACH_R - 15.5, angle);
+  return {
+    key: idx,
+    label: isMajor ? String(Math.round(value)) : null,
+    isMajor,
+    isRed,
+    x1,
+    y1,
+    x2,
+    y2,
+    lx,
+    ly,
+  };
+});
+
 export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   engineRef,
   stats,
@@ -45,7 +113,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   onToggleVoices,
   onReturnToGarage,
 }) => {
-  // Lights & Signals
+  // Lights & Turn Indicators
   const [lowBeam, setLowBeam] = useState(false);
   const [highBeam, setHighBeam] = useState(false);
   const [leftSignal, setLeftSignal] = useState(false);
@@ -54,8 +122,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [blinkPhase, setBlinkPhase] = useState(false);
   const [hornActive, setHornActive] = useState(false);
 
-  // Transmission & Driving
+  // Audio Mute State
+  const [audioMuted, setAudioMuted] = useState(() => carAudioEngine.isMuted());
+
+  // Transmission & Driving Modes
   const [gear, setGear] = useState<GearMode>('P');
+  const [manualGear, setManualGear] = useState(1);
   const [sportActive, setSportActive] = useState(true);
   const [gearRailOpen, setGearRailOpen] = useState(false);
   const [driveTrain, setDriveTrain] = useState<DriveTrainMode>('4H');
@@ -69,7 +141,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [doorsLocked, setDoorsLocked] = useState(false);
   const [doorsOpen, setDoorsOpen] = useState(false);
 
-  // Modals & UI States
+  // Modals & Interactive Presses
   const [hudModal, setHudModal] = useState<'menu' | 'settings' | 'phone' | null>(null);
   const [hudNotice, setHudNotice] = useState<string | null>(null);
   const [throttlePressed, setThrottlePressed] = useState(false);
@@ -84,10 +156,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const steerValueRef = useRef(0);
 
   // Direct DOM refs for 60fps gauge updates
-  const needleRef = useRef<SVGLineElement | null>(null);
-  const speedTextRef = useRef<HTMLSpanElement | null>(null);
-  const gearTextRef = useRef<HTMLSpanElement | null>(null);
-  const centerGearBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const needleRef = useRef<SVGGElement | null>(null);
+  const speedTextRef = useRef<SVGTextElement | null>(null);
+  const gearTextRef = useRef<SVGTextElement | null>(null);
+  const centerGearBadgeRef = useRef<SVGTextElement | null>(null);
   const keySteerRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
 
   const showNotice = (text: string) => {
@@ -164,21 +236,27 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       // Update Analog Tachometer needle & Digital Speedometer display
       const telemetry = engineRef.current?.getDriveTelemetry();
       if (telemetry) {
-        const rpmNorm = Math.max(0, Math.min(1, telemetry.rpm / 8500));
-        // Dial sweeps from -215° (0 RPM) to +15° (8500 RPM)
-        const angleDeg = -215 + rpmNorm * 230;
+        const rpmNorm = Math.max(0, Math.min(1, telemetry.rpm / 9000));
+        const angleDeg = TACH_START_DEG + rpmNorm * (TACH_END_DEG - TACH_START_DEG);
         if (needleRef.current) {
-          needleRef.current.setAttribute('transform', `rotate(${angleDeg.toFixed(1)} 80 86)`);
+          needleRef.current.setAttribute(
+            'transform',
+            `rotate(${angleDeg.toFixed(1)} ${TACH_CX} ${TACH_CY})`,
+          );
         }
         if (speedTextRef.current) {
           const spd = Math.round(telemetry.speedKmh);
           speedTextRef.current.textContent = String(spd).padStart(3, '0');
         }
         if (gearTextRef.current) {
-          gearTextRef.current.textContent = telemetry.gearLabel;
+          const shortGear = telemetry.gearLabel.startsWith('D')
+            ? telemetry.gearLabel.slice(1)
+            : telemetry.gearLabel;
+          gearTextRef.current.textContent = shortGear;
         }
         if (centerGearBadgeRef.current) {
-          centerGearBadgeRef.current.textContent = sportActive && gear === 'D' ? 'S' : gear;
+          centerGearBadgeRef.current.textContent =
+            gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
         }
       }
 
@@ -187,7 +265,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [engineRef, onTouchChange, sportActive, gear]);
+  }, [engineRef, onTouchChange, sportActive, gear, manualGear]);
 
   // Steering Wheel drag handlers
   const handleWheelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -218,15 +296,74 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     steerPointerIdRef.current = null;
   };
 
-  // Gear Shift handler
-  const handleSelectGear = (target: GearMode) => {
-    setGear(target);
-    setGearRailOpen(false);
+  // Turn signal toggles (update both HUD blink state & 3D vehicle turn indicators)
+  const handleToggleLeftSignal = () => {
+    const next = !leftSignal;
+    setLeftSignal(next);
+    setRightSignal(false);
+    onTouchChange({ leftSignal: next, rightSignal: false });
+    showNotice(next ? 'Left Turn Signal On' : 'Left Turn Signal Off');
+  };
+
+  const handleToggleRightSignal = () => {
+    const next = !rightSignal;
+    setRightSignal(next);
+    setLeftSignal(false);
+    onTouchChange({ rightSignal: next, leftSignal: false });
+    showNotice(next ? 'Right Turn Signal On' : 'Right Turn Signal Off');
+  };
+
+  const handleToggleHazard = () => {
+    const next = !hazardOn;
+    setHazardOn(next);
+    onTouchChange({ hazard: next });
+    showNotice(next ? 'Hazard Lights On' : 'Hazard Lights Off');
+  };
+
+  // Drive Mode / Gear Shift Handlers
+  const applyDriveStep = (step: DriveStep, keepOpen = false) => {
+    if (step.kind === 'seq') {
+      setGear('M');
+      setManualGear(step.manualGear);
+      setSportActive(true);
+      onTouchChange({
+        gear: 'M',
+        manualGear: step.manualGear,
+        sportMode: true,
+        handbrake: false,
+      });
+      if (!keepOpen) setGearRailOpen(false);
+      showNotice(`Gear: M${step.manualGear}`);
+      return;
+    }
+
+    setGear(step.gear);
+    setSportActive(step.sport);
     onTouchChange({
-      gear: target,
-      handbrake: target === 'P' ? true : handbrakeOn,
+      gear: step.gear,
+      sportMode: step.sport,
+      handbrake: step.gear === 'P' ? true : handbrakeOn,
     });
-    showNotice(`Gear: ${target}`);
+    if (!keepOpen) setGearRailOpen(false);
+    showNotice(
+      step.sport ? 'Sport Drive (S)' : `Gear: ${step.gear}`,
+    );
+  };
+
+  const currentStepIndex = DRIVE_STEPS.findIndex((step) => {
+    if (gear === 'M') {
+      return step.kind === 'seq' && step.manualGear === manualGear;
+    }
+    if (gear === 'D') {
+      return step.kind === 'mode' && step.gear === 'D' && step.sport === sportActive;
+    }
+    return step.kind === 'mode' && step.gear === gear;
+  });
+
+  const handleStepGear = (delta: 1 | -1) => {
+    const idx = currentStepIndex >= 0 ? currentStepIndex : 4;
+    const nextIdx = Math.max(0, Math.min(DRIVE_STEPS.length - 1, idx + delta));
+    applyDriveStep(DRIVE_STEPS[nextIdx], true);
   };
 
   const handleToggleHandbrake = () => {
@@ -239,6 +376,19 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const handleToggleHorn = (active: boolean) => {
     setHornActive(active);
     vehicleHornAudio.setActive(active);
+  };
+
+  const handleToggleSoundAudio = () => {
+    engineRef.current?.unlockAudioOnGesture();
+    const nextMuted = !audioMuted;
+    setAudioMuted(nextMuted);
+    carAudioEngine.setMuted(nextMuted);
+    if (nextMuted && stats.voicesEnabled) {
+      onToggleVoices();
+    } else if (!nextMuted && !stats.voicesEnabled) {
+      onToggleVoices();
+    }
+    showNotice(nextMuted ? 'Vehicle Sound Muted' : 'Vehicle Sound On');
   };
 
   const handleToggleLowBeam = () => {
@@ -259,10 +409,15 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     const curIdx = DRIVE_TRAIN_MODES.indexOf(driveTrain);
     const next = DRIVE_TRAIN_MODES[(curIdx + 1) % DRIVE_TRAIN_MODES.length];
     setDriveTrain(next);
+    onTouchChange({ driveTrain: next });
     showNotice(`Drivetrain: ${next}`);
   };
 
   const handleToggleDoors = () => {
+    if (doorsLocked) {
+      showNotice('Unlock doors first');
+      return;
+    }
     const next = !doorsOpen;
     setDoorsOpen(next);
     onTouchChange({ doorsOpen: next });
@@ -272,6 +427,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const handleToggleLock = () => {
     const next = !doorsLocked;
     setDoorsLocked(next);
+    if (next && doorsOpen) {
+      setDoorsOpen(false);
+      onTouchChange({ doorsOpen: false });
+    }
     showNotice(next ? 'Vehicle Locked' : 'Vehicle Unlocked');
   };
 
@@ -279,128 +438,219 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const rightLampLit = (rightSignal || hazardOn) && blinkPhase;
   const hazardLampLit = hazardOn && blinkPhase;
 
-  // Active gear label on floating (S) button
-  const displayGearBadge = sportActive && gear === 'D' ? 'S' : gear;
+  const displayGearBadge =
+    gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
+
+  const isRearDriven = driveTrain === '2H' || driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
+  const isFrontDriven = driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
+
+  const iconBtnShadow = 'drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden font-sans">
       {/* =========================================================================
-          TOP-LEFT ICONS (Beside Radar Minimap): 3 Rows from Supabase image
+          TOP-LEFT UTILITY ICONS (Beside Circular Mini-Map)
          ========================================================================= */}
-      <div className="pointer-events-auto fixed top-3 left-[118px] sm:top-4 sm:left-[138px] pt-safe flex flex-col gap-2.5 sm:gap-3">
-        {/* Row 1: Lane Assist | Crossed Checkered Flags | List Menu */}
+      <div className="pointer-events-auto fixed top-3 left-[114px] sm:top-4 sm:left-[134px] pt-safe flex flex-col gap-2 sm:gap-2.5">
+        {/* Row 1: Road/Lane View | Racing Flags | Menu */}
         <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
-            aria-label="Lane assist"
+            aria-label="Road and lane assist"
             onClick={() => {
               const next = !cruiseControl;
               setCruiseControl(next);
               onTouchChange({ cruiseControl: next });
-              showNotice(next ? 'Lane Assist On' : 'Lane Assist Off');
+              showNotice(next ? 'Lane / Cruise Assist On' : 'Lane / Cruise Assist Off');
             }}
-            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${
-              cruiseControl ? 'brightness-125 drop-shadow-[0_0_8px_rgba(56,189,248,0.8)]' : 'opacity-85 hover:opacity-100'
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+              cruiseControl ? 'text-sky-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <img src="/hud/cpm_top_lane_assist.png" alt="Lane Assist" className="h-full w-full object-contain pointer-events-none" />
+            {/* / A \ Highway lane icon */}
+            <svg viewBox="0 0 28 24" className="h-6 w-6" fill="none">
+              <path d="M7.5 3.5L3 20.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+              <path d="M20.5 3.5L25 20.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+              <path d="M14 4.5V7.5M14 10.5V13.8M14 16.8V20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
           </button>
 
           <button
             type="button"
-            aria-label="Race mode"
+            aria-label="Racing mode"
             onClick={() => {
               const next = !raceMode;
               setRaceMode(next);
-              showNotice(next ? 'Race Mode Ready' : 'Free Roam');
+              if (next) {
+                setSportActive(true);
+                onTouchChange({ sportMode: true });
+              }
+              showNotice(next ? 'Race Mode Active' : 'Street Mode');
             }}
-            className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90 ${
-              raceMode ? 'brightness-125 drop-shadow-[0_0_8px_rgba(245,158,11,0.8)]' : 'opacity-85 hover:opacity-100'
+            className={`flex h-7 w-8 sm:h-8 sm:w-9 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+              raceMode ? 'text-amber-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <img src="/hud/cpm_top_flags.png" alt="Race Flags" className="h-full w-full object-contain pointer-events-none" />
+            {/* Crossed checkered racing flags */}
+            <svg viewBox="0 0 32 24" className="h-6 w-7" fill="none">
+              <path d="M12.5 21L17.5 4.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              <path d="M19.5 21L14.5 4.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              <path
+                d="M17.3 5.2C20.5 4 23.5 6.8 27 5.5L25.2 12.2C21.8 13.4 18.8 10.8 15.6 11.8Z"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                fill="currentColor"
+                fillOpacity="0.28"
+              />
+              <path
+                d="M14.7 5.2C11.5 4 8.5 6.8 5 5.5L6.8 12.2C10.2 13.4 13.2 10.8 16.4 11.8Z"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                fill="currentColor"
+                fillOpacity="0.28"
+              />
+              <rect x="18.2" y="6.2" width="2.4" height="2.2" fill="currentColor" />
+              <rect x="22.4" y="7.1" width="2.4" height="2.2" fill="currentColor" />
+              <rect x="11.4" y="6.2" width="2.4" height="2.2" fill="currentColor" />
+              <rect x="7.2" y="7.1" width="2.4" height="2.2" fill="currentColor" />
+            </svg>
           </button>
 
           <button
             type="button"
             aria-label="Session menu"
             onClick={() => setHudModal((m) => (m === 'menu' ? null : 'menu'))}
-            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center opacity-85 transition-transform active:scale-90 hover:opacity-100"
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
-            <img src="/hud/cpm_top_menu.png" alt="Menu" className="h-full w-full object-contain pointer-events-none" />
+            {/* 3-dot list menu */}
+            <svg viewBox="0 0 26 22" className="h-6 w-6" fill="none">
+              <circle cx="4.5" cy="5" r="1.7" fill="currentColor" />
+              <line x1="9" y1="5" x2="22.5" y2="5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+              <circle cx="4.5" cy="11" r="1.7" fill="currentColor" />
+              <line x1="9" y1="11" x2="22.5" y2="11" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+              <circle cx="4.5" cy="17" r="1.7" fill="currentColor" />
+              <line x1="9" y1="17" x2="22.5" y2="17" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
+            </svg>
           </button>
         </div>
 
-        {/* Row 2: Low Beam Light | Drift Assist Road */}
+        {/* Row 2: Headlight / Beam Toggle | Lane / Drift Assist */}
         <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
-            aria-label="Low beam headlight"
+            aria-label="Toggle headlights"
             onClick={handleToggleLowBeam}
-            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${
-              lowBeam ? 'brightness-125 drop-shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'opacity-85 hover:opacity-100'
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+              lowBeam ? 'text-emerald-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <img src="/hud/cpm_top_low_beam.png" alt="Low Beam" className="h-full w-full object-contain pointer-events-none" />
+            {/* Headlight dome pointing left with rays on right (matching reference) */}
+            <svg viewBox="0 0 28 24" className="h-6 w-6" fill="none">
+              <path
+                d="M12 6C7.5 6 5 8.5 5 12C5 15.5 7.5 18 12 18V6Z"
+                fill="currentColor"
+                fillOpacity={lowBeam ? '0.92' : '0.82'}
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+              <line x1="15" y1="7.2" x2="22.5" y2="5.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <line x1="15.5" y1="12" x2="23.5" y2="12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <line x1="15" y1="16.8" x2="22.5" y2="18.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
           </button>
 
           <button
             type="button"
-            aria-label="Drift assist"
+            aria-label="Lane and drift assist view"
             onClick={() => {
               const next = !driftAssist;
               setDriftAssist(next);
-              showNotice(next ? 'Drift Mode On' : 'Traction Control On');
+              showNotice(next ? 'Drift Assist On' : 'Traction Control On');
             }}
-            className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90 ${
-              driftAssist ? 'brightness-125 drop-shadow-[0_0_8px_rgba(245,158,11,0.8)]' : 'opacity-85 hover:opacity-100'
+            className={`flex h-7 w-8 sm:h-8 sm:w-9 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+              driftAssist ? 'text-amber-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <img src="/hud/cpm_top_drift.png" alt="Drift Assist" className="h-full w-full object-contain pointer-events-none" />
+            {/* Lane assist / split road icon */}
+            <svg viewBox="0 0 30 24" className="h-6 w-7" fill="none">
+              <path d="M10.5 4.5L5.5 19.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <path d="M19.5 4.5L24.5 19.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <path d="M15 4.8V8.5M15 11.5V15.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              <path d="M4.5 7.5L8.2 9.5M25.5 7.5L21.8 9.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
           </button>
         </div>
 
-        {/* Row 3: Cruise Dial / Speedometer icon */}
+        {/* Row 3: Circular Speed / Timer Gauge Icon */}
         <div className="flex items-center">
           <button
             type="button"
-            aria-label="Cruise control dial"
+            aria-label="Speed gauge and cruise"
             onClick={() => {
               const next = !cruiseControl;
               setCruiseControl(next);
               onTouchChange({ cruiseControl: next });
+              showNotice(next ? 'Cruise Speed Lock On' : 'Cruise Speed Lock Off');
             }}
-            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${
-              cruiseControl ? 'brightness-125 drop-shadow-[0_0_8px_rgba(56,189,248,0.8)]' : 'opacity-85 hover:opacity-100'
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+              cruiseControl ? 'text-sky-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <img src="/hud/cpm_top_dial.png" alt="Cruise Dial" className="h-full w-full object-contain pointer-events-none" />
+            <svg viewBox="0 0 26 26" className="h-6 w-6" fill="none">
+              <circle cx="13" cy="13" r="10" stroke="currentColor" strokeWidth="1.7" />
+              <path
+                d="M7.2 17.6A7 7 0 1 1 18.8 17.6"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeDasharray="1.8 2"
+                strokeLinecap="round"
+              />
+              <path d="M13 13L17.2 8.8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              <circle cx="13" cy="13" r="1.7" fill="currentColor" />
+            </svg>
           </button>
         </div>
       </div>
 
       {/* =========================================================================
-          TOP-RIGHT CONTROLS: Emoji | Settings | Camera | Phone | Chat bubble
+          TOP-RIGHT UTILITY ICONS (Avatar | Settings | Camera | Phone — NO CHAT)
          ========================================================================= */}
-      <div className="pointer-events-auto fixed top-3 right-3 sm:top-4 sm:right-4 pt-safe flex flex-col items-end gap-2.5 sm:gap-3">
-        {/* Row 1: Emoji Face | Settings Gear | Camera */}
+      <div className="pointer-events-auto fixed top-3 right-3 sm:top-4 sm:right-4 pt-safe flex flex-col items-end gap-2 sm:gap-2.5">
+        {/* Row 1: Character/Avatar | Settings Gear | Camera View */}
         <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
-            aria-label="Emotes and reactions"
-            onClick={() => showNotice('Emotes Ready')}
-            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center opacity-85 transition-transform active:scale-90 hover:opacity-100"
+            aria-label="Driver avatar status"
+            onClick={() => showNotice(`${stats.vehicleLabel} · Driver Active`)}
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
-            <img src="/hud/cpm_top_emoji.png" alt="Emoji" className="h-full w-full object-contain pointer-events-none" />
+            {/* Circular character/avatar outline */}
+            <svg viewBox="0 0 26 26" className="h-6 w-6" fill="none">
+              <circle cx="13" cy="12.5" r="9" stroke="currentColor" strokeWidth="1.7" />
+              <circle cx="10.2" cy="10.8" r="1.1" fill="currentColor" />
+              <circle cx="15.8" cy="10.8" r="1.1" fill="currentColor" />
+              <path d="M9.7 14.7C10.8 16.2 15.2 16.2 16.3 14.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <rect x="4.5" y="18.2" width="4.2" height="3.2" rx="0.8" stroke="currentColor" strokeWidth="1.3" fill="rgba(15,23,42,0.45)" />
+            </svg>
           </button>
 
           <button
             type="button"
             aria-label="Drive settings"
             onClick={() => setHudModal((m) => (m === 'settings' ? null : 'settings'))}
-            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center opacity-85 transition-transform active:scale-90 hover:opacity-100"
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
-            <img src="/hud/cpm_top_settings.png" alt="Settings" className="h-full w-full object-contain pointer-events-none" />
+            {/* Crisp Settings Gear outline */}
+            <svg viewBox="0 0 26 26" className="h-6 w-6" fill="none">
+              <circle cx="13" cy="13" r="3.4" stroke="currentColor" strokeWidth="1.8" />
+              <path
+                d="M11.6 3.5H14.4L15 6.1C15.7 6.3 16.4 6.6 17 7L19.3 5.5L21.3 7.5L19.8 9.8C20.2 10.4 20.5 11.1 20.7 11.8L23.3 12.4V15.2L20.7 15.8C20.5 16.5 20.2 17.2 19.8 17.8L21.3 20.1L19.3 22.1L17 20.6C16.4 21 15.7 21.3 15 21.5L14.4 24.1H11.6L11 21.5C10.3 21.3 9.6 21 9 20.6L6.7 22.1L4.7 20.1L6.2 17.8C5.8 17.2 5.5 16.5 5.3 15.8L2.7 15.2V12.4L5.3 11.8C5.5 11.1 5.8 10.4 6.2 9.8L4.7 7.5L6.7 5.5L9 7C9.6 6.6 10.3 6.3 11 6.1L11.6 3.5Z"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
 
           <button
@@ -412,75 +662,105 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               onTouchChange({ driveCameraIdx: next });
               showNotice(next === 0 ? 'Chase Camera' : next === 1 ? 'Far Chase' : 'Driver POV');
             }}
-            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center opacity-85 transition-transform active:scale-90 hover:opacity-100"
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
-            <img src="/hud/cpm_top_camera.png" alt="Camera" className="h-full w-full object-contain pointer-events-none" />
+            {/* Camera with twin reels & lens */}
+            <svg viewBox="0 0 28 24" className="h-6 w-7" fill="none">
+              <circle cx="8.5" cy="7.5" r="3.1" stroke="currentColor" strokeWidth="1.6" />
+              <circle cx="15.5" cy="7.5" r="3.1" stroke="currentColor" strokeWidth="1.6" />
+              <rect x="4.5" y="10.8" width="14.5" height="9.2" rx="2.2" stroke="currentColor" strokeWidth="1.7" />
+              <path d="M19 13.2L24.5 10.8V19.6L19 17.2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+            </svg>
           </button>
         </div>
 
-        {/* Row 2: Smartphone Icon */}
+        {/* Row 2: Phone / Device Icon directly under camera */}
         <div className="flex items-center">
           <button
             type="button"
-            aria-label="Smartphone"
+            aria-label="Player smartphone"
             onClick={() => setHudModal((m) => (m === 'phone' ? null : 'phone'))}
-            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center opacity-85 transition-transform active:scale-90 hover:opacity-100"
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
-            <img src="/hud/cpm_top_phone.png" alt="Phone" className="h-full w-full object-contain pointer-events-none" />
-          </button>
-        </div>
-
-        {/* Row 3: Circular Chat Speech Bubble */}
-        <div className="flex items-center pt-2 sm:pt-3">
-          <button
-            type="button"
-            aria-label="Toggle chat"
-            onClick={onToggleVoices}
-            className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center opacity-90 transition-transform active:scale-90 hover:opacity-100"
-          >
-            <img src="/hud/cpm_top_chat.png" alt="Chat" className="h-full w-full object-contain pointer-events-none" />
+            <svg viewBox="0 0 22 28" className="h-6 w-6" fill="none">
+              <rect x="4.5" y="2.5" width="13" height="23" rx="2.4" stroke="currentColor" strokeWidth="1.8" />
+              <line x1="9" y1="5.2" x2="13" y2="5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="8.2" y1="22.5" x2="13.8" y2="22.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
           </button>
         </div>
       </div>
 
-      {/* Transient notice banner */}
+      {/* Transient HUD notice pill */}
       {hudNotice && (
-        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 rounded border border-white/20 bg-black/75 px-3 py-1 text-xs font-semibold tracking-wide text-white shadow">
+        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 rounded border border-white/25 bg-black/65 px-3 py-1 text-xs font-semibold tracking-wide text-white shadow backdrop-blur-sm">
           {hudNotice}
         </div>
       )}
 
       {/* =========================================================================
-          BOTTOM CPM CLUSTER: Exact Steer Wheel + Tachometer + Keys + Pedals + (S)
+          BOTTOM TRANSPARENT DRIVING HUD OVERLAY
          ========================================================================= */}
       {!stats.freeCam && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-2 sm:bottom-3 pb-safe flex items-end justify-between px-2 sm:px-4">
-          {/* BOTTOM-LEFT: STEERING WHEEL + FLANKING BUTTONS (<, >, Low, High, Pill) */}
-          <div className="pointer-events-auto flex flex-col items-center">
+        <div className="pointer-events-none fixed inset-x-0 bottom-2 sm:bottom-3 pb-safe flex flex-wrap sm:flex-nowrap items-end justify-between px-2 sm:px-4 gap-x-1.5 gap-y-2 sm:gap-3">
+          {/* ---------------------------------------------------------------------
+              BOTTOM-LEFT: STEERING WHEEL + TURN SIGNALS + HEADLIGHTS + BOTTOM PILL
+             --------------------------------------------------------------------- */}
+          <div className="pointer-events-auto order-2 sm:order-1 flex flex-col items-center shrink-0">
             <div className="relative flex items-center justify-center">
-              {/* Top-Left (<) Steer Left Button */}
+              {/* Top-Left Turn Signal Arrow Button (<=) */}
               <button
                 type="button"
-                aria-label="Steer Left"
-                onPointerDown={() => onTouchChange({ steer: -0.85 })}
-                onPointerUp={() => onTouchChange({ steer: 0 })}
-                className="absolute -top-1.5 -left-1.5 sm:-top-2 sm:-left-2 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90"
+                aria-label="Left turn signal"
+                aria-pressed={leftSignal || hazardOn}
+                onClick={handleToggleLeftSignal}
+                className={`absolute -top-1 -left-1.5 sm:-top-1.5 sm:-left-2 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                  leftLampLit
+                    ? 'border-amber-400 bg-amber-500/35 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
+                    : leftSignal
+                      ? 'border-amber-400/75 bg-amber-500/15 text-amber-200'
+                      : 'border-white/55 bg-black/25 text-white/90 hover:border-white/85'
+                }`}
               >
-                <img src="/hud/cpm_btn_steer_left.png" alt="Steer Left" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 sm:h-5 sm:w-5" fill="none">
+                  <path
+                    d="M11 6.5L5.2 12L11 17.5V14.2H18.5V9.8H11V6.5Z"
+                    fill="currentColor"
+                    fillOpacity={leftLampLit ? '0.95' : '0.35'}
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
 
-              {/* Top-Right (>) Steer Right Button */}
+              {/* Top-Right Turn Signal Arrow Button (=>) */}
               <button
                 type="button"
-                aria-label="Steer Right"
-                onPointerDown={() => onTouchChange({ steer: 0.85 })}
-                onPointerUp={() => onTouchChange({ steer: 0 })}
-                className="absolute -top-1.5 -right-1.5 sm:-top-2 sm:-right-2 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90"
+                aria-label="Right turn signal"
+                aria-pressed={rightSignal || hazardOn}
+                onClick={handleToggleRightSignal}
+                className={`absolute -top-1 -right-1.5 sm:-top-1.5 sm:-right-2 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                  rightLampLit
+                    ? 'border-amber-400 bg-amber-500/35 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
+                    : rightSignal
+                      ? 'border-amber-400/75 bg-amber-500/15 text-amber-200'
+                      : 'border-white/55 bg-black/25 text-white/90 hover:border-white/85'
+                }`}
               >
-                <img src="/hud/cpm_btn_steer_right.png" alt="Steer Right" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 sm:h-5 sm:w-5" fill="none">
+                  <path
+                    d="M13 6.5L18.8 12L13 17.5V14.2H5.5V9.8H13V6.5Z"
+                    fill="currentColor"
+                    fillOpacity={rightLampLit ? '0.95' : '0.35'}
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
 
-              {/* Exact Rotatable CPM Steering Wheel from Supabase Image */}
+              {/* Crisp Transparent Metallic Vector Steering Wheel */}
               <div
                 ref={wheelRef}
                 role="slider"
@@ -492,229 +772,805 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 onPointerUp={handleWheelPointerUp}
                 onPointerCancel={handleWheelPointerUp}
                 onLostPointerCapture={handleWheelPointerUp}
-                className="relative h-[126px] w-[126px] sm:h-[154px] sm:w-[154px] md:h-[168px] md:w-[168px] cursor-grab active:cursor-grabbing touch-none select-none"
+                className="relative h-[120px] w-[120px] sm:h-[150px] sm:w-[150px] md:h-[168px] md:w-[168px] cursor-grab active:cursor-grabbing touch-none select-none"
               >
-                <div ref={wheelInnerRef} className="h-full w-full will-change-transform flex items-center justify-center">
-                  <img
-                    src="/hud/cpm_wheel.png"
-                    alt="Steering Wheel"
-                    className="h-full w-full object-contain pointer-events-none drop-shadow-[0_0_10px_rgba(255,255,255,0.45)]"
-                  />
+                <div
+                  ref={wheelInnerRef}
+                  className="h-full w-full will-change-transform flex items-center justify-center"
+                >
+                  <svg
+                    viewBox="0 0 200 200"
+                    className="h-full w-full pointer-events-none drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]"
+                    fill="none"
+                  >
+                    <defs>
+                      <linearGradient id="hudWheelRim" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
+                        <stop offset="50%" stopColor="rgba(160,168,180,0.14)" />
+                        <stop offset="100%" stopColor="rgba(255,255,255,0.22)" />
+                      </linearGradient>
+                    </defs>
+
+                    {/* Outer & inner rim circles */}
+                    <circle
+                      cx="100"
+                      cy="100"
+                      r="82"
+                      stroke="url(#hudWheelRim)"
+                      strokeWidth="16"
+                    />
+                    <circle
+                      cx="100"
+                      cy="100"
+                      r="90"
+                      stroke="rgba(241,245,249,0.9)"
+                      strokeWidth="2.2"
+                    />
+                    <circle
+                      cx="100"
+                      cy="100"
+                      r="74"
+                      stroke="rgba(226,232,240,0.72)"
+                      strokeWidth="1.7"
+                    />
+
+                    {/* Subtle 12-o'clock double alignment stripe & grip seam markings */}
+                    <line x1="96" y1="10" x2="96" y2="26" stroke="rgba(255,255,255,0.85)" strokeWidth="1.6" />
+                    <line x1="104" y1="10" x2="104" y2="26" stroke="rgba(255,255,255,0.85)" strokeWidth="1.6" />
+                    {/* 2 & 10 o'clock grip seams */}
+                    <line x1="34" y1="45" x2="46" y2="55" stroke="rgba(226,232,240,0.75)" strokeWidth="1.6" />
+                    <line x1="166" y1="45" x2="154" y2="55" stroke="rgba(226,232,240,0.75)" strokeWidth="1.6" />
+                    {/* 4 & 8 o'clock grip seams */}
+                    <line x1="31" y1="149" x2="44" y2="139" stroke="rgba(226,232,240,0.75)" strokeWidth="1.6" />
+                    <line x1="169" y1="149" x2="156" y2="139" stroke="rgba(226,232,240,0.75)" strokeWidth="1.6" />
+
+                    {/* Left & Right horizontal spokes + multi-function thumb button pads */}
+                    <path
+                      d="M 27 83 C 44 83 60 85 72 88 L 72 112 C 58 115 43 116 26 113"
+                      fill="rgba(24,28,36,0.28)"
+                      stroke="rgba(241,245,249,0.88)"
+                      strokeWidth="1.9"
+                      strokeLinejoin="round"
+                    />
+                    <rect
+                      x="36"
+                      y="91"
+                      width="11"
+                      height="16"
+                      rx="2.5"
+                      stroke="rgba(226,232,240,0.8)"
+                      strokeWidth="1.5"
+                      fill="rgba(255,255,255,0.08)"
+                    />
+                    <rect
+                      x="51"
+                      y="91"
+                      width="11"
+                      height="16"
+                      rx="2.5"
+                      stroke="rgba(226,232,240,0.8)"
+                      strokeWidth="1.5"
+                      fill="rgba(255,255,255,0.08)"
+                    />
+
+                    <path
+                      d="M 173 83 C 156 83 140 85 128 88 L 128 112 C 142 115 157 116 174 113"
+                      fill="rgba(24,28,36,0.28)"
+                      stroke="rgba(241,245,249,0.88)"
+                      strokeWidth="1.9"
+                      strokeLinejoin="round"
+                    />
+                    <rect
+                      x="138"
+                      y="91"
+                      width="11"
+                      height="16"
+                      rx="2.5"
+                      stroke="rgba(226,232,240,0.8)"
+                      strokeWidth="1.5"
+                      fill="rgba(255,255,255,0.08)"
+                    />
+                    <rect
+                      x="153"
+                      y="91"
+                      width="11"
+                      height="16"
+                      rx="2.5"
+                      stroke="rgba(226,232,240,0.8)"
+                      strokeWidth="1.5"
+                      fill="rgba(255,255,255,0.08)"
+                    />
+
+                    {/* Bottom V-Spoke */}
+                    <path
+                      d="M 80 123 L 86 172 M 120 123 L 114 172"
+                      stroke="rgba(241,245,249,0.88)"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M 89 127 L 93 166 L 107 166 L 111 127"
+                      stroke="rgba(226,232,240,0.7)"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+
+                    {/* Center Horn Hub & Emblem */}
+                    <circle
+                      cx="100"
+                      cy="100"
+                      r="31"
+                      fill="rgba(24,28,36,0.34)"
+                      stroke="rgba(248,250,252,0.92)"
+                      strokeWidth="2.1"
+                    />
+                    <circle
+                      cx="100"
+                      cy="100"
+                      r="20"
+                      stroke="rgba(226,232,240,0.82)"
+                      strokeWidth="1.6"
+                    />
+                    <circle
+                      cx="100"
+                      cy="100"
+                      r="4.5"
+                      stroke="rgba(241,245,249,0.9)"
+                      strokeWidth="1.5"
+                      fill="rgba(255,255,255,0.18)"
+                    />
+                    <path
+                      d="M 83 96 L 96 98 M 117 96 L 104 98 M 100 105 L 100 119"
+                      stroke="rgba(241,245,249,0.85)"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </div>
               </div>
 
               {/* Bottom-Left Low Beam Headlight Button */}
               <button
                 type="button"
-                aria-label="Low Beam"
+                aria-label="Low beam headlights"
+                aria-pressed={lowBeam}
                 onClick={handleToggleLowBeam}
-                className={`absolute -bottom-1 -left-1 sm:-bottom-1.5 sm:-left-1.5 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90 ${
-                  lowBeam ? 'brightness-125 drop-shadow-[0_0_8px_rgba(52,211,153,0.85)]' : ''
+                className={`absolute -bottom-1 -left-1.5 sm:-bottom-1.5 sm:-left-2 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                  lowBeam
+                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.8)]'
+                    : 'border-white/50 bg-black/25 text-white/90 hover:border-white/85'
                 }`}
               >
-                <img src="/hud/cpm_btn_low_beam.png" alt="Low Beam" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none">
+                  <path
+                    d="M12.5 7.5C15.8 7.5 17.5 9.3 17.5 12C17.5 14.7 15.8 16.5 12.5 16.5V7.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    fill="currentColor"
+                    fillOpacity={lowBeam ? '0.35' : '0.1'}
+                  />
+                  <line x1="10" y1="8.8" x2="5.5" y2="10.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  <line x1="10" y1="12" x2="5.5" y2="13.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  <line x1="10" y1="15.2" x2="5.5" y2="16.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
               </button>
 
               {/* Bottom-Right High Beam Headlight Button */}
               <button
                 type="button"
-                aria-label="High Beam"
+                aria-label="High beam headlights"
+                aria-pressed={highBeam}
                 onClick={handleToggleHighBeam}
-                className={`absolute -bottom-1 -right-1 sm:-bottom-1.5 sm:-right-1.5 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90 ${
-                  highBeam ? 'brightness-125 drop-shadow-[0_0_8px_rgba(56,189,248,0.85)]' : ''
+                className={`absolute -bottom-1 -right-1.5 sm:-bottom-1.5 sm:-right-2 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                  highBeam
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.85)]'
+                    : 'border-white/50 bg-black/25 text-white/90 hover:border-white/85'
                 }`}
               >
-                <img src="/hud/cpm_btn_high_beam.png" alt="High Beam" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none">
+                  <path
+                    d="M12.5 7.5C15.8 7.5 17.5 9.3 17.5 12C17.5 14.7 15.8 16.5 12.5 16.5V7.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    fill="currentColor"
+                    fillOpacity={highBeam ? '0.35' : '0.1'}
+                  />
+                  <line x1="10" y1="8.8" x2="5.2" y2="8.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  <line x1="10" y1="12" x2="5.2" y2="12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  <line x1="10" y1="15.2" x2="5.2" y2="15.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
               </button>
             </div>
 
-            {/* Under-Wheel Pill: Left Arrow ◁ | Hazard △ | Right Arrow ▷ */}
-            <div className="relative mt-1 flex h-7 sm:h-8 w-28 sm:w-36 items-center justify-center">
-              <img src="/hud/cpm_bottom_pill.png" alt="Signals Pill" className="h-full w-full object-contain pointer-events-none" />
-              {/* Transparent Overlay touch buttons matching the 3 zones */}
-              <div className="absolute inset-0 flex">
-                <button
-                  type="button"
-                  aria-label="Signal Left"
-                  onClick={() => {
-                    setLeftSignal((v) => !v);
-                    setRightSignal(false);
-                  }}
-                  className={`flex-1 rounded-l-full transition-colors ${
-                    leftLampLit ? 'bg-amber-400/40' : 'hover:bg-white/10'
-                  }`}
-                />
-                <button
-                  type="button"
-                  aria-label="Hazard Lights"
-                  onClick={() => setHazardOn((v) => !v)}
-                  className={`flex-1 transition-colors ${
-                    hazardLampLit ? 'bg-amber-400/40' : 'hover:bg-white/10'
-                  }`}
-                />
-                <button
-                  type="button"
-                  aria-label="Signal Right"
-                  onClick={() => {
-                    setRightSignal((v) => !v);
-                    setLeftSignal(false);
-                  }}
-                  className={`flex-1 rounded-r-full transition-colors ${
-                    rightLampLit ? 'bg-amber-400/40' : 'hover:bg-white/10'
-                  }`}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* =========================================================================
-              BOTTOM CENTER-LEFT: TACHOMETER, SPEEDOMETER, 4H & CHASSIS (NO BLACK BOX!)
-             ========================================================================= */}
-          <div className="pointer-events-auto flex items-end">
-            <div className="relative h-[98px] w-[160px] sm:h-[122px] sm:w-[196px] md:h-[136px] md:w-[220px]">
-              {/* Clean Transparent Tachometer, 4H & Chassis graphic directly from user's Supabase image */}
-              <img
-                src="/hud/cpm_tachometer_clean.png"
-                alt="Tachometer Cluster"
-                className="h-full w-full object-contain pointer-events-none"
-              />
-
-              {/* Dynamic Live RPM Needle rotating on top of the dial */}
-              <svg viewBox="0 0 280 174" className="absolute inset-0 h-full w-full pointer-events-none" fill="none">
-                <line
-                  ref={needleRef}
-                  x1="80"
-                  y1="86"
-                  x2="80"
-                  y2="28"
-                  stroke="#ffffff"
-                  strokeWidth="3.4"
-                  strokeLinecap="round"
-                  transform="rotate(-215 80 86)"
-                />
-              </svg>
-
-              {/* Center Gear Badge (S) / (D) / (P) / (R) */}
-              <div className="pointer-events-none absolute left-[24%] sm:left-[25%] top-[45%] -translate-x-1/2 -translate-y-1/2 flex items-center justify-center">
-                <span ref={centerGearBadgeRef} className="font-display text-[11px] sm:text-xs font-black text-white">
-                  {displayGearBadge}
-                </span>
-              </div>
-
-              {/* Live Digital Speed in [ 888 ] box */}
-              <div className="pointer-events-none absolute left-[27%] bottom-[22%] sm:bottom-[23%] flex items-center">
-                <span
-                  ref={speedTextRef}
-                  className="font-mono text-[9px] sm:text-[11px] font-extrabold tracking-widest text-white tabular-nums"
-                >
-                  000
-                </span>
-              </div>
-
-              {/* Live Gear Indicator Number next to speed box */}
-              <div className="pointer-events-none absolute left-[48%] bottom-[20%] sm:bottom-[21%] flex items-center">
-                <span
-                  ref={gearTextRef}
-                  className="font-display text-sm sm:text-base font-black text-white leading-none"
-                >
-                  {stats.gearLabel}
-                </span>
-              </div>
-
-              {/* Interactive Transfer Case (4H) Button over the 4H graphic */}
+            {/* Bottom Signal & Hazard Pill: Left Arrow | Hazard Triangle | Right Arrow */}
+            <div className="mt-1 flex h-7 sm:h-8 w-28 sm:w-36 items-center justify-between rounded-full border border-white/55 bg-black/25 px-1.5 backdrop-blur-[1px] shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
               <button
                 type="button"
-                aria-label={`Drivetrain ${driveTrain}`}
-                onClick={handleCycleDriveTrain}
-                className="absolute right-[3%] top-[30%] h-8 w-8 sm:h-9 sm:w-9 rounded-full transition-transform active:scale-90"
-              />
+                aria-label="Signal Left"
+                onClick={handleToggleLeftSignal}
+                className={`flex h-6 flex-1 items-center justify-center rounded-l-full transition-colors ${
+                  leftLampLit
+                    ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]'
+                    : leftSignal
+                      ? 'text-amber-200/80'
+                      : 'text-white/85 hover:text-white'
+                }`}
+              >
+                <svg viewBox="0 0 20 18" className="h-3.5 w-4" fill="none">
+                  <path
+                    d="M13.5 3L5.5 9L13.5 15V3Z"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinejoin="round"
+                    fill={leftLampLit ? 'currentColor' : 'none'}
+                    fillOpacity="0.45"
+                  />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Hazard Lights"
+                onClick={handleToggleHazard}
+                className={`flex h-6 flex-1 items-center justify-center transition-colors ${
+                  hazardLampLit
+                    ? 'text-red-400 drop-shadow-[0_0_10px_rgba(248,113,113,0.95)]'
+                    : hazardOn
+                      ? 'text-red-300/80'
+                      : 'text-white/85 hover:text-white'
+                }`}
+              >
+                <svg viewBox="0 0 22 20" className="h-4 w-4.5" fill="none">
+                  <path
+                    d="M11 2.5L20 17.5H2L11 2.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                    fill={hazardLampLit ? 'currentColor' : 'none'}
+                    fillOpacity="0.3"
+                  />
+                  <path d="M11 7.2L15.8 15H6.2L11 7.2Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Signal Right"
+                onClick={handleToggleRightSignal}
+                className={`flex h-6 flex-1 items-center justify-center rounded-r-full transition-colors ${
+                  rightLampLit
+                    ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]'
+                    : rightSignal
+                      ? 'text-amber-200/80'
+                      : 'text-white/85 hover:text-white'
+                }`}
+              >
+                <svg viewBox="0 0 20 18" className="h-3.5 w-4" fill="none">
+                  <path
+                    d="M6.5 3L14.5 9L6.5 15V3Z"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinejoin="round"
+                    fill={rightLampLit ? 'currentColor' : 'none'}
+                    fillOpacity="0.45"
+                  />
+                </svg>
+              </button>
             </div>
           </div>
 
-          {/* =========================================================================
-              BOTTOM CENTER-RIGHT: HUMAN | KEY (IGNITION) | HORN | DOOR LOCK
-             ========================================================================= */}
-          <div className="pointer-events-auto flex items-end gap-3 sm:gap-4 pb-2 sm:pb-3">
-            {/* Human Avatar Icon */}
+          {/* ---------------------------------------------------------------------
+              BOTTOM CENTER-LEFT: TRANSPARENT INSTRUMENT CLUSTER & 4H DRIVETRAIN
+             --------------------------------------------------------------------- */}
+          <div className="pointer-events-auto order-1 sm:order-2 basis-auto sm:basis-auto flex items-end shrink-0">
+            <div className="relative h-[96px] w-[172px] sm:h-[128px] sm:w-[228px] md:h-[144px] md:w-[258px]">
+              <svg
+                viewBox="0 0 280 156"
+                className="h-full w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.82)]"
+                fill="none"
+              >
+                {/* Main Tachometer White/Silver Arc (0 .. 7.4) */}
+                <path
+                  d={describeArc(TACH_CX, TACH_CY, TACH_R, TACH_START_DEG, TACH_REDLINE_DEG)}
+                  stroke="rgba(226,232,240,0.88)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                {/* Redline Arc (7.4 .. 9) */}
+                <path
+                  d={describeArc(TACH_CX, TACH_CY, TACH_R, TACH_REDLINE_DEG, TACH_END_DEG)}
+                  stroke="#ef4444"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+
+                {/* Ticks & Numerals 0..9 */}
+                {TACH_TICKS.map((t) => (
+                  <g key={t.key}>
+                    <line
+                      x1={t.x1}
+                      y1={t.y1}
+                      x2={t.x2}
+                      y2={t.y2}
+                      stroke={t.isRed ? '#ef4444' : 'rgba(241,245,249,0.9)'}
+                      strokeWidth={t.isMajor ? '2.1' : '1.2'}
+                      strokeLinecap="round"
+                    />
+                    {t.label !== null && (
+                      <text
+                        x={t.lx}
+                        y={t.ly + 3.2}
+                        textAnchor="middle"
+                        fill={t.isRed ? '#f87171' : '#f8fafc'}
+                        fontSize="10.5"
+                        fontWeight="700"
+                        fontFamily="system-ui, sans-serif"
+                      >
+                        {t.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
+
+                {/* Live Animated Needle (rotates cleanly around TACH_CX, TACH_CY) */}
+                <g ref={needleRef} transform={`rotate(${TACH_START_DEG} ${TACH_CX} ${TACH_CY})`}>
+                  <line
+                    x1={TACH_CX}
+                    y1={TACH_CY - 14}
+                    x2={TACH_CX}
+                    y2={TACH_CY - TACH_R + 7}
+                    stroke="#ffffff"
+                    strokeWidth="2.6"
+                    strokeLinecap="round"
+                  />
+                </g>
+
+                {/* Center Circular Mode Badge (S / D / P / R / N) */}
+                <circle
+                  cx={TACH_CX}
+                  cy={TACH_CY}
+                  r="13.5"
+                  fill="rgba(15,23,42,0.45)"
+                  stroke="rgba(241,245,249,0.9)"
+                  strokeWidth="1.9"
+                />
+                <circle
+                  cx={TACH_CX}
+                  cy={TACH_CY}
+                  r="10.5"
+                  stroke="rgba(203,213,225,0.45)"
+                  strokeWidth="1"
+                />
+                <text
+                  ref={centerGearBadgeRef}
+                  x={TACH_CX}
+                  y={TACH_CY + 4.5}
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize="12.5"
+                  fontWeight="800"
+                  fontFamily="system-ui, sans-serif"
+                >
+                  {displayGearBadge}
+                </text>
+
+                {/* Digital Speed Box [ 000 ] */}
+                <rect
+                  x="61"
+                  y="108"
+                  width="42"
+                  height="15"
+                  rx="2.5"
+                  fill="rgba(148,163,184,0.28)"
+                  stroke="rgba(226,232,240,0.45)"
+                  strokeWidth="0.9"
+                />
+                <text
+                  ref={speedTextRef}
+                  x="82"
+                  y="119.5"
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize="11.5"
+                  fontWeight="800"
+                  letterSpacing="1.6"
+                  fontFamily="ui-monospace, SFMono-Regular, monospace"
+                >
+                  000
+                </text>
+
+                {/* Compact Bottom Fuel / Temp Micro Arc & 70 readout */}
+                <path
+                  d={describeArc(82, 144, 15.5, -75, 42)}
+                  stroke="rgba(226,232,240,0.75)"
+                  strokeWidth="1.8"
+                  strokeDasharray="1.8 1.8"
+                />
+                <path
+                  d={describeArc(82, 144, 15.5, 45, 76)}
+                  stroke="#ef4444"
+                  strokeWidth="2.1"
+                />
+                <path
+                  d="M79 144V136.5H84.5V144M80.5 138.2H83"
+                  stroke="rgba(241,245,249,0.85)"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+
+                {/* Large Gear Indicator + Ladder Ticks */}
+                <text
+                  ref={gearTextRef}
+                  x="133"
+                  y="129"
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize="24"
+                  fontWeight="800"
+                  fontFamily="system-ui, sans-serif"
+                >
+                  {stats.gearLabel.startsWith('D') ? stats.gearLabel.slice(1) : stats.gearLabel}
+                </text>
+                <text
+                  x="133"
+                  y="143"
+                  textAnchor="middle"
+                  fill="rgba(203,213,225,0.75)"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fontFamily="system-ui, sans-serif"
+                >
+                  {Math.round(stats.vehicleHealth)}%
+                </text>
+                {[0, 1, 2, 3, 4, 5, 6].map((tickIdx) => (
+                  <line
+                    key={tickIdx}
+                    x1="150"
+                    y1={108 + tickIdx * 4.5}
+                    x2={tickIdx === 0 || tickIdx === 6 ? '157' : '155'}
+                    y2={108 + tickIdx * 4.5}
+                    stroke={tickIdx === 0 ? '#ef4444' : 'rgba(203,213,225,0.6)'}
+                    strokeWidth="1.2"
+                  />
+                ))}
+
+                {/* Transfer-Case Pattern Diagram (Upper Right of Tachometer) */}
+                <g transform="translate(166, 12)">
+                  <path
+                    d="M 10 34 A 24 24 0 1 1 56 34"
+                    stroke="rgba(226,232,240,0.7)"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="33" cy="31" r="7" fill="rgba(226,232,240,0.82)" />
+                  <path
+                    d="M 22 30 C 26 23 36 22 44 29 M 44 33 C 39 39 28 40 22 33"
+                    stroke="rgba(241,245,249,0.88)"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                  <text x="33" y="8" textAnchor="middle" fill="rgba(241,245,249,0.85)" fontSize="8" fontWeight="700">
+                    H
+                  </text>
+                  <text x="4" y="37" textAnchor="middle" fill="rgba(241,245,249,0.85)" fontSize="7.5" fontWeight="700">
+                    U
+                  </text>
+                  <text x="61" y="37" textAnchor="middle" fill="rgba(241,245,249,0.85)" fontSize="7.5" fontWeight="700">
+                    H
+                  </text>
+                  <text x="33" y="54" textAnchor="middle" fill="rgba(203,213,225,0.75)" fontSize="7.5" fontWeight="700">
+                    L
+                  </text>
+                  <rect x="44" y="42" width="11" height="5" rx="1.2" fill="rgba(203,213,225,0.55)" />
+                  <rect x="44" y="50" width="11" height="5" rx="1.2" fill="rgba(203,213,225,0.55)" />
+                </g>
+
+                {/* Top-Down Vehicle Drivetrain & Turn Signal Status Diagram */}
+                <g transform="translate(174, 82)">
+                  {/* Outer Chassis Silhouette */}
+                  <rect
+                    x="10"
+                    y="2"
+                    width="34"
+                    height="62"
+                    rx="11"
+                    fill="rgba(15,23,42,0.28)"
+                    stroke="rgba(241,245,249,0.88)"
+                    strokeWidth="1.9"
+                  />
+                  {/* Four Corner Wheels */}
+                  <rect
+                    x="5"
+                    y="9"
+                    width="6"
+                    height="14"
+                    rx="2"
+                    fill="rgba(15,23,42,0.6)"
+                    stroke={isFrontDriven ? '#ef4444' : 'rgba(226,232,240,0.85)'}
+                    strokeWidth="1.5"
+                  />
+                  <rect
+                    x="43"
+                    y="9"
+                    width="6"
+                    height="14"
+                    rx="2"
+                    fill="rgba(15,23,42,0.6)"
+                    stroke={isFrontDriven ? '#ef4444' : 'rgba(226,232,240,0.85)'}
+                    strokeWidth="1.5"
+                  />
+                  <rect
+                    x="5"
+                    y="41"
+                    width="6"
+                    height="14"
+                    rx="2"
+                    fill="rgba(15,23,42,0.6)"
+                    stroke={isRearDriven ? '#ef4444' : 'rgba(226,232,240,0.85)'}
+                    strokeWidth="1.5"
+                  />
+                  <rect
+                    x="43"
+                    y="41"
+                    width="6"
+                    height="14"
+                    rx="2"
+                    fill="rgba(15,23,42,0.6)"
+                    stroke={isRearDriven ? '#ef4444' : 'rgba(226,232,240,0.85)'}
+                    strokeWidth="1.5"
+                  />
+
+                  {/* Front Axle + Differential */}
+                  <line
+                    x1="12"
+                    y1="16"
+                    x2="42"
+                    y2="16"
+                    stroke={isFrontDriven ? '#ef4444' : 'rgba(226,232,240,0.6)'}
+                    strokeWidth="1.6"
+                  />
+                  <rect
+                    x="23.5"
+                    y="12"
+                    width="7"
+                    height="8"
+                    rx="1.5"
+                    fill={isFrontDriven ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.12)'}
+                    stroke={isFrontDriven ? '#ef4444' : 'rgba(226,232,240,0.7)'}
+                    strokeWidth="1.2"
+                  />
+
+                  {/* Center Driveshaft + Transfer Case */}
+                  <line
+                    x1="27"
+                    y1="20"
+                    x2="27"
+                    y2="44"
+                    stroke={handbrakeOn ? '#ef4444' : 'rgba(226,232,240,0.65)'}
+                    strokeWidth="1.6"
+                  />
+                  <rect
+                    x="22.5"
+                    y="27"
+                    width="9"
+                    height="10"
+                    rx="1.5"
+                    fill={driveTrain === '4L' || driveTrain === 'AWD' ? 'rgba(239,68,68,0.5)' : 'rgba(239,68,68,0.28)'}
+                    stroke="#ef4444"
+                    strokeWidth="1.3"
+                  />
+
+                  {/* Rear Axle + Differential */}
+                  <line
+                    x1="12"
+                    y1="48"
+                    x2="42"
+                    y2="48"
+                    stroke={isRearDriven ? '#ef4444' : 'rgba(226,232,240,0.6)'}
+                    strokeWidth="1.6"
+                  />
+                  <rect
+                    x="23.5"
+                    y="44"
+                    width="7"
+                    height="8"
+                    rx="1.5"
+                    fill={isRearDriven ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.12)'}
+                    stroke={isRearDriven ? '#ef4444' : 'rgba(226,232,240,0.7)'}
+                    strokeWidth="1.2"
+                  />
+
+                  {/* Blinking Left / Right Amber Corner Dots on Car Status Diagram */}
+                  {leftLampLit && (
+                    <>
+                      <circle cx="11" cy="5" r="2.2" fill="#fbbf24" />
+                      <circle cx="11" cy="59" r="2.2" fill="#fbbf24" />
+                    </>
+                  )}
+                  {rightLampLit && (
+                    <>
+                      <circle cx="43" cy="5" r="2.2" fill="#fbbf24" />
+                      <circle cx="43" cy="59" r="2.2" fill="#fbbf24" />
+                    </>
+                  )}
+                </g>
+              </svg>
+
+              {/* Interactive (4H) Drivetrain Selector Badge */}
+              <button
+                type="button"
+                aria-label={`Drivetrain mode ${driveTrain}`}
+                onClick={handleCycleDriveTrain}
+                className={`absolute right-0 top-[29%] flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-white/65 bg-black/25 font-display text-[10px] sm:text-xs font-extrabold tracking-tight text-white shadow-[0_2px_8px_rgba(0,0,0,0.6)] transition-transform active:scale-90 hover:border-white ${iconBtnShadow}`}
+              >
+                {driveTrain}
+              </button>
+            </div>
+          </div>
+
+          {/* ---------------------------------------------------------------------
+              BOTTOM CENTER-RIGHT: PROFILE | IGNITION KEY | SOUND AUDIO | DOOR LOCK
+             --------------------------------------------------------------------- */}
+          <div className="pointer-events-auto order-1 sm:order-3 flex items-end gap-2 sm:gap-4 pb-1 sm:pb-3 shrink-0">
+            {/* Driver / Profile Toggle */}
             <button
               type="button"
-              aria-label="Player profile"
-              onClick={() => showNotice(`${stats.vehicleLabel} · Driver Ready`)}
-              className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center opacity-85 transition-transform active:scale-90 hover:opacity-100"
+              aria-label="Driver profile and door toggle"
+              onClick={handleToggleDoors}
+              className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+                doorsOpen ? 'text-sky-300' : 'text-white/90 hover:text-white'
+              }`}
             >
-              <img src="/hud/cpm_btn_human.png" alt="Driver" className="h-full w-full object-contain pointer-events-none" />
+              <svg viewBox="0 0 26 28" className="h-7 w-7" fill="none">
+                <circle cx="13" cy="8.5" r="4.6" stroke="currentColor" strokeWidth="2.1" />
+                <path
+                  d="M4.5 24.5C4.5 19.6 8.3 16.5 13 16.5C17.7 16.5 21.5 19.6 21.5 24.5H4.5Z"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </button>
 
-            {/* Ignition Car Key Button: EXACT Key Icon from Supabase link to start/stop engine! */}
+            {/* Ignition Key Toggle (Start / Stop Engine) */}
             <button
               type="button"
-              aria-label={stats.engineState === 'running' ? 'Turn Off Engine' : 'Start Engine (Key)'}
+              aria-label={stats.engineState === 'running' ? 'Turn off ignition' : 'Start engine with key'}
+              aria-pressed={stats.engineState !== 'off'}
               onClick={onToggleIgnition}
-              className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center transition-transform active:scale-90 ${
+              className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
                 stats.engineState === 'running'
-                  ? 'brightness-125 drop-shadow-[0_0_12px_rgba(52,211,153,0.9)]'
+                  ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(52,211,153,0.95)]'
                   : stats.engineState === 'cranking'
-                    ? 'animate-pulse brightness-125 drop-shadow-[0_0_12px_rgba(245,158,11,0.9)]'
-                    : 'opacity-85 hover:opacity-100'
+                    ? 'animate-pulse text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.95)]'
+                    : 'text-white/90 hover:text-white'
               }`}
             >
-              <img src="/hud/cpm_btn_key.png" alt="Car Key" className="h-full w-full object-contain pointer-events-none" />
+              <svg viewBox="0 0 28 28" className="h-7 w-7 sm:h-8 sm:w-8" fill="none">
+                <path
+                  d="M17.2 4.5C20.5 4.5 23.2 7.2 23.2 10.5C23.2 13.8 20.5 16.5 17.2 16.5C15.9 16.5 14.7 16.1 13.8 15.4L6.8 22.4H4V19.6L11.2 12.4C10.9 11.8 10.8 11.2 10.8 10.5C10.8 7.2 13.7 4.5 17.2 4.5Z"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+                <circle cx="18.2" cy="9.5" r="1.8" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M8.5 20.7L10 22.2M10.8 18.4L12.3 19.9" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
             </button>
 
-            {/* Horn Speaker Icon */}
+            {/* Sound / Audio Toggle (Speaker Icon matching IMG_6200) */}
             <button
               type="button"
-              aria-label="Car Horn"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                handleToggleHorn(true);
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                handleToggleHorn(false);
-              }}
-              className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-transform active:scale-90 ${
-                hornActive ? 'brightness-125 drop-shadow-[0_0_8px_rgba(245,158,11,0.9)]' : 'opacity-85 hover:opacity-100'
+              aria-label={audioMuted ? 'Unmute vehicle audio' : 'Mute vehicle audio'}
+              aria-pressed={!audioMuted}
+              onClick={handleToggleSoundAudio}
+              className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+                audioMuted ? 'text-red-300/90' : 'text-white/90 hover:text-white'
               }`}
             >
-              <img src="/hud/cpm_btn_horn.png" alt="Horn" className="h-full w-full object-contain pointer-events-none" />
+              <svg viewBox="0 0 28 26" className="h-7 w-7" fill="none">
+                <path
+                  d="M4.5 9.5H9.2L16.5 4.2V21.8L9.2 16.5H4.5V9.5Z"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                  fill="currentColor"
+                  fillOpacity="0.16"
+                />
+                {!audioMuted ? (
+                  <>
+                    <path d="M20 9.2C21.2 10.8 21.2 15.2 20 16.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    <path d="M22.8 6.8C24.8 9.6 24.8 16.4 22.8 19.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </>
+                ) : (
+                  <line x1="19.5" y1="8.5" x2="24.5" y2="17.5" stroke="#f87171" strokeWidth="2.1" strokeLinecap="round" />
+                )}
+              </svg>
             </button>
 
-            {/* Door Lock / Unlock Icon */}
-            <div className="mb-5 sm:mb-6">
+            {/* Door Lock Toggle (Elevated above/right of Sound) */}
+            <div className="mb-5 sm:mb-7">
               <button
                 type="button"
                 aria-label={doorsLocked ? 'Unlock doors' : 'Lock doors'}
+                aria-pressed={doorsLocked}
                 onClick={handleToggleLock}
-                className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${
-                  doorsLocked ? 'drop-shadow-[0_0_8px_rgba(239,68,68,0.9)]' : 'opacity-85 hover:opacity-100'
+                className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+                  doorsLocked
+                    ? 'text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.9)]'
+                    : 'text-white/90 hover:text-white'
                 }`}
               >
-                <img src="/hud/cpm_btn_lock.png" alt="Lock" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 24 26" className="h-6 w-6" fill="none">
+                  {doorsLocked ? (
+                    <path
+                      d="M7.5 11.5V8.2C7.5 5.6 9.5 3.6 12 3.6C14.5 3.6 16.5 5.6 16.5 8.2V11.5"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                  ) : (
+                    <path
+                      d="M7.5 11.5V8C7.5 5.4 9.5 3.4 12 3.4C14.1 3.4 15.8 4.8 16.3 6.7"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                  )}
+                  <rect
+                    x="5.2"
+                    y="11.5"
+                    width="13.6"
+                    height="10.8"
+                    rx="2.2"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    fill="currentColor"
+                    fillOpacity={doorsLocked ? '0.25' : '0.08'}
+                  />
+                  <circle cx="12" cy="16.9" r="1.4" fill="currentColor" />
+                </svg>
               </button>
             </div>
           </div>
 
-          {/* =========================================================================
-              BOTTOM-RIGHT: HANDBRAKE, WIDE BRAKE PEDAL, CONTOURED GAS PEDAL & (S)
-             ========================================================================= */}
-          <div className="pointer-events-auto relative flex items-end gap-2 sm:gap-3">
-            {/* Handbrake Lever & Wide Horizontal Brake Pedal */}
-            <div className="flex flex-col items-center gap-2">
-              {/* Emergency Handbrake Lever Icon */}
+          {/* ---------------------------------------------------------------------
+              BOTTOM-RIGHT: SHIFTER/HANDBRAKE, BRAKE PEDAL, GAS PEDAL & (S) GEAR
+             --------------------------------------------------------------------- */}
+          <div className="pointer-events-auto order-3 sm:order-4 relative flex items-end gap-2 sm:gap-3 shrink-0">
+            {/* Handbrake / Shifter Lever + Wide Horizontal Brake Pedal */}
+            <div className="flex flex-col items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
-                aria-label="Handbrake"
+                aria-label="Handbrake and parking lever"
+                aria-pressed={handbrakeOn}
                 onClick={handleToggleHandbrake}
-                className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${
-                  handbrakeOn ? 'brightness-125 drop-shadow-[0_0_10px_rgba(239,68,68,0.9)]' : 'opacity-85 hover:opacity-100'
+                className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+                  handbrakeOn
+                    ? 'text-red-400 drop-shadow-[0_0_10px_rgba(248,113,113,0.95)]'
+                    : 'text-white/90 hover:text-white'
                 }`}
               >
-                <img src="/hud/cpm_btn_handbrake.png" alt="Handbrake" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 28 28" className="h-7 w-7" fill="none">
+                  <path
+                    d="M7 22H17.5L15.8 17.5H8.8L7 22Z"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinejoin="round"
+                    fill="currentColor"
+                    fillOpacity="0.25"
+                  />
+                  <path
+                    d="M12.8 17.5L21 7.2C21.6 6.4 22.8 6.4 23.5 7.1L24.5 8.1C25.2 8.8 25.1 10 24.4 10.6L15.2 18.2"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="12.2" cy="19.8" r="1.2" fill="currentColor" />
+                </svg>
               </button>
 
-              {/* Wide Horizontal Rounded Rectangular Brake Pedal */}
+              {/* Wide Horizontal Brake Pedal Outline */}
               <button
                 type="button"
                 aria-label="Brake pedal"
@@ -737,73 +1593,108 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   setBrakePressed(false);
                   onTouchChange({ brake: false });
                 }}
-                className={`flex h-12 w-20 sm:h-14 sm:w-24 items-center justify-center transition-transform active:scale-95 touch-none ${
-                  brakePressed ? 'scale-95 brightness-125 drop-shadow-[0_0_12px_rgba(239,68,68,0.7)]' : 'opacity-85 hover:opacity-100'
+                className={`flex h-12 w-[72px] sm:h-14 sm:w-[92px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
+                  brakePressed
+                    ? 'scale-95 text-red-400 drop-shadow-[0_0_14px_rgba(248,113,113,0.85)]'
+                    : 'text-slate-200/90 hover:text-white'
                 }`}
               >
-                <img src="/hud/cpm_pedal_brake.png" alt="Brake Pedal" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 96 58" className="h-full w-full pointer-events-none" fill="none">
+                  <path
+                    d="M10 10C10 6.7 12.7 4 16 4H80C83.3 4 86 6.7 86 10L82 46C81.6 49.8 78.4 53 74.5 53H21.5C17.6 53 14.4 49.8 14 46L10 10Z"
+                    fill={brakePressed ? 'rgba(239,68,68,0.22)' : 'rgba(20,24,32,0.22)'}
+                    stroke="currentColor"
+                    strokeWidth="4.2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M18 12H78L75 45H21L18 12Z"
+                    stroke="currentColor"
+                    strokeOpacity="0.45"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             </div>
 
-            {/* Tall Vertical Contoured Gas Pedal & Floating (S) Gear Button */}
+            {/* Tall Contoured Accelerator Pedal + Circular (S) Gear/Mode Button */}
             <div className="relative flex flex-col items-center">
-              {/* Floating (S) / (D) / (P) / (R) Gear Selector Button (upper right above gas pedal) */}
-              <div className="absolute -top-12 sm:-top-14 right-2 z-20 flex flex-col items-center">
-                {/* Expandable Gear Rail (P, R, N, D, S) */}
+              {/* Circular (S) Gear / Drive Mode Button above Gas Pedal */}
+              <div className="absolute -top-12 sm:-top-14 right-1 sm:right-2 z-20 flex flex-col items-center">
                 {gearRailOpen && (
-                  <div className="mb-1 flex flex-col items-center rounded-xl border-2 border-white/85 bg-black/85 p-1 shadow-2xl backdrop-blur-sm animate-in fade-in slide-in-from-bottom-2">
-                    {(['P', 'R', 'N', 'D'] as const).map((g) => {
-                      const isCur = gear === g && (!sportActive || g !== 'D');
+                  <div className="mb-1.5 flex flex-col items-center gap-1 rounded-xl border border-white/45 bg-slate-950/80 p-1.5 shadow-2xl backdrop-blur-md">
+                    {/* Easy Step Up / Step Down Shifter Buttons */}
+                    <div className="flex w-full items-center justify-between gap-1 border-b border-white/15 pb-1">
+                      <button
+                        type="button"
+                        aria-label="Shift gear up"
+                        onClick={() => handleStepGear(1)}
+                        className="flex h-7 flex-1 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 active:scale-95"
+                      >
+                        <ChevronUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Shift gear down"
+                        onClick={() => handleStepGear(-1)}
+                        className="flex h-7 flex-1 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 active:scale-95"
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {/* Direct Drive Modes: S / D / N / R / P */}
+                    {(
+                      [
+                        { kind: 'mode', gear: 'D', sport: true, label: 'S' },
+                        { kind: 'mode', gear: 'D', sport: false, label: 'D' },
+                        { kind: 'mode', gear: 'N', sport: false, label: 'N' },
+                        { kind: 'mode', gear: 'R', sport: false, label: 'R' },
+                        { kind: 'mode', gear: 'P', sport: false, label: 'P' },
+                      ] as const
+                    ).map((item) => {
+                      const isCur =
+                        gear === item.gear &&
+                        (item.gear !== 'D' || sportActive === item.sport);
                       return (
                         <button
-                          key={g}
+                          key={item.label}
                           type="button"
-                          onClick={() => {
-                            if (g === 'D') setSportActive(false);
-                            handleSelectGear(g);
-                          }}
-                          className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg font-display text-sm font-black transition-colors ${
+                          onClick={() => applyDriveStep(item)}
+                          className={`flex h-7 w-11 items-center justify-center rounded-lg font-display text-xs font-black transition-colors ${
                             isCur
-                              ? 'bg-red-500 text-white'
-                              : 'text-white/80 hover:bg-white/20'
+                              ? item.sport
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-red-500 text-white'
+                              : 'text-white/85 hover:bg-white/15'
                           }`}
                         >
-                          {g}
+                          {item.label}
                         </button>
                       );
                     })}
-                    {/* Sport (S) Option on Gear Rail */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSportActive(true);
-                        handleSelectGear('D');
-                      }}
-                      className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg font-display text-sm font-black transition-colors ${
-                        gear === 'D' && sportActive
-                          ? 'bg-amber-500 text-black'
-                          : 'text-white/80 hover:bg-white/20'
-                      }`}
-                    >
-                      S
-                    </button>
                   </div>
                 )}
 
-                {/* Floating Circular Gear Button directly from Supabase image */}
                 <button
                   type="button"
-                  aria-label="Gear Selector"
+                  aria-label="Drive mode and gear selector"
+                  aria-expanded={gearRailOpen}
                   onClick={() => setGearRailOpen((v) => !v)}
-                  className={`flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center transition-transform active:scale-90 ${
-                    gearRailOpen ? 'scale-110 drop-shadow-[0_0_10px_rgba(56,189,248,0.9)]' : 'opacity-90 hover:opacity-100'
+                  className={`flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-bold transition-all active:scale-90 ${iconBtnShadow} ${
+                    gearRailOpen
+                      ? 'scale-105 border-sky-300 bg-sky-500/25 text-white shadow-[0_0_12px_rgba(56,189,248,0.85)]'
+                      : sportActive && gear === 'D'
+                        ? 'border-white/85 bg-black/25 text-white hover:border-white'
+                        : 'border-amber-300/85 bg-black/25 text-amber-200 hover:border-white'
                   }`}
                 >
-                  <img src="/hud/cpm_btn_gear_s.png" alt="Gear S" className="h-full w-full object-contain pointer-events-none" />
+                  {displayGearBadge}
                 </button>
               </div>
 
-              {/* Tall Ergonomic Gas Accelerator Pedal directly from Supabase image */}
+              {/* Tall Contoured Gas / Accelerator Pedal Outline */}
               <button
                 type="button"
                 aria-label="Accelerator pedal"
@@ -814,7 +1705,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   if (stats.engineState === 'off') {
                     showNotice('Tap KEY icon to start engine');
                   } else if (gear === 'P') {
-                    showNotice('In PARK (P) — Tap (S)/(D) to drive');
+                    showNotice('In PARK (P) — Tap (S) to shift');
                   }
                   setThrottlePressed(true);
                   onTouchChange({ throttle: 1 });
@@ -832,11 +1723,28 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   setThrottlePressed(false);
                   onTouchChange({ throttle: 0 });
                 }}
-                className={`flex h-24 w-14 sm:h-28 sm:w-16 items-center justify-center transition-transform active:scale-95 touch-none ${
-                  throttlePressed ? 'scale-95 brightness-125 drop-shadow-[0_0_12px_rgba(52,211,153,0.7)]' : 'opacity-85 hover:opacity-100'
+                className={`flex h-[88px] w-[50px] sm:h-[108px] sm:w-[60px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
+                  throttlePressed
+                    ? 'scale-95 text-emerald-300 drop-shadow-[0_0_14px_rgba(52,211,153,0.85)]'
+                    : 'text-slate-200/90 hover:text-white'
                 }`}
               >
-                <img src="/hud/cpm_pedal_gas.png" alt="Gas Pedal" className="h-full w-full object-contain pointer-events-none" />
+                <svg viewBox="0 0 64 114" className="h-full w-full pointer-events-none" fill="none">
+                  <path
+                    d="M21 6C21 4 22.8 3 25 3H51C55.4 3 59 6.6 59 11V103C59 107.4 55.4 111 51 111H13C8.6 111 5 107.4 5 103V44C5 40 7.2 35.5 11.5 31.8C16.2 27.6 19.5 23.5 20.5 18L21 6Z"
+                    fill={throttlePressed ? 'rgba(52,211,153,0.22)' : 'rgba(20,24,32,0.22)'}
+                    stroke="currentColor"
+                    strokeWidth="4.2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M27 11H51V102H13V45C13 42 15 39 19 35.5C23.8 31.5 26.5 26 27 19V11Z"
+                    stroke="currentColor"
+                    strokeOpacity="0.4"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             </div>
           </div>
@@ -865,10 +1773,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         </div>
       )}
 
-      {/* Settings / Menu Modal */}
+      {/* Settings / Menu / Smartphone Modal */}
       {hudModal && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
           onClick={() => setHudModal(null)}
         >
           <div
@@ -897,8 +1805,30 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               <div className="rounded border border-white/10 bg-white/5 px-3 py-2">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400">Current Vehicle</p>
                 <p className="font-display font-bold text-white">{stats.vehicleLabel}</p>
-                <p className="mt-0.5 text-[11px] text-slate-400">Hull Health: {stats.vehicleHealth}%</p>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  Hull Health: {stats.vehicleHealth}% · Drivetrain: {driveTrain}
+                </p>
               </div>
+
+              {hudModal === 'phone' && (
+                <button
+                  type="button"
+                  onPointerDown={() => handleToggleHorn(true)}
+                  onPointerUp={() => handleToggleHorn(false)}
+                  onPointerCancel={() => handleToggleHorn(false)}
+                  onPointerLeave={() => handleToggleHorn(false)}
+                  className={`flex w-full items-center justify-between rounded border px-3 py-2.5 transition-colors ${
+                    hornActive
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                      : 'border-white/15 bg-white/5 hover:bg-white/10'
+                  }`}
+                >
+                  <span>Hold for Car Horn</span>
+                  <span className="font-display text-xs font-bold uppercase text-amber-300">
+                    {hornActive ? 'Beep!' : 'Horn'}
+                  </span>
+                </button>
+              )}
 
               {stats.vehicleHealth < 100 && (
                 <button
@@ -919,19 +1849,19 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
               <button
                 type="button"
-                onClick={onToggleVoices}
+                onClick={handleToggleSoundAudio}
                 className="flex w-full items-center justify-between rounded border border-white/15 bg-white/5 px-3 py-2.5 hover:bg-white/10"
               >
                 <span className="flex items-center gap-2">
-                  {stats.voicesEnabled ? (
+                  {!audioMuted ? (
                     <Volume2 className="h-4 w-4 text-sky-400" />
                   ) : (
                     <VolumeX className="h-4 w-4 text-slate-400" />
                   )}
-                  Ambient Audio
+                  Vehicle & World Audio
                 </span>
                 <span className="font-display text-xs font-bold uppercase text-sky-300">
-                  {stats.voicesEnabled ? 'On' : 'Off'}
+                  {!audioMuted ? 'On' : 'Muted'}
                 </span>
               </button>
 

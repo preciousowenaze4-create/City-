@@ -56,6 +56,8 @@ export interface PlayerVehicleInstance {
     braking: boolean,
     engineRunning?: boolean,
     reversing?: boolean,
+    leftSignalBlink?: boolean,
+    rightSignalBlink?: boolean,
   ) => void;
   setDoorsOpen: (open: boolean) => void;
   setHoodOpen: (open: boolean) => void;
@@ -536,19 +538,24 @@ export async function createPlayerVehicleInstance(
   let bootCurrent = 0;
 
   // Collect real car lens materials (no fake floating light spheres!)
-  // Note: Object_81 & Object_105 are side-mirror indicators — kept OFF because app has no side-light toggle
+  // Side-mirror & corner turn indicators stay dark unless left/right/hazard blinker pulses
   const frontLightUniform = { value: new THREE.Color(0x000000) };
   const rearLightUniform = { value: new THREE.Color(0x000000) };
+  const leftTurnUniform = { value: 0 };
+  const rightTurnUniform = { value: 0 };
   const frontLightMats: THREE.MeshStandardMaterial[] = [];
   const trunkRearMats: THREE.MeshStandardMaterial[] = [];
   const brakeLightMats: THREE.MeshStandardMaterial[] = [];
   const tailGlassMats: THREE.MeshStandardMaterial[] = [];
+  const leftTurnMats: THREE.MeshStandardMaterial[] = [];
+  const rightTurnMats: THREE.MeshStandardMaterial[] = [];
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     const nodeName = (obj.name || '').toLowerCase();
     const box = new THREE.Box3().setFromObject(mesh);
+    const centerX = box.isEmpty() ? 0 : (box.min.x + box.max.x) * 0.5;
     const centerZ = box.isEmpty() ? 0 : (box.min.z + box.max.z) * 0.5;
     const spanZ = box.isEmpty() ? 0 : box.max.z - box.min.z;
 
@@ -560,10 +567,15 @@ export async function createPlayerVehicleInstance(
       const matName = (std.name || '').toLowerCase();
 
       if (matName === 'lighta') {
-        // Side mirror lights (Object_81 / Object_105, small span near doors) stay completely OFF
+        // Side mirror indicators (Object_81 / Object_105, small span near doors) stay OFF until blinking
         if (nodeName === 'object_81' || nodeName === 'object_105' || (spanZ < 0.45 && Math.abs(centerZ) < 0.8)) {
           std.emissive.setHex(0x000000);
           std.emissiveIntensity = 0;
+          if (centerX < 0) {
+            if (!leftTurnMats.includes(std)) leftTurnMats.push(std);
+          } else {
+            if (!rightTurnMats.includes(std)) rightTurnMats.push(std);
+          }
           continue;
         }
         // Object_57 holds BOTH front headlights (model local z > 0.5) & rear LED blades (local z < -0.5)
@@ -577,19 +589,21 @@ export async function createPlayerVehicleInstance(
           splitMat.onBeforeCompile = (shader) => {
             shader.uniforms.uFrontLightGlow = frontLightUniform;
             shader.uniforms.uRearLightGlow = rearLightUniform;
+            shader.uniforms.uLeftTurn = leftTurnUniform;
+            shader.uniforms.uRightTurn = rightTurnUniform;
             shader.vertexShader = shader.vertexShader
               .replace(
                 '#include <common>',
-                '#include <common>\nvarying float vLightCarZ;',
+                '#include <common>\nvarying float vLightCarZ;\nvarying float vLightCarX;',
               )
               .replace(
                 '#include <begin_vertex>',
-                '#include <begin_vertex>\nvLightCarZ = position.z;',
+                '#include <begin_vertex>\nvLightCarZ = position.z;\nvLightCarX = position.x;',
               );
             shader.fragmentShader = shader.fragmentShader
               .replace(
                 '#include <common>',
-                '#include <common>\nvarying float vLightCarZ;\nuniform vec3 uFrontLightGlow;\nuniform vec3 uRearLightGlow;',
+                '#include <common>\nvarying float vLightCarZ;\nvarying float vLightCarX;\nuniform vec3 uFrontLightGlow;\nuniform vec3 uRearLightGlow;\nuniform float uLeftTurn;\nuniform float uRightTurn;',
               )
               .replace(
                 '#include <emissivemap_fragment>',
@@ -598,10 +612,13 @@ export async function createPlayerVehicleInstance(
                   totalEmissiveRadiance *= emissiveColor.rgb;
                 #endif
                 vec3 zoneGlow = vLightCarZ > 0.45 ? uFrontLightGlow : (vLightCarZ < -0.45 ? uRearLightGlow : vec3(0.0));
-                totalEmissiveRadiance *= zoneGlow;`,
+                float isOuterEdge = step(0.55, abs(vLightCarX));
+                float turnSide = vLightCarX > 0.55 ? uLeftTurn : (vLightCarX < -0.55 ? uRightTurn : 0.0);
+                vec3 turnGlow = vec3(3.6, 1.55, 0.08) * (turnSide * isOuterEdge);
+                totalEmissiveRadiance = totalEmissiveRadiance * zoneGlow + turnGlow;`,
               );
           };
-          splitMat.customProgramCacheKey = () => 'bmw_lighta_split_v1';
+          splitMat.customProgramCacheKey = () => 'bmw_lighta_split_v2';
           if (Array.isArray(mesh.material)) {
             mesh.material[idx] = splitMat;
           } else {
@@ -660,6 +677,8 @@ export async function createPlayerVehicleInstance(
     braking: boolean,
     engineRunning = false,
     reversing = false,
+    leftSignalBlink = false,
+    rightSignalBlink = false,
   ) => {
     const headlightsOn = lowBeam || highBeam;
     const beamIntensity = highBeam ? 125 : lowBeam ? 60 : 0;
@@ -682,6 +701,18 @@ export async function createPlayerVehicleInstance(
     const rearHex = reversing && !braking ? 0xf8fafc : 0xff1a1a;
     rearLightUniform.value.setHex(rearMult > 0 ? rearHex : 0x000000).multiplyScalar(rearMult);
 
+    leftTurnUniform.value = leftSignalBlink ? 1 : 0;
+    rightTurnUniform.value = rightSignalBlink ? 1 : 0;
+
+    for (const mat of leftTurnMats) {
+      mat.emissive.setHex(leftSignalBlink ? 0xff9500 : 0x000000);
+      mat.emissiveIntensity = leftSignalBlink ? 4.2 : 0;
+    }
+    for (const mat of rightTurnMats) {
+      mat.emissive.setHex(rightSignalBlink ? 0xff9500 : 0x000000);
+      mat.emissiveIntensity = rightSignalBlink ? 4.2 : 0;
+    }
+
     for (const mat of frontLightMats) {
       mat.emissive.setHex(frontMult > 0 ? 0xfff8eb : 0x000000);
       mat.emissiveIntensity = frontMult;
@@ -700,7 +731,7 @@ export async function createPlayerVehicleInstance(
     }
   };
 
-  setLights(false, false, false, false, false);
+  setLights(false, false, false, false, false, false, false);
 
   const _qDelta = new THREE.Quaternion();
   const _euler = new THREE.Euler();

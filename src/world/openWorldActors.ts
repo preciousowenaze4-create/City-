@@ -8,6 +8,7 @@ import {
   type PlayerVehicleInstance,
 } from './playerVehicleManager';
 import type {
+  DriveTrainMode,
   EngineIgnitionState,
   GearMode,
   VehicleCapabilities,
@@ -29,6 +30,10 @@ export interface TouchControlInput {
   driveCameraIdx: number; // 0 chase, 1 far chase, 2 hood view
   lowBeam: boolean;
   highBeam: boolean;
+  leftSignal: boolean;
+  rightSignal: boolean;
+  hazard: boolean;
+  driveTrain: DriveTrainMode;
   doorsOpen: boolean;
   hoodOpen: boolean;
   bootOpen: boolean;
@@ -628,13 +633,18 @@ export async function createOpenWorldActors(options: {
         shockOffsets,
       });
 
-      // Update real Headlights + Taillights + Brake Lights + Reverse Lights + Doors/Hood/Boot
+      // Update real Headlights + Taillights + Brake Lights + Reverse Lights + Turn Signals + Doors/Hood/Boot
+      const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
+      const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;
+      const rightBlink = (touch.rightSignal || touch.hazard) && signalPulse;
       activeVehicle.setLights(
         touch.lowBeam,
         touch.highBeam,
         brakeInput || handbrakeInput,
         engineRunning,
         activeGear === 'R',
+        leftBlink,
+        rightBlink,
       );
 
       if (touch.doorsOpen !== carState.doorsOpen) {

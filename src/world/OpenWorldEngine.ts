@@ -190,6 +190,10 @@ export class OpenWorldEngine {
     driveCameraIdx: 0,
     lowBeam: false,
     highBeam: false,
+    leftSignal: false,
+    rightSignal: false,
+    hazard: false,
+    driveTrain: '4H',
     doorsOpen: false,
     hoodOpen: false,
     bootOpen: false,
@@ -421,6 +425,9 @@ export class OpenWorldEngine {
       this.touchControl.handbrake = false;
       this.touchControl.throttle = 0;
       this.touchControl.brake = false;
+      this.touchControl.leftSignal = false;
+      this.touchControl.rightSignal = false;
+      this.touchControl.hazard = false;
       this.openWorldActors?.setIgnitionOff();
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
