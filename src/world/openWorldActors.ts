@@ -95,6 +95,7 @@ export interface OpenWorldActorsHandle {
   enterOrExitVehicle: () => void;
   summonCarNearPlayer: () => void;
   teleportPlayer: (x: number, z: number, yaw?: number) => void;
+  resetDriveCamera: (camera: THREE.PerspectiveCamera) => void;
   getPlayerStatus: () => PlayerActorStatus;
   getTrafficPositions: () => readonly TrafficDotInfo[];
   getFocusPoint: () => { x: number; z: number };
@@ -178,8 +179,8 @@ export async function createOpenWorldActors(options: {
     hoodOpen: false,
     bootOpen: false,
     camYaw: 0,
-    camPitch: 0.14,
-    camDist: 4.9,
+    camPitch: 0.18,
+    camDist: 5.1,
   };
 
   const _rayTarget = new CANNON.Vec3();
@@ -394,7 +395,14 @@ export async function createOpenWorldActors(options: {
   const initialMountPromise = mountVehicleSpec(activeSpec);
 
   const onPointerDown = (e: PointerEvent) => {
-    if (currentMode !== 'play' || lookPointerId !== null) return;
+    if (
+      currentMode !== 'play' ||
+      lookPointerId !== null ||
+      !e.isPrimary ||
+      e.target !== domElement
+    ) {
+      return;
+    }
     lookPointerId = e.pointerId;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
@@ -407,7 +415,8 @@ export async function createOpenWorldActors(options: {
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
     carState.camYaw -= dx * 0.0055;
-    carState.camPitch = clamp(carState.camPitch + dy * 0.0045, -0.06, 0.95);
+    // Keep pitch strictly above horizon (>= 0.08) so chase camera never tilts up into the sky
+    carState.camPitch = clamp(carState.camPitch + dy * 0.0045, 0.08, 0.72);
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -861,14 +870,19 @@ export async function createOpenWorldActors(options: {
       chassisBody.velocity.y * _localRight.y +
       chassisBody.velocity.z * _localRight.z;
 
-    // Smooth chase camera follow behind car heading (drifts gracefully to show tail angle!)
-    if (lookPointerId === null && Math.abs(carState.speed) > 0.7) {
-      const velYaw = Math.atan2(-chassisBody.velocity.x, -chassisBody.velocity.z);
-      const followYaw =
-        carState.speed > 1.0
-          ? carState.yaw + angleDelta(carState.yaw, velYaw) * 0.42
-          : carState.yaw;
-      carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-5.5 * dt));
+    // Smooth chase camera follow behind car heading & auto-level vertical pitch when driving
+    if (lookPointerId === null) {
+      if (Math.abs(carState.speed) > 0.7) {
+        const velYaw = Math.atan2(-chassisBody.velocity.x, -chassisBody.velocity.z);
+        const followYaw =
+          carState.speed > 1.0
+            ? carState.yaw + angleDelta(carState.yaw, velYaw) * 0.42
+            : carState.yaw;
+        carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-5.5 * dt));
+      }
+      if (Math.abs(carState.speed) > 1.2) {
+        carState.camPitch = damp(carState.camPitch, 0.18, 2.2, dt);
+      }
     }
 
     // 6. Couple Engine RPM Strictly to Real Road Speed + Active Gear Ratio + Genuine Wheelspin
@@ -1098,6 +1112,8 @@ export async function createOpenWorldActors(options: {
     carState.lateralSpeed = 0;
     carState.yaw = ny;
     carState.camYaw = ny;
+    carState.camPitch = 0.18;
+    carState.camDist = 5.1;
     carState.chassisBounceY = 0;
     carState.chassisPitch = 0;
     carState.chassisRoll = 0;
@@ -1118,6 +1134,25 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.position.set(rx, ry, rz);
       activeVehicle.root.rotation.set(0, ny, 0);
     }
+  };
+
+  const resetDriveCamera = (camera: THREE.PerspectiveCamera) => {
+    lookPointerId = null;
+    carState.camYaw = carState.yaw;
+    carState.camPitch = 0.18;
+    carState.camDist = 5.1;
+
+    _lookVec.set(carState.x, carState.y + 1.15, carState.z);
+    const cp = Math.cos(carState.camPitch);
+    const sp = Math.sin(carState.camPitch);
+    const camX = _lookVec.x + Math.sin(carState.camYaw) * cp * carState.camDist;
+    const camZ = _lookVec.z + Math.cos(carState.camYaw) * cp * carState.camDist;
+    const camY = Math.max(
+      _lookVec.y + sp * carState.camDist,
+      worldState.groundAt(camX, camZ) + 0.85,
+    );
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(_lookVec);
   };
 
   return {
@@ -1174,6 +1209,7 @@ export async function createOpenWorldActors(options: {
     enterOrExitVehicle: () => {},
     summonCarNearPlayer: () => {},
     teleportPlayer,
+    resetDriveCamera,
     getPlayerStatus: () => ({
       inVehicle: true,
       nearVehicle: true,

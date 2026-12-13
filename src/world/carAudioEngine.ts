@@ -69,6 +69,7 @@ export class CarAudioEngine {
   private loopVoices: Partial<Record<StemKey, LoopVoice>> = {};
   private activeStartSrc: AudioBufferSourceNode | null = null;
   private activeStartGain: GainNode | null = null;
+  private arrivalNodes: Array<{ src: AudioBufferSourceNode; gain: GainNode }> = [];
 
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
@@ -445,6 +446,7 @@ export class CarAudioEngine {
 
   private stopAllAudio(immediate = false): void {
     this.stopStartClip(immediate);
+    this.cancelGarageArrivalSound(immediate);
 
     const voices = Object.values(this.loopVoices);
     this.loopVoices = {};
@@ -751,6 +753,119 @@ export class CarAudioEngine {
       filter.disconnect();
       g.disconnect();
     };
+  }
+
+  /**
+   * Non-looping one-shot garage drive-in pull sound:
+   * gentle roll-in throttle (onLow) crossfading into coast-down (offLow) and brief idle settle,
+   * strictly finite and auto-stopped once the car parks (zero lingering loop).
+   */
+  public playGarageArrivalSound(durationSec = 2.85): boolean {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.initialized ||
+      this.muted ||
+      this.suspendedByVisibility ||
+      this.ctx.state !== 'running'
+    ) {
+      return false;
+    }
+
+    this.cancelGarageArrivalSound(true);
+
+    const onLowBuf = this.buffers.get(this.clips.onLow);
+    const offLowBuf = this.clips.offLow ? this.buffers.get(this.clips.offLow) : undefined;
+    const idleBuf = this.buffers.get(this.clips.idle);
+    if (!onLowBuf && !offLowBuf && !idleBuf) {
+      return false;
+    }
+
+    const now = this.ctx.currentTime;
+    const dur = clamp(durationSec, 1.8, 4.2);
+
+    const spawnStage = (
+      buf: AudioBuffer | undefined,
+      startOffset: number,
+      stopOffset: number,
+      rateStart: number,
+      rateEnd: number,
+      peakGain: number,
+      fadeInDur: number,
+      fadeOutDur: number,
+    ) => {
+      if (!buf || !this.ctx || !this.masterGain) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const t0 = now + startOffset;
+      const t1 = now + stopOffset;
+      src.playbackRate.setValueAtTime(rateStart, t0);
+      src.playbackRate.linearRampToValueAtTime(rateEnd, Math.max(t0 + 0.05, t1));
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(peakGain, t0 + fadeInDur);
+      const fadeOutStart = Math.max(t0 + fadeInDur, t1 - fadeOutDur);
+      g.gain.setValueAtTime(peakGain, fadeOutStart);
+      g.gain.exponentialRampToValueAtTime(0.0001, t1);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(3400, t0);
+      filter.frequency.linearRampToValueAtTime(1600, t1);
+
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(this.masterGain);
+
+      const entry = { src, gain: g };
+      this.arrivalNodes.push(entry);
+
+      src.onended = () => {
+        try {
+          src.disconnect();
+          filter.disconnect();
+          g.disconnect();
+        } catch {
+          // Ignore cleanup
+        }
+        const idx = this.arrivalNodes.indexOf(entry);
+        if (idx >= 0) this.arrivalNodes.splice(idx, 1);
+      };
+
+      src.start(t0, Math.min(0.18, buf.duration * 0.2));
+      src.stop(t1 + 0.04);
+    };
+
+    // Subtle arrival pull: moderate brisk approach -> gentle brake coast -> quiet park settle
+    spawnStage(onLowBuf, 0.0, dur * 0.44, 0.92, 1.04, 0.34, 0.14, 0.35);
+    spawnStage(offLowBuf ?? onLowBuf, dur * 0.28, dur * 0.86, 1.02, 0.72, 0.28, 0.28, 0.42);
+    spawnStage(idleBuf, dur * 0.68, dur + 0.25, 1.04, 0.95, 0.26, 0.25, 0.55);
+    return true;
+  }
+
+  public cancelGarageArrivalSound(immediate = true): void {
+    if (this.arrivalNodes.length === 0) return;
+    const nodes = this.arrivalNodes.splice(0, this.arrivalNodes.length);
+    const now = this.ctx?.currentTime ?? 0;
+
+    for (const entry of nodes) {
+      try {
+        if (!this.ctx || immediate) {
+          entry.src.stop();
+          entry.src.disconnect();
+          entry.gain.disconnect();
+        } else {
+          entry.gain.gain.cancelScheduledValues(now);
+          entry.gain.gain.setTargetAtTime(0.0001, now, 0.04);
+          entry.src.stop(now + 0.16);
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
   }
 
   public dispose(): void {

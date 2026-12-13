@@ -204,6 +204,19 @@ export class OpenWorldEngine {
   private showroomGroup: THREE.Group | null = null;
   private showroomCurrentUrl: string | null = null;
   private showroomLoadSeq = 0;
+  private pendingShowroomArrival = true;
+  private arrivalSoundPlayed = false;
+  private showroomArrival: {
+    active: boolean;
+    elapsed: number;
+    duration: number;
+    lastX: number;
+    lastZ: number;
+    lastYaw: number;
+    wheelRollAngle: number;
+    steerRad: number;
+    applyPose: (u: number, speedMs: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, parked: boolean) => void;
+  } | null = null;
 
   private clock = new THREE.Clock();
   private frameId = 0;
@@ -354,15 +367,29 @@ export class OpenWorldEngine {
   }
 
   public unlockAudioOnGesture = (): void => {
-    void carAudioEngine.unlock();
+    void carAudioEngine.unlock().then(() => {
+      if (
+        this.garageLocked &&
+        !this.overlayVisible &&
+        this.showroomArrival?.active &&
+        !this.arrivalSoundPlayed &&
+        this.showroomArrival.elapsed < 1.2
+      ) {
+        this.arrivalSoundPlayed = carAudioEngine.playGarageArrivalSound(
+          Math.max(1.5, this.showroomArrival.duration - this.showroomArrival.elapsed),
+        );
+      }
+    });
   };
 
   private computeTargetFov(aspect: number): number {
-    if (aspect >= 1) return 48;
+    if (aspect >= 1) {
+      return this.garageLocked ? 46 : 48;
+    }
     if (this.garageLocked) {
       const fovRad =
-        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(26)) / Math.max(aspect, 0.52));
-      return Math.min(74, Math.max(58, Math.round(THREE.MathUtils.radToDeg(fovRad))));
+        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(24.5)) / Math.max(aspect, 0.45));
+      return Math.min(78, Math.max(58, Math.round(THREE.MathUtils.radToDeg(fovRad))));
     }
     return 58;
   }
@@ -382,11 +409,11 @@ export class OpenWorldEngine {
       this.controls.rotateSpeed = 0.5;
       this.controls.zoomSpeed = 0.65;
       this.controls.minDistance = 4.2;
-      this.controls.maxDistance = 13.5;
+      this.controls.maxDistance = 13.0;
       this.controls.minAzimuthAngle = 2.28;
       this.controls.maxAzimuthAngle = -2.28;
-      this.controls.minPolarAngle = 1.05;
-      this.controls.maxPolarAngle = 1.65;
+      this.controls.minPolarAngle = 1.02;
+      this.controls.maxPolarAngle = 1.49;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -412,14 +439,21 @@ export class OpenWorldEngine {
       const view = GARAGE_SHOWCASE_VIEWS[0];
       this.activeZone = 'cpm_garage';
       this.currentArea = 'CPM Tuning Garage';
+      this.camera.position.copy(view.position);
+      this.controls.target.copy(view.target);
       _camFlyPos.copy(view.position);
       _camFlyTarget.copy(view.target);
-      this.isFlying = true;
+      this.isFlying = false;
       this.customDistricts?.prioritizeZone('cpm_garage');
+      this.pendingShowroomArrival = true;
       const selected = getSelectedVehicleSpec();
       void this.previewShowroomCar(selected.modelUrl);
+      this.maybeBeginShowroomArrival();
     } else {
       this.isFlying = false;
+      this.pendingShowroomArrival = false;
+      this.showroomArrival = null;
+      carAudioEngine.cancelGarageArrivalSound(true);
       this.clearShowroomCar();
       this.touchControl.gear = 'P';
       this.touchControl.handbrake = false;
@@ -432,9 +466,13 @@ export class OpenWorldEngine {
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
       this.customDistricts?.updateStreaming(focus.x, focus.z);
+      this.openWorldActors?.resetDriveCamera(this.camera);
     }
     this.updateCameraFov();
     this.applyCameraControlConstraints();
+    if (locked) {
+      this.controls.update();
+    }
     this.emitStats(true);
   }
 
@@ -558,10 +596,103 @@ export class OpenWorldEngine {
   public clearShowroomCar(): void {
     this.showroomLoadSeq += 1;
     this.showroomCurrentUrl = null;
+    this.showroomArrival = null;
     if (this.showroomGroup) {
       this.scene.remove(this.showroomGroup);
       this.disposeShowroomClonedMats(this.showroomGroup);
       this.showroomGroup = null;
+    }
+  }
+
+  private maybeBeginShowroomArrival(): void {
+    if (
+      !this.pendingShowroomArrival ||
+      this.overlayVisible ||
+      !this.garageLocked ||
+      !this.showroomArrival
+    ) {
+      return;
+    }
+    this.pendingShowroomArrival = false;
+    this.arrivalSoundPlayed = false;
+    this.showroomArrival.active = true;
+    this.showroomArrival.elapsed = 0;
+    this.showroomArrival.wheelRollAngle = 0;
+    this.showroomArrival.steerRad = 0;
+    this.showroomArrival.applyPose(0, 0, 0, 0, 0, false, false);
+    this.arrivalSoundPlayed = carAudioEngine.playGarageArrivalSound(
+      this.showroomArrival.duration,
+    );
+  }
+
+  private stepShowroomArrival(dt: number): void {
+    const arr = this.showroomArrival;
+    if (!arr || !arr.active) return;
+
+    arr.elapsed += dt;
+    const rawS = THREE.MathUtils.clamp(arr.elapsed / arr.duration, 0, 1);
+    // Smooth CPM drive-in easing: brisk roll-in along right-side road -> smooth brake into bay
+    const u = 1 - Math.pow(1 - rawS, 1.9);
+
+    const bay = SAVED_GARAGE_CONFIG.bayEntry;
+    const p0x = bay.x - 22.8;
+    const p0z = bay.z - 5.2;
+    const p1x = bay.x - 14.5;
+    const p1z = bay.z - 1.9;
+    const p2x = bay.x - 6.8;
+    const p2z = bay.z;
+    const p3x = bay.x;
+    const p3z = bay.z;
+
+    const inv = 1 - u;
+    const x =
+      inv * inv * inv * p0x +
+      3 * inv * inv * u * p1x +
+      3 * inv * u * u * p2x +
+      u * u * u * p3x;
+    const z =
+      inv * inv * inv * p0z +
+      3 * inv * inv * u * p1z +
+      3 * inv * u * u * p2z +
+      u * u * u * p3z;
+
+    const tx =
+      3 * inv * inv * (p1x - p0x) +
+      6 * inv * u * (p2x - p1x) +
+      3 * u * u * (p3x - p2x);
+    const tz =
+      3 * inv * inv * (p1z - p0z) +
+      6 * inv * u * (p2z - p1z) +
+      3 * u * u * (p3z - p2z);
+
+    // -Z forward in wrapper space: yaw = atan2(-dx, -dz) -> -PI/2 when pointing +X (left)
+    const yaw = Math.atan2(-tx, -tz);
+    const stepDist = Math.hypot(x - arr.lastX, z - arr.lastZ);
+    const speedMs = dt > 0.0001 ? stepDist / dt : 0;
+    arr.wheelRollAngle += stepDist / 0.36;
+
+    const yawDiff =
+      Math.atan2(Math.sin(yaw - arr.lastYaw), Math.cos(yaw - arr.lastYaw));
+    const targetSteer =
+      rawS > 0.92 ? 0 : THREE.MathUtils.clamp((yawDiff / Math.max(dt, 0.01)) * 0.65, -0.34, 0.34);
+    arr.steerRad = THREE.MathUtils.damp(arr.steerRad, targetSteer, 12, dt);
+
+    arr.lastX = x;
+    arr.lastZ = z;
+    arr.lastYaw = yaw;
+
+    // Gentle nose dip during braking (0.58 -> 0.97) then smooth suspension settle
+    const braking = rawS >= 0.56 && rawS < 0.985;
+    let brakePitch = 0;
+    if (rawS >= 0.56 && rawS < 1.0) {
+      const bp = (rawS - 0.56) / 0.44;
+      brakePitch = Math.sin(bp * Math.PI) * 0.024;
+    }
+
+    const finished = rawS >= 1;
+    arr.applyPose(u, speedMs, arr.wheelRollAngle, finished ? 0 : arr.steerRad, finished ? 0 : brakePitch, braking, finished);
+    if (finished) {
+      arr.active = false;
     }
   }
 
@@ -572,6 +703,7 @@ export class OpenWorldEngine {
       return;
     }
     if (this.showroomCurrentUrl === modelUrl && this.showroomGroup) {
+      this.maybeBeginShowroomArrival();
       return;
     }
 
@@ -598,11 +730,10 @@ export class OpenWorldEngine {
         this.isSoftwareGl,
       );
       model.visible = true;
+      // Rotate PI inside wrapper so -Z points forward along wrapper.rotation.y (matches player rig)
+      model.rotation.y = Math.PI;
       wrapper.add(model);
 
-      // Orient +Z-front car nose left (+X) with driver side facing the garage camera
-      wrapper.rotation.y = Math.PI * 0.5;
-      wrapper.updateMatrixWorld(true);
       const updateShowroomSkeletons = () => {
         const seen = new Set<THREE.Skeleton>();
         model.traverse((node) => {
@@ -613,9 +744,10 @@ export class OpenWorldEngine {
           }
         });
       };
+      wrapper.updateMatrixWorld(true);
       updateShowroomSkeletons();
 
-      const box = new THREE.Box3().setFromObject(wrapper);
+      const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
 
       // Match big muscular CPM stance (and 100x safeguard if model was 0.01 scale)
@@ -626,9 +758,39 @@ export class OpenWorldEngine {
       model.scale.setScalar(showroomScale);
       wrapper.updateMatrixWorld(true);
       updateShowroomSkeletons();
-      box.setFromObject(wrapper);
+      box.setFromObject(model);
+
+      // Center model bottom-center at wrapper local (0, 0, 0) so steering/yaw rotation pivots cleanly
+      const center = box.getCenter(new THREE.Vector3());
+      model.position.set(-center.x, -box.min.y, -center.z);
+      wrapper.updateMatrixWorld(true);
+      updateShowroomSkeletons();
+
+      // Find wheel + body bones so arrival drive-in spins tires, steers front wheels & dips on braking
+      const findNode = (pat: RegExp): THREE.Object3D | null => {
+        let hit: THREE.Object3D | null = null;
+        model.traverse((n) => {
+          if (!hit && n.name && pat.test(n.name)) hit = n;
+        });
+        return hit;
+      };
+      const wheelUnits = [
+        { steer: findNode(/^Calliper[\s_]+Front[\s_]+L/i), spin: findNode(/^Wheel[\s_]+Front[\s_]+L/i), front: true, right: false },
+        { steer: findNode(/^Calliper[\s_]+Front[\s_]+R/i), spin: findNode(/^Wheel[\s_]+Front[\s_]+R/i), front: true, right: true },
+        { steer: findNode(/^Calliper[\s_]+Rear[\s_]+L/i), spin: findNode(/^Wheel[\s_]+Rear[\s_]+L/i), front: false, right: false },
+        { steer: findNode(/^Calliper[\s_]+Rear[\s_]+R/i), spin: findNode(/^Wheel[\s_]+Rear[\s_]+R/i), front: false, right: true },
+      ].map((u) => ({
+        ...u,
+        baseSteerQ: u.steer?.quaternion.clone() ?? null,
+        baseSpinQ: u.spin?.quaternion.clone() ?? null,
+      }));
+      const bodyBone = findNode(/^Animate_Body_33$/i);
+      const bodyBaseQ = bodyBone?.quaternion.clone() ?? null;
 
       // Illuminate real front headlights & rear red LED taillights in showroom (side mirrors stay OFF)
+      const showroomRearGlowUniform = { value: new THREE.Color(1.5, 0.12, 0.12) };
+      const showroomBrakeMats: THREE.MeshStandardMaterial[] = [];
+
       model.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -652,56 +814,142 @@ export class OpenWorldEngine {
               splitMat.emissive.setHex(0xffffff);
               splitMat.emissiveIntensity = 1.0;
               splitMat.onBeforeCompile = (shader) => {
+                shader.uniforms.uRearGlow = showroomRearGlowUniform;
                 shader.vertexShader = shader.vertexShader
                   .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;')
                   .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLightCarZ = position.z;');
                 shader.fragmentShader = shader.fragmentShader
-                  .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;')
+                  .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;\nuniform vec3 uRearGlow;')
                   .replace(
                     '#include <emissivemap_fragment>',
                     `#include <emissivemap_fragment>
-                    vec3 sGlow = vLightCarZ > 0.45 ? vec3(2.2, 2.15, 2.0) : (vLightCarZ < -0.45 ? vec3(1.5, 0.12, 0.12) : vec3(0.0));
+                    vec3 sGlow = vLightCarZ > 0.45 ? vec3(2.2, 2.15, 2.0) : (vLightCarZ < -0.45 ? uRearGlow : vec3(0.0));
                     totalEmissiveRadiance *= sGlow;`,
                   );
               };
-              splitMat.customProgramCacheKey = () => 'bmw_showroom_lighta_v1';
+              splitMat.customProgramCacheKey = () => 'bmw_showroom_lighta_v2';
               if (Array.isArray(mesh.material)) {
                 mesh.material[idx] = splitMat;
               } else {
                 mesh.material = splitMat;
               }
             }
-          } else if (matName === 'glassred') {
+          } else if (matName === 'glassred' || matName.includes('emiss_g')) {
             std.emissive.setHex(0xff1e1e);
-            std.emissiveIntensity = 1.6;
+            std.emissiveIntensity = 1.5;
+            showroomBrakeMats.push(std);
           }
         }
       });
 
-      const center = box.getCenter(new THREE.Vector3());
-      const bay = SAVED_GARAGE_CONFIG.bayEntry;
-      wrapper.position.set(
-        bay.x - center.x,
-        bay.y - box.min.y,
-        bay.z - center.z,
-      );
-      wrapper.updateMatrixWorld(true);
-      updateShowroomSkeletons();
-
-      // Crisp showroom overhead & fill lights on the camera-facing (+X local) side so bodywork & rims shine
+      // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
-      showroomSpot.position.set(2.2, 5.8, 0.4);
+      showroomSpot.position.set(-2.2, 5.8, -0.4);
       showroomSpot.target.position.set(0, 0.7, 0);
       wrapper.add(showroomSpot);
       wrapper.add(showroomSpot.target);
 
       const showroomFill = new THREE.PointLight(0xbad7ff, 2.5, 22);
-      showroomFill.position.set(3.6, 2.3, 1.6);
+      showroomFill.position.set(-3.6, 2.3, -1.6);
       wrapper.add(showroomFill);
+
+      const bay = SAVED_GARAGE_CONFIG.bayEntry;
+      const p0x = bay.x - 22.8;
+      const p0z = bay.z - 5.2;
+      const p1x = bay.x - 14.5;
+      const p1z = bay.z - 1.9;
+      const p2x = bay.x - 6.8;
+      const p2z = bay.z;
+      const p3x = bay.x;
+      const p3z = bay.z;
+
+      const _qDelta = new THREE.Quaternion();
+      const _axisX = new THREE.Vector3(1, 0, 0);
+      const _axisY = new THREE.Vector3(0, 1, 0);
+      const _eulerPitch = new THREE.Euler(0, 0, 0, 'YXZ');
+
+      const applyArrivalPose = (
+        u: number,
+        _speedMs: number,
+        rollAngle: number,
+        steerRad: number,
+        brakePitch: number,
+        braking: boolean,
+        _parked: boolean,
+      ) => {
+        const inv = 1 - u;
+        const px =
+          inv * inv * inv * p0x +
+          3 * inv * inv * u * p1x +
+          3 * inv * u * u * p2x +
+          u * u * u * p3x;
+        const pz =
+          inv * inv * inv * p0z +
+          3 * inv * inv * u * p1z +
+          3 * inv * u * u * p2z +
+          u * u * u * p3z;
+        const tx =
+          3 * inv * inv * (p1x - p0x) +
+          6 * inv * u * (p2x - p1x) +
+          3 * u * u * (p3x - p2x);
+        const tz =
+          3 * inv * inv * (p1z - p0z) +
+          6 * inv * u * (p2z - p1z) +
+          3 * u * u * (p3z - p2z);
+        const yaw = u >= 0.999 ? -Math.PI * 0.5 : Math.atan2(-tx, -tz);
+
+        wrapper.position.set(px, bay.y, pz);
+        wrapper.rotation.set(0, yaw, 0);
+
+        for (const w of wheelUnits) {
+          if (w.front && w.steer && w.baseSteerQ) {
+            _qDelta.setFromAxisAngle(_axisY, -steerRad);
+            w.steer.quaternion.copy(w.baseSteerQ).multiply(_qDelta);
+          }
+          if (w.spin && w.baseSpinQ) {
+            const rollDir = w.right ? -1 : 1;
+            _qDelta.setFromAxisAngle(_axisX, rollAngle * rollDir);
+            w.spin.quaternion.copy(w.baseSpinQ).multiply(_qDelta);
+          }
+        }
+        if (bodyBone && bodyBaseQ) {
+          _eulerPitch.set(-brakePitch, 0, 0, 'YXZ');
+          _qDelta.setFromEuler(_eulerPitch);
+          bodyBone.quaternion.copy(bodyBaseQ).multiply(_qDelta);
+        }
+        if (braking) {
+          showroomRearGlowUniform.value.setRGB(4.4, 0.16, 0.16);
+          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 4.6;
+        } else {
+          showroomRearGlowUniform.value.setRGB(1.5, 0.12, 0.12);
+          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 1.5;
+        }
+      };
+
+      const startYaw = Math.atan2(-(p1x - p0x), -(p1z - p0z));
+      this.showroomArrival = {
+        active: false,
+        elapsed: 0,
+        duration: 2.9,
+        lastX: p0x,
+        lastZ: p0z,
+        lastYaw: startYaw,
+        wheelRollAngle: 0,
+        steerRad: 0,
+        applyPose: applyArrivalPose,
+      };
+
+      if (this.pendingShowroomArrival) {
+        applyArrivalPose(0, 0, 0, 0, 0, false, false);
+      } else {
+        applyArrivalPose(1, 0, 0, 0, 0, false, true);
+      }
+      wrapper.updateMatrixWorld(true);
+      updateShowroomSkeletons();
 
       this.scene.add(wrapper);
       this.showroomGroup = wrapper;
-      console.log('[OpenWorldEngine] Showroom car mounted successfully at:', wrapper.position, 'visible:', wrapper.visible);
+      this.maybeBeginShowroomArrival();
 
       if (this.isLoaded && !this.isSoftwareGl) {
         void this.compileSceneSafe();
@@ -715,6 +963,7 @@ export class OpenWorldEngine {
     this.overlayVisible = visible;
     if (!visible) {
       this.clock.getDelta();
+      this.maybeBeginShowroomArrival();
     }
   }
 
@@ -1318,6 +1567,10 @@ export class OpenWorldEngine {
           ? _camFlyTarget.z
           : this.controls.target.z;
 
+    if (mode === 'garage' && this.showroomArrival?.active) {
+      this.stepShowroomArrival(dt);
+    }
+
     this.openWorldState?.update(dt, elapsed, focusX, focusZ, mode === 'garage');
     this.openWorldActors?.update(
       dt,
@@ -1477,8 +1730,9 @@ export class OpenWorldEngine {
         this.openWorldState?.groundAt(this.camera.position.x, this.camera.position.z) ??
           terrainHeightAt(this.camera.position.x, this.camera.position.z),
       );
-      if (this.camera.position.y < groundY + 1.6) {
-        this.camera.position.y = groundY + 1.6;
+      const minCamClearance = this.garageLocked ? 0.9 : 1.6;
+      if (this.camera.position.y < groundY + minCamClearance) {
+        this.camera.position.y = groundY + minCamClearance;
       }
     } else {
       this.customDistricts?.setCameraMoving(true);
