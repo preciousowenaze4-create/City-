@@ -5,14 +5,21 @@ export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
 export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
 export type EngineSoundProfile =
-  | 'gtr_gt1_vk56_v8'
-  | 'gtr_r35_vr38_v6'
+  | 'bmw_m2_cs_s58_i6'
   | 'lamborghini_v10'
   | 'lamborghini_v12'
   | 'inline_4_sport';
 
+export interface VehicleAudioClips {
+  start: string;
+  idle: string;
+  rev: string;
+  pop?: string;
+}
+
 export interface VehiclePhysicsProfile {
   engineProfile: EngineSoundProfile;
+  audioClips: VehicleAudioClips;
   horsepower: number;
   weightKg: number;
   topSpeedKmh: number;
@@ -95,10 +102,16 @@ export function inspectModelCapabilities(
 
   const allText = [...animLower, ...nodeLower].join(' ');
 
-  if (/door_left_open|door_right_open/.test(allText)) caps.hasOpeningDoors = true;
-  if (/hood_open/.test(allText)) caps.hasOpeningHood = true;
-  if (/boot_open|trunk|tailgate/.test(allText)) caps.hasOpeningTrunk = true;
-  if (/headlight|frontbumper_mm_lights|body_mm_lights/.test(allText)) {
+  if (/door_left_open|door_right_open|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright/.test(allText)) {
+    caps.hasOpeningDoors = true;
+  }
+  if (/hood_open|animate_hood/.test(allText)) {
+    caps.hasOpeningHood = true;
+  }
+  if (/boot_open|trunk|tailgate|animate_trunk/.test(allText)) {
+    caps.hasOpeningTrunk = true;
+  }
+  if (/headlight|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights/.test(allText)) {
     caps.hasLowBeamLights = true;
     caps.hasHighBeamLights = true;
   }

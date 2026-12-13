@@ -121,7 +121,7 @@ export async function createOpenWorldActors(options: {
     speed: 0, // signed m/s (+ forward, - reverse)
     prevSpeed: 0,
     rpm: 0,
-    gearLabel: 'D1',
+    gearLabel: 'P',
     prevGearNum: 1,
     wheelSteerRad: 0,
     wheelRollAngle: 0,
@@ -147,7 +147,10 @@ export async function createOpenWorldActors(options: {
   const mountVehicleSpec = async (spec: GarageVehicleSpec) => {
     const seq = ++vehicleLoadSeq;
     activeSpec = spec;
-    carAudioEngine.setProfile(spec.physics.engineProfile);
+    carAudioEngine.setProfile(spec.physics.engineProfile, spec.physics.audioClips, {
+      idleRpm: spec.physics.idleRpm,
+      redlineRpm: spec.physics.redlineRpm,
+    });
     try {
       const instance = await createPlayerVehicleInstance(spec, {
         maxAnisotropy: options.maxAnisotropy,
@@ -224,9 +227,9 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 0.62;
+      carState.crankTimer = 1.05;
       carState.flareTimer = 0;
-      carState.rpm = 240;
+      carState.rpm = 260;
     } else {
       carState.engineState = 'off';
       carState.crankTimer = 0;
@@ -326,10 +329,10 @@ export async function createOpenWorldActors(options: {
     // 2. Ignition Crank -> Flare -> Running state machine
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
-      carState.rpm = 240 + Math.sin(elapsed * 32) * 35;
+      carState.rpm = damp(carState.rpm, 280 + Math.sin(elapsed * 26) * 28, 12, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0.55;
+        carState.flareTimer = 0.72;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -344,13 +347,13 @@ export async function createOpenWorldActors(options: {
     const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake;
     const handbrakeInput = touch.handbrake || Boolean(keys['Space']);
 
-    // 3. Real Nissan GT-R GT1 Speed & Acceleration Curve (~312 km/h, 0-100 in 3.1s)
+    // 3. Real 2026 BMW M2 CS Acceleration & Creep (~302 km/h, 0-100 in ~3.7s)
     const topForwardSpeed =
       (phys.topSpeedKmh / 3.6) * (touch.sportMode ? 1.05 : 1.0) * (touch.boost ? 1.15 : 1.0);
-    const topReverseSpeed = 19.5; // ~70 km/h reverse
-    const sportMul = touch.sportMode ? 1.18 : 1.0;
-    const boostMul = touch.boost ? 1.38 : 1.0;
-    const powerRatio = (phys.horsepower / phys.weightKg) * 24.5; // ~11.76 m/s^2 peak launch
+    const topReverseSpeed = 18.5; // ~67 km/h reverse
+    const sportMul = touch.sportMode ? 1.16 : 1.0;
+    const boostMul = touch.boost ? 1.35 : 1.0;
+    const powerRatio = (phys.horsepower / phys.weightKg) * 21.8;
 
     carState.prevSpeed = carState.speed;
     const activeGear = touch.gear;
@@ -360,8 +363,8 @@ export async function createOpenWorldActors(options: {
       carState.speed = damp(carState.speed, 0, 7.5, dt);
       carState.cruiseTargetSpeed = 0;
     } else if (!engineRunning || activeGear === 'P' || activeGear === 'N') {
-      // Natural rolling drag when engine off / Neutral / Park
-      carState.speed = damp(carState.speed, 0, activeGear === 'P' ? 8.5 : 0.75, dt);
+      // Park locks wheels firmly; Neutral / engine-off coasts cleanly
+      carState.speed = damp(carState.speed, 0, activeGear === 'P' ? 9.0 : 0.7, dt);
       carState.cruiseTargetSpeed = 0;
     } else if (activeGear === 'R') {
       if (brakeInput) {
@@ -369,15 +372,18 @@ export async function createOpenWorldActors(options: {
       } else if (throttleInput > 0.02) {
         carState.speed = Math.max(
           -topReverseSpeed,
-          carState.speed - 9.5 * throttleInput * dt,
+          carState.speed - 9.2 * throttleInput * dt,
         );
+      } else if (carState.speed > -1.65) {
+        // Automatic reverse creep (~6 km/h) when brake released
+        carState.speed = damp(carState.speed, -1.65, 2.2, dt);
       } else {
-        carState.speed = damp(carState.speed, 0, 0.9, dt);
+        carState.speed = damp(carState.speed, -1.65, 0.85, dt);
       }
     } else {
       const manualCap =
         activeGear === 'M'
-          ? clamp(0.22 + (touch.manualGear - 1) * 0.16, 0.22, 1.04)
+          ? clamp(0.18 + (touch.manualGear - 1) * (0.86 / Math.max(1, phys.gears - 1)), 0.18, 1.04)
           : 1.0;
       const gearMax = topForwardSpeed * manualCap;
 
@@ -402,10 +408,14 @@ export async function createOpenWorldActors(options: {
           carState.cruiseTargetSpeed = carState.speed;
         }
         carState.speed = damp(carState.speed, carState.cruiseTargetSpeed, 2.2, dt);
+      } else if (carState.speed < 1.85) {
+        // Authentic 8-speed automatic forward creep (~6.7 km/h) when brake is released
+        carState.cruiseTargetSpeed = 0;
+        carState.speed = damp(carState.speed, 1.85, 2.2, dt);
       } else {
         carState.cruiseTargetSpeed = 0;
-        // Authentic aerodynamic + rolling resistance coastdown
-        carState.speed = damp(carState.speed, 0, 0.55, dt);
+        // Natural aerodynamic + engine braking coastdown toward idle creep
+        carState.speed = damp(carState.speed, 1.85, 0.55, dt);
       }
     }
 
@@ -437,55 +447,75 @@ export async function createOpenWorldActors(options: {
     carState.z += stepZ;
     resolveCarHullCollisions(elapsed);
 
-    // 6. Real-Time Engine RPM & Sequential Gearbox Shift Calculation
+    // 6. Real-Time Engine RPM & 8-Speed M Steptronic Shift Calculation
     const speedKmh = Math.abs(carState.speed) * 3.6;
     if (carState.engineState === 'off') {
       carState.rpm = damp(carState.rpm, 0, 8, dt);
       carState.gearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
     } else if (carState.engineState === 'running') {
       let targetRpm = phys.idleRpm;
-      const flareBoost = carState.flareTimer > 0 ? Math.sin((carState.flareTimer / 0.55) * Math.PI) * 2100 : 0;
+      const flareBoost =
+        carState.flareTimer > 0
+          ? Math.sin((carState.flareTimer / 0.72) * Math.PI) * 1650
+          : 0;
 
       if (activeGear === 'P' || activeGear === 'N') {
-        targetRpm = phys.idleRpm + flareBoost + throttleInput * (phys.redlineRpm - phys.idleRpm - 500);
+        const limiterBounce =
+          throttleInput > 0.9 && carState.rpm > phys.redlineRpm - 320
+            ? Math.sin(elapsed * 42) * 110
+            : 0;
+        targetRpm =
+          phys.idleRpm +
+          flareBoost +
+          throttleInput * (phys.redlineRpm - phys.idleRpm - 250) +
+          limiterBounce;
       } else if (activeGear === 'R') {
-        targetRpm = phys.idleRpm + (speedKmh / 65) * 5200 + throttleInput * 950;
+        targetRpm = phys.idleRpm + (speedKmh / 65) * 4800 + throttleInput * 950;
       } else if (activeGear === 'M') {
         const g = clamp(touch.manualGear, 1, phys.gears);
         const gearTopKmh = (phys.topSpeedKmh / phys.gears) * g;
-        const frac = clamp(speedKmh / Math.max(28, gearTopKmh), 0, 1.06);
-        targetRpm = phys.idleRpm + frac * (phys.redlineRpm - phys.idleRpm) + throttleInput * 380;
+        const frac = clamp(speedKmh / Math.max(24, gearTopKmh), 0, 1.05);
+        targetRpm =
+          phys.idleRpm + flareBoost + frac * (phys.redlineRpm - phys.idleRpm) + throttleInput * 380;
         targetGearLabel = String(g);
         if (g !== carState.prevGearNum) {
+          if (g > carState.prevGearNum) {
+            carAudioEngine.triggerShiftPop();
+          }
           carState.prevGearNum = g;
-          carAudioEngine.triggerShiftPop();
         }
       } else {
-        // 6-Speed FIA GT1 Sequential Auto Shift Schedule
-        const thresholds = [0, 56, 108, 162, 215, 265, 340];
+        // 8-Speed BMW M Steptronic Auto Shift Schedule
+        const thresholds = [0, 48, 86, 128, 172, 214, 254, 286, 330];
         let g = 1;
         while (g < phys.gears && speedKmh > thresholds[g]) {
           g++;
         }
         if (g !== carState.prevGearNum) {
-          carState.prevGearNum = g;
-          if (speedKmh > 18) {
+          if (g > carState.prevGearNum && speedKmh > 16) {
             carAudioEngine.triggerShiftPop();
           }
+          carState.prevGearNum = g;
         }
         const lowK = Math.max(0, thresholds[g - 1] * 0.72);
         const highK = thresholds[g];
-        const frac = clamp((speedKmh - lowK) / Math.max(25, highK - lowK), 0, 1);
+        const frac = clamp((speedKmh - lowK) / Math.max(22, highK - lowK), 0, 1);
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          frac * (phys.redlineRpm - phys.idleRpm - 600) +
+          frac * (phys.redlineRpm - phys.idleRpm - 650) +
           throttleInput * 820 +
           (touch.sportMode ? 450 : 0);
         targetGearLabel = `D${g}`;
       }
 
-      carState.rpm = damp(carState.rpm, clamp(targetRpm, phys.idleRpm, phys.redlineRpm), 13, dt);
+      const rpmDampRate = targetRpm >= carState.rpm ? 12 : 4.5;
+      carState.rpm = damp(
+        carState.rpm,
+        clamp(targetRpm, phys.idleRpm, phys.redlineRpm),
+        rpmDampRate,
+        dt,
+      );
       carState.gearLabel = targetGearLabel;
     }
 
@@ -567,32 +597,28 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.position.set(carState.x, avgGroundY, carState.z);
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
 
-      // Sprung chassis bounces/pitches/rolls cleanly above the tires
-      const idleVibration =
-        engineRunning && absSpeed < 1.5 ? Math.sin(elapsed * 54) * 0.0012 : 0;
-      activeVehicle.chassisGroup.position.y =
-        carState.chassisBounceY + idleVibration;
-      activeVehicle.chassisGroup.rotation.set(
-        carState.chassisPitch,
-        0,
-        carState.chassisRoll,
-      );
-
-      // Update each tire hub so tires ALWAYS stay glued flush to terrain + steer/spin cleanly
+      // Compute 4-corner suspension shock travel so tires stay flush to terrain without clipping
+      const shockOffsets: [number, number, number, number] = [0, 0, 0, 0];
       for (let i = 0; i < units.length; i++) {
         const unit = units[i];
         if (!unit) continue;
         const deltaGround = clamp(groundSamples[i] - avgGroundY, -0.18, 0.22);
         unit.shockOffset = damp(unit.shockOffset, deltaGround, 18, dt);
-        unit.steerPivot.position.y = unit.basePos.y + unit.shockOffset;
-
-        // Zero-lag steering on front tires (left = +Y, right = -Y -> -carState.wheelSteerRad)
-        if (unit.label === 'fl' || unit.label === 'fr') {
-          unit.steerPivot.rotation.y = -carState.wheelSteerRad;
-        }
-        // Top of tire rolls toward -Z (forward) when speed > 0 -> negative rotation.x
-        unit.spinPivot.rotation.x = -carState.wheelRollAngle;
+        shockOffsets[i] = unit.shockOffset;
       }
+
+      // Apply sprung chassis pitch/roll/bounce + wheel steering/spin + interior steering wheel
+      const idleVibration =
+        engineRunning && absSpeed < 1.5 ? Math.sin(elapsed * 54) * 0.0012 : 0;
+      activeVehicle.applyDynamics({
+        steerRad: carState.wheelSteerRad,
+        wheelRollAngle: carState.wheelRollAngle,
+        chassisPitch: carState.chassisPitch,
+        chassisRoll: carState.chassisRoll,
+        chassisBounceY: carState.chassisBounceY,
+        idleVibration,
+        shockOffsets,
+      });
 
       // Update real Headlights + Brake lights + Built-in Doors/Hood/Boot animations
       activeVehicle.setLights(
@@ -616,7 +642,7 @@ export async function createOpenWorldActors(options: {
       activeVehicle.updateAnimation(dt);
     }
 
-    // 8. Drive Live Audio Engine (real combustion RPM + load + slip)
+    // 8. Drive Live Audio Engine (real BMW M Inline-6 recordings blended by RPM & load)
     const slip =
       absSpeed > 7 && Math.abs(carState.wheelSteerRad) > 0.28
         ? clamp((absSpeed / 45) * (Math.abs(carState.wheelSteerRad) / 0.58), 0, 1)
@@ -639,7 +665,7 @@ export async function createOpenWorldActors(options: {
     const camMode = ((touch.driveCameraIdx % 3) + 3) % 3;
 
     if (camMode === 2) {
-      // Driver windshield / hood POV looking ahead over GT-R carbon hood
+      // Driver windshield / hood POV looking ahead over BMW M2 CS hood
       const fwdX = -Math.sin(carState.yaw);
       const fwdZ = -Math.cos(carState.yaw);
       _camTargetPos.set(

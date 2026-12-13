@@ -18,43 +18,48 @@ export interface GarageVehicleSpec {
   thumbnailUrl?: string;
 }
 
-export const GTR_GT1_REMOTE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2011_nissan_gt-r_gt1_jr_motorsports_22_animated.glb';
-export const GTR_GT1_LOCAL_URL = '/models/vehicles/nissan_gtr_gt1.glb';
-export const GTR_GT1_MODEL_URL = GTR_GT1_REMOTE_URL;
+export const BMW_M2_CS_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2026_bmw_m2_cs.glb';
+export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
+export const BMW_M2_CS_MODEL_URL = BMW_M2_CS_LOCAL_URL;
 
 /**
  * Uploaded user vehicles catalog.
- * 2011 Nissan GT-R GT1 (JR Motorsports #22) calibrated to real FIA GT1 VK56DE 5.6L V8 specs.
+ * 2026 BMW M2 CS calibrated to real 3.0L Twin-Turbo Inline-6 (S58) specs (523 hp, 8-speed M Steptronic).
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
-    id: 'nissan_gtr_gt1_jrm_22',
-    name: 'GT-R GT1 #22',
-    brand: 'Nissan',
-    modelUrl: GTR_GT1_MODEL_URL,
+    id: 'bmw_m2_cs_2026',
+    name: 'M2 CS (2026)',
+    brand: 'BMW',
+    modelUrl: BMW_M2_CS_MODEL_URL,
     priceCash: 0,
     priceCoins: 0,
-    horsepower: 600,
-    weightKg: 1250,
+    horsepower: 523,
+    weightKg: 1700,
     drivetrain: 'RWD',
     physics: {
-      engineProfile: 'gtr_gt1_vk56_v8',
-      horsepower: 600,
-      weightKg: 1250,
-      topSpeedKmh: 312,
-      zeroToHundredSec: 3.1,
-      redlineRpm: 7800,
-      idleRpm: 880,
+      engineProfile: 'bmw_m2_cs_s58_i6',
+      audioClips: {
+        start: '/audio/vehicles/bmw_m2_cs/start.mp3',
+        idle: '/audio/vehicles/bmw_m2_cs/idle.mp3',
+        rev: '/audio/vehicles/bmw_m2_cs/rev.mp3',
+        pop: '/audio/vehicles/bmw_m2_cs/pop.mp3',
+      },
+      horsepower: 523,
+      weightKg: 1700,
+      topSpeedKmh: 302,
+      zeroToHundredSec: 3.7,
+      redlineRpm: 7200,
+      idleRpm: 780,
       drivetrain: 'RWD',
-      maxSteerDeg: 33,
-      gears: 6,
+      maxSteerDeg: 34,
+      gears: 8,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
       hasLowBeamLights: true,
       hasHighBeamLights: true,
-      // Race-spec GT1 has headlights & brake lights, no side turn-signal blinkers
       hasTurnSignals: false,
       hasHazardLights: false,
       hasHorn: true,
@@ -80,12 +85,12 @@ interface PersistedGarageCarsState {
   selectedOwnedId: string | null;
 }
 
-const STORAGE_KEY = 'city_online_garage_vehicles_v2';
+const STORAGE_KEY = 'city_online_garage_vehicles_v3';
 
 let state: PersistedGarageCarsState = {
-  ownedIds: ['nissan_gtr_gt1_jrm_22'],
+  ownedIds: ['bmw_m2_cs_2026'],
   favoriteIds: [],
-  selectedOwnedId: 'nissan_gtr_gt1_jrm_22',
+  selectedOwnedId: 'bmw_m2_cs_2026',
 };
 let hydrated = false;
 const listeners = new Set<() => void>();
@@ -94,6 +99,7 @@ function hydrateState(): void {
   if (hydrated || typeof window === 'undefined') return;
   hydrated = true;
   try {
+    window.localStorage.removeItem('city_online_garage_vehicles_v2');
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;

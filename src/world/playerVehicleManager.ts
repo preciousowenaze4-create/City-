@@ -1,17 +1,33 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import type { GarageVehicleSpec } from './garageVehicles';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 
 export interface WheelRigUnit {
   label: 'fl' | 'fr' | 'rl' | 'rr';
-  steerPivot: THREE.Group;
-  spinPivot: THREE.Group;
+  steerPivot: THREE.Object3D;
+  spinPivot: THREE.Object3D;
   basePos: THREE.Vector3;
   radius: number;
   shockOffset: number;
   shockVel: number;
+  isBoneRig?: boolean;
+  isRightSide?: boolean;
+  baseSteerQuat?: THREE.Quaternion;
+  baseSpinQuat?: THREE.Quaternion;
+  baseLocalPos?: THREE.Vector3;
+}
+
+export interface ChassisDynamicsInput {
+  steerRad: number;
+  wheelRollAngle: number;
+  chassisPitch: number;
+  chassisRoll: number;
+  chassisBounceY: number;
+  idleVibration: number;
+  shockOffsets: [number, number, number, number];
 }
 
 export interface PlayerVehicleInstance {
@@ -37,6 +53,7 @@ export interface PlayerVehicleInstance {
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
   setDamageVisual: (damage01: number) => void;
+  applyDynamics: (input: ChassisDynamicsInput) => void;
   updateAnimation: (dt: number) => void;
   dispose: () => void;
 }
@@ -54,42 +71,28 @@ function getLoader(): GLTFLoader {
   return loader;
 }
 
-export const GTR_SUPABASE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2011_nissan_gt-r_gt1_jr_motorsports_22_animated.glb';
-export const GTR_LOCAL_URL = '/models/vehicles/nissan_gtr_gt1.glb';
+export const BMW_M2_CS_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2026_bmw_m2_cs.glb';
+export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
 
 export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   const existing = cachedGltfPromises.get(url);
   if (existing) return existing;
   const loader = getLoader();
 
-  const isGtr =
-    url.includes('nissan_gt-r') ||
-    url.includes('nissan_gtr') ||
-    url.includes('2011_nissan');
-  const fallbackUrl = isGtr
-    ? url === GTR_SUPABASE_URL
-      ? GTR_LOCAL_URL
-      : GTR_SUPABASE_URL
+  const isBmwM2 = url.includes('bmw_m2_cs');
+  const fallbackUrl = isBmwM2
+    ? url === BMW_M2_CS_LOCAL_URL
+      ? BMW_M2_CS_REMOTE_URL
+      : BMW_M2_CS_LOCAL_URL
     : null;
 
   const promise = (async () => {
-    console.log('[loadVehicleGltfCached] Loading vehicle model from:', url);
     try {
-      const gltf = await loader.loadAsync(url);
-      console.log('[loadVehicleGltfCached] Successfully loaded vehicle from:', url);
-      return gltf;
+      return await loader.loadAsync(url);
     } catch (primaryErr) {
-      console.warn('[loadVehicleGltfCached] Primary URL failed:', url, primaryErr);
       if (fallbackUrl) {
-        console.log('[loadVehicleGltfCached] Trying fallback URL:', fallbackUrl);
-        try {
-          const gltfFallback = await loader.loadAsync(fallbackUrl);
-          console.log('[loadVehicleGltfCached] Fallback load succeeded from:', fallbackUrl);
-          return gltfFallback;
-        } catch (fallbackErr) {
-          console.error('[loadVehicleGltfCached] Fallback URL failed as well:', fallbackErr);
-        }
+        return await loader.loadAsync(fallbackUrl);
       }
       throw primaryErr;
     }
@@ -121,7 +124,7 @@ export function sanitizeVehicleMaterial(
   if ('transmission' in std && typeof std.transmission === 'number' && std.transmission > 0) {
     std.transmission = 0;
     std.transparent = true;
-    std.opacity = Math.min(std.opacity || 1, 0.42);
+    std.opacity = Math.min(std.opacity || 1, 0.38);
     std.roughness = Math.min(std.roughness ?? 0.08, 0.1);
     std.metalness = Math.max(std.metalness ?? 0.12, 0.15);
     std.depthWrite = false;
@@ -131,7 +134,7 @@ export function sanitizeVehicleMaterial(
     if ('sheen' in std && typeof std.sheen === 'number') std.sheen = 0;
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = Math.min(std.envMapIntensity || 0.85, 0.9);
+    std.envMapIntensity = Math.min(std.envMapIntensity || 0.9, 1.05);
   }
   const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
   const texList = [std.map, std.emissiveMap, std.normalMap, std.roughnessMap];
@@ -146,7 +149,7 @@ export function sanitizeVehicleMaterial(
 function isExteriorShadowMesh(mesh: THREE.Mesh): boolean {
   const name = (mesh.name || '').toLowerCase();
   if (
-    /int_|interior|steering|seat|cockpit|pedal|glass|window|light_glass|emiss_g|badge/.test(
+    /int_|interior|steering|seat|cockpit|pedal|glass|window|light_glass|emiss_g|badge|trigger_/.test(
       name,
     )
   ) {
@@ -155,16 +158,31 @@ function isExteriorShadowMesh(mesh: THREE.Mesh): boolean {
   return true;
 }
 
+/**
+ * Clones a GLTF vehicle scene using SkeletonUtils.clone so SkinnedMesh skeletons remain
+ * properly bound to the cloned bone hierarchy, while cloning materials uniquely per instance.
+ */
 export function cloneVehicleSceneWithUniqueMaterials(
   src: THREE.Object3D,
   maxAnisotropy = 4,
   isMobile = false,
   isSoftwareGl = false,
 ): THREE.Group {
-  const cloned = src.clone(true) as THREE.Group;
+  const cloned = SkeletonUtils.clone(src) as THREE.Group;
   cloned.visible = true;
+  cloned.updateMatrixWorld(true);
+  const updatedSkeletons = new Set<THREE.Skeleton>();
   const clonedMats = new Map<THREE.Material, THREE.Material>();
   cloned.traverse((node) => {
+    // Hide invisible helper/trigger bones or planes if any
+    if (node.name && /^trigger_/i.test(node.name)) {
+      node.visible = false;
+    }
+    const skinned = node as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton && !updatedSkeletons.has(skinned.skeleton)) {
+      updatedSkeletons.add(skinned.skeleton);
+      skinned.skeleton.update();
+    }
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
     const isExtCaster = !isSoftwareGl && isExteriorShadowMesh(mesh);
@@ -239,16 +257,28 @@ export async function createPlayerVehicleInstance(
     options?.isMobile ?? false,
     options?.isSoftwareGl ?? false,
   );
-  // GT-R / Sketchfab standard cars point +Z forward; rotate PI so -Z points forward along yaw
+  // Standard Sketchfab/Blender cars point +Z forward; rotate PI so -Z points forward along yaw
   model.rotation.y = Math.PI;
   chassisGroup.add(model);
   root.updateMatrixWorld(true);
+  model.traverse((node) => {
+    const skinned = node as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton) {
+      skinned.skeleton.update();
+    }
+  });
 
   const initialBox = new THREE.Box3().setFromObject(model);
   const initialSize = initialBox.getSize(new THREE.Vector3());
-  if (initialSize.length() < 1.0) {
+  if (initialSize.length() > 0.01 && initialSize.length() < 1.0) {
     model.scale.setScalar(100);
     root.updateMatrixWorld(true);
+    model.traverse((node) => {
+      const skinned = node as THREE.SkinnedMesh;
+      if (skinned.isSkinnedMesh && skinned.skeleton) {
+        skinned.skeleton.update();
+      }
+    });
   }
 
   const detectedCaps = inspectModelCapabilities(
@@ -257,31 +287,41 @@ export async function createPlayerVehicleInstance(
     spec.capabilities,
   );
 
-  // Locate front & rear wheels + calipers and re-anchor them cleanly as unsprung hubs in `root` space
-  const wheelDefs: Array<{
+  // Detect whether this vehicle uses skeletal Bone wheels (e.g. 2026 BMW M2 CS)
+  const boneWheelDefs: Array<{
     label: 'fl' | 'fr' | 'rl' | 'rr';
-    wheelPattern: RegExp;
     caliperPattern: RegExp;
+    wheelPattern: RegExp;
+    meshPattern: RegExp;
+    isRightSide: boolean;
   }> = [
     {
       label: 'fl',
-      wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel)$/i,
-      caliperPattern: /brake_caliper_front_left/i,
+      caliperPattern: /^Calliper Front L/i,
+      wheelPattern: /^Wheel Front L/i,
+      meshPattern: /Wheel1A_LF/i,
+      isRightSide: false,
     },
     {
       label: 'fr',
-      wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel)$/i,
-      caliperPattern: /brake_caliper_front_right/i,
+      caliperPattern: /^Calliper Front R/i,
+      wheelPattern: /^Wheel Front R/i,
+      meshPattern: /Wheel1A_RF/i,
+      isRightSide: true,
     },
     {
       label: 'rl',
-      wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel)$/i,
-      caliperPattern: /brake_caliper_rear_left/i,
+      caliperPattern: /^Calliper Rear L/i,
+      wheelPattern: /^Wheel Rear L/i,
+      meshPattern: /Wheel1A_LR/i,
+      isRightSide: false,
     },
     {
       label: 'rr',
-      wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel)$/i,
-      caliperPattern: /brake_caliper_rear_right/i,
+      caliperPattern: /^Calliper Rear R/i,
+      wheelPattern: /^Wheel Rear R/i,
+      meshPattern: /Wheel1A_RR/i,
+      isRightSide: true,
     },
   ];
 
@@ -294,45 +334,114 @@ export async function createPlayerVehicleInstance(
 
   let minWheelRadius = Infinity;
   let globalWheelBottomY = Infinity;
+  let usesBoneRig = false;
 
-  for (const def of wheelDefs) {
-    const wheelObj = findNodeMatching(model, def.wheelPattern);
-    if (!wheelObj) continue;
-    const caliperObj = findNodeMatching(model, def.caliperPattern);
+  const flBoneCheck = findNodeMatching(model, boneWheelDefs[0].wheelPattern);
+  if (flBoneCheck) {
+    usesBoneRig = true;
+    const worldPos = new THREE.Vector3();
+    for (const def of boneWheelDefs) {
+      const steerBone = findNodeMatching(model, def.caliperPattern);
+      const spinBone = findNodeMatching(model, def.wheelPattern);
+      if (!steerBone || !spinBone) continue;
 
-    const wBox = new THREE.Box3().setFromObject(wheelObj);
-    const wCenter = wBox.getCenter(new THREE.Vector3());
-    const radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
-    minWheelRadius = Math.min(minWheelRadius, radius);
-    globalWheelBottomY = Math.min(globalWheelBottomY, wBox.min.y);
+      steerBone.getWorldPosition(worldPos);
+      // Approximate wheel radius from mesh bounds or bone height above ground (0.34m)
+      const wheelMeshNode = findNodeMatching(model, def.meshPattern);
+      let radius = Math.max(0.28, worldPos.y);
+      let bottomY = 0;
+      if (wheelMeshNode) {
+        const wBox = new THREE.Box3().setFromObject(wheelMeshNode);
+        if (!wBox.isEmpty()) {
+          radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
+          bottomY = wBox.min.y;
+        }
+      }
+      minWheelRadius = Math.min(minWheelRadius, radius);
+      globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
 
-    const steerPivot = new THREE.Group();
-    steerPivot.name = `WheelSteerPivot_${def.label}`;
-    steerPivot.position.copy(wCenter);
-
-    const spinPivot = new THREE.Group();
-    spinPivot.name = `WheelSpinPivot_${def.label}`;
-    steerPivot.add(spinPivot);
-
-    root.add(steerPivot);
-    root.updateMatrixWorld(true);
-
-    // Attach wheel to spinPivot so rolling uses unflipped -Z-forward root X-axis
-    spinPivot.attach(wheelObj);
-    // Attach brake caliper to steerPivot so it steers with front wheels without spinning
-    if (caliperObj) {
-      steerPivot.attach(caliperObj);
+      wheels[def.label] = {
+        label: def.label,
+        steerPivot: steerBone,
+        spinPivot: spinBone,
+        basePos: worldPos.clone(),
+        radius,
+        shockOffset: 0,
+        shockVel: 0,
+        isBoneRig: true,
+        isRightSide: def.isRightSide,
+        baseSteerQuat: steerBone.quaternion.clone(),
+        baseSpinQuat: spinBone.quaternion.clone(),
+        baseLocalPos: steerBone.position.clone(),
+      };
     }
+  } else {
+    // Non-skeletal rigid-node wheel fallback
+    const nodeWheelDefs: Array<{
+      label: 'fl' | 'fr' | 'rl' | 'rr';
+      wheelPattern: RegExp;
+      caliperPattern: RegExp;
+    }> = [
+      {
+        label: 'fl',
+        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel)$/i,
+        caliperPattern: /brake_caliper_front_left/i,
+      },
+      {
+        label: 'fr',
+        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel)$/i,
+        caliperPattern: /brake_caliper_front_right/i,
+      },
+      {
+        label: 'rl',
+        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel)$/i,
+        caliperPattern: /brake_caliper_rear_left/i,
+      },
+      {
+        label: 'rr',
+        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel)$/i,
+        caliperPattern: /brake_caliper_rear_right/i,
+      },
+    ];
 
-    wheels[def.label] = {
-      label: def.label,
-      steerPivot,
-      spinPivot,
-      basePos: wCenter.clone(),
-      radius,
-      shockOffset: 0,
-      shockVel: 0,
-    };
+    for (const def of nodeWheelDefs) {
+      const wheelObj = findNodeMatching(model, def.wheelPattern);
+      if (!wheelObj) continue;
+      const caliperObj = findNodeMatching(model, def.caliperPattern);
+
+      const wBox = new THREE.Box3().setFromObject(wheelObj);
+      const wCenter = wBox.getCenter(new THREE.Vector3());
+      const radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
+      minWheelRadius = Math.min(minWheelRadius, radius);
+      globalWheelBottomY = Math.min(globalWheelBottomY, wBox.min.y);
+
+      const steerPivot = new THREE.Group();
+      steerPivot.name = `WheelSteerPivot_${def.label}`;
+      steerPivot.position.copy(wCenter);
+
+      const spinPivot = new THREE.Group();
+      spinPivot.name = `WheelSpinPivot_${def.label}`;
+      steerPivot.add(spinPivot);
+
+      root.add(steerPivot);
+      root.updateMatrixWorld(true);
+
+      spinPivot.attach(wheelObj);
+      if (caliperObj) {
+        steerPivot.attach(caliperObj);
+      }
+
+      wheels[def.label] = {
+        label: def.label,
+        steerPivot,
+        spinPivot,
+        basePos: wCenter.clone(),
+        radius,
+        shockOffset: 0,
+        shockVel: 0,
+        isBoneRig: false,
+      };
+    }
   }
 
   // Ensure exact flush ground alignment so tires sit right at y = 0 in root local space
@@ -347,20 +456,49 @@ export async function createPlayerVehicleInstance(
       const unit = wheels[key];
       if (unit) {
         unit.basePos.y += bottomOffsetY;
-        unit.steerPivot.position.y = unit.basePos.y;
+        if (!unit.isBoneRig) {
+          unit.steerPivot.position.y = unit.basePos.y;
+        }
       }
     }
   }
 
-  const effectiveRadius = Number.isFinite(minWheelRadius) ? minWheelRadius : 0.38;
-  const frontZ = wheels.fl?.basePos.z ?? -1.38;
-  const rearZ = wheels.rl?.basePos.z ?? 1.41;
+  const effectiveRadius = Number.isFinite(minWheelRadius) ? minWheelRadius : 0.34;
+  const frontZ = wheels.fl?.basePos.z ?? -1.396;
+  const rearZ = wheels.rl?.basePos.z ?? 1.352;
   const wheelbase = Math.max(2.0, Math.abs(rearZ - frontZ));
-  const leftX = wheels.fl?.basePos.x ?? -0.86;
-  const rightX = wheels.fr?.basePos.x ?? 0.86;
+  const leftX = wheels.fl?.basePos.x ?? -0.73;
+  const rightX = wheels.fr?.basePos.x ?? 0.73;
   const trackWidth = Math.max(1.2, Math.abs(rightX - leftX));
 
-  // Collect headlight & taillight materials + add real 3D SpotLight beams ahead of the GT-R
+  // Skeletal animation bones for steering wheel, chassis suspension, doors, hood, and trunk
+  const steeringWheelBone = findNodeMatching(model, /^Animate_Steering_Wheel/i);
+  const steeringWheelBaseQuat = steeringWheelBone?.quaternion.clone() ?? null;
+
+  const bodyBone = findNodeMatching(model, /^Animate_Body_33$/i);
+  const bodyBoneBasePos = bodyBone?.position.clone() ?? null;
+  const bodyBoneBaseQuat = bodyBone?.quaternion.clone() ?? null;
+
+  const doorLeftBone = findNodeMatching(model, /^Animate_Door_FrontLeft_1/i);
+  const doorLeftBaseQuat = doorLeftBone?.quaternion.clone() ?? null;
+
+  const doorRightBone = findNodeMatching(model, /^Animate_Door_FrontRight_1/i);
+  const doorRightBaseQuat = doorRightBone?.quaternion.clone() ?? null;
+
+  const hoodBone = findNodeMatching(model, /^Animate_Hood_1_/i);
+  const hoodBaseQuat = hoodBone?.quaternion.clone() ?? null;
+
+  const trunkBone = findNodeMatching(model, /^Animate_Trunk_Hinge_1/i);
+  const trunkBaseQuat = trunkBone?.quaternion.clone() ?? null;
+
+  let doorsTarget = 0;
+  let doorsCurrent = 0;
+  let hoodTarget = 0;
+  let hoodCurrent = 0;
+  let bootTarget = 0;
+  let bootCurrent = 0;
+
+  // Collect headlight & taillight materials + add real 3D SpotLight beams ahead of the car
   const frontLightMats: THREE.MeshStandardMaterial[] = [];
   const brakeLightMats: THREE.MeshStandardMaterial[] = [];
   const tailGlassMats: THREE.MeshStandardMaterial[] = [];
@@ -375,70 +513,42 @@ export async function createPlayerVehicleInstance(
       if (!std || !('emissive' in std)) continue;
       const matName = (std.name || '').toLowerCase();
       if (
+        matName === 'lighta' ||
         matName.includes('material_23') ||
         matName === 'light_glass' ||
         nodeName.includes('headlight') ||
-        nodeName.includes('body_mm_lights') ||
-        nodeName.includes('frontbumper_mm_lights')
+        nodeName.includes('chassislight')
       ) {
         if (!frontLightMats.includes(std)) frontLightMats.push(std);
-      } else if (matName.includes('emiss_g') || nodeName.includes('brakes_rearbumper')) {
+      } else if (matName === 'glassred' || matName.includes('emiss_g')) {
         if (!brakeLightMats.includes(std)) brakeLightMats.push(std);
-      } else if (matName.includes('light_glass1') || nodeName.includes('taillight_lens')) {
+      } else if (matName.includes('light_glass1') || nodeName.includes('taillight')) {
         if (!tailGlassMats.includes(std)) tailGlassMats.push(std);
       }
     }
   });
 
-  const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 52, Math.PI * 0.24, 0.55, 1.35);
+  const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 56, Math.PI * 0.24, 0.55, 1.35);
   headlightLeft.castShadow = false;
-  headlightLeft.position.set(-0.7, 0.66, -2.05);
+  headlightLeft.position.set(-0.68, 0.68, -2.08);
 
-  const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 52, Math.PI * 0.24, 0.55, 1.35);
+  const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 56, Math.PI * 0.24, 0.55, 1.35);
   headlightRight.castShadow = false;
-  headlightRight.position.set(0.7, 0.66, -2.05);
+  headlightRight.position.set(0.68, 0.68, -2.08);
 
   const headlightTargetL = new THREE.Object3D();
-  headlightTargetL.position.set(-0.85, 0.05, -24);
+  headlightTargetL.position.set(-0.82, 0.05, -24);
   const headlightTargetR = new THREE.Object3D();
-  headlightTargetR.position.set(0.85, 0.05, -24);
+  headlightTargetR.position.set(0.82, 0.05, -24);
 
   chassisGroup.add(headlightLeft, headlightRight, headlightTargetL, headlightTargetR);
   headlightLeft.target = headlightTargetL;
   headlightRight.target = headlightTargetR;
 
-  // Built-in AnimationMixer for doors, hood, and boot
-  const mixer = new THREE.AnimationMixer(model);
-  const clipActions = new Map<string, THREE.AnimationAction>();
-  for (const clip of gltf.animations) {
-    const action = mixer.clipAction(clip);
-    action.setLoop(THREE.LoopOnce, 1);
-    action.clampWhenFinished = true;
-    clipActions.set(clip.name.toLowerCase(), action);
-  }
-
-  const playPair = (openName: string, closeName: string, open: boolean) => {
-    const openAct = clipActions.get(openName.toLowerCase());
-    const closeAct = clipActions.get(closeName.toLowerCase());
-    if (open) {
-      closeAct?.stop();
-      openAct?.reset().play();
-    } else {
-      openAct?.stop();
-      closeAct?.reset().play();
-    }
-  };
-
-  // Optional hood/bumper reference for subtle CPM crash damage deformation
-  const hoodNode = findNodeMatching(model, /^hood$/i);
-  const hoodBaseY = hoodNode ? hoodNode.position.y : 0;
-  const frontBumperNode = findNodeMatching(model, /frontbumper_mm_ext/i);
-  const bumperBaseY = frontBumperNode ? frontBumperNode.position.y : 0;
-
   const setLights = (lowBeam: boolean, highBeam: boolean, braking: boolean) => {
     const headlightsOn = lowBeam || highBeam;
     const beamIntensity = highBeam ? 44 : lowBeam ? 22 : 0;
-    const beamDistance = highBeam ? 68 : 38;
+    const beamDistance = highBeam ? 72 : 42;
     const beamAngle = highBeam ? Math.PI * 0.3 : Math.PI * 0.22;
 
     headlightLeft.intensity = beamIntensity;
@@ -464,6 +574,79 @@ export async function createPlayerVehicleInstance(
 
   setLights(false, false, false);
 
+  const _qDelta = new THREE.Quaternion();
+  const _euler = new THREE.Euler();
+  const _axisX = new THREE.Vector3(1, 0, 0);
+  const _axisY = new THREE.Vector3(0, 1, 0);
+  const _axisZ = new THREE.Vector3(0, 0, 1);
+
+  const applyDynamics = (input: ChassisDynamicsInput) => {
+    const {
+      steerRad,
+      wheelRollAngle,
+      chassisPitch,
+      chassisRoll,
+      chassisBounceY,
+      idleVibration,
+      shockOffsets,
+    } = input;
+
+    // 1. Sprung body pitch, roll, and vertical bounce
+    if (usesBoneRig && bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
+      chassisGroup.position.y = bottomOffsetY;
+      chassisGroup.rotation.set(0, 0, 0);
+      bodyBone.position.set(
+        bodyBoneBasePos.x,
+        bodyBoneBasePos.y + chassisBounceY + idleVibration,
+        bodyBoneBasePos.z,
+      );
+      _euler.set(-chassisPitch, 0, -chassisRoll, 'YXZ');
+      _qDelta.setFromEuler(_euler);
+      bodyBone.quaternion.copy(bodyBoneBaseQuat).multiply(_qDelta);
+    } else {
+      chassisGroup.position.y = bottomOffsetY + chassisBounceY + idleVibration;
+      chassisGroup.rotation.set(chassisPitch, 0, chassisRoll);
+    }
+
+    // 2. Interior steering wheel bone
+    if (steeringWheelBone && steeringWheelBaseQuat) {
+      _qDelta.setFromAxisAngle(_axisZ, steerRad * 4.5);
+      steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
+    }
+
+    // 3. All 4 wheels (terrain suspension travel + front steering + rolling spin)
+    const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
+    for (let i = 0; i < unitList.length; i++) {
+      const unit = unitList[i];
+      if (!unit) continue;
+      const shock = shockOffsets[i];
+
+      if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
+        // Parent GLTF_created_0_rootJoint has local +Z pointing down
+        unit.steerPivot.position.set(
+          unit.baseLocalPos.x,
+          unit.baseLocalPos.y,
+          unit.baseLocalPos.z - shock,
+        );
+        if (unit.label === 'fl' || unit.label === 'fr') {
+          _qDelta.setFromAxisAngle(_axisY, -steerRad);
+          unit.steerPivot.quaternion.copy(unit.baseSteerQuat).multiply(_qDelta);
+        }
+        const rollDir = unit.isRightSide ? -1 : 1;
+        _qDelta.setFromAxisAngle(_axisX, wheelRollAngle * rollDir);
+        unit.spinPivot.quaternion.copy(unit.baseSpinQuat).multiply(_qDelta);
+      } else {
+        unit.steerPivot.position.y = unit.basePos.y + shock;
+        if (unit.label === 'fl' || unit.label === 'fr') {
+          unit.steerPivot.rotation.y = -steerRad;
+        }
+        unit.spinPivot.rotation.x = -wheelRollAngle;
+      }
+    }
+  };
+
+  const mixer = new THREE.AnimationMixer(model);
+
   return {
     spec,
     capabilities: detectedCaps,
@@ -479,28 +662,46 @@ export async function createPlayerVehicleInstance(
     headlightTargetR,
     setLights,
     setDoorsOpen: (open: boolean) => {
-      playPair('Door_Left_Open', 'Door_Left_Close', open);
-      playPair('Door_Right_Open', 'Door_Right_Close', open);
+      doorsTarget = open ? 1 : 0;
     },
     setHoodOpen: (open: boolean) => {
-      playPair('Hood_Open', 'Hood_Close', open);
+      hoodTarget = open ? 1 : 0;
     },
     setBootOpen: (open: boolean) => {
-      playPair('Boot_Open', 'Boot_Close', open);
+      bootTarget = open ? 1 : 0;
     },
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
-      if (hoodNode) {
-        hoodNode.position.y = hoodBaseY + d * 0.04;
-        hoodNode.rotation.x = d * 0.06;
-      }
-      if (frontBumperNode) {
-        frontBumperNode.position.y = bumperBaseY - d * 0.035;
-        frontBumperNode.rotation.x = -d * 0.05;
+      if (hoodBone && hoodBaseQuat) {
+        // Subtle hood buckle on heavy impact
+        _qDelta.setFromAxisAngle(_axisX, -d * 0.06);
+        hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
     },
+    applyDynamics,
     updateAnimation: (dt: number) => {
       mixer.update(dt);
+      const alpha = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
+      doorsCurrent += (doorsTarget - doorsCurrent) * alpha;
+      hoodCurrent += (hoodTarget - hoodCurrent) * alpha;
+      bootCurrent += (bootTarget - bootCurrent) * alpha;
+
+      if (doorLeftBone && doorLeftBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisY, doorsCurrent * 1.02);
+        doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
+      }
+      if (doorRightBone && doorRightBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisY, -doorsCurrent * 1.02);
+        doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
+      }
+      if (hoodBone && hoodBaseQuat && hoodCurrent > 0.002) {
+        _qDelta.setFromAxisAngle(_axisX, -hoodCurrent * 0.78);
+        hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
+      }
+      if (trunkBone && trunkBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisX, bootCurrent * 0.88);
+        trunkBone.quaternion.copy(trunkBaseQuat).multiply(_qDelta);
+      }
     },
     dispose: () => {
       mixer.stopAllAction();

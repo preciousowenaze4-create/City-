@@ -329,7 +329,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [blinkPhase, setBlinkPhase] = useState(false);
   const [hornActive, setHornActive] = useState(false);
 
-  const [gear, setGear] = useState<GearMode>('D');
+  const [gear, setGear] = useState<GearMode>('P');
   const [manualGear, setManualGear] = useState<number>(1);
   const [driveTrain, setDriveTrain] = useState<DriveTrainMode>('4H');
   const [handbrakeOn, setHandbrakeOn] = useState(false);
@@ -502,7 +502,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     }
     onTouchChange({
       gear: target,
-      handbrake: target === 'P' ? true : handbrakeOn,
+      handbrake: handbrakeOn || parkingBrakeOn,
     });
   };
 
@@ -1118,7 +1118,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                       if (gear !== 'M') {
                         handleCycleGear('M');
                       } else {
-                        const next = Math.min(6, manualGear + 1);
+                        const next = Math.min(8, manualGear + 1);
                         setManualGear(next);
                         onTouchChange({ manualGear: next });
                       }
@@ -1348,7 +1348,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   e.currentTarget.setPointerCapture(e.pointerId);
                   engineRef.current?.unlockAudioOnGesture();
                   if (stats.engineState === 'off') {
-                    showNotice('Tap START to crank & fire up the V8');
+                    showNotice('Tap START to crank engine');
                   }
                   setThrottlePressed(true);
                   onTouchChange({ throttle: 1 });

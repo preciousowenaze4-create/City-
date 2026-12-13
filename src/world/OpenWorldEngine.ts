@@ -185,7 +185,7 @@ export class OpenWorldEngine {
     boost: false,
     sportMode: false,
     cruiseControl: false,
-    gear: 'D',
+    gear: 'P',
     manualGear: 1,
     driveCameraIdx: 0,
     lowBeam: false,
@@ -399,6 +399,10 @@ export class OpenWorldEngine {
     } else {
       this.isFlying = false;
       this.clearShowroomCar();
+      this.touchControl.gear = 'P';
+      this.touchControl.handbrake = false;
+      this.touchControl.throttle = 0;
+      this.touchControl.brake = false;
       this.openWorldActors?.setIgnitionOff();
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
@@ -457,7 +461,7 @@ export class OpenWorldEngine {
     return {
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
-      gearLabel: pStatus?.gearLabel ?? 'D1',
+      gearLabel: pStatus?.gearLabel ?? 'P',
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
       engineState: pStatus?.engineState ?? 'off',
@@ -573,15 +577,27 @@ export class OpenWorldEngine {
       // Orient +Z-front car nose toward the front-left garage showcase camera
       wrapper.rotation.y = Math.PI * 0.84;
       wrapper.updateMatrixWorld(true);
+      const updateShowroomSkeletons = () => {
+        const seen = new Set<THREE.Skeleton>();
+        model.traverse((node) => {
+          const skinned = node as THREE.SkinnedMesh;
+          if (skinned.isSkinnedMesh && skinned.skeleton && !seen.has(skinned.skeleton)) {
+            seen.add(skinned.skeleton);
+            skinned.skeleton.update();
+          }
+        });
+      };
+      updateShowroomSkeletons();
 
       const box = new THREE.Box3().setFromObject(wrapper);
       const size = box.getSize(new THREE.Vector3());
       console.log('[OpenWorldEngine] Showroom car raw box size:', size);
 
       // Auto-scale safeguard: if model was saved with 0.01 FBX scale (tiny matchbox), scale it up to real-world meters
-      if (size.length() < 1.0) {
+      if (size.length() > 0.01 && size.length() < 1.0) {
         model.scale.setScalar(100);
         wrapper.updateMatrixWorld(true);
+        updateShowroomSkeletons();
         box.setFromObject(wrapper);
         box.getSize(size);
         console.log('[OpenWorldEngine] Auto-scaled car 100x up to real meters:', size);
@@ -595,6 +611,7 @@ export class OpenWorldEngine {
         174.5 - center.z,
       );
       wrapper.updateMatrixWorld(true);
+      updateShowroomSkeletons();
 
       // Crisp showroom overhead & fill lights so the car's bodywork, decals, and rims shine
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 4.2, 32, Math.PI * 0.32, 0.45, 1.2);
@@ -1470,13 +1487,13 @@ export class OpenWorldEngine {
       activeZone: this.activeZone,
       inVehicle: pStatus?.inVehicle ?? true,
       nearVehicle: pStatus?.nearVehicle ?? true,
-      vehicleLabel: pStatus?.vehicleLabel ?? 'Nissan GT-R GT1 #22',
+      vehicleLabel: pStatus?.vehicleLabel ?? 'BMW M2 CS (2026)',
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
       engineState: pStatus?.engineState ?? 'off',
       capabilities: pStatus?.capabilities ?? DEFAULT_DRIVE_CAPABILITIES,
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
-      gearLabel: pStatus?.gearLabel ?? 'D1',
+      gearLabel: pStatus?.gearLabel ?? 'P',
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,
       mapRevision: this.mapRevision,
