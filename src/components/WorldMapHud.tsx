@@ -748,15 +748,19 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   if (!mapOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none">
-        {/* Top-Left Circular Radar Minimap ONLY (placed strictly on LEFT side per request) */}
-        <button
-          type="button"
-          onClick={() => setMapOpen(true)}
-          aria-label="Open world map"
-          className="pointer-events-auto fixed top-3 left-3 pt-safe sm:top-4 sm:left-4 h-[104px] w-[104px] sm:h-[120px] sm:w-[120px] rounded-full overflow-hidden border-2 border-white/40 shadow-[0_6px_24px_rgba(0,0,0,0.5)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
-        >
-          <canvas ref={miniCanvasRef} className="block h-full w-full" />
-        </button>
+        {/* Top-Left Circular Radar Minimap with CPM corner bracket */}
+        <div className="pointer-events-auto fixed top-3 left-3 pt-safe sm:top-4 sm:left-4">
+          <button
+            type="button"
+            onClick={() => setMapOpen(true)}
+            aria-label="Open world map"
+            className="relative h-[98px] w-[98px] sm:h-[110px] sm:w-[110px] rounded-full overflow-hidden border-2 border-white/60 shadow-[0_6px_24px_rgba(0,0,0,0.5)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <canvas ref={miniCanvasRef} className="block h-full w-full" />
+          </button>
+          {/* Exact CPM bottom-right corner bracket: ⌟ */}
+          <div className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 border-r-[2.5px] border-b-[2.5px] border-white/90" />
+        </div>
       </div>
     );
   }
