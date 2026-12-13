@@ -437,7 +437,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         (keySteerRef.current.right ? 1 : 0) - (keySteerRef.current.left ? 1 : 0);
       const visualSteer = Math.max(-1, Math.min(1, steerValueRef.current + keyDelta * 0.75));
       if (wheelInnerRef.current) {
-        wheelInnerRef.current.style.transform = `rotate(${(visualSteer * 390).toFixed(1)}deg)`;
+        wheelInnerRef.current.style.transform = `rotate(${(visualSteer * 145).toFixed(1)}deg)`;
       }
 
       // Update Real-Time Speedometer & RPM Needle
@@ -477,7 +477,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     e.stopPropagation();
     const el = wheelRef.current;
     const width = el ? el.getBoundingClientRect().width : 140;
-    const sensitivity = Math.max(58, width * 0.48);
+    const sensitivity = Math.max(48, width * 0.42);
     const next = Math.max(
       -1,
       Math.min(1, steerStartValRef.current + (e.clientX - steerStartXRef.current) / sensitivity),

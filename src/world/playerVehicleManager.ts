@@ -535,8 +535,12 @@ export async function createPlayerVehicleInstance(
   let bootTarget = 0;
   let bootCurrent = 0;
 
-  // Collect headlight & taillight materials + add crisp 3D front/rear light glow & ground SpotLights
+  // Collect real car lens materials (no fake floating light spheres!)
+  // Note: Object_81 & Object_105 are side-mirror indicators — kept OFF because app has no side-light toggle
+  const frontLightUniform = { value: new THREE.Color(0x000000) };
+  const rearLightUniform = { value: new THREE.Color(0x000000) };
   const frontLightMats: THREE.MeshStandardMaterial[] = [];
+  const trunkRearMats: THREE.MeshStandardMaterial[] = [];
   const brakeLightMats: THREE.MeshStandardMaterial[] = [];
   const tailGlassMats: THREE.MeshStandardMaterial[] = [];
 
@@ -544,13 +548,71 @@ export async function createPlayerVehicleInstance(
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     const nodeName = (obj.name || '').toLowerCase();
+    const box = new THREE.Box3().setFromObject(mesh);
+    const centerZ = box.isEmpty() ? 0 : (box.min.z + box.max.z) * 0.5;
+    const spanZ = box.isEmpty() ? 0 : box.max.z - box.min.z;
+
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const m of mats) {
+    for (let idx = 0; idx < mats.length; idx++) {
+      const m = mats[idx];
       const std = m as THREE.MeshStandardMaterial;
       if (!std || !('emissive' in std)) continue;
       const matName = (std.name || '').toLowerCase();
-      if (
-        matName === 'lighta' ||
+
+      if (matName === 'lighta') {
+        // Side mirror lights (Object_81 / Object_105, small span near doors) stay completely OFF
+        if (nodeName === 'object_81' || nodeName === 'object_105' || (spanZ < 0.45 && Math.abs(centerZ) < 0.8)) {
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0;
+          continue;
+        }
+        // Object_57 holds BOTH front headlights (model local z > 0.5) & rear LED blades (local z < -0.5)
+        if (spanZ > 2.0) {
+          const splitMat = std.clone();
+          if (splitMat.map && !splitMat.emissiveMap) {
+            splitMat.emissiveMap = splitMat.map;
+          }
+          splitMat.emissive.setHex(0xffffff);
+          splitMat.emissiveIntensity = 1.0;
+          splitMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uFrontLightGlow = frontLightUniform;
+            shader.uniforms.uRearLightGlow = rearLightUniform;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nvarying float vLightCarZ;',
+              )
+              .replace(
+                '#include <begin_vertex>',
+                '#include <begin_vertex>\nvLightCarZ = position.z;',
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nvarying float vLightCarZ;\nuniform vec3 uFrontLightGlow;\nuniform vec3 uRearLightGlow;',
+              )
+              .replace(
+                '#include <emissivemap_fragment>',
+                `#ifdef USE_EMISSIVEMAP
+                  vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+                  totalEmissiveRadiance *= emissiveColor.rgb;
+                #endif
+                vec3 zoneGlow = vLightCarZ > 0.45 ? uFrontLightGlow : (vLightCarZ < -0.45 ? uRearLightGlow : vec3(0.0));
+                totalEmissiveRadiance *= zoneGlow;`,
+              );
+          };
+          splitMat.customProgramCacheKey = () => 'bmw_lighta_split_v1';
+          if (Array.isArray(mesh.material)) {
+            mesh.material[idx] = splitMat;
+          } else {
+            mesh.material = splitMat;
+          }
+        } else {
+          // Rear trunk lamp (e.g. Object_153)
+          if (std.map && !std.emissiveMap) std.emissiveMap = std.map;
+          if (!trunkRearMats.includes(std)) trunkRearMats.push(std);
+        }
+      } else if (
         matName.includes('material_23') ||
         matName === 'light_glass' ||
         nodeName.includes('headlight') ||
@@ -568,61 +630,26 @@ export async function createPlayerVehicleInstance(
     }
   });
 
+  // Real directional road headlight beams projected from the car's front headlight lenses
   const s = VEHICLE_WORLD_SCALE;
-  const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.25, 0.5, 1.2);
+  const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.24, 0.55, 1.2);
   headlightLeft.castShadow = false;
-  headlightLeft.position.set(-0.68 * s, 0.72 * s, -2.05 * s);
+  headlightLeft.position.set(-0.68 * s, 0.72 * s, -2.02 * s);
 
-  const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.25, 0.5, 1.2);
+  const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.24, 0.55, 1.2);
   headlightRight.castShadow = false;
-  headlightRight.position.set(0.68 * s, 0.72 * s, -2.05 * s);
+  headlightRight.position.set(0.68 * s, 0.72 * s, -2.02 * s);
 
   const headlightTargetL = new THREE.Object3D();
   headlightTargetL.position.set(-0.85 * s, 0.05, -26 * s);
   const headlightTargetR = new THREE.Object3D();
   headlightTargetR.position.set(0.85 * s, 0.05, -26 * s);
 
-  // Real physical lens glow bulbs/halos for front headlights & rear taillights/brake lights
-  const haloGeo = new THREE.SphereGeometry(0.085 * s, 12, 10);
-  const headHaloMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
-  const headHaloL = new THREE.Mesh(haloGeo, headHaloMat);
-  headHaloL.position.set(-0.69 * s, 0.71 * s, -2.04 * s);
-  headHaloL.scale.set(1.4, 0.75, 0.5);
-  const headHaloR = new THREE.Mesh(haloGeo, headHaloMat);
-  headHaloR.position.set(0.69 * s, 0.71 * s, -2.04 * s);
-  headHaloR.scale.set(1.4, 0.75, 0.5);
-
-  const tailHaloMat = new THREE.MeshBasicMaterial({
-    color: 0xff1a1a,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
-  const tailHaloL = new THREE.Mesh(haloGeo, tailHaloMat);
-  tailHaloL.position.set(-0.68 * s, 0.87 * s, 2.08 * s);
-  tailHaloL.scale.set(1.9, 0.65, 0.45);
-  const tailHaloR = new THREE.Mesh(haloGeo, tailHaloMat);
-  tailHaloR.position.set(0.68 * s, 0.87 * s, 2.08 * s);
-  tailHaloR.scale.set(1.9, 0.65, 0.45);
-
-  const tailPointGlow = new THREE.PointLight(0xff1e1e, 0, 5.5 * s, 1.8);
-  tailPointGlow.position.set(0, 0.86 * s, 2.35 * s);
-
   chassisGroup.add(
     headlightLeft,
     headlightRight,
     headlightTargetL,
     headlightTargetR,
-    headHaloL,
-    headHaloR,
-    tailHaloL,
-    tailHaloR,
-    tailPointGlow,
   );
   headlightLeft.target = headlightTargetL;
   headlightRight.target = headlightTargetR;
@@ -635,9 +662,9 @@ export async function createPlayerVehicleInstance(
     reversing = false,
   ) => {
     const headlightsOn = lowBeam || highBeam;
-    const beamIntensity = highBeam ? 130 : lowBeam ? 65 : 0;
+    const beamIntensity = highBeam ? 125 : lowBeam ? 60 : 0;
     const beamDistance = highBeam ? 85 : 52;
-    const beamAngle = highBeam ? Math.PI * 0.3 : Math.PI * 0.24;
+    const beamAngle = highBeam ? Math.PI * 0.28 : Math.PI * 0.23;
 
     headlightLeft.intensity = beamIntensity;
     headlightRight.intensity = beamIntensity;
@@ -646,28 +673,30 @@ export async function createPlayerVehicleInstance(
     headlightLeft.angle = beamAngle;
     headlightRight.angle = beamAngle;
 
-    headHaloMat.opacity = highBeam ? 0.92 : lowBeam ? 0.72 : engineRunning ? 0.34 : 0;
-    headHaloL.visible = headHaloMat.opacity > 0.02;
-    headHaloR.visible = headHaloMat.opacity > 0.02;
+    // Front angel-eyes & projectors directly on the real BMW LightA mesh
+    const frontMult = highBeam ? 6.5 : lowBeam ? 4.0 : engineRunning ? 1.4 : 0;
+    frontLightUniform.value.setHex(frontMult > 0 ? 0xfff8eb : 0x000000).multiplyScalar(frontMult);
 
-    const rearIntensity = braking ? 0.92 : reversing ? 0.78 : headlightsOn ? 0.55 : engineRunning ? 0.36 : 0;
-    tailHaloMat.color.setHex(reversing && !braking ? 0xf8fafc : 0xff1e1e);
-    tailHaloMat.opacity = rearIntensity;
-    tailHaloL.visible = rearIntensity > 0.02;
-    tailHaloR.visible = rearIntensity > 0.02;
-    tailPointGlow.intensity = braking ? 4.2 : headlightsOn ? 1.8 : engineRunning ? 0.75 : 0;
+    // Rear taillight blades & brake/reverse lamps on the real BMW mesh
+    const rearMult = braking ? 4.8 : reversing ? 3.2 : headlightsOn ? 2.2 : engineRunning ? 1.1 : 0;
+    const rearHex = reversing && !braking ? 0xf8fafc : 0xff1a1a;
+    rearLightUniform.value.setHex(rearMult > 0 ? rearHex : 0x000000).multiplyScalar(rearMult);
 
     for (const mat of frontLightMats) {
-      mat.emissive.setHex(headlightsOn || engineRunning ? 0xfff8e7 : 0x000000);
-      mat.emissiveIntensity = highBeam ? 5.5 : lowBeam ? 3.5 : engineRunning ? 1.5 : 0;
+      mat.emissive.setHex(frontMult > 0 ? 0xfff8eb : 0x000000);
+      mat.emissiveIntensity = frontMult;
+    }
+    for (const mat of trunkRearMats) {
+      mat.emissive.setHex(reversing ? 0xf8fafc : headlightsOn || engineRunning ? 0xff1e1e : 0x000000);
+      mat.emissiveIntensity = reversing ? 3.2 : headlightsOn ? 1.8 : engineRunning ? 0.8 : 0;
     }
     for (const mat of tailGlassMats) {
       mat.emissive.setHex(headlightsOn || braking || engineRunning ? 0xdc2626 : 0x000000);
-      mat.emissiveIntensity = braking ? 3.6 : headlightsOn ? 1.8 : engineRunning ? 0.9 : 0;
+      mat.emissiveIntensity = braking ? 3.8 : headlightsOn ? 1.9 : engineRunning ? 0.9 : 0;
     }
     for (const mat of brakeLightMats) {
-      mat.emissive.setHex(braking || headlightsOn || engineRunning ? 0xff1e1e : 0x220000);
-      mat.emissiveIntensity = braking ? 5.2 : headlightsOn ? 2.1 : engineRunning ? 1.1 : 0.2;
+      mat.emissive.setHex(braking || headlightsOn || engineRunning ? 0xff1a1a : 0x1a0000);
+      mat.emissiveIntensity = braking ? 5.2 : headlightsOn ? 2.2 : engineRunning ? 1.0 : 0.15;
     }
   };
 

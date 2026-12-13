@@ -159,24 +159,35 @@ export class CarAudioEngine {
     this.decodedBank = { start, idle, rev, pop };
   }
 
+  private crankStartedAt = 0;
+
   private ensureLoopsRunning(): void {
     if (!this.ctx || !this.idleGain || !this.revGain) return;
 
     if (!this.idleSrc && this.decodedBank.idle) {
+      const buf = this.decodedBank.idle;
       const src = this.ctx.createBufferSource();
-      src.buffer = this.decodedBank.idle;
+      src.buffer = buf;
       src.loop = true;
+      // Trim LAME MP3 encoder padding (~45ms) so continuous loop has zero hiccup
+      const pad = Math.min(0.045, buf.duration * 0.1);
+      src.loopStart = pad;
+      src.loopEnd = Math.max(pad + 0.15, buf.duration - pad);
       src.connect(this.idleGain);
-      src.start();
+      src.start(0, pad);
       this.idleSrc = src;
     }
 
     if (!this.revSrc && this.decodedBank.rev) {
+      const buf = this.decodedBank.rev;
       const src = this.ctx.createBufferSource();
-      src.buffer = this.decodedBank.rev;
+      src.buffer = buf;
       src.loop = true;
+      const pad = Math.min(0.045, buf.duration * 0.1);
+      src.loopStart = pad;
+      src.loopEnd = Math.max(pad + 0.15, buf.duration - pad);
       src.connect(this.revGain);
-      src.start();
+      src.start(0, pad);
       this.revSrc = src;
     }
   }
@@ -229,6 +240,7 @@ export class CarAudioEngine {
       g.disconnect();
     };
     this.crankSrc = src;
+    this.crankStartedAt = this.ctx.currentTime;
   }
 
   public update(params: {
@@ -264,7 +276,7 @@ export class CarAudioEngine {
       return;
     }
 
-    // Play the real recorded starter crank + exhaust catch bark ONCE on crank start
+    // Play the real recorded BMW starter crank + catch bark ONCE on crank start
     if (ignition === 'cranking' && !this.crankStartedForCycle && this.decodedBank.start) {
       this.crankStartedForCycle = true;
       this.triggerCrankSound();
@@ -273,55 +285,58 @@ export class CarAudioEngine {
     this.ensureLoopsRunning();
 
     if (ignition === 'cranking') {
-      // Let starter cranking recording play cleanly, then softly warm up idle near end of crank
-      this.idleGain.gain.setTargetAtTime(0.04, now, 0.35);
+      const crankElapsed = now - this.crankStartedAt;
+      // Stay silent while starter cranks & barks, then smoothly crossfade into steady idle
+      const idleWarmup = crankElapsed > 0.65 ? Math.min(0.42, (crankElapsed - 0.65) * 0.85) : 0;
+      this.idleGain.gain.setTargetAtTime(idleWarmup, now, 0.14);
       this.revGain.gain.setTargetAtTime(0, now, 0.05);
+      this.engineFilter.frequency.setTargetAtTime(1150, now, 0.08);
       if (this.idleSrc) {
-        this.idleSrc.playbackRate.setTargetAtTime(1.0, now, 0.08);
+        this.idleSrc.playbackRate.setTargetAtTime(1.0, now, 0.06);
       }
       this.prevIgnition = 'cranking';
       return;
     }
 
-    // Running: keep steady BMW M Inline-6 idle purr at idle; blend rev loop strictly by RPM & throttle
+    // Running: rock-steady warm BMW idle at idleRpm; blend real exhaust pull strictly by RPM & throttle
     const rpmNorm = Math.min(
       1,
       Math.max(0, (rpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm)),
     );
     const load = Math.min(1, Math.max(0, throttle));
 
-    // Overrun crackle pop only when lifting off higher RPM throttle
-    if (this.prevThrottle > 0.55 && load < 0.08 && rpm > this.idleRpm + 2300) {
+    // Overrun crackle pop only when lifting off throttle from higher RPM
+    if (this.prevThrottle > 0.55 && load < 0.08 && rpm > this.idleRpm + 2100) {
       this.triggerShiftPop();
     }
     this.prevThrottle = this.prevThrottle * 0.8 + load * 0.2;
 
-    // Zero rev bleed at idle so car never raises its voice by itself
     const revActivation = Math.min(
       1,
-      Math.max(0, (rpmNorm - 0.08) * 1.15 + load * 0.28),
+      Math.max(0, (rpmNorm - 0.06) * 1.15 + load * 0.25),
     );
-    const idleVol = (1 - revActivation * 0.88) * (0.46 + load * 0.12);
-    const revVol = Math.pow(revActivation, 1.35) * (0.46 + load * 0.42);
+    const idleVol = (1 - revActivation * 0.86) * (0.48 + load * 0.08);
+    const revVol = Math.pow(revActivation, 1.25) * (0.44 + load * 0.44);
 
-    this.idleGain.gain.setTargetAtTime(idleVol, now, 0.06);
-    this.revGain.gain.setTargetAtTime(revVol, now, 0.06);
+    this.idleGain.gain.setTargetAtTime(idleVol, now, 0.07);
+    this.revGain.gain.setTargetAtTime(revVol, now, 0.07);
 
-    const idleRate = 0.98 + rpmNorm * 0.36;
-    const revRate = 0.72 + rpmNorm * 0.62;
+    // At idle (rpmNorm ~ 0), playbackRate stays pinned at 1.00 so engine never self-revs
+    const idleRate = 1.0 + rpmNorm * 0.28;
+    const revRate = 0.84 + rpmNorm * 1.06;
     if (this.idleSrc) {
-      this.idleSrc.playbackRate.setTargetAtTime(idleRate, now, 0.06);
+      this.idleSrc.playbackRate.setTargetAtTime(idleRate, now, 0.07);
     }
     if (this.revSrc) {
-      this.revSrc.playbackRate.setTargetAtTime(revRate, now, 0.06);
+      this.revSrc.playbackRate.setTargetAtTime(revRate, now, 0.07);
     }
 
-    // Open exhaust resonance brightness as throttle & RPM rise
+    // Keep idle warm & deep (1150 Hz) so zero hiss/whistle; open resonance smoothly as RPM climbs
     const cutoffHz =
       this.profile === 'bmw_m2_cs_s58_i6'
-        ? 1300 + rpmNorm * 4400 + load * 1600
-        : 1500 + rpmNorm * 4800 + load * 1800;
-    this.engineFilter.frequency.setTargetAtTime(cutoffHz, now, 0.06);
+        ? 1150 + rpmNorm * 3400 + load * 1200
+        : 1300 + rpmNorm * 3800 + load * 1400;
+    this.engineFilter.frequency.setTargetAtTime(cutoffHz, now, 0.07);
 
     this.prevIgnition = 'running';
   }

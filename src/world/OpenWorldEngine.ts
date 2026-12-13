@@ -602,19 +602,49 @@ export class OpenWorldEngine {
       updateShowroomSkeletons();
       box.setFromObject(wrapper);
 
-      // Illuminate signature BMW front angel-eyes & rear red LED taillights in showroom
+      // Illuminate real front headlights & rear red LED taillights in showroom (side mirrors stay OFF)
       model.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
+        const nodeName = (obj.name || '').toLowerCase();
+        const mBox = new THREE.Box3().setFromObject(mesh);
+        const spanZ = mBox.isEmpty() ? 0 : mBox.max.z - mBox.min.z;
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
-          const std = m as THREE.MeshStandardMaterial;
+        for (let idx = 0; idx < mats.length; idx++) {
+          const std = mats[idx] as THREE.MeshStandardMaterial;
           if (!std || !('emissive' in std)) continue;
           const matName = (std.name || '').toLowerCase();
           if (matName === 'lighta') {
-            if (std.map && !std.emissiveMap) std.emissiveMap = std.map;
-            std.emissive.setHex(0xfff8e7);
-            std.emissiveIntensity = 2.2;
+            if (nodeName === 'object_81' || nodeName === 'object_105' || spanZ < 0.45) {
+              std.emissive.setHex(0x000000);
+              std.emissiveIntensity = 0;
+              continue;
+            }
+            if (spanZ > 2.0) {
+              const splitMat = std.clone();
+              if (splitMat.map && !splitMat.emissiveMap) splitMat.emissiveMap = splitMat.map;
+              splitMat.emissive.setHex(0xffffff);
+              splitMat.emissiveIntensity = 1.0;
+              splitMat.onBeforeCompile = (shader) => {
+                shader.vertexShader = shader.vertexShader
+                  .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;')
+                  .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLightCarZ = position.z;');
+                shader.fragmentShader = shader.fragmentShader
+                  .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;')
+                  .replace(
+                    '#include <emissivemap_fragment>',
+                    `#include <emissivemap_fragment>
+                    vec3 sGlow = vLightCarZ > 0.45 ? vec3(2.2, 2.15, 2.0) : (vLightCarZ < -0.45 ? vec3(1.5, 0.12, 0.12) : vec3(0.0));
+                    totalEmissiveRadiance *= sGlow;`,
+                  );
+              };
+              splitMat.customProgramCacheKey = () => 'bmw_showroom_lighta_v1';
+              if (Array.isArray(mesh.material)) {
+                mesh.material[idx] = splitMat;
+              } else {
+                mesh.material = splitMat;
+              }
+            }
           } else if (matName === 'glassred') {
             std.emissive.setHex(0xff1e1e);
             std.emissiveIntensity = 1.6;

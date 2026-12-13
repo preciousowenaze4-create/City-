@@ -227,9 +227,9 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 0.90;
+      carState.crankTimer = 1.15;
       carState.flareTimer = 0;
-      carState.rpm = 260;
+      carState.rpm = 280;
     } else {
       carState.engineState = 'off';
       carState.crankTimer = 0;
@@ -326,13 +326,14 @@ export async function createOpenWorldActors(options: {
     const steerInput = clamp(touch.steer + keySteer + touch.moveX * 0.9, -1, 1);
     carState.wheelSteerRad = damp(carState.wheelSteerRad, steerInput * maxSteerRad, 22, dt);
 
-    // 2. Ignition Crank -> Smooth Catch -> Steady Idle state machine
+    // 2. Ignition Crank -> Natural Catch -> Calm Steady Idle state machine
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
-      carState.rpm = damp(carState.rpm, 280 + Math.sin(elapsed * 26) * 24, 12, dt);
+      carState.rpm = damp(carState.rpm, 320 + Math.sin(elapsed * 22) * 20, 12, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0.28;
+        carState.flareTimer = 0;
+        carState.rpm = phys.idleRpm;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -485,25 +486,25 @@ export async function createOpenWorldActors(options: {
           carState.prevGearNum = g;
         }
       } else {
-        // 8-Speed BMW M Steptronic Auto Shift Schedule
-        const thresholds = [0, 48, 86, 128, 172, 214, 254, 286, 330];
+        // 8-Speed BMW M Steptronic Auto Shift Schedule (crisp city & highway shifts)
+        const thresholds = [0, 34, 68, 106, 148, 192, 236, 274, 310];
         let g = 1;
         while (g < phys.gears && speedKmh > thresholds[g]) {
           g++;
         }
         if (g !== carState.prevGearNum) {
-          if (g > carState.prevGearNum && speedKmh > 16) {
+          if (g > carState.prevGearNum && speedKmh > 14) {
             carAudioEngine.triggerShiftPop();
           }
           carState.prevGearNum = g;
         }
-        const lowK = Math.max(0, thresholds[g - 1] * 0.72);
+        const lowK = Math.max(0, thresholds[g - 1] * 0.7);
         const highK = thresholds[g];
-        const frac = clamp((speedKmh - lowK) / Math.max(22, highK - lowK), 0, 1);
+        const frac = clamp((speedKmh - lowK) / Math.max(18, highK - lowK), 0, 1);
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          frac * (phys.redlineRpm - phys.idleRpm - 650) +
+          frac * (phys.redlineRpm - phys.idleRpm - 550) +
           throttleInput * 820 +
           (touch.sportMode ? 450 : 0);
         targetGearLabel = `D${g}`;
@@ -519,9 +520,15 @@ export async function createOpenWorldActors(options: {
       carState.gearLabel = targetGearLabel;
     }
 
-    // 7. Wheel Rolling + 4-Corner Terrain Contact + Suspension & Tire Chock Bounce!
-    const wheelR = activeVehicle?.wheelRadius ?? 0.38;
-    carState.wheelRollAngle += (carState.speed * dt) / Math.max(0.2, wheelR);
+    // 7. Wheel Rolling (anti-aliased for 10-spoke rims) + 4-Corner Terrain Contact
+    const wheelR = activeVehicle?.wheelRadius ?? 0.42;
+    const rawRollDelta = (carState.speed * dt) / Math.max(0.2, wheelR);
+    const maxVisDelta = 0.25;
+    const visRollDelta =
+      Math.abs(rawRollDelta) > maxVisDelta
+        ? Math.sign(rawRollDelta) * maxVisDelta
+        : rawRollDelta;
+    carState.wheelRollAngle = (carState.wheelRollAngle + visRollDelta) % (Math.PI * 200);
 
     const longAccel = clamp((carState.speed - carState.prevSpeed) / Math.max(dt, 0.008), -24, 24);
     const latAccel = clamp(
