@@ -875,16 +875,19 @@ export async function createOpenWorldActors(options: {
     });
 
     if (standstillHold) {
-      // Lock horizontal X/Z and Yaw degrees of freedom while allowing real vertical
-      // suspension weight compression on the ground (zero Cannon-ES low-speed tire creep/spin)
+      // Lock horizontal X/Z and all rotational flutter at rest (zero Cannon-ES tire solver yaw spin)
       chassisBody.linearFactor.set(0, 1, 0);
-      chassisBody.angularFactor.set(0.35, 0, 0.35);
+      chassisBody.angularFactor.set(0, 0, 0);
       chassisBody.velocity.x = 0;
       chassisBody.velocity.z = 0;
-      chassisBody.angularVelocity.y = 0;
+      chassisBody.angularVelocity.setZero();
       chassisBody.force.x = 0;
       chassisBody.force.z = 0;
-      chassisBody.torque.y = 0;
+      chassisBody.torque.setZero();
+      for (let i = 0; i < 4; i++) {
+        raycastVehicle.setBrake(160, i);
+        raycastVehicle.applyEngineForce(0, i);
+      }
     } else {
       chassisBody.linearFactor.set(1, 1, 1);
       chassisBody.angularFactor.set(1, 1, 1);
@@ -895,25 +898,30 @@ export async function createOpenWorldActors(options: {
     physicsWorld.step(stepDt * 0.5);
     physicsWorld.step(stepDt * 0.5);
 
+    // Hard ground surface floor clamp so chassis can NEVER physically penetrate below the ground
+    const currentGroundY = worldState.groundAt(chassisBody.position.x, chassisBody.position.z);
+    const minCenterY = currentGroundY + activeWheelRadius * 0.92;
+    if (chassisBody.position.y < minCenterY) {
+      chassisBody.position.y = minCenterY;
+      if (chassisBody.velocity.y < 0) {
+        chassisBody.velocity.y = 0;
+      }
+    }
+
     if (standstillHold) {
       chassisBody.velocity.x = 0;
       chassisBody.velocity.z = 0;
-      chassisBody.angularVelocity.y = 0;
+      chassisBody.angularVelocity.setZero();
+      chassisBody.torque.setZero();
       // Settle residual micro-bounce once weight rests cleanly on springs
       if (Math.abs(chassisBody.velocity.y) < 0.05) {
         chassisBody.velocity.y *= 0.45;
-      }
-      if (
-        Math.abs(chassisBody.angularVelocity.x) < 0.05 &&
-        Math.abs(chassisBody.angularVelocity.z) < 0.05
-      ) {
-        chassisBody.angularVelocity.x *= 0.45;
-        chassisBody.angularVelocity.z *= 0.45;
       }
     } else {
       // Keep vehicle upright & resolve obstacle collisions
       resolvePhysicsHullCollisions(elapsed);
     }
+
 
     // Read real rigid-body state back into carState
     _chassisQuat.set(
@@ -1057,17 +1065,25 @@ export async function createOpenWorldActors(options: {
     if (activeVehicle) {
       const wheels = raycastVehicle.wheelInfos;
       const groundHeights = [
-        wheels[0].raycastResult.hasHit ? wheels[0].raycastResult.hitPointWorld.y : carState.y,
-        wheels[1].raycastResult.hasHit ? wheels[1].raycastResult.hitPointWorld.y : carState.y,
-        wheels[2].raycastResult.hasHit ? wheels[2].raycastResult.hitPointWorld.y : carState.y,
-        wheels[3].raycastResult.hasHit ? wheels[3].raycastResult.hitPointWorld.y : carState.y,
+        wheels[0].raycastResult.hasHit
+          ? wheels[0].raycastResult.hitPointWorld.y
+          : worldState.groundAt(wheels[0].chassisConnectionPointWorld.x, wheels[0].chassisConnectionPointWorld.z),
+        wheels[1].raycastResult.hasHit
+          ? wheels[1].raycastResult.hitPointWorld.y
+          : worldState.groundAt(wheels[1].chassisConnectionPointWorld.x, wheels[1].chassisConnectionPointWorld.z),
+        wheels[2].raycastResult.hasHit
+          ? wheels[2].raycastResult.hitPointWorld.y
+          : worldState.groundAt(wheels[2].chassisConnectionPointWorld.x, wheels[2].chassisConnectionPointWorld.z),
+        wheels[3].raycastResult.hasHit
+          ? wheels[3].raycastResult.hitPointWorld.y
+          : worldState.groundAt(wheels[3].chassisConnectionPointWorld.x, wheels[3].chassisConnectionPointWorld.z),
       ];
       const avgGroundY =
         (groundHeights[0] + groundHeights[1] + groundHeights[2] + groundHeights[3]) * 0.25;
       carState.y = avgGroundY;
 
       const restCenterY = avgGroundY + activeWheelRadius + REST_WHEEL_LEN - CHASSIS_CONN_Y;
-      const realBounceY = clamp(chassisBody.position.y - restCenterY, -0.12, 0.14);
+      const realBounceY = clamp(chassisBody.position.y - restCenterY, -0.05, 0.08);
 
       carState.chassisBounceY = damp(carState.chassisBounceY, realBounceY, 24, dt);
       carState.chassisPitch = damp(carState.chassisPitch, _chassisEuler.x, 22, dt);
@@ -1077,14 +1093,7 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
 
       const shockOffsets: [number, number, number, number] = [0, 0, 0, 0];
-      for (let i = 0; i < 4; i++) {
-        // Wheel moves up/down relative to rest suspension length + local terrain delta
-        const suspCompression = REST_WHEEL_LEN - wheels[i].suspensionLength;
-        const groundDelta = groundHeights[i] - avgGroundY;
-        shockOffsets[i] = clamp(groundDelta + suspCompression * 0.55, -0.22, 0.24);
-      }
-
-      const idleVibration = 0;
+      const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
       activeVehicle.applyDynamics({
         steerRad: carState.wheelSteerRad,
         wheelRollAngle: carState.wheelRollAngle,
@@ -1094,6 +1103,8 @@ export async function createOpenWorldActors(options: {
         idleVibration,
         shockOffsets,
       });
+
+
 
       const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
       const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;

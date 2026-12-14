@@ -71,22 +71,22 @@ const PORTRAIT_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
   },
 ];
 
-// Matches wide CPM landscape reference: both garage bays, centered BMW, generous floor, right pole/bush (ahead of bollards z~170.2)
+// Matches wide CPM landscape reference (IMG_6193): eye-level car side view, full tires, rims, body, and garage floor
 const LANDSCAPE_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
   {
     label: 'Garage Showcase',
-    position: { x: -196.2, y: 1.98, z: 171.3 },
-    target: { x: -197.8, y: 1.48, z: 181.2 },
+    position: { x: -196.2, y: 1.42, z: 171.3 },
+    target: { x: -197.8, y: 0.95, z: 181.2 },
   },
   {
     label: 'Front Quarter Bay',
-    position: { x: -189.2, y: 1.98, z: 172.2 },
-    target: { x: -197.8, y: 1.24, z: 181.2 },
+    position: { x: -189.2, y: 1.45, z: 172.2 },
+    target: { x: -197.8, y: 0.92, z: 181.2 },
   },
   {
     label: 'Rear Quarter View',
-    position: { x: -206.0, y: 1.98, z: 172.2 },
-    target: { x: -197.8, y: 1.24, z: 181.2 },
+    position: { x: -206.0, y: 1.45, z: 172.2 },
+    target: { x: -197.8, y: 0.92, z: 181.2 },
   },
 ];
 
@@ -107,7 +107,8 @@ export function getGarageShowcaseView(
   };
 }
 
-export const DEFAULT_CHASE_PITCH_RAD = 0.24;
+export const DEFAULT_CHASE_PITCH_RAD = 0.28;
+
 
 export function getDefaultChaseDistance(aspect: number, far = false): number {
   const landscape = isLandscapeAspect(aspect);

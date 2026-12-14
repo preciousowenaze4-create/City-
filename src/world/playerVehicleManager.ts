@@ -750,21 +750,14 @@ export async function createPlayerVehicleInstance(
       shockOffsets,
     } = input;
 
-    // 1. Sprung body pitch, roll, and vertical bounce (normalized by appliedScale for bone positions)
-    if (usesBoneRig && bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
-      chassisGroup.position.y = bottomOffsetY;
-      chassisGroup.rotation.set(0, 0, 0);
-      bodyBone.position.set(
-        bodyBoneBasePos.x,
-        bodyBoneBasePos.y + (chassisBounceY + idleVibration) / appliedScale,
-        bodyBoneBasePos.z,
-      );
-      _euler.set(-chassisPitch, 0, -chassisRoll, 'YXZ');
-      _qDelta.setFromEuler(_euler);
-      bodyBone.quaternion.copy(bodyBoneBaseQuat).multiply(_qDelta);
-    } else {
-      chassisGroup.position.y = bottomOffsetY + chassisBounceY + idleVibration;
-      chassisGroup.rotation.set(chassisPitch, 0, chassisRoll);
+    // 1. Sprung chassis pitch, roll, and vertical bounce applied directly to chassisGroup
+    // (ensures entire car body, interior, bumpers, calipers, and wheels move as one unified vehicle)
+    chassisGroup.position.y = bottomOffsetY + chassisBounceY + idleVibration;
+    chassisGroup.rotation.set(chassisPitch, 0, chassisRoll);
+
+    if (bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
+      bodyBone.position.copy(bodyBoneBasePos);
+      bodyBone.quaternion.copy(bodyBoneBaseQuat);
     }
 
     // 2. Interior steering wheel bone (-steerRad turns clockwise when steering right)
@@ -773,29 +766,27 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    // 3. All 4 wheels (terrain suspension travel + front steering + rolling spin)
+    // 3. All 4 wheels: true upright steering and clean axle spin without vertex shearing or mesh flaring
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
     for (let i = 0; i < unitList.length; i++) {
       const unit = unitList[i];
       if (!unit) continue;
-      const shock = shockOffsets[i];
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
-        // Parent GLTF_created_0_rootJoint has local +Z pointing down; divide by appliedScale
-        unit.steerPivot.position.set(
-          unit.baseLocalPos.x,
-          unit.baseLocalPos.y,
-          unit.baseLocalPos.z - shock / appliedScale,
-        );
+        // Keep caliper bone pivot firmly locked at its calibrated model hub position
+        unit.steerPivot.position.copy(unit.baseLocalPos);
+
         if (unit.label === 'fl' || unit.label === 'fr') {
           _qDelta.setFromAxisAngle(_axisY, -steerRad);
           unit.steerPivot.quaternion.copy(unit.baseSteerQuat).multiply(_qDelta);
+        } else {
+          unit.steerPivot.quaternion.copy(unit.baseSteerQuat);
         }
         const rollDir = unit.isRightSide ? -1 : 1;
         _qDelta.setFromAxisAngle(_axisX, wheelRollAngle * rollDir);
         unit.spinPivot.quaternion.copy(unit.baseSpinQuat).multiply(_qDelta);
       } else {
-        unit.steerPivot.position.y = unit.basePos.y + shock;
+        unit.steerPivot.position.y = unit.basePos.y;
         if (unit.label === 'fl' || unit.label === 'fr') {
           unit.steerPivot.rotation.y = -steerRad;
         }
@@ -803,6 +794,7 @@ export async function createPlayerVehicleInstance(
       }
     }
   };
+
 
   const mixer = new THREE.AnimationMixer(model);
 

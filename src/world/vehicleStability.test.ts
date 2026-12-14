@@ -66,18 +66,18 @@ test('Pressing throttle in D/R/M immediately releases standstill hold for instan
   );
 });
 
-test('Rolling car above 0.28 m/s coasts freely without standstill lock', () => {
+test('Parked vehicle in P ignores transient solver yaw rate spikes and stays rock-solid', () => {
   assert.equal(
     shouldHoldVehicleStandstill({
       engineState: 'running',
-      gear: 'D',
+      gear: 'P',
       throttle: 0,
       brake: false,
       handbrake: false,
-      horizSpeedMs: 12.5,
-      yawRateRadS: 0.05,
-      slopeTan: 0,
+      horizSpeedMs: 0.05,
+      yawRateRadS: 0.85,
+      slopeTan: 0.01,
     }),
-    false,
+    true,
   );
 });

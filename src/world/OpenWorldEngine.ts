@@ -362,6 +362,9 @@ export class OpenWorldEngine {
     this.scene.add(this.roads.root);
 
     this.bindEvents();
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __engine?: unknown }).__engine = this;
+    }
     this.emitStats(true);
     void this.initAsyncAssets();
     this.startLoop();

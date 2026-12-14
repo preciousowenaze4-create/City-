@@ -35,21 +35,28 @@ export function shouldHoldVehicleStandstill(input: StandstillCheckInput): boolea
     throttle > 0.02 &&
     (gear === 'D' || gear === 'M' || gear === 'R');
 
+  // Any intentional throttle in drive gear instantly unlocks physics
   if (drivingWithGas) {
     return false;
   }
 
-  // Must already be effectively stationary (or tiny physics drift velocity)
-  if (horizSpeedMs > 0.28 || Math.abs(yawRateRadS) > 0.2) {
-    return false;
+  // Park pawl or handbrake locked: ALWAYS hold vehicle rock-solid at rest (no solver yaw spin)
+  if (gear === 'P' || handbrake) {
+    return slopeTan < 0.45;
   }
 
-  // Park pawl or active brakes always hold the car at rest on flat/moderate grades
-  if (gear === 'P' || handbrake || brake) {
+  // Active footbrake holds firmly on any drivable grade
+  if (brake) {
     return slopeTan < 0.35;
   }
 
-  // In Neutral, engine OFF, or CPM zero-creep D/M/R with no pedal:
-  // hold dead-still on flat/gentle roads, but roll naturally on real hills!
-  return slopeTan < 0.045;
+  // Moving at noticeable speed (e.g. rolling downhill): allow natural momentum
+  if (horizSpeedMs > 0.55) {
+    return false;
+  }
+
+  // If engine is OFF, cranking, or in N/D/M/R with zero pedal at low speed:
+  // Hold dead-still on flat/gentle roads to eliminate Cannon-ES tire solver yaw oscillation!
+  return slopeTan < 0.065;
 }
+

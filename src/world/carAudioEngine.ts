@@ -763,6 +763,7 @@ export class CarAudioEngine {
       peakGain: number,
       fadeInDur: number,
       fadeOutDur: number,
+      infiniteLoop = false,
     ) => {
       if (!buf || !this.ctx || !this.masterGain) return;
       const src = this.ctx.createBufferSource();
@@ -777,14 +778,16 @@ export class CarAudioEngine {
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.linearRampToValueAtTime(peakGain, t0 + fadeInDur);
-      const fadeOutStart = Math.max(t0 + fadeInDur, t1 - fadeOutDur);
-      g.gain.setValueAtTime(peakGain, fadeOutStart);
-      g.gain.exponentialRampToValueAtTime(0.0001, t1);
+      if (!infiniteLoop) {
+        const fadeOutStart = Math.max(t0 + fadeInDur, t1 - fadeOutDur);
+        g.gain.setValueAtTime(peakGain, fadeOutStart);
+        g.gain.exponentialRampToValueAtTime(0.0001, t1);
+      }
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(3400, t0);
-      filter.frequency.linearRampToValueAtTime(1600, t1);
+      filter.frequency.linearRampToValueAtTime(infiniteLoop ? 2800 : 1600, t1);
 
       src.connect(filter);
       filter.connect(g);
@@ -806,14 +809,18 @@ export class CarAudioEngine {
       };
 
       src.start(t0, Math.min(0.18, buf.duration * 0.2));
-      src.stop(t1 + 0.04);
+      if (!infiniteLoop) {
+        src.stop(t1 + 0.04);
+      }
     };
 
-    spawnStage(onLowBuf, 0.0, dur * 0.44, 0.90, 1.02, 0.32, 0.14, 0.35);
-    spawnStage(offLowBuf ?? onLowBuf, dur * 0.28, dur * 0.86, 1.0, 0.72, 0.26, 0.28, 0.42);
-    spawnStage(idleBuf, dur * 0.68, dur + 0.25, 1.02, 0.96, 0.24, 0.25, 0.55);
+    spawnStage(onLowBuf, 0.0, dur * 0.44, 0.90, 1.02, 0.32, 0.14, 0.35, false);
+    spawnStage(offLowBuf ?? onLowBuf, dur * 0.28, dur * 0.86, 1.0, 0.72, 0.26, 0.28, 0.42, false);
+    // Parked idle engine sound keeps running continuously in the garage bay
+    spawnStage(idleBuf, dur * 0.68, dur + 0.25, 1.02, 0.96, 0.22, 0.35, 0.55, true);
     return true;
   }
+
 
   public cancelGarageArrivalSound(immediate = true): void {
     if (this.arrivalNodes.length === 0) return;

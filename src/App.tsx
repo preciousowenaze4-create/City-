@@ -62,6 +62,9 @@ export default function App() {
       onContextLost: setContextLost,
       onError: setErrorMessage,
     });
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __engine?: unknown }).__engine = engine;
+    }
     engineRef.current = engine;
 
     return () => {

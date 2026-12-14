@@ -1620,8 +1620,38 @@ export async function createOpenWorldState(options: {
     if (isInsideCpmGarageBay(x, z, 0)) return 0.24;
     if (onSidewalk(x, z)) return SIDEWALK_Y;
     if (onRoad(x, z, 0)) return ROAD_DECK_Y;
+
+    // Check OpenGeoWorld streamed road decks & bridges
+    for (const sec of ogwSectors.values()) {
+      if (
+        x >= sec.rect.minX - 10 &&
+        x <= sec.rect.maxX + 10 &&
+        z >= sec.rect.minZ - 10 &&
+        z <= sec.rect.maxZ + 10
+      ) {
+        for (let ri = 0; ri < sec.roads.length; ri++) {
+          const rd = sec.roads[ri];
+          if (
+            x >= rd.bbox.minX - rd.hw &&
+            x <= rd.bbox.maxX + rd.hw &&
+            z >= rd.bbox.minZ - rd.hw &&
+            z <= rd.bbox.maxZ + rd.hw
+          ) {
+            for (let pi = 0; pi < rd.p.length - 1; pi++) {
+              const q = closestOnSeg(x, z, rd.p[pi][0], rd.p[pi][1], rd.p[pi + 1][0], rd.p[pi + 1][1]);
+              if (q.d <= rd.hw + 0.5) {
+                return rd.br ? 0.35 : ROAD_DECK_Y;
+              }
+            }
+          }
+        }
+        return 0;
+      }
+    }
+
     return 0;
   };
+
 
   const nearestRoad = (
     x: number,
