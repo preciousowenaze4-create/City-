@@ -14,6 +14,11 @@ import type {
   GearMode,
   VehicleCapabilities,
 } from './vehicleCapabilities';
+import {
+  computeChaseCameraFraming,
+  DEFAULT_CHASE_PITCH_RAD,
+  getDefaultChaseDistance,
+} from './cameraFraming';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
 
 export interface TouchControlInput {
@@ -179,8 +184,8 @@ export async function createOpenWorldActors(options: {
     hoodOpen: false,
     bootOpen: false,
     camYaw: 0,
-    camPitch: 0.18,
-    camDist: 5.1,
+    camPitch: DEFAULT_CHASE_PITCH_RAD,
+    camDist: 7.4,
   };
 
   const _rayTarget = new CANNON.Vec3();
@@ -427,7 +432,7 @@ export async function createOpenWorldActors(options: {
 
   const onWheel = (e: WheelEvent) => {
     if (currentMode !== 'play') return;
-    carState.camDist = clamp(carState.camDist + e.deltaY * 0.006, 3.6, 18.0);
+    carState.camDist = clamp(carState.camDist + e.deltaY * 0.006, 4.8, 16.0);
   };
 
   domElement.addEventListener('pointerdown', onPointerDown);
@@ -881,7 +886,7 @@ export async function createOpenWorldActors(options: {
         carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-5.5 * dt));
       }
       if (Math.abs(carState.speed) > 1.2) {
-        carState.camPitch = damp(carState.camPitch, 0.18, 2.2, dt);
+        carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD, 2.2, dt);
       }
     }
 
@@ -1085,18 +1090,21 @@ export async function createOpenWorldActors(options: {
       return;
     }
 
-    _lookVec.set(carState.x, carState.y + 1.15, carState.z);
-    const targetDist = camMode === 1 ? 7.2 : carState.camDist;
-    const cp = Math.cos(carState.camPitch);
-    const sp = Math.sin(carState.camPitch);
-    const camX = _lookVec.x + Math.sin(carState.camYaw) * cp * targetDist;
-    const camZ = _lookVec.z + Math.cos(carState.camYaw) * cp * targetDist;
-    const camY = Math.max(
-      _lookVec.y + sp * targetDist,
-      worldState.groundAt(camX, camZ) + 0.75,
-    );
+    const aspect = camera.aspect || 16 / 9;
+    const { lookTarget, camPos } = computeChaseCameraFraming({
+      carX: carState.x,
+      carY: carState.y,
+      carZ: carState.z,
+      camYaw: carState.camYaw,
+      camPitch: carState.camPitch,
+      camDist: carState.camDist,
+      camMode,
+      aspect,
+      groundAt: (x, z) => worldState.groundAt(x, z),
+    });
 
-    _camTargetPos.set(camX, camY, camZ);
+    _lookVec.set(lookTarget.x, lookTarget.y, lookTarget.z);
+    _camTargetPos.set(camPos.x, camPos.y, camPos.z);
     camera.position.lerp(_camTargetPos, 1 - Math.exp(-14 * dt));
     camera.lookAt(_lookVec);
   };
@@ -1112,8 +1120,7 @@ export async function createOpenWorldActors(options: {
     carState.lateralSpeed = 0;
     carState.yaw = ny;
     carState.camYaw = ny;
-    carState.camPitch = 0.18;
-    carState.camDist = 5.1;
+    carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
     carState.chassisBounceY = 0;
     carState.chassisPitch = 0;
     carState.chassisRoll = 0;
@@ -1138,20 +1145,24 @@ export async function createOpenWorldActors(options: {
 
   const resetDriveCamera = (camera: THREE.PerspectiveCamera) => {
     lookPointerId = null;
+    const aspect = camera.aspect || 16 / 9;
     carState.camYaw = carState.yaw;
-    carState.camPitch = 0.18;
-    carState.camDist = 5.1;
+    carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
+    carState.camDist = getDefaultChaseDistance(aspect, false);
 
-    _lookVec.set(carState.x, carState.y + 1.15, carState.z);
-    const cp = Math.cos(carState.camPitch);
-    const sp = Math.sin(carState.camPitch);
-    const camX = _lookVec.x + Math.sin(carState.camYaw) * cp * carState.camDist;
-    const camZ = _lookVec.z + Math.cos(carState.camYaw) * cp * carState.camDist;
-    const camY = Math.max(
-      _lookVec.y + sp * carState.camDist,
-      worldState.groundAt(camX, camZ) + 0.85,
-    );
-    camera.position.set(camX, camY, camZ);
+    const { lookTarget, camPos } = computeChaseCameraFraming({
+      carX: carState.x,
+      carY: carState.y,
+      carZ: carState.z,
+      camYaw: carState.camYaw,
+      camPitch: carState.camPitch,
+      camDist: carState.camDist,
+      camMode: 0,
+      aspect,
+      groundAt: (x, z) => worldState.groundAt(x, z),
+    });
+    _lookVec.set(lookTarget.x, lookTarget.y, lookTarget.z);
+    camera.position.set(camPos.x, camPos.y, camPos.z);
     camera.lookAt(_lookVec);
   };
 

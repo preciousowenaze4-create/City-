@@ -1,0 +1,166 @@
+export interface Vec3Tuple {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface CameraPresetCoords {
+  label: string;
+  position: Vec3Tuple;
+  target: Vec3Tuple;
+}
+
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+
+export function isLandscapeAspect(aspect: number): boolean {
+  return Number.isFinite(aspect) && aspect >= 1;
+}
+
+/**
+ * Detects when viewport orientation flips between Portrait and Landscape
+ * or undergoes a major mobile aspect ratio jump so Garage camera re-frames cleanly.
+ */
+export function shouldReapplyGarageFraming(
+  prevAspect: number,
+  nextAspect: number,
+): boolean {
+  if (!Number.isFinite(prevAspect) || !Number.isFinite(nextAspect)) return false;
+  if (prevAspect <= 0 || nextAspect <= 0) return false;
+  if ((prevAspect < 1) !== (nextAspect < 1)) return true;
+  return Math.abs(prevAspect - nextAspect) > 0.35;
+}
+
+/**
+ * Computes consistent vertical FOV across Portrait phones, iPhone Landscape, and Desktop.
+ * - Portrait Garage keeps tall ~78 deg framing matching the original mobile portrait view.
+ * - Landscape Garage keeps ~48-49 deg vertical FOV so both bays, car, and floor stay cleanly visible.
+ * - Play Mode gives generous vertical FOV (58 landscape / 64 portrait) so full car + ground show cleanly.
+ */
+export function computeTargetCameraFov(
+  garageLocked: boolean,
+  aspect: number,
+): number {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 16 / 9;
+  if (garageLocked) {
+    if (safeAspect < 1) {
+      const fovRad =
+        2 * Math.atan(Math.tan(50 * 0.5 * DEG_TO_RAD) / Math.max(safeAspect, 0.42));
+      return Math.min(78, Math.max(40, Math.round(fovRad * RAD_TO_DEG)));
+    }
+    return safeAspect >= 1.85 ? 55 : 53;
+  }
+  return safeAspect >= 1 ? 58 : 64;
+}
+
+const PORTRAIT_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
+  {
+    label: 'Garage Showcase',
+    position: { x: -195.0, y: 1.92, z: 172.5 },
+    target: { x: -197.8, y: 1.02, z: 181.2 },
+  },
+  {
+    label: 'Front Quarter Bay',
+    position: { x: -191.2, y: 1.95, z: 174.6 },
+    target: { x: -197.8, y: 0.98, z: 181.2 },
+  },
+  {
+    label: 'Rear Quarter View',
+    position: { x: -204.0, y: 1.95, z: 174.4 },
+    target: { x: -197.8, y: 0.98, z: 181.2 },
+  },
+];
+
+// Matches wide CPM landscape reference: both garage bays, centered BMW, generous floor, right pole/bush (ahead of bollards z~170.2)
+const LANDSCAPE_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
+  {
+    label: 'Garage Showcase',
+    position: { x: -196.2, y: 1.98, z: 171.3 },
+    target: { x: -197.8, y: 1.48, z: 181.2 },
+  },
+  {
+    label: 'Front Quarter Bay',
+    position: { x: -189.2, y: 1.98, z: 172.2 },
+    target: { x: -197.8, y: 1.24, z: 181.2 },
+  },
+  {
+    label: 'Rear Quarter View',
+    position: { x: -206.0, y: 1.98, z: 172.2 },
+    target: { x: -197.8, y: 1.24, z: 181.2 },
+  },
+];
+
+export function getGarageShowcaseView(
+  index: number,
+  aspect: number,
+): CameraPresetCoords {
+  const bank = isLandscapeAspect(aspect)
+    ? LANDSCAPE_GARAGE_VIEWS
+    : PORTRAIT_GARAGE_VIEWS;
+  const len = bank.length;
+  const safeIdx = ((Math.trunc(index) % len) + len) % len;
+  const src = bank[safeIdx];
+  return {
+    label: src.label,
+    position: { ...src.position },
+    target: { ...src.target },
+  };
+}
+
+export const DEFAULT_CHASE_PITCH_RAD = 0.24;
+
+export function getDefaultChaseDistance(aspect: number, far = false): number {
+  const landscape = isLandscapeAspect(aspect);
+  if (far) {
+    return landscape ? 9.6 : 10.6;
+  }
+  return landscape ? 7.4 : 8.4;
+}
+
+export function computeChaseCameraFraming(params: {
+  carX: number;
+  carY: number;
+  carZ: number;
+  camYaw: number;
+  camPitch: number;
+  camDist: number;
+  camMode: number;
+  aspect: number;
+  groundAt: (x: number, z: number) => number;
+}): {
+  lookTarget: Vec3Tuple;
+  camPos: Vec3Tuple;
+} {
+  const {
+    carX,
+    carY,
+    carZ,
+    camYaw,
+    camPitch,
+    camDist,
+    camMode,
+    aspect,
+    groundAt,
+  } = params;
+  const lookTarget: Vec3Tuple = {
+    x: carX,
+    y: carY + 0.68,
+    z: carZ,
+  };
+  const baseDist = getDefaultChaseDistance(aspect, camMode === 1);
+  const effectiveDist =
+    camMode === 1 ? baseDist : Math.max(baseDist, camDist);
+  const clampedPitch = Math.max(0.14, Math.min(0.72, camPitch));
+  const cp = Math.cos(clampedPitch);
+  const sp = Math.sin(clampedPitch);
+  const camX = lookTarget.x + Math.sin(camYaw) * cp * effectiveDist;
+  const camZ = lookTarget.z + Math.cos(camYaw) * cp * effectiveDist;
+  const camY = Math.max(
+    lookTarget.y + sp * effectiveDist,
+    groundAt(camX, camZ) + 0.85,
+  );
+  return {
+    lookTarget,
+    camPos: { x: camX, y: camY, z: camZ },
+  };
+}

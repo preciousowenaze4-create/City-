@@ -378,21 +378,7 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
         tCtx.stroke();
       }
 
-      tCtx.fillStyle = '#efe7d6';
-      tCtx.strokeStyle = '#a89f8e';
-      tCtx.lineWidth = 0.8;
-      for (const b of buildings) {
-        tCtx.beginPath();
-        b.outer.forEach(([x, z], idx) => {
-          const px = toTX(x);
-          const pz = toTZ(z);
-          if (idx === 0) tCtx.moveTo(px, pz);
-          else tCtx.lineTo(px, pz);
-        });
-        tCtx.closePath();
-        tCtx.fill();
-        tCtx.stroke();
-      }
+      // Building footprints omitted on empty open-world map
 
       const drawTileW = worldDistToMapPx(tileSpan);
       for (let tx = gridMinT; tx <= gridMaxT; tx++) {
@@ -522,22 +508,7 @@ function stampOgwSector(ctx: CanvasRenderingContext2D, sec: StreamedOpenGeoWorld
     ctx.stroke();
   }
 
-  ctx.fillStyle = '#efe7d6';
-  ctx.strokeStyle = '#a89f8e';
-  ctx.lineWidth = 0.6;
-  for (const b of sec.buildings) {
-    if (b.outer.length < 3) continue;
-    ctx.beginPath();
-    b.outer.forEach(([x, z], idx) => {
-      const px = worldToMapPx(x);
-      const pz = worldToMapPx(z);
-      if (idx === 0) ctx.moveTo(px, pz);
-      else ctx.lineTo(px, pz);
-    });
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
+  // Building footprints omitted in OpenGeoWorld sector overlay
 
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
   ctx.lineWidth = 1.5;

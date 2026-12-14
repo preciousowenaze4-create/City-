@@ -251,11 +251,9 @@ export function buildRaceTracksAndWalls(
 
   const trackAsphaltTex = textures.streetAsphalt.clone();
   trackAsphaltTex.repeat.set(2, 1);
-  trackAsphaltTex.needsUpdate = true;
-  const trackNormalTex = textures.asphaltNormalMap.clone();
-  trackNormalTex.repeat.set(2, 1);
-  trackNormalTex.needsUpdate = true;
-  disposables.push(trackAsphaltTex, trackNormalTex);
+  if (trackAsphaltTex.image) trackAsphaltTex.needsUpdate = true;
+  const trackNormalTex = loadPbr('/models/textures/asphalt_pit_lane_nor_gl_1k.jpg', false, 2, 1);
+  disposables.push(trackAsphaltTex);
 
   const trackMat = new THREE.MeshStandardMaterial({
     map: trackAsphaltTex,

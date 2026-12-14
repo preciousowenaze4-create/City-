@@ -1155,48 +1155,7 @@ function buildChunkGeometry(
     }
   }
 
-  // 3. Real Open-World Buildings (strictly assigned to chunk holding building center & excluding Custom Districts / CPM Garage)
-  const chunkBuildings: ProjectedBuilding[] = [];
-  for (let i = 0; i < baseBuildings.length; i++) {
-    const bb = baseBuildings[i];
-    const bcx = bb.cx + offX;
-    const bcz = bb.cz + offZ;
-    if (bcx < rect.minX || bcx >= rect.maxX || bcz < rect.minZ || bcz >= rect.maxZ) {
-      continue;
-    }
-    const shiftedBbox: Rect2D = {
-      minX: bb.bbox.minX + offX,
-      maxX: bb.bbox.maxX + offX,
-      minZ: bb.bbox.minZ + offZ,
-      maxZ: bb.bbox.maxZ + offZ,
-    };
-    if (
-      isInsideCpmGarageBay(bcx, bcz, 12) ||
-      overlapsAnyCustomDistrict(shiftedBbox, 6)
-    ) {
-      continue;
-    }
-    const outer = bb.outer.map(([x, z]): Vec2Tuple => [x + offX, z + offZ]);
-    const holes = bb.holes.map((h) => h.map(([x, z]): Vec2Tuple => [x + offX, z + offZ]));
-    const shifted: ProjectedBuilding = {
-      ...bb,
-      cx: bcx,
-      cz: bcz,
-      outer,
-      holes,
-      bbox: shiftedBbox,
-    };
-    chunkBuildings.push(shifted);
-    colliders.insert(
-      shiftedBbox.minX,
-      shiftedBbox.minZ,
-      shiftedBbox.maxX,
-      shiftedBbox.maxZ,
-      { outer, holes, bbox: shiftedBbox },
-    );
-  }
-
-  buildBuildingsInto(mb, chunkBuildings, isMobile);
+  // 3. Buildings & houses cleared per empty-map setup (cpm_garage preserved via CUSTOM_DISTRICTS)
 
   // Assemble chunk meshes cleanly
   const { meshes, geos: disposables } = mb.buildMeshes(!isSoftwareGl && !isMobile, true);
@@ -1952,7 +1911,7 @@ export async function createOpenWorldState(options: {
       tileRect: baseRect,
       areas: baseAreas,
       roads: baseRoads,
-      buildings: baseBuildings,
+      buildings: [],
       gridMinT: GRID_MIN_T,
       gridMaxT: GRID_MAX_T,
       ogwSectors: Array.from(ogwSectors.values()),

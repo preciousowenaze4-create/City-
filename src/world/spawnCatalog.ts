@@ -51,50 +51,62 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   },
   {
     id: 'city_2_commercial',
-    title: 'CITY 2',
-    subtitle: 'Westside Commercial Row',
+    title: 'WEST BLVD',
+    subtitle: 'Westside Open Boulevard',
     category: 'single',
-    destination: { kind: 'zone', zoneId: 'street_city_buildings_8' },
+    destination: {
+      kind: 'coords',
+      x: -1250,
+      z: 120,
+      areaLabel: 'Westside Boulevard',
+    },
     previewCam: {
-      x: -1132,
-      y: 13.5,
+      x: -1210,
+      y: 12.5,
       z: 196,
-      tx: -1200,
-      ty: 8.0,
+      tx: -1250,
+      ty: 3.0,
       tz: 120,
-      zoneId: 'street_city_buildings_8',
     },
   },
   {
     id: 'old_highway_cpm',
     title: 'HIGHWAY',
-    subtitle: 'Old Highway CPM',
+    subtitle: 'Cross-Metro Expressway',
     category: 'both',
-    destination: { kind: 'zone', zoneId: 'old_highway_cpm' },
+    destination: {
+      kind: 'coords',
+      x: -2815,
+      z: -40,
+      areaLabel: 'Cross-Metro Expressway',
+    },
     previewCam: {
-      x: -2635,
-      y: 16.5,
-      z: -165,
-      tx: -2750,
-      ty: 6.0,
-      tz: -260,
-      zoneId: 'old_highway_cpm',
+      x: -2720,
+      y: 14.5,
+      z: -85,
+      tx: -2840,
+      ty: 3.5,
+      tz: -40,
     },
   },
   {
     id: 'old_parking_cpm',
-    title: 'PARKING',
-    subtitle: 'Parking Level CPM',
+    title: 'SOUTH BLVD',
+    subtitle: 'Southside Connector Loop',
     category: 'both',
-    destination: { kind: 'zone', zoneId: 'old_parking_cpm' },
+    destination: {
+      kind: 'coords',
+      x: 675,
+      z: 2250,
+      areaLabel: 'Southside Boulevard',
+    },
     previewCam: {
-      x: -2635,
-      y: 18.0,
-      z: 425,
-      tx: -2750,
-      ty: 6.5,
-      tz: 320,
-      zoneId: 'old_parking_cpm',
+      x: 615,
+      y: 15.0,
+      z: 2320,
+      tx: 675,
+      ty: 3.5,
+      tz: 2250,
     },
   },
   {
@@ -139,7 +151,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   },
 ];
 
-const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v3';
+const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v4';
 const previewMap = new Map<string, string>();
 const listeners = new Set<() => void>();
 let hydrated = false;

@@ -75,11 +75,11 @@ export function buildRoadAndTerrain(
 
   const terrainGrassTex = textures.grassTerrain.clone();
   terrainGrassTex.repeat.set(1400, 1400);
-  terrainGrassTex.needsUpdate = true;
+  if (terrainGrassTex.image) terrainGrassTex.needsUpdate = true;
 
   const terrainSandTex = textures.drySandTerrain.clone();
   terrainSandTex.repeat.set(1400, 1400);
-  terrainSandTex.needsUpdate = true;
+  if (terrainSandTex.image) terrainSandTex.needsUpdate = true;
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainGrassTex,
@@ -124,9 +124,12 @@ export function buildRoadAndTerrain(
   disposables.push(terrainGeo, terrainMat, terrainGrassTex, terrainSandTex);
 
   // 2. Clean GTA Boulevard Connectors linking Davis City, Districts, and OpenGeoWorld Hubs
-  const roadNorTex = textures.asphaltNormalMap.clone();
+  const roadNormalLoader = new THREE.TextureLoader();
+  const roadNorTex = roadNormalLoader.load('/models/textures/asphalt_pit_lane_nor_gl_1k.jpg');
+  roadNorTex.wrapS = THREE.RepeatWrapping;
+  roadNorTex.wrapT = THREE.RepeatWrapping;
   roadNorTex.repeat.set(160, 2);
-  roadNorTex.needsUpdate = true;
+  roadNorTex.anisotropy = maxAnisotropy;
 
   const streetMat = new THREE.MeshStandardMaterial({
     map: textures.streetAsphalt,

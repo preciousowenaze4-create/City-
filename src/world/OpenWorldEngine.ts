@@ -14,6 +14,11 @@ import {
   streamCustomDistricts,
   type CustomDistrictsHandle,
 } from './customDistrictAssets';
+import {
+  computeTargetCameraFov,
+  getGarageShowcaseView,
+  shouldReapplyGarageFraming,
+} from './cameraFraming';
 import { carAudioEngine } from './carAudioEngine';
 import { getSelectedVehicleSpec, type GarageVehicleSpec } from './garageVehicles';
 import {
@@ -222,6 +227,9 @@ export class OpenWorldEngine {
   private frameId = 0;
   private lastUiEmit = 0;
   private lastEnvCheck = 0;
+  private lastResizeAspect = 0;
+  private resizeRafId = 0;
+  private resizeTimerIds: number[] = [];
   private disposed = false;
 
   constructor(container: HTMLElement, listeners: OpenWorldListeners) {
@@ -313,16 +321,17 @@ export class OpenWorldEngine {
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
+    this.lastResizeAspect = startAspect;
     const startFov = this.computeTargetFov(startAspect);
     this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 45000);
     const startPreset = CAMERA_PRESETS[0];
-    const startView = GARAGE_SHOWCASE_VIEWS[0];
+    const startView = getGarageShowcaseView(0, startAspect);
     this.activeZone = startPreset.id;
     this.currentArea = startPreset.label;
-    this.camera.position.copy(startView.position);
+    this.camera.position.set(startView.position.x, startView.position.y, startView.position.z);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.copy(startView.target);
+    this.controls.target.set(startView.target.x, startView.target.y, startView.target.z);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.075;
     this.controls.rotateSpeed = 0.85;
@@ -369,27 +378,22 @@ export class OpenWorldEngine {
   public unlockAudioOnGesture = (): void => {
     void carAudioEngine.unlock().then(() => {
       if (
+        !this.disposed &&
         this.garageLocked &&
         !this.overlayVisible &&
         this.showroomArrival?.active &&
         !this.arrivalSoundPlayed &&
-        this.showroomArrival.elapsed < 1.2
+        this.showroomArrival.elapsed < this.showroomArrival.duration - 0.35
       ) {
         this.arrivalSoundPlayed = carAudioEngine.playGarageArrivalSound(
-          Math.max(1.5, this.showroomArrival.duration - this.showroomArrival.elapsed),
+          Math.max(1.2, this.showroomArrival.duration - this.showroomArrival.elapsed),
         );
       }
     });
   };
 
   private computeTargetFov(aspect: number): number {
-    if (this.garageLocked) {
-      const baseFovDeg = aspect >= 1.7 ? 42 : aspect >= 1.3 ? 45 : 50;
-      const fovRad =
-        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFovDeg * 0.5)) / Math.max(aspect, 0.42));
-      return Math.min(78, Math.max(40, Math.round(THREE.MathUtils.radToDeg(fovRad))));
-    }
-    return aspect >= 1 ? 48 : 58;
+    return computeTargetCameraFov(this.garageLocked, aspect);
   }
 
   private updateCameraFov(): void {
@@ -400,6 +404,24 @@ export class OpenWorldEngine {
     }
   }
 
+  private applyGarageViewForCurrentAspect(index: number, immediate: boolean): void {
+    const len = GARAGE_SHOWCASE_VIEWS.length;
+    this.garageViewIdx = ((index % len) + len) % len;
+    const view = getGarageShowcaseView(this.garageViewIdx, this.camera.aspect);
+    _camFlyPos.set(view.position.x, view.position.y, view.position.z);
+    _camFlyTarget.set(view.target.x, view.target.y, view.target.z);
+    if (immediate) {
+      this.camera.position.copy(_camFlyPos);
+      this.controls.target.copy(_camFlyTarget);
+      this.isFlying = false;
+      this.applyCameraControlConstraints();
+      this.controls.update();
+    } else {
+      this.applyCameraControlConstraints();
+      this.isFlying = true;
+    }
+  }
+
   private applyCameraControlConstraints(): void {
     if (this.garageLocked) {
       this.controls.enabled = true;
@@ -407,11 +429,11 @@ export class OpenWorldEngine {
       this.controls.rotateSpeed = 0.5;
       this.controls.zoomSpeed = 0.65;
       this.controls.minDistance = 4.2;
-      this.controls.maxDistance = 13.0;
+      this.controls.maxDistance = 24.0;
       this.controls.minAzimuthAngle = 2.28;
       this.controls.maxAzimuthAngle = -2.28;
       this.controls.minPolarAngle = 1.02;
-      this.controls.maxPolarAngle = 1.49;
+      this.controls.maxPolarAngle = 1.56;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -431,17 +453,15 @@ export class OpenWorldEngine {
 
   public setGarageLocked(locked: boolean): void {
     this.garageLocked = locked;
+    this.syncViewportDimensions(false);
+    this.updateCameraFov();
+    this.applyCameraControlConstraints();
+
     if (locked) {
       this.freeCam = false;
-      this.garageViewIdx = 0;
-      const view = GARAGE_SHOWCASE_VIEWS[0];
       this.activeZone = 'cpm_garage';
       this.currentArea = 'CPM Tuning Garage';
-      this.camera.position.copy(view.position);
-      this.controls.target.copy(view.target);
-      _camFlyPos.copy(view.position);
-      _camFlyTarget.copy(view.target);
-      this.isFlying = false;
+      this.applyGarageViewForCurrentAspect(0, true);
       this.customDistricts?.prioritizeZone('cpm_garage');
       this.pendingShowroomArrival = true;
       const selected = getSelectedVehicleSpec();
@@ -465,11 +485,6 @@ export class OpenWorldEngine {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
       this.customDistricts?.updateStreaming(focus.x, focus.z);
       this.openWorldActors?.resetDriveCamera(this.camera);
-    }
-    this.updateCameraFov();
-    this.applyCameraControlConstraints();
-    if (locked) {
-      this.controls.update();
     }
     this.emitStats(true);
   }
@@ -552,23 +567,14 @@ export class OpenWorldEngine {
 
   public cycleGarageCornerView(): void {
     this.unlockAudioOnGesture();
-    this.garageViewIdx = (this.garageViewIdx + 1) % GARAGE_SHOWCASE_VIEWS.length;
-    const view = GARAGE_SHOWCASE_VIEWS[this.garageViewIdx];
-    _camFlyPos.copy(view.position);
-    _camFlyTarget.copy(view.target);
-    this.isFlying = true;
+    this.applyGarageViewForCurrentAspect(this.garageViewIdx + 1, false);
   }
 
   public focusGarageView(index: number): void {
     this.unlockAudioOnGesture();
-    const len = GARAGE_SHOWCASE_VIEWS.length;
-    this.garageViewIdx = ((index % len) + len) % len;
-    const view = GARAGE_SHOWCASE_VIEWS[this.garageViewIdx];
     this.garageLocked = true;
-    this.applyCameraControlConstraints();
-    _camFlyPos.copy(view.position);
-    _camFlyTarget.copy(view.target);
-    this.isFlying = true;
+    this.updateCameraFov();
+    this.applyGarageViewForCurrentAspect(index, false);
   }
 
   public resetGarageShowcase(): void {
@@ -621,6 +627,9 @@ export class OpenWorldEngine {
     this.arrivalSoundPlayed = carAudioEngine.playGarageArrivalSound(
       this.showroomArrival.duration,
     );
+    if (!this.arrivalSoundPlayed) {
+      this.unlockAudioOnGesture();
+    }
   }
 
   private stepShowroomArrival(dt: number): void {
@@ -960,6 +969,7 @@ export class OpenWorldEngine {
   public setOverlayVisible(visible: boolean): void {
     this.overlayVisible = visible;
     if (!visible) {
+      this.syncViewportDimensions(this.garageLocked);
       this.clock.getDelta();
       this.maybeBeginShowroomArrival();
     }
@@ -1302,6 +1312,8 @@ export class OpenWorldEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('pagehide', this.handlePageHide);
@@ -1349,16 +1361,58 @@ export class OpenWorldEngine {
     }
   };
 
-  private handleResize = (): void => {
+  private syncViewportDimensions(forceGarageSnap = false): void {
     if (this.disposed) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
-    const aspect = w / h;
-    this.camera.aspect = aspect;
-    this.camera.fov = this.computeTargetFov(aspect);
+    const nextAspect = w / h;
+    const prevAspect = this.lastResizeAspect || this.camera.aspect || nextAspect;
+    const majorAspectShift = shouldReapplyGarageFraming(prevAspect, nextAspect);
+
+    this.camera.aspect = nextAspect;
+    this.camera.fov = this.computeTargetFov(nextAspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.lastResizeAspect = nextAspect;
+
+    if (
+      this.garageLocked &&
+      !this.isUserInteracting &&
+      (majorAspectShift || forceGarageSnap)
+    ) {
+      this.applyGarageViewForCurrentAspect(this.garageViewIdx, true);
+    } else if (
+      !this.garageLocked &&
+      !this.freeCam &&
+      this.openWorldActors &&
+      majorAspectShift
+    ) {
+      this.openWorldActors.resetDriveCamera(this.camera);
+    }
+  }
+
+  private handleResize = (): void => {
+    if (this.disposed) return;
+    this.syncViewportDimensions(false);
+    if (this.resizeRafId) {
+      cancelAnimationFrame(this.resizeRafId);
+    }
+    for (const tid of this.resizeTimerIds) {
+      window.clearTimeout(tid);
+    }
+    this.resizeTimerIds.length = 0;
+
+    this.resizeRafId = requestAnimationFrame(() => {
+      this.resizeRafId = 0;
+      this.syncViewportDimensions(false);
+    });
+    for (const delay of [140, 320]) {
+      const tid = window.setTimeout(() => {
+        this.syncViewportDimensions(false);
+      }, delay);
+      this.resizeTimerIds.push(tid);
+    }
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -1422,6 +1476,7 @@ export class OpenWorldEngine {
       this.currentArea = spec?.label ?? preset?.label ?? describeCameraContext(safeX, safeZ);
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), safeX, safeZ);
       this.openWorldActors.teleportPlayer(safeX, safeZ);
+      this.openWorldActors.resetDriveCamera(this.camera);
       this.customDistricts?.prioritizeZone(zoneId);
       this.customDistricts?.updateStreaming(safeX, safeZ);
       this.emitStats(true);
@@ -1460,6 +1515,7 @@ export class OpenWorldEngine {
     if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       this.openWorldActors.teleportPlayer(x, z);
+      this.openWorldActors.resetDriveCamera(this.camera);
       this.customDistricts?.updateStreaming(x, z);
       this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
       this.emitStats(true);
@@ -1498,6 +1554,7 @@ export class OpenWorldEngine {
 
       if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
         this.openWorldActors.teleportPlayer(sector.spawnX, sector.spawnZ, sector.spawnYaw);
+        this.openWorldActors.resetDriveCamera(this.camera);
       } else {
         _camFlyTarget.set(sector.spawnX, 8, sector.spawnZ);
         _camFlyPos.set(sector.spawnX - 75, 68, sector.spawnZ + 95);
@@ -1538,7 +1595,7 @@ export class OpenWorldEngine {
     this.emitStats(true);
   }
 
-  private stepSimulation(dt: number, elapsed: number): void {
+  private stepSimulation(dt: number, elapsed: number, arrivalDt = dt): void {
     if (this.timeMode === 'auto') {
       this.timeOfDay = (this.timeOfDay + dt * 0.25) % 24;
     }
@@ -1566,7 +1623,7 @@ export class OpenWorldEngine {
           : this.controls.target.z;
 
     if (mode === 'garage' && this.showroomArrival?.active) {
-      this.stepShowroomArrival(dt);
+      this.stepShowroomArrival(arrivalDt);
     }
 
     this.openWorldState?.update(dt, elapsed, focusX, focusZ, mode === 'garage');
@@ -1754,11 +1811,12 @@ export class OpenWorldEngine {
     const tick = () => {
       this.frameId = 0;
       if (this.disposed || this.isPageHidden || this.isContextLost) return;
-      const dt = Math.min(this.clock.getDelta(), 0.05);
+      const rawDt = this.clock.getDelta();
+      const dt = Math.min(rawDt, 0.05);
       const elapsed = this.clock.getElapsedTime();
 
       if (!this.overlayVisible) {
-        this.stepSimulation(dt, elapsed);
+        this.stepSimulation(dt, elapsed, Math.min(rawDt, 0.38));
         this.renderer.render(this.scene, this.camera);
       }
 
@@ -1835,8 +1893,18 @@ export class OpenWorldEngine {
   public dispose(): void {
     this.disposed = true;
     this.stopLoop();
+    if (this.resizeRafId) {
+      cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = 0;
+    }
+    for (const tid of this.resizeTimerIds) {
+      window.clearTimeout(tid);
+    }
+    this.resizeTimerIds.length = 0;
 
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pagehide', this.handlePageHide);

@@ -119,18 +119,7 @@ const EXPECTED_BYTES: Record<string, number> = {
 };
 
 // Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly
-const BOOT_DEDUPE_KEYS = new Set<string>([
-  'cpm_garage',
-  'diner',
-  'nfs_garage',
-  'cobalt_loft',
-  'street_city_8',
-  'tunnel_road',
-  'laundry_props',
-  'old_highway_cpm',
-  'old_parking_cpm',
-  'gas_station_lowpoly',
-]);
+const BOOT_DEDUPE_KEYS = new Set<string>(['cpm_garage']);
 
 const processedTextures = new WeakSet<THREE.Texture>();
 
