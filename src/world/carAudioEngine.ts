@@ -9,299 +9,839 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-interface EngineAcousticSpec {
-  cylinders: number; // 4, 6, 8, 10
-  subOrderWeight: number; // 0.5x/1x crank thrum (higher on cross-plane V8 / lumpy idle)
-  primaryWeight: number; // Main cylinder firing harmonic wave
-  overtoneWeight: number; // 2x firing harmonic rasp/scream
-  idleLopeDepth: number; // Organic idle roughness
-  exhaustBodyHz: number; // Primary Helmholtz muffler resonance
-  exhaustBiteHz: number; // Secondary mid-pipe rasp/scream formant
-  exhaustBiteQ: number;
-  filterBaseHz: number; // Closed-throttle lowpass cutoff
-  filterTopHz: number; // WOT redline lowpass cutoff
-  driveAmount: number; // Asymmetric exhaust compression saturation
-  turboSpoolGain: number; // Twin-turbo whistle intensity (0 if NA)
-  superchargerGain: number; // Roots supercharger whine intensity (0 if none)
-  crankSpeedHz: number; // Starter motor compression pulse rate
-  crankWhineHz: number; // Starter gear pitch
-  barkPeakGain: number; // Ignition catch bark punch
-  popBassHz: number; // Exhaust overrun pop resonance
+export interface EngineWorkletConfig {
+  seed: number;
+  redlineRpm: number;
+  smoothing: {
+    rpmTauS: number;
+    loadTauS: number;
+    cutTauS: number;
+    combustionTauS: number;
+    starterTauS: number;
+  };
+  firingOrder: number[];
+  firingIntervalsDeg?: number[];
+  bankBFirstCylinder: number;
+  imbalance: { timingDeg: number; gainLo: number; gainHi: number };
+  bankB: { gain: number; timingDeg: number };
+  jitter: { timingDegLo: number; timingDegHi: number; gainLo: number; gainHi: number };
+  lump: { rho: number; sigmaLo: number; sigmaHi: number; fadeRpm: [number, number] };
+  pulse: {
+    attackS: number;
+    decayFracLo: number;
+    decayFracHi: number;
+    decayMinS: number;
+    decayMaxS: number;
+    rarefaction: number;
+    rarefactionTauMul: number;
+    turbulence: number;
+    turbulenceOffLoad: number;
+    turbulenceLpHz: number;
+    loadExponent: number;
+    minLoad: number;
+    idleLoad: number;
+    idleLoadFadeRpm: [number, number];
+    rpmGainLo: number;
+    rpmGainHi: number;
+  };
+  support: {
+    order3Lo: number;
+    order3Hi: number;
+    order6: number;
+    order1_5: number;
+    followerPeriods: number;
+    followerMinS: number;
+  };
+  exhaust: {
+    headerA: { delayS: number; feedback: number; lpHz: number };
+    headerB: { delayS: number; feedback: number; lpHz: number };
+    headerWet: number;
+    main: { delayS: number; feedback: number; lpHz: number };
+    mainWet: number;
+    muffler1: { delayS: number; feedback: number; lpHz: number };
+    muffler2: { delayS: number; feedback: number; lpHz: number };
+    flapMixClosed: number;
+    flapMixOpen: number;
+    flapOpenRpm: [number, number];
+    tail: { delayS: number; feedback: number; lpHz: number };
+    tail2: { delayS: number; feedback: number; lpHz: number };
+    stereo: { tailSide: number; bankSide: number };
+    gasTemp: { amount: number; tauS: number };
+    lowpass: { baseHz: number; perRpmHz: number; loadMin: number; maxHz: number; q: number };
+    hollow: number;
+    hollowRpm: [number, number];
+    gain: number;
+  };
+  rasp: {
+    startRpm: number;
+    fullRpm: number;
+    hpHz: number;
+    drive: number;
+    level: number;
+    loadMin: number;
+    lpHz: number;
+    cutGain: number;
+  };
+  intake: {
+    decayMul: number;
+    attackS: number;
+    presenceRpm: [number, number];
+    tonal: number;
+    noise: number;
+    plenum: { hz: number; q: number; gain: number };
+    runner: { hzLo: number; hzHi: number; q: number; gain: number };
+    howl: { hzLo: number; hzHi: number; q: number; gain: number };
+    direct: number;
+    directLpHz: number;
+    side: { hz: number; q: number; level: number };
+    levelBase: number;
+    levelRange: number;
+    levelExp: number;
+    flapBumps: Array<{ rpm: number; width: number; gain: number }>;
+    gain: number;
+  };
+  mech: {
+    orders: number[];
+    ampLo: number[];
+    ampHi: number[];
+    ampRpmExp: number;
+    presenceRpm: number;
+    tick: {
+      levelLo: number;
+      levelHi: number;
+      decayS: number;
+      attackS: number;
+      bpHz: number;
+      q: number;
+      secondTickDeg: number;
+    };
+    gain: number;
+  };
+  overrun: {
+    armLoad: number;
+    liftLoad: number;
+    minRpm: number;
+    fullRpm: number;
+    probBase: number;
+    probPerRpm: number;
+    windowS: number;
+    gainMin: number;
+    gainMax: number;
+    attackS: number;
+    decayMinS: number;
+    decayMaxS: number;
+    noiseMix: number;
+    delayMinS: number;
+    delayMaxS: number;
+    burstProb: number;
+    burstGapMinS: number;
+    burstGapMaxS: number;
+    minBurstSpacingS: number;
+  };
+  cut: {
+    blatProb: number;
+    blatGain: number;
+    blatAttackS: number;
+    blatDecayS: number;
+    blatNoise: number;
+  };
+  twoStep: {
+    blatProb: number;
+    blatGain: number;
+    bangProb: number;
+    bangGain: number;
+    burstProb: number;
+    delayMinS: number;
+    delayMaxS: number;
+    minBangSpacingS: number;
+  };
+  starter: {
+    whineOrder: number;
+    whineHarmonic2: number;
+    whineLevel: number;
+    whineNoise: number;
+    wobble: number;
+    thumpGain: number;
+    thumpDecayS: number;
+    thumpAttackS: number;
+  };
+  turbo: {
+    spoolRpm: [number, number];
+    spoolTauS: number;
+    dumpTauS: number;
+    cutDump: number;
+    torqueLag: number;
+    shaftIdle: number;
+    shaftUpTauS: number;
+    shaftDownTauS: number;
+    whine: { hzLo: number; hzHi: number; h2: number; level: number; loadMin: number };
+    whoosh: { hzLo: number; hzHi: number; q: number; level: number };
+    bov: {
+      armLoad: number;
+      armBoost: number;
+      liftLoad: number;
+      shiftGain: number;
+      minIntervalS: number;
+      dump: number;
+      level: number;
+      hzStart: number;
+      hzEnd: number;
+      q: number;
+      attackS: number;
+      decayS: number;
+      flutter: number;
+      flutterHz: number;
+    };
+  } | null;
+  supercharger?: {
+    hzLo: number;
+    hzHi: number;
+    level: number;
+    loadMin: number;
+  } | null;
+  dcR: number;
+  pulseDcR: number;
 }
 
-const ENGINE_ACOUSTIC_SPECS: Record<EngineSoundProfile, EngineAcousticSpec> = {
-  // 2026 BMW M2 CS — 3.0L S58 Twin-Turbo Inline-6: velvety idle, metallic raspy midrange, twin-turbo spool
-  bmw_m2_cs_s58_i6: {
-    cylinders: 6,
-    subOrderWeight: 0.26,
-    primaryWeight: 0.92,
-    overtoneWeight: 0.44,
-    idleLopeDepth: 0.012,
-    exhaustBodyHz: 128,
-    exhaustBiteHz: 560,
-    exhaustBiteQ: 1.45,
-    filterBaseHz: 680,
-    filterTopHz: 4600,
-    driveAmount: 3.2,
-    turboSpoolGain: 0.085,
-    superchargerGain: 0,
-    crankSpeedHz: 5.2,
-    crankWhineHz: 1180,
-    barkPeakGain: 1.15,
-    popBassHz: 165,
+interface MixerProfileSpec {
+  exhaust: number;
+  intake: number;
+  mech: number;
+  drive: number;
+  width: number;
+  bodyHz: number;
+  bodyGainDb: number;
+  lowShelf: { hz: number; gainDb: number };
+  highShelf: { hz: number; gainDb: number };
+  lowpassHz: number;
+  outputGain: number;
+}
+
+const BASE_WORKLET_TEMPLATE: Omit<EngineWorkletConfig, 'seed' | 'redlineRpm' | 'firingOrder' | 'bankBFirstCylinder' | 'turbo'> = {
+  smoothing: { rpmTauS: 0.008, loadTauS: 0.022, cutTauS: 0.002, combustionTauS: 0.015, starterTauS: 0.02 },
+  imbalance: { timingDeg: 2.0, gainLo: 0.14, gainHi: 0.06 },
+  bankB: { gain: 0.88, timingDeg: 2.2 },
+  jitter: { timingDegLo: 0.6, timingDegHi: 0.12, gainLo: 0.08, gainHi: 0.02 },
+  lump: { rho: 0.85, sigmaLo: 0.09, sigmaHi: 0.018, fadeRpm: [1100, 3200] },
+  pulse: {
+    attackS: 0.00024,
+    decayFracLo: 0.34,
+    decayFracHi: 0.22,
+    decayMinS: 0.00038,
+    decayMaxS: 0.0045,
+    rarefaction: 0.34,
+    rarefactionTauMul: 2.4,
+    turbulence: 0.28,
+    turbulenceOffLoad: 0.26,
+    turbulenceLpHz: 2600,
+    loadExponent: 0.72,
+    minLoad: 0.06,
+    idleLoad: 0.18,
+    idleLoadFadeRpm: [1400, 2200],
+    rpmGainLo: 0.68,
+    rpmGainHi: 1.0,
   },
-  // 4.0L Biturbo AMG V8 — deep cross-plane burble, chesty low-end growl, thunderous mid bark
-  v8_amg: {
-    cylinders: 8,
-    subOrderWeight: 0.48,
-    primaryWeight: 0.88,
-    overtoneWeight: 0.36,
-    idleLopeDepth: 0.022,
-    exhaustBodyHz: 102,
-    exhaustBiteHz: 410,
-    exhaustBiteQ: 1.35,
-    filterBaseHz: 560,
-    filterTopHz: 3900,
-    driveAmount: 3.8,
-    turboSpoolGain: 0.055,
-    superchargerGain: 0,
-    crankSpeedHz: 4.6,
-    crankWhineHz: 1020,
-    barkPeakGain: 1.24,
-    popBassHz: 135,
+  support: {
+    order3Lo: 0.44,
+    order3Hi: 0.30,
+    order6: 0.32,
+    order1_5: 0.18,
+    followerPeriods: 0.8,
+    followerMinS: 0.003,
   },
-  // 5.2L Naturally Aspirated V10 (Lamborghini Huracan / R8) — razor-sharp high-order exotic shriek
-  v10_huracan: {
-    cylinders: 10,
-    subOrderWeight: 0.18,
-    primaryWeight: 0.94,
-    overtoneWeight: 0.62,
-    idleLopeDepth: 0.008,
-    exhaustBodyHz: 158,
-    exhaustBiteHz: 860,
-    exhaustBiteQ: 1.7,
-    filterBaseHz: 920,
-    filterTopHz: 6400,
-    driveAmount: 2.8,
-    turboSpoolGain: 0,
-    superchargerGain: 0,
-    crankSpeedHz: 6.2,
-    crankWhineHz: 1340,
-    barkPeakGain: 1.22,
-    popBassHz: 210,
+  exhaust: {
+    headerA: { delayS: 0.0026, feedback: 0.38, lpHz: 4600 },
+    headerB: { delayS: 0.00285, feedback: 0.38, lpHz: 4600 },
+    headerWet: 0.48,
+    main: { delayS: 0.0066, feedback: 0.32, lpHz: 2300 },
+    mainWet: 0.52,
+    muffler1: { delayS: 0.0011, feedback: -0.35, lpHz: 2800 },
+    muffler2: { delayS: 0.00145, feedback: 0.3, lpHz: 2800 },
+    flapMixClosed: 0.78,
+    flapMixOpen: 0.24,
+    flapOpenRpm: [2800, 5000],
+    tail: { delayS: 0.00085, feedback: 0.2, lpHz: 7200 },
+    tail2: { delayS: 0.00118, feedback: 0.22, lpHz: 6600 },
+    stereo: { tailSide: 0.9, bankSide: 0.22 },
+    gasTemp: { amount: 0.15, tauS: 0.25 },
+    lowpass: { baseHz: 620, perRpmHz: 0.52, loadMin: 0.38, maxHz: 6800, q: 0.7 },
+    hollow: 0.016,
+    hollowRpm: [1400, 2900],
+    gain: 1.0,
   },
-  // 3.8L VR38DETT Twin-Turbo V6 (Nissan GT-R) — throaty V6 growl + pronounced turbo spool
-  v6_gtr: {
-    cylinders: 6,
-    subOrderWeight: 0.34,
-    primaryWeight: 0.88,
-    overtoneWeight: 0.42,
-    idleLopeDepth: 0.015,
-    exhaustBodyHz: 118,
-    exhaustBiteHz: 490,
-    exhaustBiteQ: 1.4,
-    filterBaseHz: 620,
-    filterTopHz: 4300,
-    driveAmount: 3.4,
-    turboSpoolGain: 0.12,
-    superchargerGain: 0,
-    crankSpeedHz: 5.0,
-    crankWhineHz: 1120,
-    barkPeakGain: 1.16,
-    popBassHz: 155,
+  rasp: {
+    startRpm: 4600,
+    fullRpm: 7200,
+    hpHz: 1200,
+    drive: 4.5,
+    level: 0.24,
+    loadMin: 0.38,
+    lpHz: 6800,
+    cutGain: -0.6,
   },
-  // 2.0L Sport Turbo Inline-4 — punchy 4-cylinder thrum + crisp turbo induction
-  i4_turbo: {
-    cylinders: 4,
-    subOrderWeight: 0.30,
-    primaryWeight: 0.90,
-    overtoneWeight: 0.40,
-    idleLopeDepth: 0.016,
-    exhaustBodyHz: 135,
-    exhaustBiteHz: 520,
-    exhaustBiteQ: 1.35,
-    filterBaseHz: 640,
-    filterTopHz: 4100,
-    driveAmount: 3.0,
-    turboSpoolGain: 0.11,
-    superchargerGain: 0,
-    crankSpeedHz: 4.8,
-    crankWhineHz: 1160,
-    barkPeakGain: 1.05,
-    popBassHz: 175,
+  intake: {
+    decayMul: 1.55,
+    attackS: 0.0009,
+    presenceRpm: [160, 580],
+    tonal: 0.95,
+    noise: 0.32,
+    plenum: { hz: 380, q: 2.8, gain: 0.95 },
+    runner: { hzLo: 1500, hzHi: 1950, q: 2.4, gain: 0.5 },
+    howl: { hzLo: 850, hzHi: 1180, q: 2.0, gain: 0.6 },
+    direct: 0.24,
+    directLpHz: 2300,
+    side: { hz: 1150, q: 0.8, level: 0.45 },
+    levelBase: 0.10,
+    levelRange: 0.82,
+    levelExp: 1.2,
+    flapBumps: [
+      { rpm: 2800, width: 320, gain: 0.22 },
+      { rpm: 5000, width: 340, gain: 0.30 },
+    ],
+    gain: 0.52,
   },
-  // Porsche GT Flat-6 — metallic boxer resonance + dry mechanical upper-RPM wail
-  flat6_gt: {
-    cylinders: 6,
-    subOrderWeight: 0.24,
-    primaryWeight: 0.90,
-    overtoneWeight: 0.56,
-    idleLopeDepth: 0.014,
-    exhaustBodyHz: 138,
-    exhaustBiteHz: 710,
-    exhaustBiteQ: 1.65,
-    filterBaseHz: 780,
-    filterTopHz: 5400,
-    driveAmount: 3.1,
-    turboSpoolGain: 0.04,
-    superchargerGain: 0,
-    crankSpeedHz: 5.5,
-    crankWhineHz: 1250,
-    barkPeakGain: 1.18,
-    popBassHz: 185,
+  mech: {
+    orders: [6, 9, 12, 18],
+    ampLo: [0.005, 0.0035, 0.0025, 0.0012],
+    ampHi: [0.016, 0.014, 0.010, 0.008],
+    ampRpmExp: 1.5,
+    presenceRpm: 150,
+    tick: { levelLo: 0.022, levelHi: 0.04, decayS: 0.0004, attackS: 0.0001, bpHz: 5600, q: 2.4, secondTickDeg: 60 },
+    gain: 0.88,
   },
-  // 6.2L Hellcat Supercharged V8 — heavy cammed idle chop + Eaton supercharger whine
-  v8_supercharged: {
-    cylinders: 8,
-    subOrderWeight: 0.56,
-    primaryWeight: 0.86,
-    overtoneWeight: 0.32,
-    idleLopeDepth: 0.028,
-    exhaustBodyHz: 96,
-    exhaustBiteHz: 375,
-    exhaustBiteQ: 1.3,
-    filterBaseHz: 510,
-    filterTopHz: 3650,
-    driveAmount: 4.1,
-    turboSpoolGain: 0,
-    superchargerGain: 0.145,
-    crankSpeedHz: 4.2,
-    crankWhineHz: 940,
-    barkPeakGain: 1.28,
-    popBassHz: 125,
+  overrun: {
+    armLoad: 0.34,
+    liftLoad: 0.08,
+    minRpm: 3600,
+    fullRpm: 5400,
+    probBase: 0.006,
+    probPerRpm: 0.018,
+    windowS: 1.6,
+    gainMin: 0.42,
+    gainMax: 0.85,
+    attackS: 0.00035,
+    decayMinS: 0.005,
+    decayMaxS: 0.014,
+    noiseMix: 0.78,
+    delayMinS: 0.002,
+    delayMaxS: 0.014,
+    burstProb: 0.22,
+    burstGapMinS: 0.009,
+    burstGapMaxS: 0.022,
+    minBurstSpacingS: 0.14,
   },
+  cut: { blatProb: 0.38, blatGain: 0.46, blatAttackS: 0.0008, blatDecayS: 0.0045, blatNoise: 0.48 },
+  twoStep: {
+    blatProb: 0.78,
+    blatGain: 0.85,
+    bangProb: 0.36,
+    bangGain: 1.15,
+    burstProb: 0.32,
+    delayMinS: 0.004,
+    delayMaxS: 0.028,
+    minBangSpacingS: 0.055,
+  },
+  starter: {
+    whineOrder: 110,
+    whineHarmonic2: 0.38,
+    whineLevel: 0.048,
+    whineNoise: 0.01,
+    wobble: 0.18,
+    thumpGain: 0.48,
+    thumpDecayS: 0.014,
+    thumpAttackS: 0.0018,
+  },
+  supercharger: null,
+  dcR: 0.999,
+  pulseDcR: 0.998,
 };
 
-function makeExhaustWaveshaperCurve(drive: number): Float32Array<ArrayBuffer> {
-  const n = 1024;
+function makeTwinTurbo(overrides?: Partial<NonNullable<EngineWorkletConfig['turbo']>>): NonNullable<EngineWorkletConfig['turbo']> {
+  return {
+    spoolRpm: [2100, 4400],
+    spoolTauS: 0.16,
+    dumpTauS: 0.12,
+    cutDump: 0.35,
+    torqueLag: 0.14,
+    shaftIdle: 0.14,
+    shaftUpTauS: 0.24,
+    shaftDownTauS: 0.55,
+    whine: { hzLo: 2200, hzHi: 5200, h2: 0.25, level: 0.012, loadMin: 0.25 },
+    whoosh: { hzLo: 950, hzHi: 1850, q: 0.7, level: 0.022 },
+    bov: {
+      armLoad: 0.45,
+      armBoost: 0.32,
+      liftLoad: 0.12,
+      shiftGain: 0.72,
+      minIntervalS: 0.28,
+      dump: 0.42,
+      level: 0.022,
+      hzStart: 2500,
+      hzEnd: 920,
+      q: 2.4,
+      attackS: 0.004,
+      decayS: 0.045,
+      flutter: 0.72,
+      flutterHz: 26,
+    },
+    ...overrides,
+  };
+}
+
+export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
+  worklet: EngineWorkletConfig;
+  mixer: MixerProfileSpec;
+} {
+  switch (profile) {
+    case 'bmw_m2_cs_s58_i6':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x5802,
+          redlineRpm: 7200,
+          firingOrder: [1, 5, 3, 6, 2, 4],
+          bankBFirstCylinder: 4, // twin-scroll 3+3 divided manifold
+          bankB: { gain: 0.92, timingDeg: 1.6 },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.00255, feedback: 0.38, lpHz: 4800 },
+            headerB: { delayS: 0.00278, feedback: 0.38, lpHz: 4800 },
+            main: { delayS: 0.0069, feedback: 0.34, lpHz: 2400 },
+            flapOpenRpm: [2600, 4800],
+            lowpass: { baseHz: 620, perRpmHz: 0.56, loadMin: 0.36, maxHz: 6800, q: 0.72 },
+          },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4200, fullRpm: 7000, level: 0.28 },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
+          turbo: makeTwinTurbo({
+            spoolRpm: [2000, 4200],
+            whine: { hzLo: 2300, hzHi: 5200, h2: 0.22, level: 0.011, loadMin: 0.25 },
+            bov: { ...makeTwinTurbo().bov, level: 0.018 },
+          }),
+        },
+        mixer: {
+          exhaust: 1.15,
+          intake: 0.78,
+          mech: 0.75,
+          drive: 1.15,
+          width: 1.0,
+          bodyHz: 132,
+          bodyGainDb: 3.4,
+          lowShelf: { hz: 115, gainDb: 2.5 },
+          highShelf: { hz: 3600, gainDb: 0.5 },
+          lowpassHz: 11500,
+          outputGain: 1.05,
+        },
+      };
+
+    case 'v8_amg':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x4008,
+          redlineRpm: 7000,
+          firingOrder: [1, 5, 4, 8, 6, 3, 7, 2],
+          bankBFirstCylinder: 5,
+          imbalance: { timingDeg: 3.2, gainLo: 0.18, gainHi: 0.08 },
+          bankB: { gain: 0.84, timingDeg: 4.5 },
+          lump: { rho: 0.87, sigmaLo: 0.14, sigmaHi: 0.025, fadeRpm: [1100, 3100] },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.0032, feedback: 0.42, lpHz: 4200 },
+            headerB: { delayS: 0.00365, feedback: 0.42, lpHz: 4200 },
+            main: { delayS: 0.0078, feedback: 0.36, lpHz: 2100 },
+            flapOpenRpm: [2200, 4400],
+            lowpass: { baseHz: 520, perRpmHz: 0.48, loadMin: 0.38, maxHz: 5800, q: 0.72 },
+          },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4600, fullRpm: 6900, level: 0.22 },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [8, 12, 16] },
+          turbo: makeTwinTurbo({
+            spoolRpm: [1900, 4000],
+            whine: { hzLo: 2000, hzHi: 4600, h2: 0.2, level: 0.009, loadMin: 0.25 },
+          }),
+        },
+        mixer: {
+          exhaust: 1.24,
+          intake: 0.72,
+          mech: 0.72,
+          drive: 1.28,
+          width: 1.05,
+          bodyHz: 105,
+          bodyGainDb: 4.2,
+          lowShelf: { hz: 98, gainDb: 3.6 },
+          highShelf: { hz: 3200, gainDb: -0.5 },
+          lowpassHz: 10500,
+          outputGain: 1.08,
+        },
+      };
+
+    case 'v10_huracan':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x5210,
+          redlineRpm: 8500,
+          firingOrder: [1, 6, 5, 10, 2, 7, 3, 8, 4, 9],
+          firingIntervalsDeg: [54, 90, 54, 90, 54, 90, 54, 90, 54, 90],
+          bankBFirstCylinder: 6,
+          imbalance: { timingDeg: 1.8, gainLo: 0.12, gainHi: 0.05 },
+          bankB: { gain: 0.90, timingDeg: 1.8 },
+          lump: { rho: 0.84, sigmaLo: 0.075, sigmaHi: 0.015, fadeRpm: [1300, 3400] },
+          pulse: {
+            ...BASE_WORKLET_TEMPLATE.pulse,
+            decayFracLo: 0.28,
+            decayFracHi: 0.18,
+            decayMinS: 0.00030,
+          },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.00215, feedback: 0.42, lpHz: 5600 },
+            headerB: { delayS: 0.00232, feedback: 0.42, lpHz: 5600 },
+            main: { delayS: 0.0054, feedback: 0.32, lpHz: 2900 },
+            flapOpenRpm: [3200, 5600],
+            lowpass: { baseHz: 780, perRpmHz: 0.62, loadMin: 0.35, maxHz: 8200, q: 0.7 },
+          },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5400, fullRpm: 8300, drive: 5.2, level: 0.36, lpHz: 8200 },
+          intake: {
+            ...BASE_WORKLET_TEMPLATE.intake,
+            howl: { hzLo: 1050, hzHi: 1420, q: 2.1, gain: 0.78 },
+            gain: 0.62,
+          },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [5, 10, 15] },
+          turbo: null,
+        },
+        mixer: {
+          exhaust: 1.12,
+          intake: 0.92,
+          mech: 0.86,
+          drive: 1.18,
+          width: 1.1,
+          bodyHz: 158,
+          bodyGainDb: 2.8,
+          lowShelf: { hz: 130, gainDb: 1.6 },
+          highShelf: { hz: 3800, gainDb: 1.8 },
+          lowpassHz: 14500,
+          outputGain: 1.04,
+        },
+      };
+
+    case 'v6_gtr':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x3806,
+          redlineRpm: 7100,
+          firingOrder: [1, 2, 3, 4, 5, 6],
+          bankBFirstCylinder: 4,
+          bankB: { gain: 0.88, timingDeg: 2.2 },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.0027, feedback: 0.40, lpHz: 4600 },
+            headerB: { delayS: 0.00295, feedback: 0.40, lpHz: 4600 },
+            main: { delayS: 0.0068, feedback: 0.34, lpHz: 2300 },
+            flapOpenRpm: [2800, 5000],
+            lowpass: { baseHz: 590, perRpmHz: 0.52, loadMin: 0.38, maxHz: 6500, q: 0.7 },
+          },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
+          turbo: makeTwinTurbo({
+            spoolRpm: [2100, 4300],
+            whine: { hzLo: 2400, hzHi: 5800, h2: 0.28, level: 0.017, loadMin: 0.22 },
+            bov: { ...makeTwinTurbo().bov, level: 0.030, flutterHz: 28 },
+          }),
+        },
+        mixer: {
+          exhaust: 1.14,
+          intake: 0.88,
+          mech: 0.78,
+          drive: 1.18,
+          width: 1.0,
+          bodyHz: 122,
+          bodyGainDb: 3.5,
+          lowShelf: { hz: 112, gainDb: 2.5 },
+          highShelf: { hz: 3400, gainDb: 0.4 },
+          lowpassHz: 11200,
+          outputGain: 1.05,
+        },
+      };
+
+    case 'i4_turbo':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x2004,
+          redlineRpm: 6800,
+          firingOrder: [1, 3, 4, 2],
+          bankBFirstCylinder: 3,
+          bankB: { gain: 0.96, timingDeg: 0.8 },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.0024, feedback: 0.35, lpHz: 4400 },
+            headerB: { delayS: 0.00255, feedback: 0.35, lpHz: 4400 },
+            main: { delayS: 0.0061, feedback: 0.32, lpHz: 2350 },
+            flapOpenRpm: [2900, 5000],
+            lowpass: { baseHz: 610, perRpmHz: 0.50, loadMin: 0.38, maxHz: 6200, q: 0.7 },
+          },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 6, 8, 12] },
+          turbo: makeTwinTurbo({
+            spoolRpm: [1900, 4100],
+            whine: { hzLo: 2300, hzHi: 5500, h2: 0.25, level: 0.016, loadMin: 0.22 },
+            bov: { ...makeTwinTurbo().bov, level: 0.028 },
+          }),
+        },
+        mixer: {
+          exhaust: 1.12,
+          intake: 0.86,
+          mech: 0.76,
+          drive: 1.1,
+          width: 0.95,
+          bodyHz: 138,
+          bodyGainDb: 3.2,
+          lowShelf: { hz: 120, gainDb: 2.2 },
+          highShelf: { hz: 3400, gainDb: 0 },
+          lowpassHz: 10800,
+          outputGain: 1.05,
+        },
+      };
+
+    case 'flat6_gt':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x0911,
+          redlineRpm: 7400,
+          firingOrder: [1, 6, 2, 4, 3, 5],
+          bankBFirstCylinder: 4,
+          imbalance: { timingDeg: 2.5, gainLo: 0.15, gainHi: 0.08 },
+          bankB: { gain: 0.86, timingDeg: 3.0 },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.0024, feedback: 0.40, lpHz: 5000 },
+            headerB: { delayS: 0.0026, feedback: 0.40, lpHz: 5000 },
+            main: { delayS: 0.0062, feedback: 0.30, lpHz: 2500 },
+            flapOpenRpm: [3000, 5500],
+            lowpass: { baseHz: 700, perRpmHz: 0.56, loadMin: 0.35, maxHz: 7500, q: 0.7 },
+          },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5000, fullRpm: 7350, drive: 5.0, level: 0.32, lpHz: 7800 },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
+          turbo: null,
+        },
+        mixer: {
+          exhaust: 1.14,
+          intake: 0.88,
+          mech: 0.84,
+          drive: 1.15,
+          width: 1.05,
+          bodyHz: 148,
+          bodyGainDb: 3.0,
+          lowShelf: { hz: 120, gainDb: 2.0 },
+          highShelf: { hz: 3500, gainDb: 1.0 },
+          lowpassHz: 13200,
+          outputGain: 1.04,
+        },
+      };
+
+    case 'v8_supercharged':
+      return {
+        worklet: {
+          ...BASE_WORKLET_TEMPLATE,
+          seed: 0x6208,
+          redlineRpm: 6500,
+          firingOrder: [1, 8, 4, 3, 6, 5, 7, 2],
+          bankBFirstCylinder: 5,
+          imbalance: { timingDeg: 3.6, gainLo: 0.22, gainHi: 0.09 },
+          bankB: { gain: 0.82, timingDeg: 4.8 },
+          lump: { rho: 0.88, sigmaLo: 0.17, sigmaHi: 0.03, fadeRpm: [1050, 2900] },
+          exhaust: {
+            ...BASE_WORKLET_TEMPLATE.exhaust,
+            headerA: { delayS: 0.0034, feedback: 0.42, lpHz: 4000 },
+            headerB: { delayS: 0.00385, feedback: 0.42, lpHz: 4000 },
+            main: { delayS: 0.0082, feedback: 0.38, lpHz: 1950 },
+            flapOpenRpm: [2100, 4200],
+            lowpass: { baseHz: 490, perRpmHz: 0.46, loadMin: 0.40, maxHz: 5500, q: 0.72 },
+          },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4500, fullRpm: 6450, level: 0.22 },
+          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [8, 12, 16] },
+          turbo: null,
+          supercharger: {
+            hzLo: 1100,
+            hzHi: 5400,
+            level: 0.022,
+            loadMin: 0.28,
+          },
+        },
+        mixer: {
+          exhaust: 1.24,
+          intake: 0.75,
+          mech: 0.92,
+          drive: 1.32,
+          width: 1.05,
+          bodyHz: 98,
+          bodyGainDb: 4.5,
+          lowShelf: { hz: 92, gainDb: 4.0 },
+          highShelf: { hz: 3200, gainDb: 0.6 },
+          lowpassHz: 10800,
+          outputGain: 1.08,
+        },
+      };
+  }
+}
+
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function applyFades(data: Float32Array, sr: number, fadeInS = 0.0005, fadeOutS = 0.005): void {
+  const nIn = Math.max(1, Math.round(fadeInS * sr));
+  const nOut = Math.max(1, Math.round(fadeOutS * sr));
+  for (let i = 0; i < nIn && i < data.length; i++) {
+    data[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / nIn);
+  }
+  for (let i = 0; i < nOut && i < data.length; i++) {
+    data[data.length - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / nOut);
+  }
+}
+
+function bandpassInPlace(data: Float32Array, sr: number, hz: number, q: number): void {
+  const w = (2 * Math.PI * hz) / sr;
+  const alpha = Math.sin(w) / (2 * q);
+  const a0 = 1 + alpha;
+  const b0 = alpha / a0;
+  const b2 = -alpha / a0;
+  const a1 = (-2 * Math.cos(w)) / a0;
+  const a2 = (1 - alpha) / a0;
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < data.length; i++) {
+    const x = data[i];
+    const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
+    data[i] = y;
+  }
+}
+
+function lowpass1InPlace(data: Float32Array, sr: number, hz: number): void {
+  const c = 1 - Math.exp((-2 * Math.PI * hz) / sr);
+  let y = 0;
+  for (let i = 0; i < data.length; i++) {
+    y += c * (data[i] - y);
+    data[i] = y;
+  }
+}
+
+function normalizeInPlace(data: Float32Array, level: number): void {
+  let peak = 0;
+  for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
+  if (peak > 0) {
+    for (let i = 0; i < data.length; i++) data[i] *= level / peak;
+  }
+}
+
+function saturator(u: number, asym: number): number {
+  const t = Math.tanh(asym);
+  return (Math.tanh(u + asym) - t) / (1 - t * t);
+}
+
+function makeDriveCurve(range = 6, asymmetry = 0.12, n = 4096): Float32Array<ArrayBuffer> {
   const buf = new ArrayBuffer(n * 4);
   const curve = new Float32Array(buf);
   for (let i = 0; i < n; i++) {
-    const x = (i * 2) / (n - 1) - 1;
-    // Slight asymmetry produces even + odd warmth like a real exhaust manifold pulse
-    const biased = x + 0.08 * x * x;
-    curve[i] = Math.tanh(biased * drive) / Math.tanh(drive);
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = saturator(x * range, asymmetry) / range;
   }
   return curve;
 }
 
-function createCombustionWave(
-  ctx: AudioContext,
-  profile: EngineSoundProfile,
-  variant: 'primary' | 'overtone' | 'sub',
-): PeriodicWave {
-  const harmonics = 16;
-  const real = new Float32Array(harmonics);
-  const imag = new Float32Array(harmonics);
-
-  if (variant === 'sub') {
-    // Smooth crankshaft / 4-stroke thrum pulse (no piercing highs)
-    imag[1] = 1.0;
-    imag[2] = profile === 'v8_amg' || profile === 'v8_supercharged' ? 0.62 : 0.42;
-    imag[3] = 0.24;
-    real[2] = 0.14;
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+function makeCeilingCurve(ceiling = 0.891, knee = 0.75, n = 4096): Float32Array<ArrayBuffer> {
+  const buf = new ArrayBuffer(n * 4);
+  const curve = new Float32Array(buf);
+  const k = knee * ceiling;
+  const span = ceiling - k;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    const a = Math.abs(x);
+    const y = a <= k ? a : k + span * Math.tanh((a - k) / span);
+    curve[i] = Math.sign(x) * Math.min(y, ceiling);
   }
-
-  if (variant === 'overtone') {
-    // Upper exhaust bark / harmonic rasp
-    const bright = profile === 'v10_huracan' || profile === 'flat6_gt' ? 1.15 : 0.92;
-    for (let k = 1; k < harmonics; k++) {
-      const roll = Math.pow(k, -1.45) * bright;
-      imag[k] = roll * (k % 2 === 0 ? 0.72 : 1.0);
-      real[k] = roll * 0.18 * (k % 3 === 0 ? -1 : 1);
-    }
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
-  }
-
-  // Primary combustion waveform tuned to cylinder bank architecture
-  for (let k = 1; k < harmonics; k++) {
-    let w = Math.pow(k, -1.28);
-    if (profile === 'bmw_m2_cs_s58_i6') {
-      // Inline-6: strong 1st, 2nd, 3rd, 6th orders with smooth rounded tail
-      if (k === 2 || k === 3 || k === 6) w *= 1.32;
-    } else if (profile === 'v8_amg' || profile === 'v8_supercharged') {
-      // Cross-plane V8: strong fundamental + 2nd + odd rumble harmonics
-      if (k === 1 || k === 2 || k === 5) w *= 1.25;
-      if (k > 8) w *= 0.6;
-    } else if (profile === 'v10_huracan') {
-      // Odd-fire V10: rich 2nd, 3rd, 4th, 5th upper harmonic singing
-      if (k >= 2 && k <= 6) w *= 1.35;
-    } else if (profile === 'flat6_gt') {
-      // Boxer-6: pronounced 2nd & 4th metallic pulse
-      if (k === 2 || k === 4) w *= 1.35;
-    }
-    imag[k] = w;
-    real[k] = w * 0.14 * (k % 2 === 0 ? 1 : -1);
-  }
-  return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+  return curve;
 }
 
 /**
- * Instant Zero-Latency Multi-Cylinder Physical Car Audio Engine.
+ * Physical Real-Time Multi-Cylinder Car Audio Engine.
  *
- * - Zero download/decode delay: ready immediately on first user gesture.
- * - Single coherent combustion synthesizer per vehicle (zero "two cars crying at once").
- * - Instant starter crank -> crisp ignition catch bark -> unmistakable calm idle.
- * - Distinct acoustic engine architecture per car (BMW S58 I6, V10 Huracan, AMG V8, GT-R V6, Flat-6, Hellcat, Turbo I4).
+ * Driven by `/audio/engine-worklet.js` (crank-angle physical combustion + headers +
+ * muffler flap + twin stereo tailpipes + intake formants + turbo/supercharger + starter).
+ * - Zero fake WAV loops or organ-like static oscillators.
+ * - Pre-warmed on first gesture so starter solenoid -> cranking -> single catch bark -> idle plays instantly.
+ * - Distinct cylinder firing order & acoustic signature per vehicle profile.
  */
 export class CarAudioEngine {
   private ctx: AudioContext | null = null;
-  private compressor: DynamicsCompressorNode | null = null;
-  private masterGain: GainNode | null = null;
+  private workletModulePromise: Promise<void> | null = null;
+  private workletModuleReady = false;
 
-  // Unified running engine graph (single coherent voice)
-  private engineBus: GainNode | null = null;
-  private shaper: WaveShaperNode | null = null;
-  private bodyPeak: BiquadFilterNode | null = null;
-  private bitePeak: BiquadFilterNode | null = null;
-  private exhaustLowpass: BiquadFilterNode | null = null;
+  // Master mixer graph
+  private splitter: ChannelSplitterNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private voiceExhaust: GainNode | null = null;
+  private voiceExhaustSide: GainNode | null = null;
+  private voiceIntake: GainNode | null = null;
+  private voiceIntakeSide: GainNode | null = null;
+  private voiceMech: GainNode | null = null;
+  private widthL: GainNode | null = null;
+  private widthR: GainNode | null = null;
+  private preDrive: GainNode | null = null;
+  private postDrive: GainNode | null = null;
+  private bodyFilter: BiquadFilterNode | null = null;
+  private lowShelf: BiquadFilterNode | null = null;
+  private highShelf: BiquadFilterNode | null = null;
+  private mixLowpass: BiquadFilterNode | null = null;
+  private presetOut: GainNode | null = null;
+  private eventsBus: GainNode | null = null;
+  private masterVolume: GainNode | null = null;
+  private mixerNodes: AudioNode[] = [];
 
-  private subOsc: OscillatorNode | null = null;
-  private subGain: GainNode | null = null;
-  private primaryOsc: OscillatorNode | null = null;
-  private primaryGain: GainNode | null = null;
-  private overtoneOsc: OscillatorNode | null = null;
-  private overtoneGain: GainNode | null = null;
+  // One-shot mechanical buffers (solenoid click, catch bark, shift crack, shutdown click/thud)
+  private oneShots: {
+    solenoid: AudioBuffer;
+    catchBark: AudioBuffer;
+    shiftCrack: AudioBuffer;
+    shutdownClick: AudioBuffer;
+    shutdownThud: AudioBuffer;
+  } | null = null;
 
-  // Forced induction (turbo spool / supercharger whine)
-  private inductionOsc: OscillatorNode | null = null;
-  private inductionGain: GainNode | null = null;
-
-  // Intake / valvetrain air roar
-  private intakeNoiseBuffer: AudioBuffer | null = null;
-  private intakeSrc: AudioBufferSourceNode | null = null;
-  private intakeFilter: BiquadFilterNode | null = null;
-  private intakeGain: GainNode | null = null;
-
-  // Tire skid noise
+  // Tire screech dual-resonant noise layer
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
   private tireFilterA: BiquadFilterNode | null = null;
   private tireFilterB: BiquadFilterNode | null = null;
   private tireGain: GainNode | null = null;
 
-  // Starter cranking voice (instant, zero latency)
-  private crankActive = false;
-  private crankTimerNodes: Array<{ stop: () => void; disconnect: () => void }> = [];
-  private crankGain: GainNode | null = null;
-
-  // Garage arrival gentle sound
-  private arrivalGain: GainNode | null = null;
-
   private profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6';
   private idleRpm = 780;
   private redlineRpm = 7200;
 
   private prevIgnition: EngineIgnitionState = 'off';
-  private prevThrottle = 0;
   private smoothedLoad = 0;
+  private shiftCutUntilMs = 0;
   private lastPopMs = 0;
+  private pendingStartSeq: 'none' | 'crank' | 'run' = 'none';
+  private mountingNode = false;
+
   private initialized = false;
   private muted = false;
   private suspendedByVisibility = false;
   private gestureUnlockBound = false;
-  private voiceRunning = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -327,12 +867,11 @@ export class CarAudioEngine {
     if (typeof window === 'undefined') return;
     const AudioCtx =
       window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
     if (!this.ctx) {
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
     }
     if (this.ctx.state === 'suspended' && !this.suspendedByVisibility) {
       await this.ctx.resume().catch(() => {});
@@ -340,26 +879,350 @@ export class CarAudioEngine {
 
     if (!this.initialized) {
       this.initialized = true;
-
-      this.compressor = this.ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -12;
-      this.compressor.knee.value = 12;
-      this.compressor.ratio.value = 4.0;
-      this.compressor.attack.value = 0.004;
-      this.compressor.release.value = 0.14;
-      this.compressor.connect(this.ctx.destination);
-
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.92;
-      this.masterGain.connect(this.compressor);
-
+      this.buildMixerGraph(this.ctx);
+      this.oneShots = this.buildOneShotBuffers(this.ctx);
       this.tireNoiseBuffer = this.buildTireNoiseBuffer(this.ctx);
-      this.intakeNoiseBuffer = this.buildIntakeNoiseBuffer(this.ctx);
+      this.ensureTireVoice(this.ctx);
+    }
+
+    if (this.ctx.audioWorklet && !this.workletModulePromise) {
+      this.workletModulePromise = this.ctx.audioWorklet
+        .addModule('/audio/engine-worklet.js')
+        .then(() => {
+          this.workletModuleReady = true;
+          // If ignition already started while module loaded (~5ms), mount worklet immediately!
+          if (this.prevIgnition !== 'off' && !this.workletNode) {
+            this.mountWorkletNode();
+          }
+        })
+        .catch((err) => {
+          console.error('[carAudioEngine] Failed to load engine AudioWorklet:', err);
+          this.workletModulePromise = null;
+        });
+    }
+
+    if (this.workletModulePromise && !this.workletModuleReady) {
+      await this.workletModulePromise;
     }
   }
 
   public isStartReady(): boolean {
-    return this.initialized && Boolean(this.ctx) && this.ctx?.state === 'running';
+    return (
+      this.initialized &&
+      this.workletModuleReady &&
+      Boolean(this.ctx) &&
+      this.ctx?.state === 'running'
+    );
+  }
+
+  private buildMixerGraph(ctx: AudioContext): void {
+    const { mixer: M } = buildWorkletConfigForProfile(this.profile);
+
+    const splitter = ctx.createChannelSplitter(5);
+    const mono = <T extends AudioNode>(n: T): T => {
+      n.channelCount = 1;
+      n.channelCountMode = 'explicit';
+      return n;
+    };
+
+    const midBus = mono(ctx.createGain());
+    const sideBus = mono(ctx.createGain());
+    midBus.gain.value = 0.42;
+    sideBus.gain.value = 0.42;
+
+    const voiceExhaust = mono(ctx.createGain());
+    const voiceExhaustSide = mono(ctx.createGain());
+    const voiceIntake = mono(ctx.createGain());
+    const voiceIntakeSide = mono(ctx.createGain());
+    const voiceMech = mono(ctx.createGain());
+
+    splitter.connect(voiceExhaust, 0);
+    splitter.connect(voiceExhaustSide, 1);
+    splitter.connect(voiceIntake, 2);
+    splitter.connect(voiceIntakeSide, 3);
+    splitter.connect(voiceMech, 4);
+
+    voiceExhaust.connect(midBus);
+    voiceIntake.connect(midBus);
+    voiceMech.connect(midBus);
+    voiceExhaustSide.connect(sideBus);
+    voiceIntakeSide.connect(sideBus);
+
+    const widthL = mono(ctx.createGain());
+    const widthR = mono(ctx.createGain());
+    const busL = mono(ctx.createGain());
+    const busR = mono(ctx.createGain());
+    sideBus.connect(widthL).connect(busL);
+    sideBus.connect(widthR).connect(busR);
+    midBus.connect(busL);
+    midBus.connect(busR);
+
+    const merger = ctx.createChannelMerger(2);
+    busL.connect(merger, 0, 0);
+    busR.connect(merger, 0, 1);
+
+    const preDrive = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeDriveCurve(6, 0.12);
+    shaper.oversample = '2x';
+    const postDrive = ctx.createGain();
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 20;
+    hp.Q.value = Math.SQRT1_2;
+
+    const bodyFilter = ctx.createBiquadFilter();
+    bodyFilter.type = 'peaking';
+    bodyFilter.frequency.value = M.bodyHz;
+    bodyFilter.Q.value = 1.0;
+    bodyFilter.gain.value = M.bodyGainDb;
+
+    const lowShelf = ctx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    const highShelf = ctx.createBiquadFilter();
+    highShelf.type = 'highshelf';
+    const mixLowpass = ctx.createBiquadFilter();
+    mixLowpass.type = 'lowpass';
+    mixLowpass.Q.value = 0.7;
+
+    const presetOut = ctx.createGain();
+    merger
+      .connect(preDrive)
+      .connect(shaper)
+      .connect(postDrive)
+      .connect(hp)
+      .connect(bodyFilter)
+      .connect(lowShelf)
+      .connect(highShelf)
+      .connect(mixLowpass)
+      .connect(presetOut);
+
+    const eventsBus = ctx.createGain();
+    eventsBus.gain.value = 0.82;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 6;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.15;
+
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -4;
+    lim.knee.value = 0;
+    lim.ratio.value = 20;
+    lim.attack.value = 0.001;
+    lim.release.value = 0.05;
+
+    const ceiling = ctx.createWaveShaper();
+    ceiling.curve = makeCeilingCurve(0.891, 0.75);
+    ceiling.oversample = 'none';
+
+    const masterVolume = ctx.createGain();
+    masterVolume.gain.value = this.muted ? 0 : 0.85;
+
+    presetOut.connect(comp);
+    eventsBus.connect(comp);
+    comp.connect(lim).connect(ceiling).connect(masterVolume).connect(ctx.destination);
+
+    this.splitter = splitter;
+    this.voiceExhaust = voiceExhaust;
+    this.voiceExhaustSide = voiceExhaustSide;
+    this.voiceIntake = voiceIntake;
+    this.voiceIntakeSide = voiceIntakeSide;
+    this.voiceMech = voiceMech;
+    this.widthL = widthL;
+    this.widthR = widthR;
+    this.preDrive = preDrive;
+    this.postDrive = postDrive;
+    this.bodyFilter = bodyFilter;
+    this.lowShelf = lowShelf;
+    this.highShelf = highShelf;
+    this.mixLowpass = mixLowpass;
+    this.presetOut = presetOut;
+    this.eventsBus = eventsBus;
+    this.masterVolume = masterVolume;
+
+    this.mixerNodes = [
+      splitter,
+      midBus,
+      sideBus,
+      voiceExhaust,
+      voiceExhaustSide,
+      voiceIntake,
+      voiceIntakeSide,
+      voiceMech,
+      widthL,
+      widthR,
+      busL,
+      busR,
+      merger,
+      preDrive,
+      shaper,
+      postDrive,
+      hp,
+      bodyFilter,
+      lowShelf,
+      highShelf,
+      mixLowpass,
+      presetOut,
+      eventsBus,
+      comp,
+      lim,
+      ceiling,
+      masterVolume,
+    ];
+
+    this.applyMixerSpec(M, ctx.currentTime, true);
+  }
+
+  private applyMixerSpec(M: MixerProfileSpec, when: number, immediate = false): void {
+    if (
+      !this.ctx ||
+      !this.voiceExhaust ||
+      !this.voiceExhaustSide ||
+      !this.voiceIntake ||
+      !this.voiceIntakeSide ||
+      !this.voiceMech ||
+      !this.widthL ||
+      !this.widthR ||
+      !this.bodyFilter ||
+      !this.lowShelf ||
+      !this.highShelf ||
+      !this.mixLowpass ||
+      !this.presetOut ||
+      !this.preDrive ||
+      !this.postDrive
+    ) {
+      return;
+    }
+    const setParam = (p: AudioParam, val: number, tau = 0.05) => {
+      if (immediate) p.setValueAtTime(val, when);
+      else p.setTargetAtTime(val, when, tau);
+    };
+    setParam(this.voiceExhaust.gain, M.exhaust);
+    setParam(this.voiceExhaustSide.gain, M.exhaust);
+    setParam(this.voiceIntake.gain, M.intake);
+    setParam(this.voiceIntakeSide.gain, M.intake);
+    setParam(this.voiceMech.gain, M.mech);
+    setParam(this.widthL.gain, M.width);
+    setParam(this.widthR.gain, -M.width);
+    this.bodyFilter.frequency.setValueAtTime(M.bodyHz, when);
+    setParam(this.bodyFilter.gain, M.bodyGainDb);
+    this.lowShelf.frequency.setValueAtTime(M.lowShelf.hz, when);
+    setParam(this.lowShelf.gain, M.lowShelf.gainDb);
+    this.highShelf.frequency.setValueAtTime(M.highShelf.hz, when);
+    setParam(this.highShelf.gain, M.highShelf.gainDb);
+    setParam(this.mixLowpass.frequency, M.lowpassHz);
+    setParam(this.presetOut.gain, M.outputGain);
+    if (immediate) {
+      const ref = 0.3;
+      this.preDrive.gain.setValueAtTime(1 / 6, when);
+      this.postDrive.gain.setValueAtTime((6 * ref) / saturator(ref, 0.12), when);
+    }
+  }
+
+  private buildOneShotBuffers(ctx: AudioContext) {
+    const sr = ctx.sampleRate;
+    const rand = rng(0x911 ^ 0xe7e7);
+    const makeBuf = (lengthS: number, fill: (d: Float32Array) => void) => {
+      const buf = ctx.createBuffer(1, Math.max(1, Math.round(lengthS * sr)), sr);
+      fill(buf.getChannelData(0));
+      return buf;
+    };
+    const noiseBurst = (d: Float32Array, decayS: number) => {
+      const k = Math.exp(-1 / (decayS * sr));
+      let env = 1;
+      for (let i = 0; i < d.length; i++) {
+        d[i] = (rand() * 2 - 1) * env;
+        env *= k;
+      }
+    };
+
+    const solenoid = makeBuf(0.035, (d) => {
+      noiseBurst(d, 0.006);
+      const off = Math.round(0.012 * sr);
+      const k = Math.exp(-1 / (0.006 * sr));
+      let env = 0.7;
+      for (let i = off; i < d.length; i++) {
+        d[i] += (rand() * 2 - 1) * env;
+        env *= k;
+      }
+      bandpassInPlace(d, sr, 2500, 2);
+      applyFades(d, sr);
+      normalizeInPlace(d, 0.24);
+    });
+
+    const shutdownClick = makeBuf(0.03, (d) => {
+      noiseBurst(d, 0.005);
+      bandpassInPlace(d, sr, 1800, 2);
+      applyFades(d, sr);
+      normalizeInPlace(d, 0.14);
+    });
+
+    const shiftCrack = makeBuf(0.055, (d) => {
+      noiseBurst(d, 0.012);
+      bandpassInPlace(d, sr, 1400, 1.2);
+      applyFades(d, sr);
+      normalizeInPlace(d, 0.18);
+    });
+
+    const catchBark = makeBuf(0.22, (d) => {
+      const noise = new Float32Array(d.length);
+      noiseBurst(noise, 0.06);
+      lowpass1InPlace(noise, sr, 850);
+      lowpass1InPlace(noise, sr, 850);
+      const k = Math.exp(-1 / (0.06 * sr));
+      let env = 1;
+      for (let i = 0; i < d.length; i++) {
+        d[i] = env * Math.sin((2 * Math.PI * 56 * i) / sr) + 0.6 * 4 * noise[i];
+        env *= k;
+      }
+      applyFades(d, sr);
+      normalizeInPlace(d, 0.52);
+    });
+
+    const shutdownThud = makeBuf(0.35, (d) => {
+      const k = Math.exp(-1 / (0.09 * sr));
+      let env = 1;
+      for (let i = 0; i < d.length; i++) {
+        const f = 38 * (1 - (0.2 * i) / d.length);
+        d[i] = env * Math.sin((2 * Math.PI * f * i) / sr);
+        env *= k;
+      }
+      applyFades(d, sr);
+      normalizeInPlace(d, 0.32);
+    });
+
+    return { solenoid, catchBark, shiftCrack, shutdownClick, shutdownThud };
+  }
+
+  private playOneShot(
+    kind: 'solenoid' | 'catchBark' | 'shiftCrack' | 'shutdownClick' | 'shutdownThud',
+    whenOffsetS = 0,
+    gain = 1,
+  ): void {
+    if (!this.ctx || !this.eventsBus || !this.oneShots || this.muted || this.suspendedByVisibility) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.oneShots[kind];
+    let dest: AudioNode = src;
+    if (gain !== 1) {
+      const g = this.ctx.createGain();
+      g.gain.value = gain;
+      src.connect(g);
+      dest = g;
+    }
+    dest.connect(this.eventsBus);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        if (dest !== src) dest.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
+    src.start(this.ctx.currentTime + Math.max(0, whenOffsetS));
   }
 
   private buildTireNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -380,31 +1243,92 @@ export class CarAudioEngine {
     return buf;
   }
 
-  private buildIntakeNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const len = ctx.sampleRate * 2;
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    let b0 = 0;
-    let b1 = 0;
-    for (let i = 0; i < len; i++) {
-      const w = Math.random() * 2 - 1;
-      b0 = b0 * 0.88 + w * 0.12;
-      b1 = b1 * 0.55 + b0 * 0.45;
-      data[i] = b1 * 1.8;
+  private ensureTireVoice(ctx: AudioContext): void {
+    if (this.tireSrc || !this.tireNoiseBuffer || !this.eventsBus) return;
+    const now = ctx.currentTime;
+
+    const tireFilterA = ctx.createBiquadFilter();
+    tireFilterA.type = 'bandpass';
+    tireFilterA.frequency.setValueAtTime(1080, now);
+    tireFilterA.Q.setValueAtTime(3.6, now);
+
+    const tireFilterB = ctx.createBiquadFilter();
+    tireFilterB.type = 'peaking';
+    tireFilterB.frequency.setValueAtTime(1920, now);
+    tireFilterB.Q.setValueAtTime(4.0, now);
+    tireFilterB.gain.setValueAtTime(5.5, now);
+
+    const tireGain = ctx.createGain();
+    tireGain.gain.setValueAtTime(0, now);
+
+    const tireSrc = ctx.createBufferSource();
+    tireSrc.buffer = this.tireNoiseBuffer;
+    tireSrc.loop = true;
+    tireSrc.connect(tireFilterA);
+    tireFilterA.connect(tireFilterB);
+    tireFilterB.connect(tireGain);
+    tireGain.connect(this.eventsBus);
+    tireSrc.start(now);
+
+    this.tireSrc = tireSrc;
+    this.tireFilterA = tireFilterA;
+    this.tireFilterB = tireFilterB;
+    this.tireGain = tireGain;
+  }
+
+  private disposeWorkletNode(): void {
+    if (!this.workletNode) return;
+    try {
+      this.workletNode.disconnect();
+    } catch {
+      // Ignore
     }
-    const fade = 1024;
-    for (let i = 0; i < fade; i++) {
-      const t = i / fade;
-      data[i] = data[i] * t + data[len - fade + i] * (1 - t);
+    this.workletNode = null;
+  }
+
+  private mountWorkletNode(): void {
+    if (!this.ctx || !this.splitter || !this.workletModuleReady || this.mountingNode) return;
+    this.mountingNode = true;
+    try {
+      this.disposeWorkletNode();
+      const { worklet, mixer } = buildWorkletConfigForProfile(this.profile);
+      const effectiveConfig: EngineWorkletConfig = {
+        ...worklet,
+        redlineRpm: Math.max(worklet.redlineRpm, this.redlineRpm),
+      };
+      this.applyMixerSpec(mixer, this.ctx.currentTime, false);
+
+      const node = new AudioWorkletNode(this.ctx, 'car-combustion-engine', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [5],
+        processorOptions: {
+          config: effectiveConfig,
+          seed: effectiveConfig.seed,
+        },
+      });
+      node.connect(this.splitter);
+      this.workletNode = node;
+
+      if (this.pendingStartSeq === 'crank') {
+        this.pendingStartSeq = 'none';
+        this.playOneShot('solenoid', 0);
+      } else if (this.pendingStartSeq === 'run') {
+        this.pendingStartSeq = 'none';
+        this.playOneShot('catchBark', 0);
+      }
+    } catch (err) {
+      console.error('[carAudioEngine] Failed to instantiate AudioWorkletNode:', err);
+    } finally {
+      this.mountingNode = false;
     }
-    return buf;
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(
-        muted ? 0 : 0.92,
+    if (this.masterVolume && this.ctx) {
+      this.masterVolume.gain.setTargetAtTime(
+        muted ? 0 : 0.85,
         this.ctx.currentTime,
         0.02,
       );
@@ -419,7 +1343,7 @@ export class CarAudioEngine {
     this.suspendedByVisibility = hidden;
     if (!this.ctx) return;
     if (hidden) {
-      this.stopAllAudio(true);
+      this.silenceEngineParams();
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
@@ -434,366 +1358,33 @@ export class CarAudioEngine {
     rpmRange?: { idleRpm: number; redlineRpm: number },
   ): void {
     const changed = this.profile !== profile;
-    this.profile = ENGINE_ACOUSTIC_SPECS[profile] ? profile : 'bmw_m2_cs_s58_i6';
+    this.profile = profile;
     if (rpmRange) {
       this.idleRpm = rpmRange.idleRpm;
       this.redlineRpm = rpmRange.redlineRpm;
     }
-    if (changed && this.voiceRunning) {
-      this.stopAllAudio(true);
+    if (changed) {
+      this.disposeWorkletNode();
+      if (this.ctx && this.workletModuleReady && this.prevIgnition !== 'off') {
+        this.mountWorkletNode();
+      }
     }
   }
 
-  private startCrankingSound(): void {
-    if (!this.ctx || !this.masterGain || this.muted || this.crankActive) return;
-    this.stopCrankingSound(true);
-    this.crankActive = true;
-
-    const spec = ENGINE_ACOUSTIC_SPECS[this.profile];
+  private silenceEngineParams(): void {
+    if (!this.ctx) return;
     const now = this.ctx.currentTime;
-
-    const crankGain = this.ctx.createGain();
-    crankGain.gain.setValueAtTime(0.001, now);
-    crankGain.gain.linearRampToValueAtTime(0.38, now + 0.025);
-    crankGain.connect(this.masterGain);
-    this.crankGain = crankGain;
-
-    // 1. Starter motor pinion whine (high-frequency electric gear sound)
-    const gearOsc = this.ctx.createOscillator();
-    gearOsc.type = 'triangle';
-    gearOsc.frequency.setValueAtTime(spec.crankWhineHz, now);
-
-    const gearFilter = this.ctx.createBiquadFilter();
-    gearFilter.type = 'bandpass';
-    gearFilter.frequency.setValueAtTime(spec.crankWhineHz, now);
-    gearFilter.Q.setValueAtTime(3.2, now);
-
-    const gearGain = this.ctx.createGain();
-    gearGain.gain.setValueAtTime(0.18, now);
-
-    // 2. Rhythmic cylinder compression pulse (classic starter "chug-chug-chug")
-    const compOsc = this.ctx.createOscillator();
-    compOsc.type = 'sine';
-    compOsc.frequency.setValueAtTime(spec.exhaustBodyHz * 0.85, now);
-
-    const compLfo = this.ctx.createOscillator();
-    compLfo.type = 'sine';
-    compLfo.frequency.setValueAtTime(spec.crankSpeedHz, now);
-
-    const lfoMod = this.ctx.createGain();
-    lfoMod.gain.setValueAtTime(0.45, now);
-
-    const compGain = this.ctx.createGain();
-    compGain.gain.setValueAtTime(0.55, now);
-
-    // Modulate both starter whine & compression thump with cranking rhythm
-    compLfo.connect(lfoMod);
-    lfoMod.connect(compGain.gain);
-    lfoMod.connect(gearOsc.frequency);
-
-    gearOsc.connect(gearFilter);
-    gearFilter.connect(gearGain);
-    gearGain.connect(crankGain);
-
-    compOsc.connect(compGain);
-    compGain.connect(crankGain);
-
-    gearOsc.start(now);
-    compOsc.start(now);
-    compLfo.start(now);
-
-    this.crankTimerNodes = [
-      {
-        stop: () => {
-          gearOsc.stop();
-          compOsc.stop();
-          compLfo.stop();
-        },
-        disconnect: () => {
-          gearOsc.disconnect();
-          gearFilter.disconnect();
-          gearGain.disconnect();
-          compOsc.disconnect();
-          compLfo.disconnect();
-          lfoMod.disconnect();
-          compGain.disconnect();
-          crankGain.disconnect();
-        },
-      },
-    ];
-  }
-
-  private stopCrankingSound(immediate = false): void {
-    const nodes = this.crankTimerNodes.splice(0, this.crankTimerNodes.length);
-    const crankGain = this.crankGain;
-    this.crankGain = null;
-    this.crankActive = false;
-    if (nodes.length === 0) return;
-
-    if (!this.ctx || immediate || !crankGain) {
-      for (const n of nodes) {
-        try {
-          n.stop();
-          n.disconnect();
-        } catch {
-          // Ignore
-        }
-      }
-      return;
+    if (this.workletNode) {
+      const p = this.workletNode.parameters;
+      p.get('combustion')?.setTargetAtTime(0, now, 0.015);
+      p.get('starter')?.setTargetAtTime(0, now, 0.015);
+      p.get('load')?.setTargetAtTime(0, now, 0.02);
+      p.get('cut')?.setTargetAtTime(0, now, 0.01);
+      p.get('rpm')?.setTargetAtTime(0, now, 0.04);
     }
-
-    const now = this.ctx.currentTime;
-    crankGain.gain.cancelScheduledValues(now);
-    crankGain.gain.setTargetAtTime(0.0001, now, 0.025);
-    window.setTimeout(() => {
-      for (const n of nodes) {
-        try {
-          n.stop();
-          n.disconnect();
-        } catch {
-          // Ignore
-        }
-      }
-    }, 90);
-  }
-
-  private ensureRunningVoice(): void {
-    if (!this.ctx || !this.masterGain || this.voiceRunning) return;
-    this.voiceRunning = true;
-
-    const spec = ENGINE_ACOUSTIC_SPECS[this.profile];
-    const now = this.ctx.currentTime;
-
-    // Unified single-voice exhaust signal path
-    const engineBus = this.ctx.createGain();
-    engineBus.gain.setValueAtTime(0.001, now);
-
-    const shaper = this.ctx.createWaveShaper();
-    shaper.curve = makeExhaustWaveshaperCurve(spec.driveAmount);
-    shaper.oversample = '2x';
-
-    const bodyPeak = this.ctx.createBiquadFilter();
-    bodyPeak.type = 'peaking';
-    bodyPeak.frequency.setValueAtTime(spec.exhaustBodyHz, now);
-    bodyPeak.Q.setValueAtTime(1.5, now);
-    bodyPeak.gain.setValueAtTime(6.5, now);
-
-    const bitePeak = this.ctx.createBiquadFilter();
-    bitePeak.type = 'peaking';
-    bitePeak.frequency.setValueAtTime(spec.exhaustBiteHz, now);
-    bitePeak.Q.setValueAtTime(spec.exhaustBiteQ, now);
-    bitePeak.gain.setValueAtTime(4.2, now);
-
-    const exhaustLowpass = this.ctx.createBiquadFilter();
-    exhaustLowpass.type = 'lowpass';
-    exhaustLowpass.frequency.setValueAtTime(spec.filterBaseHz, now);
-    exhaustLowpass.Q.setValueAtTime(0.7, now);
-
-    engineBus.connect(shaper);
-    shaper.connect(bodyPeak);
-    bodyPeak.connect(bitePeak);
-    bitePeak.connect(exhaustLowpass);
-    exhaustLowpass.connect(this.masterGain);
-
-    // 1. Sub-order crankshaft pulse (gives authentic idle thrum & muscle chop)
-    const subOsc = this.ctx.createOscillator();
-    subOsc.setPeriodicWave(createCombustionWave(this.ctx, this.profile, 'sub'));
-    const subGain = this.ctx.createGain();
-    subGain.gain.setValueAtTime(spec.subOrderWeight, now);
-    subOsc.connect(subGain);
-    subGain.connect(engineBus);
-
-    // 2. Primary cylinder firing combustion oscillator
-    const primaryOsc = this.ctx.createOscillator();
-    primaryOsc.setPeriodicWave(createCombustionWave(this.ctx, this.profile, 'primary'));
-    const primaryGain = this.ctx.createGain();
-    primaryGain.gain.setValueAtTime(spec.primaryWeight, now);
-    primaryOsc.connect(primaryGain);
-    primaryGain.connect(engineBus);
-
-    // 3. Upper exhaust harmonic / scream oscillator (phase-coupled 2x firing rate)
-    const overtoneOsc = this.ctx.createOscillator();
-    overtoneOsc.setPeriodicWave(createCombustionWave(this.ctx, this.profile, 'overtone'));
-    const overtoneGain = this.ctx.createGain();
-    overtoneGain.gain.setValueAtTime(spec.overtoneWeight * 0.4, now);
-    overtoneOsc.connect(overtoneGain);
-    overtoneGain.connect(engineBus);
-
-    // 4. Forced induction layer (turbo spool or supercharger whine)
-    const inductionOsc = this.ctx.createOscillator();
-    inductionOsc.type = 'sine';
-    inductionOsc.frequency.setValueAtTime(2200, now);
-    const inductionGain = this.ctx.createGain();
-    inductionGain.gain.setValueAtTime(0, now);
-    inductionOsc.connect(inductionGain);
-    inductionGain.connect(this.masterGain);
-
-    // 5. Mechanical intake & valvetrain airflow noise
-    if (this.intakeNoiseBuffer) {
-      const intakeSrc = this.ctx.createBufferSource();
-      intakeSrc.buffer = this.intakeNoiseBuffer;
-      intakeSrc.loop = true;
-
-      const intakeFilter = this.ctx.createBiquadFilter();
-      intakeFilter.type = 'bandpass';
-      intakeFilter.frequency.setValueAtTime(420, now);
-      intakeFilter.Q.setValueAtTime(1.1, now);
-
-      const intakeGain = this.ctx.createGain();
-      intakeGain.gain.setValueAtTime(0.04, now);
-
-      intakeSrc.connect(intakeFilter);
-      intakeFilter.connect(intakeGain);
-      intakeGain.connect(engineBus);
-      intakeSrc.start(now);
-
-      this.intakeSrc = intakeSrc;
-      this.intakeFilter = intakeFilter;
-      this.intakeGain = intakeGain;
+    if (this.tireGain) {
+      this.tireGain.gain.setTargetAtTime(0, now, 0.02);
     }
-
-    // 6. Dual-resonant tire screech
-    if (!this.tireSrc && this.tireNoiseBuffer) {
-      const tireFilterA = this.ctx.createBiquadFilter();
-      tireFilterA.type = 'bandpass';
-      tireFilterA.frequency.setValueAtTime(1080, now);
-      tireFilterA.Q.setValueAtTime(3.6, now);
-
-      const tireFilterB = this.ctx.createBiquadFilter();
-      tireFilterB.type = 'peaking';
-      tireFilterB.frequency.setValueAtTime(1920, now);
-      tireFilterB.Q.setValueAtTime(4.0, now);
-      tireFilterB.gain.setValueAtTime(5.5, now);
-
-      const tireGain = this.ctx.createGain();
-      tireGain.gain.setValueAtTime(0, now);
-
-      const tireSrc = this.ctx.createBufferSource();
-      tireSrc.buffer = this.tireNoiseBuffer;
-      tireSrc.loop = true;
-      tireSrc.connect(tireFilterA);
-      tireFilterA.connect(tireFilterB);
-      tireFilterB.connect(tireGain);
-      tireGain.connect(this.masterGain);
-      tireSrc.start(now);
-
-      this.tireSrc = tireSrc;
-      this.tireFilterA = tireFilterA;
-      this.tireFilterB = tireFilterB;
-      this.tireGain = tireGain;
-    }
-
-    subOsc.start(now);
-    primaryOsc.start(now);
-    overtoneOsc.start(now);
-    inductionOsc.start(now);
-
-    this.engineBus = engineBus;
-    this.shaper = shaper;
-    this.bodyPeak = bodyPeak;
-    this.bitePeak = bitePeak;
-    this.exhaustLowpass = exhaustLowpass;
-    this.subOsc = subOsc;
-    this.subGain = subGain;
-    this.primaryOsc = primaryOsc;
-    this.primaryGain = primaryGain;
-    this.overtoneOsc = overtoneOsc;
-    this.overtoneGain = overtoneGain;
-    this.inductionOsc = inductionOsc;
-    this.inductionGain = inductionGain;
-  }
-
-  private stopAllAudio(immediate = false): void {
-    this.stopCrankingSound(immediate);
-    this.cancelGarageArrivalSound(immediate);
-
-    if (!this.voiceRunning) return;
-    this.voiceRunning = false;
-
-    const nodesToStop = [
-      this.subOsc,
-      this.primaryOsc,
-      this.overtoneOsc,
-      this.inductionOsc,
-      this.intakeSrc,
-      this.tireSrc,
-    ];
-    const nodesToDisconnect = [
-      this.subGain,
-      this.primaryGain,
-      this.overtoneGain,
-      this.inductionGain,
-      this.intakeFilter,
-      this.intakeGain,
-      this.tireFilterA,
-      this.tireFilterB,
-      this.tireGain,
-      this.engineBus,
-      this.shaper,
-      this.bodyPeak,
-      this.bitePeak,
-      this.exhaustLowpass,
-    ];
-
-    const engineBus = this.engineBus;
-    const tireGain = this.tireGain;
-
-    this.subOsc = null;
-    this.subGain = null;
-    this.primaryOsc = null;
-    this.primaryGain = null;
-    this.overtoneOsc = null;
-    this.overtoneGain = null;
-    this.inductionOsc = null;
-    this.inductionGain = null;
-    this.intakeSrc = null;
-    this.intakeFilter = null;
-    this.intakeGain = null;
-    this.tireSrc = null;
-    this.tireFilterA = null;
-    this.tireFilterB = null;
-    this.tireGain = null;
-    this.engineBus = null;
-    this.shaper = null;
-    this.bodyPeak = null;
-    this.bitePeak = null;
-    this.exhaustLowpass = null;
-
-    const cleanup = () => {
-      for (const n of nodesToStop) {
-        if (!n) continue;
-        try {
-          n.stop();
-          n.disconnect();
-        } catch {
-          // Ignore
-        }
-      }
-      for (const d of nodesToDisconnect) {
-        if (!d) continue;
-        try {
-          d.disconnect();
-        } catch {
-          // Ignore
-        }
-      }
-    };
-
-    if (!this.ctx || immediate) {
-      cleanup();
-      return;
-    }
-
-    const now = this.ctx.currentTime;
-    if (engineBus) {
-      engineBus.gain.cancelScheduledValues(now);
-      engineBus.gain.setTargetAtTime(0.0001, now, 0.035);
-    }
-    if (tireGain) {
-      tireGain.gain.cancelScheduledValues(now);
-      tireGain.gain.setTargetAtTime(0, now, 0.03);
-    }
-    window.setTimeout(cleanup, 150);
   }
 
   public update(params: {
@@ -823,130 +1414,96 @@ export class CarAudioEngine {
     } = params;
 
     if (ignition === 'off' || garageSoftMode) {
-      if (this.prevIgnition !== 'off') {
-        this.stopAllAudio(false);
+      if (this.prevIgnition === 'running' && !garageSoftMode) {
+        this.playOneShot('shutdownClick', 0);
+        this.playOneShot('shutdownThud', 0.42);
       }
+      this.silenceEngineParams();
       this.prevIgnition = 'off';
-      this.prevThrottle = 0;
+      this.pendingStartSeq = 'none';
       this.smoothedLoad = 0;
       return;
     }
 
+    if (this.workletModuleReady && !this.workletNode) {
+      this.mountWorkletNode();
+    }
+
     if (ignition === 'cranking') {
       if (this.prevIgnition !== 'cranking') {
-        this.stopAllAudio(true);
-        this.startCrankingSound();
+        if (this.workletNode) {
+          this.playOneShot('solenoid', 0);
+          this.pendingStartSeq = 'none';
+        } else {
+          this.pendingStartSeq = 'crank';
+        }
       }
       this.prevIgnition = 'cranking';
+      if (this.workletNode) {
+        const p = this.workletNode.parameters;
+        p.get('rpm')?.setTargetAtTime(clamp(rpm || 300, 180, 420), now, 0.012);
+        p.get('load')?.setTargetAtTime(0.22, now, 0.02);
+        p.get('combustion')?.setTargetAtTime(0, now, 0.012);
+        p.get('starter')?.setTargetAtTime(1, now, 0.012);
+        p.get('cut')?.setTargetAtTime(0, now, 0.004);
+      }
       return;
     }
 
-    // Transition from cranking -> running: stop starter motor cleanly and fire up ONE unified engine voice
-    if (this.prevIgnition === 'cranking') {
-      this.stopCrankingSound(false);
+    // Running state (transition from cranking or off fires a single clean catch bark)
+    if (this.prevIgnition !== 'running') {
+      if (this.workletNode) {
+        this.playOneShot('catchBark', 0);
+        this.pendingStartSeq = 'none';
+      } else {
+        this.pendingStartSeq = 'run';
+      }
     }
-
-    this.ensureRunningVoice();
     this.prevIgnition = 'running';
 
-    if (
-      !this.engineBus ||
-      !this.subOsc ||
-      !this.primaryOsc ||
-      !this.overtoneOsc ||
-      !this.exhaustLowpass ||
-      !this.subGain ||
-      !this.primaryGain ||
-      !this.overtoneGain
-    ) {
-      return;
-    }
+    if (!this.workletNode) return;
 
-    const spec = ENGINE_ACOUSTIC_SPECS[this.profile];
-    const safeRpm = clamp(rpm, this.idleRpm * 0.85, this.redlineRpm + 250);
-    const rpmNorm = clamp(
-      (safeRpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm),
+    const safeRpm = clamp(rpm, this.idleRpm * 0.85, this.redlineRpm + 200);
+    const loadInput = clamp(throttle, 0, 1);
+    this.smoothedLoad +=
+      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.34 : 0.18);
+
+    // Subtle idle engine load so idle sounds full; loaded driving opens up intake & exhaust valve
+    const effectiveLoad = clamp(
+      this.smoothedLoad * (inGear ? 1.0 : 0.92) + (sportMode ? 0.06 : 0),
       0,
       1,
     );
 
-    const loadInput = clamp(throttle, 0, 1);
-    this.smoothedLoad +=
-      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.30 : 0.14);
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const isShiftCut = nowMs < this.shiftCutUntilMs;
+    const isLimiter = safeRpm >= this.redlineRpm - 140 && loadInput > 0.72;
+    const cutVal = isShiftCut ? 0.92 : isLimiter ? 0.65 : 0;
 
-    // Exhaust overrun pop/burble ONLY on high-RPM throttle lift (deep exhaust pop, never a snare!)
-    if (this.prevThrottle > 0.52 && loadInput < 0.06 && safeRpm > this.idleRpm + 2100) {
-      this.triggerShiftPop(sportMode ? 0.95 : 0.65);
-    }
-    this.prevThrottle = this.prevThrottle * 0.72 + loadInput * 0.28;
+    const p = this.workletNode.parameters;
+    p.get('rpm')?.setTargetAtTime(safeRpm, now, 0.012);
+    p.get('load')?.setTargetAtTime(effectiveLoad, now, 0.025);
+    p.get('combustion')?.setTargetAtTime(1, now, 0.012);
+    p.get('starter')?.setTargetAtTime(0, now, 0.015);
+    p.get('cut')?.setTargetAtTime(cutVal, now, 0.004);
+    p.get('twoStep')?.setTargetAtTime(isLimiter && sportMode ? 0.35 : 0, now, 0.01);
 
-    // Exact cylinder firing frequency & crank sub-order (100% locked together, zero dual-engine beat!)
-    const lopePhase = Math.sin(now * 28.0) * 0.6 + Math.sin(now * 43.0) * 0.4;
-    const idleLope = (1 - rpmNorm) * spec.idleLopeDepth * lopePhase;
-    const effRpm = safeRpm * (1 + idleLope);
-
-    const crankHz = effRpm / 60;
-    const firingHz = crankHz * (spec.cylinders / 2);
-
-    this.subOsc.frequency.setTargetAtTime(Math.max(16, crankHz), now, 0.014);
-    this.primaryOsc.frequency.setTargetAtTime(Math.max(24, firingHz), now, 0.014);
-    this.overtoneOsc.frequency.setTargetAtTime(Math.max(48, firingHz * 2.0), now, 0.014);
-
-    // Dynamic acoustic balance:
-    // - At idle: warm crank thrum + calm clear firing pulse (clearly running!)
-    // - Under load & rising RPM: primary bark + overtone scream open up smoothly
-    const subW = spec.subOrderWeight * (1.05 - rpmNorm * 0.52);
-    const primW = spec.primaryWeight * (0.78 + rpmNorm * 0.28 + this.smoothedLoad * 0.16);
-    const overW = spec.overtoneWeight * (0.28 + rpmNorm * 0.85 + this.smoothedLoad * 0.25);
-
-    this.subGain.gain.setTargetAtTime(subW, now, 0.025);
-    this.primaryGain.gain.setTargetAtTime(primW, now, 0.025);
-    this.overtoneGain.gain.setTargetAtTime(overW, now, 0.025);
-
-    // Exhaust valve & throttle-load filter sweep
-    const cutoffHz =
-      spec.filterBaseHz +
-      Math.pow(rpmNorm, 0.85) * (spec.filterTopHz - spec.filterBaseHz) +
-      this.smoothedLoad * 1150 +
-      (sportMode ? 380 : 0);
-    this.exhaustLowpass.frequency.setTargetAtTime(clamp(cutoffHz, 380, 7500), now, 0.03);
-
-    // Overall engine bus gain (punchy, clean, clearly audible idle, strong pull under load)
-    const busGain =
-      (0.28 + rpmNorm * 0.20 + this.smoothedLoad * 0.14) *
-      (inGear ? 1.04 : 1.0) *
-      (sportMode ? 1.06 : 1.0);
-    this.engineBus.gain.setTargetAtTime(busGain, now, 0.025);
-
-    // Forced induction layer (turbo spool or supercharger whine)
-    if (this.inductionOsc && this.inductionGain) {
-      if (spec.superchargerGain > 0) {
-        const scFreq = 680 + rpmNorm * 3400;
-        const scGain = spec.superchargerGain * (0.18 + rpmNorm * 0.72 + this.smoothedLoad * 0.38);
-        this.inductionOsc.frequency.setTargetAtTime(scFreq, now, 0.02);
-        this.inductionGain.gain.setTargetAtTime(scGain, now, 0.03);
-      } else if (spec.turboSpoolGain > 0) {
-        const boostNorm = clamp((rpmNorm - 0.18) / 0.82, 0, 1) * (0.35 + this.smoothedLoad * 0.65);
-        const turboFreq = 2100 + boostNorm * 3600;
-        const turboGain = spec.turboSpoolGain * boostNorm;
-        this.inductionOsc.frequency.setTargetAtTime(turboFreq, now, 0.03);
-        this.inductionGain.gain.setTargetAtTime(turboGain, now, 0.04);
-      } else {
-        this.inductionGain.gain.setTargetAtTime(0, now, 0.03);
-      }
+    // Drive waveshaper harmonic warmth with RPM & load
+    if (this.preDrive && this.postDrive && this.mixLowpass) {
+      const { mixer: M } = buildWorkletConfigForProfile(this.profile);
+      const rNorm = clamp(safeRpm / Math.max(4000, this.redlineRpm), 0, 1.05);
+      const d = 1 + 2.8 * M.drive * Math.pow(rNorm, 1.5) * (0.4 + 0.6 * effectiveLoad);
+      const ref = 0.3;
+      this.preDrive.gain.setTargetAtTime(d / 6, now, 0.03);
+      this.postDrive.gain.setTargetAtTime((6 * ref) / saturator(d * ref, 0.12), now, 0.03);
+      const lpBoost = sportMode ? M.lowpassHz * 1.15 : M.lowpassHz;
+      this.mixLowpass.frequency.setTargetAtTime(Math.min(18000, lpBoost), now, 0.05);
     }
 
-    // Mechanical intake airflow
-    if (this.intakeGain && this.intakeFilter) {
-      const airGain = 0.025 + rpmNorm * 0.14 + this.smoothedLoad * 0.12;
-      this.intakeGain.gain.setTargetAtTime(airGain, now, 0.03);
-      this.intakeFilter.frequency.setTargetAtTime(340 + rpmNorm * 1400 + this.smoothedLoad * 500, now, 0.04);
-    }
-
-    // Tire screech proportional to real lateral/handbrake slip & road speed
+    // Tire screech proportional to real lateral/handbrake slip & speed
     if (this.tireGain && this.tireFilterA && this.tireFilterB) {
       const slipAmt = speedKmh > 12 ? clamp((slip - 0.18) / 0.72, 0, 1) : 0;
-      const tireVol = slipAmt * clamp(speedKmh / 50, 0.25, 1.0) * 0.28;
+      const tireVol = slipAmt * clamp(speedKmh / 50, 0.25, 1.0) * 0.26;
       this.tireGain.gain.setTargetAtTime(tireVol, now, 0.035);
       this.tireFilterA.frequency.setTargetAtTime(980 + slipAmt * 520, now, 0.04);
       this.tireFilterB.frequency.setTargetAtTime(1750 + slipAmt * 650, now, 0.04);
@@ -954,79 +1511,21 @@ export class CarAudioEngine {
   }
 
   /**
-   * Deep acoustic exhaust overrun pop / upshift crackle (zero snare hiss!).
+   * Brief DCT/exhaust shift crack + ignition cut blat (never a snare hiss!).
    */
   public triggerShiftPop(intensity = 0.85): void {
-    if (!this.ctx || !this.masterGain || this.muted || this.suspendedByVisibility) {
-      return;
-    }
-    const nowMs = performance.now();
-    if (nowMs - this.lastPopMs < 220) return;
+    if (!this.ctx || this.muted || this.suspendedByVisibility) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastPopMs < 200) return;
     this.lastPopMs = nowMs;
-
-    const spec = ENGINE_ACOUSTIC_SPECS[this.profile];
-    const now = this.ctx.currentTime;
-    const amp = clamp(intensity, 0.3, 1.0);
-
-    // 1. Short low-frequency exhaust pressure thump (no snare high-freq snap)
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    const fStart = spec.popBassHz * (0.94 + Math.random() * 0.14);
-    osc.frequency.setValueAtTime(fStart, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(48, fStart * 0.42), now + 0.065);
-
-    const gOsc = this.ctx.createGain();
-    gOsc.gain.setValueAtTime(0.26 * amp, now);
-    gOsc.gain.exponentialRampToValueAtTime(0.0001, now + 0.072);
-
-    osc.connect(gOsc);
-    gOsc.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.08);
-    osc.onended = () => {
-      try {
-        osc.disconnect();
-        gOsc.disconnect();
-      } catch {
-        // Ignore
-      }
-    };
-
-    // 2. Muffled warm exhaust puff
-    const dur = 0.055;
-    const len = Math.floor(this.ctx.sampleRate * dur);
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+    this.shiftCutUntilMs = nowMs + 68;
+    if (this.smoothedLoad > 0.35) {
+      this.playOneShot('shiftCrack', 0, clamp(intensity, 0.35, 1.0));
     }
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buf;
-
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(420, now);
-
-    const gNoise = this.ctx.createGain();
-    gNoise.gain.setValueAtTime(0.18 * amp, now);
-
-    noise.connect(lp);
-    lp.connect(gNoise);
-    gNoise.connect(this.masterGain);
-    noise.start(now);
-    noise.onended = () => {
-      try {
-        noise.disconnect();
-        lp.disconnect();
-        gNoise.disconnect();
-      } catch {
-        // Ignore
-      }
-    };
   }
 
   public triggerImpact(severity: number): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.eventsBus || this.muted) return;
     const s = clamp(severity, 0.15, 1);
     const now = this.ctx.currentTime;
 
@@ -1049,7 +1548,7 @@ export class CarAudioEngine {
     g.gain.setValueAtTime(0.55 * s, now);
     noiseSrc.connect(filter);
     filter.connect(g);
-    g.connect(this.masterGain);
+    g.connect(this.eventsBus);
     noiseSrc.start(now);
     noiseSrc.onended = () => {
       try {
@@ -1062,15 +1561,11 @@ export class CarAudioEngine {
     };
   }
 
-  /**
-   * Deep vehicle wreck / body explosion boom when health hits 0%.
-   */
   public triggerExplosion(weightKg = 1700): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.eventsBus || this.muted) return;
     const now = this.ctx.currentTime;
     const weightScale = clamp(weightKg / 1700, 0.8, 1.35);
 
-    // Sub-bass blast wave
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(115 / Math.sqrt(weightScale), now);
@@ -1080,7 +1575,7 @@ export class CarAudioEngine {
     subGain.gain.setValueAtTime(0.85, now);
     subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
     sub.connect(subGain);
-    subGain.connect(this.masterGain);
+    subGain.connect(this.eventsBus);
     sub.start(now);
     sub.stop(now + 0.75);
     sub.onended = () => {
@@ -1092,7 +1587,6 @@ export class CarAudioEngine {
       }
     };
 
-    // Roaring explosion fireball noise
     const dur = 0.85;
     const len = Math.floor(this.ctx.sampleRate * dur);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -1114,7 +1608,7 @@ export class CarAudioEngine {
 
     noise.connect(lp);
     lp.connect(nGain);
-    nGain.connect(this.masterGain);
+    nGain.connect(this.eventsBus);
     noise.start(now);
     noise.onended = () => {
       try {
@@ -1127,46 +1621,54 @@ export class CarAudioEngine {
     };
   }
 
-  /**
-   * Brief, subtle single-voice garage roll-in purr (zero overlapping multi-stems!).
-   */
   public playGarageArrivalSound(_durationSec = 2.85): boolean {
-    // Keep garage arrival clean & quiet without multi-stem loop mud;
-    // engine sound activates immediately when player hits Ignition Key.
     return false;
   }
 
   public cancelGarageArrivalSound(_immediate = true): void {
-    if (this.arrivalGain && this.ctx) {
-      try {
-        this.arrivalGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.03);
-        this.arrivalGain.disconnect();
-      } catch {
-        // Ignore
-      }
-      this.arrivalGain = null;
-    }
+    // No-op: garage arrival stays quiet until ignition is pressed.
   }
 
   public dispose(): void {
-    this.stopAllAudio(true);
+    this.silenceEngineParams();
+    this.disposeWorkletNode();
     try {
-      this.masterGain?.disconnect();
-      this.compressor?.disconnect();
+      this.tireSrc?.stop();
+      this.tireSrc?.disconnect();
+    } catch {
+      // Ignore
+    }
+    this.tireSrc = null;
+    this.tireFilterA = null;
+    this.tireFilterB = null;
+    this.tireGain = null;
+
+    for (const n of this.mixerNodes) {
+      try {
+        n.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+    this.mixerNodes = [];
+    this.splitter = null;
+    this.masterVolume = null;
+    this.eventsBus = null;
+
+    try {
       if (this.ctx && this.ctx.state !== 'closed') {
         void this.ctx.close();
       }
     } catch {
-      // Ignore cleanup failures
+      // Ignore
     }
-    this.masterGain = null;
-    this.compressor = null;
     this.ctx = null;
     this.initialized = false;
+    this.workletModuleReady = false;
+    this.workletModulePromise = null;
   }
 }
 
-// Keep computeEngineStemMix imported so shared math helpers stay wired
 void computeEngineStemMix;
 
 export const carAudioEngine = new CarAudioEngine();

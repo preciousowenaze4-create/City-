@@ -4,6 +4,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import type { GarageVehicleSpec } from './garageVehicles';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
+import { computeWheelGroundShock } from './vehicleStability';
 
 export interface WheelRigUnit {
   label: 'fl' | 'fr' | 'rl' | 'rr';
@@ -327,7 +328,7 @@ export async function createPlayerVehicleInstance(
     const m = obj as THREE.Mesh;
     if (!m.isMesh) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
-    const hasWheelMat = mats.some((mat) => /wheel1a|tire|wheel/i.test(mat?.name || ''));
+    const hasWheelMat = mats.some((mat) => /wheel1a|tire|tyre|wheel|rubber|rim/i.test(mat?.name || ''));
     if (hasWheelMat) {
       const box = new THREE.Box3().setFromObject(m);
       if (!box.isEmpty()) {
@@ -801,19 +802,27 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    // 3. All 4 wheels: true upright steering, per-wheel suspension travel, and independent front/rear axle spin
+    // 3. All 4 wheels: true upright steering, exact ground-planted suspension travel, and independent axle spin
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
     for (let i = 0; i < unitList.length; i++) {
       const unit = unitList[i];
       if (!unit) continue;
-      const shock = Math.max(-0.14, Math.min(0.14, shockOffsets[i] || 0));
+      const shock = computeWheelGroundShock({
+        terrainDeltaY: shockOffsets[i] || 0,
+        chassisBounceY,
+        idleVibration,
+        chassisPitch,
+        chassisRoll,
+        wheelX: unit.basePos.x,
+        wheelZ: unit.basePos.z,
+      });
       const isFront = unit.label === 'fl' || unit.label === 'fr';
       const spinAngle = isFront ? wheelRollAngle : (rearWheelRollAngle ?? wheelRollAngle);
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
         // Apply per-wheel suspension travel along calibrated parent-space +Y axis
         unit.steerPivot.position.copy(unit.baseLocalPos);
-        if (unit.localUpPerMeter && Math.abs(shock) > 0.0002) {
+        if (unit.localUpPerMeter && Math.abs(shock) > 0.0001) {
           unit.steerPivot.position.addScaledVector(unit.localUpPerMeter, shock);
         }
 

@@ -62,3 +62,277 @@ export function shouldHoldVehicleStandstill(input: StandstillCheckInput): boolea
   // Hold dead-still on flat/gentle roads to eliminate micro-jitter while still rolling on real hills
   return slopeTan < 0.065;
 }
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function damp(current: number, target: number, lambda: number, dt: number): number {
+  return current + (target - current) * (1 - Math.exp(-lambda * dt));
+}
+
+export interface BicycleSubstepInput {
+  x: number;
+  z: number;
+  velX: number;
+  velZ: number;
+  yaw: number;
+  yawRate: number;
+  subDt: number;
+  wheelbase: number;
+  massKg: number;
+  steerAngleRad: number;
+  rawSteerInput: number;
+  throttleInput: number;
+  driveAccel: number;
+  brakeDecel: number;
+  coastingFree: boolean;
+  engineRunning: boolean;
+  activeGear: GearMode;
+  fwdSlope: number;
+  handbrakeInput: boolean;
+  isAllWheel: boolean;
+  isFwdOnly: boolean;
+  sportMode: boolean;
+  driftAssist: boolean;
+}
+
+export interface BicycleSubstepResult {
+  x: number;
+  z: number;
+  velX: number;
+  velZ: number;
+  yaw: number;
+  yawRate: number;
+  lonAccel: number;
+  latAccel: number;
+  slipObserved: number;
+}
+
+/**
+ * Deterministic 240Hz-substep 4-wheel bicycle + Pacejka tire friction-circle +
+ * dynamic longitudinal weight transfer + world-space momentum integration.
+ *
+ * Coordinate frame (Three.js vehicle):
+ *   fwd   = (-sin yaw, -cos yaw)
+ *   right = (+cos yaw, -sin yaw)
+ *   +yawRate rotates nose LEFT (-right); -yawRate rotates nose RIGHT (+right).
+ */
+export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepResult {
+  const {
+    subDt,
+    wheelbase,
+    massKg,
+    steerAngleRad,
+    rawSteerInput,
+    throttleInput,
+    driveAccel,
+    brakeDecel,
+    coastingFree,
+    engineRunning,
+    activeGear,
+    fwdSlope,
+    handbrakeInput,
+    isAllWheel,
+    isFwdOnly,
+    sportMode,
+    driftAssist,
+  } = input;
+
+  const halfWB = wheelbase * 0.5;
+  const steerMag = Math.abs(rawSteerInput);
+
+  const sy = Math.sin(input.yaw);
+  const cy = Math.cos(input.yaw);
+  const fwdX = -sy;
+  const fwdZ = -cy;
+  const rightX = cy;
+  const rightZ = -sy;
+
+  const vFwd = input.velX * fwdX + input.velZ * fwdZ;
+  const vLat = input.velX * rightX + input.velZ * rightZ;
+  const speedMag = Math.hypot(vFwd, vLat);
+  const absFwd = Math.abs(vFwd);
+
+  // Gravity slope component along chassis forward
+  const gravSlopeAccel = -9.82 * fwdSlope;
+
+  // Longitudinal acceleration: engine drive - hydraulic brake - coast drag - aero drag
+  let lonAccel = driveAccel + gravSlopeAccel;
+  if (brakeDecel > 0) {
+    if (absFwd > 0.08) {
+      const stopTaper = absFwd < 1.8 ? clamp(absFwd / 1.8, 0.35, 1.0) : 1.0;
+      lonAccel -= Math.sign(vFwd) * brakeDecel * stopTaper;
+    } else {
+      lonAccel -= vFwd * 12.0;
+    }
+  } else if (coastingFree && speedMag > 0.01) {
+    const coastDrag = activeGear === 'N' || !engineRunning ? 0.16 : 0.34;
+    lonAccel -= Math.sign(vFwd) * coastDrag;
+  }
+  lonAccel -= vFwd * absFwd * 0.00044;
+
+  // Dynamic longitudinal weight transfer between front & rear axles
+  const cgHeight = massKg > 1950 ? 0.60 : 0.48;
+  const weightShift = clamp((lonAccel * cgHeight) / (9.82 * Math.max(2.0, wheelbase)), -0.30, 0.30);
+  const frontAxleLoad = clamp(0.50 - weightShift, 0.22, 0.78);
+  const rearAxleLoad = clamp(0.50 + weightShift, 0.22, 0.78);
+
+  // Tire friction circle & drift grip dynamics
+  const muF = handbrakeInput ? 1.12 : 1.22;
+  const baseMuR = isAllWheel ? 1.20 : 1.16;
+  const isDriftingNow = Math.abs(vLat) > 1.6 && absFwd > 3.2;
+  const rwdDriveUtilization =
+    !isAllWheel && !isFwdOnly && throttleInput > 0.35 && (steerMag > 0.22 || isDriftingNow)
+      ? clamp(throttleInput * (sportMode ? 0.86 : 0.64), 0, 0.88)
+      : 0;
+  const driftThermalDrop = isDriftingNow ? 0.16 : 0;
+  const muR = handbrakeInput
+    ? 0.28
+    : clamp(
+        baseMuR * Math.sqrt(Math.max(0.18, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
+          driftThermalDrop,
+        0.42,
+        1.20,
+      );
+
+  let latForceNorm = 0;
+  let yawAccel = 0;
+  let nextYawRate = input.yawRate;
+  let slipObserved = 0;
+
+  if (absFwd < 2.6 && !handbrakeInput && Math.abs(vLat) < 0.9) {
+    // Low-speed Ackermann steering kinematics (+steer = right = -yawRate)
+    const targetYawRate = -(vFwd / Math.max(1.8, wheelbase)) * Math.tan(steerAngleRad);
+    nextYawRate = damp(input.yawRate, targetYawRate, 16, subDt);
+    latForceNorm = -vLat * 10.5;
+    yawAccel = (targetYawRate - input.yawRate) * 10.0;
+  } else {
+    // High-speed 4-wheel Bicycle + Pacejka Slip + Weight Transfer
+    const safeV = Math.max(2.6, absFwd);
+    const signFwd = vFwd >= 0 ? 1 : -1;
+
+    // Exact rigid-body axle lateral velocities (+yawRate rotates nose LEFT = -right):
+    //   front axle (+halfWB * fwd): vLatF = vLat - yawRate * halfWB
+    //   rear axle  (-halfWB * fwd): vLatR = vLat + yawRate * halfWB
+    const vLatF = vLat - input.yawRate * halfWB;
+    const vLatR = vLat + input.yawRate * halfWB;
+
+    const wheelAngleF = steerAngleRad * signFwd;
+    const alphaF = Math.atan2(vLatF, safeV) - wheelAngleF;
+    const alphaR = Math.atan2(vLatR, safeV);
+
+    const stiffnessF = 9.8;
+    const stiffnessR = handbrakeInput ? 3.5 : isDriftingNow ? 6.4 : 9.4;
+    const maxLatF = 9.82 * (frontAxleLoad * 2.04) * muF;
+    const maxLatR = 9.82 * (rearAxleLoad * 1.96) * muR;
+
+    const FyF = -maxLatF * Math.tanh(alphaF * stiffnessF * 0.28);
+    const FyR = -maxLatR * Math.tanh(alphaR * stiffnessR * 0.28);
+
+    // Real lateral slip tire scrub drag
+    const slipDrag = Math.abs(vLat) * 0.14;
+    if (absFwd > 1.5) {
+      lonAccel -= Math.sign(vFwd) * slipDrag;
+    }
+
+    latForceNorm = FyF + FyR;
+
+    // Yaw torque around +Y (+right force on front axle pushes nose RIGHT => -yawRate)
+    const yawInertiaFactor = clamp(massKg / 1650, 0.85, 1.35) * 1.12;
+    const selfAlignTorque = (-(FyF * halfWB) + FyR * halfWB) / yawInertiaFactor;
+
+    const yawDampingCoef = handbrakeInput ? 1.45 : isDriftingNow ? 1.85 : 3.65;
+    const yawDamping = -input.yawRate * yawDampingCoef;
+
+    let driftAssistTorque = 0;
+    if (driftAssist && isDriftingNow && throttleInput > 0.25) {
+      const bodySlipAngle = Math.atan2(vLat, safeV);
+      if (Math.abs(bodySlipAngle) > 0.62) {
+        driftAssistTorque = -Math.sign(bodySlipAngle) * (Math.abs(bodySlipAngle) - 0.62) * 5.2;
+      }
+    }
+
+    yawAccel = selfAlignTorque + yawDamping + driftAssistTorque;
+    nextYawRate = clamp(input.yawRate + yawAccel * subDt, -3.2, 3.2);
+
+    const avgAlpha = Math.max(Math.abs(alphaF), Math.abs(alphaR));
+    slipObserved = clamp((avgAlpha - 0.08) / 0.36, 0, 1);
+  }
+
+  const nextYaw = input.yaw + nextYawRate * subDt;
+
+  // True world-space momentum integration: inertia carries the car along its path
+  // while tire forces accelerate it — never rotating velocity on rails with yaw!
+  let nextVelX = input.velX + (fwdX * lonAccel + rightX * latForceNorm) * subDt;
+  let nextVelZ = input.velZ + (fwdZ * lonAccel + rightZ * latForceNorm) * subDt;
+
+  const sy2 = Math.sin(nextYaw);
+  const cy2 = Math.cos(nextYaw);
+  const fwdX2 = -sy2;
+  const fwdZ2 = -cy2;
+  const rightX2 = cy2;
+  const rightZ2 = -sy2;
+
+  let nextVFwd = nextVelX * fwdX2 + nextVelZ * fwdZ2;
+  let nextVLat = nextVelX * rightX2 + nextVelZ * rightZ2;
+
+  // Clean brake-to-rest zero crossing clamp without rolling backwards
+  let clampedBrakeZero = false;
+  if (brakeDecel > 0 && Math.sign(nextVFwd) !== Math.sign(vFwd) && absFwd < 1.5) {
+    nextVFwd = 0;
+    clampedBrakeZero = true;
+  }
+  if (Math.abs(nextVLat) < 0.03 && steerMag < 0.04) {
+    nextVLat *= 0.82;
+    clampedBrakeZero = true;
+  }
+  if (clampedBrakeZero) {
+    nextVelX = fwdX2 * nextVFwd + rightX2 * nextVLat;
+    nextVelZ = fwdZ2 * nextVFwd + rightZ2 * nextVLat;
+  }
+
+  return {
+    x: input.x + nextVelX * subDt,
+    z: input.z + nextVelZ * subDt,
+    velX: nextVelX,
+    velZ: nextVelZ,
+    yaw: nextYaw,
+    yawRate: nextYawRate,
+    lonAccel,
+    latAccel: latForceNorm,
+    slipObserved,
+  };
+}
+
+/**
+ * Exact vertical suspension travel compensation at wheel (wheelX, wheelZ) so
+ * the tire bottom stays planted on terrainDelta regardless of chassis pitch, roll, or bounce.
+ */
+export function computeWheelGroundShock(params: {
+  terrainDeltaY: number;
+  chassisBounceY: number;
+  idleVibration: number;
+  chassisPitch: number;
+  chassisRoll: number;
+  wheelX: number;
+  wheelZ: number;
+  maxTravel?: number;
+}): number {
+  const {
+    terrainDeltaY,
+    chassisBounceY,
+    idleVibration,
+    chassisPitch,
+    chassisRoll,
+    wheelX,
+    wheelZ,
+    maxTravel = 0.26,
+  } = params;
+  const cornerChassisY =
+    chassisBounceY +
+    idleVibration -
+    wheelZ * Math.sin(chassisPitch) +
+    wheelX * Math.sin(chassisRoll);
+  return clamp(terrainDeltaY - cornerChassisY, -maxTravel, maxTravel);
+}

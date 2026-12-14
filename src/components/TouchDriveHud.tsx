@@ -147,12 +147,18 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [throttlePressed, setThrottlePressed] = useState(false);
   const [brakePressed, setBrakePressed] = useState(false);
 
-  // Steering Wheel drag & spring tracking
+  // Steering Wheel drag & spring tracking (true CPM circular rim rotation around center)
+  const MAX_STEER_WHEEL_DEG = 165;
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const wheelInnerRef = useRef<HTMLDivElement | null>(null);
   const steerPointerIdRef = useRef<number | null>(null);
-  const steerStartXRef = useRef(0);
-  const steerStartValRef = useRef(0);
+  const steerWheelCenterRef = useRef<{ cx: number; cy: number; radius: number }>({
+    cx: 0,
+    cy: 0,
+    radius: 75,
+  });
+  const steerPrevAngleRef = useRef<number | null>(null);
+  const steerPrevXRef = useRef(0);
   const steerValueRef = useRef(0);
 
   // Gear hold-and-swipe refs
@@ -168,7 +174,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const speedTextRef = useRef<SVGTextElement | null>(null);
   const gearTextRef = useRef<SVGTextElement | null>(null);
   const centerGearBadgeRef = useRef<SVGTextElement | null>(null);
+  const centerGearTextRef = useRef<string>('P');
   const keySteerRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
+
+  centerGearTextRef.current =
+    gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
 
   const showNotice = (text: string) => {
     setHudNotice(text);
@@ -245,12 +255,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         onTouchChange({ steer: steerValueRef.current });
       }
 
-      // Visual steering wheel rotation
+      // Visual steering wheel rotation (matches full ±165° CPM lock-to-lock)
       const keyDelta =
         (keySteerRef.current.right ? 1 : 0) - (keySteerRef.current.left ? 1 : 0);
       const visualSteer = Math.max(-1, Math.min(1, steerValueRef.current + keyDelta * 0.75));
       if (wheelInnerRef.current) {
-        wheelInnerRef.current.style.transform = `rotate(${(visualSteer * 145).toFixed(1)}deg)`;
+        wheelInnerRef.current.style.transform = `rotate(${(visualSteer * MAX_STEER_WHEEL_DEG).toFixed(1)}deg)`;
       }
 
       // Update Analog Tachometer needle & Digital Speedometer display
@@ -275,8 +285,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           gearTextRef.current.textContent = shortGear;
         }
         if (centerGearBadgeRef.current) {
-          centerGearBadgeRef.current.textContent =
-            gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
+          centerGearBadgeRef.current.textContent = centerGearTextRef.current;
         }
       }
 
@@ -285,35 +294,70 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [engineRef, onTouchChange, sportActive, gear, manualGear]);
+  }, [engineRef, onTouchChange]);
 
-  // Steering Wheel drag handlers
+  // CPM Circular Steering Wheel drag handlers (clockwise around center = right, CCW = left)
   const handleWheelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     steerPointerIdRef.current = e.pointerId;
-    steerStartXRef.current = e.clientX;
-    steerStartValRef.current = steerValueRef.current;
+    const el = wheelRef.current ?? e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const radius = Math.max(40, rect.width * 0.5);
+    steerWheelCenterRef.current = { cx, cy, radius };
+
+    const dx = e.clientX - cx;
+    const dy = e.clientY - cy;
+    steerPrevAngleRef.current = Math.hypot(dx, dy) >= radius * 0.16 ? Math.atan2(dy, dx) : null;
+    steerPrevXRef.current = e.clientX;
   };
 
   const handleWheelPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (steerPointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
-    const el = wheelRef.current;
-    const width = el ? el.getBoundingClientRect().width : 160;
-    const sensitivity = Math.max(50, width * 0.42);
-    const next = Math.max(
-      -1,
-      Math.min(1, steerStartValRef.current + (e.clientX - steerStartXRef.current) / sensitivity),
-    );
-    steerValueRef.current = next;
-    onTouchChange({ steer: next });
+    const { cx, cy, radius } = steerWheelCenterRef.current;
+    const dx = e.clientX - cx;
+    const dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const moveX = e.clientX - steerPrevXRef.current;
+    steerPrevXRef.current = e.clientX;
+
+    if (dist >= radius * 0.16) {
+      const angle = Math.atan2(dy, dx);
+      if (steerPrevAngleRef.current !== null) {
+        let deltaRad = angle - steerPrevAngleRef.current;
+        while (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
+        while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
+        // Clamp per-event step so fast passes near center cannot flip sign
+        deltaRad = Math.max(-0.55, Math.min(0.55, deltaRad));
+        const maxWheelRad = (MAX_STEER_WHEEL_DEG * Math.PI) / 180;
+        const next = Math.max(
+          -1,
+          Math.min(1, steerValueRef.current + deltaRad / maxWheelRad),
+        );
+        steerValueRef.current = next;
+        onTouchChange({ steer: next });
+      }
+      steerPrevAngleRef.current = angle;
+    } else {
+      // Near dead-center hub: fall back to clean horizontal slide without angle reversal
+      steerPrevAngleRef.current = null;
+      const next = Math.max(
+        -1,
+        Math.min(1, steerValueRef.current + moveX / Math.max(45, radius * 1.15)),
+      );
+      steerValueRef.current = next;
+      onTouchChange({ steer: next });
+    }
   };
 
   const handleWheelPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (steerPointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
     steerPointerIdRef.current = null;
+    steerPrevAngleRef.current = null;
   };
 
   // Turn signal toggles (update both HUD blink state & 3D vehicle turn indicators)
