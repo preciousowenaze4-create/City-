@@ -1,0 +1,149 @@
+import type { VehicleAudioClips } from './vehicleCapabilities';
+
+export type EngineStemKey =
+  | 'idle'
+  | 'onLow'
+  | 'onHigh'
+  | 'offLow'
+  | 'offHigh'
+  | 'limiter';
+
+export interface StemMixResult {
+  safeRpm: number;
+  idleWeight: number;
+  onLowWeight: number;
+  onHighWeight: number;
+  offLowWeight: number;
+  offHighWeight: number;
+  limiterWeight: number;
+  rates: Record<EngineStemKey, number>;
+  busGain: number;
+  filterHz: number;
+}
+
+export function clampNumber(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export function equalPowerCrossfade(
+  value: number,
+  start: number,
+  end: number,
+): [number, number] {
+  const x = clampNumber((value - start) / Math.max(1e-5, end - start), 0, 1);
+  const a = Math.cos((1 - x) * 0.5 * Math.PI);
+  const b = Math.cos(x * 0.5 * Math.PI);
+  return [a < 1e-6 ? 0 : a, b < 1e-6 ? 0 : b];
+}
+
+/**
+ * Computes strictly-calibrated playback rates and equal-power crossfade weights
+ * for each engine stem given RPM, throttle load, and measured stem reference RPMs.
+ */
+export function computeEngineStemMix(params: {
+  rpm: number;
+  throttle: number;
+  smoothedLoad: number;
+  idleRpm: number;
+  redlineRpm: number;
+  stemRpms?: VehicleAudioClips['stemRpms'];
+  inGear?: boolean;
+  sportMode?: boolean;
+}): StemMixResult {
+  const {
+    rpm,
+    throttle,
+    smoothedLoad,
+    idleRpm,
+    redlineRpm,
+    stemRpms,
+    inGear = false,
+    sportMode = false,
+  } = params;
+
+  const refIdle = stemRpms?.idle ?? idleRpm;
+  const refOnLow = stemRpms?.onLow ?? 2160;
+  const refOnHigh = stemRpms?.onHigh ?? 4760;
+  const refOffLow = stemRpms?.offLow ?? 2100;
+  const refOffHigh = stemRpms?.offHigh ?? 4760;
+
+  const safeRpm = clampNumber(rpm, idleRpm * 0.88, redlineRpm + 250);
+  const loadInput = clampNumber(throttle, 0, 1);
+
+  // 1) Calm running idle -> loaded low-mid pull
+  const [driveWeight, idleWeight] = equalPowerCrossfade(
+    safeRpm,
+    idleRpm + 340,
+    Math.max(idleRpm + 1350, refOnLow - 80),
+  );
+
+  // 2) Low-mid pull -> high-RPM scream
+  const [highWeight, lowWeight] = equalPowerCrossfade(
+    safeRpm,
+    refOnLow + 240,
+    refOnHigh - 80,
+  );
+
+  // 3) On-throttle pull vs off-throttle overrun/decel
+  const onMixTarget = clampNumber(smoothedLoad * 1.25, 0, 1);
+  const [onWeight, offWeight] = equalPowerCrossfade(onMixTarget, 0.04, 0.36);
+
+  // 4) Soft-cut rev limiter
+  const limiterWeight =
+    safeRpm >= redlineRpm - 250 && loadInput > 0.4
+      ? clampNumber((safeRpm - (redlineRpm - 250)) / 240, 0, 1) * 0.52
+      : 0;
+
+  const rpmNorm = clampNumber(
+    (safeRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm),
+    0,
+    1,
+  );
+  const busGain =
+    (0.84 + rpmNorm * 0.24 + smoothedLoad * 0.14) *
+    (inGear ? 1.05 : 1.0) *
+    (sportMode ? 1.06 : 1.0);
+  const filterHz =
+    2500 + rpmNorm * 4400 + smoothedLoad * 1200 + (sportMode ? 550 : 0);
+
+  return {
+    safeRpm,
+    idleWeight: idleWeight * 0.98,
+    onLowWeight: driveWeight * lowWeight * onWeight * 0.96,
+    onHighWeight: driveWeight * highWeight * onWeight * 1.0,
+    offLowWeight: driveWeight * lowWeight * offWeight * 0.86,
+    offHighWeight: driveWeight * highWeight * offWeight * 0.9,
+    limiterWeight,
+    rates: {
+      idle: clampNumber(Math.pow(safeRpm / refIdle, 0.60), 0.9, 1.55),
+      onLow: clampNumber(Math.pow(safeRpm / refOnLow, 0.88), 0.56, 1.62),
+      onHigh: clampNumber(Math.pow(safeRpm / refOnHigh, 0.92), 0.52, 1.48),
+      offLow: clampNumber(Math.pow(safeRpm / refOffLow, 0.88), 0.56, 1.58),
+      offHigh: clampNumber(Math.pow(safeRpm / refOffHigh, 0.92), 0.52, 1.46),
+      limiter: clampNumber(safeRpm / Math.max(5000, redlineRpm - 100), 0.92, 1.08),
+    },
+    busGain,
+    filterHz,
+  };
+}
+
+/**
+ * Estimates dominant audible engine firing frequency in Hz for a given mix state,
+ * used by automated tests to assert strictly monotonic pitch climb across RPM.
+ */
+export function estimateEffectivePitchHz(
+  mix: StemMixResult,
+  baseHz: {
+    idle: number;
+    onLow: number;
+    onHigh: number;
+  },
+): number {
+  const totalW = mix.idleWeight + mix.onLowWeight + mix.onHighWeight;
+  if (totalW <= 1e-6) return baseHz.idle;
+  const weighted =
+    mix.idleWeight * (baseHz.idle * mix.rates.idle) +
+    mix.onLowWeight * (baseHz.onLow * mix.rates.onLow) +
+    mix.onHighWeight * (baseHz.onHigh * mix.rates.onHigh);
+  return weighted / totalW;
+}
