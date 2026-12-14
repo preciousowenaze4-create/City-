@@ -24,6 +24,7 @@ export interface WheelRigUnit {
 export interface ChassisDynamicsInput {
   steerRad: number;
   wheelRollAngle: number;
+  rearWheelRollAngle?: number;
   chassisPitch: number;
   chassisRoll: number;
   chassisBounceY: number;
@@ -776,6 +777,7 @@ export async function createPlayerVehicleInstance(
     const {
       steerRad,
       wheelRollAngle,
+      rearWheelRollAngle,
       chassisPitch,
       chassisRoll,
       chassisBounceY,
@@ -799,12 +801,14 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    // 3. All 4 wheels: true upright steering, per-wheel suspension travel, and clean axle spin
+    // 3. All 4 wheels: true upright steering, per-wheel suspension travel, and independent front/rear axle spin
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
     for (let i = 0; i < unitList.length; i++) {
       const unit = unitList[i];
       if (!unit) continue;
       const shock = Math.max(-0.14, Math.min(0.14, shockOffsets[i] || 0));
+      const isFront = unit.label === 'fl' || unit.label === 'fr';
+      const spinAngle = isFront ? wheelRollAngle : (rearWheelRollAngle ?? wheelRollAngle);
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
         // Apply per-wheel suspension travel along calibrated parent-space +Y axis
@@ -813,25 +817,40 @@ export async function createPlayerVehicleInstance(
           unit.steerPivot.position.addScaledVector(unit.localUpPerMeter, shock);
         }
 
-        if (unit.label === 'fl' || unit.label === 'fr') {
+        if (isFront) {
           _qDelta.setFromAxisAngle(_axisY, -steerRad);
           unit.steerPivot.quaternion.copy(unit.baseSteerQuat).multiply(_qDelta);
         } else {
           unit.steerPivot.quaternion.copy(unit.baseSteerQuat);
         }
         const rollDir = unit.isRightSide ? -1 : 1;
-        _qDelta.setFromAxisAngle(_axisX, wheelRollAngle * rollDir);
+        _qDelta.setFromAxisAngle(_axisX, spinAngle * rollDir);
         unit.spinPivot.quaternion.copy(unit.baseSpinQuat).multiply(_qDelta);
       } else {
         unit.steerPivot.position.y = unit.basePos.y + shock;
-        if (unit.label === 'fl' || unit.label === 'fr') {
+        if (isFront) {
           unit.steerPivot.rotation.y = -steerRad;
         }
-        unit.spinPivot.rotation.x = -wheelRollAngle;
+        unit.spinPivot.rotation.x = -spinAngle;
       }
     }
   };
 
+  // Capture base exterior material colors so heavy wreck / explosion charring can be applied & repaired cleanly
+  const exteriorPaintMats: Array<{ mat: THREE.MeshStandardMaterial; baseColor: THREE.Color }> = [];
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (!std || !('color' in std) || std.transparent) continue;
+      const mn = (std.name || '').toLowerCase();
+      if (/paint|body|exterior|carpaint/.test(mn) && !exteriorPaintMats.some((e) => e.mat === std)) {
+        exteriorPaintMats.push({ mat: std, baseColor: std.color.clone() });
+      }
+    }
+  });
 
   const mixer = new THREE.AnimationMixer(model);
 
@@ -861,9 +880,13 @@ export async function createPlayerVehicleInstance(
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
       if (hoodBone && hoodBaseQuat) {
-        // Subtle hood buckle on heavy impact
-        _qDelta.setFromAxisAngle(_axisX, -d * 0.06);
+        // Progressive hood buckle; pops noticeably if wrecked (body explosion)
+        _qDelta.setFromAxisAngle(_axisX, -d * (d >= 0.99 ? 0.24 : 0.08));
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
+      }
+      const charFactor = d >= 0.99 ? 0.38 : 1 - d * 0.22;
+      for (const entry of exteriorPaintMats) {
+        entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
       }
     },
     applyDynamics,

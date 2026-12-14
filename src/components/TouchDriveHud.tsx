@@ -130,10 +130,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [manualGear, setManualGear] = useState(1);
   const [sportActive, setSportActive] = useState(true);
   const [gearRailOpen, setGearRailOpen] = useState(false);
-  const [driveTrain, setDriveTrain] = useState<DriveTrainMode>('4H');
+  const [driveTrain, setDriveTrain] = useState<DriveTrainMode>(stats.driveTrain);
   const [handbrakeOn, setHandbrakeOn] = useState(false);
   const [cruiseControl, setCruiseControl] = useState(false);
-  const [driftAssist, setDriftAssist] = useState(false);
+  const [driftAssist, setDriftAssist] = useState(true);
   const [raceMode, setRaceMode] = useState(false);
   const [driveCameraIdx, setDriveCameraIdx] = useState(0);
 
@@ -173,6 +173,18 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const showNotice = (text: string) => {
     setHudNotice(text);
   };
+
+  useEffect(() => {
+    setDriveTrain(stats.driveTrain);
+  }, [stats.driveTrain]);
+
+  const prevHealthRef = useRef(stats.vehicleHealth);
+  useEffect(() => {
+    if (prevHealthRef.current > 0 && stats.vehicleHealth <= 0) {
+      setHudNotice('Vehicle Wrecked! Tap KEY to repair');
+    }
+    prevHealthRef.current = stats.vehicleHealth;
+  }, [stats.vehicleHealth]);
 
   useEffect(() => {
     if (!hudNotice) return;
@@ -632,7 +644,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             onClick={() => {
               const next = !driftAssist;
               setDriftAssist(next);
-              showNotice(next ? 'Drift Assist On' : 'Traction Control On');
+              onTouchChange({ driftAssist: next });
+              showNotice(next ? 'Drift Assist On' : 'Raw Unassisted Drift');
             }}
             className={`flex h-6 w-7 sm:h-7 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               driftAssist ? 'text-amber-300' : 'text-white/90 hover:text-white'

@@ -47,6 +47,7 @@ import {
 } from './spawnCatalog';
 import {
   DEFAULT_DRIVE_CAPABILITIES,
+  type DriveTrainMode,
   type EngineIgnitionState,
   type VehicleCapabilities,
 } from './vehicleCapabilities';
@@ -86,6 +87,7 @@ export interface WorldStats {
   speedKmh: number;
   rpm: number;
   gearLabel: string;
+  driveTrain: DriveTrainMode;
   wheelSteerRad: number;
   freeCam: boolean;
   mapRevision: number;
@@ -190,6 +192,7 @@ export class OpenWorldEngine {
     handbrake: false,
     boost: false,
     sportMode: true,
+    driftAssist: true,
     cruiseControl: false,
     gear: 'P',
     manualGear: 1,
@@ -199,7 +202,7 @@ export class OpenWorldEngine {
     leftSignal: false,
     rightSignal: false,
     hazard: false,
-    driveTrain: '4H',
+    driveTrain: getSelectedVehicleSpec().drivetrain === 'AWD' ? 'AWD' : '2H',
     doorsOpen: false,
     hoodOpen: false,
     bootOpen: false,
@@ -443,6 +446,8 @@ export class OpenWorldEngine {
       this.touchControl.leftSignal = false;
       this.touchControl.rightSignal = false;
       this.touchControl.hazard = false;
+      this.touchControl.driveTrain =
+        getSelectedVehicleSpec().drivetrain === 'AWD' ? 'AWD' : '2H';
       this.openWorldActors?.setIgnitionOff();
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
@@ -483,6 +488,7 @@ export class OpenWorldEngine {
   }
 
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
+    this.touchControl.driveTrain = spec.drivetrain === 'AWD' ? 'AWD' : '2H';
     if (this.openWorldActors) {
       await this.openWorldActors.setActiveVehicle(spec);
       this.emitStats(true);
@@ -1863,6 +1869,7 @@ export class OpenWorldEngine {
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
       gearLabel: pStatus?.gearLabel ?? 'P',
+      driveTrain: this.touchControl.driveTrain,
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,
       mapRevision: this.mapRevision,

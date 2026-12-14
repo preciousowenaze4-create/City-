@@ -38,6 +38,7 @@ const INITIAL_STATS: WorldStats = {
   speedKmh: 0,
   rpm: 0,
   gearLabel: 'P',
+  driveTrain: '2H',
   wheelSteerRad: 0,
   freeCam: false,
   mapRevision: 0,

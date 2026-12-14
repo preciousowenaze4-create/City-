@@ -160,22 +160,22 @@ export function resolveEngineProfileForVehicle(input: {
   }
   const text = `${input.brand ?? ''} ${input.name ?? ''} ${input.modelUrl ?? ''}`.toLowerCase();
 
-  if (/hellcat|demon|charger|challenger|srt|hemi|supercharg|muscle|zl1/.test(text)) {
+  if (/hellcat|demon|charger|challenger|srt|hemi|supercharg|muscle|zl1|trx|shelby/.test(text)) {
     return 'v8_supercharged';
   }
-  if (/huracan|gallardo|lamborghini|lambo|r8|viper|v10|lfa/.test(text)) {
+  if (/huracan|gallardo|aventador|revuelto|lamborghini|lambo|r8|viper|v10|v12|lfa|svj/.test(text)) {
     return 'v10_huracan';
   }
-  if (/porsche|911|gt2|gt3|cayman|boxster|flat6|ruf/.test(text)) {
+  if (/porsche|911|gt2|gt3|gt4|cayman|boxster|flat6|ruf|carrera/.test(text)) {
     return 'flat6_gt';
   }
-  if (/gtr|gt-r|nissan|r35|r34|skyline|370z|350z|infiniti|q50|v6/.test(text)) {
+  if (/gtr|gt-r|nissan|r35|r34|r33|skyline|370z|350z|infiniti|q50|v6|nsx/.test(text)) {
     return 'v6_gtr';
   }
-  if (/amg|c63|g63|mercedes|benz|mustang|camaro|corvette|ferrari|458|488|mclaren|aston|v8|m5|m8/.test(text)) {
+  if (/amg|c63|g63|e63|mercedes|benz|mustang|camaro|corvette|c8|z06|ferrari|458|488|f8|sf90|mclaren|720s|765|aston|v8|m5|m8|bugatti|koenigsegg/.test(text)) {
     return 'v8_amg';
   }
-  if (/golf|gti|civic|type_r|typer|subaru|wrx|sti|evo|focus|miata|honda|toyota|corolla|i4/.test(text)) {
+  if (/golf|gti|civic|type_r|typer|subaru|wrx|sti|evo|focus|miata|honda|toyota|corolla|i4|hatch|polo/.test(text)) {
     return 'i4_turbo';
   }
   if (/bmw|m2|m3|m4|s58|s55|b58|supra|i6/.test(text)) {
@@ -445,9 +445,52 @@ export function addCustomVehicleByUrl(input: {
     engineProfile: input.engineProfile,
   });
   const pack = ENGINE_SOUND_PACKS[profile];
-  const drivetrain = input.drivetrain ?? (profile === 'v6_gtr' || profile === 'v10_huracan' ? 'AWD' : profile === 'i4_turbo' ? 'FWD' : 'RWD');
-  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : profile === 'v10_huracan' ? 630 : profile === 'v8_supercharged' ? 717 : profile === 'v8_amg' ? 577 : profile === 'flat6_gt' ? 690 : profile === 'v6_gtr' ? 565 : profile === 'i4_turbo' ? 315 : 523;
-  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : profile === 'v8_supercharged' ? 1980 : profile === 'i4_turbo' ? 1420 : 1620;
+  const fullText = `${brand} ${name} ${trimmedUrl}`.toLowerCase();
+  const isSuvOrTruck = /urus|g63|gwagon|g-wagen|suv|truck|ram|trx|escalade|defender|cayenne|rangerover|range_rover/.test(fullText);
+  const isHypercar = /aventador|revuelto|svj|bugatti|koenigsegg|sf90|765|p1|laferrari/.test(fullText);
+  const drivetrain =
+    input.drivetrain ??
+    (profile === 'v6_gtr' || profile === 'v10_huracan' || isSuvOrTruck
+      ? 'AWD'
+      : profile === 'i4_turbo'
+        ? 'FWD'
+        : 'RWD');
+  const defaultHp = isHypercar
+    ? 780
+    : profile === 'v10_huracan'
+      ? 631
+      : profile === 'v8_supercharged'
+        ? 717
+        : profile === 'v8_amg'
+          ? 577
+          : profile === 'flat6_gt'
+            ? 518
+            : profile === 'v6_gtr'
+              ? 565
+              : profile === 'i4_turbo'
+                ? 315
+                : 523;
+  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : defaultHp;
+  const defaultWeight = isSuvOrTruck
+    ? 2380
+    : profile === 'v8_supercharged'
+      ? 2015
+      : profile === 'v10_huracan'
+        ? isHypercar
+          ? 1575
+          : 1422
+        : profile === 'flat6_gt'
+          ? 1435
+          : profile === 'i4_turbo'
+            ? 1380
+            : profile === 'v6_gtr'
+              ? 1752
+              : profile === 'v8_amg'
+                ? 1765
+                : 1700;
+  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : defaultWeight;
+  const topSpeedKmh = isHypercar ? 350 : hp >= 620 ? 328 : hp >= 500 ? 305 : 265;
+  const zeroToHundredSec = hp >= 700 ? 2.8 : hp >= 600 ? 3.0 : hp >= 500 ? 3.6 : 4.8;
 
   const id = `custom_${Date.now().toString(36)}`;
   const spec: GarageVehicleSpec = {
@@ -466,12 +509,12 @@ export function addCustomVehicleByUrl(input: {
       audioClips: pack.clips,
       horsepower: hp,
       weightKg,
-      topSpeedKmh: hp >= 600 ? 328 : 288,
-      zeroToHundredSec: hp >= 600 ? 3.0 : 3.9,
+      topSpeedKmh,
+      zeroToHundredSec,
       redlineRpm: pack.redlineRpm,
       idleRpm: pack.idleRpm,
       drivetrain,
-      maxSteerDeg: 34,
+      maxSteerDeg: 36,
       gears: 7,
     },
     capabilities: {
