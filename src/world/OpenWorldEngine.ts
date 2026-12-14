@@ -1187,7 +1187,11 @@ export class OpenWorldEngine {
       });
       this.scene.add(this.customDistricts.root);
 
-      this.cities = buildCitiesAndStation(this.textures, this.isSoftwareGl);
+      this.cities = buildCitiesAndStation(
+        this.textures,
+        this.isSoftwareGl,
+        this.maxAnisotropy,
+      );
       this.scene.add(this.cities.root);
 
       // 2. Load real Open-World state geometry (Davis OSM city + real-time OpenGeoWorld cities)
@@ -1214,7 +1218,19 @@ export class OpenWorldEngine {
       }
 
       this.openWorldState = openState;
-      openState.setExtraTerrainProvider(this.roads);
+      const roadsProvider = this.roads;
+      const citiesProvider = this.cities;
+      openState.setExtraTerrainProvider({
+        groundAt: (x, z) => {
+          const roadH = roadsProvider.groundAt(x, z);
+          if (roadH !== null) return roadH;
+          return citiesProvider.groundAt(x, z);
+        },
+        resolveCircle: (x, z, r) => {
+          const [rx, rz] = roadsProvider.resolveCircle(x, z, r);
+          return citiesProvider.resolveCircle(rx, rz, r);
+        },
+      });
       this.scene.add(openState.root);
 
       // 3. Load player drivable vehicle & mount garage showroom car BEFORE reaching 100%

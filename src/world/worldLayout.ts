@@ -242,6 +242,30 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     target: new THREE.Vector3(-197.8, 1.02, 181.2),
   },
   {
+    id: 'gta_downtown',
+    label: 'Downtown Financial Core',
+    position: new THREE.Vector3(-320, 145, -360),
+    target: new THREE.Vector3(-120, 48, -960),
+  },
+  {
+    id: 'gta_grand_hotel',
+    label: 'Grand Metro Hotel & Marina',
+    position: new THREE.Vector3(-2380, 62, 65),
+    target: new THREE.Vector3(-2380, 26, 360),
+  },
+  {
+    id: 'gta_east_canal',
+    label: 'Emerald Bay Hotel & Canal',
+    position: new THREE.Vector3(2350, 58, 70),
+    target: new THREE.Vector3(2350, 22, 360),
+  },
+  {
+    id: 'gta_vinewood_estates',
+    label: 'Vinewood Modern Estates',
+    position: new THREE.Vector3(-2250, 52, -1120),
+    target: new THREE.Vector3(-2380, 8, -1260),
+  },
+  {
     id: 'metro_gp_circuit',
     label: 'Metro Grand Prix Speedway',
     position: new THREE.Vector3(2440, 62, -1420),
@@ -309,6 +333,12 @@ export function describeCameraContext(x: number, z: number): string {
       return d.label;
     }
   }
+  if (x >= -1240 && x <= 2220 && z >= -1840 && z <= -460) return 'Downtown Financial Core';
+  if (x >= -3550 && x <= -1280 && z >= 20 && z <= 2180) return 'Grand Metro Hotel & Marina';
+  if (x >= 1400 && x <= 3240 && z >= 20 && z <= 2180) return 'Emerald Bay Hotel & Canal';
+  if (x >= -3550 && x <= -1280 && z >= -2980 && z <= -580) return 'Vinewood Modern Estates';
+  if (x >= -1220 && x <= 2220 && z >= -2980 && z <= -1880) return 'North Hills Villas';
+  if (x >= -3200 && x <= 3180 && z >= 2280 && z <= 3250) return 'South Bay Palms & Residences';
   if (x >= -680 && x <= 1420 && z >= -520 && z <= 1520) return 'Davis City';
-  return 'Open World City';
+  return 'Los Metro Open World';
 }

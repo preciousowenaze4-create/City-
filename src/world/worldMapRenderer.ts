@@ -1,4 +1,8 @@
 import {
+  buildGtaCityBlueprint,
+  GTA_DISTRICT_ZONES,
+} from './gtaCityLayout';
+import {
   ADJACENT_OGW_SECTORS,
   type StreamedOpenGeoWorldSector,
 } from './openGeoWorldTiles';
@@ -134,6 +138,16 @@ export function buildWorldMapLocations(
       z: 524,
       targetZoom: 2.0,
     },
+    ...GTA_DISTRICT_ZONES.map((z) => ({
+      id: z.id,
+      label: z.label,
+      category: z.category as MapPinCategory,
+      color: z.pinColor,
+      x: z.pinX,
+      z: z.pinZ,
+      zoneId: z.id as WorldZoneId,
+      targetZoom: 1.9,
+    })),
     ...adjacentCityPins,
     ...CUSTOM_DISTRICTS.map((d) => ({
       id: d.id,
@@ -305,6 +319,76 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     fillWorldRect(ctx, cx, cz, w, h);
   }
 
+  // Full GTA Metropolis Water Basins, Multi-Lane Boulevards, Skyscrapers, Hotels & Modern Houses
+  const gtaBp = buildGtaCityBlueprint();
+
+  // 1. Harbor & Canal Water Basins
+  for (const wb of gtaBp.waterBasins) {
+    const w = wb.maxX - wb.minX;
+    const d = wb.maxZ - wb.minZ;
+    ctx.fillStyle = '#38bdf8';
+    fillWorldRect(ctx, (wb.minX + wb.maxX) * 0.5, (wb.minZ + wb.maxZ) * 0.5, w, d);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(1, worldDistToMapPx(8));
+    ctx.strokeRect(worldToMapPx(wb.minX), worldToMapPx(wb.minZ), worldDistToMapPx(w), worldDistToMapPx(d));
+  }
+
+  // 2. GTA City Boulevard & Street Grid
+  ctx.fillStyle = '#64748b';
+  for (const r of gtaBp.roads) {
+    const isEW = Math.abs(r.z1 - r.z2) < 0.5;
+    const len = isEW ? Math.abs(r.x2 - r.x1) : Math.abs(r.z2 - r.z1);
+    fillWorldRect(
+      ctx,
+      (r.x1 + r.x2) * 0.5,
+      (r.z1 + r.z2) * 0.5,
+      isEW ? len : r.width + 6,
+      isEW ? r.width + 6 : len,
+    );
+  }
+  ctx.fillStyle = '#f1f5f9';
+  for (const r of gtaBp.roads) {
+    const isEW = Math.abs(r.z1 - r.z2) < 0.5;
+    const len = isEW ? Math.abs(r.x2 - r.x1) : Math.abs(r.z2 - r.z1);
+    fillWorldRect(
+      ctx,
+      (r.x1 + r.x2) * 0.5,
+      (r.z1 + r.z2) * 0.5,
+      isEW ? len : r.width,
+      isEW ? r.width : len,
+    );
+  }
+
+  // 3. Elevated Harbor & Canal Bridges
+  ctx.fillStyle = '#cbd5e1';
+  for (const br of gtaBp.bridges) {
+    fillWorldRect(
+      ctx,
+      br.cx,
+      br.cz,
+      br.orientation === 'ew' ? br.length : br.width,
+      br.orientation === 'ew' ? br.width : br.length,
+    );
+  }
+
+  // 4. Modern Houses, Commercial Blocks, Skyscrapers & Luxury Hotels
+  ctx.fillStyle = '#d4d0c5';
+  for (const hs of gtaBp.houses) {
+    fillWorldRect(ctx, hs.cx, hs.cz, hs.lotW * 0.65, hs.lotD * 0.55, hs.rotY);
+  }
+  ctx.fillStyle = '#cbd5e1';
+  for (const cb of gtaBp.commercials) {
+    fillWorldRect(ctx, cb.cx, cb.cz, cb.w, cb.d, cb.rotY);
+  }
+  ctx.fillStyle = '#94a3b8';
+  for (const tw of gtaBp.skyscrapers) {
+    fillWorldRect(ctx, tw.cx, tw.cz, tw.w, tw.d);
+  }
+  ctx.fillStyle = '#f59e0b';
+  for (const ht of gtaBp.hotels) {
+    fillWorldRect(ctx, ht.cx, ht.cz, 164, 80, ht.rotY);
+  }
+
   // Render authentic OpenWorld existing city map (6288.json)
   if (openWorldData) {
     const { tileSpan, areas, roads, buildings, gridMinT, gridMaxT } = openWorldData;
@@ -378,7 +462,23 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
         tCtx.stroke();
       }
 
-      // Building footprints omitted on empty open-world map
+      // Render modern Davis building footprints cleanly on the tile
+      tCtx.fillStyle = '#e5dfd2';
+      tCtx.strokeStyle = '#94a3b8';
+      tCtx.lineWidth = 0.8;
+      for (const b of buildings) {
+        if (b.outer.length < 3) continue;
+        tCtx.beginPath();
+        b.outer.forEach(([x, z], idx) => {
+          const px = toTX(x);
+          const pz = toTZ(z);
+          if (idx === 0) tCtx.moveTo(px, pz);
+          else tCtx.lineTo(px, pz);
+        });
+        tCtx.closePath();
+        tCtx.fill();
+        tCtx.stroke();
+      }
 
       const drawTileW = worldDistToMapPx(tileSpan);
       for (let tx = gridMinT; tx <= gridMaxT; tx++) {

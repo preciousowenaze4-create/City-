@@ -32,7 +32,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   {
     id: 'davis_city',
     title: 'CITY',
-    subtitle: 'Davis Downtown & Streets',
+    subtitle: 'Davis Downtown & Skyline',
     category: 'single',
     destination: {
       kind: 'coords',
@@ -42,37 +42,37 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     },
     previewCam: {
       x: -178,
-      y: 7.2,
+      y: 9.5,
       z: 66,
-      tx: -115,
-      ty: 4.5,
-      tz: -85,
+      tx: -120,
+      ty: 28.0,
+      tz: -680,
     },
   },
   {
     id: 'city_2_commercial',
-    title: 'WEST BLVD',
-    subtitle: 'Westside Open Boulevard',
+    title: 'MARINA HOTEL',
+    subtitle: 'Grand Metro Hotel & Harbor',
     category: 'single',
     destination: {
       kind: 'coords',
-      x: -1250,
+      x: -2380,
       z: 120,
-      areaLabel: 'Westside Boulevard',
+      areaLabel: 'Grand Metro Hotel & Marina',
     },
     previewCam: {
-      x: -1210,
-      y: 12.5,
-      z: 196,
-      tx: -1250,
-      ty: 3.0,
-      tz: 120,
+      x: -2340,
+      y: 18.0,
+      z: 108,
+      tx: -2380,
+      ty: 38.0,
+      tz: 300,
     },
   },
   {
     id: 'old_highway_cpm',
     title: 'HIGHWAY',
-    subtitle: 'Cross-Metro Expressway',
+    subtitle: 'Vinewood & Metro Expressway',
     category: 'both',
     destination: {
       kind: 'coords',
@@ -82,30 +82,30 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     },
     previewCam: {
       x: -2720,
-      y: 14.5,
-      z: -85,
-      tx: -2840,
-      ty: 3.5,
+      y: 16.5,
+      z: -90,
+      tx: -2380,
+      ty: 18.0,
       tz: -40,
     },
   },
   {
     id: 'old_parking_cpm',
     title: 'SOUTH BLVD',
-    subtitle: 'Southside Connector Loop',
+    subtitle: 'South Bay Palms & Villas',
     category: 'both',
     destination: {
       kind: 'coords',
       x: 675,
       z: 2250,
-      areaLabel: 'Southside Boulevard',
+      areaLabel: 'South Bay Palms & Residences',
     },
     previewCam: {
       x: 615,
       y: 15.0,
       z: 2320,
       tx: 675,
-      ty: 3.5,
+      ty: 6.5,
       tz: 2250,
     },
   },
@@ -151,7 +151,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   },
 ];
 
-const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v4';
+const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v5';
 const previewMap = new Map<string, string>();
 const listeners = new Set<() => void>();
 let hydrated = false;

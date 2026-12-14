@@ -640,15 +640,13 @@ function buildBuildingsInto(
     let wallKey: OpenWorldMaterialKey = 'stucco';
     if (style === 'house') {
       wallKey =
-        r(1) < 0.34
+        r(1) < 0.42
           ? 'ogw_house'
-          : r(1) < 0.58
-            ? 'siding'
-            : r(1) < 0.78
-              ? 'ogw_render'
-              : r(1) < 0.9
-                ? 'ogw_brick'
-                : 'ogw_stone';
+          : r(1) < 0.72
+            ? 'ogw_render'
+            : r(1) < 0.9
+              ? 'ogw_stone'
+              : 'ogw_modern';
     } else if (style === 'shopfront') {
       wallKey =
         r(1) < 0.25
@@ -698,11 +696,8 @@ function buildBuildingsInto(
       wallCol = new THREE.Color(v, v * 0.98, v * 0.96);
     }
 
-    const pitched =
-      style === 'house' ||
-      style === 'church' ||
-      (style === 'shed' && r(3) < 0.6) ||
-      (style === 'apartments' && b.area < 450 && lay.h < 15 && r(3) < 0.45);
+    // Use sleek flat modern architectural roofs across Davis instead of old pitched village huts
+    const pitched = style === 'church';
     const roofKey: OpenWorldMaterialKey = pitched
       ? r(4) < 0.32
         ? 'ogw_tiles'
@@ -765,10 +760,10 @@ function buildBuildingsInto(
     // Roof
     if (pitched && b.holes.length === 0 && b.area < 1600) {
       const box = orientedBox(ring);
-      const overhang = style === 'shed' ? 0.18 : 0.42;
+      const overhang = 0.42;
       const HL = box.hu + overhang;
       const HS = box.hv + overhang;
-      const pitch = style === 'church' ? 0.52 : style === 'shed' ? 0.25 : 0.34;
+      const pitch = 0.52;
       const rise = Math.min(4.2, Math.max(0.85, HS * pitch));
       const P = (su: number, sv: number, yy: number): Vec3Tuple => [
         box.cx + box.ux * su + box.vx * sv,
@@ -1155,7 +1150,62 @@ function buildChunkGeometry(
     }
   }
 
-  // 3. Buildings & houses cleared per empty-map setup (cpm_garage preserved via CUSTOM_DISTRICTS)
+  // 3. Modern Urban Buildings & Contemporary Residences (old sheds/shacks & garage compound strictly excluded)
+  const chunkBuildings: ProjectedBuilding[] = [];
+  for (let i = 0; i < baseBuildings.length; i++) {
+    const bb = baseBuildings[i];
+    if (
+      bb.area < 85 ||
+      bb.type === 'shed' ||
+      bb.type === 'garage' ||
+      bb.type === 'garages' ||
+      bb.type === 'roof' ||
+      bb.type === 'carport'
+    ) {
+      continue;
+    }
+    const wcx = bb.cx + offX;
+    const wcz = bb.cz + offZ;
+    if (wcx < rect.minX || wcx >= rect.maxX || wcz < rect.minZ || wcz >= rect.maxZ) {
+      continue;
+    }
+    const shiftedBbox: Rect2D = {
+      minX: bb.bbox.minX + offX,
+      maxX: bb.bbox.maxX + offX,
+      minZ: bb.bbox.minZ + offZ,
+      maxZ: bb.bbox.maxZ + offZ,
+    };
+    if (overlapsAnyCustomDistrict(shiftedBbox, 14)) continue;
+    // Also protect garage spawn outside & approach road
+    if (
+      shiftedBbox.maxX >= SAVED_GARAGE_CONFIG.clearBounds.minX - 36 &&
+      shiftedBbox.minX <= SAVED_GARAGE_CONFIG.clearBounds.maxX + 36 &&
+      shiftedBbox.maxZ >= 20 &&
+      shiftedBbox.minZ <= SAVED_GARAGE_CONFIG.clearBounds.maxZ + 24
+    ) {
+      continue;
+    }
+    const outer = bb.outer.map(([x, z]): Vec2Tuple => [x + offX, z + offZ]);
+    const holes = bb.holes.map((ring) => ring.map(([x, z]): Vec2Tuple => [x + offX, z + offZ]));
+    chunkBuildings.push({
+      ...bb,
+      outer,
+      holes,
+      bbox: shiftedBbox,
+      cx: wcx,
+      cz: wcz,
+    });
+    colliders.insert(
+      shiftedBbox.minX,
+      shiftedBbox.minZ,
+      shiftedBbox.maxX,
+      shiftedBbox.maxZ,
+      { outer, holes, bbox: shiftedBbox },
+    );
+  }
+  if (chunkBuildings.length > 0) {
+    buildBuildingsInto(mb, chunkBuildings, isMobile);
+  }
 
   // Assemble chunk meshes cleanly
   const { meshes, geos: disposables } = mb.buildMeshes(!isSoftwareGl && !isMobile, true);
@@ -1941,7 +1991,7 @@ export async function createOpenWorldState(options: {
       tileRect: baseRect,
       areas: baseAreas,
       roads: baseRoads,
-      buildings: [],
+      buildings: baseBuildings.filter((b) => b.area >= 85 && b.type !== 'shed' && b.type !== 'garage' && b.type !== 'garages'),
       gridMinT: GRID_MIN_T,
       gridMaxT: GRID_MAX_T,
       ogwSectors: Array.from(ogwSectors.values()),
