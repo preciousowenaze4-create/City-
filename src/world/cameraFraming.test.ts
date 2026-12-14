@@ -82,3 +82,40 @@ test('play chase camera clears entire rear of car and asphalt ground in portrait
     );
   }
 });
+
+test('chase camera supports zooming closer (pinch in) and farther (pinch out) around car', () => {
+  const close = computeChaseCameraFraming({
+    carX: 10,
+    carY: 0,
+    carZ: 20,
+    camYaw: 0,
+    camPitch: DEFAULT_CHASE_PITCH_RAD,
+    camDist: 3.4,
+    camMode: 0,
+    aspect: 16 / 9,
+    groundAt: () => 0,
+  });
+  const far = computeChaseCameraFraming({
+    carX: 10,
+    carY: 0,
+    carZ: 20,
+    camYaw: 0,
+    camPitch: DEFAULT_CHASE_PITCH_RAD,
+    camDist: 14.0,
+    camMode: 0,
+    aspect: 16 / 9,
+    groundAt: () => 0,
+  });
+  const closeD = Math.hypot(
+    close.camPos.x - close.lookTarget.x,
+    close.camPos.y - close.lookTarget.y,
+    close.camPos.z - close.lookTarget.z,
+  );
+  const farD = Math.hypot(
+    far.camPos.x - far.lookTarget.x,
+    far.camPos.y - far.lookTarget.y,
+    far.camPos.z - far.lookTarget.z,
+  );
+  assert.ok(closeD < 4.0, `Expected close zoom < 4.0m, got ${closeD}`);
+  assert.ok(farD > 13.0, `Expected far zoom > 13.0m, got ${farD}`);
+});

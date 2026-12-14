@@ -310,6 +310,7 @@ export function buildGtaMetropolis(options: {
   const flatDecks: FlatDeckZone[] = [];
   const roadZones: FlatDeckZone[] = [];
   const sidewalkZones: FlatDeckZone[] = [];
+  const urbanPadZones: FlatDeckZone[] = [];
 
   const pushRectCollider = (minX: number, maxX: number, minZ: number, maxZ: number) => {
     rectHash.insert(minX, minZ, maxX, maxZ, { minX, maxX, minZ, maxZ });
@@ -506,6 +507,52 @@ export function buildGtaMetropolis(options: {
       });
     }
   }
+
+  // ============================================================================
+  // 1b. URBAN STONE & CONCRETE BLOCK GROUND PADS (eliminates green gaps next to sidewalks)
+  // ============================================================================
+  const addUrbanBlockPad = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    if (w <= 0 || d <= 0) return;
+    urbanPadZones.push({ minX, maxX, minZ, maxZ, y: 0.06 });
+    const nx = Math.max(1, Math.ceil(w / 320));
+    const nz = Math.max(1, Math.ceil(d / 320));
+    const sx = w / nx;
+    const sz = d / nz;
+    for (let ix = 0; ix < nx; ix++) {
+      for (let iz = 0; iz < nz; iz++) {
+        const cx = minX + (ix + 0.5) * sx;
+        const cz = minZ + (iz + 0.5) * sz;
+        batch.addGroundPlane(
+          mats.plazaStoneMat,
+          cx,
+          0.06,
+          cz,
+          sx,
+          sz,
+          Math.max(1, sx / 16),
+          Math.max(1, sz / 16),
+        );
+      }
+    }
+  };
+
+  // Downtown Financial Core (north of Davis, framing Civic Plaza at x:50..310, z:-1170..-910)
+  addUrbanBlockPad(-1250, 50, -1850, -520);
+  addUrbanBlockPad(50, 310, -1850, -1170);
+  addUrbanBlockPad(50, 310, -910, -520);
+  addUrbanBlockPad(310, 2250, -1850, -520);
+  // Downtown West Corridor (west of Davis x=-640, east of West Marina)
+  addUrbanBlockPad(-1250, -640, -520, 1520);
+  // East Midtown Commercial Core (east of Davis x=1380, south of dtNorth z=-520)
+  addUrbanBlockPad(1380, 2250, -520, -40);
+  // Waterfront Commercial & Hotel Strips (stopping cleanly outside basin promenades)
+  addUrbanBlockPad(-3380, -1250, -40, 516);
+  addUrbanBlockPad(-3380, -1250, 1984, 2250);
+  addUrbanBlockPad(1380, 3120, -40, 536);
+  addUrbanBlockPad(1380, 3120, 1944, 2250);
+  addUrbanBlockPad(2084, 2616, 536, 1436);
 
   // ============================================================================
   // 2. WATER BASINS, SEAWALLS, PROMENADES & ARCHED CONCRETE BRIDGES
@@ -1426,6 +1473,14 @@ export function buildGtaMetropolis(options: {
       const s = sidewalkZones[i];
       if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
         return s.y;
+      }
+    }
+
+    // 5. Urban Concrete / Stone Block Ground Pads
+    for (let i = 0; i < urbanPadZones.length; i++) {
+      const p = urbanPadZones[i];
+      if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) {
+        return p.y;
       }
     }
 

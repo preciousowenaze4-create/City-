@@ -152,20 +152,20 @@ export function buildAtmosphere(
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.8);
+  const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.95);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
-  const shadowSize = isSoftwareGl || isMobile ? 1024 : 1536;
+  const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1536 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 12;
   sunLight.shadow.camera.far = 620;
-  const nearBox = isSoftwareGl ? 175 : 78;
+  const nearBox = isSoftwareGl ? 175 : 56;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
   sunLight.shadow.camera.top = nearBox;
   sunLight.shadow.camera.bottom = -nearBox;
-  sunLight.shadow.bias = -0.00028;
-  sunLight.shadow.normalBias = 0.022;
+  sunLight.shadow.bias = -0.00024;
+  sunLight.shadow.normalBias = 0.018;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -190,16 +190,16 @@ export function buildAtmosphere(
     scene.add(farSunLight.target);
   }
 
-  const rimLight = new THREE.DirectionalLight(0x8ec5ff, 0.48);
+  const rimLight = new THREE.DirectionalLight(0x9bd0ff, 0.56);
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
-  const dayZenith = new THREE.Color(0x2262c9);
-  const dayHorizon = new THREE.Color(0xb8dcf5);
-  const daySun = new THREE.Color(0xfff4e0);
+  const dayZenith = new THREE.Color(0x1f66d1);
+  const dayHorizon = new THREE.Color(0xbce0f7);
+  const daySun = new THREE.Color(0xfff6e5);
 
   scene.background = dayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xb8dcf5, 0.000034);
+  scene.fog = new THREE.FogExp2(0xbce0f7, 0.000016);
 
   const update = (
     _hour: number,
@@ -256,7 +256,7 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      scene.fog.density = 0.000038;
+      scene.fog.density = 0.000016;
     }
 
     starMat.opacity = 0;
@@ -264,15 +264,15 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = 2.75;
+    sunLight.intensity = 2.95;
 
     _hemiSky.copy(_cHemiDaySky);
     _hemiGround.copy(_cHemiDayGround);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = 1.05;
+    hemiLight.intensity = 1.0;
 
-    rimLight.intensity = 0.45;
+    rimLight.intensity = 0.56;
 
     cityMaterials.towerMaterial.emissiveIntensity = 0.08;
     cityMaterials.streetLampGlowMaterial.emissiveIntensity = 0.08;

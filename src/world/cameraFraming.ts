@@ -149,16 +149,20 @@ export function computeChaseCameraFraming(params: {
     z: carZ,
   };
   const baseDist = getDefaultChaseDistance(aspect, camMode === 1);
+  const clampedCamDist =
+    Number.isFinite(camDist) && camDist > 0.5
+      ? Math.max(3.2, Math.min(16.0, camDist))
+      : baseDist;
   const effectiveDist =
-    camMode === 1 ? baseDist : Math.max(baseDist, camDist);
-  const clampedPitch = Math.max(0.14, Math.min(0.72, camPitch));
+    camMode === 1 ? Math.max(baseDist, clampedCamDist) : clampedCamDist;
+  const clampedPitch = Math.max(0.12, Math.min(0.76, camPitch));
   const cp = Math.cos(clampedPitch);
   const sp = Math.sin(clampedPitch);
   const camX = lookTarget.x + Math.sin(camYaw) * cp * effectiveDist;
   const camZ = lookTarget.z + Math.cos(camYaw) * cp * effectiveDist;
   const camY = Math.max(
     lookTarget.y + sp * effectiveDist,
-    groundAt(camX, camZ) + 0.85,
+    groundAt(camX, camZ) + 0.65,
   );
   return {
     lookTarget,

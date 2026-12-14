@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AmbientVoicesEngine, type VoiceCaption } from './ambientVoices';
 import { buildAtmosphere, type AtmosphereHandle, type WeatherMode } from './buildAtmosphere';
 import {
@@ -188,7 +189,7 @@ export class OpenWorldEngine {
     brake: false,
     handbrake: false,
     boost: false,
-    sportMode: false,
+    sportMode: true,
     cruiseControl: false,
     gear: 'P',
     manualGear: 1,
@@ -274,50 +275,11 @@ export class OpenWorldEngine {
 
     this.scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    const envGeo = new THREE.SphereGeometry(50, 24, 16);
-    const envMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: {
-        uTop: { value: new THREE.Color(0x2568cf) },
-        uHorizon: { value: new THREE.Color(0xb8dcf5) },
-        uGround: { value: new THREE.Color(0x6d7a55) },
-        uSunDir: { value: new THREE.Vector3(0.42, 0.86, 0.32).normalize() },
-        uSunColor: { value: new THREE.Color(0xfff4e0) },
-      },
-      vertexShader: `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        varying vec3 vDir;
-        uniform vec3 uTop;
-        uniform vec3 uHorizon;
-        uniform vec3 uGround;
-        uniform vec3 uSunDir;
-        uniform vec3 uSunColor;
-        void main() {
-          float y = vDir.y;
-          vec3 col = y >= 0.0
-            ? mix(uHorizon, uTop, pow(y, 0.55))
-            : mix(uHorizon, uGround, pow(-y, 0.45));
-          float s = max(dot(vDir, uSunDir), 0.0);
-          col += uSunColor * (pow(s, 18.0) * 0.52 + pow(s, 160.0) * 1.15);
-          float fresnelBand = smoothstep(0.28, 0.0, abs(y));
-          col = mix(col, uHorizon * 1.08, fresnelBand * 0.25);
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    const envSphere = new THREE.Mesh(envGeo, envMat);
-    envScene.add(envSphere);
-    this.envRT = pmremGenerator.fromScene(envScene, 0.015);
+    pmremGenerator.compileEquirectangularShader();
+    const envScene = new RoomEnvironment();
+    this.envRT = pmremGenerator.fromScene(envScene, 0.035);
     this.scene.environment = this.envRT.texture;
-    envGeo.dispose();
-    envMat.dispose();
+    envScene.dispose();
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
@@ -373,9 +335,7 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    if (this.isIOS) return Math.min(dpr, 1.0);
-    if (this.isMobile) return Math.min(dpr, 1.25);
-    return Math.min(dpr, 1.5);
+    return Math.min(dpr, 2);
   }
 
   public unlockAudioOnGesture = (): void => {

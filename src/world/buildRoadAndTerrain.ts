@@ -42,7 +42,7 @@ export function buildRoadAndTerrain(
   const colorArray = new Float32Array(posAttr.count * 3);
   const sandMixArray = new Float32Array(posAttr.count);
 
-  const cBase = new THREE.Color(0x8fa86b);
+  const cBase = new THREE.Color(0x9fb378);
   const cSand = new THREE.Color(0xe6cf9e);
   const tmpCol = new THREE.Color();
 

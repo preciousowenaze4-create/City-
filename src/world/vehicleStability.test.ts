@@ -66,6 +66,51 @@ test('Pressing throttle in D/R/M immediately releases standstill hold for instan
   );
 });
 
+test('Holding brake or handbrake while moving at speed does NOT freeze the car (allows smooth deceleration)', () => {
+  assert.equal(
+    shouldHoldVehicleStandstill({
+      engineState: 'running',
+      gear: 'D',
+      throttle: 0,
+      brake: true,
+      handbrake: false,
+      horizSpeedMs: 14.5,
+      yawRateRadS: 0,
+      slopeTan: 0.01,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldHoldVehicleStandstill({
+      engineState: 'running',
+      gear: 'D',
+      throttle: 0,
+      brake: false,
+      handbrake: true,
+      horizSpeedMs: 18.0,
+      yawRateRadS: 0.4,
+      slopeTan: 0.01,
+    }),
+    false,
+  );
+});
+
+test('Holding brake after slowing to near rest holds the vehicle firmly stopped', () => {
+  assert.equal(
+    shouldHoldVehicleStandstill({
+      engineState: 'running',
+      gear: 'D',
+      throttle: 0,
+      brake: true,
+      handbrake: false,
+      horizSpeedMs: 0.12,
+      yawRateRadS: 0,
+      slopeTan: 0.05,
+    }),
+    true,
+  );
+});
+
 test('Parked vehicle in P ignores transient solver yaw rate spikes and stays rock-solid', () => {
   assert.equal(
     shouldHoldVehicleStandstill({

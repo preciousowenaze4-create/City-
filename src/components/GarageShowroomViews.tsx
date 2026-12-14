@@ -11,15 +11,20 @@ import {
 import type { OpenWorldEngine } from '../world/OpenWorldEngine';
 import {
   acquireGarageVehicle,
+  addCustomVehicleByUrl,
+  ENGINE_SOUND_PACKS,
   getCatalogVehicles,
   getGarageInventoryState,
   getOwnedVehicles,
   removeOwnedVehicle,
+  resolveEngineProfileForVehicle,
   selectOwnedVehicle,
+  setVehicleEngineProfile,
   subscribeGarageVehicles,
   toggleFavoriteVehicle,
   type GarageVehicleSpec,
 } from '../world/garageVehicles';
+import type { EngineSoundProfile } from '../world/vehicleCapabilities';
 
 export type GarageSubView = 'garage' | 'new_cars';
 
@@ -31,7 +36,7 @@ interface GarageShowroomViewsProps {
   onCycleGarageView: () => void;
 }
 
-type GarageInlineSheet = 'world_sale' | 'car_upgrade' | null;
+type GarageInlineSheet = 'world_sale' | 'car_upgrade' | 'import_link' | null;
 
 function NewCarOutlineIcon({ className = 'h-8 w-8 sm:h-10 sm:w-10' }: { className?: string }) {
   return (
@@ -104,6 +109,11 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   const [rightTab, setRightTab] = useState<'all' | 'favorite'>('all');
   const [inlineSheet, setInlineSheet] = useState<GarageInlineSheet>(null);
   const [garageNotice, setGarageNotice] = useState<string | null>(null);
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [linkNameInput, setLinkNameInput] = useState('');
+  const [linkBrandInput, setLinkBrandInput] = useState('');
+  const [linkDrivetrain, setLinkDrivetrain] = useState<'RWD' | 'AWD' | 'FWD'>('RWD');
+  const [linkEngineProfile, setLinkEngineProfile] = useState<EngineSoundProfile | 'auto'>('auto');
   const [, setVersion] = useState(0);
 
   const catalogCars = getCatalogVehicles();
@@ -259,6 +269,52 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     }
   };
 
+  const handleImportCarByLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = linkUrlInput.trim();
+    if (!/^https?:\/\/|^\/models\//i.test(trimmed)) {
+      setGarageNotice('Paste a valid https:// .glb car model URL');
+      return;
+    }
+    const chosenProfile =
+      linkEngineProfile === 'auto'
+        ? resolveEngineProfileForVehicle({
+            name: linkNameInput,
+            brand: linkBrandInput,
+            modelUrl: trimmed,
+          })
+        : linkEngineProfile;
+    const created = addCustomVehicleByUrl({
+      modelUrl: trimmed,
+      name: linkNameInput,
+      brand: linkBrandInput,
+      drivetrain: linkDrivetrain,
+      engineProfile: chosenProfile,
+    });
+    setLinkUrlInput('');
+    setLinkNameInput('');
+    setLinkBrandInput('');
+    setLinkEngineProfile('auto');
+    setInlineSheet(null);
+    if (mode === 'new_cars') {
+      onBackToGarage();
+    }
+    void engineRef.current?.previewShowroomCar(created.modelUrl);
+    void engineRef.current?.setActiveGarageVehicle(created);
+    setGarageNotice(
+      `${created.name} added with ${ENGINE_SOUND_PACKS[created.physics.engineProfile].label}`,
+    );
+  };
+
+  const handleChangeSelectedSound = (profile: EngineSoundProfile) => {
+    if (!selectedOwnedCar) return;
+    const updated = setVehicleEngineProfile(selectedOwnedCar.id, profile);
+    if (updated) {
+      void engineRef.current?.setActiveGarageVehicle(updated);
+      setGarageNotice(`Exhaust matched: ${ENGINE_SOUND_PACKS[profile].label}`);
+    }
+  };
+
   if (mode === 'new_cars') {
     const isOwned = activeCatalogCar
       ? inv.ownedIds.includes(activeCatalogCar.id)
@@ -312,6 +368,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setInlineSheet('import_link')}
+              className="rounded border border-white/30 bg-[#135b8d]/90 px-3 py-2 font-display text-[11px] font-extrabold uppercase tracking-wider text-white shadow-lg hover:bg-[#1972b0] whitespace-nowrap"
+            >
+              + Car Link
+            </button>
           </div>
 
           {garageNotice && (
@@ -582,19 +646,23 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
         </div>
       </div>
 
-      {/* Inline Detail Drawer for WORLD SALE or CAR UPGRADE */}
+      {/* Inline Detail Drawer for WORLD SALE, CAR UPGRADE, or IMPORT CAR LINK */}
       {inlineSheet && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4"
           onClick={() => setInlineSheet(null)}
         >
           <div
-            className="w-full max-w-md rounded-lg border border-white/15 bg-slate-900/95 p-5 text-white shadow-2xl"
+            className="w-full max-w-md max-h-[86vh] overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 p-5 text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="font-display text-base sm:text-lg font-bold tracking-wide uppercase">
-                {inlineSheet === 'world_sale' ? 'World Sale Marketplace' : 'Car Upgrade Bay'}
+                {inlineSheet === 'world_sale'
+                  ? 'World Sale Marketplace'
+                  : inlineSheet === 'import_link'
+                    ? 'Import Car by Link (.glb)'
+                    : 'Car Upgrade & Exhaust'}
               </h2>
               <button
                 type="button"
@@ -609,10 +677,17 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             {inlineSheet === 'world_sale' ? (
               <div className="mt-4 space-y-3 text-sm text-slate-200">
                 <p className="text-xs sm:text-sm text-slate-300">
-                  World Sale opens live player-to-player vehicle listings once online sessions and
-                  uploaded vehicles are connected.
+                  Browse showroom models or import any custom .glb car link with its own matched
+                  engine exhaust sound.
                 </p>
                 <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setInlineSheet('import_link')}
+                    className="rounded border border-white/20 bg-white/10 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-white/20"
+                  >
+                    + Import Link
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -625,6 +700,96 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   </button>
                 </div>
               </div>
+            ) : inlineSheet === 'import_link' ? (
+              <form onSubmit={handleImportCarByLink} className="mt-4 space-y-3 text-xs sm:text-sm text-slate-200">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1">
+                    Car Model Link (.glb)
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={linkUrlInput}
+                    onChange={(e) => setLinkUrlInput(e.target.value)}
+                    placeholder="https://.../my_car.glb"
+                    className="w-full rounded border border-white/20 bg-slate-950/90 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#38bdf8] focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1">
+                      Brand
+                    </label>
+                    <input
+                      type="text"
+                      value={linkBrandInput}
+                      onChange={(e) => setLinkBrandInput(e.target.value)}
+                      placeholder="e.g. AMG, Nissan, Porsche"
+                      className="w-full rounded border border-white/20 bg-slate-950/90 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#38bdf8] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1">
+                      Model Name
+                    </label>
+                    <input
+                      type="text"
+                      value={linkNameInput}
+                      onChange={(e) => setLinkNameInput(e.target.value)}
+                      placeholder="e.g. GT-R R35, Huracan"
+                      className="w-full rounded border border-white/20 bg-slate-950/90 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#38bdf8] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1">
+                      Drivetrain
+                    </label>
+                    <select
+                      value={linkDrivetrain}
+                      onChange={(e) => setLinkDrivetrain(e.target.value as 'RWD' | 'AWD' | 'FWD')}
+                      className="w-full rounded border border-white/20 bg-slate-950/90 px-2.5 py-1.5 text-xs text-white focus:border-[#38bdf8] focus:outline-none"
+                    >
+                      <option value="RWD">RWD</option>
+                      <option value="AWD">AWD</option>
+                      <option value="FWD">FWD</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1">
+                      Exhaust Sound Match
+                    </label>
+                    <select
+                      value={linkEngineProfile}
+                      onChange={(e) => setLinkEngineProfile(e.target.value as EngineSoundProfile | 'auto')}
+                      className="w-full rounded border border-white/20 bg-slate-950/90 px-2.5 py-1.5 text-xs text-white focus:border-[#38bdf8] focus:outline-none"
+                    >
+                      <option value="auto">Auto-Match Car</option>
+                      {Object.values(ENGINE_SOUND_PACKS).map((pack) => (
+                        <option key={pack.id} value={pack.id}>
+                          {pack.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setInlineSheet(null)}
+                    className="rounded border border-white/15 bg-white/5 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded bg-[#135b8d] px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-[#1972b0]"
+                  >
+                    Add To Garage
+                  </button>
+                </div>
+              </form>
             ) : (
               <div className="mt-4 space-y-3 text-sm text-slate-200">
                 {selectedOwnedCar ? (
@@ -638,10 +803,34 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                         {selectedOwnedCar.drivetrain}
                       </p>
                     </div>
-                    <p className="text-xs text-slate-300">
-                      Engine tuning, suspension height, wheel fitment, and dynamic part controls
-                      configure automatically for this vehicle.
-                    </p>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1.5">
+                        Matched Real Engine Sound
+                      </label>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {Object.values(ENGINE_SOUND_PACKS).map((pack) => {
+                          const active = selectedOwnedCar.physics.engineProfile === pack.id;
+                          return (
+                            <button
+                              key={pack.id}
+                              type="button"
+                              onClick={() => handleChangeSelectedSound(pack.id)}
+                              className={`flex items-center justify-between rounded border px-3 py-1.5 text-left text-xs transition-colors ${
+                                active
+                                  ? 'border-[#38bdf8] bg-[#135b8d]/50 text-white'
+                                  : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <div>
+                                <p className="font-semibold text-white">{pack.label}</p>
+                                <p className="text-[10px] text-slate-300">{pack.shortDesc}</p>
+                              </div>
+                              {active && <Check className="h-4 w-4 text-[#38bdf8] shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <p className="text-xs sm:text-sm text-slate-300">
@@ -649,7 +838,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                     tune engine weight, physics, sound, and exterior parts.
                   </p>
                 )}
-                <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
+                <div className="flex justify-between gap-2 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setInlineSheet('import_link')}
+                    className="rounded bg-[#135b8d] px-3.5 py-2 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-[#1972b0]"
+                  >
+                    + Import Car Link
+                  </button>
                   <button
                     type="button"
                     onClick={() => setInlineSheet(null)}

@@ -1,4 +1,6 @@
 import type {
+  EngineSoundProfile,
+  VehicleAudioClips,
   VehicleCapabilities,
   VehiclePhysicsProfile,
 } from './vehicleCapabilities';
@@ -16,6 +18,171 @@ export interface GarageVehicleSpec {
   physics: VehiclePhysicsProfile;
   capabilities: Partial<VehicleCapabilities>;
   thumbnailUrl?: string;
+  isCustomLink?: boolean;
+}
+
+export interface EngineSoundPackMeta {
+  id: EngineSoundProfile;
+  label: string;
+  shortDesc: string;
+  idleRpm: number;
+  redlineRpm: number;
+  clips: VehicleAudioClips;
+}
+
+function makeClipSet(
+  folder: string,
+  stemRpms: VehicleAudioClips['stemRpms'],
+): VehicleAudioClips {
+  const base = `/audio/vehicles/${folder}`;
+  return {
+    start: `${base}/start.wav`,
+    idle: `${base}/idle.wav`,
+    onLow: `${base}/on_low.wav`,
+    onHigh: `${base}/on_high.wav`,
+    offLow: `${base}/off_low.wav`,
+    offHigh: `${base}/off_high.wav`,
+    limiter: `${base}/limiter.wav`,
+    pop: `${base}/pop.wav`,
+    stemRpms,
+  };
+}
+
+export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta> = {
+  bmw_m2_cs_s58_i6: {
+    id: 'bmw_m2_cs_s58_i6',
+    label: 'BMW M Twin-Turbo I6',
+    shortDesc: '3.0L S58/S55 Inline-6 Exhaust',
+    idleRpm: 780,
+    redlineRpm: 7200,
+    clips: makeClipSet('bmw_m2_cs', {
+      idle: 780,
+      onLow: 2160,
+      onHigh: 4760,
+      offLow: 2100,
+      offHigh: 4760,
+    }),
+  },
+  v8_amg: {
+    id: 'v8_amg',
+    label: 'AMG Biturbo V8',
+    shortDesc: '4.0L Twin-Turbo V8 Bark',
+    idleRpm: 720,
+    redlineRpm: 7000,
+    clips: makeClipSet('v8_amg', {
+      idle: 720,
+      onLow: 2100,
+      onHigh: 4650,
+      offLow: 2000,
+      offHigh: 4550,
+    }),
+  },
+  v10_huracan: {
+    id: 'v10_huracan',
+    label: 'Exotic 5.2L V10',
+    shortDesc: 'High-Revving Naturally Aspirated V10',
+    idleRpm: 880,
+    redlineRpm: 8500,
+    clips: makeClipSet('v10_huracan', {
+      idle: 880,
+      onLow: 2700,
+      onHigh: 5900,
+      offLow: 2550,
+      offHigh: 5750,
+    }),
+  },
+  v6_gtr: {
+    id: 'v6_gtr',
+    label: 'GT-R Twin-Turbo V6',
+    shortDesc: '3.8L VR38DETT Turbo V6',
+    idleRpm: 800,
+    redlineRpm: 7100,
+    clips: makeClipSet('v6_gtr', {
+      idle: 800,
+      onLow: 2300,
+      onHigh: 4950,
+      offLow: 2200,
+      offHigh: 4800,
+    }),
+  },
+  i4_turbo: {
+    id: 'i4_turbo',
+    label: 'Sport Turbo Inline-4',
+    shortDesc: '2.0L Turbocharged Hatchback/Sedan',
+    idleRpm: 820,
+    redlineRpm: 6800,
+    clips: makeClipSet('i4_turbo', {
+      idle: 820,
+      onLow: 2200,
+      onHigh: 4700,
+      offLow: 2150,
+      offHigh: 4600,
+    }),
+  },
+  flat6_gt: {
+    id: 'flat6_gt',
+    label: 'Porsche GT Flat-6',
+    shortDesc: '3.8L Twin-Turbo Boxer-6',
+    idleRpm: 820,
+    redlineRpm: 7400,
+    clips: makeClipSet('flat6_gt', {
+      idle: 820,
+      onLow: 2350,
+      onHigh: 5150,
+      offLow: 2250,
+      offHigh: 5000,
+    }),
+  },
+  v8_supercharged: {
+    id: 'v8_supercharged',
+    label: 'Supercharged Muscle V8',
+    shortDesc: '6.2L Hellcat Supercharged V8',
+    idleRpm: 700,
+    redlineRpm: 6500,
+    clips: makeClipSet('v8_supercharged', {
+      idle: 700,
+      onLow: 1950,
+      onHigh: 4350,
+      offLow: 1900,
+      offHigh: 4250,
+    }),
+  },
+};
+
+export function resolveEngineProfileForVehicle(input: {
+  name?: string;
+  brand?: string;
+  modelUrl?: string;
+  engineProfile?: EngineSoundProfile;
+}): EngineSoundProfile {
+  if (input.engineProfile && ENGINE_SOUND_PACKS[input.engineProfile]) {
+    return input.engineProfile;
+  }
+  const text = `${input.brand ?? ''} ${input.name ?? ''} ${input.modelUrl ?? ''}`.toLowerCase();
+
+  if (/hellcat|demon|charger|challenger|srt|hemi|supercharg|muscle|zl1/.test(text)) {
+    return 'v8_supercharged';
+  }
+  if (/huracan|gallardo|lamborghini|lambo|r8|viper|v10|lfa/.test(text)) {
+    return 'v10_huracan';
+  }
+  if (/porsche|911|gt2|gt3|cayman|boxster|flat6|ruf/.test(text)) {
+    return 'flat6_gt';
+  }
+  if (/gtr|gt-r|nissan|r35|r34|skyline|370z|350z|infiniti|q50|v6/.test(text)) {
+    return 'v6_gtr';
+  }
+  if (/amg|c63|g63|mercedes|benz|mustang|camaro|corvette|ferrari|458|488|mclaren|aston|v8|m5|m8/.test(text)) {
+    return 'v8_amg';
+  }
+  if (/golf|gti|civic|type_r|typer|subaru|wrx|sti|evo|focus|miata|honda|toyota|corolla|i4/.test(text)) {
+    return 'i4_turbo';
+  }
+  if (/bmw|m2|m3|m4|s58|s55|b58|supra|i6/.test(text)) {
+    return 'bmw_m2_cs_s58_i6';
+  }
+  // Distinct non-BMW default for unrecognized generic cars
+  return 'v8_amg';
 }
 
 export const BMW_M2_CS_REMOTE_URL =
@@ -24,8 +191,8 @@ export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
 export const BMW_M2_CS_MODEL_URL = BMW_M2_CS_LOCAL_URL;
 
 /**
- * Uploaded user vehicles catalog.
- * 2026 BMW M2 CS calibrated to real 3.0L Twin-Turbo Inline-6 (S58) specs (523 hp, 8-speed M Steptronic).
+ * Built-in uploaded user vehicles catalog.
+ * 2026 BMW M2 CS calibrated to real 3.0L Twin-Turbo Inline-6 (S58) specs & real BMW M exhaust audio.
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
@@ -40,23 +207,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     drivetrain: 'RWD',
     physics: {
       engineProfile: 'bmw_m2_cs_s58_i6',
-      audioClips: {
-        start: '/audio/vehicles/bmw_m2_cs/start.wav',
-        idle: '/audio/vehicles/bmw_m2_cs/idle.wav',
-        onLow: '/audio/vehicles/bmw_m2_cs/on_low.wav',
-        onHigh: '/audio/vehicles/bmw_m2_cs/on_high.wav',
-        offLow: '/audio/vehicles/bmw_m2_cs/off_low.wav',
-        offHigh: '/audio/vehicles/bmw_m2_cs/off_high.wav',
-        limiter: '/audio/vehicles/bmw_m2_cs/limiter.wav',
-        pop: '/audio/vehicles/bmw_m2_cs/pop.wav',
-        stemRpms: {
-          idle: 780,
-          onLow: 2160,
-          onHigh: 4760,
-          offLow: 2100,
-          offHigh: 4760,
-        },
-      },
+      audioClips: ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips,
       horsepower: 523,
       weightKg: 1700,
       topSpeedKmh: 302,
@@ -94,6 +245,8 @@ interface PersistedGarageCarsState {
   ownedIds: string[];
   favoriteIds: string[];
   selectedOwnedId: string | null;
+  customCars: GarageVehicleSpec[];
+  soundOverrides: Record<string, EngineSoundProfile>;
 }
 
 const STORAGE_KEY = 'city_online_garage_vehicles_v3';
@@ -102,9 +255,48 @@ let state: PersistedGarageCarsState = {
   ownedIds: ['bmw_m2_cs_2026'],
   favoriteIds: [],
   selectedOwnedId: 'bmw_m2_cs_2026',
+  customCars: [],
+  soundOverrides: {},
 };
 let hydrated = false;
 const listeners = new Set<() => void>();
+
+function applySoundProfileToSpec(
+  car: GarageVehicleSpec,
+  overrideProfile?: EngineSoundProfile,
+): GarageVehicleSpec {
+  const profile =
+    overrideProfile && ENGINE_SOUND_PACKS[overrideProfile]
+      ? overrideProfile
+      : resolveEngineProfileForVehicle({
+          name: car.name,
+          brand: car.brand,
+          modelUrl: car.modelUrl,
+          engineProfile: car.physics?.engineProfile,
+        });
+  const pack = ENGINE_SOUND_PACKS[profile];
+  return {
+    ...car,
+    physics: {
+      ...car.physics,
+      engineProfile: profile,
+      audioClips: pack.clips,
+      idleRpm: car.physics.idleRpm || pack.idleRpm,
+      redlineRpm: car.physics.redlineRpm || pack.redlineRpm,
+    },
+  };
+}
+
+function getAllCatalogRaw(): GarageVehicleSpec[] {
+  const overrides = state.soundOverrides || {};
+  const builtIn = UPLOADED_GARAGE_CARS.map((c) =>
+    applySoundProfileToSpec(c, overrides[c.id]),
+  );
+  const custom = (state.customCars || []).map((c) =>
+    applySoundProfileToSpec(c, overrides[c.id]),
+  );
+  return [...builtIn, ...custom];
+}
 
 function hydrateState(): void {
   if (hydrated || typeof window === 'undefined') return;
@@ -114,7 +306,22 @@ function hydrateState(): void {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;
-    const validIds = new Set(UPLOADED_GARAGE_CARS.map((c) => c.id));
+    const customCars = Array.isArray(parsed.customCars)
+      ? parsed.customCars
+          .filter(
+            (c): c is GarageVehicleSpec =>
+              Boolean(c && typeof c.id === 'string' && typeof c.modelUrl === 'string'),
+          )
+          .map((c) => applySoundProfileToSpec(c, c.physics?.engineProfile))
+      : [];
+    const soundOverrides =
+      parsed.soundOverrides && typeof parsed.soundOverrides === 'object'
+        ? parsed.soundOverrides
+        : {};
+    const validIds = new Set([
+      ...UPLOADED_GARAGE_CARS.map((c) => c.id),
+      ...customCars.map((c) => c.id),
+    ]);
     const ownedIds = Array.isArray(parsed.ownedIds)
       ? parsed.ownedIds.filter((id) => validIds.has(id))
       : [];
@@ -128,7 +335,13 @@ function hydrateState(): void {
       safeOwned.includes(parsed.selectedOwnedId)
         ? parsed.selectedOwnedId
         : (safeOwned[0] ?? null);
-    state = { ownedIds: safeOwned, favoriteIds, selectedOwnedId };
+    state = {
+      ownedIds: safeOwned,
+      favoriteIds,
+      selectedOwnedId,
+      customCars,
+      soundOverrides,
+    };
   } catch {
     // Ignore storage access failures cleanly
   }
@@ -148,7 +361,8 @@ function emit(): void {
 }
 
 export function getCatalogVehicles(): readonly GarageVehicleSpec[] {
-  return UPLOADED_GARAGE_CARS;
+  hydrateState();
+  return getAllCatalogRaw();
 }
 
 export function getGarageInventoryState(): PersistedGarageCarsState {
@@ -158,7 +372,8 @@ export function getGarageInventoryState(): PersistedGarageCarsState {
 
 export function getOwnedVehicles(): GarageVehicleSpec[] {
   hydrateState();
-  const byId = new Map(UPLOADED_GARAGE_CARS.map((c) => [c.id, c]));
+  const all = getAllCatalogRaw();
+  const byId = new Map(all.map((c) => [c.id, c]));
   return state.ownedIds
     .map((id) => byId.get(id))
     .filter((c): c is GarageVehicleSpec => Boolean(c));
@@ -170,7 +385,7 @@ export function getSelectedVehicleSpec(): GarageVehicleSpec {
   return (
     owned.find((c) => c.id === state.selectedOwnedId) ??
     owned[0] ??
-    UPLOADED_GARAGE_CARS[0]
+    getAllCatalogRaw()[0]
   );
 }
 
@@ -186,7 +401,7 @@ export function isVehicleFavorite(id: string): boolean {
 
 export function acquireGarageVehicle(id: string): boolean {
   hydrateState();
-  const exists = UPLOADED_GARAGE_CARS.some((c) => c.id === id);
+  const exists = getAllCatalogRaw().some((c) => c.id === id);
   if (!exists) return false;
   if (!state.ownedIds.includes(id)) {
     state = {
@@ -200,6 +415,112 @@ export function acquireGarageVehicle(id: string): boolean {
   persistState();
   emit();
   return true;
+}
+
+export function addCustomVehicleByUrl(input: {
+  modelUrl: string;
+  name?: string;
+  brand?: string;
+  drivetrain?: 'RWD' | 'FWD' | 'AWD';
+  horsepower?: number;
+  weightKg?: number;
+  engineProfile?: EngineSoundProfile;
+}): GarageVehicleSpec {
+  hydrateState();
+  const trimmedUrl = input.modelUrl.trim();
+  const rawSlug =
+    trimmedUrl
+      .split('/')
+      .pop()
+      ?.split('?')[0]
+      ?.replace(/\.(glb|gltf)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || 'Custom Car';
+  const name = input.name?.trim() || rawSlug;
+  const brand = input.brand?.trim() || 'CUSTOM';
+  const profile = resolveEngineProfileForVehicle({
+    name,
+    brand,
+    modelUrl: trimmedUrl,
+    engineProfile: input.engineProfile,
+  });
+  const pack = ENGINE_SOUND_PACKS[profile];
+  const drivetrain = input.drivetrain ?? (profile === 'v6_gtr' || profile === 'v10_huracan' ? 'AWD' : profile === 'i4_turbo' ? 'FWD' : 'RWD');
+  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : profile === 'v10_huracan' ? 630 : profile === 'v8_supercharged' ? 717 : profile === 'v8_amg' ? 577 : profile === 'flat6_gt' ? 690 : profile === 'v6_gtr' ? 565 : profile === 'i4_turbo' ? 315 : 523;
+  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : profile === 'v8_supercharged' ? 1980 : profile === 'i4_turbo' ? 1420 : 1620;
+
+  const id = `custom_${Date.now().toString(36)}`;
+  const spec: GarageVehicleSpec = {
+    id,
+    name,
+    brand,
+    modelUrl: trimmedUrl,
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: hp,
+    weightKg,
+    drivetrain,
+    isCustomLink: true,
+    physics: {
+      engineProfile: profile,
+      audioClips: pack.clips,
+      horsepower: hp,
+      weightKg,
+      topSpeedKmh: hp >= 600 ? 328 : 288,
+      zeroToHundredSec: hp >= 600 ? 3.0 : 3.9,
+      redlineRpm: pack.redlineRpm,
+      idleRpm: pack.idleRpm,
+      drivetrain,
+      maxSteerDeg: 34,
+      gears: 7,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+    },
+  };
+
+  state = {
+    ...state,
+    customCars: [...state.customCars, spec],
+    ownedIds: [...state.ownedIds, id],
+    selectedOwnedId: id,
+    soundOverrides: {
+      ...state.soundOverrides,
+      [id]: profile,
+    },
+  };
+  persistState();
+  emit();
+  return spec;
+}
+
+export function setVehicleEngineProfile(
+  vehicleId: string,
+  profile: EngineSoundProfile,
+): GarageVehicleSpec | null {
+  hydrateState();
+  if (!ENGINE_SOUND_PACKS[profile]) return null;
+  state = {
+    ...state,
+    soundOverrides: {
+      ...state.soundOverrides,
+      [vehicleId]: profile,
+    },
+  };
+  persistState();
+  emit();
+  return getAllCatalogRaw().find((c) => c.id === vehicleId) ?? null;
 }
 
 export function selectOwnedVehicle(id: string): void {
@@ -229,13 +550,16 @@ export function removeOwnedVehicle(id: string): void {
   if (!state.ownedIds.includes(id)) return;
   const nextOwned = state.ownedIds.filter((o) => o !== id);
   const nextFav = state.favoriteIds.filter((f) => f !== id);
+  const nextCustom = state.customCars.filter((c) => c.id !== id);
   const nextSel =
     state.selectedOwnedId === id
       ? (nextOwned[0] ?? null)
       : state.selectedOwnedId;
   state = {
+    ...state,
     ownedIds: nextOwned,
     favoriteIds: nextFav,
+    customCars: nextCustom,
     selectedOwnedId: nextSel,
   };
   persistState();

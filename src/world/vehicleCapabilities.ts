@@ -6,9 +6,12 @@ export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
 export type EngineSoundProfile =
   | 'bmw_m2_cs_s58_i6'
-  | 'lamborghini_v10'
-  | 'lamborghini_v12'
-  | 'inline_4_sport';
+  | 'v8_amg'
+  | 'v10_huracan'
+  | 'v6_gtr'
+  | 'i4_turbo'
+  | 'flat6_gt'
+  | 'v8_supercharged';
 
 export interface VehicleAudioClips {
   start: string;

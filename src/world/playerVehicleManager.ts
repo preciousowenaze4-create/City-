@@ -18,6 +18,7 @@ export interface WheelRigUnit {
   baseSteerQuat?: THREE.Quaternion;
   baseSpinQuat?: THREE.Quaternion;
   baseLocalPos?: THREE.Vector3;
+  localUpPerMeter?: THREE.Vector3;
 }
 
 export interface ChassisDynamicsInput {
@@ -139,12 +140,32 @@ export function sanitizeVehicleMaterial(
     std.metalness = Math.max(std.metalness ?? 0.12, 0.15);
     std.depthWrite = false;
   }
-  if (isMobile) {
-    if ('clearcoat' in std && typeof std.clearcoat === 'number') std.clearcoat = 0;
-    if ('sheen' in std && typeof std.sheen === 'number') std.sheen = 0;
+  if (
+    !std.transparent &&
+    'clearcoat' in std &&
+    typeof std.clearcoat === 'number'
+  ) {
+    const matN = (mat.name || '').toLowerCase();
+    const isBodyPaint =
+      matN.includes('paint') ||
+      matN.includes('body') ||
+      matN.includes('carpaint') ||
+      matN.includes('exterior') ||
+      std.clearcoat > 0.1;
+    if (isBodyPaint) {
+      std.clearcoat = Math.max(std.clearcoat || 0, 0.85);
+      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.12, 0.14);
+    } else if (isMobile) {
+      std.clearcoat = 0;
+    }
+  }
+  if (isMobile && 'sheen' in std && typeof std.sheen === 'number') {
+    std.sheen = 0;
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = Math.min(std.envMapIntensity || 0.9, 1.05);
+    std.envMapIntensity = std.transparent
+      ? Math.max(std.envMapIntensity || 1.1, 1.25)
+      : Math.max(Math.min(std.envMapIntensity || 1.2, 1.55), 1.35);
   }
   const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
   const texList = [std.map, std.emissiveMap, std.normalMap, std.roughnessMap];
@@ -399,6 +420,17 @@ export async function createPlayerVehicleInstance(
       minWheelRadius = Math.min(minWheelRadius, radius);
       globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
 
+      // Compute how 1 meter along root +Y maps into steerBone.parent local coordinates
+      let localUpPerMeter = new THREE.Vector3(0, 1, 0);
+      if (steerBone.parent) {
+        const parentWorldInv = steerBone.parent.matrixWorld.clone().invert();
+        const originW = new THREE.Vector3(0, 0, 0);
+        const upW = new THREE.Vector3(0, 1, 0);
+        originW.applyMatrix4(parentWorldInv);
+        upW.applyMatrix4(parentWorldInv);
+        localUpPerMeter = upW.sub(originW);
+      }
+
       wheels[def.label] = {
         label: def.label,
         steerPivot: steerBone,
@@ -412,6 +444,7 @@ export async function createPlayerVehicleInstance(
         baseSteerQuat: steerBone.quaternion.clone(),
         baseSpinQuat: spinBone.quaternion.clone(),
         baseLocalPos: steerBone.position.clone(),
+        localUpPerMeter,
       };
     }
   } else {
@@ -766,15 +799,19 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    // 3. All 4 wheels: true upright steering and clean axle spin without vertex shearing or mesh flaring
+    // 3. All 4 wheels: true upright steering, per-wheel suspension travel, and clean axle spin
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
     for (let i = 0; i < unitList.length; i++) {
       const unit = unitList[i];
       if (!unit) continue;
+      const shock = Math.max(-0.14, Math.min(0.14, shockOffsets[i] || 0));
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
-        // Keep caliper bone pivot firmly locked at its calibrated model hub position
+        // Apply per-wheel suspension travel along calibrated parent-space +Y axis
         unit.steerPivot.position.copy(unit.baseLocalPos);
+        if (unit.localUpPerMeter && Math.abs(shock) > 0.0002) {
+          unit.steerPivot.position.addScaledVector(unit.localUpPerMeter, shock);
+        }
 
         if (unit.label === 'fl' || unit.label === 'fr') {
           _qDelta.setFromAxisAngle(_axisY, -steerRad);
@@ -786,7 +823,7 @@ export async function createPlayerVehicleInstance(
         _qDelta.setFromAxisAngle(_axisX, wheelRollAngle * rollDir);
         unit.spinPivot.quaternion.copy(unit.baseSpinQuat).multiply(_qDelta);
       } else {
-        unit.steerPivot.position.y = unit.basePos.y;
+        unit.steerPivot.position.y = unit.basePos.y + shock;
         if (unit.label === 'fl' || unit.label === 'fr') {
           unit.steerPivot.rotation.y = -steerRad;
         }

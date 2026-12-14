@@ -1,4 +1,3 @@
-import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
 import { carAudioEngine } from './carAudioEngine';
 import { getSelectedVehicleSpec, type GarageVehicleSpec } from './garageVehicles';
@@ -131,29 +130,6 @@ export async function createOpenWorldActors(options: {
   let activeVehicle: PlayerVehicleInstance | null = null;
   let vehicleLoadSeq = 0;
 
-  // ---------------------------------------------------------------------------
-  // Real 4-Wheel Rigid-Body + Suspension Physics World (cannon-es RaycastVehicle)
-  // ---------------------------------------------------------------------------
-  const physicsWorld = new CANNON.World({
-    gravity: new CANNON.Vec3(0, -9.82, 0),
-  });
-  physicsWorld.broadphase = new CANNON.SAPBroadphase(physicsWorld);
-  physicsWorld.defaultContactMaterial.friction = 0.05;
-  physicsWorld.defaultContactMaterial.restitution = 0.08;
-
-  // Shared static ground body representing the continuous procedural open-world surface
-  const groundBody = new CANNON.Body({ mass: 0 });
-  physicsWorld.addBody(groundBody);
-
-  const SUSPENSION_REST = 0.38;
-  const SUSPENSION_STIFFNESS = 38;
-  const CHASSIS_CONN_Y = -0.04;
-  // Static compression at rest = (9.82 / 4) / 38 = ~0.0646 m
-  const STATIC_SAG = 9.82 / (4 * SUSPENSION_STIFFNESS);
-  const REST_WHEEL_LEN = SUSPENSION_REST - STATIC_SAG;
-
-  let chassisBody: CANNON.Body | null = null;
-  let raycastVehicle: CANNON.RaycastVehicle | null = null;
   let activeWheelRadius = 0.36;
   let activeWheelbase = 2.79;
   let activeTrackWidth = 1.52;
@@ -162,9 +138,12 @@ export async function createOpenWorldActors(options: {
     x: outsidePt.x as number,
     y: worldState.groundAt(outsidePt.x, outsidePt.z),
     z: outsidePt.z as number,
+    velX: 0,
+    velZ: 0,
     yaw: 0,
+    yawRate: 0,
     speed: 0, // signed forward m/s (+ forward, - reverse)
-    lateralSpeed: 0, // m/s side slip
+    lateralSpeed: 0, // m/s side slip (+ right, - left)
     rpm: 0,
     gearLabel: 'P',
     prevGearLabel: 'P',
@@ -181,6 +160,10 @@ export async function createOpenWorldActors(options: {
     chassisPitch: 0,
     chassisRoll: 0,
     chassisBounceY: 0,
+    chassisBounceVel: 0,
+    wheelShocks: [0, 0, 0, 0] as [number, number, number, number],
+    wheelShockVels: [0, 0, 0, 0] as [number, number, number, number],
+    slipRatio: 0,
     lastImpactAt: -10,
     doorsOpen: false,
     hoodOpen: false,
@@ -188,187 +171,15 @@ export async function createOpenWorldActors(options: {
     camYaw: 0,
     camPitch: DEFAULT_CHASE_PITCH_RAD,
     camDist: 7.4,
+    lastCameraTouchAt: -10,
   };
 
-  const _rayTarget = new CANNON.Vec3();
-  const _rayDir = new CANNON.Vec3();
-  const _contactVel = new CANNON.Vec3();
-  const _hitNormal = new THREE.Vector3();
-
-  const buildPhysicsVehicle = (
-    spec: GarageVehicleSpec,
-    instance: PlayerVehicleInstance | null,
-  ) => {
-    if (raycastVehicle) {
-      raycastVehicle.removeFromWorld(physicsWorld);
-      raycastVehicle = null;
-    }
-
+  const applyVehicleGeometryMetrics = (instance: PlayerVehicleInstance | null) => {
     activeWheelRadius = instance?.wheelRadius ?? 0.36;
     activeWheelbase = instance?.wheelbase ?? 2.79;
     activeTrackWidth = instance?.trackWidth ?? 1.52;
-
-    const restCenterOffsetY = activeWheelRadius + REST_WHEEL_LEN - CHASSIS_CONN_Y;
-    const mass = spec.physics.weightKg || 1700;
-
-    const body = new CANNON.Body({
-      mass,
-      position: new CANNON.Vec3(
-        carState.x,
-        worldState.groundAt(carState.x, carState.z) + restCenterOffsetY,
-        carState.z,
-      ),
-      linearDamping: 0.012,
-      angularDamping: 0.22,
-    });
-    // Low-CG sports coupe chassis collision box
-    body.addShape(
-      new CANNON.Box(
-        new CANNON.Vec3(
-          activeTrackWidth * 0.56,
-          0.34,
-          activeWheelbase * 0.78,
-        ),
-      ),
-      new CANNON.Vec3(0, 0.24, 0),
-    );
-    body.quaternion.setFromEuler(0, carState.yaw, 0);
-    // Spawn cleanly held in X/Z/Yaw while vertical suspension settles onto the real ground
-    body.linearFactor.set(0, 1, 0);
-    body.angularFactor.set(0.35, 0, 0.35);
-
-    const vehicle = new CANNON.RaycastVehicle({
-      chassisBody: body,
-      indexRightAxis: 0,
-      indexUpAxis: 1,
-      indexForwardAxis: 2,
-    });
-
-    const frontZ = instance?.wheels.fl?.basePos.z ?? -activeWheelbase * 0.5;
-    const rearZ = instance?.wheels.rl?.basePos.z ?? activeWheelbase * 0.5;
-    const leftX = instance?.wheels.fl?.basePos.x ?? -activeTrackWidth * 0.5;
-    const rightX = instance?.wheels.fr?.basePos.x ?? activeTrackWidth * 0.5;
-
-    const baseWheelOpts = {
-      radius: activeWheelRadius,
-      directionLocal: new CANNON.Vec3(0, -1, 0),
-      suspensionStiffness: SUSPENSION_STIFFNESS,
-      suspensionRestLength: SUSPENSION_REST,
-      frictionSlip: 3.85,
-      dampingRelaxation: 4.6,
-      dampingCompression: 5.0,
-      maxSuspensionForce: mass * 46,
-      rollInfluence: 0.14,
-      axleLocal: new CANNON.Vec3(1, 0, 0),
-      maxSuspensionTravel: 0.24,
-      customSlidingRotationalSpeed: 24,
-      useCustomSlidingRotationalSpeed: false,
-    };
-
-    // Wheel 0: FL, Wheel 1: FR, Wheel 2: RL, Wheel 3: RR
-    vehicle.addWheel({
-      ...baseWheelOpts,
-      isFrontWheel: true,
-      chassisConnectionPointLocal: new CANNON.Vec3(leftX, CHASSIS_CONN_Y, frontZ),
-    });
-    vehicle.addWheel({
-      ...baseWheelOpts,
-      isFrontWheel: true,
-      chassisConnectionPointLocal: new CANNON.Vec3(rightX, CHASSIS_CONN_Y, frontZ),
-    });
-    vehicle.addWheel({
-      ...baseWheelOpts,
-      isFrontWheel: false,
-      frictionSlip: 3.45,
-      chassisConnectionPointLocal: new CANNON.Vec3(leftX, CHASSIS_CONN_Y, rearZ),
-    });
-    vehicle.addWheel({
-      ...baseWheelOpts,
-      isFrontWheel: false,
-      frictionSlip: 3.45,
-      chassisConnectionPointLocal: new CANNON.Vec3(rightX, CHASSIS_CONN_Y, rearZ),
-    });
-
-    // Override castRay so every tire queries the streaming open-world heightfield directly
-    // (works across all cities, ramps, bridges, hills, and unlimited procedural roads).
-    vehicle.castRay = (wheel: CANNON.WheelInfo): number => {
-      vehicle.updateWheelTransformWorld(wheel);
-      const raylen = wheel.suspensionRestLength + wheel.radius;
-      wheel.directionWorld.scale(raylen, _rayDir);
-      const source = wheel.chassisConnectionPointWorld;
-      source.vadd(_rayDir, _rayTarget);
-
-      const rr = wheel.raycastResult as CANNON.RaycastResult & {
-        groundObject: number;
-      };
-      rr.reset();
-
-      // Approximate ground intersection beneath the wheel contact point
-      const wx = _rayTarget.x;
-      const wz = _rayTarget.z;
-      const gy = worldState.groundAt(wx, wz);
-
-      // Smooth contact-patch terrain normal (0.85m prevents micro-curb hooking spikes)
-      const sampleStep = 0.85;
-      const hL = worldState.groundAt(wx - sampleStep, wz);
-      const hR = worldState.groundAt(wx + sampleStep, wz);
-      const hB = worldState.groundAt(wx, wz - sampleStep);
-      const hF = worldState.groundAt(wx, wz + sampleStep);
-      // Flatten tiny curb/seam micro-steps (< 0.04m over 1.7m span) so parked wheels never pull sideways
-      const dxH = Math.abs(hL - hR) < 0.03 ? 0 : hL - hR;
-      const dzH = Math.abs(hB - hF) < 0.03 ? 0 : hB - hF;
-      _hitNormal.set(dxH, 2 * sampleStep, dzH).normalize();
-
-      const dySourceToGround = source.y - gy;
-      // Check if wheel ray reaches the terrain surface
-      const dirY = wheel.directionWorld.y;
-      const dist = dirY < -0.05 ? dySourceToGround / -dirY : dySourceToGround;
-
-      if (dist <= raylen) {
-        rr.hasHit = true;
-        rr.body = groundBody;
-        rr.distance = dist;
-        rr.hitPointWorld.set(wx, gy, wz);
-        rr.hitNormalWorld.set(_hitNormal.x, _hitNormal.y, _hitNormal.z);
-        rr.groundObject = 0;
-
-        wheel.isInContact = true;
-        const minLen = wheel.suspensionRestLength - wheel.maxSuspensionTravel;
-        const maxLen = wheel.suspensionRestLength + wheel.maxSuspensionTravel;
-        wheel.suspensionLength = clamp(dist - wheel.radius, minLen, maxLen);
-
-        const denominator = rr.hitNormalWorld.dot(wheel.directionWorld);
-        body.getVelocityAtWorldPoint(rr.hitPointWorld, _contactVel);
-        const projVel = rr.hitNormalWorld.dot(_contactVel);
-
-        if (denominator >= -0.1) {
-          wheel.suspensionRelativeVelocity = 0;
-          wheel.clippedInvContactDotSuspension = 10;
-        } else {
-          const inv = -1 / denominator;
-          wheel.suspensionRelativeVelocity = projVel * inv;
-          wheel.clippedInvContactDotSuspension = inv;
-        }
-        return dist;
-      }
-
-      wheel.isInContact = false;
-      wheel.suspensionLength = wheel.suspensionRestLength;
-      wheel.suspensionRelativeVelocity = 0;
-      wheel.directionWorld.scale(-1, rr.hitNormalWorld);
-      wheel.clippedInvContactDotSuspension = 1.0;
-      return -1;
-    };
-
-    vehicle.addToWorld(physicsWorld);
-    chassisBody = body;
-    raycastVehicle = vehicle;
   };
 
-  // Initialize physics immediately so vehicle exists even before GLB resolves
-  buildPhysicsVehicle(activeSpec, null);
-
-  // Start loading the user's selected car immediately and track completion for boot await
   const mountVehicleSpec = async (spec: GarageVehicleSpec) => {
     const seq = ++vehicleLoadSeq;
     activeSpec = spec;
@@ -394,53 +205,73 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.visible = currentMode !== 'garage';
       activeVehicle.setDamageVisual(1 - carState.health / 100);
       root.add(activeVehicle.root);
-      buildPhysicsVehicle(spec, instance);
+      applyVehicleGeometryMetrics(instance);
     } catch (err) {
       console.error('[openWorldActors] Failed to mount player vehicle:', err);
     }
   };
 
-  let lookPointerId: number | null = null;
-  let lastPointerX = 0;
-  let lastPointerY = 0;
+  // Multi-touch camera orbit (1 finger) + pinch-to-zoom (2 fingers) + mouse wheel zoom
+  const activePointers = new Map<number, { x: number; y: number }>();
+  let prevPinchDist = 0;
   let currentMode: 'garage' | 'play' | 'freecam' = 'garage';
 
   const initialMountPromise = mountVehicleSpec(activeSpec);
 
+  const computePinchDistance = (): number => {
+    const pts = Array.from(activePointers.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
+
   const onPointerDown = (e: PointerEvent) => {
-    if (
-      currentMode !== 'play' ||
-      lookPointerId !== null ||
-      !e.isPrimary ||
-      e.target !== domElement
-    ) {
+    if (currentMode !== 'play' || e.target !== domElement) {
       return;
     }
-    lookPointerId = e.pointerId;
-    lastPointerX = e.clientX;
-    lastPointerY = e.clientY;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    carState.lastCameraTouchAt = performance.now() * 0.001;
+    if (activePointers.size === 2) {
+      prevPinchDist = computePinchDistance();
+    }
   };
 
   const onPointerMove = (e: PointerEvent) => {
-    if (currentMode !== 'play' || e.pointerId !== lookPointerId) return;
-    const dx = e.clientX - lastPointerX;
-    const dy = e.clientY - lastPointerY;
-    lastPointerX = e.clientX;
-    lastPointerY = e.clientY;
-    carState.camYaw -= dx * 0.0055;
-    // Keep pitch strictly above horizon (>= 0.08) so chase camera never tilts up into the sky
-    carState.camPitch = clamp(carState.camPitch + dy * 0.0045, 0.08, 0.72);
+    if (currentMode !== 'play') return;
+    const prev = activePointers.get(e.pointerId);
+    if (!prev) return;
+
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    prev.x = e.clientX;
+    prev.y = e.clientY;
+    carState.lastCameraTouchAt = performance.now() * 0.001;
+
+    if (activePointers.size >= 2) {
+      const nextDist = computePinchDistance();
+      if (prevPinchDist > 8 && nextDist > 8) {
+        const delta = nextDist - prevPinchDist;
+        // Pinch out (fingers spread apart) zooms closer to the car; pinch in zooms out
+        carState.camDist = clamp(carState.camDist - delta * 0.024, 3.2, 16.0);
+      }
+      prevPinchDist = nextDist;
+    } else if (activePointers.size === 1) {
+      carState.camYaw -= dx * 0.0058;
+      carState.camPitch = clamp(carState.camPitch + dy * 0.0046, 0.12, 0.76);
+    }
   };
 
   const onPointerUp = (e: PointerEvent) => {
-    if (e.pointerId === lookPointerId) {
-      lookPointerId = null;
+    if (activePointers.delete(e.pointerId)) {
+      if (activePointers.size < 2) {
+        prevPinchDist = 0;
+      }
     }
   };
 
   const onWheel = (e: WheelEvent) => {
     if (currentMode !== 'play') return;
-    carState.camDist = clamp(carState.camDist + e.deltaY * 0.006, 4.8, 16.0);
+    carState.camDist = clamp(carState.camDist + e.deltaY * 0.006, 3.2, 16.0);
+    carState.lastCameraTouchAt = performance.now() * 0.001;
   };
 
   domElement.addEventListener('pointerdown', onPointerDown);
@@ -451,10 +282,6 @@ export async function createOpenWorldActors(options: {
 
   const _lookVec = new THREE.Vector3();
   const _camTargetPos = new THREE.Vector3();
-  const _chassisQuat = new THREE.Quaternion();
-  const _chassisEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const _localFwd = new THREE.Vector3();
-  const _localRight = new THREE.Vector3();
 
   const toggleIgnition = () => {
     void carAudioEngine.unlock();
@@ -464,7 +291,6 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      // Aligned cleanly with 1.50s start.wav (bark + smooth settle into 780 RPM idle)
       carState.crankTimer = 1.28;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
@@ -490,11 +316,9 @@ export async function createOpenWorldActors(options: {
     activeVehicle?.setDamageVisual(0);
   };
 
-  const resolvePhysicsHullCollisions = (elapsed: number): void => {
-    if (!chassisBody) return;
-
-    const hullOffsets = [1.65, 0.0, -1.65];
-    const hullRadius = 1.22;
+  const resolveHullCollisions = (elapsed: number): void => {
+    const hullOffsets = [1.62, 0.0, -1.62];
+    const hullRadius = 1.18;
     const fwdX = -Math.sin(carState.yaw);
     const fwdZ = -Math.cos(carState.yaw);
 
@@ -503,27 +327,25 @@ export async function createOpenWorldActors(options: {
     let maxPush = 0;
 
     for (let iter = 0; iter < 2; iter++) {
-      for (const offset of hullOffsets) {
-        const px = chassisBody.position.x + fwdX * offset;
-        const pz = chassisBody.position.z + fwdZ * offset;
+      for (let i = 0; i < hullOffsets.length; i++) {
+        const offset = hullOffsets[i];
+        const px = carState.x + fwdX * offset;
+        const pz = carState.z + fwdZ * offset;
         const [rx, rz] = worldState.resolveCircle(px, pz, hullRadius);
         const dx = rx - px;
         const dz = rz - pz;
         const pushLen = Math.hypot(dx, dz);
         if (pushLen > 0.0005) {
-          chassisBody.position.x += dx;
-          chassisBody.position.z += dz;
+          carState.x += dx;
+          carState.z += dz;
           totalPushX += dx;
           totalPushZ += dz;
           maxPush = Math.max(maxPush, pushLen);
 
-          if (offset !== 0 && Math.abs(carState.speed) > 1.5) {
+          // Gentle wall deflection yaw without spinning out
+          if (offset !== 0 && Math.abs(carState.speed) > 2.5) {
             const cross = fwdX * dz - fwdZ * dx;
-            chassisBody.angularVelocity.y += clamp(
-              cross * Math.sign(offset) * 1.4,
-              -2.2,
-              2.2,
-            );
+            carState.yawRate += clamp(cross * Math.sign(offset) * 0.45, -0.8, 0.8);
           }
         }
       }
@@ -533,21 +355,20 @@ export async function createOpenWorldActors(options: {
       const pushMag = Math.hypot(totalPushX, totalPushZ) || 1;
       const nx = totalPushX / pushMag;
       const nz = totalPushZ / pushMag;
-      // Inward velocity into wall (negative dot with outward normal)
-      const vn = chassisBody.velocity.x * nx + chassisBody.velocity.z * nz;
+      const vn = carState.velX * nx + carState.velZ * nz;
       if (vn < -0.5) {
         const impactSpeed = -vn;
-        // Reflect velocity out of obstacle with realistic restitution + scrub
-        const bounce = 1.24 * impactSpeed;
-        chassisBody.velocity.x += nx * bounce;
-        chassisBody.velocity.z += nz * bounce;
-        chassisBody.velocity.x *= 0.78;
-        chassisBody.velocity.z *= 0.78;
+        // Slide smoothly along obstacle wall with light restitution bounce
+        const cancelVn = 1.12 * impactSpeed;
+        carState.velX += nx * cancelVn;
+        carState.velZ += nz * cancelVn;
+        carState.velX *= 0.84;
+        carState.velZ *= 0.84;
 
-        if (impactSpeed > 5.5 && elapsed - carState.lastImpactAt > 0.4) {
+        if (impactSpeed > 6.0 && elapsed - carState.lastImpactAt > 0.42) {
           carState.lastImpactAt = elapsed;
-          const severity = clamp((impactSpeed - 5.0) / 36.0, 0.18, 1.0);
-          carState.health = Math.max(0, Math.round(carState.health - severity * 34));
+          const severity = clamp((impactSpeed - 5.5) / 36.0, 0.18, 1.0);
+          carState.health = Math.max(0, Math.round(carState.health - severity * 32));
           carAudioEngine.triggerImpact(severity);
           activeVehicle?.setDamageVisual(1 - carState.health / 100);
           if (carState.health <= 0) {
@@ -555,8 +376,8 @@ export async function createOpenWorldActors(options: {
           }
         }
       } else {
-        chassisBody.velocity.x *= 0.92;
-        chassisBody.velocity.z *= 0.92;
+        carState.velX *= 0.94;
+        carState.velZ *= 0.94;
       }
     }
   };
@@ -567,32 +388,28 @@ export async function createOpenWorldActors(options: {
     keys: Record<string, boolean>,
     touch: TouchControlInput,
   ) => {
-    if (!chassisBody || !raycastVehicle) return;
-
     const phys = activeSpec.physics;
+    const mass = phys.weightKg || 1700;
     const maxSteerRad = (phys.maxSteerDeg * Math.PI) / 180;
+    const halfWB = activeWheelbase * 0.5;
+    const halfTrack = activeTrackWidth * 0.5;
 
-    // 1. Speed-sensitive steering angle (responsive low-speed lock, progressive high-speed drift angle)
+    // 1. Speed-sensitive steering (predictable left/right turning at all speeds, zero spin-out)
     const keySteer =
       (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
       (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
     const rawSteerInput = clamp(touch.steer + keySteer + touch.moveX * 0.9, -1, 1);
 
     const absSpeed = Math.abs(carState.speed);
-    // Keep plenty of steering angle at drift speeds so turning hard throws the rear out naturally
-    const speedSteerLimit = clamp(1.0 - absSpeed / 128, 0.36, 1.0);
+    const speedSteerLimit = clamp(1.0 - absSpeed / 120, 0.32, 1.0);
     carState.wheelSteerRad = damp(
       carState.wheelSteerRad,
       rawSteerInput * maxSteerRad * speedSteerLimit,
-      19,
+      16,
       dt,
     );
 
-    // Cannon-es wheel steering: positive around +Y points left, so negate for +right steer
-    raycastVehicle.setSteeringValue(-carState.wheelSteerRad, 0);
-    raycastVehicle.setSteeringValue(-carState.wheelSteerRad, 1);
-
-    // 2. Ignition State Machine (Wait briefly up to 0.30s only if start clip is decoding -> single clean bark -> calm idle)
+    // 2. Ignition State Machine
     if (carState.engineState === 'cranking') {
       if (carAudioEngine.isStartReady() || carState.crankWaitSec >= 0.3) {
         carState.crankTimer -= dt;
@@ -603,7 +420,6 @@ export async function createOpenWorldActors(options: {
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
         carState.flareTimer = 0;
-        // Hand off directly at calm idle RPM (zero second cry/rev spike!)
         carState.rpm = phys.idleRpm;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
@@ -619,7 +435,7 @@ export async function createOpenWorldActors(options: {
     const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake;
     const handbrakeInput = touch.handbrake || Boolean(keys['Space']);
 
-    // 3. Gear Mode & CPM Rules (NO automatic creep! Car stays still in D/R until gas is pressed!)
+    // 3. Transmission & Gear Shifting
     const activeGear = touch.gear;
     if (activeGear !== carState.prevGearLabel) {
       if (
@@ -627,7 +443,6 @@ export async function createOpenWorldActors(options: {
         (carState.prevGearLabel === 'P' || carState.prevGearLabel === 'N') &&
         (activeGear === 'D' || activeGear === 'M' || activeGear === 'R')
       ) {
-        // Subtle driveline engagement dip when shifting from P/N into gear
         carState.gearEngageDipTimer = 0.24;
       }
       carState.prevGearLabel = activeGear;
@@ -643,7 +458,6 @@ export async function createOpenWorldActors(options: {
       (touch.boost ? 1.14 : 1.0);
     const topReverseSpeedMs = 19.0;
 
-    // Determine effective gear number + ratio
     let activeGearNum = 1;
     let targetGearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
     if (activeGear === 'M') {
@@ -671,46 +485,39 @@ export async function createOpenWorldActors(options: {
       }
     }
 
-    // Compute engine drive force & braking per wheel
-    const sportMul = touch.sportMode ? 1.14 : 1.0;
+    // 4. Longitudinal Engine Drive & Progressive Braking Forces
+    const sportMul = touch.sportMode ? 1.12 : 1.0;
     const boostMul = touch.boost ? 1.32 : 1.0;
-    const lowRangeMul = touch.driveTrain === '4L' ? 1.65 : 1.0;
+    const lowRangeMul = touch.driveTrain === '4L' ? 1.55 : 1.0;
     const ratioIdx = clamp(activeGearNum - 1, 0, AUTO_GEAR_RATIOS.length - 1);
     const gearRatio = AUTO_GEAR_RATIOS[ratioIdx];
-    // Peak force calibrated to 523hp / 1700kg BMW M2 CS (~0-100 in ~3.7s, instant throttle punch)
-    const baseMaxForce = phys.horsepower * 21.5 * sportMul * boostMul * lowRangeMul;
-    const speedRatio = clamp(absSpeed / Math.max(10, topForwardSpeedMs), 0, 1);
+    // Peak longitudinal acceleration ~7.8 m/s² on launch (0-100 in ~3.7s for 523hp / 1700kg)
+    const baseMaxAccel = ((phys.horsepower * 25.5) / mass) * sportMul * boostMul * lowRangeMul;
 
-    let totalEngineForce = 0;
-    let frontBrake = 0;
-    let rearBrake = 0;
+    let driveAccel = 0; // signed along car forward (-Z)
+    let brakeDecel = 0; // magnitude opposing current velocity
     let coastingFree = false;
 
     if (handbrakeInput) {
-      // Handbrake locks rear wheels sharply so rear swings out cleanly when steering
-      rearBrake = 150;
-      frontBrake = 4;
       carState.cruiseTargetSpeed = 0;
+      brakeDecel = 5.4; // progressive rear-locked handbrake slide deceleration
     } else if (activeGear === 'P') {
-      // Park pawl locks wheels firmly
-      frontBrake = 120;
-      rearBrake = 120;
       carState.cruiseTargetSpeed = 0;
+      brakeDecel = 14.0;
     } else if (!engineRunning || activeGear === 'N') {
-      // Neutral or engine off: roll 100% freely unless brake pedal is pressed!
-      frontBrake = brakeInput ? 110 : 0;
-      rearBrake = brakeInput ? 110 : 0;
-      coastingFree = !brakeInput;
       carState.cruiseTargetSpeed = 0;
+      if (brakeInput) {
+        brakeDecel = 10.6;
+      } else {
+        coastingFree = true;
+      }
     } else if (activeGear === 'R') {
       if (brakeInput) {
-        frontBrake = 115;
-        rearBrake = 115;
+        brakeDecel = 10.6;
       } else if (throttleInput > 0.02) {
         const revFrac = clamp(Math.max(0, -carState.speed) / topReverseSpeedMs, 0, 1);
-        totalEngineForce = -baseMaxForce * 0.78 * throttleInput * (1 - revFrac * 0.76);
+        driveAccel = -baseMaxAccel * 0.74 * throttleInput * (1 - revFrac * 0.85);
       } else {
-        // Zero creep & zero brake lock in Reverse: coast naturally by weight
         coastingFree = true;
       }
     } else {
@@ -718,18 +525,18 @@ export async function createOpenWorldActors(options: {
       const manualTopMs =
         activeGear === 'M'
           ? topForwardSpeedMs *
-            clamp(0.2 + (activeGearNum - 1) * (0.82 / Math.max(1, phys.gears - 1)), 0.2, 1.02)
+            clamp(0.22 + (activeGearNum - 1) * (0.80 / Math.max(1, phys.gears - 1)), 0.22, 1.02)
           : topForwardSpeedMs;
 
       if (brakeInput) {
         carState.cruiseTargetSpeed = 0;
-        frontBrake = 125;
-        rearBrake = 100;
+        // Progressive real hydraulic brake deceleration (~10.8 m/s² -> ~3.1s from 120 km/h to 0)
+        brakeDecel = 10.8;
       } else if (throttleInput > 0.02) {
         const gearSpeedFrac = clamp(Math.max(0, carState.speed) / Math.max(8, manualTopMs), 0, 1);
-        const gearPowerCurve = clamp(0.55 + gearRatio * 0.26, 0.5, 1.38);
-        const aeroTaper = Math.max(0, 1 - Math.pow(gearSpeedFrac, 1.7));
-        totalEngineForce = baseMaxForce * gearPowerCurve * throttleInput * aeroTaper;
+        const gearPowerCurve = clamp(0.58 + gearRatio * 0.24, 0.52, 1.32);
+        const aeroTaper = Math.max(0, 1 - Math.pow(gearSpeedFrac, 1.75));
+        driveAccel = baseMaxAccel * gearPowerCurve * throttleInput * aeroTaper;
         if (touch.cruiseControl) {
           carState.cruiseTargetSpeed = Math.max(0, carState.speed);
         }
@@ -739,129 +546,41 @@ export async function createOpenWorldActors(options: {
         }
         const err = carState.cruiseTargetSpeed - carState.speed;
         if (err > 0.15) {
-          totalEngineForce = clamp(err * 1500, 0, baseMaxForce * 0.48);
+          driveAccel = clamp(err * 1.4, 0, baseMaxAccel * 0.45);
         } else {
           coastingFree = true;
         }
       } else {
-        // ZERO creep & ZERO brake lock when off gas:
-        // tires keep rolling freely and car coasts smoothly according to its 1700 kg momentum!
         carState.cruiseTargetSpeed = 0;
         coastingFree = true;
       }
     }
 
-    // Distribute drive force according to drivetrain mode (2H RWD / 4H / 4L / AWD)
-    const isAllWheel = touch.driveTrain !== '2H';
-    if (isAllWheel) {
-      const fForce = totalEngineForce * 0.38 * 0.5;
-      const rForce = totalEngineForce * 0.62 * 0.5;
-      raycastVehicle.applyEngineForce(fForce, 0);
-      raycastVehicle.applyEngineForce(fForce, 1);
-      raycastVehicle.applyEngineForce(rForce, 2);
-      raycastVehicle.applyEngineForce(rForce, 3);
-    } else {
-      raycastVehicle.applyEngineForce(0, 0);
-      raycastVehicle.applyEngineForce(0, 1);
-      raycastVehicle.applyEngineForce(totalEngineForce * 0.5, 2);
-      raycastVehicle.applyEngineForce(totalEngineForce * 0.5, 3);
-    }
+    // 5. Sample Terrain Slope Under Wheel Footprint
+    const cosY = Math.cos(carState.yaw);
+    const sinY = Math.sin(carState.yaw);
+    const wheelWorldCoords: Array<[number, number]> = [
+      [carState.x - halfTrack * cosY - halfWB * sinY, carState.z + halfTrack * sinY - halfWB * cosY], // FL
+      [carState.x + halfTrack * cosY - halfWB * sinY, carState.z - halfTrack * sinY - halfWB * cosY], // FR
+      [carState.x - halfTrack * cosY + halfWB * sinY, carState.z + halfTrack * sinY + halfWB * cosY], // RL
+      [carState.x + halfTrack * cosY + halfWB * sinY, carState.z - halfTrack * sinY + halfWB * cosY], // RR
+    ];
+    const gH = [
+      worldState.groundAt(wheelWorldCoords[0][0], wheelWorldCoords[0][1]),
+      worldState.groundAt(wheelWorldCoords[1][0], wheelWorldCoords[1][1]),
+      worldState.groundAt(wheelWorldCoords[2][0], wheelWorldCoords[2][1]),
+      worldState.groundAt(wheelWorldCoords[3][0], wheelWorldCoords[3][1]),
+    ];
+    const frontGroundY = (gH[0] + gH[1]) * 0.5;
+    const rearGroundY = (gH[2] + gH[3]) * 0.5;
+    const leftGroundY = (gH[0] + gH[2]) * 0.5;
+    const rightGroundY = (gH[1] + gH[3]) * 0.5;
+    const avgGroundY = (gH[0] + gH[1] + gH[2] + gH[3]) * 0.25;
 
-    raycastVehicle.setBrake(frontBrake, 0);
-    raycastVehicle.setBrake(frontBrake, 1);
-    raycastVehicle.setBrake(rearBrake, 2);
-    raycastVehicle.setBrake(rearBrake, 3);
-
-    // 4. Real Drift Physics: crisp high grip for normal acceleration, dynamic oversteer on steer + throttle/handbrake
-    const steerMag = Math.abs(rawSteerInput);
-    const speedFactor = clamp((absSpeed - 6.5) / 22, 0, 1);
-    const powerOversteer =
-      !isAllWheel && throttleInput > 0.5 && steerMag > 0.35 ? throttleInput * 0.72 : 0;
-    const sportSlide = touch.sportMode ? 0.16 : 0;
-    const frontSlip = handbrakeInput ? 2.9 : 3.85 - speedFactor * 0.2;
-    const rearSlip = handbrakeInput
-      ? 0.65
-      : clamp(
-          3.45 - speedFactor * steerMag * 0.95 - powerOversteer * speedFactor - sportSlide,
-          1.45,
-          3.45,
-        );
-
-    raycastVehicle.wheelInfos[0].frictionSlip = frontSlip;
-    raycastVehicle.wheelInfos[1].frictionSlip = frontSlip;
-    raycastVehicle.wheelInfos[2].frictionSlip = rearSlip;
-    raycastVehicle.wheelInfos[3].frictionSlip = rearSlip;
-
-    // Real aerodynamic drag + natural rolling resistance (only gentle coast slowdown by car weight)
-    const vx = chassisBody.velocity.x;
-    const vz = chassisBody.velocity.z;
-    const horizSpeed = Math.hypot(vx, vz);
-    if (horizSpeed > 0.001) {
-      const dragScale = 0.00038 * (1 + speedRatio * 0.6) * chassisBody.mass;
-      // Gentle rolling + drivetrain drag when coasting (~0.35 m/s² in gear, ~0.18 m/s² in Neutral)
-      const rollingCoeff = coastingFree
-        ? activeGear === 'N' || !engineRunning
-          ? 0.18
-          : 0.38
-        : 0.06;
-      const rollForce = rollingCoeff * chassisBody.mass;
-      const invH = 1 / horizSpeed;
-      chassisBody.applyForce(
-        new CANNON.Vec3(
-          -vx * horizSpeed * dragScale - vx * invH * rollForce,
-          0,
-          -vz * horizSpeed * dragScale - vz * invH * rollForce,
-        ),
-        chassisBody.position,
-      );
-    }
-
-    // Prevent endless micro-creep < 0.06 m/s when sitting stationary on a flat surface
-    if (coastingFree && horizSpeed < 0.07) {
-      chassisBody.velocity.x *= 0.75;
-      chassisBody.velocity.z *= 0.75;
-    }
-
-    // Drift kick when turning sharply under throttle at speed
-    const localRightX = Math.cos(carState.yaw);
-    const localRightZ = -Math.sin(carState.yaw);
-    const latVelNow = vx * localRightX + vz * localRightZ;
-
-    if (
-      engineRunning &&
-      !handbrakeInput &&
-      steerMag > 0.42 &&
-      throttleInput > 0.55 &&
-      carState.speed > 8.0 &&
-      Math.abs(latVelNow) < 11
-    ) {
-      const oversteerTorque =
-        -rawSteerInput *
-        throttleInput *
-        speedFactor *
-        (isAllWheel ? 1400 : 3100) *
-        (touch.sportMode ? 1.22 : 1.0);
-      chassisBody.torque.y += oversteerTorque;
-    }
-
-    // Estimate road slope under the car footprint to distinguish flat parking from real hills
-    const wheelsNow = raycastVehicle.wheelInfos;
-    let avgNormalX = 0;
-    let avgNormalY = 0;
-    let avgNormalZ = 0;
-    let hitCount = 0;
-    for (let i = 0; i < 4; i++) {
-      if (wheelsNow[i].raycastResult.hasHit) {
-        avgNormalX += wheelsNow[i].raycastResult.hitNormalWorld.x;
-        avgNormalY += wheelsNow[i].raycastResult.hitNormalWorld.y;
-        avgNormalZ += wheelsNow[i].raycastResult.hitNormalWorld.z;
-        hitCount++;
-      }
-    }
-    const slopeTan =
-      hitCount > 0 && avgNormalY > 0.1
-        ? Math.hypot(avgNormalX, avgNormalZ) / avgNormalY
-        : 0;
+    const fwdSlope = clamp((frontGroundY - rearGroundY) / Math.max(1.5, activeWheelbase), -0.45, 0.45);
+    const sideSlope = clamp((leftGroundY - rightGroundY) / Math.max(1.0, activeTrackWidth), -0.45, 0.45);
+    const slopeTan = Math.hypot(fwdSlope, sideSlope);
+    const horizSpeedNow = Math.hypot(carState.velX, carState.velZ);
 
     const standstillHold = shouldHoldVehicleStandstill({
       engineState: carState.engineState,
@@ -869,120 +588,236 @@ export async function createOpenWorldActors(options: {
       throttle: throttleInput,
       brake: brakeInput,
       handbrake: handbrakeInput,
-      horizSpeedMs: horizSpeed,
-      yawRateRadS: chassisBody.angularVelocity.y,
+      horizSpeedMs: horizSpeedNow,
+      yawRateRadS: carState.yawRate,
       slopeTan,
     });
 
-    if (standstillHold) {
-      // Lock horizontal X/Z and all rotational flutter at rest (zero Cannon-ES tire solver yaw spin)
-      chassisBody.linearFactor.set(0, 1, 0);
-      chassisBody.angularFactor.set(0, 0, 0);
-      chassisBody.velocity.x = 0;
-      chassisBody.velocity.z = 0;
-      chassisBody.angularVelocity.setZero();
-      chassisBody.force.x = 0;
-      chassisBody.force.z = 0;
-      chassisBody.torque.setZero();
-      for (let i = 0; i < 4; i++) {
-        raycastVehicle.setBrake(160, i);
-        raycastVehicle.applyEngineForce(0, i);
-      }
-    } else {
-      chassisBody.linearFactor.set(1, 1, 1);
-      chassisBody.angularFactor.set(1, 1, 1);
-    }
+    // 6. 240Hz Deterministic 4-Wheel Bicycle + Pacejka Slip Physics Substeps
+    const frameDt = clamp(dt, 0.001, 0.045);
+    const SUBSTEPS = 4;
+    const subDt = frameDt / SUBSTEPS;
 
-    // 5. Step Cannon-ES exactly synchronized to render frame dt (2 equal substeps -> zero jitter/lag)
-    const stepDt = clamp(dt, 0.001, 0.04);
-    physicsWorld.step(stepDt * 0.5);
-    physicsWorld.step(stepDt * 0.5);
+    const isAllWheel = touch.driveTrain !== '2H';
+    const steerAngle = carState.wheelSteerRad; // +right, -left
+    const steerMag = Math.abs(rawSteerInput);
 
-    // Hard ground surface floor clamp so chassis can NEVER physically penetrate below the ground
-    const currentGroundY = worldState.groundAt(chassisBody.position.x, chassisBody.position.z);
-    const minCenterY = currentGroundY + activeWheelRadius * 0.92;
-    if (chassisBody.position.y < minCenterY) {
-      chassisBody.position.y = minCenterY;
-      if (chassisBody.velocity.y < 0) {
-        chassisBody.velocity.y = 0;
-      }
-    }
+    let stepLonAccel = 0;
+    let stepLatAccel = 0;
+    let maxSlipObserved = 0;
 
     if (standstillHold) {
-      chassisBody.velocity.x = 0;
-      chassisBody.velocity.z = 0;
-      chassisBody.angularVelocity.setZero();
-      chassisBody.torque.setZero();
-      // Settle residual micro-bounce once weight rests cleanly on springs
-      if (Math.abs(chassisBody.velocity.y) < 0.05) {
-        chassisBody.velocity.y *= 0.45;
-      }
-    } else {
-      // Keep vehicle upright & resolve obstacle collisions
-      resolvePhysicsHullCollisions(elapsed);
-    }
-
-
-    // Read real rigid-body state back into carState
-    _chassisQuat.set(
-      chassisBody.quaternion.x,
-      chassisBody.quaternion.y,
-      chassisBody.quaternion.z,
-      chassisBody.quaternion.w,
-    );
-    _chassisEuler.setFromQuaternion(_chassisQuat, 'YXZ');
-
-    // Clamp extreme pitch/roll only against wild curbs, keeping real body suspension motion
-    if (Math.abs(_chassisEuler.x) > 0.45 || Math.abs(_chassisEuler.z) > 0.45) {
-      _chassisEuler.x = clamp(_chassisEuler.x, -0.45, 0.45);
-      _chassisEuler.z = clamp(_chassisEuler.z, -0.45, 0.45);
-      _chassisQuat.setFromEuler(_chassisEuler);
-      chassisBody.quaternion.set(
-        _chassisQuat.x,
-        _chassisQuat.y,
-        _chassisQuat.z,
-        _chassisQuat.w,
-      );
-      chassisBody.angularVelocity.x *= 0.4;
-      chassisBody.angularVelocity.z *= 0.4;
-    }
-
-    carState.x = chassisBody.position.x;
-    carState.z = chassisBody.position.z;
-    carState.yaw = _chassisEuler.y;
-
-    if (standstillHold) {
+      carState.velX = 0;
+      carState.velZ = 0;
+      carState.yawRate = 0;
       carState.speed = 0;
       carState.lateralSpeed = 0;
     } else {
-      _localFwd.set(0, 0, -1).applyQuaternion(_chassisQuat);
-      _localRight.set(1, 0, 0).applyQuaternion(_chassisQuat);
-      carState.speed =
-        chassisBody.velocity.x * _localFwd.x +
-        chassisBody.velocity.y * _localFwd.y +
-        chassisBody.velocity.z * _localFwd.z;
-      carState.lateralSpeed =
-        chassisBody.velocity.x * _localRight.x +
-        chassisBody.velocity.y * _localRight.y +
-        chassisBody.velocity.z * _localRight.z;
+      for (let s = 0; s < SUBSTEPS; s++) {
+        // Local forward (-Z) and right (+X) unit vectors in world XZ:
+        // fwd = (-sin(yaw), -cos(yaw)), right = (cos(yaw), -sin(yaw))
+        const sy = Math.sin(carState.yaw);
+        const cy = Math.cos(carState.yaw);
+        const fwdX = -sy;
+        const fwdZ = -cy;
+        const rightX = cy;
+        const rightZ = -sy;
+
+        const vFwd = carState.velX * fwdX + carState.velZ * fwdZ;
+        const vLat = carState.velX * rightX + carState.velZ * rightZ;
+        const speedMag = Math.hypot(vFwd, vLat);
+
+        // Gravity slope acceleration along chassis forward
+        const gravSlopeAccel = -9.82 * fwdSlope;
+
+        // Longitudinal acceleration: engine drive - brake - coast drag - aero drag
+        let lonAccel = driveAccel + gravSlopeAccel;
+        if (brakeDecel > 0) {
+          if (Math.abs(vFwd) > 0.05) {
+            lonAccel -= Math.sign(vFwd) * brakeDecel;
+          } else {
+            // Smooth stop without reversing when holding brake
+            carState.velX *= 0.65;
+            carState.velZ *= 0.65;
+          }
+        } else if (coastingFree && speedMag > 0.01) {
+          const coastDrag = activeGear === 'N' || !engineRunning ? 0.18 : 0.36;
+          lonAccel -= Math.sign(vFwd) * coastDrag;
+        }
+        // Aerodynamic drag (~0.00042 * v^2)
+        lonAccel -= vFwd * Math.abs(vFwd) * 0.00042;
+
+        // Tire lateral grip & bicycle slip-angle dynamics
+        const absFwd = Math.abs(vFwd);
+        // Axle grip coefficients (front muF stays high, rear muR drops cleanly on handbrake)
+        const muF = handbrakeInput ? 1.05 : 1.18;
+        const powerSlideDrop =
+          !isAllWheel && throttleInput > 0.55 && steerMag > 0.35 && absFwd > 9.0
+            ? throttleInput * 0.24 * (touch.sportMode ? 1.25 : 1.0)
+            : 0;
+        const muR = handbrakeInput
+          ? 0.38
+          : clamp(1.16 - powerSlideDrop, 0.72, 1.18);
+
+        let latForceNorm = 0;
+        let yawAccel = 0;
+
+        if (absFwd < 4.5 && !handbrakeInput) {
+          // Low-speed Ackermann steering blend: 100% crisp, zero spinning in place!
+          // Right steer (steerAngle > 0) when moving forward (vFwd > 0) decreases yaw (clockwise turn)
+          const targetYawRate = -(vFwd / activeWheelbase) * Math.tan(steerAngle);
+          const lowBlend = clamp(absFwd / 4.5, 0, 1);
+          // Smoothly track Ackermann target yaw rate
+          const ackYawRate = damp(carState.yawRate, targetYawRate, 16, subDt);
+          carState.yawRate = ackYawRate * (1 - lowBlend * 0.35) + carState.yawRate * (lowBlend * 0.35);
+          // Eliminate sideways scrubbing at parking speeds
+          latForceNorm = -vLat * 14.0;
+          yawAccel = (targetYawRate - carState.yawRate) * 10.0;
+        } else {
+          // High-speed 4-wheel Bicycle + Pacejka Tire Slip Model
+          const safeV = Math.max(3.5, absFwd);
+          const signFwd = vFwd >= 0 ? 1 : -1;
+
+          // Slip angles at front and rear axles (right = +steerAngle => front tire velocity angle)
+          const vLatF = vLat + carState.yawRate * halfWB;
+          const vLatR = vLat - carState.yawRate * halfWB;
+
+          // Steering changes tire heading clockwise for +steerAngle when driving forward
+          const wheelAngleF = steerAngle * signFwd;
+          const alphaF = Math.atan2(vLatF, safeV) - wheelAngleF;
+          const alphaR = Math.atan2(vLatR, safeV);
+
+          // Cornering stiffness & smooth Pacejka saturation
+          const stiffnessF = 9.5;
+          const stiffnessR = handbrakeInput ? 4.2 : 9.2;
+          const maxLatF = 9.82 * 0.52 * muF;
+          const maxLatR = 9.82 * 0.48 * muR;
+
+          const FyF = -maxLatF * Math.tanh(alphaF * stiffnessF * 0.28);
+          const FyR = -maxLatR * Math.tanh(alphaR * stiffnessR * 0.28);
+
+          // Total lateral acceleration
+          latForceNorm = FyF + FyR;
+
+          // Yaw torque around CG (note: positive right lateral force at front axle pulls nose RIGHT => negative yaw)
+          // In right-handed Three.js Y-up with -Z forward & +X right:
+          // Force +X at front (-Z) creates torque around Y: r x F = (0,0,-a) x (Fx,0,0) = (0, -a*Fx, 0)
+          const yawInertiaFactor = 1.15;
+          const selfAlignTorque = (-(FyF * halfWB) + FyR * halfWB) / yawInertiaFactor;
+          // Natural yaw damping keeps car rock-stable and stops spin-outs
+          const yawDamping = -carState.yawRate * (handbrakeInput ? 2.4 : 4.2);
+          yawAccel = selfAlignTorque + yawDamping;
+
+          const avgAlpha = Math.max(Math.abs(alphaF), Math.abs(alphaR));
+          maxSlipObserved = Math.max(maxSlipObserved, clamp((avgAlpha - 0.08) / 0.35, 0, 1));
+        }
+
+        // Update yaw rate & heading
+        carState.yawRate = clamp(carState.yawRate + yawAccel * subDt, -2.6, 2.6);
+        carState.yaw += carState.yawRate * subDt;
+
+        // Recompute local axes after yaw step
+        const sy2 = Math.sin(carState.yaw);
+        const cy2 = Math.cos(carState.yaw);
+        const fwdX2 = -sy2;
+        const fwdZ2 = -cy2;
+        const rightX2 = cy2;
+        const rightZ2 = -sy2;
+
+        // Update local velocities
+        let nextVFwd = vFwd + lonAccel * subDt;
+        let nextVLat = vLat + latForceNorm * subDt;
+
+        // If braking near zero speed, cleanly arrest forward speed without rolling backwards
+        if (brakeDecel > 0 && Math.sign(nextVFwd) !== Math.sign(vFwd) && Math.abs(vFwd) < 1.5) {
+          nextVFwd = 0;
+        }
+        // Clamp very small drift creep
+        if (Math.abs(nextVLat) < 0.03 && Math.abs(rawSteerInput) < 0.04) {
+          nextVLat *= 0.8;
+        }
+
+        carState.velX = fwdX2 * nextVFwd + rightX2 * nextVLat;
+        carState.velZ = fwdZ2 * nextVFwd + rightZ2 * nextVLat;
+        carState.x += carState.velX * subDt;
+        carState.z += carState.velZ * subDt;
+
+        stepLonAccel = lonAccel;
+        stepLatAccel = latForceNorm;
+      }
+
+      resolveHullCollisions(elapsed);
+
+      const syFinal = Math.sin(carState.yaw);
+      const cyFinal = Math.cos(carState.yaw);
+      carState.speed = carState.velX * -syFinal + carState.velZ * -cyFinal;
+      carState.lateralSpeed = carState.velX * cyFinal + carState.velZ * -syFinal;
     }
 
-    // Smooth chase camera follow behind car heading & auto-level vertical pitch when driving
-    if (lookPointerId === null) {
+    carState.slipRatio = damp(
+      carState.slipRatio,
+      handbrakeInput && absSpeed > 4 ? Math.max(0.55, maxSlipObserved) : maxSlipObserved,
+      10,
+      dt,
+    );
+
+    // 7. Real 4-Corner Suspension Spring-Damper + Pitch (Dive/Squat) + Body Roll
+    const targetPitch = clamp(
+      -stepLonAccel * 0.0038 + fwdSlope * 0.92,
+      -0.09,
+      0.09,
+    );
+    const targetRoll = clamp(
+      stepLatAccel * 0.0046 + sideSlope * 0.85,
+      -0.08,
+      0.08,
+    );
+    carState.chassisPitch = damp(carState.chassisPitch, targetPitch, 11, dt);
+    carState.chassisRoll = damp(carState.chassisRoll, targetRoll, 11, dt);
+
+    // Subtle chassis spring-damper bounce over terrain elevation changes
+    const targetBounce = clamp(-Math.abs(stepLonAccel) * 0.0012, -0.025, 0.025);
+    const bounceForce = (targetBounce - carState.chassisBounceY) * 68 - carState.chassisBounceVel * 11;
+    carState.chassisBounceVel += bounceForce * clamp(dt, 0.001, 0.033);
+    carState.chassisBounceY = clamp(
+      carState.chassisBounceY + carState.chassisBounceVel * clamp(dt, 0.001, 0.033),
+      -0.05,
+      0.05,
+    );
+
+    // Per-wheel independent shock travel relative to chassis plane
+    for (let i = 0; i < 4; i++) {
+      const targetShock = clamp(gH[i] - avgGroundY, -0.12, 0.12);
+      const springF = (targetShock - carState.wheelShocks[i]) * 110 - carState.wheelShockVels[i] * 14;
+      carState.wheelShockVels[i] += springF * clamp(dt, 0.001, 0.033);
+      carState.wheelShocks[i] = clamp(
+        carState.wheelShocks[i] + carState.wheelShockVels[i] * clamp(dt, 0.001, 0.033),
+        -0.13,
+        0.13,
+      );
+    }
+
+    carState.y = avgGroundY;
+
+    // 8. Smooth Chase Camera Follow (pauses briefly while user touches/pinch-zooms camera)
+    const nowSec = performance.now() * 0.001;
+    const recentlyTouched =
+      activePointers.size > 0 || nowSec - carState.lastCameraTouchAt < 1.65;
+    if (!recentlyTouched) {
       if (Math.abs(carState.speed) > 0.7) {
-        const velYaw = Math.atan2(-chassisBody.velocity.x, -chassisBody.velocity.z);
+        const velYaw = Math.atan2(-carState.velX, -carState.velZ);
         const followYaw =
           carState.speed > 1.0
-            ? carState.yaw + angleDelta(carState.yaw, velYaw) * 0.42
+            ? carState.yaw + angleDelta(carState.yaw, velYaw) * 0.35
             : carState.yaw;
-        carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-5.5 * dt));
+        carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-5.0 * dt));
       }
       if (Math.abs(carState.speed) > 1.2) {
-        carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD, 2.2, dt);
+        carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD, 2.0, dt);
       }
     }
 
-    // 6. Couple Engine RPM Strictly to Real Road Speed + Active Gear Ratio + Genuine Wheelspin
+    // 9. Engine RPM coupled strictly to road speed + gear ratio + wheelspin
     const liveSpeedKmh = Math.abs(carState.speed) * 3.6;
     const lateralSlideActive = Math.abs(carState.lateralSpeed) > 3.2 && liveSpeedKmh > 16;
 
@@ -1057,42 +892,15 @@ export async function createOpenWorldActors(options: {
       carState.gearLabel = targetGearLabel;
     }
 
-    // 7. Sync Visual 3D Car + Real Rolling Tires (direct ground distance so tires never freeze)
+    // 10. Sync Visual 3D Car + Rolling Tires + Suspension
     const wheelR = activeWheelRadius || 0.36;
-    const spinDelta = handbrakeInput ? 0 : clamp((carState.speed * stepDt) / wheelR, -0.3, 0.3);
+    const spinDelta = handbrakeInput ? 0 : clamp((carState.speed * frameDt) / wheelR, -0.35, 0.35);
     carState.wheelRollAngle = (carState.wheelRollAngle + spinDelta) % (Math.PI * 200);
 
     if (activeVehicle) {
-      const wheels = raycastVehicle.wheelInfos;
-      const groundHeights = [
-        wheels[0].raycastResult.hasHit
-          ? wheels[0].raycastResult.hitPointWorld.y
-          : worldState.groundAt(wheels[0].chassisConnectionPointWorld.x, wheels[0].chassisConnectionPointWorld.z),
-        wheels[1].raycastResult.hasHit
-          ? wheels[1].raycastResult.hitPointWorld.y
-          : worldState.groundAt(wheels[1].chassisConnectionPointWorld.x, wheels[1].chassisConnectionPointWorld.z),
-        wheels[2].raycastResult.hasHit
-          ? wheels[2].raycastResult.hitPointWorld.y
-          : worldState.groundAt(wheels[2].chassisConnectionPointWorld.x, wheels[2].chassisConnectionPointWorld.z),
-        wheels[3].raycastResult.hasHit
-          ? wheels[3].raycastResult.hitPointWorld.y
-          : worldState.groundAt(wheels[3].chassisConnectionPointWorld.x, wheels[3].chassisConnectionPointWorld.z),
-      ];
-      const avgGroundY =
-        (groundHeights[0] + groundHeights[1] + groundHeights[2] + groundHeights[3]) * 0.25;
-      carState.y = avgGroundY;
-
-      const restCenterY = avgGroundY + activeWheelRadius + REST_WHEEL_LEN - CHASSIS_CONN_Y;
-      const realBounceY = clamp(chassisBody.position.y - restCenterY, -0.05, 0.08);
-
-      carState.chassisBounceY = damp(carState.chassisBounceY, realBounceY, 24, dt);
-      carState.chassisPitch = damp(carState.chassisPitch, _chassisEuler.x, 22, dt);
-      carState.chassisRoll = damp(carState.chassisRoll, _chassisEuler.z, 22, dt);
-
       activeVehicle.root.position.set(carState.x, avgGroundY, carState.z);
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
 
-      const shockOffsets: [number, number, number, number] = [0, 0, 0, 0];
       const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
       activeVehicle.applyDynamics({
         steerRad: carState.wheelSteerRad,
@@ -1101,10 +909,8 @@ export async function createOpenWorldActors(options: {
         chassisRoll: carState.chassisRoll,
         chassisBounceY: carState.chassisBounceY,
         idleVibration,
-        shockOffsets,
+        shockOffsets: carState.wheelShocks,
       });
-
-
 
       const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
       const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;
@@ -1134,26 +940,13 @@ export async function createOpenWorldActors(options: {
       activeVehicle.updateAnimation(dt);
     }
 
-    // 8. Drive Multi-Band Real Audio Engine (with real slip telemetry from cannon-es tires)
-    const slidingWheels = raycastVehicle.wheelInfos.filter((w) => w.sliding).length;
-    const slipRatio =
-      liveSpeedKmh > 14 && (lateralSlideActive || handbrakeInput)
-        ? clamp(
-            Math.max(
-              slidingWheels * 0.22,
-              Math.abs(carState.lateralSpeed) / Math.max(6, absSpeed * 0.55),
-            ),
-            0,
-            1,
-          )
-        : 0;
-
+    // 11. Drive Multi-Band Real Audio Engine
     carAudioEngine.update({
       ignition: carState.engineState,
       rpm: carState.rpm,
       throttle: throttleInput,
       speedKmh: liveSpeedKmh,
-      slip: slipRatio,
+      slip: carState.slipRatio,
       garageSoftMode: false,
       inGear: activeGear !== 'P' && activeGear !== 'N',
       sportMode: touch.sportMode,
@@ -1206,7 +999,6 @@ export async function createOpenWorldActors(options: {
   const teleportPlayer = (x: number, z: number, yaw?: number) => {
     const [rx, rz] = worldState.resolveCircle(x, z, 2.2, null);
     const ny = typeof yaw === 'number' ? yaw : carState.yaw;
-    // Average across wheel footprint so teleported vehicle rests evenly on the real ground
     const cosY = Math.cos(ny);
     const sinY = Math.sin(ny);
     const hw = (activeTrackWidth || 1.52) * 0.5;
@@ -1220,6 +1012,9 @@ export async function createOpenWorldActors(options: {
     carState.x = rx;
     carState.y = ry;
     carState.z = rz;
+    carState.velX = 0;
+    carState.velZ = 0;
+    carState.yawRate = 0;
     carState.speed = 0;
     carState.lateralSpeed = 0;
     carState.wheelSteerRad = 0;
@@ -1227,29 +1022,12 @@ export async function createOpenWorldActors(options: {
     carState.camYaw = ny;
     carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
     carState.chassisBounceY = 0;
+    carState.chassisBounceVel = 0;
     carState.chassisPitch = 0;
     carState.chassisRoll = 0;
-
-    if (chassisBody && raycastVehicle) {
-      const restCenterOffsetY = activeWheelRadius + REST_WHEEL_LEN - CHASSIS_CONN_Y;
-      chassisBody.position.set(rx, ry + restCenterOffsetY, rz);
-      chassisBody.velocity.setZero();
-      chassisBody.angularVelocity.setZero();
-      chassisBody.force.setZero();
-      chassisBody.torque.setZero();
-      chassisBody.quaternion.setFromEuler(0, ny, 0);
-      chassisBody.linearFactor.set(0, 1, 0);
-      chassisBody.angularFactor.set(0.35, 0, 0.35);
-      for (let i = 0; i < 4; i++) {
-        raycastVehicle.applyEngineForce(0, i);
-        raycastVehicle.setBrake(0, i);
-        raycastVehicle.setSteeringValue(0, i);
-        const wi = raycastVehicle.wheelInfos[i];
-        wi.suspensionLength = REST_WHEEL_LEN;
-        wi.suspensionRelativeVelocity = 0;
-        wi.deltaRotation = 0;
-      }
-    }
+    carState.wheelShocks = [0, 0, 0, 0];
+    carState.wheelShockVels = [0, 0, 0, 0];
+    carState.slipRatio = 0;
 
     if (activeVehicle) {
       activeVehicle.root.position.set(rx, ry, rz);
@@ -1267,7 +1045,8 @@ export async function createOpenWorldActors(options: {
   };
 
   const resetDriveCamera = (camera: THREE.PerspectiveCamera) => {
-    lookPointerId = null;
+    activePointers.clear();
+    prevPinchDist = 0;
     const aspect = camera.aspect || 16 / 9;
     carState.camYaw = carState.yaw;
     carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
@@ -1391,10 +1170,6 @@ export async function createOpenWorldActors(options: {
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       domElement.removeEventListener('wheel', onWheel);
-      if (raycastVehicle) {
-        raycastVehicle.removeFromWorld(physicsWorld);
-        raycastVehicle = null;
-      }
       activeVehicle?.dispose();
       carAudioEngine.dispose();
     },
