@@ -1,11 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { WorldStats } from '../world/OpenWorldEngine';
 
-interface LoadingScreenProps {
-  stats: WorldStats;
-  onEnter: () => void;
-}
-
 interface TireArtwork {
   brakeUrl: string;
   tireUrl: string;
@@ -278,8 +273,23 @@ function getTireArtwork(): TireArtwork {
   return cachedTireArtwork;
 }
 
+interface LoadingScreenProps {
+  stats: WorldStats;
+  mode?: 'boot' | 'spawn';
+  spawnReady?: boolean;
+  onEnter: () => void;
+}
+
+const LOADING_BG_URL = '/assets/aistudio/IMG_6001_062a0fc4.jpeg';
+if (typeof window !== 'undefined') {
+  const preload = new Image();
+  preload.src = LOADING_BG_URL;
+}
+
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   stats,
+  mode = 'boot',
+  spawnReady = false,
   onEnter,
 }) => {
   const artwork = useRef<TireArtwork | null>(null);
@@ -288,16 +298,38 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   }
 
   const [displayProgress, setDisplayProgress] = useState(1);
+  const [fadedIn, setFadedIn] = useState(mode === 'boot');
   const [fadingOut, setFadingOut] = useState(false);
   const enteredRef = useRef(false);
   const targetRef = useRef(1);
   const loadedRef = useRef(false);
 
-  const nextTarget = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
-  if (nextTarget > targetRef.current) {
-    targetRef.current = nextTarget;
+  // Smoothly fade in when re-entering via offline/single-player spawn
+  useEffect(() => {
+    if (mode !== 'spawn') return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        setFadedIn(true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [mode]);
+
+  if (mode === 'boot') {
+    const nextTarget = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
+    if (nextTarget > targetRef.current) {
+      targetRef.current = nextTarget;
+    }
+    loadedRef.current = stats.loaded;
+  } else {
+    targetRef.current = spawnReady ? 100 : 88;
+    loadedRef.current = spawnReady;
   }
-  loadedRef.current = stats.loaded;
 
   // Single uninterrupted 60fps real-time 1 -> 100 numeric counter synced via ref
   useEffect(() => {
@@ -315,7 +347,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           return 100;
         }
         if (prev >= target) return prev;
-        const jump = Math.max(1, Math.ceil((target - prev) * 0.25));
+        const factor = mode === 'spawn' ? 0.16 : 0.25;
+        const jump = Math.max(1, Math.ceil((target - prev) * factor));
         const next = Math.min(target, prev + jump);
         if (next >= 100 && loadedRef.current) {
           done = true;
@@ -333,29 +366,33 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       active = false;
       cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [mode]);
 
-  // Enter the open world immediately once 100 is reached
+  // Smoothly fade out the normal first loading screen once 100% is reached
+  const isReadyToReveal = mode === 'boot' ? stats.loaded : spawnReady;
   useEffect(() => {
-    if (stats.loaded && displayProgress >= 100 && !enteredRef.current) {
+    if (isReadyToReveal && displayProgress >= 100 && !enteredRef.current) {
       enteredRef.current = true;
       const t = window.setTimeout(() => {
         setFadingOut(true);
         onEnter();
-      }, 140);
+      }, 160);
       return () => window.clearTimeout(t);
     }
-  }, [stats.loaded, displayProgress, onEnter]);
+  }, [isReadyToReveal, displayProgress, onEnter]);
+
+  const opacityClass =
+    fadingOut || !fadedIn
+      ? 'opacity-0 pointer-events-none'
+      : 'opacity-100';
 
   return (
     <div
-      className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-350 ease-out ${
-        fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
-      }`}
+      className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-500 ease-out ${opacityClass}`}
     >
       {/* 1. BMW Workshop Background Image */}
       <img
-        src="/assets/aistudio/IMG_6001_062a0fc4.jpeg"
+        src={LOADING_BG_URL}
         alt="City Online"
         className="absolute inset-0 h-full w-full object-cover object-center"
       />
@@ -383,7 +420,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }}
       />
 
-      {/* 4. Centered Real-Grip Spinning Tire + Sleek Progress Track + Connection Pause State */}
+      {/* 4. Centered Real-Grip Spinning Tire + Sleek Progress Track */}
       <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex flex-col items-center justify-center pb-safe sm:bottom-6">
         <div className="relative h-16 w-16 sm:h-20 sm:w-20">
           {/* Floor contact shadow */}
@@ -424,3 +461,4 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     </div>
   );
 };
+

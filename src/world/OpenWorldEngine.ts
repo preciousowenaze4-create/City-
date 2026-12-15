@@ -21,7 +21,11 @@ import {
   shouldReapplyGarageFraming,
 } from './cameraFraming';
 import { carAudioEngine } from './carAudioEngine';
-import { getSelectedVehicleSpec, type GarageVehicleSpec } from './garageVehicles';
+import {
+  getCatalogVehicles,
+  getSelectedVehicleSpec,
+  type GarageVehicleSpec,
+} from './garageVehicles';
 import {
   createOpenWorldActors,
   type OpenWorldActorsHandle,
@@ -45,6 +49,10 @@ import {
   setStoredStreetPreview,
   SPAWN_LOCATIONS,
 } from './spawnCatalog';
+import {
+  getStoredVehicleThumbnail,
+  setStoredVehicleThumbnail,
+} from './vehicleThumbnails';
 import {
   DEFAULT_DRIVE_CAPABILITIES,
   type DriveTrainMode,
@@ -172,6 +180,7 @@ export class OpenWorldEngine {
   private previewCam: THREE.PerspectiveCamera | null = null;
   private previewPixels: Uint8Array | null = null;
   private previewCanvas: HTMLCanvasElement | null = null;
+  private thumbInFlight = new Map<string, Promise<string | null>>();
 
   private voicesDesired = false;
   private voicesUnlocked = true;
@@ -1077,11 +1086,219 @@ export class OpenWorldEngine {
     return outCanvas.toDataURL('image/jpeg', 0.84);
   }
 
+  public async ensureVehicleThumbnail(modelUrl: string): Promise<string | null> {
+    if (this.disposed || this.isContextLost || !modelUrl || !modelUrl.trim()) {
+      return null;
+    }
+    const existing = getStoredVehicleThumbnail(modelUrl);
+    if (existing) return existing;
+
+    const pending = this.thumbInFlight.get(modelUrl);
+    if (pending) return pending;
+
+    const task = this.captureVehicleThumbnail(modelUrl).finally(() => {
+      this.thumbInFlight.delete(modelUrl);
+    });
+    this.thumbInFlight.set(modelUrl, task);
+    return task;
+  }
+
+  private async captureVehicleThumbnail(modelUrl: string): Promise<string | null> {
+    if (this.disposed || this.isContextLost) return null;
+    let model: THREE.Group | null = null;
+    let rt: THREE.WebGLRenderTarget | null = null;
+    try {
+      const gltf = await loadVehicleGltfCached(modelUrl);
+      if (this.disposed || this.isContextLost) return null;
+
+      model = cloneVehicleSceneWithUniqueMaterials(
+        gltf.scene,
+        this.maxAnisotropy,
+        this.isMobile || this.isIOS,
+        true,
+      );
+      model.visible = true;
+      model.rotation.y = Math.PI;
+
+      const wrapper = new THREE.Group();
+      wrapper.add(model);
+
+      const updateSkeletons = () => {
+        const seen = new Set<THREE.Skeleton>();
+        model?.traverse((node) => {
+          const skinned = node as THREE.SkinnedMesh;
+          if (skinned.isSkinnedMesh && skinned.skeleton && !seen.has(skinned.skeleton)) {
+            seen.add(skinned.skeleton);
+            skinned.skeleton.update();
+          }
+        });
+      };
+      wrapper.updateMatrixWorld(true);
+      updateSkeletons();
+
+      const box = new THREE.Box3().setFromObject(model);
+      const rawSize = box.getSize(new THREE.Vector3());
+      if (rawSize.length() > 0.01 && rawSize.length() < 1.0) {
+        model.scale.setScalar(100);
+        wrapper.updateMatrixWorld(true);
+        updateSkeletons();
+        box.setFromObject(model);
+      }
+
+      const center = box.getCenter(new THREE.Vector3());
+      model.position.set(-center.x, -box.min.y, -center.z);
+      wrapper.updateMatrixWorld(true);
+      updateSkeletons();
+
+      const size = new THREE.Box3().setFromObject(wrapper).getSize(new THREE.Vector3());
+
+      // Illuminate front DRL headlights subtly so car looks alive in card preview
+      model.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const nodeName = (obj.name || '').toLowerCase();
+        const mBox = new THREE.Box3().setFromObject(mesh);
+        const spanZ = mBox.isEmpty() ? 0 : mBox.max.z - mBox.min.z;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (let idx = 0; idx < mats.length; idx++) {
+          const std = mats[idx] as THREE.MeshStandardMaterial;
+          if (!std || !('emissive' in std)) continue;
+          const matName = (std.name || '').toLowerCase();
+          if (matName === 'lighta' && spanZ > 2.0 && nodeName !== 'object_81' && nodeName !== 'object_105') {
+            std.emissive.setHex(0xffffff);
+            std.emissiveIntensity = 0.85;
+          } else if (matName === 'glassred' || matName.includes('emiss_g')) {
+            std.emissive.setHex(0xff1e1e);
+            std.emissiveIntensity = 0.7;
+          }
+        }
+      });
+
+      const thumbScene = new THREE.Scene();
+      thumbScene.environment = this.scene.environment;
+      thumbScene.add(wrapper);
+
+      // Clean bright daylight showroom studio lighting (preserves exact car paint color)
+      const hemi = new THREE.HemisphereLight(0xf8fbff, 0xd4dde8, 1.5);
+      const key = new THREE.DirectionalLight(0xffffff, 2.25);
+      key.position.set(-6, 7.5, -8);
+      const fill = new THREE.DirectionalLight(0xe4f0ff, 1.25);
+      fill.position.set(7, 4.5, -5);
+      const rim = new THREE.DirectionalLight(0xffffff, 0.95);
+      rim.position.set(2, 5.5, 8);
+      thumbScene.add(hemi, key, fill, rim);
+
+      const w = 360;
+      const h = 200;
+      const cam = new THREE.PerspectiveCamera(27, w / h, 0.1, 200);
+      const fitExtent = Math.max(size.z * 0.96, size.x * 1.42, size.y * 1.65);
+      const dist = Math.max(3.6, fitExtent * 1.38);
+      // Front-3/4 studio camera: grille on left, side & wheels prominent, true paint color clear
+      cam.position.set(-dist * 0.64, size.y * 0.56 + dist * 0.21, -dist * 0.78);
+      cam.lookAt(0, size.y * 0.42, 0);
+      cam.updateMatrixWorld();
+
+      rt = new THREE.WebGLRenderTarget(w, h, {
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: true,
+      });
+      const pixels = new Uint8Array(w * h * 4);
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+
+      const prevRT = this.renderer.getRenderTarget();
+      const prevClearColor = new THREE.Color();
+      this.renderer.getClearColor(prevClearColor);
+      const prevClearAlpha = this.renderer.getClearAlpha();
+      const prevAutoClear = this.renderer.autoClear;
+
+      try {
+        this.renderer.setRenderTarget(rt);
+        this.renderer.autoClear = true;
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.clear(true, true, true);
+        this.renderer.render(thumbScene, cam);
+        this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+      } finally {
+        this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+        this.renderer.autoClear = prevAutoClear;
+        this.renderer.setRenderTarget(prevRT);
+      }
+
+      const lut = LINEAR_TO_SRGB_LUT;
+      const imgData = ctx.createImageData(w, h);
+      const dst = imgData.data;
+      const rowBytes = w * 4;
+      for (let y = 0; y < h; y++) {
+        const srcOffset = (h - 1 - y) * rowBytes;
+        const dstOffset = y * rowBytes;
+        for (let i = 0; i < rowBytes; i += 4) {
+          const a = pixels[srcOffset + i + 3];
+          if (a === 0) {
+            dst[dstOffset + i] = 0;
+            dst[dstOffset + i + 1] = 0;
+            dst[dstOffset + i + 2] = 0;
+            dst[dstOffset + i + 3] = 0;
+          } else if (a === 255) {
+            dst[dstOffset + i] = lut[pixels[srcOffset + i]];
+            dst[dstOffset + i + 1] = lut[pixels[srcOffset + i + 1]];
+            dst[dstOffset + i + 2] = lut[pixels[srcOffset + i + 2]];
+            dst[dstOffset + i + 3] = 255;
+          } else {
+            const invA = 255 / a;
+            const rLin = Math.min(255, Math.round(pixels[srcOffset + i] * invA));
+            const gLin = Math.min(255, Math.round(pixels[srcOffset + i + 1] * invA));
+            const bLin = Math.min(255, Math.round(pixels[srcOffset + i + 2] * invA));
+            dst[dstOffset + i] = lut[rLin];
+            dst[dstOffset + i + 1] = lut[gLin];
+            dst[dstOffset + i + 2] = lut[bLin];
+            dst[dstOffset + i + 3] = a;
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      const dataUrl = outCanvas.toDataURL('image/png');
+      setStoredVehicleThumbnail(modelUrl, dataUrl);
+      return dataUrl;
+    } catch {
+      return null;
+    } finally {
+      rt?.dispose();
+      if (model) {
+        const disposedMats = new Set<THREE.Material>();
+        model.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.material) return;
+          const list = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of list) {
+            if (!disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        });
+      }
+    }
+  }
+
   private async prewarmBootSpawnPreviews(): Promise<void> {
     if (this.disposed || this.isContextLost) return;
     const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
     this.renderer.shadowMap.autoUpdate = false;
     try {
+      const catalog = getCatalogVehicles();
+      for (let i = 0; i < catalog.length; i++) {
+        if (this.disposed || this.isContextLost) break;
+        const car = catalog[i];
+        if (!getStoredVehicleThumbnail(car.modelUrl)) {
+          await this.ensureVehicleThumbnail(car.modelUrl);
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+      }
       for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
         if (this.disposed || this.isContextLost) break;
         const loc = SPAWN_LOCATIONS[i];

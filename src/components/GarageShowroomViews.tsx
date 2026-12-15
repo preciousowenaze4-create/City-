@@ -25,6 +25,10 @@ import {
   type GarageVehicleSpec,
 } from '../world/garageVehicles';
 import type { EngineSoundProfile } from '../world/vehicleCapabilities';
+import {
+  getAllStoredVehicleThumbnails,
+  subscribeVehicleThumbnails,
+} from '../world/vehicleThumbnails';
 
 export type GarageSubView = 'garage' | 'new_cars';
 
@@ -115,6 +119,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   const [linkDrivetrain, setLinkDrivetrain] = useState<'RWD' | 'AWD' | 'FWD'>('RWD');
   const [linkEngineProfile, setLinkEngineProfile] = useState<EngineSoundProfile | 'auto'>('auto');
   const [, setVersion] = useState(0);
+  const [vehicleThumbs, setVehicleThumbs] = useState<Record<string, string>>(() =>
+    getAllStoredVehicleThumbnails(),
+  );
 
   const catalogCars = getCatalogVehicles();
   const inv = getGarageInventoryState();
@@ -123,6 +130,26 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   useEffect(() => {
     return subscribeGarageVehicles(() => setVersion((v) => v + 1));
   }, []);
+
+  useEffect(() => {
+    setVehicleThumbs(getAllStoredVehicleThumbnails());
+    return subscribeVehicleThumbnails(() => {
+      setVehicleThumbs(getAllStoredVehicleThumbnails());
+    });
+  }, []);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const urls = new Set<string>();
+    for (const c of catalogCars) urls.add(c.modelUrl);
+    for (const c of ownedCars) urls.add(c.modelUrl);
+    urls.forEach((url) => {
+      if (url && !vehicleThumbs[url]) {
+        void engine.ensureVehicleThumbnail(url);
+      }
+    });
+  }, [engineRef, catalogCars, ownedCars, vehicleThumbs]);
 
   const selectedOwnedCar = useMemo<GarageVehicleSpec | null>(() => {
     if (ownedCars.length === 0) return null;
@@ -213,7 +240,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       window.clearTimeout(settleTimerRef.current);
     }
 
-    const itemWidth = 148;
+    const firstCard = el.firstElementChild as HTMLElement | null;
+    const itemWidth = firstCard ? firstCard.offsetWidth + 10 : 158;
     const nextIdx = Math.round(el.scrollLeft / itemWidth);
     const bounded = Math.min(Math.max(0, nextIdx), catalogCars.length - 1);
     setSwipeIndex(bounded);
@@ -231,7 +259,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       setSwipeIndex(bounded);
       const el = carouselRef.current;
       if (el) {
-        el.scrollTo({ left: bounded * 148, behavior: 'smooth' });
+        const firstCard = el.firstElementChild as HTMLElement | null;
+        const itemWidth = firstCard ? firstCard.offsetWidth + 10 : 158;
+        el.scrollTo({ left: bounded * itemWidth, behavior: 'smooth' });
       }
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
@@ -337,12 +367,12 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </div>
 
             {activeCatalogCar && (
-              <div className="flex items-center gap-2.5 rounded border border-white/25 bg-slate-950/90 px-3 py-1.5 text-white shadow-lg">
+              <div className="flex items-center gap-2.5 rounded-sm border border-slate-300 bg-white/92 backdrop-blur-md px-3 py-1.5 text-slate-950 shadow-lg">
                 <div className="text-left">
-                  <p className="font-display text-xs sm:text-sm font-bold uppercase tracking-wide leading-tight">
+                  <p className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wide leading-tight text-slate-950">
                     {activeCatalogCar.brand} {activeCatalogCar.name}
                   </p>
-                  <p className="text-[10px] sm:text-[11px] text-slate-300 tabular-nums">
+                  <p className="text-[10px] sm:text-[11px] font-medium text-slate-600 tabular-nums">
                     {activeCatalogCar.horsepower} HP · {activeCatalogCar.weightKg} kg ·{' '}
                     {activeCatalogCar.drivetrain}
                   </p>
@@ -351,7 +381,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   type="button"
                   onClick={handleGetActiveCatalogCar}
                   disabled={isSwiping}
-                  className={`rounded px-3.5 py-1.5 font-display text-xs font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-sm px-3.5 py-1.5 font-display text-xs font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
                     isOwned
                       ? 'bg-emerald-600 text-white'
                       : 'bg-[#135b8d] text-white hover:bg-[#1972b0] active:brightness-90'
@@ -372,14 +402,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             <button
               type="button"
               onClick={() => setInlineSheet('import_link')}
-              className="rounded border border-white/30 bg-[#135b8d]/90 px-3 py-2 font-display text-[11px] font-extrabold uppercase tracking-wider text-white shadow-lg hover:bg-[#1972b0] whitespace-nowrap"
+              className="rounded-sm border border-white/60 bg-[#135b8d] px-3 py-2 font-display text-[11px] font-extrabold uppercase tracking-wider text-white shadow-lg hover:bg-[#1972b0] whitespace-nowrap"
             >
               + Car Link
             </button>
           </div>
 
           {garageNotice && (
-            <div className="mb-2 rounded border border-white/20 bg-slate-950/85 px-3 py-1 text-[11px] font-semibold text-white shadow">
+            <div className="mb-2 rounded-sm border border-slate-300 bg-white/92 px-3 py-1 text-[11px] font-semibold text-slate-900 shadow">
               {garageNotice}
             </div>
           )}
@@ -392,7 +422,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 onClick={() => jumpToCatalogIndex(clampedSwipeIdx - 1)}
                 disabled={clampedSwipeIdx === 0}
                 aria-label="Previous car"
-                className="flex h-11 w-9 shrink-0 items-center justify-center rounded border border-white/20 bg-slate-950/75 text-white transition-colors hover:bg-slate-900 disabled:opacity-35"
+                className="flex h-12 w-9 shrink-0 items-center justify-center rounded-sm border border-slate-300 bg-white/88 text-slate-900 shadow-md transition-colors hover:bg-white disabled:opacity-40"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
@@ -405,28 +435,43 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 {catalogCars.map((car, index) => {
                   const selected = index === clampedSwipeIdx;
                   const alreadyOwned = inv.ownedIds.includes(car.id);
+                  const thumbSrc = vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl;
                   return (
                     <button
                       key={car.id}
                       type="button"
                       onClick={() => jumpToCatalogIndex(index)}
-                      className={`flex h-[74px] sm:h-[84px] w-[138px] shrink-0 snap-center flex-col justify-between rounded border p-2 text-left transition-all ${
+                      className={`flex h-[94px] sm:h-[106px] w-[148px] sm:w-[162px] shrink-0 snap-center flex-col justify-between rounded-sm border px-2 py-1.5 text-left transition-all ${
                         selected
-                          ? 'border-[#38bdf8] bg-slate-950/85 text-white shadow-lg scale-[1.02]'
-                          : 'border-white/20 bg-slate-950/60 text-slate-200 hover:bg-slate-900/75'
+                          ? 'border-[#135b8d] ring-2 ring-[#38bdf8]/80 bg-gradient-to-b from-white/95 via-slate-50/90 to-slate-200/90 text-slate-950 shadow-lg scale-[1.02]'
+                          : 'border-white/90 bg-gradient-to-b from-white/78 via-slate-100/72 to-slate-200/76 text-slate-900 hover:bg-white/90 shadow-md'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1">
-                        <span className="truncate font-display text-[11px] font-bold uppercase tracking-wide">
+                      <div className="flex items-center justify-between gap-1 w-full">
+                        <span className="truncate font-display text-[11px] font-extrabold uppercase tracking-wide text-slate-950">
                           {car.name}
                         </span>
                         {alreadyOwned && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 stroke-[2.6]" />
                         )}
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-slate-300 tabular-nums">
-                        <span>{car.brand}</span>
-                        <span>{car.horsepower} HP</span>
+
+                      <div className="flex flex-1 min-h-0 w-full items-center justify-center overflow-hidden py-0.5">
+                        {thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={`${car.brand} ${car.name}`}
+                            referrerPolicy="no-referrer"
+                            className="h-full max-h-[50px] sm:max-h-[56px] w-full object-contain drop-shadow-[0_4px_6px_rgba(15,23,42,0.28)]"
+                          />
+                        ) : (
+                          <NewCarOutlineIcon className="h-8 w-8 text-slate-700 opacity-75" />
+                        )}
+                      </div>
+
+                      <div className="flex w-full items-center justify-between text-[10px] font-semibold text-slate-700 tabular-nums">
+                        <span className="truncate">{car.brand}</span>
+                        <span className="shrink-0">{car.horsepower} HP</span>
                       </div>
                     </button>
                   );
@@ -438,25 +483,25 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 onClick={() => jumpToCatalogIndex(clampedSwipeIdx + 1)}
                 disabled={clampedSwipeIdx >= catalogCars.length - 1}
                 aria-label="Next car"
-                className="flex h-11 w-9 shrink-0 items-center justify-center rounded border border-white/20 bg-slate-950/75 text-white transition-colors hover:bg-slate-900 disabled:opacity-35"
+                className="flex h-12 w-9 shrink-0 items-center justify-center rounded-sm border border-slate-300 bg-white/88 text-slate-900 shadow-md transition-colors hover:bg-white disabled:opacity-40"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
             </div>
           ) : (
-            <div className="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-3 rounded border border-white/20 bg-slate-950/90 px-3.5 py-2.5 text-white shadow-lg">
+            <div className="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-3 rounded-sm border border-slate-300 bg-white/92 px-3.5 py-2.5 text-slate-950 shadow-lg">
               <div className="min-w-0">
-                <p className="font-display text-xs sm:text-sm font-bold uppercase tracking-wide">
+                <p className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wide">
                   New Cars Showroom Empty
                 </p>
-                <p className="truncate text-[10px] sm:text-xs text-slate-300">
+                <p className="truncate text-[10px] sm:text-xs text-slate-600">
                   Swipe track is ready. Upload car files next to ground and claim vehicles here.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onBackToGarage}
-                className="flex h-9 shrink-0 items-center gap-1 rounded bg-[#135b8d] px-3 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-[#1972b0] whitespace-nowrap"
+                className="flex h-9 shrink-0 items-center gap-1 rounded-sm bg-[#135b8d] px-3 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-[#1972b0] whitespace-nowrap"
               >
                 <ChevronLeft className="h-4 w-4" />
                 Back
@@ -526,7 +571,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       {/* Right Owned Cars List Panel (ALL / FAVORITE tabs + owned cars) */}
       <aside
         aria-label="Owned garage vehicles"
-        className="pointer-events-auto fixed top-12 sm:top-14 right-2.5 sm:right-5 bottom-12 sm:bottom-14 z-20 flex w-40 sm:w-56 flex-col"
+        className="pointer-events-auto fixed top-12 sm:top-14 right-2.5 sm:right-5 bottom-12 sm:bottom-14 z-20 flex w-44 sm:w-60 flex-col"
       >
         <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-slate-300 shadow-md">
           <button
@@ -558,6 +603,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             displayedOwnedCars.map((car) => {
               const isSelected = selectedOwnedCar?.id === car.id;
               const isFav = inv.favoriteIds.includes(car.id);
+              const thumbSrc = vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl;
               return (
                 <button
                   key={car.id}
@@ -567,32 +613,51 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                     void engineRef.current?.previewShowroomCar(car.modelUrl);
                     void engineRef.current?.setActiveGarageVehicle(car);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-2 text-left transition-colors shadow-md ${
+                  className={`flex w-full flex-col gap-1 rounded-sm border px-2.5 py-2 text-left transition-all shadow-md ${
                     isSelected
-                      ? 'border-[#38bdf8] bg-slate-950/90 text-white'
-                      : 'border-white/20 bg-slate-950/65 text-slate-200 hover:bg-slate-900/80'
+                      ? 'border-[#135b8d] ring-2 ring-[#38bdf8]/80 bg-gradient-to-b from-white/95 via-slate-50/90 to-slate-200/90 text-slate-950'
+                      : 'border-white/90 bg-gradient-to-b from-white/78 via-slate-100/72 to-slate-200/76 text-slate-900 hover:bg-white/90'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <p className="truncate font-display text-xs font-bold uppercase tracking-wide">
+                  <div className="flex w-full items-center justify-between gap-1.5">
+                    <p className="truncate font-display text-xs font-extrabold uppercase tracking-wide text-slate-950">
                       {car.name}
                     </p>
-                    <p className="truncate text-[10px] text-slate-300 tabular-nums">
-                      {car.brand} · {car.horsepower} HP
-                    </p>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isFav && (
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                      )}
+                      {isSelected && (
+                        <Check className="h-3.5 w-3.5 text-[#135b8d] stroke-[2.6]" />
+                      )}
+                    </div>
                   </div>
-                  {isFav && (
-                    <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
-                  )}
+
+                  <div className="flex h-16 sm:h-20 w-full items-center justify-center overflow-hidden">
+                    {thumbSrc ? (
+                      <img
+                        src={thumbSrc}
+                        alt={`${car.brand} ${car.name}`}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(15,23,42,0.28)]"
+                      />
+                    ) : (
+                      <NewCarOutlineIcon className="h-9 w-9 text-slate-700 opacity-75" />
+                    )}
+                  </div>
+
+                  <p className="truncate text-[10px] font-semibold text-slate-700 tabular-nums">
+                    {car.brand} · {car.horsepower} HP
+                  </p>
                 </button>
               );
             })
           ) : (
-            <div className="rounded border border-white/15 bg-slate-950/85 p-2.5 text-center text-white">
-              <p className="font-display text-[11px] font-bold uppercase tracking-wide text-slate-100">
+            <div className="rounded-sm border border-white/90 bg-white/85 backdrop-blur-sm p-2.5 text-center text-slate-900 shadow-md">
+              <p className="font-display text-[11px] font-extrabold uppercase tracking-wide text-slate-950">
                 {rightTab === 'favorite' ? 'No Favorite Cars' : 'No Owned Cars'}
               </p>
-              <p className="mt-1 text-[10px] leading-snug text-slate-300">
+              <p className="mt-1 text-[10px] leading-snug text-slate-600">
                 {rightTab === 'favorite'
                   ? 'Star an owned car below to pin it here.'
                   : 'Cars you buy or upload appear here. Tap NEW CARS to browse.'}

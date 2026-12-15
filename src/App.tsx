@@ -53,6 +53,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [inGarageLobby, setInGarageLobby] = useState(true);
   const [spawnLoadingVisible, setSpawnLoadingVisible] = useState(false);
+  const [spawnReady, setSpawnReady] = useState(false);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -94,8 +95,13 @@ export default function App() {
 
   const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
     const engine = engineRef.current;
+    setSpawnReady(false);
     setSpawnLoadingVisible(true);
     engine?.unlockAudioOnGesture();
+
+    // Allow the normal first loading screen to fade in cleanly before moving camera/world
+    await new Promise((resolve) => window.setTimeout(resolve, 360));
+
     engine?.clearShowroomCar();
     engine?.setGarageLocked(false);
     setInGarageLobby(false);
@@ -108,8 +114,15 @@ export default function App() {
       }
     }
 
-    await new Promise((resolve) => window.setTimeout(resolve, 900));
-    setSpawnLoadingVisible(false);
+    await new Promise((resolve) => window.setTimeout(resolve, 580));
+    setSpawnReady(true);
+  }, []);
+
+  const handleSpawnFadeDone = useCallback(() => {
+    window.setTimeout(() => {
+      setSpawnLoadingVisible(false);
+      setSpawnReady(false);
+    }, 520);
   }, []);
 
   const handleReturnToGarage = useCallback(() => {
@@ -150,9 +163,9 @@ export default function App() {
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
     engineRef.current?.setOverlayVisible(false);
-    setTimeout(() => {
+    window.setTimeout(() => {
       setLoadingDismissed(true);
-    }, 360);
+    }, 520);
   }, []);
 
   return (
@@ -198,17 +211,14 @@ export default function App() {
         <LoadingScreen stats={stats} onEnter={handleEnterWorld} />
       )}
 
-      {/* Clean Black Loading Board shown when launching into a selected city/spawn */}
-      {spawnLoadingVisible && (
-        <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black text-white select-none"
-          role="status"
-          aria-live="polite"
-        >
-          <span className="font-display text-2xl sm:text-3xl font-bold tracking-[0.2em] uppercase text-white">
-            Loading...
-          </span>
-        </div>
+      {/* Normal First Loading Screen fading smoothly when entering offline / single-player spawn */}
+      {spawnLoadingVisible && !errorMessage && (
+        <LoadingScreen
+          stats={stats}
+          mode="spawn"
+          spawnReady={spawnReady}
+          onEnter={handleSpawnFadeDone}
+        />
       )}
 
       {contextLost && (
