@@ -160,13 +160,14 @@ class VehicleHornAudio {
   private ctx: AudioContext | null = null;
   private oscA: OscillatorNode | null = null;
   private oscB: OscillatorNode | null = null;
+  private oscC: OscillatorNode | null = null;
   private gain: GainNode | null = null;
 
   public setActive(active: boolean): void {
     if (typeof window === 'undefined') return;
     if (!active) {
       if (this.gain && this.ctx) {
-        this.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+        this.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.016);
       }
       return;
     }
@@ -177,7 +178,7 @@ class VehicleHornAudio {
     if (!AudioCtx) return;
 
     if (!this.ctx) {
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -187,41 +188,78 @@ class VehicleHornAudio {
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
 
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 920;
-      filter.Q.value = 1.6;
+      // Dual automotive diaphragm resonance + mild brass saturation
+      const shaper = this.ctx.createWaveShaper();
+      const curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++) {
+        const x = (i / 255) * 2 - 1;
+        curve[i] = Math.tanh(x * 2.1);
+      }
+      shaper.curve = curve;
+
+      const lowCut = this.ctx.createBiquadFilter();
+      lowCut.type = 'highpass';
+      lowCut.frequency.value = 260;
+      lowCut.Q.value = 0.8;
+
+      const hornFormant = this.ctx.createBiquadFilter();
+      hornFormant.type = 'peaking';
+      hornFormant.frequency.value = 1150;
+      hornFormant.Q.value = 1.4;
+      hornFormant.gain.value = 5.5;
+
+      const warmLp = this.ctx.createBiquadFilter();
+      warmLp.type = 'lowpass';
+      warmLp.frequency.value = 2650;
+      warmLp.Q.value = 1.1;
 
       const oscA = this.ctx.createOscillator();
       oscA.type = 'sawtooth';
-      oscA.frequency.value = 415;
+      oscA.frequency.value = 408;
 
       const oscB = this.ctx.createOscillator();
       oscB.type = 'sawtooth';
-      oscB.frequency.value = 523;
+      oscB.frequency.value = 514;
 
-      oscA.connect(filter);
-      oscB.connect(filter);
-      filter.connect(gain);
+      const oscC = this.ctx.createOscillator();
+      oscC.type = 'triangle';
+      oscC.frequency.value = 204;
+
+      const subGain = this.ctx.createGain();
+      subGain.gain.value = 0.35;
+
+      oscA.connect(shaper);
+      oscB.connect(shaper);
+      oscC.connect(subGain);
+      subGain.connect(shaper);
+
+      shaper.connect(lowCut);
+      lowCut.connect(hornFormant);
+      hornFormant.connect(warmLp);
+      warmLp.connect(gain);
       gain.connect(this.ctx.destination);
 
       oscA.start();
       oscB.start();
+      oscC.start();
 
       this.oscA = oscA;
       this.oscB = oscB;
+      this.oscC = oscC;
       this.gain = gain;
     }
 
-    this.gain.gain.setTargetAtTime(0.16, this.ctx.currentTime, 0.015);
+    this.gain.gain.setTargetAtTime(0.26, this.ctx.currentTime, 0.009);
   }
 
   public dispose(): void {
     try {
       this.oscA?.stop();
       this.oscB?.stop();
+      this.oscC?.stop();
       this.oscA?.disconnect();
       this.oscB?.disconnect();
+      this.oscC?.disconnect();
       this.gain?.disconnect();
       if (this.ctx && this.ctx.state !== 'closed') {
         void this.ctx.close();
@@ -231,6 +269,7 @@ class VehicleHornAudio {
     }
     this.oscA = null;
     this.oscB = null;
+    this.oscC = null;
     this.gain = null;
     this.ctx = null;
   }

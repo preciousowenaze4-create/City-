@@ -219,15 +219,23 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     };
   }, []);
 
-  // Keyboard steer listeners for A/D/Arrows
+  // Keyboard steer listeners (A/D/Arrows) + Horn (H)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') keySteerRef.current.left = true;
       if (e.code === 'KeyD' || e.code === 'ArrowRight') keySteerRef.current.right = true;
+      if (e.code === 'KeyH' && !e.repeat) {
+        setHornActive(true);
+        vehicleHornAudio.setActive(true);
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') keySteerRef.current.left = false;
       if (e.code === 'KeyD' || e.code === 'ArrowRight') keySteerRef.current.right = false;
+      if (e.code === 'KeyH') {
+        setHornActive(false);
+        vehicleHornAudio.setActive(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1577,32 +1585,47 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               </svg>
             </button>
 
-            {/* Sound / Audio Toggle (Speaker Icon) */}
+            {/* Car Horn Button (Hold to honk — never mutes engine!) */}
             <button
               type="button"
-              aria-label={audioMuted ? 'Unmute vehicle audio' : 'Mute vehicle audio'}
-              aria-pressed={!audioMuted}
-              onClick={handleToggleSoundAudio}
-              className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
-                audioMuted ? 'text-red-300/90' : 'text-white/90 hover:text-white'
+              aria-label="Car horn"
+              aria-pressed={hornActive}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                engineRef.current?.unlockAudioOnGesture();
+                handleToggleHorn(true);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                handleToggleHorn(false);
+              }}
+              onPointerCancel={() => handleToggleHorn(false)}
+              onLostPointerCapture={() => handleToggleHorn(false)}
+              className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-all touch-none active:scale-90 ${iconBtnShadow} ${
+                hornActive
+                  ? 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.95)]'
+                  : 'text-white/90 hover:text-white'
               }`}
             >
-              <svg viewBox="0 0 28 26" className="h-5.5 w-5.5 sm:h-6 sm:w-6" fill="none">
+              <svg viewBox="0 0 28 26" className="h-5.5 w-5.5 sm:h-6 sm:w-6 pointer-events-none" fill="none">
                 <path
-                  d="M4.5 9.5H9.2L16.5 4.2V21.8L9.2 16.5H4.5V9.5Z"
+                  d="M4.5 11.5H9.5L17.5 6.2V19.8L9.5 14.5H4.5V11.5Z"
                   stroke="currentColor"
                   strokeWidth="2"
                   strokeLinejoin="round"
                   fill="currentColor"
-                  fillOpacity="0.16"
+                  fillOpacity={hornActive ? '0.45' : '0.16'}
                 />
-                {!audioMuted ? (
-                  <>
-                    <path d="M20 9.2C21.2 10.8 21.2 15.2 20 16.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                    <path d="M22.8 6.8C24.8 9.6 24.8 16.4 22.8 19.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  </>
-                ) : (
-                  <line x1="19.5" y1="8.5" x2="24.5" y2="17.5" stroke="#f87171" strokeWidth="2.1" strokeLinecap="round" />
+                <path d="M5.5 14.5V18C5.5 19.2 6.5 20 7.7 20H9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                <path
+                  d="M20.5 9.6C21.8 11.2 21.8 14.8 20.5 16.4"
+                  stroke="currentColor"
+                  strokeWidth={hornActive ? '2.2' : '1.7'}
+                  strokeLinecap="round"
+                />
+                {hornActive && (
+                  <path d="M23.2 7.2C25 9.8 25 16.2 23.2 18.8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                 )}
               </svg>
             </button>

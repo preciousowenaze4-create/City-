@@ -1431,9 +1431,9 @@ export class CarAudioEngine {
         }
       } else {
         const idleFade =
-          elapsedStart <= 0.72
+          elapsedStart <= 0.62
             ? 0
-            : Math.sin(clampNumber((elapsedStart - 0.72) / 0.62, 0, 1) * 0.5 * Math.PI);
+            : Math.sin(clampNumber((elapsedStart - 0.62) / 0.56, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
           this.applyVoiceTarget(this.voiceSet.idle, idleFade * 0.94, 1.0, now, 0.025);
           for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
@@ -1452,7 +1452,7 @@ export class CarAudioEngine {
     const baseIdle = Math.max(500, this.idleRpm);
     const safeRpm = clampNumber(rpm, baseIdle * 0.86, this.redlineRpm + 250);
     this.smoothedLoad +=
-      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.34 : 0.16);
+      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.34 : 0.13);
 
     const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
     const isCalmIdle =
@@ -1472,10 +1472,11 @@ export class CarAudioEngine {
         Math.max(baseIdle + 620, firstBandRpm - 100),
       );
 
+      const sportLoadBias = sportMode && this.smoothedLoad > 0.05 ? 0.04 : 0;
       const effectiveLoad = clampNumber(
         Math.pow(
           clampNumber(
-            this.smoothedLoad * (inGear ? 1.0 : 0.94) + (sportMode ? 0.04 : 0),
+            this.smoothedLoad * (inGear ? 1.0 : 0.94) + sportLoadBias,
             0,
             1,
           ),
@@ -1493,14 +1494,14 @@ export class CarAudioEngine {
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const v = this.voiceSet.on[i];
-        const w = driveWeight * loadMix.on * onWeights[i] * 0.98;
+        const w = driveWeight * loadMix.on * onWeights[i] * 0.96;
         const rate = clampNumber(safeRpm / v.rpm, 0.65, 1.42);
         this.applyVoiceTarget(v, w, rate, now, 0.02);
       }
 
       for (let i = 0; i < this.voiceSet.off.length; i++) {
         const v = this.voiceSet.off[i];
-        const w = driveWeight * loadMix.off * offWeights[i] * 0.88;
+        const w = driveWeight * loadMix.off * offWeights[i] * 0.90;
         const rate = clampNumber(safeRpm / v.rpm, 0.65, 1.42);
         this.applyVoiceTarget(v, w, rate, now, 0.022);
       }

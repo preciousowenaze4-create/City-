@@ -978,14 +978,27 @@ export async function createOpenWorldActors(options: {
           (touch.sportMode && liveSpeedKmh > 6 ? 240 : 0);
       }
 
-      const rpmDampRate = inCatchSurge ? 24 : targetRpm >= carState.rpm ? 12 : 6.5;
-      const minRunRpm = inCatchSurge ? 200 : phys.idleRpm * 0.9;
-      carState.rpm = damp(
-        carState.rpm,
-        clamp(targetRpm, minRunRpm, phys.redlineRpm),
-        rpmDampRate,
-        dt,
+      const clampedTarget = clamp(
+        targetRpm,
+        inCatchSurge ? 200 : phys.idleRpm * 0.9,
+        phys.redlineRpm,
       );
+
+      if ((activeGear === 'P' || activeGear === 'N') && throttleInput <= 0.03 && carState.rpm > clampedTarget && !inCatchSurge) {
+        // Real engine flywheel coast-down: pumping resistance proportional to speed above idle,
+        // feathering smoothly onto idleRpm over the final ~500 RPM with zero bounce or singing.
+        const aboveTarget = carState.rpm - clampedTarget;
+        const approach = clamp(aboveTarget / 520, 0.26, 1.0);
+        const decelRpmPerSec = (1450 + 0.50 * Math.max(0, carState.rpm - phys.idleRpm)) * approach;
+        carState.rpm = Math.max(clampedTarget, carState.rpm - decelRpmPerSec * dt);
+      } else {
+        const rpmDampRate = inCatchSurge
+          ? 24
+          : clampedTarget >= carState.rpm
+            ? (activeGear === 'P' || activeGear === 'N' ? 13.5 : 12.0)
+            : 4.4;
+        carState.rpm = damp(carState.rpm, clampedTarget, rpmDampRate, dt);
+      }
       carState.gearLabel = targetGearLabel;
     }
 

@@ -122,7 +122,27 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
       const { sr, samples } = readWav(url);
       assert.ok(samples.length / sr >= 0.15, `${url} too short`);
       const seam = Math.abs(samples[0] - samples[samples.length - 1]);
-      assert.ok(seam < 0.015, `${url} loop seam discontinuity too large: ${seam}`);
+      assert.ok(seam < 0.005, `${url} loop seam discontinuity too large: ${seam}`);
+
+      const win50 = Math.floor(sr * 0.05);
+      const chunks50 = Math.floor(samples.length / win50);
+      let min50 = Infinity;
+      let max50 = 0;
+      for (let c = 0; c < chunks50; c++) {
+        let sq = 0;
+        for (let i = 0; i < win50; i++) {
+          const v = samples[c * win50 + i];
+          sq += v * v;
+        }
+        const rms = Math.sqrt(sq / win50);
+        if (rms < min50) min50 = rms;
+        if (rms > max50) max50 = rms;
+      }
+      const ratio50 = max50 / Math.max(1e-6, min50);
+      assert.ok(
+        ratio50 <= 1.45,
+        `${url} envelope wavers too much (50ms max/min RMS = ${ratio50.toFixed(2)})`,
+      );
     }
 
     if (clips.pop) {
