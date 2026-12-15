@@ -424,7 +424,7 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 0.50;
+      carState.crankTimer = 0.46;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
       carState.rpm = 220;
@@ -554,13 +554,13 @@ export async function createOpenWorldActors(options: {
       dt,
     );
 
-    // 2. Ignition State Machine (cranking compression -> continuous physical catch surge -> calm running idle)
+    // 2. Ignition State Machine (matches real start.wav: 0.46s crank -> single catch bark -> balanced idle)
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
       carState.rpm = damp(carState.rpm, 228, 16, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0.72;
+        carState.flareTimer = 0.42;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -920,16 +920,11 @@ export async function createOpenWorldActors(options: {
       carState.rpm = damp(carState.rpm, 0, 8, dt);
       carState.gearLabel = targetGearLabel;
     } else if (carState.engineState === 'running') {
-      // Two-phase catch flare: rapid 0..0.13s spin-up from cranking RPM -> smooth 0.13..0.72s settle to idle
-      const flareElapsed = carState.flareTimer > 0 ? 0.72 - carState.flareTimer : 1;
-      const inCatchSurge = carState.flareTimer > 0 && flareElapsed < 0.13;
-      const flarePeak = Math.min(phys.redlineRpm * 0.34, phys.idleRpm + 920) - phys.idleRpm;
-      const flareBoost =
-        carState.flareTimer > 0
-          ? inCatchSurge
-            ? flarePeak
-            : flarePeak * Math.pow(Math.max(0, 1 - (flareElapsed - 0.13) / 0.59), 1.45)
-          : 0;
+      // Gentle tach needle catch settle matching real start.wav (no secondary audio flare)
+      const flareFrac = carState.flareTimer > 0 ? clamp(carState.flareTimer / 0.42, 0, 1) : 0;
+      const inCatchSurge = carState.flareTimer > 0.30;
+      const flarePeak = Math.min(220, phys.idleRpm * 0.28);
+      const flareBoost = flarePeak * Math.pow(flareFrac, 1.35);
       const engageDip = carState.gearEngageDipTimer > 0 ? -85 : 0;
       let targetRpm = phys.idleRpm + flareBoost + engageDip;
 
@@ -1110,15 +1105,11 @@ export async function createOpenWorldActors(options: {
       p.mat.opacity = p.startOpacity * (1 - t);
     }
 
-    // 11. Drive Instant Multi-Cylinder Real Audio Engine
-    const catchLoad =
-      carState.engineState === 'running' && carState.flareTimer > 0.54
-        ? clamp((carState.flareTimer - 0.54) / 0.18, 0, 1) * 0.40
-        : 0;
+    // 11. Drive Multi-Band Real-Recording Car Audio Engine (zero artificial catch throttle)
     carAudioEngine.update({
       ignition: carState.engineState,
       rpm: carState.rpm,
-      throttle: Math.max(throttleInput, catchLoad),
+      throttle: throttleInput,
       speedKmh: liveSpeedKmh,
       slip: carState.slipRatio,
       garageSoftMode: false,

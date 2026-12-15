@@ -13,6 +13,11 @@ export type EngineSoundProfile =
   | 'flat6_gt'
   | 'v8_supercharged';
 
+export interface EngineRpmLoopClip {
+  rpm: number;
+  url: string;
+}
+
 export interface VehicleAudioClips {
   start: string;
   idle: string;
@@ -22,6 +27,8 @@ export interface VehicleAudioClips {
   offHigh: string;
   limiter?: string;
   pop?: string;
+  onLoops?: readonly EngineRpmLoopClip[];
+  offLoops?: readonly EngineRpmLoopClip[];
   stemRpms?: {
     idle?: number;
     onLow?: number;

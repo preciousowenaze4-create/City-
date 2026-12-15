@@ -37,6 +37,45 @@ export function equalPowerCrossfade(
 }
 
 /**
+ * Equal-power crossfade weights across ascending RPM-tagged real engine loops.
+ * At most two adjacent loops have non-zero weight and w_i^2 + w_{i+1}^2 = 1.
+ */
+export function computeMultiBandWeights(
+  rpm: number,
+  loops: readonly { rpm: number }[],
+): number[] {
+  const n = loops.length;
+  const weights = new Array<number>(n).fill(0);
+  if (n === 0) return weights;
+  if (n === 1 || !(rpm > loops[0].rpm)) {
+    weights[0] = 1;
+    return weights;
+  }
+  if (rpm >= loops[n - 1].rpm) {
+    weights[n - 1] = 1;
+    return weights;
+  }
+  let i = 0;
+  while (i < n - 2 && rpm >= loops[i + 1].rpm) i++;
+  const span = Math.max(1e-3, loops[i + 1].rpm - loops[i].rpm);
+  const t = clampNumber((rpm - loops[i].rpm) / span, 0, 1);
+  weights[i] = Math.cos(t * 0.5 * Math.PI);
+  weights[i + 1] = Math.sin(t * 0.5 * Math.PI);
+  return weights;
+}
+
+/**
+ * Equal-power on-throttle vs off-throttle layer weights from smoothed engine load (0..1).
+ */
+export function computeLoadWeights(load: number): { on: number; off: number } {
+  const l = clampNumber(Number.isFinite(load) ? load : 0, 0, 1);
+  return {
+    on: Math.sin(l * 0.5 * Math.PI),
+    off: Math.cos(l * 0.5 * Math.PI),
+  };
+}
+
+/**
  * Computes strictly-calibrated playback rates and equal-power crossfade weights
  * for each engine stem given RPM, throttle load, and measured stem reference RPMs.
  */

@@ -1,6 +1,13 @@
-import { computeEngineStemMix } from './carAudioMath';
+import {
+  clampNumber,
+  computeLoadWeights,
+  computeMultiBandWeights,
+  equalPowerCrossfade,
+} from './carAudioMath';
+import { ENGINE_SOUND_PACKS } from './garageVehicles';
 import type {
   EngineIgnitionState,
+  EngineRpmLoopClip,
   EngineSoundProfile,
   VehicleAudioClips,
 } from './vehicleCapabilities';
@@ -690,82 +697,7 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
   }
 }
 
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
-function applyFades(data: Float32Array, sr: number, fadeInS = 0.0005, fadeOutS = 0.005): void {
-  const nIn = Math.max(1, Math.round(fadeInS * sr));
-  const nOut = Math.max(1, Math.round(fadeOutS * sr));
-  for (let i = 0; i < nIn && i < data.length; i++) {
-    data[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / nIn);
-  }
-  for (let i = 0; i < nOut && i < data.length; i++) {
-    data[data.length - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / nOut);
-  }
-}
-
-function bandpassInPlace(data: Float32Array, sr: number, hz: number, q: number): void {
-  const w = (2 * Math.PI * hz) / sr;
-  const alpha = Math.sin(w) / (2 * q);
-  const a0 = 1 + alpha;
-  const b0 = alpha / a0;
-  const b2 = -alpha / a0;
-  const a1 = (-2 * Math.cos(w)) / a0;
-  const a2 = (1 - alpha) / a0;
-  let x1 = 0;
-  let x2 = 0;
-  let y1 = 0;
-  let y2 = 0;
-  for (let i = 0; i < data.length; i++) {
-    const x = data[i];
-    const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1;
-    x1 = x;
-    y2 = y1;
-    y1 = y;
-    data[i] = y;
-  }
-}
-
-function lowpass1InPlace(data: Float32Array, sr: number, hz: number): void {
-  const c = 1 - Math.exp((-2 * Math.PI * hz) / sr);
-  let y = 0;
-  for (let i = 0; i < data.length; i++) {
-    y += c * (data[i] - y);
-    data[i] = y;
-  }
-}
-
-function normalizeInPlace(data: Float32Array, level: number): void {
-  let peak = 0;
-  for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
-  if (peak > 0) {
-    for (let i = 0; i < data.length; i++) data[i] *= level / peak;
-  }
-}
-
-function saturator(u: number, asym: number): number {
-  const t = Math.tanh(asym);
-  return (Math.tanh(u + asym) - t) / (1 - t * t);
-}
-
-function makeDriveCurve(range = 6, asymmetry = 0.12, n = 4096): Float32Array<ArrayBuffer> {
-  const buf = new ArrayBuffer(n * 4);
-  const curve = new Float32Array(buf);
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
-    curve[i] = saturator(x * range, asymmetry) / range;
-  }
-  return curve;
-}
 
 function makeCeilingCurve(ceiling = 0.891, knee = 0.75, n = 4096): Float32Array<ArrayBuffer> {
   const buf = new ArrayBuffer(n * 4);
@@ -781,51 +713,83 @@ function makeCeilingCurve(ceiling = 0.891, knee = 0.75, n = 4096): Float32Array<
   return curve;
 }
 
+interface LoopVoice {
+  rpm: number;
+  url: string;
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  lastGain: number;
+  dormant: boolean;
+}
+
+interface ActiveLoopVoiceSet {
+  clipKey: string;
+  idle: LoopVoice | null;
+  on: LoopVoice[];
+  off: LoopVoice[];
+  limiter: LoopVoice | null;
+}
+
+function resolveLoopClips(clips: VehicleAudioClips): {
+  onLoops: EngineRpmLoopClip[];
+  offLoops: EngineRpmLoopClip[];
+  idleRpm: number;
+} {
+  const onLoops =
+    clips.onLoops && clips.onLoops.length > 0
+      ? [...clips.onLoops].sort((a, b) => a.rpm - b.rpm)
+      : [
+          { rpm: clips.stemRpms?.onLow ?? 2200, url: clips.onLow },
+          { rpm: clips.stemRpms?.onHigh ?? 5000, url: clips.onHigh },
+        ];
+  const offLoops =
+    clips.offLoops && clips.offLoops.length > 0
+      ? [...clips.offLoops].sort((a, b) => a.rpm - b.rpm)
+      : [
+          { rpm: clips.stemRpms?.offLow ?? 1800, url: clips.offLow },
+          { rpm: clips.stemRpms?.offHigh ?? 4800, url: clips.offHigh },
+        ];
+  const idleRpm = clips.stemRpms?.idle ?? 780;
+  return { onLoops, offLoops, idleRpm };
+}
+
+function buildClipKey(profile: EngineSoundProfile, clips: VehicleAudioClips): string {
+  const { onLoops, offLoops } = resolveLoopClips(clips);
+  return `${profile}|${clips.start}|${clips.idle}|${clips.limiter ?? ''}|${onLoops.map((l) => l.url).join(',')}|${offLoops.map((l) => l.url).join(',')}`;
+}
+
 /**
- * Physical Real-Time Multi-Cylinder Car Audio Engine.
+ * 100% Real-Recording Multi-Band Car Audio Engine.
  *
- * Driven by `/audio/engine-worklet.js` (crank-angle physical combustion + headers +
- * muffler flap + twin stereo tailpipes + intake formants + turbo/supercharger + starter).
- * - Zero fake WAV loops or organ-like static oscillators.
- * - Pre-warmed on first gesture so starter solenoid -> cranking -> single catch bark -> idle plays instantly.
- * - Distinct cylinder firing order & acoustic signature per vehicle profile.
+ * Plays real recorded vehicle WAV stems (zero procedural/synthetic engine loops):
+ * - Single-bark real starter crank -> catch -> monotonic settle (`start.wav`),
+ *   cleanly crossfading into steady balanced `idle.wav` (no double cry).
+ * - Equal-power multi-band crossfade across 4-7 real RPM loops per `on` / `off` load layer.
+ * - Real exhaust shift crackle/pops (`pop.wav`) on shifts and redline limiter cuts.
  */
 export class CarAudioEngine {
   private ctx: AudioContext | null = null;
-  private workletModulePromise: Promise<void> | null = null;
-  private workletModuleReady = false;
 
-  // Master mixer graph
-  private splitter: ChannelSplitterNode | null = null;
-  private workletNode: AudioWorkletNode | null = null;
-  private voiceExhaust: GainNode | null = null;
-  private voiceExhaustSide: GainNode | null = null;
-  private voiceIntake: GainNode | null = null;
-  private voiceIntakeSide: GainNode | null = null;
-  private voiceMech: GainNode | null = null;
-  private widthL: GainNode | null = null;
-  private widthR: GainNode | null = null;
-  private preDrive: GainNode | null = null;
-  private postDrive: GainNode | null = null;
-  private bodyFilter: BiquadFilterNode | null = null;
-  private lowShelf: BiquadFilterNode | null = null;
-  private highShelf: BiquadFilterNode | null = null;
-  private mixLowpass: BiquadFilterNode | null = null;
-  private presetOut: GainNode | null = null;
+  // Audio buffer cache keyed by URL
+  private bufferCache = new Map<string, AudioBuffer>();
+  private pendingFetches = new Map<string, Promise<AudioBuffer | null>>();
+
+  // Master audio bus
+  private engineBus: GainNode | null = null;
+  private engineCutGain: GainNode | null = null;
+  private engineLowShelf: BiquadFilterNode | null = null;
+  private engineLowpass: BiquadFilterNode | null = null;
+  private engineOutGain: GainNode | null = null;
   private eventsBus: GainNode | null = null;
   private masterVolume: GainNode | null = null;
   private mixerNodes: AudioNode[] = [];
 
-  // One-shot mechanical buffers (solenoid click, catch bark, shift crack, shutdown click/thud)
-  private oneShots: {
-    solenoid: AudioBuffer;
-    catchBark: AudioBuffer;
-    shiftCrack: AudioBuffer;
-    shutdownClick: AudioBuffer;
-    shutdownThud: AudioBuffer;
-  } | null = null;
+  // Active vehicle loop voices & one-shot start clip
+  private voiceSet: ActiveLoopVoiceSet | null = null;
+  private startSource: AudioBufferSourceNode | null = null;
+  private startGain: GainNode | null = null;
 
-  // Tire screech dual-resonant noise layer
+  // Tire screech dual-resonant noise layer (non-engine FX)
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
   private tireFilterA: BiquadFilterNode | null = null;
@@ -833,15 +797,26 @@ export class CarAudioEngine {
   private tireGain: GainNode | null = null;
 
   private profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6';
-  private idleRpm = 780;
-  private redlineRpm = 7200;
+  private clips: VehicleAudioClips = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips;
+  private idleRpm = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.idleRpm;
+  private redlineRpm = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.redlineRpm;
+  private activeClipKey = buildClipKey(
+    'bmw_m2_cs_s58_i6',
+    ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips,
+  );
+  private profileLoadSeq = 0;
 
   private prevIgnition: EngineIgnitionState = 'off';
   private smoothedLoad = 0;
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
-  private pendingStartSeq: 'none' | 'crank' | 'run' = 'none';
-  private mountingNode = false;
+
+  // Startup sequencing state (ensures crisp single crank+bark -> balanced idle)
+  private startSeqStartedAt = -1;
+  private pendingStartPlay = false;
+  private pendingStartRequestedMs = 0;
+  private startupComplete = false;
+  private mountRequested = false;
 
   private initialized = false;
   private muted = false;
@@ -885,349 +860,164 @@ export class CarAudioEngine {
     if (!this.initialized) {
       this.initialized = true;
       this.buildMixerGraph(this.ctx);
-      this.oneShots = this.buildOneShotBuffers(this.ctx);
       this.tireNoiseBuffer = this.buildTireNoiseBuffer(this.ctx);
       this.ensureTireVoice(this.ctx);
     }
 
-    if (this.ctx.audioWorklet && !this.workletModulePromise) {
-      this.workletModulePromise = this.ctx.audioWorklet
-        .addModule('/audio/engine-worklet.js')
-        .then(() => {
-          this.workletModuleReady = true;
-          // If ignition already started while module loaded (~5ms), mount worklet immediately!
-          if (this.prevIgnition !== 'off' && !this.workletNode) {
-            this.mountWorkletNode();
-          }
-        })
-        .catch((err) => {
-          console.error('[carAudioEngine] Failed to load engine AudioWorklet:', err);
-          this.workletModulePromise = null;
-        });
-    }
-
-    if (this.workletModulePromise && !this.workletModuleReady) {
-      await this.workletModulePromise;
-    }
+    await this.preloadActiveProfileBuffers(this.profileLoadSeq);
   }
 
   public isStartReady(): boolean {
-    return (
+    return Boolean(
       this.initialized &&
-      this.workletModuleReady &&
-      Boolean(this.ctx) &&
-      this.ctx?.state === 'running'
+        this.ctx &&
+        this.ctx.state === 'running' &&
+        this.bufferCache.has(this.clips.start),
     );
   }
 
+  private async fetchAndDecode(url: string): Promise<AudioBuffer | null> {
+    if (!url || !this.ctx) return null;
+    const cached = this.bufferCache.get(url);
+    if (cached) return cached;
+
+    const inflight = this.pendingFetches.get(url);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const ab = await res.arrayBuffer();
+        if (!this.ctx || this.ctx.state === 'closed') return null;
+        const decoded = await this.ctx.decodeAudioData(ab);
+        this.bufferCache.set(url, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.pendingFetches.delete(url);
+      }
+    })();
+
+    this.pendingFetches.set(url, task);
+    return task;
+  }
+
+  private async preloadActiveProfileBuffers(seq: number): Promise<void> {
+    if (!this.ctx) return;
+    const clipsSnapshot = this.clips;
+    const keySnapshot = this.activeClipKey;
+    const { onLoops, offLoops } = resolveLoopClips(clipsSnapshot);
+
+    const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
+    if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
+    if (clipsSnapshot.limiter) urls.add(clipsSnapshot.limiter);
+    for (const l of onLoops) urls.add(l.url);
+    for (const l of offLoops) urls.add(l.url);
+
+    // Fetch start + idle first so ignition is instant even on slow connections
+    await Promise.all([
+      this.fetchAndDecode(clipsSnapshot.start),
+      this.fetchAndDecode(clipsSnapshot.idle),
+    ]);
+
+    if (seq === this.profileLoadSeq && this.pendingStartPlay && this.prevIgnition !== 'off') {
+      this.tryTriggerPendingStart();
+    }
+
+    await Promise.all(Array.from(urls).map((u) => this.fetchAndDecode(u)));
+
+    if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
+      return;
+    }
+
+    if (this.mountRequested || this.prevIgnition !== 'off') {
+      this.mountLoopVoices();
+    }
+  }
+
   private buildMixerGraph(ctx: AudioContext): void {
-    const { mixer: M } = buildWorkletConfigForProfile(this.profile);
+    const engineBus = ctx.createGain();
+    engineBus.gain.value = 1.0;
 
-    const splitter = ctx.createChannelSplitter(5);
-    const mono = <T extends AudioNode>(n: T): T => {
-      n.channelCount = 1;
-      n.channelCountMode = 'explicit';
-      return n;
-    };
+    const engineCutGain = ctx.createGain();
+    engineCutGain.gain.value = 1.0;
 
-    const midBus = mono(ctx.createGain());
-    const sideBus = mono(ctx.createGain());
-    midBus.gain.value = 0.42;
-    sideBus.gain.value = 0.42;
+    const engineLowShelf = ctx.createBiquadFilter();
+    engineLowShelf.type = 'lowshelf';
+    engineLowShelf.frequency.value = 105;
+    engineLowShelf.gain.value = 1.6;
 
-    const voiceExhaust = mono(ctx.createGain());
-    const voiceExhaustSide = mono(ctx.createGain());
-    const voiceIntake = mono(ctx.createGain());
-    const voiceIntakeSide = mono(ctx.createGain());
-    const voiceMech = mono(ctx.createGain());
+    const engineLowpass = ctx.createBiquadFilter();
+    engineLowpass.type = 'lowpass';
+    engineLowpass.frequency.value = 14000;
+    engineLowpass.Q.value = 0.65;
 
-    splitter.connect(voiceExhaust, 0);
-    splitter.connect(voiceExhaustSide, 1);
-    splitter.connect(voiceIntake, 2);
-    splitter.connect(voiceIntakeSide, 3);
-    splitter.connect(voiceMech, 4);
+    const engineOutGain = ctx.createGain();
+    engineOutGain.gain.value = 1.0;
 
-    voiceExhaust.connect(midBus);
-    voiceIntake.connect(midBus);
-    voiceMech.connect(midBus);
-    voiceExhaustSide.connect(sideBus);
-    voiceIntakeSide.connect(sideBus);
+    const startGain = ctx.createGain();
+    startGain.gain.value = 1.0;
 
-    const widthL = mono(ctx.createGain());
-    const widthR = mono(ctx.createGain());
-    const busL = mono(ctx.createGain());
-    const busR = mono(ctx.createGain());
-    sideBus.connect(widthL).connect(busL);
-    sideBus.connect(widthR).connect(busR);
-    midBus.connect(busL);
-    midBus.connect(busR);
+    engineBus
+      .connect(engineCutGain)
+      .connect(engineLowShelf)
+      .connect(engineLowpass)
+      .connect(engineOutGain);
 
-    const merger = ctx.createChannelMerger(2);
-    busL.connect(merger, 0, 0);
-    busR.connect(merger, 0, 1);
-
-    const preDrive = ctx.createGain();
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = makeDriveCurve(6, 0.12);
-    shaper.oversample = '2x';
-    const postDrive = ctx.createGain();
-
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 20;
-    hp.Q.value = Math.SQRT1_2;
-
-    const bodyFilter = ctx.createBiquadFilter();
-    bodyFilter.type = 'peaking';
-    bodyFilter.frequency.value = M.bodyHz;
-    bodyFilter.Q.value = 1.0;
-    bodyFilter.gain.value = M.bodyGainDb;
-
-    const lowShelf = ctx.createBiquadFilter();
-    lowShelf.type = 'lowshelf';
-    const highShelf = ctx.createBiquadFilter();
-    highShelf.type = 'highshelf';
-    const mixLowpass = ctx.createBiquadFilter();
-    mixLowpass.type = 'lowpass';
-    mixLowpass.Q.value = 0.7;
-
-    const presetOut = ctx.createGain();
-    merger
-      .connect(preDrive)
-      .connect(shaper)
-      .connect(postDrive)
-      .connect(hp)
-      .connect(bodyFilter)
-      .connect(lowShelf)
-      .connect(highShelf)
-      .connect(mixLowpass)
-      .connect(presetOut);
+    startGain.connect(engineOutGain);
 
     const eventsBus = ctx.createGain();
-    eventsBus.gain.value = 0.82;
+    eventsBus.gain.value = 0.85;
 
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -11;
+    comp.threshold.value = -10;
     comp.knee.value = 8;
-    comp.ratio.value = 2.6;
+    comp.ratio.value = 2.4;
     comp.attack.value = 0.006;
-    comp.release.value = 0.16;
+    comp.release.value = 0.14;
 
     const lim = ctx.createDynamicsCompressor();
-    lim.threshold.value = -4;
+    lim.threshold.value = -3;
     lim.knee.value = 0;
-    lim.ratio.value = 20;
+    lim.ratio.value = 18;
     lim.attack.value = 0.001;
-    lim.release.value = 0.05;
+    lim.release.value = 0.04;
 
     const ceiling = ctx.createWaveShaper();
-    ceiling.curve = makeCeilingCurve(0.891, 0.75);
+    ceiling.curve = makeCeilingCurve(0.891, 0.78);
     ceiling.oversample = 'none';
 
     const masterVolume = ctx.createGain();
-    masterVolume.gain.value = this.muted ? 0 : 0.85;
+    masterVolume.gain.value = this.muted ? 0 : 0.90;
 
-    presetOut.connect(comp);
+    engineOutGain.connect(comp);
     eventsBus.connect(comp);
     comp.connect(lim).connect(ceiling).connect(masterVolume).connect(ctx.destination);
 
-    this.splitter = splitter;
-    this.voiceExhaust = voiceExhaust;
-    this.voiceExhaustSide = voiceExhaustSide;
-    this.voiceIntake = voiceIntake;
-    this.voiceIntakeSide = voiceIntakeSide;
-    this.voiceMech = voiceMech;
-    this.widthL = widthL;
-    this.widthR = widthR;
-    this.preDrive = preDrive;
-    this.postDrive = postDrive;
-    this.bodyFilter = bodyFilter;
-    this.lowShelf = lowShelf;
-    this.highShelf = highShelf;
-    this.mixLowpass = mixLowpass;
-    this.presetOut = presetOut;
+    this.engineBus = engineBus;
+    this.engineCutGain = engineCutGain;
+    this.engineLowShelf = engineLowShelf;
+    this.engineLowpass = engineLowpass;
+    this.engineOutGain = engineOutGain;
+    this.startGain = startGain;
     this.eventsBus = eventsBus;
     this.masterVolume = masterVolume;
 
     this.mixerNodes = [
-      splitter,
-      midBus,
-      sideBus,
-      voiceExhaust,
-      voiceExhaustSide,
-      voiceIntake,
-      voiceIntakeSide,
-      voiceMech,
-      widthL,
-      widthR,
-      busL,
-      busR,
-      merger,
-      preDrive,
-      shaper,
-      postDrive,
-      hp,
-      bodyFilter,
-      lowShelf,
-      highShelf,
-      mixLowpass,
-      presetOut,
+      engineBus,
+      engineCutGain,
+      engineLowShelf,
+      engineLowpass,
+      engineOutGain,
+      startGain,
       eventsBus,
       comp,
       lim,
       ceiling,
       masterVolume,
     ];
-
-    this.applyMixerSpec(M, ctx.currentTime, true);
-  }
-
-  private applyMixerSpec(M: MixerProfileSpec, when: number, immediate = false): void {
-    if (
-      !this.ctx ||
-      !this.voiceExhaust ||
-      !this.voiceExhaustSide ||
-      !this.voiceIntake ||
-      !this.voiceIntakeSide ||
-      !this.voiceMech ||
-      !this.widthL ||
-      !this.widthR ||
-      !this.bodyFilter ||
-      !this.lowShelf ||
-      !this.highShelf ||
-      !this.mixLowpass ||
-      !this.presetOut ||
-      !this.preDrive ||
-      !this.postDrive
-    ) {
-      return;
-    }
-    const setParam = (p: AudioParam, val: number, tau = 0.05) => {
-      if (immediate) p.setValueAtTime(val, when);
-      else p.setTargetAtTime(val, when, tau);
-    };
-    setParam(this.voiceExhaust.gain, M.exhaust);
-    setParam(this.voiceExhaustSide.gain, M.exhaust);
-    setParam(this.voiceIntake.gain, M.intake);
-    setParam(this.voiceIntakeSide.gain, M.intake);
-    setParam(this.voiceMech.gain, M.mech);
-    setParam(this.widthL.gain, M.width);
-    setParam(this.widthR.gain, -M.width);
-    this.bodyFilter.frequency.setValueAtTime(M.bodyHz, when);
-    setParam(this.bodyFilter.gain, M.bodyGainDb);
-    this.lowShelf.frequency.setValueAtTime(M.lowShelf.hz, when);
-    setParam(this.lowShelf.gain, M.lowShelf.gainDb);
-    this.highShelf.frequency.setValueAtTime(M.highShelf.hz, when);
-    setParam(this.highShelf.gain, M.highShelf.gainDb);
-    setParam(this.mixLowpass.frequency, M.lowpassHz);
-    setParam(this.presetOut.gain, M.outputGain);
-    if (immediate) {
-      const ref = 0.3;
-      this.preDrive.gain.setValueAtTime(1 / 6, when);
-      this.postDrive.gain.setValueAtTime((6 * ref) / saturator(ref, 0.12), when);
-    }
-  }
-
-  private buildOneShotBuffers(ctx: AudioContext) {
-    const sr = ctx.sampleRate;
-    const rand = rng(0x911 ^ 0xe7e7);
-    const makeBuf = (lengthS: number, fill: (d: Float32Array) => void) => {
-      const buf = ctx.createBuffer(1, Math.max(1, Math.round(lengthS * sr)), sr);
-      fill(buf.getChannelData(0));
-      return buf;
-    };
-    const noiseBurst = (d: Float32Array, decayS: number) => {
-      const k = Math.exp(-1 / (decayS * sr));
-      let env = 1;
-      for (let i = 0; i < d.length; i++) {
-        d[i] = (rand() * 2 - 1) * env;
-        env *= k;
-      }
-    };
-
-    const solenoid = makeBuf(0.028, (d) => {
-      noiseBurst(d, 0.005);
-      const off = Math.round(0.010 * sr);
-      const k = Math.exp(-1 / (0.005 * sr));
-      let env = 0.55;
-      for (let i = off; i < d.length; i++) {
-        d[i] += (rand() * 2 - 1) * env;
-        env *= k;
-      }
-      bandpassInPlace(d, sr, 1450, 1.6);
-      applyFades(d, sr);
-      normalizeInPlace(d, 0.11);
-    });
-
-    const shutdownClick = makeBuf(0.03, (d) => {
-      noiseBurst(d, 0.005);
-      bandpassInPlace(d, sr, 1800, 2);
-      applyFades(d, sr);
-      normalizeInPlace(d, 0.14);
-    });
-
-    const shiftCrack = makeBuf(0.055, (d) => {
-      noiseBurst(d, 0.012);
-      bandpassInPlace(d, sr, 1400, 1.2);
-      applyFades(d, sr);
-      normalizeInPlace(d, 0.18);
-    });
-
-    const catchBark = makeBuf(0.22, (d) => {
-      const noise = new Float32Array(d.length);
-      noiseBurst(noise, 0.06);
-      lowpass1InPlace(noise, sr, 850);
-      lowpass1InPlace(noise, sr, 850);
-      const k = Math.exp(-1 / (0.06 * sr));
-      let env = 1;
-      for (let i = 0; i < d.length; i++) {
-        d[i] = env * Math.sin((2 * Math.PI * 56 * i) / sr) + 0.6 * 4 * noise[i];
-        env *= k;
-      }
-      applyFades(d, sr);
-      normalizeInPlace(d, 0.52);
-    });
-
-    const shutdownThud = makeBuf(0.35, (d) => {
-      const k = Math.exp(-1 / (0.09 * sr));
-      let env = 1;
-      for (let i = 0; i < d.length; i++) {
-        const f = 38 * (1 - (0.2 * i) / d.length);
-        d[i] = env * Math.sin((2 * Math.PI * f * i) / sr);
-        env *= k;
-      }
-      applyFades(d, sr);
-      normalizeInPlace(d, 0.32);
-    });
-
-    return { solenoid, catchBark, shiftCrack, shutdownClick, shutdownThud };
-  }
-
-  private playOneShot(
-    kind: 'solenoid' | 'catchBark' | 'shiftCrack' | 'shutdownClick' | 'shutdownThud',
-    whenOffsetS = 0,
-    gain = 1,
-  ): void {
-    if (!this.ctx || !this.eventsBus || !this.oneShots || this.muted || this.suspendedByVisibility) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.oneShots[kind];
-    let dest: AudioNode = src;
-    if (gain !== 1) {
-      const g = this.ctx.createGain();
-      g.gain.value = gain;
-      src.connect(g);
-      dest = g;
-    }
-    dest.connect(this.eventsBus);
-    src.onended = () => {
-      try {
-        src.disconnect();
-        if (dest !== src) dest.disconnect();
-      } catch {
-        // Ignore
-      }
-    };
-    src.start(this.ctx.currentTime + Math.max(0, whenOffsetS));
   }
 
   private buildTireNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -1281,50 +1071,235 @@ export class CarAudioEngine {
     this.tireGain = tireGain;
   }
 
-  private disposeWorkletNode(): void {
-    if (!this.workletNode) return;
+  private disposeLoopVoices(): void {
+    if (!this.voiceSet) return;
+    const allVoices: LoopVoice[] = [
+      ...(this.voiceSet.idle ? [this.voiceSet.idle] : []),
+      ...this.voiceSet.on,
+      ...this.voiceSet.off,
+      ...(this.voiceSet.limiter ? [this.voiceSet.limiter] : []),
+    ];
+    for (const v of allVoices) {
+      try {
+        v.src.stop();
+        v.src.disconnect();
+        v.gain.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+    this.voiceSet = null;
+  }
+
+  private stopStartClip(immediate = true): void {
+    if (!this.startSource) return;
+    const src = this.startSource;
+    this.startSource = null;
+    if (immediate || !this.ctx || !this.startGain) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.startGain.gain.setTargetAtTime(0, now, 0.04);
     try {
-      this.workletNode.disconnect();
+      src.stop(now + 0.2);
     } catch {
       // Ignore
     }
-    this.workletNode = null;
   }
 
-  private mountWorkletNode(): void {
-    if (!this.ctx || !this.splitter || !this.workletModuleReady || this.mountingNode) return;
-    this.mountingNode = true;
-    try {
-      this.disposeWorkletNode();
-      const { worklet, mixer } = buildWorkletConfigForProfile(this.profile);
-      const effectiveConfig: EngineWorkletConfig = {
-        ...worklet,
-        redlineRpm: Math.max(worklet.redlineRpm, this.redlineRpm),
-      };
-      this.applyMixerSpec(mixer, this.ctx.currentTime, false);
+  private createLoopVoice(
+    url: string,
+    rpm: number,
+    offsetFraction: number,
+  ): LoopVoice | null {
+    if (!this.ctx || !this.engineBus) return null;
+    const buf = this.bufferCache.get(url);
+    if (!buf) return null;
 
-      const node = new AudioWorkletNode(this.ctx, 'car-combustion-engine', {
-        numberOfInputs: 0,
-        numberOfOutputs: 1,
-        outputChannelCount: [5],
-        processorOptions: {
-          config: effectiveConfig,
-          seed: effectiveConfig.seed,
-        },
-      });
-      node.connect(this.splitter);
-      this.workletNode = node;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
 
-      if (this.pendingStartSeq === 'crank') {
-        this.pendingStartSeq = 'none';
-        this.playOneShot('solenoid', 0);
-      } else if (this.pendingStartSeq === 'run') {
-        this.pendingStartSeq = 'none';
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0, now);
+
+    src.connect(gain);
+    gain.connect(this.engineBus);
+
+    const startOffset =
+      buf.duration > 0.05 ? (offsetFraction * buf.duration) % buf.duration : 0;
+    src.start(now, startOffset);
+
+    return {
+      rpm,
+      url,
+      src,
+      gain,
+      lastGain: 0,
+      dormant: true,
+    };
+  }
+
+  private mountLoopVoices(): void {
+    if (!this.ctx || !this.engineBus) return;
+    if (this.voiceSet && this.voiceSet.clipKey === this.activeClipKey) {
+      return;
+    }
+
+    this.disposeLoopVoices();
+    const { onLoops, offLoops, idleRpm } = resolveLoopClips(this.clips);
+
+    const idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
+    const on: LoopVoice[] = [];
+    onLoops.forEach((l, i) => {
+      const v = this.createLoopVoice(l.url, l.rpm, ((i * 0.23) + 0.07) % 1);
+      if (v) on.push(v);
+    });
+    const off: LoopVoice[] = [];
+    offLoops.forEach((l, i) => {
+      const v = this.createLoopVoice(l.url, l.rpm, ((i * 0.29) + 0.13) % 1);
+      if (v) off.push(v);
+    });
+    const limiter = this.clips.limiter
+      ? this.createLoopVoice(this.clips.limiter, Math.max(5000, this.redlineRpm - 100), 0.11)
+      : null;
+
+    if (!idle && on.length === 0 && off.length === 0) return;
+
+    this.voiceSet = {
+      clipKey: this.activeClipKey,
+      idle,
+      on,
+      off,
+      limiter,
+    };
+  }
+
+  private tryTriggerPendingStart(): void {
+    if (!this.ctx || !this.startGain || !this.pendingStartPlay) return;
+    const buf = this.bufferCache.get(this.clips.start);
+    if (!buf) return;
+
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const elapsedSec = Math.max(0, (nowPerf - this.pendingStartRequestedMs) / 1000);
+    if (elapsedSec > 1.2) {
+      this.pendingStartPlay = false;
+      return;
+    }
+
+    const offset = clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.45));
+    this.playStartBuffer(buf, offset);
+    this.pendingStartPlay = false;
+  }
+
+  private playStartBuffer(buf: AudioBuffer, offsetSec = 0): void {
+    if (!this.ctx || !this.startGain) return;
+    this.stopStartClip(true);
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = false;
+    src.connect(this.startGain);
+
+    this.startGain.gain.cancelScheduledValues(now);
+    this.startGain.gain.setValueAtTime(1.0, now);
+
+    src.onended = () => {
+      if (this.startSource === src) {
+        this.startSource = null;
       }
-    } catch (err) {
-      console.error('[carAudioEngine] Failed to instantiate AudioWorkletNode:', err);
-    } finally {
-      this.mountingNode = false;
+      try {
+        src.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
+
+    src.start(now, clampNumber(offsetSec, 0, Math.max(0, buf.duration - 0.05)));
+    this.startSource = src;
+    this.startSeqStartedAt = now - offsetSec;
+  }
+
+  private beginStartupSequence(): void {
+    if (!this.ctx) return;
+    this.startupComplete = false;
+    this.smoothedLoad = 0;
+    this.silenceAllVoices(0.015);
+
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.pendingStartRequestedMs = nowPerf;
+    const startBuf = this.bufferCache.get(this.clips.start);
+    if (startBuf) {
+      this.pendingStartPlay = false;
+      this.playStartBuffer(startBuf, 0);
+    } else {
+      this.pendingStartPlay = true;
+      this.startSeqStartedAt = this.ctx.currentTime;
+      void this.preloadActiveProfileBuffers(this.profileLoadSeq);
+    }
+  }
+
+  private applyVoiceTarget(
+    voice: LoopVoice | null,
+    targetGain: number,
+    playbackRate: number,
+    now: number,
+    tau = 0.022,
+  ): void {
+    if (!voice) return;
+    if (targetGain <= 0.0003) {
+      if (!voice.dormant) {
+        voice.gain.gain.setTargetAtTime(0, now, 0.018);
+        voice.lastGain = 0;
+        voice.dormant = true;
+      }
+      return;
+    }
+
+    if (voice.dormant) {
+      voice.src.playbackRate.setValueAtTime(playbackRate, now);
+      voice.dormant = false;
+    } else {
+      voice.src.playbackRate.setTargetAtTime(playbackRate, now, 0.018);
+    }
+
+    if (Math.abs(targetGain - voice.lastGain) > 0.0015 || voice.lastGain === 0) {
+      voice.gain.gain.setTargetAtTime(targetGain, now, tau);
+      voice.lastGain = targetGain;
+    }
+  }
+
+  private silenceAllVoices(tau = 0.03): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.voiceSet) {
+      const all: LoopVoice[] = [
+        ...(this.voiceSet.idle ? [this.voiceSet.idle] : []),
+        ...this.voiceSet.on,
+        ...this.voiceSet.off,
+        ...(this.voiceSet.limiter ? [this.voiceSet.limiter] : []),
+      ];
+      for (const v of all) {
+        if (!v.dormant || v.lastGain > 0) {
+          v.gain.gain.setTargetAtTime(0, now, tau);
+          v.lastGain = 0;
+          v.dormant = true;
+        }
+      }
+    }
+    if (this.engineCutGain) {
+      this.engineCutGain.gain.setTargetAtTime(1.0, now, 0.02);
+    }
+    if (this.tireGain) {
+      this.tireGain.gain.setTargetAtTime(0, now, 0.02);
     }
   }
 
@@ -1332,7 +1307,7 @@ export class CarAudioEngine {
     this.muted = muted;
     if (this.masterVolume && this.ctx) {
       this.masterVolume.gain.setTargetAtTime(
-        muted ? 0 : 0.85,
+        muted ? 0 : 0.90,
         this.ctx.currentTime,
         0.02,
       );
@@ -1347,7 +1322,7 @@ export class CarAudioEngine {
     this.suspendedByVisibility = hidden;
     if (!this.ctx) return;
     if (hidden) {
-      this.silenceEngineParams();
+      this.silenceAllVoices(0.015);
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
@@ -1358,36 +1333,27 @@ export class CarAudioEngine {
 
   public setProfile(
     profile: EngineSoundProfile,
-    _clips?: VehicleAudioClips,
+    clips?: VehicleAudioClips,
     rpmRange?: { idleRpm: number; redlineRpm: number },
   ): void {
-    const changed = this.profile !== profile;
-    this.profile = profile;
-    if (rpmRange) {
-      this.idleRpm = rpmRange.idleRpm;
-      this.redlineRpm = rpmRange.redlineRpm;
-    }
-    if (changed) {
-      this.disposeWorkletNode();
-      if (this.ctx && this.workletModuleReady && this.prevIgnition !== 'off') {
-        this.mountWorkletNode();
-      }
-    }
-  }
+    const resolvedClips = clips ?? ENGINE_SOUND_PACKS[profile].clips;
+    const nextKey = buildClipKey(profile, resolvedClips);
+    const changed = nextKey !== this.activeClipKey || this.profile !== profile;
 
-  private silenceEngineParams(): void {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    if (this.workletNode) {
-      const p = this.workletNode.parameters;
-      p.get('combustion')?.setTargetAtTime(0, now, 0.015);
-      p.get('starter')?.setTargetAtTime(0, now, 0.015);
-      p.get('load')?.setTargetAtTime(0, now, 0.02);
-      p.get('cut')?.setTargetAtTime(0, now, 0.01);
-      p.get('rpm')?.setTargetAtTime(0, now, 0.04);
-    }
-    if (this.tireGain) {
-      this.tireGain.gain.setTargetAtTime(0, now, 0.02);
+    this.profile = profile;
+    this.clips = resolvedClips;
+    const packMeta = ENGINE_SOUND_PACKS[profile];
+    this.idleRpm = rpmRange?.idleRpm ?? packMeta.idleRpm;
+    this.redlineRpm = rpmRange?.redlineRpm ?? packMeta.redlineRpm;
+
+    if (changed) {
+      this.activeClipKey = nextKey;
+      this.profileLoadSeq += 1;
+      this.stopStartClip(true);
+      this.disposeLoopVoices();
+      if (this.ctx) {
+        void this.preloadActiveProfileBuffers(this.profileLoadSeq);
+      }
     }
   }
 
@@ -1418,84 +1384,164 @@ export class CarAudioEngine {
     } = params;
 
     if (ignition === 'off' || garageSoftMode) {
-      if (this.prevIgnition === 'running' && !garageSoftMode) {
-        this.playOneShot('shutdownClick', 0);
-        this.playOneShot('shutdownThud', 0.42);
+      if (this.prevIgnition !== 'off') {
+        this.stopStartClip(false);
+        this.silenceAllVoices(0.045);
       }
-      this.silenceEngineParams();
       this.prevIgnition = 'off';
-      this.pendingStartSeq = 'none';
+      this.pendingStartPlay = false;
+      this.startupComplete = false;
       this.smoothedLoad = 0;
       return;
     }
 
-    if (this.workletModuleReady && !this.workletNode) {
-      this.mountWorkletNode();
+    this.mountRequested = true;
+    if (!this.voiceSet || this.voiceSet.clipKey !== this.activeClipKey) {
+      this.mountLoopVoices();
     }
 
     if (ignition === 'cranking') {
       if (this.prevIgnition !== 'cranking') {
-        if (this.workletNode) {
-          this.playOneShot('solenoid', 0);
-          this.pendingStartSeq = 'none';
-        } else {
-          this.pendingStartSeq = 'crank';
-        }
+        this.beginStartupSequence();
       }
       this.prevIgnition = 'cranking';
-      if (this.workletNode) {
-        const p = this.workletNode.parameters;
-        p.get('rpm')?.setTargetAtTime(clamp(rpm || 230, 160, 380), now, 0.012);
-        p.get('load')?.setTargetAtTime(0.24, now, 0.02);
-        p.get('combustion')?.setTargetAtTime(0, now, 0.010);
-        p.get('starter')?.setTargetAtTime(1, now, 0.010);
-        p.get('cut')?.setTargetAtTime(0, now, 0.004);
-      }
+      // Keep running loops strictly muted while real starter crank in start.wav plays
+      this.silenceAllVoices(0.012);
       return;
     }
 
-    // Running state: let the physical crank-to-catch RPM surge drive the single unified bark (zero separate catchBark overlap)
-    if (this.prevIgnition !== 'running') {
-      this.pendingStartSeq = 'none';
+    // Running state
+    if (this.prevIgnition === 'off') {
+      // Edge case if jumped directly from 'off' -> 'running': treat startup as ready immediately
+      this.startupComplete = true;
     }
     this.prevIgnition = 'running';
 
-    if (!this.workletNode) return;
+    const loadInput = clampNumber(throttle, 0, 1);
+    const elapsedStart =
+      this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
 
-    const safeRpm = clamp(rpm, Math.min(200, this.idleRpm * 0.85), this.redlineRpm + 200);
-    const loadInput = clamp(throttle, 0, 1);
+    // During startup settling tail (before user presses throttle):
+    // Let start.wav's single real catch bark play cleanly and fade seamlessly into calm idle.wav
+    if (!this.startupComplete) {
+      if (loadInput >= 0.05 || elapsedStart >= 1.48) {
+        this.startupComplete = true;
+        if (loadInput >= 0.05 && this.startGain) {
+          this.startGain.gain.setTargetAtTime(0, now, 0.07);
+        }
+      } else {
+        const idleFade =
+          elapsedStart <= 0.72
+            ? 0
+            : Math.sin(clampNumber((elapsedStart - 0.72) / 0.62, 0, 1) * 0.5 * Math.PI);
+        if (this.voiceSet) {
+          this.applyVoiceTarget(this.voiceSet.idle, idleFade * 0.94, 1.0, now, 0.025);
+          for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
+          for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
+          this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
+        }
+        if (this.engineLowpass) {
+          this.engineLowpass.frequency.setTargetAtTime(4800, now, 0.05);
+        }
+        return;
+      }
+    }
+
+    if (!this.voiceSet) return;
+
+    const baseIdle = Math.max(500, this.idleRpm);
+    const safeRpm = clampNumber(rpm, baseIdle * 0.86, this.redlineRpm + 250);
     this.smoothedLoad +=
-      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.34 : 0.18);
+      (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.34 : 0.16);
 
-    const effectiveLoad = clamp(
-      this.smoothedLoad * (inGear ? 1.0 : 0.92) + (sportMode ? 0.05 : 0),
-      0,
-      1,
-    );
+    const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
+    const isCalmIdle =
+      safeRpm <= baseIdle + 160 && loadInput < 0.03 && this.smoothedLoad < 0.05;
 
+    if (isCalmIdle) {
+      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.88, 1.18);
+      this.applyVoiceTarget(this.voiceSet.idle, 0.94, idleRate, now, 0.03);
+      for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
+      for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
+      this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
+    } else {
+      const firstBandRpm = this.voiceSet.on[0]?.rpm ?? 1600;
+      const [driveWeight, idleWeight] = equalPowerCrossfade(
+        safeRpm,
+        baseIdle + 160,
+        Math.max(baseIdle + 620, firstBandRpm - 100),
+      );
+
+      const effectiveLoad = clampNumber(
+        Math.pow(
+          clampNumber(
+            this.smoothedLoad * (inGear ? 1.0 : 0.94) + (sportMode ? 0.04 : 0),
+            0,
+            1,
+          ),
+          0.74,
+        ),
+        0,
+        1,
+      );
+      const loadMix = computeLoadWeights(effectiveLoad);
+      const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
+      const offWeights = computeMultiBandWeights(safeRpm, this.voiceSet.off);
+
+      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.85, 1.45);
+      this.applyVoiceTarget(this.voiceSet.idle, idleWeight * 0.94, idleRate, now, 0.025);
+
+      for (let i = 0; i < this.voiceSet.on.length; i++) {
+        const v = this.voiceSet.on[i];
+        const w = driveWeight * loadMix.on * onWeights[i] * 0.98;
+        const rate = clampNumber(safeRpm / v.rpm, 0.65, 1.42);
+        this.applyVoiceTarget(v, w, rate, now, 0.02);
+      }
+
+      for (let i = 0; i < this.voiceSet.off.length; i++) {
+        const v = this.voiceSet.off[i];
+        const w = driveWeight * loadMix.off * offWeights[i] * 0.88;
+        const rate = clampNumber(safeRpm / v.rpm, 0.65, 1.42);
+        this.applyVoiceTarget(v, w, rate, now, 0.022);
+      }
+
+      const limiterWeight =
+        safeRpm >= this.redlineRpm - 200 && loadInput > 0.65
+          ? clampNumber((safeRpm - (this.redlineRpm - 200)) / 180, 0, 1) * 0.36
+          : 0;
+      if (this.voiceSet.limiter) {
+        const limRate = clampNumber(
+          safeRpm / Math.max(5000, this.redlineRpm - 100),
+          0.90,
+          1.08,
+        );
+        this.applyVoiceTarget(this.voiceSet.limiter, limiterWeight, limRate, now, 0.015);
+      }
+    }
+
+    // Brief ignition-cut gain pulse during shifts and at redline limiter
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const isShiftCut = nowMs < this.shiftCutUntilMs;
-    const isLimiter = safeRpm >= this.redlineRpm - 140 && loadInput > 0.72;
-    const cutVal = isShiftCut ? 0.92 : isLimiter ? 0.65 : 0;
+    const isLimiter = safeRpm >= this.redlineRpm - 160 && loadInput > 0.72;
+    const limiterPulse = isLimiter ? (Math.floor(now * 24) % 2 === 0 ? 0.42 : 1.0) : 1.0;
+    const targetCutGain = isShiftCut ? 0.34 : limiterPulse;
+    if (this.engineCutGain) {
+      this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, 0.008);
+    }
 
-    const p = this.workletNode.parameters;
-    p.get('rpm')?.setTargetAtTime(safeRpm, now, 0.010);
-    p.get('load')?.setTargetAtTime(effectiveLoad, now, 0.022);
-    p.get('combustion')?.setTargetAtTime(1, now, 0.010);
-    p.get('starter')?.setTargetAtTime(0, now, 0.012);
-    p.get('cut')?.setTargetAtTime(cutVal, now, 0.004);
-    p.get('twoStep')?.setTargetAtTime(isLimiter && sportMode ? 0.35 : 0, now, 0.01);
-
-    // Subtle harmonic warmth with RPM & load (never harsh waveshaper fuzz)
-    if (this.preDrive && this.postDrive && this.mixLowpass) {
-      const { mixer: M } = buildWorkletConfigForProfile(this.profile);
-      const rNorm = clamp(safeRpm / Math.max(4000, this.redlineRpm), 0, 1.05);
-      const d = 1 + 0.85 * M.drive * Math.pow(rNorm, 1.3) * (0.35 + 0.65 * effectiveLoad);
-      const ref = 0.3;
-      this.preDrive.gain.setTargetAtTime(d / 6, now, 0.03);
-      this.postDrive.gain.setTargetAtTime((6 * ref) / saturator(d * ref, 0.12), now, 0.03);
-      const lpBoost = sportMode ? M.lowpassHz * 1.12 : M.lowpassHz;
-      this.mixLowpass.frequency.setTargetAtTime(Math.min(16500, lpBoost), now, 0.05);
+    // Natural tonal opening with RPM and load
+    if (this.engineLowpass) {
+      const rpmNorm = clampNumber(
+        (safeRpm - baseIdle) / Math.max(1200, this.redlineRpm - baseIdle),
+        0,
+        1,
+      );
+      const lpHz =
+        4600 +
+        rpmNorm * 9200 +
+        this.smoothedLoad * 1800 +
+        (sportMode ? 700 : 0);
+      this.engineLowpass.frequency.setTargetAtTime(Math.min(16500, lpHz), now, 0.04);
     }
 
     // Tire screech proportional to real lateral/handbrake slip & speed
@@ -1509,16 +1555,38 @@ export class CarAudioEngine {
   }
 
   /**
-   * Brief DCT/exhaust shift crack + ignition cut blat (never a snare hiss!).
+   * Real recorded exhaust shift crack / overrun pop (`pop.wav`) with natural pitch variation.
    */
   public triggerShiftPop(intensity = 0.85): void {
-    if (!this.ctx || this.muted || this.suspendedByVisibility) return;
+    if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastPopMs < 200) return;
     this.lastPopMs = nowMs;
-    this.shiftCutUntilMs = nowMs + 68;
-    if (this.smoothedLoad > 0.35) {
-      this.playOneShot('shiftCrack', 0, clamp(intensity, 0.35, 1.0));
+    this.shiftCutUntilMs = nowMs + 64;
+
+    if (this.smoothedLoad > 0.28 || this.prevIgnition === 'running') {
+      const popBuf = this.clips.pop ? this.bufferCache.get(this.clips.pop) : null;
+      if (!popBuf) return;
+
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = popBuf;
+      src.playbackRate.setValueAtTime(0.92 + Math.random() * 0.16, now);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(clampNumber(intensity * 0.76, 0.25, 0.92), now);
+
+      src.connect(g);
+      g.connect(this.eventsBus);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+      src.start(now);
     }
   }
 
@@ -1628,8 +1696,9 @@ export class CarAudioEngine {
   }
 
   public dispose(): void {
-    this.silenceEngineParams();
-    this.disposeWorkletNode();
+    this.stopStartClip(true);
+    this.silenceAllVoices(0.01);
+    this.disposeLoopVoices();
     try {
       this.tireSrc?.stop();
       this.tireSrc?.disconnect();
@@ -1649,9 +1718,17 @@ export class CarAudioEngine {
       }
     }
     this.mixerNodes = [];
-    this.splitter = null;
+    this.engineBus = null;
+    this.engineCutGain = null;
+    this.engineLowShelf = null;
+    this.engineLowpass = null;
+    this.engineOutGain = null;
+    this.startGain = null;
     this.masterVolume = null;
     this.eventsBus = null;
+
+    this.bufferCache.clear();
+    this.pendingFetches.clear();
 
     try {
       if (this.ctx && this.ctx.state !== 'closed') {
@@ -1662,11 +1739,7 @@ export class CarAudioEngine {
     }
     this.ctx = null;
     this.initialized = false;
-    this.workletModuleReady = false;
-    this.workletModulePromise = null;
   }
 }
-
-void computeEngineStemMix;
 
 export const carAudioEngine = new CarAudioEngine();

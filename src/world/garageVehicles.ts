@@ -33,6 +33,8 @@ export interface EngineSoundPackMeta {
 function makeClipSet(
   folder: string,
   stemRpms: VehicleAudioClips['stemRpms'],
+  onRpms: readonly number[],
+  offRpms: readonly number[],
 ): VehicleAudioClips {
   const base = `/audio/vehicles/${folder}`;
   return {
@@ -44,6 +46,8 @@ function makeClipSet(
     offHigh: `${base}/off_high.wav`,
     limiter: `${base}/limiter.wav`,
     pop: `${base}/pop.wav`,
+    onLoops: onRpms.map((rpm) => ({ rpm, url: `${base}/on_${rpm}.wav` })),
+    offLoops: offRpms.map((rpm) => ({ rpm, url: `${base}/off_${rpm}.wav` })),
     stemRpms,
   };
 }
@@ -55,13 +59,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: '3.0L S58/S55 Inline-6 Exhaust',
     idleRpm: 780,
     redlineRpm: 7200,
-    clips: makeClipSet('bmw_m2_cs', {
-      idle: 780,
-      onLow: 2160,
-      onHigh: 4760,
-      offLow: 2100,
-      offHigh: 4760,
-    }),
+    clips: makeClipSet(
+      'bmw_m2_cs',
+      {
+        idle: 780,
+        onLow: 2200,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
+      },
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
+    ),
   },
   v8_amg: {
     id: 'v8_amg',
@@ -69,13 +78,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: '4.0L Twin-Turbo V8 Bark',
     idleRpm: 720,
     redlineRpm: 7000,
-    clips: makeClipSet('v8_amg', {
-      idle: 720,
-      onLow: 2100,
-      onHigh: 4650,
-      offLow: 2000,
-      offHigh: 4550,
-    }),
+    clips: makeClipSet(
+      'v8_amg',
+      {
+        idle: 720,
+        onLow: 2300,
+        onHigh: 5000,
+        offLow: 1700,
+        offHigh: 4800,
+      },
+      [1600, 2300, 3100, 4000, 5000, 6000, 6900],
+      [1700, 2600, 3600, 4800, 6200],
+    ),
   },
   v10_huracan: {
     id: 'v10_huracan',
@@ -83,13 +97,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: 'High-Revving Naturally Aspirated V10',
     idleRpm: 880,
     redlineRpm: 8500,
-    clips: makeClipSet('v10_huracan', {
-      idle: 880,
-      onLow: 2700,
-      onHigh: 5900,
-      offLow: 2550,
-      offHigh: 5750,
-    }),
+    clips: makeClipSet(
+      'v10_huracan',
+      {
+        idle: 880,
+        onLow: 3000,
+        onHigh: 6000,
+        offLow: 2600,
+        offHigh: 6200,
+      },
+      [2000, 3000, 4000, 5000, 6000, 7000, 8100],
+      [2600, 3600, 4800, 6200, 7400],
+    ),
   },
   v6_gtr: {
     id: 'v6_gtr',
@@ -97,13 +116,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: '3.8L VR38DETT Turbo V6',
     idleRpm: 800,
     redlineRpm: 7100,
-    clips: makeClipSet('v6_gtr', {
-      idle: 800,
-      onLow: 2300,
-      onHigh: 4950,
-      offLow: 2200,
-      offHigh: 4800,
-    }),
+    clips: makeClipSet(
+      'v6_gtr',
+      {
+        idle: 800,
+        onLow: 2300,
+        onHigh: 5000,
+        offLow: 1700,
+        offHigh: 4800,
+      },
+      [1600, 2300, 3100, 4000, 5000, 6000, 6800],
+      [1700, 2600, 3600, 4800, 6200],
+    ),
   },
   i4_turbo: {
     id: 'i4_turbo',
@@ -111,13 +135,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: '2.0L Turbocharged Hatchback/Sedan',
     idleRpm: 820,
     redlineRpm: 6800,
-    clips: makeClipSet('i4_turbo', {
-      idle: 820,
-      onLow: 2200,
-      onHigh: 4700,
-      offLow: 2150,
-      offHigh: 4600,
-    }),
+    clips: makeClipSet(
+      'i4_turbo',
+      {
+        idle: 820,
+        onLow: 2200,
+        onHigh: 5000,
+        offLow: 1700,
+        offHigh: 4800,
+      },
+      [1500, 2200, 3000, 4000, 5000, 6000, 6700],
+      [1700, 2600, 3600, 4800, 6200],
+    ),
   },
   flat6_gt: {
     id: 'flat6_gt',
@@ -125,13 +154,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: '3.8L Twin-Turbo Boxer-6',
     idleRpm: 820,
     redlineRpm: 7400,
-    clips: makeClipSet('flat6_gt', {
-      idle: 820,
-      onLow: 2350,
-      onHigh: 5150,
-      offLow: 2250,
-      offHigh: 5000,
-    }),
+    clips: makeClipSet(
+      'flat6_gt',
+      {
+        idle: 820,
+        onLow: 3000,
+        onHigh: 6000,
+        offLow: 2000,
+        offHigh: 6000,
+      },
+      [2000, 3000, 4000, 5000, 6000, 7000],
+      [2000, 3000, 4000, 5000, 6000, 7000],
+    ),
   },
   v8_supercharged: {
     id: 'v8_supercharged',
@@ -139,13 +173,18 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     shortDesc: '6.2L Hellcat Supercharged V8',
     idleRpm: 700,
     redlineRpm: 6500,
-    clips: makeClipSet('v8_supercharged', {
-      idle: 700,
-      onLow: 1950,
-      onHigh: 4350,
-      offLow: 1900,
-      offHigh: 4250,
-    }),
+    clips: makeClipSet(
+      'v8_supercharged',
+      {
+        idle: 700,
+        onLow: 2100,
+        onHigh: 4800,
+        offLow: 1800,
+        offHigh: 3600,
+      },
+      [1400, 2100, 2900, 3800, 4800, 5800, 6400],
+      [1800, 2700, 3600, 4600],
+    ),
   },
 };
 
