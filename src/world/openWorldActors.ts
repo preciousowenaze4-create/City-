@@ -110,9 +110,9 @@ export interface OpenWorldActorsHandle {
 
 const EMPTY_TRAFFIC: readonly TrafficDotInfo[] = [];
 
-// 8-speed transmission ratios + final drive
+// 8-speed transmission ratios + ratio-matched upshift speeds (km/h)
 const AUTO_GEAR_RATIOS = [3.65, 2.42, 1.72, 1.32, 1.05, 0.86, 0.72, 0.62];
-const AUTO_SHIFT_UP_KMH = [38, 72, 110, 152, 196, 238, 274];
+const AUTO_SHIFT_UP_KMH = [42, 65, 92, 124, 162, 205, 252];
 
 export async function createOpenWorldActors(options: {
   worldState: OpenWorldStateHandle;
@@ -424,10 +424,10 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 0.45;
+      carState.crankTimer = 0.50;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
-      carState.rpm = 300;
+      carState.rpm = 220;
     } else {
       carState.engineState = 'off';
       carState.crankTimer = 0;
@@ -554,14 +554,13 @@ export async function createOpenWorldActors(options: {
       dt,
     );
 
-    // 2. Ignition State Machine (instant starter crank -> single crisp catch flare -> calm running idle)
+    // 2. Ignition State Machine (cranking compression -> continuous physical catch surge -> calm running idle)
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
-      carState.rpm = damp(carState.rpm, 295 + Math.sin(elapsed * 30) * 28, 16, dt);
+      carState.rpm = damp(carState.rpm, 228, 16, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0.55;
-        carState.rpm = Math.min(phys.redlineRpm * 0.40, phys.idleRpm + 980);
+        carState.flareTimer = 0.72;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -921,9 +920,16 @@ export async function createOpenWorldActors(options: {
       carState.rpm = damp(carState.rpm, 0, 8, dt);
       carState.gearLabel = targetGearLabel;
     } else if (carState.engineState === 'running') {
-      const flareProgress = carState.flareTimer > 0 ? 1 - carState.flareTimer / 0.55 : 1;
+      // Two-phase catch flare: rapid 0..0.13s spin-up from cranking RPM -> smooth 0.13..0.72s settle to idle
+      const flareElapsed = carState.flareTimer > 0 ? 0.72 - carState.flareTimer : 1;
+      const inCatchSurge = carState.flareTimer > 0 && flareElapsed < 0.13;
+      const flarePeak = Math.min(phys.redlineRpm * 0.34, phys.idleRpm + 920) - phys.idleRpm;
       const flareBoost =
-        carState.flareTimer > 0 ? Math.pow(Math.max(0, 1 - flareProgress), 1.4) * 520 : 0;
+        carState.flareTimer > 0
+          ? inCatchSurge
+            ? flarePeak
+            : flarePeak * Math.pow(Math.max(0, 1 - (flareElapsed - 0.13) / 0.59), 1.45)
+          : 0;
       const engageDip = carState.gearEngageDipTimer > 0 ? -85 : 0;
       let targetRpm = phys.idleRpm + flareBoost + engageDip;
 
@@ -957,16 +963,15 @@ export async function createOpenWorldActors(options: {
           launchSlip +
           driftFlare;
       } else {
-        const lowK = activeGearNum === 1 ? 0 : AUTO_SHIFT_UP_KMH[activeGearNum - 2] * 0.64;
-        const highK =
-          activeGearNum <= AUTO_SHIFT_UP_KMH.length
+        const gearTopKmh =
+          (activeGearNum <= AUTO_SHIFT_UP_KMH.length
             ? AUTO_SHIFT_UP_KMH[activeGearNum - 1]
-            : phys.topSpeedKmh;
-        const frac = clamp((liveSpeedKmh - lowK) / Math.max(20, highK - lowK), 0, 1);
+            : phys.topSpeedKmh) * (touch.sportMode ? 1.12 : 1.0);
+        const frac = clamp(liveSpeedKmh / Math.max(24, gearTopKmh), 0, 1);
         const launchSlip =
           activeGearNum === 1
-            ? throttleInput * (1 - clamp(liveSpeedKmh / 18, 0, 1)) * 460
-            : throttleInput * 140;
+            ? throttleInput * (1 - clamp(liveSpeedKmh / 20, 0, 1)) * 460
+            : throttleInput * 120;
         const driftFlare = lateralSlideActive && throttleInput > 0.4 ? throttleInput * 750 : 0;
         targetRpm =
           phys.idleRpm +
@@ -975,13 +980,14 @@ export async function createOpenWorldActors(options: {
           frac * (phys.redlineRpm - phys.idleRpm - 480) +
           launchSlip +
           driftFlare +
-          (touch.sportMode && liveSpeedKmh > 6 ? 260 : 0);
+          (touch.sportMode && liveSpeedKmh > 6 ? 240 : 0);
       }
 
-      const rpmDampRate = targetRpm >= carState.rpm ? 12 : 6.0;
+      const rpmDampRate = inCatchSurge ? 24 : targetRpm >= carState.rpm ? 12 : 6.5;
+      const minRunRpm = inCatchSurge ? 200 : phys.idleRpm * 0.9;
       carState.rpm = damp(
         carState.rpm,
-        clamp(targetRpm, phys.idleRpm * 0.9, phys.redlineRpm),
+        clamp(targetRpm, minRunRpm, phys.redlineRpm),
         rpmDampRate,
         dt,
       );
@@ -1105,10 +1111,14 @@ export async function createOpenWorldActors(options: {
     }
 
     // 11. Drive Instant Multi-Cylinder Real Audio Engine
+    const catchLoad =
+      carState.engineState === 'running' && carState.flareTimer > 0.54
+        ? clamp((carState.flareTimer - 0.54) / 0.18, 0, 1) * 0.40
+        : 0;
     carAudioEngine.update({
       ignition: carState.engineState,
       rpm: carState.rpm,
-      throttle: throttleInput,
+      throttle: Math.max(throttleInput, catchLoad),
       speedKmh: liveSpeedKmh,
       slip: carState.slipRatio,
       garageSoftMode: false,

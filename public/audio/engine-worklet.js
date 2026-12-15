@@ -315,6 +315,10 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
     this.envTick.set(decayCoef(C.mech.tick.decayS, sr), decayCoef(C.mech.tick.attackS, sr));
     this.nOrders = C.mech.orders.length;
     this.starterPhase = 0;
+    this.starterMotorBp = new Svf();
+    this.starterGearBp = new Svf();
+    this.starterMotorBp.set(420, 2.2, sr);
+    this.starterGearBp.set(920, 2.6, sr);
 
     this.kA = decayCoef(C.pulse.attackS, sr);
     this.u = C.pulse.rarefaction;
@@ -348,6 +352,8 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
     this.envBov = new Env();
     if (T) {
       this.whooshBp = new Svf();
+      this.tWhineBp = new Svf();
+      this.tWhineBp.set(T.whine.hzLo, 4.2, sr);
       this.bovBp = new Svf();
       this.bovBp.set(T.bov.hzStart, T.bov.q, sr);
       this.envBov.set(decayCoef(T.bov.decayS, sr), decayCoef(T.bov.attackS, sr));
@@ -357,6 +363,10 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
     this.supercharger = !!C.supercharger;
     this.scPhase = 0;
     this.scInc = 0;
+    this.scBp = new Svf();
+    if (C.supercharger) {
+      this.scBp.set(C.supercharger.hzLo, 4.8, sr);
+    }
   }
 
   rand() {
@@ -443,7 +453,8 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
       const SC = C.supercharger;
       const scFreq = lerp(SC.hzLo, SC.hzHi, rpmN1);
       this.scInc = (TWO_PI * scFreq) / sr;
-      const scAmp = SC.level * Math.pow(rpmN1, 1.1) * (SC.loadMin + (1 - SC.loadMin) * load) * this.combS;
+      this.scBp.set(scFreq, 4.8, sr);
+      const scAmp = SC.level * Math.pow(rpmN1, 1.15) * (SC.loadMin + (1 - SC.loadMin) * load) * this.combS;
       this.setRamp(R_SCWHINE, scAmp);
     } else {
       this.setRamp(R_SCWHINE, 0);
@@ -453,8 +464,10 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
     const tl = this.turbo ? C.turbo.torqueLag : 0;
     const effLoad = Math.max(load * (1 - tl + tl * this.boost), idleFloor, P.minLoad);
     const rpmGain = lerp(P.rpmGainLo, P.rpmGainHi, rpmN1);
-    this.pulseAmp = Math.pow(effLoad, P.loadExponent) * rpmGain;
-    this.fullAmp = rpmGain;
+    // Compensate pulse RMS energy narrowing at higher firing frequencies so high-RPM pull stays full and present
+    const dutyComp = clamp(Math.sqrt(clamp((0.32 * T) / Math.max(td, 1e-4), 0.7, 2.2)), 0.85, 1.48);
+    this.pulseAmp = Math.pow(effLoad, P.loadExponent) * rpmGain * dutyComp;
+    this.fullAmp = rpmGain * dutyComp;
     this.jitDeg = lerp(C.jitter.timingDegLo, C.jitter.timingDegHi, rpmN1);
     this.jitGain = lerp(C.jitter.gainLo, C.jitter.gainHi, rpmN1);
     this.imbSpread = lerp(C.imbalance.gainLo, C.imbalance.gainHi, rpmN1);
@@ -537,10 +550,14 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
     this.sinceBurst += this.blockS;
 
     const St = C.starter;
-    this.thumpAmp = St.thumpGain * this.startS * (1 - this.combS);
-    this.whineInc = (rpm * St.whineOrder) / 60 / sr;
-    this.setRamp(R_WHINE, St.whineLevel * this.startS);
-    this.setRamp(R_WOBBLE, St.wobble * this.startS * (1 - this.combS));
+    const crankOnly = this.startS * (1 - this.combS);
+    this.thumpAmp = St.thumpGain * crankOnly;
+    const motorCenterHz = clamp((rpm * St.whineOrder) / 60, 220, 720);
+    this.whineInc = motorCenterHz / sr;
+    this.starterMotorBp.set(motorCenterHz * 0.85, 2.0, sr);
+    this.starterGearBp.set(motorCenterHz * 1.95, 2.8, sr);
+    this.setRamp(R_WHINE, St.whineLevel * crankOnly);
+    this.setRamp(R_WOBBLE, St.wobble * crankOnly);
 
     for (let i = 0; i < this.nRamps; i++) {
       if (this.firstBlock) this.rampCur[i] = this.rampTgt[i];
@@ -586,7 +603,9 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
 
     const W = T.whine;
     const H = T.whoosh;
-    this.tInc = (TWO_PI * lerp(W.hzLo, W.hzHi, this.shaft)) / this.sr;
+    const whineHz = lerp(W.hzLo, W.hzHi, this.shaft);
+    this.tInc = (TWO_PI * whineHz) / this.sr;
+    this.tWhineBp.set(whineHz, 4.2, this.sr);
     this.setRamp(R_TWHINE, W.level * Math.pow(this.shaft, 1.5) * (W.loadMin + (1 - W.loadMin) * load));
     this.whooshBp.set(lerp(H.hzLo, H.hzHi, this.shaft), H.q, this.sr);
     this.setRamp(R_TWHOOSH, H.level * this.boost);
@@ -625,8 +644,13 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
     }
     this.energyTarget = this.pulseAmp * this.combS * (this.cutS > 0.5 ? 0 : 1);
 
-    if (this.thumpAmp > 1e-5) this.envThump.add(this.thumpAmp * cg, frac);
-    this.envIntake.add(cg, frac);
+    if (this.thumpAmp > 1e-5) {
+      this.envThump.add(this.thumpAmp * cg, frac);
+      // Gentle intake manifold pumping during starter cranking
+      this.envIntake.add(0.45 * cg, frac);
+    } else {
+      this.envIntake.add(cg, frac);
+    }
     if (this.tickAmp > 0) this.envTick.add(this.tickAmp * cg, frac);
     this.tickAngle = this.theta + C.mech.tick.secondTickDeg;
 
@@ -793,7 +817,7 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
           powI[4] * rc[R_S6S] +
           powR[1] * rc[R_S15C] -
           powI[1] * rc[R_S15S]);
-      const thump = this.envThump.value();
+      const thump = this.envThump.value() * (0.7 + 0.3 * nT);
       const hollow = rc[R_HOLLOW];
       const pump = hollow > 1e-9 ? hollow * nT * (0.5 + 0.5 * powR[2]) : 0;
 
@@ -841,10 +865,9 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
         let tb = 0;
         let tbS = 0;
         if (this.turbo) {
-          this.tPhase += this.tInc;
-          if (this.tPhase > TWO_PI) this.tPhase -= TWO_PI;
+          // Aerodynamic turbo compressor rush & BOV flutter (zero artificial pure sine oscillators)
           const tw = rc[R_TWHINE];
-          if (tw > 1e-7) tb += tw * (Math.sin(this.tPhase) + this.C.turbo.whine.h2 * Math.sin(2 * this.tPhase));
+          if (tw > 1e-7) tb += tw * this.tWhineBp.bp(white2);
           const wh = rc[R_TWHOOSH];
           if (wh > 1e-7) tb += wh * this.whooshBp.bp(white2);
           const eb = this.envBov.value();
@@ -875,14 +898,22 @@ class CarCombustionProcessor extends AudioWorkletProcessor {
         if (scAmp > 1e-6) {
           this.scPhase += this.scInc;
           if (this.scPhase > TWO_PI) this.scPhase -= TWO_PI;
-          mech += scAmp * (Math.sin(this.scPhase) + 0.32 * Math.sin(2 * this.scPhase));
+          // Blend narrowband blower airflow with faint rotor harmonic rather than a raw sine tone
+          mech += scAmp * (0.75 * this.scBp.bp(white2) + 0.25 * Math.sin(this.scPhase));
         }
         const whine = rc[R_WHINE];
         if (whine > 1e-6) {
+          // Physical geared DC brushed starter motor: compression-modulated motor/gear noise + very faint mechanical hum
+          const compMod = 0.52 + 0.48 * clamp(0.5 + 0.5 * this.zr, 0, 1);
           this.starterPhase += this.whineInc * (rpmEff / Math.max(this.rpmS, 1));
           if (this.starterPhase >= 1) this.starterPhase -= 1;
           const sp = this.starterPhase * TWO_PI;
-          mech += whine * (Math.sin(sp) + St.whineHarmonic2 * Math.sin(2 * sp) + St.whineNoise * white * 10);
+          const motorBody =
+            this.starterMotorBp.bp(white) * 1.15 +
+            this.starterGearBp.bp(white2) * 0.72 +
+            0.12 * Math.sin(sp) +
+            St.whineNoise * white * 4;
+          mech += whine * compMod * motorBody;
         }
         chM[n] = this.dcMe.tick(mech);
       }

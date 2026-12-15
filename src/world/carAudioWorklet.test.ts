@@ -118,26 +118,32 @@ test('AudioWorklet engine produces clean cranking -> single catch -> steady idle
     }));
     assert.equal(offRes.rms, 0, `${profile} must be silent when ignition is off`);
 
-    // 2. Cranking (~0.45s = 169 blocks at 48kHz/128) -> immediate starter compression & motor whine
-    const crankRes = renderBlocks(proc, 169, () => ({
-      rpm: 300,
-      load: 0.22,
+    // 2. Cranking (~0.50s = 188 blocks at 48kHz/128) -> audible mechanical starter & compression chug, never louder than idle combustion
+    const crankRes = renderBlocks(proc, 188, () => ({
+      rpm: 228,
+      load: 0.24,
       cut: 0,
       combustion: 0,
       starter: 1,
       twoStep: 0,
     }));
     assert.ok(
-      crankRes.rms > 0.005 && crankRes.peak < 2.5,
+      crankRes.rms > 0.012 && crankRes.rms < 0.14 && crankRes.peak < 0.45,
       `${profile} cranking RMS=${crankRes.rms.toFixed(4)} peak=${crankRes.peak.toFixed(3)}`,
     );
 
-    // 3. Catch & steady idle (780 RPM, zero starter) -> clean running sound
+    // 3. Smooth crank-to-catch ramp -> steady idle (zero starter) -> clean running sound
     const idleRes = renderBlocks(proc, 375, (b) => {
-      const flare = b < 180 ? (1 - b / 180) * 900 : 0;
+      const t = b / 375;
+      const flare =
+        t < 0.08
+          ? -550 * (1 - t / 0.08) + 850 * (t / 0.08)
+          : t < 0.45
+            ? 850 * (1 - (t - 0.08) / 0.37)
+            : 0;
       return {
         rpm: 780 + flare,
-        load: 0,
+        load: t < 0.10 ? 0.35 * (1 - t / 0.10) : 0,
         cut: 0,
         combustion: 1,
         starter: 0,
@@ -145,8 +151,8 @@ test('AudioWorklet engine produces clean cranking -> single catch -> steady idle
       };
     });
     assert.ok(
-      idleRes.rms > 0.015 && idleRes.peak < 3.5,
-      `${profile} idle RMS=${idleRes.rms.toFixed(4)} peak=${idleRes.peak.toFixed(3)}`,
+      idleRes.rms > crankRes.rms && idleRes.rms > 0.03 && idleRes.peak < 1.5,
+      `${profile} idle RMS=${idleRes.rms.toFixed(4)} vs crank=${crankRes.rms.toFixed(4)} peak=${idleRes.peak.toFixed(3)}`,
     );
 
     // 4. Full-throttle sweep -> stronger energy & bounded output
@@ -159,11 +165,11 @@ test('AudioWorklet engine produces clean cranking -> single catch -> steady idle
       twoStep: 0,
     }));
     assert.ok(
-      revRes.rms > idleRes.rms * 1.15 && revRes.peak < 6.0,
+      revRes.rms > idleRes.rms * 1.15 && revRes.peak < 2.5,
       `${profile} WOT sweep RMS=${revRes.rms.toFixed(4)} vs idle=${idleRes.rms.toFixed(4)}`,
     );
 
-    // 5. Overrun lift & redline cut -> stable finite output
+    // 5. Overrun lift & redline cut -> remains audible (no off-throttle drop-out) & finite
     const liftRes = renderBlocks(proc, 120, (b) => ({
       rpm: worklet.redlineRpm - 800 - b * 12,
       load: 0,
@@ -172,6 +178,9 @@ test('AudioWorklet engine produces clean cranking -> single catch -> steady idle
       starter: 0,
       twoStep: 0,
     }));
-    assert.ok(liftRes.rms > 0.005 && liftRes.peak < 6.0);
+    assert.ok(
+      liftRes.rms > 0.02 && liftRes.peak < 2.5,
+      `${profile} overrun RMS=${liftRes.rms.toFixed(4)} peak=${liftRes.peak.toFixed(3)}`,
+    );
   }
 });

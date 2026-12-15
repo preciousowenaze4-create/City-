@@ -218,96 +218,96 @@ interface MixerProfileSpec {
 }
 
 const BASE_WORKLET_TEMPLATE: Omit<EngineWorkletConfig, 'seed' | 'redlineRpm' | 'firingOrder' | 'bankBFirstCylinder' | 'turbo'> = {
-  smoothing: { rpmTauS: 0.008, loadTauS: 0.022, cutTauS: 0.002, combustionTauS: 0.015, starterTauS: 0.02 },
-  imbalance: { timingDeg: 2.0, gainLo: 0.14, gainHi: 0.06 },
-  bankB: { gain: 0.88, timingDeg: 2.2 },
-  jitter: { timingDegLo: 0.6, timingDegHi: 0.12, gainLo: 0.08, gainHi: 0.02 },
-  lump: { rho: 0.85, sigmaLo: 0.09, sigmaHi: 0.018, fadeRpm: [1100, 3200] },
+  smoothing: { rpmTauS: 0.008, loadTauS: 0.022, cutTauS: 0.002, combustionTauS: 0.014, starterTauS: 0.014 },
+  imbalance: { timingDeg: 1.8, gainLo: 0.09, gainHi: 0.04 },
+  bankB: { gain: 0.90, timingDeg: 1.8 },
+  jitter: { timingDegLo: 0.45, timingDegHi: 0.10, gainLo: 0.05, gainHi: 0.015 },
+  lump: { rho: 0.86, sigmaLo: 0.042, sigmaHi: 0.012, fadeRpm: [1050, 2900] },
   pulse: {
-    attackS: 0.00024,
-    decayFracLo: 0.34,
-    decayFracHi: 0.22,
-    decayMinS: 0.00038,
-    decayMaxS: 0.0045,
-    rarefaction: 0.34,
-    rarefactionTauMul: 2.4,
-    turbulence: 0.28,
-    turbulenceOffLoad: 0.26,
-    turbulenceLpHz: 2600,
-    loadExponent: 0.72,
-    minLoad: 0.06,
-    idleLoad: 0.18,
-    idleLoadFadeRpm: [1400, 2200],
-    rpmGainLo: 0.68,
-    rpmGainHi: 1.0,
+    attackS: 0.00032,
+    decayFracLo: 0.36,
+    decayFracHi: 0.24,
+    decayMinS: 0.00042,
+    decayMaxS: 0.0048,
+    rarefaction: 0.32,
+    rarefactionTauMul: 2.3,
+    turbulence: 0.22,
+    turbulenceOffLoad: 0.20,
+    turbulenceLpHz: 2300,
+    loadExponent: 0.68,
+    minLoad: 0.20,
+    idleLoad: 0.24,
+    idleLoadFadeRpm: [1350, 2200],
+    rpmGainLo: 0.65,
+    rpmGainHi: 1.18,
   },
   support: {
-    order3Lo: 0.44,
-    order3Hi: 0.30,
-    order6: 0.32,
-    order1_5: 0.18,
+    order3Lo: 0.40,
+    order3Hi: 0.28,
+    order6: 0.28,
+    order1_5: 0.03,
     followerPeriods: 0.8,
     followerMinS: 0.003,
   },
   exhaust: {
-    headerA: { delayS: 0.0026, feedback: 0.38, lpHz: 4600 },
-    headerB: { delayS: 0.00285, feedback: 0.38, lpHz: 4600 },
-    headerWet: 0.48,
-    main: { delayS: 0.0066, feedback: 0.32, lpHz: 2300 },
-    mainWet: 0.52,
-    muffler1: { delayS: 0.0011, feedback: -0.35, lpHz: 2800 },
-    muffler2: { delayS: 0.00145, feedback: 0.3, lpHz: 2800 },
-    flapMixClosed: 0.78,
-    flapMixOpen: 0.24,
+    headerA: { delayS: 0.0026, feedback: 0.22, lpHz: 4200 },
+    headerB: { delayS: 0.00285, feedback: 0.22, lpHz: 4200 },
+    headerWet: 0.34,
+    main: { delayS: 0.0066, feedback: 0.20, lpHz: 2200 },
+    mainWet: 0.36,
+    muffler1: { delayS: 0.0011, feedback: -0.18, lpHz: 2600 },
+    muffler2: { delayS: 0.00145, feedback: 0.16, lpHz: 2600 },
+    flapMixClosed: 0.72,
+    flapMixOpen: 0.22,
     flapOpenRpm: [2800, 5000],
-    tail: { delayS: 0.00085, feedback: 0.2, lpHz: 7200 },
-    tail2: { delayS: 0.00118, feedback: 0.22, lpHz: 6600 },
-    stereo: { tailSide: 0.9, bankSide: 0.22 },
-    gasTemp: { amount: 0.15, tauS: 0.25 },
-    lowpass: { baseHz: 620, perRpmHz: 0.52, loadMin: 0.38, maxHz: 6800, q: 0.7 },
-    hollow: 0.016,
+    tail: { delayS: 0.00085, feedback: 0.12, lpHz: 6800 },
+    tail2: { delayS: 0.00118, feedback: 0.12, lpHz: 6400 },
+    stereo: { tailSide: 0.45, bankSide: 0.18 },
+    gasTemp: { amount: 0.12, tauS: 0.25 },
+    lowpass: { baseHz: 680, perRpmHz: 0.54, loadMin: 0.52, maxHz: 6800, q: 0.7 },
+    hollow: 0.012,
     hollowRpm: [1400, 2900],
     gain: 1.0,
   },
   rasp: {
     startRpm: 4600,
     fullRpm: 7200,
-    hpHz: 1200,
-    drive: 4.5,
-    level: 0.24,
-    loadMin: 0.38,
-    lpHz: 6800,
+    hpHz: 1150,
+    drive: 2.6,
+    level: 0.15,
+    loadMin: 0.42,
+    lpHz: 6200,
     cutGain: -0.6,
   },
   intake: {
-    decayMul: 1.55,
-    attackS: 0.0009,
-    presenceRpm: [160, 580],
-    tonal: 0.95,
-    noise: 0.32,
-    plenum: { hz: 380, q: 2.8, gain: 0.95 },
-    runner: { hzLo: 1500, hzHi: 1950, q: 2.4, gain: 0.5 },
-    howl: { hzLo: 850, hzHi: 1180, q: 2.0, gain: 0.6 },
-    direct: 0.24,
-    directLpHz: 2300,
-    side: { hz: 1150, q: 0.8, level: 0.45 },
-    levelBase: 0.10,
+    decayMul: 1.60,
+    attackS: 0.0011,
+    presenceRpm: [160, 560],
+    tonal: 0.90,
+    noise: 0.34,
+    plenum: { hz: 360, q: 2.5, gain: 0.95 },
+    runner: { hzLo: 1450, hzHi: 1850, q: 2.2, gain: 0.45 },
+    howl: { hzLo: 820, hzHi: 1120, q: 1.9, gain: 0.55 },
+    direct: 0.22,
+    directLpHz: 2200,
+    side: { hz: 1100, q: 0.8, level: 0.38 },
+    levelBase: 0.12,
     levelRange: 0.82,
-    levelExp: 1.2,
+    levelExp: 1.15,
     flapBumps: [
-      { rpm: 2800, width: 320, gain: 0.22 },
-      { rpm: 5000, width: 340, gain: 0.30 },
+      { rpm: 2800, width: 320, gain: 0.20 },
+      { rpm: 5000, width: 340, gain: 0.26 },
     ],
-    gain: 0.52,
+    gain: 0.54,
   },
   mech: {
     orders: [6, 9, 12, 18],
-    ampLo: [0.005, 0.0035, 0.0025, 0.0012],
-    ampHi: [0.016, 0.014, 0.010, 0.008],
-    ampRpmExp: 1.5,
+    ampLo: [0.004, 0.0028, 0.0018, 0.0009],
+    ampHi: [0.012, 0.010, 0.007, 0.005],
+    ampRpmExp: 1.4,
     presenceRpm: 150,
-    tick: { levelLo: 0.022, levelHi: 0.04, decayS: 0.0004, attackS: 0.0001, bpHz: 5600, q: 2.4, secondTickDeg: 60 },
-    gain: 0.88,
+    tick: { levelLo: 0.008, levelHi: 0.015, decayS: 0.0005, attackS: 0.00015, bpHz: 2900, q: 1.8, secondTickDeg: 60 },
+    gain: 0.48,
   },
   overrun: {
     armLoad: 0.34,
@@ -315,41 +315,41 @@ const BASE_WORKLET_TEMPLATE: Omit<EngineWorkletConfig, 'seed' | 'redlineRpm' | '
     minRpm: 3600,
     fullRpm: 5400,
     probBase: 0.006,
-    probPerRpm: 0.018,
-    windowS: 1.6,
-    gainMin: 0.42,
-    gainMax: 0.85,
-    attackS: 0.00035,
-    decayMinS: 0.005,
-    decayMaxS: 0.014,
+    probPerRpm: 0.016,
+    windowS: 1.5,
+    gainMin: 0.38,
+    gainMax: 0.72,
+    attackS: 0.00045,
+    decayMinS: 0.006,
+    decayMaxS: 0.015,
     noiseMix: 0.78,
     delayMinS: 0.002,
     delayMaxS: 0.014,
     burstProb: 0.22,
-    burstGapMinS: 0.009,
-    burstGapMaxS: 0.022,
-    minBurstSpacingS: 0.14,
+    burstGapMinS: 0.010,
+    burstGapMaxS: 0.024,
+    minBurstSpacingS: 0.15,
   },
-  cut: { blatProb: 0.38, blatGain: 0.46, blatAttackS: 0.0008, blatDecayS: 0.0045, blatNoise: 0.48 },
+  cut: { blatProb: 0.36, blatGain: 0.40, blatAttackS: 0.0009, blatDecayS: 0.005, blatNoise: 0.48 },
   twoStep: {
-    blatProb: 0.78,
-    blatGain: 0.85,
-    bangProb: 0.36,
-    bangGain: 1.15,
-    burstProb: 0.32,
+    blatProb: 0.74,
+    blatGain: 0.78,
+    bangProb: 0.34,
+    bangGain: 1.0,
+    burstProb: 0.30,
     delayMinS: 0.004,
     delayMaxS: 0.028,
-    minBangSpacingS: 0.055,
+    minBangSpacingS: 0.06,
   },
   starter: {
-    whineOrder: 110,
-    whineHarmonic2: 0.38,
-    whineLevel: 0.048,
-    whineNoise: 0.01,
-    wobble: 0.18,
-    thumpGain: 0.48,
-    thumpDecayS: 0.014,
-    thumpAttackS: 0.0018,
+    whineOrder: 96,
+    whineHarmonic2: 0.25,
+    whineLevel: 0.088,
+    whineNoise: 0.12,
+    wobble: 0.12,
+    thumpGain: 0.25,
+    thumpDecayS: 0.022,
+    thumpAttackS: 0.005,
   },
   supercharger: null,
   dcR: 0.999,
@@ -366,8 +366,8 @@ function makeTwinTurbo(overrides?: Partial<NonNullable<EngineWorkletConfig['turb
     shaftIdle: 0.14,
     shaftUpTauS: 0.24,
     shaftDownTauS: 0.55,
-    whine: { hzLo: 2200, hzHi: 5200, h2: 0.25, level: 0.012, loadMin: 0.25 },
-    whoosh: { hzLo: 950, hzHi: 1850, q: 0.7, level: 0.022 },
+    whine: { hzLo: 2200, hzHi: 4900, h2: 0.20, level: 0.022, loadMin: 0.25 },
+    whoosh: { hzLo: 950, hzHi: 1850, q: 0.85, level: 0.026 },
     bov: {
       armLoad: 0.45,
       armBoost: 0.32,
@@ -375,7 +375,7 @@ function makeTwinTurbo(overrides?: Partial<NonNullable<EngineWorkletConfig['turb
       shiftGain: 0.72,
       minIntervalS: 0.28,
       dump: 0.42,
-      level: 0.022,
+      level: 0.024,
       hzStart: 2500,
       hzEnd: 920,
       q: 2.4,
@@ -401,34 +401,34 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           redlineRpm: 7200,
           firingOrder: [1, 5, 3, 6, 2, 4],
           bankBFirstCylinder: 4, // twin-scroll 3+3 divided manifold
-          bankB: { gain: 0.92, timingDeg: 1.6 },
+          bankB: { gain: 0.92, timingDeg: 1.5 },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.00255, feedback: 0.38, lpHz: 4800 },
-            headerB: { delayS: 0.00278, feedback: 0.38, lpHz: 4800 },
-            main: { delayS: 0.0069, feedback: 0.34, lpHz: 2400 },
+            headerA: { delayS: 0.00255, feedback: 0.22, lpHz: 4400 },
+            headerB: { delayS: 0.00278, feedback: 0.22, lpHz: 4400 },
+            main: { delayS: 0.0069, feedback: 0.20, lpHz: 2300 },
             flapOpenRpm: [2600, 4800],
-            lowpass: { baseHz: 620, perRpmHz: 0.56, loadMin: 0.36, maxHz: 6800, q: 0.72 },
+            lowpass: { baseHz: 680, perRpmHz: 0.56, loadMin: 0.52, maxHz: 6800, q: 0.72 },
           },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4200, fullRpm: 7000, level: 0.28 },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4200, fullRpm: 7000, level: 0.17 },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
           turbo: makeTwinTurbo({
             spoolRpm: [2000, 4200],
-            whine: { hzLo: 2300, hzHi: 5200, h2: 0.22, level: 0.011, loadMin: 0.25 },
-            bov: { ...makeTwinTurbo().bov, level: 0.018 },
+            whine: { hzLo: 2300, hzHi: 4900, h2: 0.20, level: 0.020, loadMin: 0.25 },
+            bov: { ...makeTwinTurbo().bov, level: 0.020 },
           }),
         },
         mixer: {
           exhaust: 1.15,
-          intake: 0.78,
-          mech: 0.75,
-          drive: 1.15,
-          width: 1.0,
+          intake: 0.80,
+          mech: 0.52,
+          drive: 0.95,
+          width: 0.92,
           bodyHz: 132,
           bodyGainDb: 3.4,
           lowShelf: { hz: 115, gainDb: 2.5 },
-          highShelf: { hz: 3600, gainDb: 0.5 },
-          lowpassHz: 11500,
+          highShelf: { hz: 3600, gainDb: 0.4 },
+          lowpassHz: 11000,
           outputGain: 1.05,
         },
       };
@@ -441,35 +441,39 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           redlineRpm: 7000,
           firingOrder: [1, 5, 4, 8, 6, 3, 7, 2],
           bankBFirstCylinder: 5,
-          imbalance: { timingDeg: 3.2, gainLo: 0.18, gainHi: 0.08 },
-          bankB: { gain: 0.84, timingDeg: 4.5 },
-          lump: { rho: 0.87, sigmaLo: 0.14, sigmaHi: 0.025, fadeRpm: [1100, 3100] },
+          imbalance: { timingDeg: 2.8, gainLo: 0.12, gainHi: 0.06 },
+          bankB: { gain: 0.86, timingDeg: 4.0 },
+          lump: { rho: 0.87, sigmaLo: 0.068, sigmaHi: 0.018, fadeRpm: [1100, 3000] },
+          pulse: {
+            ...BASE_WORKLET_TEMPLATE.pulse,
+            rpmGainHi: 1.28,
+          },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0032, feedback: 0.42, lpHz: 4200 },
-            headerB: { delayS: 0.00365, feedback: 0.42, lpHz: 4200 },
-            main: { delayS: 0.0078, feedback: 0.36, lpHz: 2100 },
+            headerA: { delayS: 0.0032, feedback: 0.24, lpHz: 3900 },
+            headerB: { delayS: 0.00365, feedback: 0.24, lpHz: 3900 },
+            main: { delayS: 0.0078, feedback: 0.22, lpHz: 2050 },
             flapOpenRpm: [2200, 4400],
-            lowpass: { baseHz: 520, perRpmHz: 0.48, loadMin: 0.38, maxHz: 5800, q: 0.72 },
+            lowpass: { baseHz: 560, perRpmHz: 0.48, loadMin: 0.52, maxHz: 5800, q: 0.72 },
           },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4600, fullRpm: 6900, level: 0.22 },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4600, fullRpm: 6900, level: 0.14 },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [8, 12, 16] },
           turbo: makeTwinTurbo({
             spoolRpm: [1900, 4000],
-            whine: { hzLo: 2000, hzHi: 4600, h2: 0.2, level: 0.009, loadMin: 0.25 },
+            whine: { hzLo: 2000, hzHi: 4500, h2: 0.18, level: 0.016, loadMin: 0.25 },
           }),
         },
         mixer: {
           exhaust: 1.24,
-          intake: 0.72,
-          mech: 0.72,
-          drive: 1.28,
-          width: 1.05,
+          intake: 0.74,
+          mech: 0.50,
+          drive: 1.05,
+          width: 0.96,
           bodyHz: 105,
           bodyGainDb: 4.2,
           lowShelf: { hz: 98, gainDb: 3.6 },
           highShelf: { hz: 3200, gainDb: -0.5 },
-          lowpassHz: 10500,
+          lowpassHz: 10000,
           outputGain: 1.08,
         },
       };
@@ -483,44 +487,45 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           firingOrder: [1, 6, 5, 10, 2, 7, 3, 8, 4, 9],
           firingIntervalsDeg: [54, 90, 54, 90, 54, 90, 54, 90, 54, 90],
           bankBFirstCylinder: 6,
-          imbalance: { timingDeg: 1.8, gainLo: 0.12, gainHi: 0.05 },
-          bankB: { gain: 0.90, timingDeg: 1.8 },
-          lump: { rho: 0.84, sigmaLo: 0.075, sigmaHi: 0.015, fadeRpm: [1300, 3400] },
+          imbalance: { timingDeg: 1.6, gainLo: 0.09, gainHi: 0.04 },
+          bankB: { gain: 0.90, timingDeg: 1.6 },
+          lump: { rho: 0.85, sigmaLo: 0.042, sigmaHi: 0.012, fadeRpm: [1300, 3200] },
           pulse: {
             ...BASE_WORKLET_TEMPLATE.pulse,
-            decayFracLo: 0.28,
-            decayFracHi: 0.18,
-            decayMinS: 0.00030,
+            decayFracLo: 0.30,
+            decayFracHi: 0.20,
+            decayMinS: 0.00034,
+            rpmGainHi: 1.42,
           },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.00215, feedback: 0.42, lpHz: 5600 },
-            headerB: { delayS: 0.00232, feedback: 0.42, lpHz: 5600 },
-            main: { delayS: 0.0054, feedback: 0.32, lpHz: 2900 },
+            headerA: { delayS: 0.00215, feedback: 0.24, lpHz: 5200 },
+            headerB: { delayS: 0.00232, feedback: 0.24, lpHz: 5200 },
+            main: { delayS: 0.0054, feedback: 0.20, lpHz: 2700 },
             flapOpenRpm: [3200, 5600],
-            lowpass: { baseHz: 780, perRpmHz: 0.62, loadMin: 0.35, maxHz: 8200, q: 0.7 },
+            lowpass: { baseHz: 800, perRpmHz: 0.62, loadMin: 0.50, maxHz: 8000, q: 0.7 },
           },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5400, fullRpm: 8300, drive: 5.2, level: 0.36, lpHz: 8200 },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5400, fullRpm: 8300, drive: 3.1, level: 0.21, lpHz: 7800 },
           intake: {
             ...BASE_WORKLET_TEMPLATE.intake,
-            howl: { hzLo: 1050, hzHi: 1420, q: 2.1, gain: 0.78 },
+            howl: { hzLo: 1020, hzHi: 1380, q: 2.0, gain: 0.72 },
             gain: 0.62,
           },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [5, 10, 15] },
           turbo: null,
         },
         mixer: {
-          exhaust: 1.12,
-          intake: 0.92,
-          mech: 0.86,
-          drive: 1.18,
-          width: 1.1,
+          exhaust: 1.15,
+          intake: 0.90,
+          mech: 0.58,
+          drive: 0.96,
+          width: 0.98,
           bodyHz: 158,
           bodyGainDb: 2.8,
-          lowShelf: { hz: 130, gainDb: 1.6 },
-          highShelf: { hz: 3800, gainDb: 1.8 },
-          lowpassHz: 14500,
-          outputGain: 1.04,
+          lowShelf: { hz: 130, gainDb: 1.8 },
+          highShelf: { hz: 3800, gainDb: 1.4 },
+          lowpassHz: 13500,
+          outputGain: 1.06,
         },
       };
 
@@ -532,33 +537,33 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           redlineRpm: 7100,
           firingOrder: [1, 2, 3, 4, 5, 6],
           bankBFirstCylinder: 4,
-          bankB: { gain: 0.88, timingDeg: 2.2 },
+          bankB: { gain: 0.89, timingDeg: 2.0 },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0027, feedback: 0.40, lpHz: 4600 },
-            headerB: { delayS: 0.00295, feedback: 0.40, lpHz: 4600 },
-            main: { delayS: 0.0068, feedback: 0.34, lpHz: 2300 },
+            headerA: { delayS: 0.0027, feedback: 0.22, lpHz: 4300 },
+            headerB: { delayS: 0.00295, feedback: 0.22, lpHz: 4300 },
+            main: { delayS: 0.0068, feedback: 0.20, lpHz: 2200 },
             flapOpenRpm: [2800, 5000],
-            lowpass: { baseHz: 590, perRpmHz: 0.52, loadMin: 0.38, maxHz: 6500, q: 0.7 },
+            lowpass: { baseHz: 620, perRpmHz: 0.52, loadMin: 0.52, maxHz: 6400, q: 0.7 },
           },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
           turbo: makeTwinTurbo({
             spoolRpm: [2100, 4300],
-            whine: { hzLo: 2400, hzHi: 5800, h2: 0.28, level: 0.017, loadMin: 0.22 },
-            bov: { ...makeTwinTurbo().bov, level: 0.030, flutterHz: 28 },
+            whine: { hzLo: 2400, hzHi: 5500, h2: 0.24, level: 0.028, loadMin: 0.22 },
+            bov: { ...makeTwinTurbo().bov, level: 0.032, flutterHz: 28 },
           }),
         },
         mixer: {
-          exhaust: 1.14,
-          intake: 0.88,
-          mech: 0.78,
-          drive: 1.18,
-          width: 1.0,
+          exhaust: 1.15,
+          intake: 0.86,
+          mech: 0.54,
+          drive: 0.96,
+          width: 0.92,
           bodyHz: 122,
           bodyGainDb: 3.5,
           lowShelf: { hz: 112, gainDb: 2.5 },
-          highShelf: { hz: 3400, gainDb: 0.4 },
-          lowpassHz: 11200,
+          highShelf: { hz: 3400, gainDb: 0.3 },
+          lowpassHz: 10800,
           outputGain: 1.05,
         },
       };
@@ -574,30 +579,30 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           bankB: { gain: 0.96, timingDeg: 0.8 },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0024, feedback: 0.35, lpHz: 4400 },
-            headerB: { delayS: 0.00255, feedback: 0.35, lpHz: 4400 },
-            main: { delayS: 0.0061, feedback: 0.32, lpHz: 2350 },
+            headerA: { delayS: 0.0024, feedback: 0.20, lpHz: 4100 },
+            headerB: { delayS: 0.00255, feedback: 0.20, lpHz: 4100 },
+            main: { delayS: 0.0061, feedback: 0.18, lpHz: 2250 },
             flapOpenRpm: [2900, 5000],
-            lowpass: { baseHz: 610, perRpmHz: 0.50, loadMin: 0.38, maxHz: 6200, q: 0.7 },
+            lowpass: { baseHz: 630, perRpmHz: 0.50, loadMin: 0.52, maxHz: 6000, q: 0.7 },
           },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 6, 8, 12] },
           turbo: makeTwinTurbo({
             spoolRpm: [1900, 4100],
-            whine: { hzLo: 2300, hzHi: 5500, h2: 0.25, level: 0.016, loadMin: 0.22 },
-            bov: { ...makeTwinTurbo().bov, level: 0.028 },
+            whine: { hzLo: 2300, hzHi: 5200, h2: 0.22, level: 0.026, loadMin: 0.22 },
+            bov: { ...makeTwinTurbo().bov, level: 0.030 },
           }),
         },
         mixer: {
           exhaust: 1.12,
-          intake: 0.86,
-          mech: 0.76,
-          drive: 1.1,
-          width: 0.95,
+          intake: 0.84,
+          mech: 0.52,
+          drive: 0.92,
+          width: 0.88,
           bodyHz: 138,
           bodyGainDb: 3.2,
           lowShelf: { hz: 120, gainDb: 2.2 },
           highShelf: { hz: 3400, gainDb: 0 },
-          lowpassHz: 10800,
+          lowpassHz: 10500,
           outputGain: 1.05,
         },
       };
@@ -610,32 +615,32 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           redlineRpm: 7400,
           firingOrder: [1, 6, 2, 4, 3, 5],
           bankBFirstCylinder: 4,
-          imbalance: { timingDeg: 2.5, gainLo: 0.15, gainHi: 0.08 },
-          bankB: { gain: 0.86, timingDeg: 3.0 },
+          imbalance: { timingDeg: 2.2, gainLo: 0.11, gainHi: 0.06 },
+          bankB: { gain: 0.88, timingDeg: 2.6 },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0024, feedback: 0.40, lpHz: 5000 },
-            headerB: { delayS: 0.0026, feedback: 0.40, lpHz: 5000 },
-            main: { delayS: 0.0062, feedback: 0.30, lpHz: 2500 },
+            headerA: { delayS: 0.0024, feedback: 0.24, lpHz: 4600 },
+            headerB: { delayS: 0.0026, feedback: 0.24, lpHz: 4600 },
+            main: { delayS: 0.0062, feedback: 0.19, lpHz: 2400 },
             flapOpenRpm: [3000, 5500],
-            lowpass: { baseHz: 700, perRpmHz: 0.56, loadMin: 0.35, maxHz: 7500, q: 0.7 },
+            lowpass: { baseHz: 720, perRpmHz: 0.56, loadMin: 0.50, maxHz: 7400, q: 0.7 },
           },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5000, fullRpm: 7350, drive: 5.0, level: 0.32, lpHz: 7800 },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5000, fullRpm: 7350, drive: 3.0, level: 0.19, lpHz: 7200 },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
           turbo: null,
         },
         mixer: {
-          exhaust: 1.14,
-          intake: 0.88,
-          mech: 0.84,
-          drive: 1.15,
-          width: 1.05,
+          exhaust: 1.15,
+          intake: 0.86,
+          mech: 0.56,
+          drive: 0.94,
+          width: 0.95,
           bodyHz: 148,
           bodyGainDb: 3.0,
           lowShelf: { hz: 120, gainDb: 2.0 },
-          highShelf: { hz: 3500, gainDb: 1.0 },
-          lowpassHz: 13200,
-          outputGain: 1.04,
+          highShelf: { hz: 3500, gainDb: 0.8 },
+          lowpassHz: 12500,
+          outputGain: 1.05,
         },
       };
 
@@ -647,38 +652,38 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
           redlineRpm: 6500,
           firingOrder: [1, 8, 4, 3, 6, 5, 7, 2],
           bankBFirstCylinder: 5,
-          imbalance: { timingDeg: 3.6, gainLo: 0.22, gainHi: 0.09 },
-          bankB: { gain: 0.82, timingDeg: 4.8 },
-          lump: { rho: 0.88, sigmaLo: 0.17, sigmaHi: 0.03, fadeRpm: [1050, 2900] },
+          imbalance: { timingDeg: 3.2, gainLo: 0.14, gainHi: 0.07 },
+          bankB: { gain: 0.84, timingDeg: 4.2 },
+          lump: { rho: 0.88, sigmaLo: 0.075, sigmaHi: 0.022, fadeRpm: [1050, 2900] },
           exhaust: {
             ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0034, feedback: 0.42, lpHz: 4000 },
-            headerB: { delayS: 0.00385, feedback: 0.42, lpHz: 4000 },
-            main: { delayS: 0.0082, feedback: 0.38, lpHz: 1950 },
+            headerA: { delayS: 0.0034, feedback: 0.25, lpHz: 3800 },
+            headerB: { delayS: 0.00385, feedback: 0.25, lpHz: 3800 },
+            main: { delayS: 0.0082, feedback: 0.22, lpHz: 1900 },
             flapOpenRpm: [2100, 4200],
-            lowpass: { baseHz: 490, perRpmHz: 0.46, loadMin: 0.40, maxHz: 5500, q: 0.72 },
+            lowpass: { baseHz: 520, perRpmHz: 0.46, loadMin: 0.52, maxHz: 5400, q: 0.72 },
           },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4500, fullRpm: 6450, level: 0.22 },
+          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4500, fullRpm: 6450, level: 0.14 },
           mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [8, 12, 16] },
           turbo: null,
           supercharger: {
             hzLo: 1100,
-            hzHi: 5400,
-            level: 0.022,
+            hzHi: 4800,
+            level: 0.024,
             loadMin: 0.28,
           },
         },
         mixer: {
           exhaust: 1.24,
-          intake: 0.75,
-          mech: 0.92,
-          drive: 1.32,
-          width: 1.05,
+          intake: 0.76,
+          mech: 0.60,
+          drive: 1.08,
+          width: 0.96,
           bodyHz: 98,
           bodyGainDb: 4.5,
           lowShelf: { hz: 92, gainDb: 4.0 },
-          highShelf: { hz: 3200, gainDb: 0.6 },
-          lowpassHz: 10800,
+          highShelf: { hz: 3200, gainDb: 0.5 },
+          lowpassHz: 10200,
           outputGain: 1.08,
         },
       };
@@ -1002,11 +1007,11 @@ export class CarAudioEngine {
     eventsBus.gain.value = 0.82;
 
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.knee.value = 6;
-    comp.ratio.value = 4;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.15;
+    comp.threshold.value = -11;
+    comp.knee.value = 8;
+    comp.ratio.value = 2.6;
+    comp.attack.value = 0.006;
+    comp.release.value = 0.16;
 
     const lim = ctx.createDynamicsCompressor();
     lim.threshold.value = -4;
@@ -1140,18 +1145,18 @@ export class CarAudioEngine {
       }
     };
 
-    const solenoid = makeBuf(0.035, (d) => {
-      noiseBurst(d, 0.006);
-      const off = Math.round(0.012 * sr);
-      const k = Math.exp(-1 / (0.006 * sr));
-      let env = 0.7;
+    const solenoid = makeBuf(0.028, (d) => {
+      noiseBurst(d, 0.005);
+      const off = Math.round(0.010 * sr);
+      const k = Math.exp(-1 / (0.005 * sr));
+      let env = 0.55;
       for (let i = off; i < d.length; i++) {
         d[i] += (rand() * 2 - 1) * env;
         env *= k;
       }
-      bandpassInPlace(d, sr, 2500, 2);
+      bandpassInPlace(d, sr, 1450, 1.6);
       applyFades(d, sr);
-      normalizeInPlace(d, 0.24);
+      normalizeInPlace(d, 0.11);
     });
 
     const shutdownClick = makeBuf(0.03, (d) => {
@@ -1315,7 +1320,6 @@ export class CarAudioEngine {
         this.playOneShot('solenoid', 0);
       } else if (this.pendingStartSeq === 'run') {
         this.pendingStartSeq = 'none';
-        this.playOneShot('catchBark', 0);
       }
     } catch (err) {
       console.error('[carAudioEngine] Failed to instantiate AudioWorkletNode:', err);
@@ -1441,36 +1445,30 @@ export class CarAudioEngine {
       this.prevIgnition = 'cranking';
       if (this.workletNode) {
         const p = this.workletNode.parameters;
-        p.get('rpm')?.setTargetAtTime(clamp(rpm || 300, 180, 420), now, 0.012);
-        p.get('load')?.setTargetAtTime(0.22, now, 0.02);
-        p.get('combustion')?.setTargetAtTime(0, now, 0.012);
-        p.get('starter')?.setTargetAtTime(1, now, 0.012);
+        p.get('rpm')?.setTargetAtTime(clamp(rpm || 230, 160, 380), now, 0.012);
+        p.get('load')?.setTargetAtTime(0.24, now, 0.02);
+        p.get('combustion')?.setTargetAtTime(0, now, 0.010);
+        p.get('starter')?.setTargetAtTime(1, now, 0.010);
         p.get('cut')?.setTargetAtTime(0, now, 0.004);
       }
       return;
     }
 
-    // Running state (transition from cranking or off fires a single clean catch bark)
+    // Running state: let the physical crank-to-catch RPM surge drive the single unified bark (zero separate catchBark overlap)
     if (this.prevIgnition !== 'running') {
-      if (this.workletNode) {
-        this.playOneShot('catchBark', 0);
-        this.pendingStartSeq = 'none';
-      } else {
-        this.pendingStartSeq = 'run';
-      }
+      this.pendingStartSeq = 'none';
     }
     this.prevIgnition = 'running';
 
     if (!this.workletNode) return;
 
-    const safeRpm = clamp(rpm, this.idleRpm * 0.85, this.redlineRpm + 200);
+    const safeRpm = clamp(rpm, Math.min(200, this.idleRpm * 0.85), this.redlineRpm + 200);
     const loadInput = clamp(throttle, 0, 1);
     this.smoothedLoad +=
       (loadInput - this.smoothedLoad) * (loadInput > this.smoothedLoad ? 0.34 : 0.18);
 
-    // Subtle idle engine load so idle sounds full; loaded driving opens up intake & exhaust valve
     const effectiveLoad = clamp(
-      this.smoothedLoad * (inGear ? 1.0 : 0.92) + (sportMode ? 0.06 : 0),
+      this.smoothedLoad * (inGear ? 1.0 : 0.92) + (sportMode ? 0.05 : 0),
       0,
       1,
     );
@@ -1481,23 +1479,23 @@ export class CarAudioEngine {
     const cutVal = isShiftCut ? 0.92 : isLimiter ? 0.65 : 0;
 
     const p = this.workletNode.parameters;
-    p.get('rpm')?.setTargetAtTime(safeRpm, now, 0.012);
-    p.get('load')?.setTargetAtTime(effectiveLoad, now, 0.025);
-    p.get('combustion')?.setTargetAtTime(1, now, 0.012);
-    p.get('starter')?.setTargetAtTime(0, now, 0.015);
+    p.get('rpm')?.setTargetAtTime(safeRpm, now, 0.010);
+    p.get('load')?.setTargetAtTime(effectiveLoad, now, 0.022);
+    p.get('combustion')?.setTargetAtTime(1, now, 0.010);
+    p.get('starter')?.setTargetAtTime(0, now, 0.012);
     p.get('cut')?.setTargetAtTime(cutVal, now, 0.004);
     p.get('twoStep')?.setTargetAtTime(isLimiter && sportMode ? 0.35 : 0, now, 0.01);
 
-    // Drive waveshaper harmonic warmth with RPM & load
+    // Subtle harmonic warmth with RPM & load (never harsh waveshaper fuzz)
     if (this.preDrive && this.postDrive && this.mixLowpass) {
       const { mixer: M } = buildWorkletConfigForProfile(this.profile);
       const rNorm = clamp(safeRpm / Math.max(4000, this.redlineRpm), 0, 1.05);
-      const d = 1 + 2.8 * M.drive * Math.pow(rNorm, 1.5) * (0.4 + 0.6 * effectiveLoad);
+      const d = 1 + 0.85 * M.drive * Math.pow(rNorm, 1.3) * (0.35 + 0.65 * effectiveLoad);
       const ref = 0.3;
       this.preDrive.gain.setTargetAtTime(d / 6, now, 0.03);
       this.postDrive.gain.setTargetAtTime((6 * ref) / saturator(d * ref, 0.12), now, 0.03);
-      const lpBoost = sportMode ? M.lowpassHz * 1.15 : M.lowpassHz;
-      this.mixLowpass.frequency.setTargetAtTime(Math.min(18000, lpBoost), now, 0.05);
+      const lpBoost = sportMode ? M.lowpassHz * 1.12 : M.lowpassHz;
+      this.mixLowpass.frequency.setTargetAtTime(Math.min(16500, lpBoost), now, 0.05);
     }
 
     // Tire screech proportional to real lateral/handbrake slip & speed
