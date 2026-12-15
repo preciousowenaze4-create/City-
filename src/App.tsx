@@ -47,6 +47,7 @@ const INITIAL_STATS: WorldStats = {
   wheelSteerRad: 0,
   freeCam: false,
   mapRevision: 0,
+  carUpgradePhase: 'idle',
 };
 
 export default function App() {

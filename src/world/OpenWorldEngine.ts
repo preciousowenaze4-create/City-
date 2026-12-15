@@ -77,6 +77,7 @@ import {
 } from './worldLayout';
 
 export type TimeMode = 'auto' | 'golden' | 'day' | 'sunset' | 'night';
+export type CarUpgradePhase = 'idle' | 'driving_in' | 'closing_door' | 'ready';
 
 export interface WorldStats {
   loaded: boolean;
@@ -106,6 +107,7 @@ export interface WorldStats {
   wheelSteerRad: number;
   freeCam: boolean;
   mapRevision: number;
+  carUpgradePhase: CarUpgradePhase;
 }
 
 export interface CameraPose {
@@ -241,7 +243,22 @@ export class OpenWorldEngine {
     wheelRollAngle: number;
     steerRad: number;
     applyPose: (u: number, speedMs: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, parked: boolean) => void;
+    setWorldPose: (px: number, pz: number, yaw: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean) => void;
   } | null = null;
+  private carUpgradePhase: CarUpgradePhase = 'idle';
+  private upgradeSeq: {
+    elapsed: number;
+    duration: number;
+    doorWaitElapsed: number;
+    lastX: number;
+    lastZ: number;
+    lastYaw: number;
+    wheelRollAngle: number;
+    steerRad: number;
+    startCamPos: THREE.Vector3;
+    startCamTarget: THREE.Vector3;
+  } | null = null;
+  private upgradeBayLight: THREE.PointLight | null = null;
 
   private clock = new THREE.Clock();
   private frameId = 0;
@@ -516,6 +533,10 @@ export class OpenWorldEngine {
 
     if (locked) {
       this.freeCam = false;
+      this.carUpgradePhase = 'idle';
+      this.upgradeSeq = null;
+      if (this.upgradeBayLight) this.upgradeBayLight.intensity = 0;
+      this.customDistricts?.setMiddleGarageDoorClosed(false, true);
       this.activeZone = 'cpm_garage';
       this.currentArea = 'CPM Tuning Garage';
       this.applyGarageViewForCurrentAspect(0, true);
@@ -527,6 +548,10 @@ export class OpenWorldEngine {
     } else {
       this.isFlying = false;
       this.pendingShowroomArrival = false;
+      this.carUpgradePhase = 'idle';
+      this.upgradeSeq = null;
+      if (this.upgradeBayLight) this.upgradeBayLight.intensity = 0;
+      this.customDistricts?.setMiddleGarageDoorClosed(false, true);
       this.showroomArrival = null;
       carAudioEngine.cancelGarageArrivalSound(false);
       this.clearShowroomCar();
@@ -678,7 +703,210 @@ export class OpenWorldEngine {
   }
 
   public resetGarageShowcase(): void {
+    this.exitCarUpgradeBay();
     this.focusGarageView(0);
+  }
+
+  public enterCarUpgradeBay(): void {
+    this.unlockAudioOnGesture();
+    this.garageLocked = true;
+    this.isFlying = false;
+    this.pendingShowroomArrival = false;
+    if (this.showroomArrival) {
+      this.showroomArrival.active = false;
+    }
+    this.customDistricts?.prioritizeZone('cpm_garage');
+    this.customDistricts?.setMiddleGarageDoorClosed(false, true);
+
+    if (!this.upgradeBayLight) {
+      this.upgradeBayLight = new THREE.PointLight(0xfff6ea, 0, 26, 1.4);
+      this.upgradeBayLight.position.set(-180, 5.4, 198.8);
+      this.scene.add(this.upgradeBayLight);
+    }
+    this.upgradeBayLight.intensity = 4.2;
+
+    const bay = SAVED_GARAGE_CONFIG.bayEntry;
+    this.carUpgradePhase = 'driving_in';
+    this.upgradeSeq = {
+      elapsed: 0,
+      duration: 2.95,
+      doorWaitElapsed: 0,
+      lastX: bay.x,
+      lastZ: bay.z,
+      lastYaw: -Math.PI * 0.5,
+      wheelRollAngle: 0,
+      steerRad: 0,
+      startCamPos: this.camera.position.clone(),
+      startCamTarget: this.controls.target.clone(),
+    };
+    this.showroomArrival?.setWorldPose(bay.x, bay.z, -Math.PI * 0.5, 0, 0, 0, false);
+    carAudioEngine.playGarageArrivalSound(2.95);
+    this.emitStats(true);
+  }
+
+  public exitCarUpgradeBay(): void {
+    if (this.carUpgradePhase === 'idle' && !this.upgradeSeq) return;
+    this.carUpgradePhase = 'idle';
+    this.upgradeSeq = null;
+    if (this.upgradeBayLight) {
+      this.upgradeBayLight.intensity = 0;
+    }
+    this.customDistricts?.setMiddleGarageDoorClosed(false, false);
+    const bay = SAVED_GARAGE_CONFIG.bayEntry;
+    this.showroomArrival?.setWorldPose(bay.x, bay.z, -Math.PI * 0.5, 0, 0, 0, false);
+    this.focusGarageView(0);
+    this.emitStats(true);
+  }
+
+  private stepCarUpgradeSequence(dt: number): void {
+    const seq = this.upgradeSeq;
+    if (!seq || this.carUpgradePhase === 'idle') return;
+
+    if (this.carUpgradePhase === 'driving_in') {
+      seq.elapsed += dt;
+      const rawS = THREE.MathUtils.clamp(seq.elapsed / seq.duration, 0, 1);
+      // Smoothstep velocity curve: clean roll-off from parked bayEntry -> cruise through middle door -> brake cleanly inside bay
+      const u = rawS * rawS * (3 - 2 * rawS);
+
+      const bay = SAVED_GARAGE_CONFIG.bayEntry;
+      const p0x = bay.x;
+      const p0z = bay.z;
+      const p1x = -186.2;
+      const p1z = bay.z;
+      const p2x = -180.0;
+      const p2z = 185.4;
+      const p3x = -180.0;
+      const p3z = 199.6;
+
+      const inv = 1 - u;
+      const x =
+        inv * inv * inv * p0x +
+        3 * inv * inv * u * p1x +
+        3 * inv * u * u * p2x +
+        u * u * u * p3x;
+      const z =
+        inv * inv * inv * p0z +
+        3 * inv * inv * u * p1z +
+        3 * inv * u * u * p2z +
+        u * u * u * p3z;
+
+      const tx =
+        3 * inv * inv * (p1x - p0x) +
+        6 * inv * u * (p2x - p1x) +
+        3 * u * u * (p3x - p2x);
+      const tz =
+        3 * inv * inv * (p1z - p0z) +
+        6 * inv * u * (p2z - p1z) +
+        3 * u * u * (p3z - p2z);
+
+      const yaw = rawS >= 0.995 ? Math.PI : Math.atan2(-tx, -tz);
+      const stepDist = Math.hypot(x - seq.lastX, z - seq.lastZ);
+      const speedMs = dt > 0.0001 ? stepDist / dt : 0;
+      seq.wheelRollAngle += stepDist / 0.36;
+
+      const yawDiff = Math.atan2(Math.sin(yaw - seq.lastYaw), Math.cos(yaw - seq.lastYaw));
+      const targetSteer =
+        rawS > 0.88
+          ? 0
+          : THREE.MathUtils.clamp((yawDiff / Math.max(dt, 0.01)) * 0.55, -0.38, 0.38);
+      seq.steerRad = THREE.MathUtils.damp(seq.steerRad, targetSteer, 12, dt);
+
+      seq.lastX = x;
+      seq.lastZ = z;
+      seq.lastYaw = yaw;
+
+      const braking = rawS >= 0.66 && rawS < 0.985;
+      let brakePitch = 0;
+      if (rawS >= 0.66 && rawS < 1.0) {
+        const bp = (rawS - 0.66) / 0.34;
+        brakePitch = Math.sin(bp * Math.PI) * 0.022;
+      }
+
+      const finished = rawS >= 1;
+      this.showroomArrival?.setWorldPose(
+        x,
+        z,
+        yaw,
+        seq.wheelRollAngle,
+        finished ? 0 : seq.steerRad,
+        finished ? 0 : brakePitch,
+        braking,
+      );
+
+      // Smoothly follow the car from outside into the middle bay (framing both the parked car and closing Door2 behind it)
+      const landscape = this.camera.aspect >= 1;
+      const finalCamX = landscape ? -173.4 : -172.0;
+      const finalCamY = landscape ? 1.56 : 1.72;
+      const finalCamZ = landscape ? 204.2 : 205.6;
+      const finalLookX = -180.0;
+      const finalLookY = landscape ? 0.92 : 0.96;
+      const finalLookZ = 197.2;
+
+      const followBlend = THREE.MathUtils.smoothstep(rawS, 0.0, 0.96);
+      const arcOffsetX = Math.sin(followBlend * Math.PI) * 1.4;
+      const arcOffsetZ = Math.sin(followBlend * Math.PI) * -2.0;
+      this.camera.position.set(
+        THREE.MathUtils.lerp(seq.startCamPos.x, finalCamX, followBlend) + arcOffsetX,
+        THREE.MathUtils.lerp(seq.startCamPos.y, finalCamY, followBlend),
+        THREE.MathUtils.lerp(seq.startCamPos.z, finalCamZ, followBlend) + arcOffsetZ,
+      );
+      this.controls.target.set(
+        THREE.MathUtils.lerp(seq.startCamTarget.x, finalLookX, followBlend),
+        THREE.MathUtils.lerp(seq.startCamTarget.y, finalLookY, followBlend),
+        THREE.MathUtils.lerp(seq.startCamTarget.z, finalLookZ, followBlend),
+      );
+      this.controls.update();
+
+      const speedKmh = Math.abs(speedMs * 3.6);
+      const rpm = finished ? 780 : Math.round(820 + Math.min(1, speedKmh / 24) * 1250);
+      const throttle = finished || braking ? 0 : 0.34;
+      const slip = Math.min(0.42, Math.abs(seq.steerRad) * 0.85 + (braking ? 0.14 : 0));
+      carAudioEngine.updateGarageEngine({
+        rpm,
+        throttle,
+        speedKmh,
+        slip,
+        brake: braking,
+        dt,
+      });
+
+      if (finished) {
+        this.carUpgradePhase = 'closing_door';
+        seq.doorWaitElapsed = 0;
+        this.customDistricts?.setMiddleGarageDoorClosed(true, false);
+        this.emitStats(true);
+      }
+      return;
+    }
+
+    if (this.carUpgradePhase === 'closing_door') {
+      seq.doorWaitElapsed += dt;
+      carAudioEngine.updateGarageEngine({
+        rpm: 780,
+        throttle: 0,
+        speedKmh: 0,
+        slip: 0,
+        brake: false,
+        dt,
+      });
+      const doorLocked = this.customDistricts?.isMiddleGarageDoorClosed() ?? false;
+      if (doorLocked || seq.doorWaitElapsed >= 2.65) {
+        this.carUpgradePhase = 'ready';
+        this.emitStats(true);
+      }
+      return;
+    }
+
+    if (this.carUpgradePhase === 'ready') {
+      carAudioEngine.updateGarageEngine({
+        rpm: 780,
+        throttle: 0,
+        speedKmh: 0,
+        slip: 0,
+        brake: false,
+        dt,
+      });
+    }
   }
 
   private disposeShowroomClonedMats(root: THREE.Object3D): void {
@@ -1008,6 +1236,43 @@ export class OpenWorldEngine {
       const _axisY = new THREE.Vector3(0, 1, 0);
       const _eulerPitch = new THREE.Euler(0, 0, 0, 'YXZ');
 
+      const setWorldPose = (
+        px: number,
+        pz: number,
+        yaw: number,
+        rollAngle: number,
+        steerRad: number,
+        brakePitch: number,
+        braking: boolean,
+      ) => {
+        wrapper.position.set(px, bay.y, pz);
+        wrapper.rotation.set(0, yaw, 0);
+
+        for (const w of wheelUnits) {
+          if (w.front && w.steer && w.baseSteerQ) {
+            _qDelta.setFromAxisAngle(_axisY, -steerRad);
+            w.steer.quaternion.copy(w.baseSteerQ).multiply(_qDelta);
+          }
+          if (w.spin && w.baseSpinQ) {
+            const rollDir = w.right ? -1 : 1;
+            _qDelta.setFromAxisAngle(_axisX, rollAngle * rollDir);
+            w.spin.quaternion.copy(w.baseSpinQ).multiply(_qDelta);
+          }
+        }
+        if (bodyBone && bodyBaseQ) {
+          _eulerPitch.set(-brakePitch, 0, 0, 'YXZ');
+          _qDelta.setFromEuler(_eulerPitch);
+          bodyBone.quaternion.copy(bodyBaseQ).multiply(_qDelta);
+        }
+        if (braking) {
+          showroomRearGlowUniform.value.setRGB(4.4, 0.16, 0.16);
+          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 4.6;
+        } else {
+          showroomRearGlowUniform.value.setRGB(1.5, 0.12, 0.12);
+          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 1.5;
+        }
+      };
+
       const applyArrivalPose = (
         u: number,
         _speedMs: number,
@@ -1037,33 +1302,7 @@ export class OpenWorldEngine {
           6 * inv * u * (p2z - p1z) +
           3 * u * u * (p3z - p2z);
         const yaw = u >= 0.999 ? -Math.PI * 0.5 : Math.atan2(-tx, -tz);
-
-        wrapper.position.set(px, bay.y, pz);
-        wrapper.rotation.set(0, yaw, 0);
-
-        for (const w of wheelUnits) {
-          if (w.front && w.steer && w.baseSteerQ) {
-            _qDelta.setFromAxisAngle(_axisY, -steerRad);
-            w.steer.quaternion.copy(w.baseSteerQ).multiply(_qDelta);
-          }
-          if (w.spin && w.baseSpinQ) {
-            const rollDir = w.right ? -1 : 1;
-            _qDelta.setFromAxisAngle(_axisX, rollAngle * rollDir);
-            w.spin.quaternion.copy(w.baseSpinQ).multiply(_qDelta);
-          }
-        }
-        if (bodyBone && bodyBaseQ) {
-          _eulerPitch.set(-brakePitch, 0, 0, 'YXZ');
-          _qDelta.setFromEuler(_eulerPitch);
-          bodyBone.quaternion.copy(bodyBaseQ).multiply(_qDelta);
-        }
-        if (braking) {
-          showroomRearGlowUniform.value.setRGB(4.4, 0.16, 0.16);
-          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 4.6;
-        } else {
-          showroomRearGlowUniform.value.setRGB(1.5, 0.12, 0.12);
-          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 1.5;
-        }
+        setWorldPose(px, pz, yaw, rollAngle, steerRad, brakePitch, braking);
       };
 
       const startYaw = Math.atan2(-(p1x - p0x), -(p1z - p0z));
@@ -1077,9 +1316,12 @@ export class OpenWorldEngine {
         wheelRollAngle: 0,
         steerRad: 0,
         applyPose: applyArrivalPose,
+        setWorldPose,
       };
 
-      if (this.pendingShowroomArrival) {
+      if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
+        setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
+      } else if (this.pendingShowroomArrival) {
         applyArrivalPose(0, 0, 0, 0, 0, false, false);
       } else {
         applyArrivalPose(1, 0, 0, 0, 0, false, true);
@@ -2001,7 +2243,9 @@ export class OpenWorldEngine {
           ? _camFlyTarget.z
           : this.controls.target.z;
 
-    if (mode === 'garage' && this.showroomArrival?.active) {
+    if (mode === 'garage' && this.carUpgradePhase !== 'idle') {
+      this.stepCarUpgradeSequence(dt);
+    } else if (mode === 'garage' && this.showroomArrival?.active) {
       this.stepShowroomArrival(arrivalDt);
     }
 
@@ -2301,6 +2545,7 @@ export class OpenWorldEngine {
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,
       mapRevision: this.mapRevision,
+      carUpgradePhase: this.carUpgradePhase,
     });
   }
 

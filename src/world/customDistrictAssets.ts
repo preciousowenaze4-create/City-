@@ -19,6 +19,8 @@ export interface CustomDistrictsHandle {
   updateAnimations: (dt: number) => void;
   prioritizeZone: (id: WorldZoneId) => void;
   setCameraMoving: (moving: boolean) => void;
+  setMiddleGarageDoorClosed: (closed: boolean, immediate?: boolean) => void;
+  isMiddleGarageDoorClosed: () => boolean;
   withZoneMountedForSnapshot: (id: WorldZoneId, fn: () => void) => boolean;
   dispose: () => void;
 }
@@ -54,6 +56,8 @@ interface ActiveDistrictInstance {
   group: THREE.Group;
   localDisposables: Set<{ dispose: () => void }>;
   updateAnimation?: (dt: number) => void;
+  setMiddleDoorClosed?: (closed: boolean, immediate?: boolean) => void;
+  isMiddleDoorClosed?: () => boolean;
 }
 
 // Known exact byte sizes across all 39 compressed local base district GLBs (~27.3 MB total)
@@ -1394,31 +1398,116 @@ function createSkylineLodGroup(
 function createGarageDoorShowcaseController(
   sceneObj: THREE.Object3D,
   clips: THREE.AnimationClip[],
-): { update: (dt: number) => void; dispose: () => void } | undefined {
+): {
+  update: (dt: number) => void;
+  setMiddleDoorClosed: (closed: boolean, immediate?: boolean) => void;
+  isMiddleDoorClosed: () => boolean;
+  dispose: () => void;
+} | undefined {
   if (clips.length === 0) return undefined;
-  const openClip =
+  const door1Open = clips.find((c) => /^Door1_Open$/i.test(c.name));
+  const door2Open = clips.find((c) => /^Door2_Open$/i.test(c.name));
+  const door3Open = clips.find((c) => /^Door3_Open$/i.test(c.name));
+  const door2Close = clips.find((c) => /^Door2_Close$/i.test(c.name));
+  const fallbackOpen =
     clips.find((c) => /AllDoors_Open/i.test(c.name)) ??
     clips.find((c) => /Open/i.test(c.name)) ??
     clips[0];
 
   const mixer = new THREE.AnimationMixer(sceneObj);
-  const openAction = mixer.clipAction(openClip);
+
+  if (door1Open && door2Open && door3Open && door2Close) {
+    const a1 = mixer.clipAction(door1Open);
+    const a2Open = mixer.clipAction(door2Open);
+    const a3 = mixer.clipAction(door3Open);
+    const a2Close = mixer.clipAction(door2Close);
+
+    for (const act of [a1, a2Open, a3, a2Close]) {
+      act.setLoop(THREE.LoopOnce, 1);
+      act.clampWhenFinished = true;
+    }
+
+    a1.reset().play();
+    a2Open.reset().play();
+    a3.reset().play();
+    const maxOpenDur = Math.max(door1Open.duration, door2Open.duration, door3Open.duration);
+    mixer.update(Math.max(0, maxOpenDur - 0.5));
+
+    let middleClosedTarget = false;
+    let middleDoorLocked = false;
+    let settled = false;
+
+    return {
+      update: (dt: number) => {
+        if (dt <= 0) return;
+        if (!settled) {
+          mixer.update(dt);
+          if (middleClosedTarget) {
+            if (!a2Close.isRunning() || a2Close.time >= door2Close.duration - 0.02) {
+              middleDoorLocked = true;
+              settled = true;
+            }
+          } else {
+            const done1 = !a1.isRunning() || a1.time >= door1Open.duration - 0.01;
+            const done2 = !a2Open.isRunning() || a2Open.time >= door2Open.duration - 0.01;
+            const done3 = !a3.isRunning() || a3.time >= door3Open.duration - 0.01;
+            if (done1 && done2 && done3) {
+              settled = true;
+            }
+          }
+        }
+      },
+      setMiddleDoorClosed: (closed: boolean, immediate = false) => {
+        middleClosedTarget = closed;
+        settled = false;
+        if (closed) {
+          middleDoorLocked = false;
+          a2Open.stop();
+          a2Close.reset();
+          a2Close.timeScale = 2.1;
+          a2Close.play();
+          if (immediate) {
+            mixer.update(door2Close.duration + 0.1);
+            middleDoorLocked = true;
+            settled = true;
+          }
+        } else {
+          middleDoorLocked = false;
+          a2Close.stop();
+          a2Open.reset();
+          a2Open.timeScale = 2.4;
+          a2Open.play();
+          if (immediate) {
+            mixer.update(door2Open.duration + 0.1);
+            settled = true;
+          }
+        }
+      },
+      isMiddleDoorClosed: () => middleDoorLocked,
+      dispose: () => {
+        mixer.stopAllAction();
+        mixer.uncacheRoot(sceneObj);
+      },
+    };
+  }
+
+  const openAction = mixer.clipAction(fallbackOpen);
   openAction.setLoop(THREE.LoopOnce, 1);
   openAction.clampWhenFinished = true;
   openAction.reset().play();
-  // Start nearly fully open and glide to full open, then stay permanently open for CPM car showcase
-  mixer.update(Math.max(0, openClip.duration - 0.5));
-
+  mixer.update(Math.max(0, fallbackOpen.duration - 0.5));
   let settled = false;
 
   return {
     update: (dt: number) => {
       if (settled || dt <= 0) return;
       mixer.update(dt);
-      if (!openAction.isRunning() || openAction.time >= openClip.duration - 0.01) {
+      if (!openAction.isRunning() || openAction.time >= fallbackOpen.duration - 0.01) {
         settled = true;
       }
     },
+    setMiddleDoorClosed: () => {},
+    isMiddleDoorClosed: () => true,
     dispose: () => {
       mixer.stopAllAction();
       mixer.uncacheRoot(sceneObj);
@@ -1438,6 +1527,8 @@ function instantiateDistrictGroup(
 
   const localDisposables = new Set<{ dispose: () => void }>();
   let updateAnimation: ((dt: number) => void) | undefined;
+  let setMiddleDoorClosed: ((closed: boolean, immediate?: boolean) => void) | undefined;
+  let isMiddleDoorClosed: (() => boolean) | undefined;
 
   if (template.animatedScene) {
     const clonedScene = template.animatedScene.clone(true);
@@ -1446,6 +1537,8 @@ function instantiateDistrictGroup(
       const controller = createGarageDoorShowcaseController(clonedScene, template.animations);
       if (controller) {
         updateAnimation = controller.update;
+        setMiddleDoorClosed = controller.setMiddleDoorClosed;
+        isMiddleDoorClosed = controller.isMiddleDoorClosed;
         localDisposables.add({ dispose: controller.dispose });
       }
     }
@@ -1460,7 +1553,14 @@ function instantiateDistrictGroup(
   }
 
   addLocalEdgeCompletionProps(group, spec.dedupeKey, spec.scale, localDisposables);
-  return { spec, group, localDisposables, updateAnimation };
+  return {
+    spec,
+    group,
+    localDisposables,
+    updateAnimation,
+    setMiddleDoorClosed,
+    isMiddleDoorClosed,
+  };
 }
 
 export function streamCustomDistricts(
@@ -1972,6 +2072,16 @@ export function streamCustomDistricts(
     return true;
   };
 
+  const setMiddleGarageDoorClosed = (closed: boolean, immediate = false) => {
+    const inst = activeInstances.get('cpm_garage');
+    inst?.setMiddleDoorClosed?.(closed, immediate);
+  };
+
+  const isMiddleGarageDoorClosed = (): boolean => {
+    const inst = activeInstances.get('cpm_garage');
+    return inst?.isMiddleDoorClosed?.() ?? false;
+  };
+
   return {
     root,
     waitUntilReady,
@@ -1979,6 +2089,8 @@ export function streamCustomDistricts(
     updateAnimations,
     prioritizeZone,
     setCameraMoving,
+    setMiddleGarageDoorClosed,
+    isMiddleGarageDoorClosed,
     withZoneMountedForSnapshot,
     dispose: () => {
       disposed = true;

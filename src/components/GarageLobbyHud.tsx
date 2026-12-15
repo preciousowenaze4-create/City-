@@ -189,7 +189,12 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
 
   const handleTopLeftClick = () => {
-    if (lobbyView === 'new_cars' || lobbyView === 'car_upgrade') {
+    if (lobbyView === 'car_upgrade') {
+      engineRef.current?.exitCarUpgradeBay();
+      setLobbyView('garage');
+      return;
+    }
+    if (lobbyView === 'new_cars') {
       setLobbyView('garage');
       return;
     }
@@ -371,10 +376,19 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       {!startFlowOpen && lobbyView !== 'main' && (
         <GarageShowroomViews
           mode={lobbyView}
+          carUpgradePhase={stats.carUpgradePhase}
           engineRef={engineRef}
           onOpenNewCars={() => setLobbyView('new_cars')}
-          onOpenCarUpgrade={() => setLobbyView('car_upgrade')}
-          onBackToGarage={() => setLobbyView('garage')}
+          onOpenCarUpgrade={() => {
+            engineRef.current?.enterCarUpgradeBay();
+            setLobbyView('car_upgrade');
+          }}
+          onBackToGarage={() => {
+            if (lobbyView === 'car_upgrade') {
+              engineRef.current?.exitCarUpgradeBay();
+            }
+            setLobbyView('garage');
+          }}
           onCycleGarageView={onCycleGarageView}
         />
       )}

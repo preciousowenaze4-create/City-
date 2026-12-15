@@ -2063,6 +2063,8 @@ export class CarAudioEngine {
     rpm: number;
     throttle: number;
     speedKmh: number;
+    slip?: number;
+    brake?: boolean;
     dt?: number;
   }): void {
     if (!this.garageEngineActive) return;
@@ -2071,12 +2073,12 @@ export class CarAudioEngine {
       rpm: params.rpm,
       throttle: params.throttle,
       speedKmh: params.speedKmh,
-      slip: 0,
+      slip: params.slip ?? 0,
       garageSoftMode: false,
       inGear: params.speedKmh > 1.2,
       sportMode: false,
       surface: 'road',
-      brake: false,
+      brake: params.brake ?? false,
       dt: params.dt ?? 0.016,
     });
   }
