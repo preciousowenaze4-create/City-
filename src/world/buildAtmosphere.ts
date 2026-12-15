@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { computeSolarState } from './cityLayoutMath';
 
 const FOREST_VALLEY_CENTER = { x: -940, z: 740 };
 
@@ -16,7 +17,14 @@ export interface AtmosphereHandle {
       stationGlowMaterial: THREE.MeshStandardMaterial;
       windowGlowMaterial?: THREE.MeshStandardMaterial;
       raceFloodMaterials: THREE.MeshStandardMaterial[];
-      onAtmosphereUpdate?: (daylight: number, storm: number) => void;
+      onAtmosphereUpdate?: (
+        daylight: number,
+        storm: number,
+        sunDir: THREE.Vector3,
+        sunColor: THREE.Color,
+        skyHorizon: THREE.Color,
+        skyZenith: THREE.Color,
+      ) => void;
     },
   ) => void;
   dispose: () => void;
@@ -27,22 +35,25 @@ const _horizonColor = new THREE.Color();
 const _sunColor = new THREE.Color();
 const _hemiSky = new THREE.Color();
 const _hemiGround = new THREE.Color();
+const _sunDir = new THREE.Vector3(0.42, 0.86, 0.32).normalize();
 
 const _cNightZenith = new THREE.Color(0x040914);
-const _cDayZenith = new THREE.Color(0x1348b8);
-const _cTwilightZenith = new THREE.Color(0x1c2c4c);
-const _cStormZenith = new THREE.Color(0x2f3c4e);
+const _cDayZenith = new THREE.Color(0x2a74e2);
+const _cTwilightZenith = new THREE.Color(0x264b8a);
+const _cStormZenith = new THREE.Color(0x3a4b63);
 const _cNightHorizon = new THREE.Color(0x0d1526);
-const _cDayHorizon = new THREE.Color(0xa6d2f5);
-const _cGoldenHorizon = new THREE.Color(0xf3b36e);
-const _cTwilightHorizon = new THREE.Color(0xf4722b);
-const _cStormHorizon = new THREE.Color(0x607085);
+const _cDayHorizon = new THREE.Color(0xbce2ff);
+const _cGoldenHorizon = new THREE.Color(0xf6b96d);
+const _cTwilightHorizon = new THREE.Color(0xf47a38);
+const _cStormHorizon = new THREE.Color(0x6d7f96);
 const _cMoonLight = new THREE.Color(0x93c5fd);
-const _cDaySun = new THREE.Color(0xffe9bf);
-const _cGoldenSun = new THREE.Color(0xffca7a);
-const _cSunsetSun = new THREE.Color(0xfb8532);
+const _cDaySun = new THREE.Color(0xfff0cc);
+const _cGoldenSun = new THREE.Color(0xffcf7a);
+const _cSunsetSun = new THREE.Color(0xfb8b38);
 const _cHemiDaySky = new THREE.Color(0x8ec5ff);
 const _cHemiDayGround = new THREE.Color(0x6d7a55);
+const _cHemiNightSky = new THREE.Color(0x1e293b);
+const _cHemiNightGround = new THREE.Color(0x0f172a);
 
 export function buildAtmosphere(
   scene: THREE.Scene,
@@ -78,11 +89,13 @@ export function buildAtmosphere(
 
       void main() {
         float h = clamp(vWorldDir.y, 0.0, 1.0);
-        vec3 sky = mix(uHorizon, uZenith, pow(h, 0.52));
+        vec3 sky = mix(uHorizon, uZenith, pow(h, 0.58));
         float sunAmt = max(dot(normalize(vWorldDir), normalize(uSunDir)), 0.0);
-        sky += uSunGlow * pow(sunAmt, 14.0) * (0.48 - 0.36 * uNightFactor);
-        sky += uSunGlow * smoothstep(0.996, 0.9996, sunAmt) * (1.35 - 0.9 * uNightFactor);
+        sky += uSunGlow * pow(sunAmt, 10.0) * (0.56 - 0.42 * uNightFactor);
+        sky += uSunGlow * smoothstep(0.995, 0.9995, sunAmt) * (1.45 - 0.95 * uNightFactor);
         gl_FragColor = vec4(sky, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -145,7 +158,7 @@ export function buildAtmosphere(
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
   scene.add(rainMesh);
 
-  // 4. Crisp Bright Midday Sunlight Rig + Dual-Cascade Shadow System
+  // 4. Crisp Dynamic Sunlight Rig + Cascaded Cast Shadows
   const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x6d7a55, 1.05);
   scene.add(hemiLight);
 
@@ -154,18 +167,18 @@ export function buildAtmosphere(
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.95);
   sunLight.position.set(140, 210, 95);
-  sunLight.castShadow = !isSoftwareGl;
+  sunLight.castShadow = true;
   const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1536 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 12;
-  sunLight.shadow.camera.far = 620;
-  const nearBox = isSoftwareGl ? 175 : 56;
+  sunLight.shadow.camera.far = 760;
+  const nearBox = isSoftwareGl ? 140 : 62;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
   sunLight.shadow.camera.top = nearBox;
   sunLight.shadow.camera.bottom = -nearBox;
-  sunLight.shadow.bias = -0.00024;
-  sunLight.shadow.normalBias = 0.018;
+  sunLight.shadow.bias = -0.00028;
+  sunLight.shadow.normalBias = 0.022;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -194,17 +207,13 @@ export function buildAtmosphere(
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
-  const dayZenith = new THREE.Color(0x1f66d1);
-  const dayHorizon = new THREE.Color(0xbce0f7);
-  const daySun = new THREE.Color(0xfff6e5);
-
-  scene.background = dayHorizon.clone();
+  scene.background = _cDayHorizon.clone();
   scene.fog = new THREE.FogExp2(0xbce0f7, 0.000016);
 
   const update = (
-    _hour: number,
-    _weather: WeatherMode,
-    _dt: number,
+    hour: number,
+    weather: WeatherMode,
+    dt: number,
     cameraPos: THREE.Vector3,
     cityMaterials: {
       towerMaterial: THREE.MeshStandardMaterial;
@@ -212,13 +221,23 @@ export function buildAtmosphere(
       stationGlowMaterial: THREE.MeshStandardMaterial;
       windowGlowMaterial?: THREE.MeshStandardMaterial;
       raceFloodMaterials: THREE.MeshStandardMaterial[];
-      onAtmosphereUpdate?: (daylight: number, storm: number) => void;
+      onAtmosphereUpdate?: (
+        daylight: number,
+        storm: number,
+        sunDir: THREE.Vector3,
+        sunColor: THREE.Color,
+        skyHorizon: THREE.Color,
+        skyZenith: THREE.Color,
+      ) => void;
     },
   ) => {
-    // High crisp midday sun direction for sharp architectural silhouettes and natural ground contrast
-    const sunX = 0.42;
-    const sunElev = 0.86;
-    const sunZ = 0.32;
+    const solar = computeSolarState(hour);
+    const storm = weather === 'rainy' ? 0.68 : 0;
+    _sunDir.set(solar.sunX, solar.sunY, solar.sunZ).normalize();
+
+    // Keep sky dome centered on camera
+    skyDome.position.set(cameraPos.x, 0, cameraPos.z);
+    stars.position.set(cameraPos.x, 0, cameraPos.z);
 
     // Snap near cascade shadow center every 12m for crisp shadow edges without shimmer
     const snapNearX = Math.round(cameraPos.x / 12) * 12;
@@ -226,9 +245,9 @@ export function buildAtmosphere(
     const baseY = Math.max(0, cameraPos.y * 0.25);
     sunLight.target.position.set(snapNearX, baseY, snapNearZ);
     sunLight.position.set(
-      snapNearX + sunX * 260,
-      baseY + sunElev * 320,
-      snapNearZ + sunZ * 200,
+      snapNearX + _sunDir.x * 320,
+      baseY + _sunDir.y * 320,
+      snapNearZ + _sunDir.z * 320,
     );
 
     if (farSunLight) {
@@ -236,54 +255,103 @@ export function buildAtmosphere(
       const snapFarZ = Math.round(cameraPos.z / 48) * 48;
       farSunLight.target.position.set(snapFarX, baseY, snapFarZ);
       farSunLight.position.set(
-        snapFarX + sunX * 360,
-        baseY + sunElev * 440,
-        snapFarZ + sunZ * 280,
+        snapFarX + _sunDir.x * 460,
+        baseY + _sunDir.y * 460,
+        snapFarZ + _sunDir.z * 460,
       );
     }
 
-    skyMat.uniforms.uSunDir.value.set(sunX, sunElev, sunZ).normalize();
+    skyMat.uniforms.uSunDir.value.copy(_sunDir);
 
-    _zenithColor.copy(dayZenith);
-    _horizonColor.copy(dayHorizon);
-    _sunColor.copy(daySun);
+    // Blend sky & solar palette smoothly across Dawn -> Day -> Golden -> Sunset -> Night
+    const sunsetDepth = solar.twilight * (1 - solar.daylight * 0.45);
+    _zenithColor.copy(_cNightZenith).lerp(_cDayZenith, solar.daylight);
+    _zenithColor.lerp(_cTwilightZenith, sunsetDepth * 0.72);
+
+    _horizonColor.copy(_cNightHorizon).lerp(_cDayHorizon, solar.daylight);
+    if (solar.twilight > 0.01) {
+      _horizonColor.lerp(_cGoldenHorizon, Math.min(1, solar.twilight * 1.15));
+      _horizonColor.lerp(_cTwilightHorizon, Math.pow(solar.twilight, 1.6) * 0.52);
+    }
+
+    _sunColor.copy(_cMoonLight).lerp(_cDaySun, solar.daylight);
+    if (solar.twilight > 0.01) {
+      _sunColor.lerp(_cGoldenSun, Math.min(1, solar.twilight * 1.05));
+      _sunColor.lerp(_cSunsetSun, Math.pow(solar.twilight, 1.8) * 0.5);
+    }
+
+    if (storm > 0.01) {
+      _zenithColor.lerp(_cStormZenith, storm * 0.55);
+      _horizonColor.lerp(_cStormHorizon, storm * 0.55);
+    }
 
     skyMat.uniforms.uZenith.value.copy(_zenithColor);
     skyMat.uniforms.uHorizon.value.copy(_horizonColor);
     skyMat.uniforms.uSunGlow.value.copy(_sunColor);
-    skyMat.uniforms.uNightFactor.value = 0;
+    skyMat.uniforms.uNightFactor.value = solar.nightFactor;
 
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      scene.fog.density = 0.000016;
+      scene.fog.density = 0.000014 + solar.nightFactor * 0.000012 + storm * 0.000035;
     }
 
-    starMat.opacity = 0;
-    stars.visible = false;
-    rainMesh.visible = false;
+    const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);
+    stars.visible = starVis > 0.02;
+    starMat.opacity = starVis;
+
+    if (weather === 'rainy') {
+      rainMesh.visible = true;
+      rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
+      const posAttr = rainGeo.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const fall = Math.max(0.01, dt) * 68;
+      for (let i = 0; i < rainCount; i++) {
+        let ry = arr[i * 6 + 1] - fall;
+        if (ry < 0) ry = 82 + (ry % 12);
+        const rx = rainSeeds[i * 3];
+        const rz = rainSeeds[i * 3 + 2];
+        arr[i * 6] = rx;
+        arr[i * 6 + 1] = ry;
+        arr[i * 6 + 2] = rz;
+        arr[i * 6 + 3] = rx - 0.35;
+        arr[i * 6 + 4] = ry - 2.8;
+        arr[i * 6 + 5] = rz - 0.15;
+      }
+      posAttr.needsUpdate = true;
+    } else {
+      rainMesh.visible = false;
+    }
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = 2.95;
+    sunLight.intensity = (0.48 + solar.daylight * 2.52) * (1 - storm * 0.35);
 
-    _hemiSky.copy(_cHemiDaySky);
-    _hemiGround.copy(_cHemiDayGround);
+    _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
+    _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = 1.0;
+    hemiLight.intensity = 0.42 + solar.daylight * 0.62;
 
-    rimLight.intensity = 0.56;
+    rimLight.intensity = 0.25 + solar.daylight * 0.32;
 
-    cityMaterials.towerMaterial.emissiveIntensity = 0.08;
-    cityMaterials.streetLampGlowMaterial.emissiveIntensity = 0.08;
-    cityMaterials.stationGlowMaterial.emissiveIntensity = 0.35;
+    const nightGlow = 0.1 + solar.nightFactor * 1.15;
+    cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;
+    cityMaterials.streetLampGlowMaterial.emissiveIntensity = 0.12 + solar.nightFactor * 1.65;
+    cityMaterials.stationGlowMaterial.emissiveIntensity = 0.35 + solar.nightFactor * 0.85;
     if (cityMaterials.windowGlowMaterial) {
-      cityMaterials.windowGlowMaterial.emissiveIntensity = 0.12;
+      cityMaterials.windowGlowMaterial.emissiveIntensity = 0.14 + solar.nightFactor * 0.95;
     }
     for (let i = 0; i < cityMaterials.raceFloodMaterials.length; i++) {
-      cityMaterials.raceFloodMaterials[i].emissiveIntensity = 0.12;
+      cityMaterials.raceFloodMaterials[i].emissiveIntensity = 0.14 + solar.nightFactor * 1.35;
     }
-    cityMaterials.onAtmosphereUpdate?.(1, 0);
+    cityMaterials.onAtmosphereUpdate?.(
+      solar.daylight,
+      storm,
+      _sunDir,
+      _sunColor,
+      _horizonColor,
+      _zenithColor,
+    );
   };
 
   return {

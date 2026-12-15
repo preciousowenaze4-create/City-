@@ -35,6 +35,12 @@ export interface GtaCityMaterialPalette {
   shopFacadeMats: THREE.MeshStandardMaterial[];
   brickFacadeMats: THREE.MeshStandardMaterial[];
   updateTime: (elapsed: number) => void;
+  updateSunLighting: (
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    skyHorizon: THREE.Color,
+    skyZenith: THREE.Color,
+  ) => void;
   dispose: () => void;
 }
 
@@ -65,75 +71,46 @@ function paintAsphaltBase(
   ctx.fillStyle = baseColor;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle aggregate variation & asphalt patches
-  for (let p = 0; p < 14; p++) {
-    const px = (p * 173 + 29) % (w - 110);
-    const py = (p * 269 + 41) % (h - 90);
-    const pw = 54 + ((p * 37) % 90);
-    const ph = 40 + ((p * 53) % 85);
-    ctx.fillStyle = p % 2 === 0 ? 'rgba(18, 20, 25, 0.22)' : 'rgba(66, 70, 78, 0.16)';
-    ctx.fillRect(px, py, pw, ph);
-    ctx.strokeStyle = 'rgba(10, 11, 14, 0.42)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(px, py, pw, ph);
-  }
-
-  // Fine mineral grain
-  for (let i = 0; i < 65000; i++) {
+  // Clean subtle fine mineral aggregate grain (zero boxy repair patches or zigzag cracks)
+  for (let i = 0; i < 12000; i++) {
     const x = (i * 7919) % w;
     const y = (i * 104729) % h;
     const m = (i * 17) % 5;
     ctx.fillStyle =
       m === 0
-        ? 'rgba(215, 219, 226, 0.08)'
+        ? 'rgba(218, 224, 232, 0.045)'
         : m === 1
-          ? 'rgba(155, 160, 168, 0.06)'
-          : 'rgba(12, 14, 18, 0.19)';
+          ? 'rgba(155, 162, 172, 0.035)'
+          : 'rgba(12, 14, 18, 0.08)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Twin dark rubber tire-wear tracks inside every driving lane
+  // Soft feathered rubber tire-wear tracks inside every driving lane
   for (const frac of laneCenters) {
-    for (const offset of [-0.032, 0.032]) {
+    for (const offset of [-0.03, 0.03]) {
       const cy = h * (frac + offset);
-      const bandH = h * 0.036;
+      const bandH = h * 0.04;
       const g = ctx.createLinearGradient(0, cy - bandH, 0, cy + bandH);
-      g.addColorStop(0, 'rgba(10, 12, 16, 0)');
-      g.addColorStop(0.5, 'rgba(10, 12, 16, 0.38)');
-      g.addColorStop(1, 'rgba(10, 12, 16, 0)');
+      g.addColorStop(0, 'rgba(12, 14, 18, 0)');
+      g.addColorStop(0.5, 'rgba(12, 14, 18, 0.19)');
+      g.addColorStop(1, 'rgba(12, 14, 18, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, cy - bandH, w, bandH * 2);
     }
   }
 
-  // Tar-sealed cracks
-  ctx.strokeStyle = 'rgba(9, 10, 14, 0.55)';
-  ctx.lineWidth = 2;
-  for (let c = 0; c < 20; c++) {
-    let cx = (c * 211) % w;
-    let cy = (c * 353) % h;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    for (let s = 0; s < 6; s++) {
-      cx += ((s * 47 + c * 19) % 70) - 24;
-      cy += ((s * 31 + c * 23) % 52) - 26;
-      ctx.lineTo(cx, cy);
-    }
-    ctx.stroke();
-  }
-
-  // Gutter curb weathering along road edges
-  const topEdge = ctx.createLinearGradient(0, 0, 0, h * 0.07);
-  topEdge.addColorStop(0, 'rgba(136, 128, 115, 0.32)');
-  topEdge.addColorStop(1, 'rgba(136, 128, 115, 0)');
+  // Clean soft gutter shading along road edges
+  const topEdge = ctx.createLinearGradient(0, 0, 0, h * 0.05);
+  topEdge.addColorStop(0, 'rgba(15, 18, 22, 0.22)');
+  topEdge.addColorStop(1, 'rgba(15, 18, 22, 0)');
   ctx.fillStyle = topEdge;
-  ctx.fillRect(0, 0, w, h * 0.07);
+  ctx.fillRect(0, 0, w, h * 0.05);
 
-  const botEdge = ctx.createLinearGradient(0, h * 0.93, 0, h);
-  botEdge.addColorStop(0, 'rgba(136, 128, 115, 0)');
-  botEdge.addColorStop(1, 'rgba(136, 128, 115, 0.32)');
+  const botEdge = ctx.createLinearGradient(0, h * 0.95, 0, h);
+  botEdge.addColorStop(0, 'rgba(15, 18, 22, 0)');
+  botEdge.addColorStop(1, 'rgba(15, 18, 22, 0.22)');
   ctx.fillStyle = botEdge;
-  ctx.fillRect(0, h * 0.93, w, h * 0.07);
+  ctx.fillRect(0, h * 0.95, w, h * 0.05);
 }
 
 function makeWideBoulevardTexture(anisotropy: number, sixLane: boolean): THREE.CanvasTexture {
@@ -147,7 +124,7 @@ function makeWideBoulevardTexture(anisotropy: number, sixLane: boolean): THREE.C
   const lanes = sixLane
     ? [0.11, 0.25, 0.4, 0.6, 0.75, 0.89]
     : [0.16, 0.37, 0.63, 0.84];
-  paintAsphaltBase(ctx, w, h, '#32363c', lanes);
+  paintAsphaltBase(ctx, w, h, '#2a2e35', lanes);
 
   // Outer solid white edge stripes
   ctx.fillStyle = '#e8e4da';
@@ -217,7 +194,7 @@ function makeIntersectionTexture(anisotropy: number): THREE.CanvasTexture {
   c.width = s;
   c.height = s;
   const ctx = c.getContext('2d')!;
-  paintAsphaltBase(ctx, s, s, '#30343a', [0.22, 0.38, 0.62, 0.78]);
+  paintAsphaltBase(ctx, s, s, '#292d34', [0.22, 0.38, 0.62, 0.78]);
 
   // Additional N-S rubber tire streaks across intersection
   for (const fx of [0.2, 0.36, 0.64, 0.8]) {
@@ -463,28 +440,28 @@ export function createGtaCityMaterials(
   const boulevardRoadMat = new THREE.MeshStandardMaterial({
     map: sixLaneTex,
     normalMap: isSoftwareGl ? null : asphaltNorm,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.84,
-    metalness: 0.04,
-    envMapIntensity: 0.35,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    roughness: 0.72,
+    metalness: 0.05,
+    envMapIntensity: 0.48,
   });
 
   const avenueRoadMat = new THREE.MeshStandardMaterial({
     map: fourLaneTex,
     normalMap: isSoftwareGl ? null : asphaltNorm,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.84,
-    metalness: 0.04,
-    envMapIntensity: 0.35,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    roughness: 0.72,
+    metalness: 0.05,
+    envMapIntensity: 0.48,
   });
 
   const intersectionMat = new THREE.MeshStandardMaterial({
     map: interTex,
     normalMap: isSoftwareGl ? null : asphaltNorm,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    roughness: 0.84,
-    metalness: 0.04,
-    envMapIntensity: 0.35,
+    normalScale: new THREE.Vector2(0.26, 0.26),
+    roughness: 0.72,
+    metalness: 0.05,
+    envMapIntensity: 0.48,
   });
 
   const sidewalkMat = new THREE.MeshStandardMaterial({
@@ -509,10 +486,11 @@ export function createGtaCityMaterials(
   const bridgeDeckMat = new THREE.MeshStandardMaterial({
     map: fourLaneTex,
     normalMap: isSoftwareGl ? null : asphaltNorm,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    color: new THREE.Color('#dfe3e8'),
-    roughness: 0.82,
-    metalness: 0.05,
+    normalScale: new THREE.Vector2(0.26, 0.26),
+    color: new THREE.Color('#e6ebf0'),
+    roughness: 0.72,
+    metalness: 0.06,
+    envMapIntensity: 0.48,
   });
 
   const viaductConcreteMat = new THREE.MeshStandardMaterial({
@@ -687,6 +665,33 @@ export function createGtaCityMaterials(
     roughness: 0.45,
   });
 
+  const windTimeUniform = { value: 0 };
+  const injectWindSway = (mat: THREE.MeshStandardMaterial, swayAmp: number, minHeight: number) => {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = windTimeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nuniform float uWindTime;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float instX = 0.0;
+          float instZ = 0.0;
+          #ifdef USE_INSTANCING
+            instX = instanceMatrix[3][0];
+            instZ = instanceMatrix[3][2];
+          #endif
+          float hFactor = smoothstep(${minHeight.toFixed(2)}, ${(minHeight + 6.5).toFixed(2)}, position.y + 1.0);
+          float phase = instX * 0.13 + instZ * 0.11 + position.x * 0.45 + position.z * 0.35;
+          float breeze = sin(uWindTime * 1.85 + phase) + 0.42 * cos(uWindTime * 3.1 + phase * 1.7);
+          transformed.x += breeze * ${swayAmp.toFixed(3)} * hFactor;
+          transformed.z += cos(uWindTime * 1.55 + phase * 0.9) * ${(swayAmp * 0.72).toFixed(3)} * hFactor;`,
+        );
+    };
+  };
+
   const palmBarkMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#8a7158'),
     roughness: 0.92,
@@ -699,6 +704,7 @@ export function createGtaCityMaterials(
     metalness: 0,
     side: THREE.DoubleSide,
   });
+  injectWindSway(palmLeafMat, 0.32, 8.2);
 
   const treeBarkMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#6d533c'),
@@ -711,6 +717,7 @@ export function createGtaCityMaterials(
     roughness: 0.85,
     metalness: 0,
   });
+  injectWindSway(treeLeafMat, 0.18, 2.5);
 
   const signalRedMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#ef4444'),
@@ -850,6 +857,17 @@ export function createGtaCityMaterials(
     brickFacadeMats,
     updateTime: (elapsed: number) => {
       waterTimeUniform.value = elapsed;
+      windTimeUniform.value = elapsed;
+    },
+    updateSunLighting: (
+      sunDir: THREE.Vector3,
+      _sunColor: THREE.Color,
+      skyHorizon: THREE.Color,
+      skyZenith: THREE.Color,
+    ) => {
+      harborWaterMat.uniforms.uSunDir.value.copy(sunDir).normalize();
+      harborWaterMat.uniforms.uSkyHoriz.value.copy(skyHorizon);
+      harborWaterMat.uniforms.uSkyTop.value.copy(skyZenith);
     },
     dispose: () => {
       disposables.forEach((d) => d.dispose());

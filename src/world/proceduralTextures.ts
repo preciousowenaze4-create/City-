@@ -63,73 +63,42 @@ function paintRealisticAsphalt(
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, w, h);
 
-  // Weathered darker repaired asphalt patch slabs (GTA V street wear!)
-  for (let p = 0; p < 7; p++) {
-    const px = (p * 173 + 31) % Math.max(1, w - 96);
-    const py = (p * 269 + 47) % Math.max(1, h - 72);
-    const pw = 48 + ((p * 29) % 72);
-    const ph = 34 + ((p * 41) % 64);
-    ctx.fillStyle = p % 2 === 0 ? 'rgba(22, 25, 30, 0.24)' : 'rgba(64, 68, 74, 0.18)';
-    ctx.fillRect(px, py, pw, ph);
-    ctx.strokeStyle = 'rgba(10, 12, 15, 0.48)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(px, py, pw, ph);
-  }
-
-  // Coarse stone mineral aggregate grain + grit
-  for (let i = 0; i < 48000; i++) {
+  // Fine stone mineral aggregate grain
+  for (let i = 0; i < 12000; i++) {
     const x = (i * 7919) % w;
     const y = (i * 104729) % h;
     const mod = (i * 31) % 6;
     ctx.fillStyle =
       mod === 0
-        ? 'rgba(210, 214, 222, 0.075)'
+        ? 'rgba(214, 218, 226, 0.045)'
         : mod === 1
-          ? 'rgba(165, 170, 178, 0.055)'
-          : mod === 2
-            ? 'rgba(115, 108, 98, 0.06)'
-            : 'rgba(10, 12, 16, 0.18)';
+          ? 'rgba(165, 170, 178, 0.035)'
+          : 'rgba(10, 12, 16, 0.08)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Sun-baked gutter dust near curbs
-  const topDust = ctx.createLinearGradient(0, 0, 0, h * 0.1);
-  topDust.addColorStop(0, 'rgba(130, 120, 106, 0.3)');
-  topDust.addColorStop(1, 'rgba(130, 120, 106, 0)');
+  // Soft curb shading
+  const topDust = ctx.createLinearGradient(0, 0, 0, h * 0.07);
+  topDust.addColorStop(0, 'rgba(18, 20, 24, 0.2)');
+  topDust.addColorStop(1, 'rgba(18, 20, 24, 0)');
   ctx.fillStyle = topDust;
-  ctx.fillRect(0, 0, w, h * 0.1);
+  ctx.fillRect(0, 0, w, h * 0.07);
 
-  const botDust = ctx.createLinearGradient(0, h * 0.9, 0, h);
-  botDust.addColorStop(0, 'rgba(130, 120, 106, 0)');
-  botDust.addColorStop(1, 'rgba(130, 120, 106, 0.3)');
+  const botDust = ctx.createLinearGradient(0, h * 0.93, 0, h);
+  botDust.addColorStop(0, 'rgba(18, 20, 24, 0)');
+  botDust.addColorStop(1, 'rgba(18, 20, 24, 0.2)');
   ctx.fillStyle = botDust;
-  ctx.fillRect(0, h * 0.9, w, h * 0.1);
+  ctx.fillRect(0, h * 0.93, w, h * 0.07);
 
-  // Dark tire-wear grooves down active lanes
+  // Subtle feathered tire-wear grooves down active lanes
   const tireStrips = [0.18, 0.32, 0.68, 0.82];
   for (const frac of tireStrips) {
     const grad = ctx.createLinearGradient(0, h * (frac - 0.045), 0, h * (frac + 0.045));
     grad.addColorStop(0, 'rgba(12, 14, 18, 0)');
-    grad.addColorStop(0.5, 'rgba(12, 14, 18, 0.28)');
+    grad.addColorStop(0.5, 'rgba(12, 14, 18, 0.16)');
     grad.addColorStop(1, 'rgba(12, 14, 18, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, h * (frac - 0.045), w, h * 0.09);
-  }
-
-  // Deep tar-sealed branching cracks
-  ctx.strokeStyle = 'rgba(10, 12, 16, 0.56)';
-  ctx.lineWidth = 2.0;
-  for (let c = 0; c < 18; c++) {
-    let cx = (c * 193) % w;
-    let cy = (c * 317) % h;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    for (let s = 0; s < 6; s++) {
-      cx += ((s * 53 + c * 17) % 58) - 20;
-      cy += ((s * 37 + c * 29) % 44) - 22;
-      ctx.lineTo(cx, cy);
-    }
-    ctx.stroke();
   }
 }
 

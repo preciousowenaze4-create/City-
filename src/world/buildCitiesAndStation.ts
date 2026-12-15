@@ -11,9 +11,15 @@ export interface CitiesAndNatureHandle {
   streetLampGlowMaterial: THREE.MeshStandardMaterial;
   stationGlowMaterial: THREE.MeshStandardMaterial;
   windowGlowMaterial: THREE.MeshStandardMaterial;
-  groundAt: (x: number, z: number) => number | null;
+  groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
   updateDynamic: (dt: number, elapsed: number, camX: number, camZ: number) => void;
+  updateSunLighting: (
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    skyHorizon: THREE.Color,
+    skyZenith: THREE.Color,
+  ) => void;
   dispose: () => void;
 }
 
@@ -76,9 +82,10 @@ export function buildCitiesAndStation(
     windowGlowMaterial,
     groundAt: metropolis.groundAt,
     resolveCircle: metropolis.resolveCircle,
-    updateDynamic: (_dt: number, elapsed: number) => {
-      metropolis.updateDynamic(elapsed);
+    updateDynamic: (_dt: number, elapsed: number, camX: number, camZ: number) => {
+      metropolis.updateDynamic(elapsed, camX, camZ);
     },
+    updateSunLighting: metropolis.updateSunLighting,
     dispose: () => {
       metropolis.dispose();
       gtaMats.dispose();

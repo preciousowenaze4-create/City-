@@ -1505,9 +1505,9 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 780 : isMobile || isSoftwareGl ? 1050 : 1650;
-  const UNLOAD_RADIUS = isIOS ? 1020 : isMobile || isSoftwareGl ? 1360 : 2150;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 6;
+  const MOUNT_RADIUS = isIOS ? 820 : isMobile || isSoftwareGl ? 1150 : 1650;
+  const UNLOAD_RADIUS = isIOS ? 1080 : isMobile || isSoftwareGl ? 1500 : 2150;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 4 : 6;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();

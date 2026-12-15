@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { carAudioEngine } from './carAudioEngine';
+import { glideWallVelocity } from './cityLayoutMath';
 import { getSelectedVehicleSpec, type GarageVehicleSpec } from './garageVehicles';
 import { angleDelta, clamp, damp } from './openWorldGeo';
 import type { OpenWorldStateHandle } from './openWorldState';
@@ -60,6 +61,7 @@ export interface PlayerActorStatus {
   gearLabel: string;
   wheelSteerRad: number;
   x: number;
+  y: number;
   z: number;
   yaw: number;
 }
@@ -521,8 +523,7 @@ export async function createOpenWorldActors(options: {
           }
         }
       } else {
-        carState.velX *= 0.94;
-        carState.velZ *= 0.94;
+        [carState.velX, carState.velZ] = glideWallVelocity(carState.velX, carState.velZ, nx, nz);
       }
     }
   };
@@ -718,10 +719,10 @@ export async function createOpenWorldActors(options: {
       [carState.x + halfTrack * cosY + halfWB * sinY, carState.z - halfTrack * sinY + halfWB * cosY], // RR
     ];
     const gH = [
-      worldState.groundAt(wheelWorldCoords[0][0], wheelWorldCoords[0][1]),
-      worldState.groundAt(wheelWorldCoords[1][0], wheelWorldCoords[1][1]),
-      worldState.groundAt(wheelWorldCoords[2][0], wheelWorldCoords[2][1]),
-      worldState.groundAt(wheelWorldCoords[3][0], wheelWorldCoords[3][1]),
+      worldState.groundAt(wheelWorldCoords[0][0], wheelWorldCoords[0][1], carState.y),
+      worldState.groundAt(wheelWorldCoords[1][0], wheelWorldCoords[1][1], carState.y),
+      worldState.groundAt(wheelWorldCoords[2][0], wheelWorldCoords[2][1], carState.y),
+      worldState.groundAt(wheelWorldCoords[3][0], wheelWorldCoords[3][1], carState.y),
     ];
     const frontGroundY = (gH[0] + gH[1]) * 0.5;
     const rearGroundY = (gH[2] + gH[3]) * 0.5;
@@ -1368,6 +1369,7 @@ export async function createOpenWorldActors(options: {
       gearLabel: carState.gearLabel,
       wheelSteerRad: carState.wheelSteerRad,
       x: carState.x,
+      y: carState.y,
       z: carState.z,
       yaw: carState.yaw,
     }),

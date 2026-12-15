@@ -90,23 +90,23 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     },
   },
   {
-    id: 'old_parking_cpm',
-    title: 'SOUTH BLVD',
-    subtitle: 'South Bay Palms & Villas',
+    id: 'emerald_palms_island',
+    title: 'ISLAND',
+    subtitle: 'Emerald Palms Bridge & Coast',
     category: 'both',
     destination: {
       kind: 'coords',
-      x: 675,
-      z: 2250,
-      areaLabel: 'South Bay Palms & Residences',
+      x: 5310,
+      z: -40,
+      areaLabel: 'Emerald Palms Island',
     },
     previewCam: {
-      x: 615,
-      y: 15.0,
-      z: 2320,
-      tx: 675,
-      ty: 6.5,
-      tz: 2250,
+      x: 4920,
+      y: 26.0,
+      z: -70,
+      tx: 5580,
+      ty: 10.0,
+      tz: 160,
     },
   },
   {
@@ -151,7 +151,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   },
 ];
 
-const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v5';
+const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v6';
 const previewMap = new Map<string, string>();
 const listeners = new Set<() => void>();
 let hydrated = false;

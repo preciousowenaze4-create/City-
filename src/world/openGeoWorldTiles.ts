@@ -67,8 +67,8 @@ export interface AdjacentSectorAnchor {
 export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
   {
     sectorId: 'ogw_east',
-    offsetX: 4350,
-    offsetZ: -100,
+    offsetX: 1950,
+    offsetZ: -3950,
     radiusM: 540,
     color: '#0ea5e9',
     defaultCity: {
@@ -80,8 +80,8 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
       lon: -121.4944,
       color: '#0ea5e9',
       sectorId: 'ogw_east',
-      worldX: 4350,
-      worldZ: -100,
+      worldX: 1950,
+      worldZ: -3950,
     },
   },
   {
@@ -105,8 +105,8 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
   },
   {
     sectorId: 'ogw_global',
-    offsetX: 3750,
-    offsetZ: 2250,
+    offsetX: 2450,
+    offsetZ: 3950,
     radiusM: 540,
     color: '#f59e0b',
     defaultCity: {
@@ -118,8 +118,8 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
       lon: 3.4219,
       color: '#f59e0b',
       sectorId: 'ogw_global',
-      worldX: 3750,
-      worldZ: 2250,
+      worldX: 2450,
+      worldZ: 3950,
     },
   },
   {
@@ -181,8 +181,8 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
   },
   {
     sectorId: 'ogw_ne',
-    offsetX: 3350,
-    offsetZ: -2950,
+    offsetX: -1850,
+    offsetZ: -3950,
     radiusM: 540,
     color: '#10b981',
     defaultCity: {
@@ -194,8 +194,8 @@ export const ADJACENT_OGW_SECTORS: readonly AdjacentSectorAnchor[] = [
       lon: -0.1276,
       color: '#10b981',
       sectorId: 'ogw_ne',
-      worldX: 3350,
-      worldZ: -2950,
+      worldX: -1850,
+      worldZ: -3950,
     },
   },
 ];

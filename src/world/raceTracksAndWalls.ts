@@ -681,17 +681,13 @@ export function buildRaceTracksAndWalls(
   }
 
   // ============================================================================
-  // 3. CONCRETE GUARDRAIL WALLS BORDERING DAVIS / WEST BOULEVARD CORRIDOR
+  // 3. CONCRETE GUARDRAIL WALLS BORDERING WEST BAY BRIDGE APPROACH CORRIDOR
   // ============================================================================
   {
     const segPairs: Array<[Array<[number, number, number]>, Array<[number, number, number]>]> = [
       [
         [[-5140, 0, -54], [-4240, 0, -54]],
         [[-5140, 0, -26], [-4240, 0, -26]],
-      ],
-      [
-        [[1460, 0, -54], [2680, 0, -54]],
-        [[1460, 0, -26], [2680, 0, -26]],
       ],
     ];
     const wGeos: THREE.BufferGeometry[] = [];
@@ -712,7 +708,7 @@ export function buildRaceTracksAndWalls(
     }
   }
 
-  const groundAt = (x: number, z: number): number | null => {
+  const groundAt = (x: number, z: number, _hintY?: number): number | null => {
     if (x < -9960 || x > -5120 || z < -62 || z > -18) return null;
     for (let i = 0; i < deckSegs.length; i++) {
       const s = deckSegs[i];
@@ -738,8 +734,7 @@ export function buildRaceTracksAndWalls(
     const nearGP =
       Math.abs(cx - METRO_GP_CIRCUIT.centerX) <= METRO_GP_CIRCUIT.halfSpan &&
       Math.abs(cz - METRO_GP_CIRCUIT.centerZ) <= METRO_GP_CIRCUIT.halfSpan;
-    const nearEastHwy = cx >= 1440 && cx <= 2700 && Math.abs(cz + 40) <= 24;
-    if (!nearBridge && !nearGP && !nearEastHwy) return [cx, cz];
+    if (!nearBridge && !nearGP) return [cx, cz];
 
     for (let i = 0; i < wallColliders.length; i++) {
       const w = wallColliders[i];

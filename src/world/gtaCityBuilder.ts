@@ -1,15 +1,23 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  bridgeElevationAt,
+  rampElevationAt,
+  resolveLayerElevation,
+} from './cityLayoutMath';
 import {
   buildGtaCityBlueprint,
   type ArchedBridgeSpec,
   type GtaCityBlueprint,
   type HotelResortSpec,
   type ModernHouseSpec,
-  type RoadSegmentSpec,
+  type RampSpanSpec,
   type SkyscraperSpec,
+  type ViaductSpanSpec,
 } from './gtaCityLayout';
 import type { GtaCityMaterialPalette } from './gtaCityTextures';
 import { hash01, SpatialHash } from './openWorldGeo';
+import { isInCustomDistrict } from './worldLayout';
 
 interface StaticRectCollider {
   minX: number;
@@ -48,10 +56,18 @@ interface MeshAccumulator {
   uv: number[];
 }
 
+interface BuiltSector {
+  group: THREE.Group;
+  cx: number;
+  cz: number;
+}
+
 class SectorMaterialBatcher {
   private readonly buckets = new Map<
     string,
     {
+      sx: number;
+      sz: number;
       mat: THREE.Material;
       castShadow: boolean;
       receiveShadow: boolean;
@@ -77,6 +93,8 @@ class SectorMaterialBatcher {
     let entry = this.buckets.get(key);
     if (!entry) {
       entry = {
+        sx: sectorX,
+        sz: sectorZ,
         mat,
         castShadow,
         receiveShadow,
@@ -238,6 +256,45 @@ class SectorMaterialBatcher {
     }
   }
 
+  // Continuous sloped 3D ribbon connecting centerline (x0,*,z0)->(x1,*,z1) with zero stair steps
+  public addSlopedPrism(
+    mat: THREE.Material,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    pxN: number,
+    pzN: number,
+    halfW: number,
+    yBot0: number,
+    yTop0: number,
+    yBot1: number,
+    yTop1: number,
+    uRep: number,
+    vSideRep: number,
+    castShadow = true,
+    receiveShadow = true,
+    includeBottom = true,
+  ): void {
+    const lx0 = x0 - pxN * halfW;
+    const lz0 = z0 - pzN * halfW;
+    const rx0 = x0 + pxN * halfW;
+    const rz0 = z0 + pzN * halfW;
+    const lx1 = x1 - pxN * halfW;
+    const lz1 = z1 - pzN * halfW;
+    const rx1 = x1 + pxN * halfW;
+    const rz1 = z1 + pzN * halfW;
+
+    // Top sloped face
+    this.addQuad(mat, lx0, yTop0, lz0, lx1, yTop1, lz1, rx1, yTop1, rz1, rx0, yTop0, rz0, 0, 1, 0, 0, 0, uRep, 1, castShadow, receiveShadow);
+    if (includeBottom) {
+      this.addQuad(mat, lx0, yBot0, lz0, rx0, yBot0, rz0, rx1, yBot1, rz1, lx1, yBot1, lz1, 0, -1, 0, 0, 0, uRep, 1, false, receiveShadow);
+    }
+    // Left & Right sloped vertical walls
+    this.addQuad(mat, lx0, yBot0, lz0, lx1, yBot1, lz1, lx1, yTop1, lz1, lx0, yTop0, lz0, -pxN, 0, -pzN, 0, 0, uRep, vSideRep, castShadow, receiveShadow);
+    this.addQuad(mat, rx0, yBot0, rz0, rx0, yTop0, rz0, rx1, yTop1, rz1, rx1, yBot1, rz1, pxN, 0, pzN, 0, 0, uRep, vSideRep, castShadow, receiveShadow);
+  }
+
   public addGroundPlane(
     mat: THREE.Material,
     cx: number,
@@ -262,7 +319,8 @@ class SectorMaterialBatcher {
     );
   }
 
-  public buildInto(root: THREE.Group, disposables: Array<{ dispose: () => void }>): void {
+  public buildInto(root: THREE.Group, disposables: Array<{ dispose: () => void }>): BuiltSector[] {
+    const sectorGroups = new Map<string, BuiltSector>();
     for (const entry of this.buckets.values()) {
       const { pos, norm, uv } = entry.acc;
       if (pos.length === 0) continue;
@@ -274,18 +332,39 @@ class SectorMaterialBatcher {
       const mesh = new THREE.Mesh(geo, entry.mat);
       mesh.castShadow = entry.castShadow;
       mesh.receiveShadow = entry.receiveShadow;
-      root.add(mesh);
+
+      const sKey = `${entry.sx}:${entry.sz}`;
+      let sec = sectorGroups.get(sKey);
+      if (!sec) {
+        const group = new THREE.Group();
+        group.name = `GtaSector_${entry.sx}_${entry.sz}`;
+        root.add(group);
+        sec = {
+          group,
+          cx: (entry.sx + 0.5) * 1000,
+          cz: (entry.sz + 0.5) * 1000,
+        };
+        sectorGroups.set(sKey, sec);
+      }
+      sec.group.add(mesh);
       disposables.push(geo);
     }
+    return Array.from(sectorGroups.values());
   }
 }
 
 export interface BuiltGtaMetropolis {
   root: THREE.Group;
   blueprint: GtaCityBlueprint;
-  groundAt: (x: number, z: number) => number | null;
+  groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
-  updateDynamic: (elapsed: number) => void;
+  updateDynamic: (elapsed: number, camX?: number, camZ?: number) => void;
+  updateSunLighting: (
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    skyHorizon: THREE.Color,
+    skyZenith: THREE.Color,
+  ) => void;
   dispose: () => void;
 }
 
@@ -306,11 +385,26 @@ export function buildGtaMetropolis(options: {
 
   const rectHash = new SpatialHash<StaticRectCollider>(48);
   const circleHash = new SpatialHash<StaticCircleCollider>(36);
-  const bridgeSpans: BridgeSurfaceSpan[] = [];
-  const flatDecks: FlatDeckZone[] = [];
-  const roadZones: FlatDeckZone[] = [];
-  const sidewalkZones: FlatDeckZone[] = [];
-  const urbanPadZones: FlatDeckZone[] = [];
+  const bridgeHash = new SpatialHash<ArchedBridgeSpec>(180);
+  const rampHash = new SpatialHash<RampSpanSpec>(140);
+  const viaductHash = new SpatialHash<ViaductSpanSpec>(160);
+  const flatDeckHash = new SpatialHash<FlatDeckZone>(96);
+  const roadHash = new SpatialHash<FlatDeckZone>(96);
+  const sidewalkHash = new SpatialHash<FlatDeckZone>(96);
+  const urbanPadHash = new SpatialHash<FlatDeckZone>(128);
+
+  const flatDecks = {
+    push: (z: FlatDeckZone) => flatDeckHash.insert(z.minX, z.minZ, z.maxX, z.maxZ, z),
+  };
+  const roadZones = {
+    push: (z: FlatDeckZone) => roadHash.insert(z.minX, z.minZ, z.maxX, z.maxZ, z),
+  };
+  const sidewalkZones = {
+    push: (z: FlatDeckZone) => sidewalkHash.insert(z.minX, z.minZ, z.maxX, z.maxZ, z),
+  };
+  const urbanPadZones = {
+    push: (z: FlatDeckZone) => urbanPadHash.insert(z.minX, z.minZ, z.maxX, z.maxZ, z),
+  };
 
   const pushRectCollider = (minX: number, maxX: number, minZ: number, maxZ: number) => {
     rectHash.insert(minX, minZ, maxX, maxZ, { minX, maxX, minZ, maxZ });
@@ -543,6 +637,8 @@ export function buildGtaMetropolis(options: {
   addUrbanBlockPad(50, 310, -1850, -1170);
   addUrbanBlockPad(50, 310, -910, -520);
   addUrbanBlockPad(310, 2250, -1850, -520);
+  // Clean CPM Garage Boulevard & Downtown South Approach (replaces cluttered north strip)
+  addUrbanBlockPad(-640, 1380, -520, 420);
   // Downtown West Corridor (west of Davis x=-640, east of West Marina)
   addUrbanBlockPad(-1250, -640, -520, 1520);
   // East Midtown Commercial Core (east of Davis x=1380, south of dtNorth z=-520)
@@ -553,6 +649,8 @@ export function buildGtaMetropolis(options: {
   addUrbanBlockPad(1380, 3120, -40, 536);
   addUrbanBlockPad(1380, 3120, 1944, 2250);
   addUrbanBlockPad(2084, 2616, 536, 1436);
+  // Emerald Palms Island Coastal Plateau Urban Pads
+  addUrbanBlockPad(4970, 6330, -400, 720);
 
   // ============================================================================
   // 2. WATER BASINS, SEAWALLS, PROMENADES & ARCHED CONCRETE BRIDGES
@@ -599,12 +697,10 @@ export function buildGtaMetropolis(options: {
       batch.addGroundPlane(mats.plazaStoneMat, wb.maxX + promW * 0.5, 0.34, cz, promW, d, 3, d / 8);
       batch.addBox(mats.curbConcreteMat, wb.maxX + 0.8, 0.22, cz, 1.6, wallH, d, 12, false, true, true);
 
-      flatDecks.push(
-        { minX: wb.minX - promW, maxX: wb.maxX + promW, minZ: wb.minZ - promW, maxZ: wb.minZ, y: 0.34 },
-        { minX: wb.minX - promW, maxX: wb.maxX + promW, minZ: wb.maxZ, maxZ: wb.maxZ + promW, y: 0.34 },
-        { minX: wb.minX - promW, maxX: wb.minX, minZ: wb.minZ, maxZ: wb.maxZ, y: 0.34 },
-        { minX: wb.maxX, maxX: wb.maxX + promW, minZ: wb.minZ, maxZ: wb.maxZ, y: 0.34 },
-      );
+      flatDecks.push({ minX: wb.minX - promW, maxX: wb.maxX + promW, minZ: wb.minZ - promW, maxZ: wb.minZ, y: 0.34 });
+      flatDecks.push({ minX: wb.minX - promW, maxX: wb.maxX + promW, minZ: wb.maxZ, maxZ: wb.maxZ + promW, y: 0.34 });
+      flatDecks.push({ minX: wb.minX - promW, maxX: wb.minX, minZ: wb.minZ, maxZ: wb.maxZ, y: 0.34 });
+      flatDecks.push({ minX: wb.maxX, maxX: wb.maxX + promW, minZ: wb.minZ, maxZ: wb.maxZ, y: 0.34 });
 
       // Waterfront palm trees & boardwalk lamps along North and South quays
       for (let x = wb.minX + 60; x <= wb.maxX - 60; x += 72) {
@@ -654,40 +750,33 @@ export function buildGtaMetropolis(options: {
     }
   }
 
-  // Arched Concrete Harbor & Canal Bridges on Tall Concrete Piers
+  // Arched Concrete & Suspension Harbor / Island Bridges on Tall Concrete Piers
   const bridgeHeight = (br: ArchedBridgeSpec, x: number, z: number): number => {
-    const coord = br.orientation === 'ns' ? z - br.cz : x - br.cx;
-    const u = THREE.MathUtils.clamp((coord + br.length * 0.5) / br.length, 0, 1);
-    const arch = Math.sin(u * Math.PI);
-    return br.baseY + Math.pow(arch, 1.35) * (br.peakY - br.baseY);
+    const h = bridgeElevationAt(br, x, z);
+    return h ?? br.baseY;
   };
 
   for (const br of blueprint.bridges) {
-    const segs = 36;
+    const segs = br.length > 400 ? 48 : 36;
     const hw = br.width * 0.5;
     const halfLen = br.length * 0.5;
-    bridgeSpans.push({
-      orientation: br.orientation,
-      cx: br.cx,
-      cz: br.cz,
-      halfLen,
-      halfW: hw,
-      baseY: br.baseY,
-      peakY: br.peakY,
-    });
+    if (br.orientation === 'ns') {
+      bridgeHash.insert(br.cx - hw - 2, br.cz - halfLen - 2, br.cx + hw + 2, br.cz + halfLen + 2, br);
+    } else {
+      bridgeHash.insert(br.cx - halfLen - 2, br.cz - hw - 2, br.cx + halfLen + 2, br.cz + hw + 2, br);
+    }
 
     for (let i = 0; i < segs; i++) {
-      const t0 = i / segs;
-      const t1 = (i + 1) / segs;
-      const s0 = -halfLen + t0 * br.length;
-      const s1 = -halfLen + t1 * br.length;
-      const y0 = br.baseY + Math.pow(Math.sin(t0 * Math.PI), 1.35) * (br.peakY - br.baseY);
-      const y1 = br.baseY + Math.pow(Math.sin(t1 * Math.PI), 1.35) * (br.peakY - br.baseY);
+      const t0 = -1 + (i / segs) * 2;
+      const t1 = -1 + ((i + 1) / segs) * 2;
+      const s0 = t0 * halfLen;
+      const s1 = t1 * halfLen;
+      const y0 = br.baseY + 0.5 * (1 + Math.cos(t0 * Math.PI)) * (br.peakY - br.baseY);
+      const y1 = br.baseY + 0.5 * (1 + Math.cos(t1 * Math.PI)) * (br.peakY - br.baseY);
 
       if (br.orientation === 'ns') {
         const z0 = br.cz + s0;
         const z1 = br.cz + s1;
-        // Road deck
         batch.addQuad(
           mats.bridgeDeckMat,
           br.cx - hw, y0, z0,
@@ -698,14 +787,14 @@ export function buildGtaMetropolis(options: {
           0, 0, (br.length / segs) / 30, 1,
           false, true,
         );
-        // Box girder side aprons + concrete safety barriers
+        // Sloped concrete deck soffit + outer safety parapets (zero stair-stepping)
+        batch.addSlopedPrism(mats.viaductConcreteMat, br.cx, z0, br.cx, z1, 1, 0, hw + 0.15, y0 - 1.25, y0 - 0.02, y1 - 1.25, y1 - 0.02, 2, 0.3, !isSoftwareGl, true, true);
         for (const side of [-1, 1] as const) {
           const bx = br.cx + side * (hw + 0.35);
-          const ym = (y0 + y1) * 0.5;
-          batch.addBox(mats.viaductConcreteMat, bx, ym - 0.15, (z0 + z1) * 0.5, 0.75, 2.2, z1 - z0 + 0.4, 8, !isSoftwareGl, true, false);
+          batch.addSlopedPrism(mats.viaductConcreteMat, bx, z0, bx, z1, 1, 0, 0.38, y0 - 1.25, y0 + 0.98, y1 - 1.25, y1 + 0.98, 2, 0.4, !isSoftwareGl, true, false);
         }
-        pushRectCollider(br.cx + hw + 0.1, br.cx + hw + 0.9, z0, z1);
-        pushRectCollider(br.cx - hw - 0.9, br.cx - hw - 0.1, z0, z1);
+        pushRectCollider(br.cx + hw + 0.15, br.cx + hw + 0.9, z0, z1);
+        pushRectCollider(br.cx - hw - 0.9, br.cx - hw - 0.15, z0, z1);
       } else {
         const x0 = br.cx + s0;
         const x1 = br.cx + s1;
@@ -719,39 +808,38 @@ export function buildGtaMetropolis(options: {
           0, 0, (br.length / segs) / 30, 1,
           false, true,
         );
+        batch.addSlopedPrism(mats.viaductConcreteMat, x0, br.cz, x1, br.cz, 0, 1, hw + 0.15, y0 - 1.25, y0 - 0.02, y1 - 1.25, y1 - 0.02, 2, 0.3, !isSoftwareGl, true, true);
         for (const side of [-1, 1] as const) {
           const bz = br.cz + side * (hw + 0.35);
-          const ym = (y0 + y1) * 0.5;
-          batch.addBox(mats.viaductConcreteMat, (x0 + x1) * 0.5, ym - 0.15, bz, x1 - x0 + 0.4, 2.2, 0.75, 8, !isSoftwareGl, true, false);
+          batch.addSlopedPrism(mats.viaductConcreteMat, x0, bz, x1, bz, 0, 1, 0.38, y0 - 1.25, y0 + 0.98, y1 - 1.25, y1 + 0.98, 2, 0.4, !isSoftwareGl, true, false);
         }
-        pushRectCollider(x0, x1, br.cz + hw + 0.1, br.cz + hw + 0.9);
-        pushRectCollider(x0, x1, br.cz - hw - 0.9, br.cz - hw - 0.1);
+        pushRectCollider(x0, x1, br.cz + hw + 0.15, br.cz + hw + 0.9);
+        pushRectCollider(x0, x1, br.cz - hw - 0.9, br.cz - hw - 0.15);
       }
     }
 
-    // Bridge Concrete Piers standing in the water + Bridge Streetlamps
+    // Bridge Concrete Piers standing cleanly in water + Bridge Streetlamps
     for (let pi = 1; pi < br.pierCount; pi++) {
       const s = -halfLen + (pi / br.pierCount) * br.length;
       const px = br.orientation === 'ns' ? br.cx : br.cx + s;
       const pz = br.orientation === 'ns' ? br.cz + s : br.cz;
       const deckY = bridgeHeight(br, px, pz);
-      // Two twin concrete support pillars + crossbeam cap
-      const off = hw * 0.65;
+      const off = hw * 0.78;
       const p1x = br.orientation === 'ns' ? px - off : px;
       const p1z = br.orientation === 'ns' ? pz : pz - off;
       const p2x = br.orientation === 'ns' ? px + off : px;
       const p2z = br.orientation === 'ns' ? pz : pz + off;
-      const colH = deckY + 2.2;
-      batch.addBox(mats.pillarConcreteMat, p1x, colH * 0.5 - 2.0, p1z, 2.2, colH, 2.2, 6, !isSoftwareGl, true, true);
-      batch.addBox(mats.pillarConcreteMat, p2x, colH * 0.5 - 2.0, p2z, 2.2, colH, 2.2, 6, !isSoftwareGl, true, true);
+      const colH = deckY + 14.0;
+      batch.addBox(mats.pillarConcreteMat, p1x, colH * 0.5 - 14.0, p1z, 2.6, colH, 2.6, 6, !isSoftwareGl, true, true);
+      batch.addBox(mats.pillarConcreteMat, p2x, colH * 0.5 - 14.0, p2z, 2.6, colH, 2.6, 6, !isSoftwareGl, true, true);
       batch.addBox(
         mats.viaductConcreteMat,
         px,
         deckY - 1.1,
         pz,
-        br.orientation === 'ns' ? br.width : 2.8,
-        1.4,
-        br.orientation === 'ns' ? 2.8 : br.width,
+        br.orientation === 'ns' ? br.width + 2 : 3.2,
+        1.6,
+        br.orientation === 'ns' ? 3.2 : br.width + 2,
         8,
         !isSoftwareGl,
         true,
@@ -765,6 +853,47 @@ export function buildGtaMetropolis(options: {
           br.orientation === 'ns' ? 0 : Math.PI * 0.5,
           false,
         );
+      }
+    }
+
+    // Monumental Cable-Stay Suspension Pylon Towers over Emerald Strait!
+    if (br.isSuspension && br.orientation === 'ew') {
+      const pylonOffsets = [-br.length * 0.22, br.length * 0.22];
+      const pylonH = 72;
+      for (const po of pylonOffsets) {
+        const px = br.cx + po;
+        const deckY = bridgeHeight(br, px, br.cz);
+        const sideZ = hw + 1.35;
+        for (const sz of [-sideZ, sideZ] as const) {
+          batch.addBox(mats.steelMat, px, pylonH * 0.5 - 12, br.cz + sz, 4.2, pylonH, 4.2, 8, !isSoftwareGl, true, true);
+          beaconPositions.push({ x: px, y: pylonH - 11.2, z: br.cz + sz });
+        }
+        // High portal cross-braces
+        batch.addBox(mats.steelMat, px, deckY + 26, br.cz, 3.6, 2.6, br.width + 4.4, 8, !isSoftwareGl, true, true);
+        batch.addBox(mats.steelMat, px, pylonH - 16, br.cz, 3.8, 3.2, br.width + 4.8, 8, !isSoftwareGl, true, true);
+        // Diagonal continuous stay cables fanning symmetrically from pylon to bridge barriers
+        const topY = pylonH - 16;
+        for (let ci = 1; ci <= 6; ci++) {
+          const span = ci * 36;
+          for (const dir of [-1, 1] as const) {
+            const anchorX = px + dir * span;
+            const anchorY = bridgeHeight(br, anchorX, br.cz) + 0.85;
+            for (const szSign of [-1, 1] as const) {
+              const czSide = br.cz + szSign * (sideZ - 0.4);
+              batch.addSlopedPrism(
+                mats.steelMat,
+                px, czSide,
+                anchorX, czSide,
+                0, 1,
+                0.14,
+                topY - 0.18, topY + 0.18,
+                anchorY - 0.18, anchorY + 0.18,
+                4, 1,
+                false, false, false,
+              );
+            }
+          }
+        }
       }
     }
   }
@@ -800,9 +929,9 @@ export function buildGtaMetropolis(options: {
   }
 
   // ============================================================================
-  // 3. ELEVATED METRO SKYWAY VIADUCT & MONUMENTAL CONCRETE T-PILLARS
+  // 3. ELEVATED METRO SKYWAY VIADUCT & DRIVABLE "UPSTAIRS" RAMPS
   // ============================================================================
-  const nearAnyIntersection = (x: number, z: number, pad = 26): boolean => {
+  const nearAnyIntersection = (x: number, z: number, pad = 34): boolean => {
     for (let i = 0; i < blueprint.intersections.length; i++) {
       const it = blueprint.intersections[i];
       if (Math.abs(x - it.x) < it.w * 0.5 + pad && Math.abs(z - it.z) < it.d * 0.5 + pad) {
@@ -812,14 +941,68 @@ export function buildGtaMetropolis(options: {
     return false;
   };
 
+  const nearAnyRamp = (x: number, z: number, pad = 22): boolean => {
+    for (let i = 0; i < blueprint.ramps.length; i++) {
+      const rm = blueprint.ramps[i];
+      const minX = Math.min(rm.x1, rm.x2) - rm.width * 0.5 - pad;
+      const maxX = Math.max(rm.x1, rm.x2) + rm.width * 0.5 + pad;
+      const minZ = Math.min(rm.z1, rm.z2) - rm.width * 0.5 - pad;
+      const maxZ = Math.max(rm.z1, rm.z2) + rm.width * 0.5 + pad;
+      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const isViaductParapetOpening = (v: ViaductSpanSpec, px: number, pz: number): boolean => {
+    for (let i = 0; i < blueprint.ramps.length; i++) {
+      const rm = blueprint.ramps[i];
+      if (Math.abs(px - rm.x2) < rm.width * 0.5 + 3.0 && Math.abs(pz - rm.z2) < rm.width * 0.5 + 3.0) {
+        return true;
+      }
+    }
+    const isEW = Math.abs(v.z1 - v.z2) < 1;
+    for (let i = 0; i < blueprint.viaducts.length; i++) {
+      const ov = blueprint.viaducts[i];
+      if (ov === v) continue;
+      const oEW = Math.abs(ov.z1 - ov.z2) < 1;
+      if (oEW === isEW) continue;
+      if (isEW) {
+        const ox = (ov.x1 + ov.x2) * 0.5;
+        const oz0 = Math.min(ov.z1, ov.z2);
+        const oz1 = Math.max(ov.z1, ov.z2);
+        if (pz >= oz0 && pz <= oz1 && Math.abs(px - ox) < ov.width * 0.5 + 2.5) {
+          return true;
+        }
+      } else {
+        const oz = (ov.z1 + ov.z2) * 0.5;
+        const ox0 = Math.min(ov.x1, ov.x2);
+        const ox1 = Math.max(ov.x1, ov.x2);
+        if (px >= ox0 && px <= ox1 && Math.abs(pz - oz) < ov.width * 0.5 + 2.5) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   for (const v of blueprint.viaducts) {
     const isEW = Math.abs(v.z1 - v.z2) < 1;
     const len = isEW ? Math.abs(v.x2 - v.x1) : Math.abs(v.z2 - v.z1);
     const minC = isEW ? Math.min(v.x1, v.x2) : Math.min(v.z1, v.z2);
+    const maxC = isEW ? Math.max(v.x1, v.x2) : Math.max(v.z1, v.z2);
     const cx = (v.x1 + v.x2) * 0.5;
     const cz = (v.z1 + v.z2) * 0.5;
+    const hw = v.width * 0.5;
 
-    // Elevated box-girder deck + twin safety parapets + glowing transit strip
+    if (isEW) {
+      viaductHash.insert(minC - 2, cz - hw - 1, maxC + 2, cz + hw + 1, v);
+    } else {
+      viaductHash.insert(cx - hw - 1, minC - 2, cx + hw + 1, maxC + 2, v);
+    }
+
+    // Elevated box-girder deck + top driving asphalt deck + twin safety parapets + transit strip
     const segs = Math.max(1, Math.ceil(len / 200));
     const segLen = len / segs;
     for (let si = 0; si < segs; si++) {
@@ -829,30 +1012,51 @@ export function buildGtaMetropolis(options: {
       const bw = isEW ? segLen : v.width;
       const bd = isEW ? v.width : segLen;
       batch.addBox(mats.viaductConcreteMat, bx, v.deckY - 0.85, bz, bw, 1.7, bd, 10, !isSoftwareGl, true, false);
-      // Parapets
-      for (const side of [-1, 1] as const) {
-        const px = isEW ? bx : bx + side * (v.width * 0.5 - 0.35);
-        const pz = isEW ? bz + side * (v.width * 0.5 - 0.35) : bz;
-        batch.addBox(
-          mats.curbConcreteMat,
-          px,
-          v.deckY + 0.6,
-          pz,
-          isEW ? segLen : 0.7,
-          1.2,
-          isEW ? 0.7 : segLen,
-          8,
-          !isSoftwareGl,
-          true,
-          true,
-        );
+      // Crisp 2-lane skyway asphalt surface flush at v.deckY
+      batch.addQuad(
+        mats.bridgeDeckMat,
+        bx - bw * 0.5, v.deckY + 0.02, bz + bd * 0.5,
+        bx + bw * 0.5, v.deckY + 0.02, bz + bd * 0.5,
+        bx + bw * 0.5, v.deckY + 0.02, bz - bd * 0.5,
+        bx - bw * 0.5, v.deckY + 0.02, bz - bd * 0.5,
+        0, 1, 0,
+        0, 0, isEW ? bw / 32 : 1, isEW ? 1 : bd / 32,
+        false, true,
+      );
+
+      // Segmented Parapets (automatically open at ramp entrances & viaduct junctions!)
+      const pSegSize = 12;
+      const pSubCount = Math.max(1, Math.round(segLen / pSegSize));
+      const pSubLen = segLen / pSubCount;
+      const segStart = minC + si * segLen;
+      for (let pi = 0; pi < pSubCount; pi++) {
+        const subMid = segStart + (pi + 0.5) * pSubLen;
+        for (const side of [-1, 1] as const) {
+          const px = isEW ? subMid : bx + side * (hw - 0.35);
+          const pz = isEW ? bz + side * (hw - 0.35) : subMid;
+          if (isViaductParapetOpening(v, px, pz)) continue;
+          batch.addBox(
+            mats.curbConcreteMat,
+            px,
+            v.deckY + 0.58,
+            pz,
+            isEW ? pSubLen : 0.7,
+            1.15,
+            isEW ? 0.7 : pSubLen,
+            8,
+            !isSoftwareGl,
+            true,
+            true,
+          );
+        }
       }
+
       // Subtle illuminated skyway accent strip along girder side
       batch.addBox(
         stationGlowMaterial,
-        isEW ? bx : bx + (v.width * 0.5 + 0.06),
+        isEW ? bx : bx + (hw + 0.06),
         v.deckY - 0.7,
-        isEW ? bz + (v.width * 0.5 + 0.06) : bz,
+        isEW ? bz + (hw + 0.06) : bz,
         isEW ? segLen : 0.12,
         0.24,
         isEW ? 0.12 : segLen,
@@ -863,15 +1067,16 @@ export function buildGtaMetropolis(options: {
       );
     }
 
-    // Concrete T-Pillars spaced cleanly along median (skipping intersections!)
+    // Concrete T-Pillars spaced cleanly along median (skipping intersections, ramps, Davis core & custom hubs!)
     const pCount = Math.floor(len / v.pillarSpacing);
     for (let pi = 0; pi <= pCount; pi++) {
       const c = minC + pi * v.pillarSpacing;
       const px = isEW ? c : cx;
       const pz = isEW ? cz : c;
-      if (nearAnyIntersection(px, pz, 22)) continue;
-      // Avoid Davis interior if any span touches it
-      if (px > -590 && px < 1340 && pz > -440 && pz < 1490) continue;
+      if (nearAnyIntersection(px, pz, 34)) continue;
+      if (nearAnyRamp(px, pz, 22)) continue;
+      if (isInCustomDistrict(px, pz, 12)) continue;
+      if (px > -590 && px < 1340 && pz > 410 && pz < 1490) continue;
       viaductPillarTransforms.push({ x: px, y: 0, z: pz, rotY: isEW ? 0 : Math.PI * 0.5 });
       pushBoxCollider(px, pz, 2.8, 2.8, 0);
     }
@@ -883,6 +1088,118 @@ export function buildGtaMetropolis(options: {
       const sz = isEW ? cz : sc;
       batch.addBox(mats.steelMat, sx, v.deckY + 4.8, sz, isEW ? 0.8 : 11.5, 0.8, isEW ? 11.5 : 0.8, 4, !isSoftwareGl, true, true);
       batch.addBox(mats.highwaySignMat, sx, v.deckY + 4.8, sz, isEW ? 1.1 : 9.4, 2.8, isEW ? 9.4 : 1.1, 9.4, false, true, true);
+    }
+  }
+
+  // Smooth Drivable "Upstairs" Highway Ramps (0.08m ground <-> 11.4m viaduct)
+  for (const rm of blueprint.ramps) {
+    const rMinX = Math.min(rm.x1, rm.x2) - rm.width * 0.5 - 2;
+    const rMaxX = Math.max(rm.x1, rm.x2) + rm.width * 0.5 + 2;
+    const rMinZ = Math.min(rm.z1, rm.z2) - rm.width * 0.5 - 2;
+    const rMaxZ = Math.max(rm.z1, rm.z2) + rm.width * 0.5 + 2;
+    rampHash.insert(rMinX, rMinZ, rMaxX, rMaxZ, rm);
+
+    const dx = rm.x2 - rm.x1;
+    const dz = rm.z2 - rm.z1;
+    const rLen = Math.hypot(dx, dz) || 1;
+    const ux = dx / rLen;
+    const uz = dz / rLen;
+    const pxN = -uz;
+    const pzN = ux;
+    const hw = rm.width * 0.5;
+    const rampAngle = Math.atan2(dx, dz);
+
+    // Asphalt lead-in approach apron + lush park lawns & trees flanking downtown ramps
+    if (rm.id === 'ramp_garage_ew_up' || rm.id === 'ramp_east_ew_down') {
+      batch.addQuad(
+        mats.avenueRoadMat,
+        rm.x1 - hw, 0.085, -280,
+        rm.x1 + hw, 0.085, -280,
+        rm.x1 + hw, 0.085, -327,
+        rm.x1 - hw, 0.085, -327,
+        0, 1, 0,
+        0, 0, 1.5, 1,
+        false, true,
+      );
+      roadZones.push({
+        minX: rm.x1 - hw - 1,
+        maxX: rm.x1 + hw + 1,
+        minZ: -330,
+        maxZ: -275,
+        y: 0.085,
+      });
+      // Landscaped green park panels + trees framing the ramp approach so it feels lush & alive
+      for (const side of [-1, 1] as const) {
+        const parkCx = rm.x1 + side * (hw + 32);
+        batch.addGroundPlane(mats.lawnGrassMat, parkCx, 0.11, -400, 48, 178, 6, 18);
+        batch.addBox(mats.curbConcreteMat, parkCx - side * 24, 0.16, -400, 0.6, 0.22, 178, 8, false, true, true);
+        for (let tz = -475; tz <= -315; tz += 38) {
+          treeTransforms.push({ x: parkCx + side * 6, y: 0.11, z: tz, rotY: tz * 0.2, scale: 1.05 });
+          palmTransforms.push({ x: parkCx - side * 14, y: 0.11, z: tz + 16, rotY: tz * 0.3, scale: 1.0 });
+        }
+      }
+    }
+
+    const rSegs = 24;
+    for (let i = 0; i < rSegs; i++) {
+      const f0 = i / rSegs;
+      const f1 = (i + 1) / rSegs;
+      const x0 = rm.x1 + dx * f0;
+      const z0 = rm.z1 + dz * f0;
+      const x1 = rm.x1 + dx * f1;
+      const z1 = rm.z1 + dz * f1;
+      const y0 = rampElevationAt(rm, x0, z0) ?? rm.startY;
+      const y1 = rampElevationAt(rm, x1, z1) ?? rm.endY;
+
+      batch.addQuad(
+        mats.bridgeDeckMat,
+        x0 - pxN * hw, y0, z0 - pzN * hw,
+        x1 - pxN * hw, y1, z1 - pzN * hw,
+        x1 + pxN * hw, y1, z1 + pzN * hw,
+        x0 + pxN * hw, y0, z0 + pzN * hw,
+        0, 1, 0,
+        0, 0, 1, (rLen / rSegs) / 28,
+        false, true,
+      );
+
+      // Continuous sloped concrete box-girder soffit & outer safety parapets (ZERO horizontal steps!)
+      batch.addSlopedPrism(
+        mats.viaductConcreteMat,
+        x0, z0, x1, z1,
+        pxN, pzN,
+        hw + 0.1,
+        y0 - 1.2, y0 - 0.02,
+        y1 - 1.2, y1 - 0.02,
+        1.5, 0.35,
+        !isSoftwareGl, true, true,
+      );
+      for (const side of [-1, 1] as const) {
+        const bx0 = x0 + side * pxN * (hw + 0.32);
+        const bz0 = z0 + side * pzN * (hw + 0.32);
+        const bx1 = x1 + side * pxN * (hw + 0.32);
+        const bz1 = z1 + side * pzN * (hw + 0.32);
+        batch.addSlopedPrism(
+          mats.curbConcreteMat,
+          bx0, bz0, bx1, bz1,
+          pxN, pzN,
+          0.34,
+          y0 - 1.2, y0 + 0.98,
+          y1 - 1.2, y1 + 0.98,
+          1.5, 0.45,
+          !isSoftwareGl, true, false,
+        );
+      }
+    }
+
+    // Elevated ramp support piers under high portion
+    for (const pf of [0.55, 0.8]) {
+      const px = rm.x1 + dx * pf;
+      const pz = rm.z1 + dz * pf;
+      if (nearAnyIntersection(px, pz, 28)) continue;
+      const topY = (rampElevationAt(rm, px, pz) ?? rm.startY) - 1.05;
+      if (topY > 2.4) {
+        batch.addBox(mats.pillarConcreteMat, px, topY * 0.5, pz, rm.width * 0.72, topY, 2.2, 6, !isSoftwareGl, true, true, rampAngle);
+      }
     }
   }
 
@@ -1116,17 +1433,17 @@ export function buildGtaMetropolis(options: {
 
     // 3. Ground Floor Living Volume + Recessed Panoramic Window Glass Wall
     batch.addBox(accentStoneMat, bX, 0.7 + groundH * 0.5, bZ, mainW, groundH, mainD, 10, !isSoftwareGl, true, true, hs.rotY);
-    batch.addBox(mats.glassCurtainMat, bX, 0.7 + groundH * 0.5, bZ, mainW * 0.72, groundH * 0.78, mainD + 0.35, 8, false, true, true, hs.rotY);
+    batch.addBox(mats.glassCurtainMat, bX, 0.7 + groundH * 0.5, bZ, mainW * 0.72, groundH * 0.78, mainD + 0.7, 8, false, true, true, hs.rotY);
 
     // 4. Attached 2-Car Garage Wing with Sectional Door
     const [garX, garZ] = toW(hs.lotW * 0.24, 1.5);
     batch.addBox(facadeMat, garX, 0.7 + 1.85, garZ, 10.5, 3.7, 9.5, 8, !isSoftwareGl, true, true, hs.rotY);
-    batch.addBox(mats.darkFrameMat, garX, 0.7 + 1.45, garZ + (cos > 0 ? 4.82 : -4.82), 7.6, 2.7, 0.25, 4, false, true, true, hs.rotY);
+    batch.addBox(mats.darkFrameMat, garX, 0.7 + 1.45, garZ + (cos > 0 ? 4.82 : -4.82), 7.6, 2.7, 0.35, 4, false, true, true, hs.rotY);
 
     // 5. Cantilevered Second/Third Floor Volume (offset asymmetrically like Los Santos/Vinewood modern architecture!)
     const [upX, upZ] = toW(-hs.lotW * 0.02, -0.5);
     batch.addBox(facadeMat, upX, 0.7 + groundH + upperH * 0.5, upZ, mainW * 0.88, upperH, mainD * 0.92, 10, !isSoftwareGl, true, true, hs.rotY);
-    batch.addBox(mats.glassCurtainMat, upX, 0.7 + groundH + upperH * 0.5, upZ, mainW * 0.62, upperH * 0.72, mainD * 0.94, 8, false, true, true, hs.rotY);
+    batch.addBox(mats.glassCurtainMat, upX, 0.7 + groundH + upperH * 0.5, upZ, mainW * 0.62, upperH * 0.72, mainD * 0.92 + 0.7, 8, false, true, true, hs.rotY);
 
     // 6. Sleek Architectural Portico Pillars & Cantilevered Roof Eaves + Glass Balcony Railings
     const roofY = 0.7 + groundH + upperH;
@@ -1167,8 +1484,8 @@ export function buildGtaMetropolis(options: {
   };
   blueprint.houses.forEach(buildModernHouse);
 
-  // Flush all chunked static buildings, roads, sidewalks, bridges & water into scene!
-  batch.buildInto(root, disposables);
+  // Flush all chunked static buildings, roads, sidewalks, bridges & water into sector groups!
+  const sectors = batch.buildInto(root, disposables);
 
   // ============================================================================
   // 8. GPU INSTANCED PROPS (STREETLIGHTS, VIADUCT PILLARS, PALMS, TREES, YACHTS)
@@ -1287,24 +1604,39 @@ export function buildGtaMetropolis(options: {
     disposables.push(poleGeo, armGeo, boxGeo, lampGeo);
   }
 
-  // 8d. California Palm Trees
+  // 8d. Lush Multi-Frond Coastal Palms (10 arched fronds for breezy coastal silhouette)
   if (palmTransforms.length > 0) {
     const count = palmTransforms.length;
-    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.42, 11.5, 6);
-    trunkGeo.translate(0, 5.75, 0);
+    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.44, 11.6, 7);
+    trunkGeo.translate(0, 5.8, 0);
 
-    // Build curved 6-frond radial palm crown geometry cleanly
     const frondBatch = new SectorMaterialBatcher();
-    for (let f = 0; f < 6; f++) {
-      const a = (f / 6) * Math.PI * 2;
+    for (let f = 0; f < 10; f++) {
+      const a = (f / 10) * Math.PI * 2 + (f % 2) * 0.14;
       const cos = Math.cos(a);
       const sin = Math.sin(a);
+      const hLift = f % 2 === 0 ? 12.6 : 11.9;
+      const midR = f % 2 === 0 ? 2.4 : 2.9;
+      const tipR = f % 2 === 0 ? 4.8 : 5.3;
+      const tipY = f % 2 === 0 ? 10.9 : 10.2;
+      // Inner rising frond segment
       frondBatch.addQuad(
         mats.palmLeafMat,
-        cos * 0.2, 11.4, sin * 0.2,
-        cos * 2.6 - sin * 0.55, 12.1, sin * 2.6 + cos * 0.55,
-        cos * 4.8, 10.7, sin * 4.8,
-        cos * 2.6 + sin * 0.55, 12.1, sin * 2.6 - cos * 0.55,
+        cos * 0.18, 11.5, sin * 0.18,
+        cos * midR - sin * 0.62, hLift, sin * midR + cos * 0.62,
+        cos * (midR + 0.6), hLift - 0.15, sin * (midR + 0.6),
+        cos * midR + sin * 0.62, hLift, sin * midR - cos * 0.62,
+        0, 1, 0,
+        0, 0, 1, 1,
+        !isSoftwareGl, true,
+      );
+      // Outer gracefully drooping tip segment
+      frondBatch.addQuad(
+        mats.palmLeafMat,
+        cos * midR - sin * 0.62, hLift, sin * midR + cos * 0.62,
+        cos * tipR - sin * 0.22, tipY, sin * tipR + cos * 0.22,
+        cos * (tipR + 0.4), tipY - 0.55, sin * (tipR + 0.4),
+        cos * midR + sin * 0.62, hLift, sin * midR - cos * 0.62,
         0, 1, 0,
         0, 0, 1, 1,
         !isSoftwareGl, true,
@@ -1312,7 +1644,7 @@ export function buildGtaMetropolis(options: {
     }
     const frondHolder = new THREE.Group();
     frondBatch.buildInto(frondHolder, disposables);
-    const crownMesh = frondHolder.children[0] as THREE.Mesh | undefined;
+    const crownMesh = frondHolder.children[0]?.children[0] as THREE.Mesh | undefined;
 
     const trunkInst = new THREE.InstancedMesh(trunkGeo, mats.palmBarkMat, count);
     trunkInst.castShadow = !isSoftwareGl;
@@ -1343,18 +1675,28 @@ export function buildGtaMetropolis(options: {
     }
   }
 
-  // 8e. Urban Broadleaf Boulevard & Courtyard Trees
+  // 8e. Lush Organic Broadleaf Boulevard & Courtyard Trees (multi-cluster crown)
   if (treeTransforms.length > 0) {
     const count = treeTransforms.length;
-    const tTrunkGeo = new THREE.CylinderGeometry(0.18, 0.3, 4.2, 5);
-    tTrunkGeo.translate(0, 2.1, 0);
-    const tCrownGeo = new THREE.IcosahedronGeometry(2.8, 1);
-    tCrownGeo.scale(1.1, 0.9, 1.1);
-    tCrownGeo.translate(0, 5.4, 0);
+    const tTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 4.4, 6);
+    tTrunkGeo.translate(0, 2.2, 0);
+
+    const lobeA = new THREE.IcosahedronGeometry(2.5, 1);
+    lobeA.scale(1.12, 0.9, 1.12);
+    lobeA.translate(0, 5.7, 0);
+    const lobeB = new THREE.IcosahedronGeometry(1.9, 1);
+    lobeB.translate(-1.3, 4.9, 0.8);
+    const lobeC = new THREE.IcosahedronGeometry(1.85, 1);
+    lobeC.translate(1.2, 5.0, -0.7);
+    const tCrownGeo = mergeGeometries([lobeA, lobeB, lobeC], false) || lobeA;
+    lobeA.dispose();
+    lobeB.dispose();
+    lobeC.dispose();
 
     const tTrunkInst = new THREE.InstancedMesh(tTrunkGeo, mats.treeBarkMat, count);
     const tCrownInst = new THREE.InstancedMesh(tCrownGeo, mats.treeLeafMat, count);
     tCrownInst.castShadow = !isSoftwareGl;
+    tCrownInst.receiveShadow = true;
 
     for (let i = 0; i < count; i++) {
       const t = treeTransforms[i];
@@ -1435,60 +1777,73 @@ export function buildGtaMetropolis(options: {
   }
 
   // ============================================================================
-  // 9. HIGH-SPEED GROUND ELEVATION & COLLISION QUERIES
+  // 9. HIGH-SPEED LAYERED GROUND ELEVATION & COLLISION QUERIES
   // ============================================================================
-  const groundAt = (x: number, z: number): number | null => {
-    // 1. Elevated Harbor & Canal Bridges first
-    let maxBridgeY: number | null = null;
-    for (let i = 0; i < bridgeSpans.length; i++) {
-      const b = bridgeSpans[i];
-      const along = b.orientation === 'ns' ? z - b.cz : x - b.cx;
-      const across = b.orientation === 'ns' ? x - b.cx : z - b.cz;
-      if (Math.abs(along) <= b.halfLen + 1 && Math.abs(across) <= b.halfW + 0.8) {
-        const u = THREE.MathUtils.clamp((along + b.halfLen) / (b.halfLen * 2), 0, 1);
-        const y = b.baseY + Math.pow(Math.sin(u * Math.PI), 1.35) * (b.peakY - b.baseY) + 0.04;
-        if (maxBridgeY === null || y > maxBridgeY) maxBridgeY = y;
-      }
-    }
-    if (maxBridgeY !== null) return maxBridgeY;
-
-    // 2. Waterfront Promenades, Resort Plazas & Marina Piers
-    for (let i = 0; i < flatDecks.length; i++) {
-      const d = flatDecks[i];
+  const queryZones = (hash: SpatialHash<FlatDeckZone>, x: number, z: number): number | null => {
+    const items = hash.near(x, z, 2);
+    for (let i = 0; i < items.length; i++) {
+      const d = items[i];
       if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) {
         return d.y;
       }
     }
-
-    // 3. Wide City Roads & Intersections
-    for (let i = 0; i < roadZones.length; i++) {
-      const r = roadZones[i];
-      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
-        return r.y;
-      }
-    }
-
-    // 4. Sidewalks
-    for (let i = 0; i < sidewalkZones.length; i++) {
-      const s = sidewalkZones[i];
-      if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
-        return s.y;
-      }
-    }
-
-    // 5. Urban Concrete / Stone Block Ground Pads
-    for (let i = 0; i < urbanPadZones.length; i++) {
-      const p = urbanPadZones[i];
-      if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) {
-        return p.y;
-      }
-    }
-
     return null;
   };
 
+  const groundAt = (x: number, z: number, hintY?: number): number | null => {
+    const baseFlatH =
+      queryZones(flatDeckHash, x, z) ??
+      queryZones(roadHash, x, z) ??
+      queryZones(sidewalkHash, x, z) ??
+      queryZones(urbanPadHash, x, z);
+
+    let bridgeH: number | null = null;
+    const nearBridges = bridgeHash.near(x, z, 4);
+    for (let i = 0; i < nearBridges.length; i++) {
+      const bh = bridgeElevationAt(nearBridges[i], x, z);
+      if (bh !== null && (bridgeH === null || bh > bridgeH)) {
+        bridgeH = bh + 0.04;
+      }
+    }
+
+    let rampH: number | null = null;
+    const nearRamps = rampHash.near(x, z, 4);
+    for (let i = 0; i < nearRamps.length; i++) {
+      const rh = rampElevationAt(nearRamps[i], x, z);
+      if (rh !== null && (rampH === null || rh > rampH)) {
+        rampH = rh + 0.03;
+      }
+    }
+
+    let viaductH: number | null = null;
+    const nearViaducts = viaductHash.near(x, z, 4);
+    for (let i = 0; i < nearViaducts.length; i++) {
+      const v = nearViaducts[i];
+      const isEW = Math.abs(v.z1 - v.z2) < 1;
+      const hw = v.width * 0.5;
+      const inSpan = isEW
+        ? x >= Math.min(v.x1, v.x2) - 1 && x <= Math.max(v.x1, v.x2) + 1 && Math.abs(z - v.z1) <= hw + 0.4
+        : z >= Math.min(v.z1, v.z2) - 1 && z <= Math.max(v.z1, v.z2) + 1 && Math.abs(x - v.x1) <= hw + 0.4;
+      if (inSpan && (viaductH === null || v.deckY > viaductH)) {
+        viaductH = v.deckY + 0.03;
+      }
+    }
+
+    if (baseFlatH === null && bridgeH === null && rampH === null && viaductH === null) {
+      return null;
+    }
+
+    return resolveLayerElevation({
+      groundH: baseFlatH ?? 0,
+      bridgeH,
+      rampH,
+      viaductH,
+      hintY,
+    });
+  };
+
   const resolveCircle = (x: number, z: number, r: number): [number, number] => {
-    if (x < -3700 || x > 3400 || z < -3100 || z > 3350) return [x, z];
+    if (x < -3700 || x > 6900 || z < -3100 || z > 3350) return [x, z];
     let cx = x;
     let cz = z;
 
@@ -1509,7 +1864,6 @@ export function buildGtaMetropolis(options: {
             cx += (dx / d) * push;
             cz += (dz / d) * push;
           } else {
-            // Inside rect: push out nearest edge
             const dl = cx - b.minX;
             const dr = b.maxX - cx;
             const dt = cz - b.minZ;
@@ -1546,15 +1900,33 @@ export function buildGtaMetropolis(options: {
   // Prevent unused import lint warnings if hash01 isn't needed directly here
   void hash01;
 
+  const sectorCullDistSq = (isSoftwareGl ? 3000 : 5600) ** 2;
+
   return {
     root,
     blueprint,
     groundAt,
     resolveCircle,
-    updateDynamic: (elapsed: number) => {
+    updateDynamic: (elapsed: number, camX?: number, camZ?: number) => {
       mats.updateTime(elapsed);
       const pulse = 1.1 + Math.sin(elapsed * 3.6) * 1.1;
       beaconMat.emissiveIntensity = Math.max(0.25, pulse);
+      if (camX !== undefined && camZ !== undefined) {
+        for (let i = 0; i < sectors.length; i++) {
+          const s = sectors[i];
+          const dx = s.cx - camX;
+          const dz = s.cz - camZ;
+          s.group.visible = dx * dx + dz * dz <= sectorCullDistSq;
+        }
+      }
+    },
+    updateSunLighting: (
+      sunDir: THREE.Vector3,
+      sunColor: THREE.Color,
+      skyHorizon: THREE.Color,
+      skyZenith: THREE.Color,
+    ) => {
+      mats.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
     },
     dispose: () => {
       disposables.forEach((d) => d.dispose());

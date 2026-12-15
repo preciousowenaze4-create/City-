@@ -188,7 +188,7 @@ interface ActiveChunk {
 }
 
 export interface ExtraTerrainProvider {
-  groundAt: (x: number, z: number) => number | null;
+  groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
 }
 
@@ -215,7 +215,7 @@ export interface OpenWorldStateHandle {
     focusZ: number,
     pauseBgStreaming?: boolean,
   ) => void;
-  groundAt: (x: number, z: number) => number;
+  groundAt: (x: number, z: number, hintY?: number) => number;
   onRoad: (x: number, z: number, pad?: number) => boolean;
   onSidewalk: (x: number, z: number) => boolean;
   resolveCircle: (x: number, z: number, r: number, ignore?: DynamicObstacleProvider | null) => [number, number];
@@ -806,8 +806,8 @@ function buildBuildingsInto(
       }
     }
 
-    // Facade windows, doors, shopfronts & awnings (modern photo-textured walls already display baked curtain-wall glass)
-    if (style === 'canopy' || wallKey === 'ogw_modern' || wallKey === 'ogw_modern_alt') continue;
+    // Facade windows, doors, shopfronts & awnings (photo-textured ogw_* facades already include baked architectural glazing)
+    if (style === 'canopy' || wallKey.startsWith('ogw_')) continue;
 
     let frontIdx = 0;
     let bestLen = 0;
@@ -849,11 +849,11 @@ function buildBuildingsInto(
           const w = bw - 0.55;
           if (w < 0.9) continue;
           if (k === doorBay) {
-            fRect(plain, t - w * 0.5, t + w * 0.5, 0, 3.3, 0.03, trimCol);
-            fRect(glass, t - 0.6, t + 0.6, 0, 2.5, 0.05, TINT.glass);
+            fRect(plain, t - w * 0.5, t + w * 0.5, 0, 3.3, 0.08, trimCol);
+            fRect(glass, t - 0.6, t + 0.6, 0, 2.5, 0.14, TINT.glass);
           } else {
-            fRect(plain, t - w * 0.5, t + w * 0.5, 0.35, 3.3, 0.03, trimCol);
-            fRect(glass, t - w * 0.5 + 0.12, t + w * 0.5 - 0.12, 0.48, 3.2, 0.05, TINT.glassShop);
+            fRect(plain, t - w * 0.5, t + w * 0.5, 0.35, 3.3, 0.08, trimCol);
+            fRect(glass, t - w * 0.5 + 0.12, t + w * 0.5 - 0.12, 0.48, 3.2, 0.14, TINT.glassShop);
           }
         }
         if (r(8 + ei) < 0.6 && e.len > 3) {
@@ -864,8 +864,8 @@ function buildBuildingsInto(
             e.az + e.dz * t + e.nz * o,
           ];
           plain.quad(
-            P(0.25, 0.05, awY),
-            P(e.len - 0.25, 0.05, awY),
+            P(0.25, 0.08, awY),
+            P(e.len - 0.25, 0.08, awY),
             P(e.len - 0.25, 1.05, awY - 0.45),
             P(0.25, 1.05, awY - 0.45),
             awningCol,
@@ -877,8 +877,8 @@ function buildBuildingsInto(
           const wy0 = lay.groundH + (f - 1) * lay.floorH + 0.9;
           for (let k = 0; k < nBays; k++) {
             const t = (k + 0.5) * bw;
-            fRect(plain, t - 0.68, t + 0.68, wy0 - 0.08, wy0 + 1.55, 0.025, trimCol);
-            fRect(glass, t - 0.6, t + 0.6, wy0, wy0 + 1.48, 0.045, TINT.glass);
+            fRect(plain, t - 0.68, t + 0.68, wy0 - 0.08, wy0 + 1.55, 0.08, trimCol);
+            fRect(glass, t - 0.6, t + 0.6, wy0, wy0 + 1.48, 0.14, TINT.glass);
           }
         }
       } else if (style === 'house' || style === 'apartments' || style === 'civic' || style === 'shopfront') {
@@ -892,20 +892,20 @@ function buildBuildingsInto(
           for (let k = 0; k < nBays; k++) {
             const t = (k + 0.5) * bw;
             if (f === 0 && k === doorBay) {
-              fRect(plain, t - 0.62, t + 0.62, 0, 2.3, 0.025, trimCol);
-              fRect(plain, t - 0.48, t + 0.48, 0.05, 2.18, 0.045, doorCol);
+              fRect(plain, t - 0.62, t + 0.62, 0, 2.3, 0.08, trimCol);
+              fRect(plain, t - 0.48, t + 0.48, 0.05, 2.18, 0.14, doorCol);
               continue;
             }
             const ww = Math.min(1.2, bw * 0.45);
             if (ww < 0.45) continue;
             const wy0 = yBase + 0.95;
             const wh = style === 'civic' ? 1.7 : 1.25;
-            fRect(plain, t - ww * 0.5 - 0.07, t + ww * 0.5 + 0.07, wy0 - 0.07, wy0 + wh + 0.07, 0.025, trimCol);
-            fRect(glass, t - ww * 0.5, t + ww * 0.5, wy0, wy0 + wh, 0.045, TINT.glass);
+            fRect(plain, t - ww * 0.5 - 0.07, t + ww * 0.5 + 0.07, wy0 - 0.07, wy0 + wh + 0.07, 0.08, trimCol);
+            fRect(glass, t - ww * 0.5, t + ww * 0.5, wy0, wy0 + wh, 0.14, TINT.glass);
           }
         }
       } else if (style === 'warehouse' && isFront && e.len > 6) {
-        fRect(plain, e.len * 0.5 - 2.0, e.len * 0.5 + 2.0, 0, 4.0, 0.04, TINT.plinth);
+        fRect(plain, e.len * 0.5 - 2.0, e.len * 0.5 + 2.0, 0, 4.0, 0.08, TINT.plinth);
       }
     }
   }
@@ -958,6 +958,16 @@ function buildChunkGeometry(
       continue;
     }
     if (overlapsAnyCustomDistrict(shiftedBbox, -12)) continue;
+    // Keep clean CPM Garage Boulevard corridor free of overlapping OSM grass/farm/wood patches
+    if (
+      (ba.k === 'grass' || ba.k === 'wood' || ba.k === 'farm') &&
+      acx >= -700 &&
+      acx <= 1420 &&
+      acz >= -560 &&
+      acz < 420
+    ) {
+      continue;
+    }
 
     const matKey = AREA_MAT[ba.k];
     if (!matKey) continue;
@@ -1176,6 +1186,8 @@ function buildChunkGeometry(
       maxZ: bb.bbox.maxZ + offZ,
     };
     if (overlapsAnyCustomDistrict(shiftedBbox, 14)) continue;
+    // Keep clean CPM Garage Boulevard corridor free of cluttered Davis OSM shacks/sheds
+    if (wcx >= -700 && wcx <= 1420 && wcz >= -560 && wcz < 420) continue;
     // Also protect garage spawn outside & approach road
     if (
       shiftedBbox.maxX >= SAVED_GARAGE_CONFIG.clearBounds.minX - 36 &&
@@ -1660,10 +1672,10 @@ export async function createOpenWorldState(options: {
     return false;
   };
 
-  const groundAt = (x: number, z: number): number => {
-    const extraH = extraTerrain?.groundAt(x, z);
+  const groundAt = (x: number, z: number, hintY?: number): number => {
+    const extraH = extraTerrain?.groundAt(x, z, hintY);
     if (extraH !== null && extraH !== undefined) return extraH;
-    const sfH = sfCity.groundAt(x, z);
+    const sfH = sfCity.groundAt(x, z, hintY);
     if (sfH !== null) return sfH;
     const th = terrainHeightAt(x, z);
     if (th < -0.5 || th > 0.8) return th;
@@ -1859,14 +1871,9 @@ export async function createOpenWorldState(options: {
       if (elapsed - lastStreamCheck < 0.16) return;
       lastStreamCheck = elapsed;
 
-      // Lazy staggered streaming of adjacent OpenGeoWorld real-world city sectors
-      if (nextBgSectorIdx < ADJACENT_OGW_SECTORS.length && elapsed - lastBgSectorAttempt > 1.8) {
-        lastBgSectorAttempt = elapsed;
-        const anchor = ADJACENT_OGW_SECTORS[nextBgSectorIdx++];
-        if (!ogwSectors.has(anchor.sectorId) && !ogwLoading.has(anchor.sectorId)) {
-          void loadOpenGeoWorldCity(anchor.defaultCity, anchor.sectorId).catch(() => {});
-        }
-      }
+      // Stream adjacent OpenGeoWorld real-world city sectors only on proximity (no idle boot downloads)
+      void nextBgSectorIdx;
+      void lastBgSectorAttempt;
 
       // Stream any nearby OpenGeoWorld sector if player approaches directly
       for (const anchor of ADJACENT_OGW_SECTORS) {

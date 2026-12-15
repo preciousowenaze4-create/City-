@@ -9,6 +9,9 @@ import {
 import type { OpenWorldMapData } from './openWorldState';
 import {
   CUSTOM_DISTRICTS,
+  eastBayCoastX,
+  EMERALD_ISLAND_CENTER,
+  emeraldIslandRadiusAt,
   METRO_GP_CIRCUIT,
   sanAndreasCoastRadius,
   SF_OFFSET_X,
@@ -251,7 +254,7 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     ctx.fillRect(sfX, sfY, sfW, sfH);
   }
 
-  // Sunlit green landmass + sandy beach border enclosing Open-World + OpenGeoWorld + GLB districts
+  // Sunlit green mainland landmass clipped cleanly west of Emerald Strait + sandy beach border
   ctx.beginPath();
   const coastSteps = 220;
   for (let i = 0; i <= coastSteps; i++) {
@@ -259,8 +262,12 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     const ux = Math.cos(a);
     const uz = Math.sin(a);
     const r = sanAndreasCoastRadius(ux * 1000, uz * 1000) - 70;
-    const px = worldToMapPx(ux * r);
-    const py = worldToMapPx(uz * r);
+    let wx = ux * r;
+    const wz = uz * r;
+    const eastShore = eastBayCoastX(wz);
+    if (wx > eastShore) wx = eastShore;
+    const px = worldToMapPx(wx);
+    const py = worldToMapPx(wz);
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
@@ -269,6 +276,26 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
   ctx.fill();
   ctx.lineWidth = Math.max(1.5, worldDistToMapPx(80));
   ctx.strokeStyle = 'rgba(214, 184, 128, 0.55)';
+  ctx.stroke();
+
+  // Emerald Palms Island (separated east of Emerald Strait)
+  ctx.beginPath();
+  const islandSteps = 120;
+  for (let i = 0; i <= islandSteps; i++) {
+    const a = (i / islandSteps) * Math.PI * 2;
+    const ux = Math.cos(a);
+    const uz = Math.sin(a);
+    const r = emeraldIslandRadiusAt(ux * 1000, uz * 1000);
+    const px = worldToMapPx(EMERALD_ISLAND_CENTER.x + ux * r);
+    const py = worldToMapPx(EMERALD_ISLAND_CENTER.z + uz * r);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#536e45';
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.8, worldDistToMapPx(75));
+  ctx.strokeStyle = 'rgba(226, 198, 140, 0.72)';
   ctx.stroke();
 
   // Pacific Bay Expressway Bridge linking West Highway (-5150) across the Bay into SF (-9900)
@@ -359,15 +386,37 @@ function buildStaticWorldBaseCanvas(openWorldData?: OpenWorldMapData | null): HT
     );
   }
 
-  // 3. Elevated Harbor & Canal Bridges
+  // 3. Elevated Harbor, Canal & Emerald Strait Suspension Bridges + Skyway Ramps
   ctx.fillStyle = '#cbd5e1';
   for (const br of gtaBp.bridges) {
+    if (br.isSuspension) {
+      ctx.fillStyle = '#e11d48';
+      fillWorldRect(
+        ctx,
+        br.cx,
+        br.cz,
+        br.orientation === 'ew' ? br.length : br.width + 8,
+        br.orientation === 'ew' ? br.width + 8 : br.length,
+      );
+    }
+    ctx.fillStyle = '#f8fafc';
     fillWorldRect(
       ctx,
       br.cx,
       br.cz,
       br.orientation === 'ew' ? br.length : br.width,
       br.orientation === 'ew' ? br.width : br.length,
+    );
+  }
+  ctx.fillStyle = '#fde68a';
+  for (const rm of gtaBp.ramps) {
+    const isEW = Math.abs(rm.z2 - rm.z1) < Math.abs(rm.x2 - rm.x1);
+    fillWorldRect(
+      ctx,
+      (rm.x1 + rm.x2) * 0.5,
+      (rm.z1 + rm.z2) * 0.5,
+      isEW ? Math.abs(rm.x2 - rm.x1) : rm.width,
+      isEW ? rm.width : Math.abs(rm.z2 - rm.z1),
     );
   }
 

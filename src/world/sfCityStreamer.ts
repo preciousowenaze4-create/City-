@@ -27,7 +27,7 @@ export interface SfCityStreamerHandle {
   root: THREE.Group;
   isReady: () => boolean;
   update: (elapsed: number, focusX: number, focusZ: number) => void;
-  groundAt: (x: number, z: number) => number | null;
+  groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
   describeLocation: (x: number, z: number) => string | null;
   dispose: () => void;
@@ -928,10 +928,14 @@ export function createSfCityStreamer(options: {
     return { key, tx, tz, cx, cz, group, disposables: localDisposables, colliders, deckSegs };
   };
 
-  // Start background streaming of 21MB SF dataset so core Davis + Garage boot stays instant
-  void (async () => {
-    try {
-      const metaRes = await fetch('/sfmap/meta.json');
+  // Defer downloading 21MB SF dataset until player drives near San Francisco / Bay Bridge
+  let sfLoadStarted = false;
+  const ensureSfDatasetLoad = () => {
+    if (sfLoadStarted || disposed) return;
+    sfLoadStarted = true;
+    void (async () => {
+      try {
+        const metaRes = await fetch('/sfmap/meta.json');
       if (!metaRes.ok || disposed) return;
       const m = (await metaRes.json()) as SfMeta;
 
@@ -1076,7 +1080,8 @@ export function createSfCityStreamer(options: {
     } catch {
       // Keep core world resilient if SF archive fails to load
     }
-  })();
+    })();
+  };
 
   let lastUpdateCheck = -10;
   const buildRadius = isIOS ? 820 : isMobile ? 1150 : 1650;
@@ -1087,6 +1092,9 @@ export function createSfCityStreamer(options: {
     isReady: () => ready,
     update: (elapsed: number, focusX: number, focusZ: number) => {
       lakeTimeUniform.value = elapsed;
+      if (!sfLoadStarted && isInsideSanFranciscoBounds(focusX, focusZ, 2800)) {
+        ensureSfDatasetLoad();
+      }
       if (!ready || !bldData) return;
 
       if (elapsed - lastUpdateCheck < 0.14) return;
@@ -1130,7 +1138,7 @@ export function createSfCityStreamer(options: {
         root.add(tile.group);
       }
     },
-    groundAt: (x: number, z: number) => {
+    groundAt: (x: number, z: number, _hintY?: number) => {
       if (!ready || !isInsideSanFranciscoBounds(x, z)) return null;
       if (bldData) {
         const tx = Math.floor((x - bldData.X0) / bldData.tile);

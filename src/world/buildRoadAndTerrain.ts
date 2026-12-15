@@ -5,8 +5,9 @@ import {
   type RaceTracksAndWallsHandle,
 } from './raceTracksAndWalls';
 import {
-  isInsideSanFranciscoBounds,
-  sanAndreasCoastRadius,
+  EMERALD_ISLAND_CENTER,
+  EMERALD_ISLAND_RADIUS,
+  sandMixAt,
   SF_WORLD_BOUNDS,
   STREET_WIDTH,
   terrainHeightAt,
@@ -16,9 +17,15 @@ import {
 export interface RoadAndTerrainHandle {
   root: THREE.Group;
   raceFloodMaterials: THREE.MeshStandardMaterial[];
-  groundAt: (x: number, z: number) => number | null;
+  groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
   updateWater: (elapsed: number) => void;
+  updateSunLighting: (
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    skyHorizon: THREE.Color,
+    skyZenith: THREE.Color,
+  ) => void;
   dispose: () => void;
 }
 
@@ -30,12 +37,13 @@ export function buildRoadAndTerrain(
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Clean Sunlit Green Earth Terrain + Sandy Shoreline (drops below SF basin so 4m terrain + Bay water show cleanly)
+  // 1. Clean Sunlit Green Earth Terrain + Sandy Shoreline (mainland coast + Emerald Palms Island)
+  const terrainSegs = isSoftwareGl ? 160 : 220;
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
     WORLD_HALF_EXTENT * 2,
-    120,
-    120,
+    terrainSegs,
+    terrainSegs,
   );
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
@@ -53,14 +61,9 @@ export function buildRoadAndTerrain(
     posAttr.setY(i, y >= 0 ? -0.06 : y);
 
     tmpCol.copy(cBase);
-    let sandMix = 0;
-    if (!isInsideSanFranciscoBounds(x, z, 260)) {
-      const radial = Math.hypot(x, z);
-      const coastR = sanAndreasCoastRadius(x, z);
-      if (radial > coastR - 210) {
-        sandMix = THREE.MathUtils.clamp((radial - (coastR - 180)) / 95, 0, 1);
-        tmpCol.lerp(cSand, sandMix * 0.78);
-      }
+    const sandMix = sandMixAt(x, z);
+    if (sandMix > 0) {
+      tmpCol.lerp(cSand, sandMix * 0.82);
     }
 
     sandMixArray[i] = sandMix;
@@ -169,7 +172,8 @@ export function buildRoadAndTerrain(
   };
 
   addConnectorRoad(-2815, -40, 4270, STREET_WIDTH, 'ew');
-  addConnectorRoad(2885, -40, 2930, STREET_WIDTH, 'ew');
+  addConnectorRoad(2385, -40, 1930, STREET_WIDTH, 'ew');
+  addConnectorRoad(2800, 720, 1100, STREET_WIDTH, 'ew');
   addConnectorRoad(275, -1850, 6150, STREET_WIDTH, 'ew');
   addConnectorRoad(675, 2250, 6150, STREET_WIDTH, 'ew');
   addConnectorRoad(-1250, 200, 4600, STREET_WIDTH, 'ns');
@@ -234,11 +238,27 @@ export function buildRoadAndTerrain(
         return 6350.0 + sin(ang * 3.0 + 0.5) * 320.0 + cos(ang * 5.0 - 1.1) * 210.0 + sin(ang * 2.0 + 2.2) * 240.0;
       }
 
+      float eastCoastEdgeX(float z) {
+        return 3680.0 + sin(z * 0.0017) * 95.0 + cos(z * 0.0033) * 55.0;
+      }
+
+      float emeraldIslandR(vec2 p) {
+        vec2 d = p - vec2(${EMERALD_ISLAND_CENTER.x.toFixed(1)}, ${EMERALD_ISLAND_CENTER.z.toFixed(1)});
+        float ang = atan(d.y, d.x);
+        return ${EMERALD_ISLAND_RADIUS.toFixed(1)} + sin(ang * 3.0 + 0.4) * 75.0 + cos(ang * 4.0 - 0.8) * 52.0;
+      }
+
       void main() {
         vec2 xz = vWorldPos.xz;
         float coastR = sanAndreasRadius(xz);
-        float distCoast = length(xz) - coastR;
-        float shallowMask = 1.0 - smoothstep(-95.0, 240.0, distCoast);
+        float distMainOuter = length(xz) - coastR;
+        float zFade = 1.0 - clamp((abs(xz.y) - 2900.0) / 1300.0, 0.0, 1.0);
+        float distMainEast = (xz.x - eastCoastEdgeX(xz.y)) * zFade + (1.0 - zFade) * -900.0;
+        float distMain = max(distMainOuter, distMainEast);
+
+        float distIsland = length(xz - vec2(${EMERALD_ISLAND_CENTER.x.toFixed(1)}, ${EMERALD_ISLAND_CENTER.z.toFixed(1)})) - emeraldIslandR(xz);
+        float distCoast = min(distMain, distIsland);
+        float shallowMask = 1.0 - smoothstep(-95.0, 260.0, distCoast);
 
         // Multi-directional Gerstner-style normal waves (ported from web-engine Water.js)
         float ph1 = xz.x * 0.095 + xz.y * 0.045 - uTime * 1.35;
@@ -267,8 +287,8 @@ export function buildRoadAndTerrain(
 
         vec3 col = mix(waterCol, skyRefl, fresnel * 0.86) + uSunColor * spec;
 
-        float foam = smoothstep(65.0, -75.0, distCoast) * step(0.18, sin(distCoast * 0.55 - uTime * 2.4));
-        col = mix(col, vec3(0.92, 0.97, 1.0), foam * 0.42);
+        float foam = smoothstep(75.0, -65.0, distCoast) * step(0.18, sin(distCoast * 0.55 - uTime * 2.4));
+        col = mix(col, vec3(0.92, 0.97, 1.0), foam * 0.45);
 
         gl_FragColor = vec4(col, 0.94);
       }
@@ -287,6 +307,12 @@ export function buildRoadAndTerrain(
     resolveCircle: raceAndWalls.resolveCircle,
     updateWater: (elapsed: number) => {
       waterMat.uniforms.uTime.value = elapsed;
+    },
+    updateSunLighting: (sunDir, sunColor, skyHorizon, skyZenith) => {
+      waterMat.uniforms.uSunDir.value.copy(sunDir);
+      waterMat.uniforms.uSunColor.value.copy(sunColor);
+      waterMat.uniforms.uSkyHorizon.value.copy(skyHorizon);
+      waterMat.uniforms.uSkyZenith.value.copy(skyZenith);
     },
     dispose: () => {
       raceAndWalls.dispose();

@@ -21,6 +21,7 @@ import {
   shouldReapplyGarageFraming,
 } from './cameraFraming';
 import { carAudioEngine } from './carAudioEngine';
+import { computeSolarState } from './cityLayoutMath';
 import {
   getCatalogVehicles,
   getSelectedVehicleSpec,
@@ -161,8 +162,8 @@ export class OpenWorldEngine {
     this.isIOS ||
     (typeof navigator !== 'undefined' &&
       /Mobi|Android/i.test(navigator.userAgent));
-  private timeMode: TimeMode = 'day';
-  private timeOfDay = 12.5;
+  private timeMode: TimeMode = 'auto';
+  private timeOfDay = 9.8;
   private weather: WeatherMode = 'clear';
   private activeZone: WorldZoneId;
   private currentArea: string;
@@ -541,6 +542,33 @@ export class OpenWorldEngine {
 
   public getTrafficPositions(): readonly TrafficDotInfo[] {
     return this.openWorldActors?.getTrafficPositions() ?? [];
+  }
+
+  public getDebugSnapshot() {
+    const pStatus = this.openWorldActors?.getPlayerStatus();
+    const solar = computeSolarState(this.timeOfDay);
+    return {
+      loaded: this.isLoaded,
+      mode: this.garageLocked ? 'garage' : this.freeCam ? 'freecam' : 'play',
+      currentArea: this.currentArea,
+      activeZone: this.activeZone,
+      districtsLoaded: this.districtsLoaded,
+      timeMode: this.timeMode,
+      timeOfDay: Number(this.timeOfDay.toFixed(2)),
+      sun: solar,
+      car: pStatus
+        ? {
+            x: Number(pStatus.x.toFixed(2)),
+            y: Number(pStatus.y.toFixed(2)),
+            z: Number(pStatus.z.toFixed(2)),
+            yaw: Number(pStatus.yaw.toFixed(3)),
+            speedKmh: pStatus.speedKmh,
+            health: pStatus.vehicleHealth,
+            engineState: pStatus.engineState,
+            gearLabel: pStatus.gearLabel,
+          }
+        : null,
+    };
   }
 
   public cycleGarageCornerView(): void {
@@ -1404,10 +1432,10 @@ export class OpenWorldEngine {
       const roadsProvider = this.roads;
       const citiesProvider = this.cities;
       openState.setExtraTerrainProvider({
-        groundAt: (x, z) => {
-          const roadH = roadsProvider.groundAt(x, z);
+        groundAt: (x, z, hintY) => {
+          const roadH = roadsProvider.groundAt(x, z, hintY);
           if (roadH !== null) return roadH;
-          return citiesProvider.groundAt(x, z);
+          return citiesProvider.groundAt(x, z, hintY);
         },
         resolveCircle: (x, z, r) => {
           const [rx, rz] = roadsProvider.resolveCircle(x, z, r);
@@ -1457,6 +1485,10 @@ export class OpenWorldEngine {
           stationGlowMaterial: this.cities.stationGlowMaterial,
           windowGlowMaterial: this.cities.windowGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
+          onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
+            this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+            this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+          },
         },
       );
 
@@ -1712,15 +1744,22 @@ export class OpenWorldEngine {
     }
   }
 
-  public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
+  public teleportPlayer(x: number, z: number, yaw = 0): void {
     this.unlockAudioOnGesture();
-    if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
+    if (this.openWorldActors) {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
-      this.openWorldActors.teleportPlayer(x, z);
+      this.openWorldActors.teleportPlayer(x, z, yaw);
       this.openWorldActors.resetDriveCamera(this.camera);
       this.customDistricts?.updateStreaming(x, z);
       this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
       this.emitStats(true);
+    }
+  }
+
+  public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
+    this.unlockAudioOnGesture();
+    if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
+      this.teleportPlayer(x, z);
       return;
     }
 
@@ -1772,22 +1811,33 @@ export class OpenWorldEngine {
     }
   }
 
-  public setTimeMode(_mode: TimeMode): void {
+  public setTimeMode(mode: TimeMode): void {
     this.unlockAudioOnGesture();
-    this.timeMode = 'day';
-    this.timeOfDay = 12.5;
+    this.timeMode = mode;
+    if (mode === 'day') {
+      this.timeOfDay = 12.5;
+    } else if (mode === 'golden') {
+      this.timeOfDay = 17.6;
+    } else if (mode === 'sunset') {
+      this.timeOfDay = 18.6;
+    } else if (mode === 'night') {
+      this.timeOfDay = 22.5;
+    }
     this.emitStats(true);
   }
 
-  public setTimeOfDay(_hours: number): void {
-    this.timeMode = 'day';
-    this.timeOfDay = 12.5;
+  public setTimeOfDay(hours: number): void {
+    this.unlockAudioOnGesture();
+    this.timeOfDay = ((hours % 24) + 24) % 24;
+    if (this.timeMode !== 'auto') {
+      this.timeMode = 'day';
+    }
     this.emitStats(true);
   }
 
-  public setWeather(_mode: WeatherMode): void {
+  public setWeather(mode: WeatherMode): void {
     this.unlockAudioOnGesture();
-    this.weather = 'clear';
+    this.weather = mode;
     this.emitStats(true);
   }
 
@@ -1799,7 +1849,7 @@ export class OpenWorldEngine {
 
   private stepSimulation(dt: number, elapsed: number, arrivalDt = dt): void {
     if (this.timeMode === 'auto') {
-      this.timeOfDay = (this.timeOfDay + dt * 0.25) % 24;
+      this.timeOfDay = (this.timeOfDay + dt * 0.14) % 24;
     }
 
     const mode: 'garage' | 'play' | 'freecam' = this.garageLocked
@@ -1869,6 +1919,10 @@ export class OpenWorldEngine {
           stationGlowMaterial: this.cities.stationGlowMaterial,
           windowGlowMaterial: this.cities.windowGlowMaterial,
           raceFloodMaterials: this.roads.raceFloodMaterials,
+          onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
+            this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+            this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+          },
         },
       );
     }

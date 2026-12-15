@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Play,
   RotateCcw,
+  Sun,
   Volume2,
   VolumeX,
   Wrench,
@@ -2017,6 +2018,52 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 </span>
                 <RotateCcw className="h-3.5 w-3.5 text-slate-300" />
               </button>
+
+              {hudModal === 'settings' && (
+                <div className="rounded border border-white/15 bg-white/5 px-3 py-2.5">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                    <Sun className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Sun &amp; Sky</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'morning', label: 'Morning' },
+                        { id: 'day', label: 'Day' },
+                        { id: 'golden', label: 'Golden' },
+                        { id: 'night', label: 'Night' },
+                      ] as const
+                    ).map((preset) => {
+                      const active =
+                        preset.id === 'morning'
+                          ? stats.timeMode !== 'auto' && stats.timeOfDay >= 7 && stats.timeOfDay <= 10.5
+                          : stats.timeMode === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            if (preset.id === 'morning') {
+                              engineRef.current?.setTimeMode('day');
+                              engineRef.current?.setTimeOfDay(8.8);
+                            } else {
+                              engineRef.current?.setTimeMode(preset.id);
+                            }
+                          }}
+                          className={`rounded py-1.5 font-display text-[10px] font-bold uppercase tracking-wide transition-colors ${
+                            active
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
                 <button

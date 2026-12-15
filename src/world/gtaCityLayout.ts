@@ -1,5 +1,5 @@
 import { hash01 } from './openWorldGeo';
-import { METRO_GP_CIRCUIT, SAVED_GARAGE_CONFIG } from './worldLayout';
+import { isOnEmeraldIsland, isInCustomDistrict, METRO_GP_CIRCUIT, SAVED_GARAGE_CONFIG } from './worldLayout';
 
 export interface RoadSegmentSpec {
   id: string;
@@ -42,6 +42,7 @@ export interface ArchedBridgeSpec {
   peakY: number;
   baseY: number;
   pierCount: number;
+  isSuspension?: boolean;
 }
 
 export interface MarinaPierSpec {
@@ -61,6 +62,17 @@ export interface ViaductSpanSpec {
   deckY: number;
   width: number;
   pillarSpacing: number;
+}
+
+export interface RampSpanSpec {
+  id: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  startY: number;
+  endY: number;
+  width: number;
 }
 
 export interface SkyscraperSpec {
@@ -199,22 +211,37 @@ export const GTA_DISTRICT_ZONES: readonly GtaDistrictZone[] = [
     pinColor: '#ec4899',
     category: 'district',
   },
+  {
+    id: 'emerald_palms_island',
+    label: 'EMERALD PALMS ISLAND',
+    minX: 4650,
+    maxX: 6650,
+    minZ: -780,
+    maxZ: 1220,
+    pinX: 5650,
+    pinZ: 240,
+    pinColor: '#14b8a6',
+    category: 'island',
+  },
 ];
 
 // Protected bounds (never spawn custom GTA buildings/water/pillars inside these)
 function isProtectedZone(x: number, z: number, pad = 20): boolean {
-  // 1. CPM Garage & spawn driveway + exit road
+  // 1. Curated GLB District footprints (CPM Garage, Gas Station, Parking Deck, Island Hub, etc.)
+  if (isInCustomDistrict(x, z, pad + 12)) {
+    return true;
+  }
   const gb = SAVED_GARAGE_CONFIG.clearBounds;
   if (
     x >= gb.minX - pad - 30 &&
     x <= gb.maxX + pad + 30 &&
-    z >= 20 - pad &&
+    z >= 10 - pad &&
     z <= gb.maxZ + pad + 20
   ) {
     return true;
   }
-  // 2. Davis OSM Core interior (we border Davis cleanly along x=-640, x=1380, z=-480, z=1520)
-  if (x >= -600 - pad && x <= 1340 + pad && z >= -440 - pad && z <= 1480 + pad) {
+  // 2. Active Davis OSM southern district (south of z=420, inside x=-600..1340)
+  if (x >= -600 - pad && x <= 1340 + pad && z >= 420 - pad && z <= 1480 + pad) {
     return true;
   }
   // 3. Metro GP Speedway + spur
@@ -227,8 +254,11 @@ function isProtectedZone(x: number, z: number, pad = 20): boolean {
   if (x >= 2640 - pad && x <= 2760 + pad && z >= -1400 && z <= -540) {
     return true;
   }
-  // 4. Island coastline safety margin
-  if (Math.hypot(x, z) > 5400) return true;
+  // 4. Island coastline safety margin (mainland outer shore OR Emerald Palms Island plateau)
+  if (x > 3480 && !isOnEmeraldIsland(x, z, -170)) {
+    return true;
+  }
+  if (!isOnEmeraldIsland(x, z, -170) && Math.hypot(x, z) > 5400) return true;
   return false;
 }
 
@@ -239,6 +269,7 @@ export interface GtaCityBlueprint {
   bridges: ArchedBridgeSpec[];
   piers: MarinaPierSpec[];
   viaducts: ViaductSpanSpec[];
+  ramps: RampSpanSpec[];
   skyscrapers: SkyscraperSpec[];
   houses: ModernHouseSpec[];
   hotels: HotelResortSpec[];
@@ -383,6 +414,31 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
       peakY: 5.8,
       pierCount: 14,
     },
+    // Long Pillar-Supported Suspension Bridges Crossing Ocean Strait to Emerald Palms Island
+    {
+      id: 'island_bridge_north',
+      orientation: 'ew',
+      cx: 4160,
+      cz: -40,
+      length: 1620,
+      width: 26,
+      baseY: 0.12,
+      peakY: 18.0,
+      pierCount: 16,
+      isSuspension: true,
+    },
+    {
+      id: 'island_bridge_south',
+      orientation: 'ew',
+      cx: 4160,
+      cz: 720,
+      length: 1620,
+      width: 24,
+      baseY: 0.12,
+      peakY: 16.0,
+      pierCount: 16,
+      isSuspension: true,
+    },
   ];
 
   // ============================================================================
@@ -482,10 +538,20 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
     return false;
   });
 
+  // A2. Clean CPM Garage Boulevard & Downtown South Approach (replaces cluttered Davis North strip)
+  const garageXs = [-640, -320, -180, 180, 540, 920, 1380];
+  const garageZs = [-520, -280, -40, 62, 420];
+  addGridSector('garage_blvd', garageXs, garageZs, 28, 28, true, (x1, z1, x2, z2) => {
+    const mx = (x1 + x2) * 0.5;
+    const mz = (z1 + z2) * 0.5;
+    if (isInCustomDistrict(mx, mz, 4)) return true;
+    return false;
+  });
+
   // Downtown West Corridor (between x=-1250 and x=-640 beside Davis)
   const dtWestXs = [-1250, -940, -640];
-  const dtWestZs = [-520, -240, -40, 260, 560, 880, 1200, 1520];
-  addGridSector('downtown_west', dtWestXs, dtWestZs, 24, 26, true);
+  const dtWestZs = [-520, -280, -40, 62, 420, 720, 1080, 1520];
+  addGridSector('downtown_west', dtWestXs, dtWestZs, 26, 28, true);
 
   // Downtown South Connector Framing Davis South edge
   addGridSector('davis_south_ring', [-1250, -640, 180, 780, 1380], [1520, 1880, 2250], 24, 24, true, (x1, z1, x2, z2) => {
@@ -516,7 +582,7 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
   addGridSector(
     'east_canal',
     [1380, 1540, 2080, 2350, 2620, 3120, 3350],
-    [-40, 120, 500, 1980, 2250],
+    [-40, 120, 500, 720, 1980, 2250],
     24,
     24,
     true,
@@ -530,7 +596,7 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
   );
 
   // East Midtown Commercial strip (between Davis x=1380 and Metro GP / East Canal, z=-1520..-40)
-  addGridSector('east_midtown', [1380, 1820, 2250], [-1520, -1160, -820, -480, -40], 24, 24, false);
+  addGridSector('east_midtown', [1380, 1820, 2250], [-1520, -1160, -820, -520, -40], 24, 28, false);
 
   // D. Vinewood Modern Estates (NW Sector: x=-3650..-1250, z=-2800..-520)
   addGridSector(
@@ -562,16 +628,40 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
     false,
   );
 
+  // G. Emerald Palms Island Boulevards (across Emerald Strait Island Bridges, x=4970..6330, z=-400..720)
+  const islandXs = [4970, 5310, 5650, 5990, 6330];
+  const islandZs = [-400, -40, 340, 720];
+  addGridSector('emerald_island', islandXs, islandZs, 26, 26, true, (x1, z1, x2, z2) => {
+    const mx = (x1 + x2) * 0.5;
+    const mz = (z1 + z2) * 0.5;
+    if (isInCustomDistrict(mx, mz, 8)) return true;
+    return !isOnEmeraldIsland(mx, mz, -180);
+  });
+
   // ============================================================================
-  // 5. ELEVATED CONCRETE VIADUCT SKYWAY & MONUMENTAL PILLARS (11.5 KM!)
+  // 5. ELEVATED CONCRETE VIADUCT SKYWAY & SMOOTH DRIVABLE "UPSTAIRS" RAMPS
   // ============================================================================
   const viaducts: ViaductSpanSpec[] = [
     // East-West Downtown Skyway along z=-520 median
-    { x1: -3200, z1: -520, x2: 2250, z2: -520, deckY: 11.4, width: 13.5, pillarSpacing: 38 },
+    { x1: -3200, z1: -520, x2: 2250, z2: -520, deckY: 11.4, width: 14.0, pillarSpacing: 46 },
     // North-South West Boulevard Skyway along x=-1250 median
-    { x1: -1250, z1: -2250, x2: -1250, z2: 2250, deckY: 11.4, width: 13.5, pillarSpacing: 38 },
+    { x1: -1250, z1: -2250, x2: -1250, z2: 2250, deckY: 11.4, width: 14.0, pillarSpacing: 46 },
     // North-South East Boulevard Skyway along x=1380 median
-    { x1: 1380, z1: -1850, x2: 1380, z2: 2250, deckY: 11.4, width: 13.5, pillarSpacing: 38 },
+    { x1: 1380, z1: -1850, x2: 1380, z2: 2250, deckY: 11.4, width: 14.0, pillarSpacing: 46 },
+  ];
+
+  const ramps: RampSpanSpec[] = [
+    // Garage-side Downtown Upstairs On-Ramp (right beside Garage Blvd going North!)
+    { id: 'ramp_garage_ew_up', x1: -230, z1: -325, x2: -230, z2: -514, startY: 0.08, endY: 11.4, width: 12.5 },
+    // East Downtown Off-Ramp descending back toward Davis / East Bay
+    { id: 'ramp_east_ew_down', x1: 590, z1: -325, x2: 590, z2: -514, startY: 0.08, endY: 11.4, width: 12.5 },
+    // End-of-Viaduct Direct Highway Ramps (0.08m <-> 11.4m)
+    { id: 'ramp_ew_west_end', x1: -3370, z1: -520, x2: -3200, z2: -520, startY: 0.08, endY: 11.4, width: 14.0 },
+    { id: 'ramp_ew_east_end', x1: 2420, z1: -520, x2: 2250, z2: -520, startY: 0.08, endY: 11.4, width: 14.0 },
+    { id: 'ramp_west_ns_north', x1: -1250, z1: -2420, x2: -1250, z2: -2250, startY: 0.08, endY: 11.4, width: 14.0 },
+    { id: 'ramp_west_ns_south', x1: -1250, z1: 2420, x2: -1250, z2: 2250, startY: 0.08, endY: 11.4, width: 14.0 },
+    { id: 'ramp_east_ns_north', x1: 1380, z1: -2020, x2: 1380, z2: -1850, startY: 0.08, endY: 11.4, width: 14.0 },
+    { id: 'ramp_east_ns_south', x1: 1380, z1: 2420, x2: 1380, z2: 2250, startY: 0.08, endY: 11.4, width: 14.0 },
   ];
 
   // ============================================================================
@@ -874,6 +964,8 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
   );
   // South Davis / Ring Blocks (x=-1250..1380, z=1520..2250, avoiding Davis core & garage)
   populateHouseSector([-1250, -640, 180, 780, 1380], [1520, 1880, 2250], 'townhouse');
+  // Emerald Palms Island Luxury Coastal Villas & Resort Estates
+  populateHouseSector([4970, 5310, 5650, 5990, 6330], [-400, -40, 340, 720], 'villa');
 
   return {
     roads,
@@ -882,6 +974,7 @@ export function buildGtaCityBlueprint(): GtaCityBlueprint {
     bridges,
     piers,
     viaducts,
+    ramps,
     skyscrapers,
     houses,
     hotels,
