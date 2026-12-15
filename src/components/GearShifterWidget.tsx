@@ -169,10 +169,36 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       setHoverGateId(null);
     };
 
+    const stepHGate = (delta: 1 | -1) => {
+      // Order: R <-> N <-> 1 <-> 2 <-> 3 <-> 4 <-> 5 <-> 6
+      const clampedMax = Math.max(1, Math.min(6, maxGears));
+      if (delta === 1) {
+        if (gear === 'R') {
+          onSelectGear('N', undefined, 'Neutral (N)');
+        } else if (gear !== 'M') {
+          onSelectGear('M', 1, 'Manual Gear 1');
+        } else if (manualGear < clampedMax) {
+          const next = manualGear + 1;
+          onSelectGear('M', next, `Manual Gear ${next}`);
+        }
+      } else {
+        if (gear === 'M') {
+          if (manualGear > 1) {
+            const next = manualGear - 1;
+            onSelectGear('M', next, `Manual Gear ${next}`);
+          } else {
+            onSelectGear('N', undefined, 'Neutral (N)');
+          }
+        } else if (gear === 'N' || gear === 'P' || gear === 'D') {
+          onSelectGear('R', undefined, 'Reverse (R)');
+        }
+      }
+    };
+
     const displaySlot = hoverGateId ?? currentHLabel;
 
     return (
-      <div className="relative flex flex-col items-end justify-end">
+      <div className="relative flex items-center justify-end gap-1.5 sm:gap-2">
         {/* Expanded SVG H-Gate Track Overlay (anchored right-side) */}
         {gateOpen && (
           <div
@@ -267,6 +293,36 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
           </div>
         )}
 
+        {/* Quick Multi-Touch +/- Paddles beside H-Gate so you can shift Gears 1-6 while holding gas */}
+        {!gateOpen && (
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              aria-label="Quick shift up"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                stepHGate(1);
+              }}
+              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-black transition-transform active:scale-90 touch-none ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              aria-label="Quick shift down"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                stepHGate(-1);
+              }}
+              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-black transition-transform active:scale-90 touch-none ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
+            >
+              -
+            </button>
+          </div>
+        )}
+
         {/* Rest State Single White-Outlined Gear Circle (Image 6) */}
         <button
           type="button"
@@ -324,11 +380,12 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
         <button
           type="button"
           aria-label="Shift up"
-          onClick={(e) => {
+          onPointerDown={(e) => {
+            e.preventDefault();
             e.stopPropagation();
             stepManual(1);
           }}
-          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 font-display text-lg font-black transition-transform active:scale-90 ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
+          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 font-display text-lg font-black transition-transform active:scale-90 touch-none ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
         >
           +
         </button>
@@ -353,11 +410,12 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
         <button
           type="button"
           aria-label="Shift down"
-          onClick={(e) => {
+          onPointerDown={(e) => {
+            e.preventDefault();
             e.stopPropagation();
             stepManual(-1);
           }}
-          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 font-display text-xl font-black transition-transform active:scale-90 ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
+          className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 font-display text-xl font-black transition-transform active:scale-90 touch-none ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
         >
           -
         </button>

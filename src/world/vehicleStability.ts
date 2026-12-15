@@ -104,6 +104,7 @@ export interface BicycleSubstepInput {
   esp?: boolean;
   stabilization?: boolean;
   driftMode?: boolean;
+  rearWheelSpinFrac?: number;
   surface?: 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 }
 
@@ -152,6 +153,7 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     esp = true,
     stabilization = true,
     driftMode = false,
+    rearWheelSpinFrac = 0,
     surface = 'road',
   } = input;
 
@@ -233,35 +235,37 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   // Tire friction circle & drift grip dynamics across FWD / RWD / AWD
   const brakeWashout = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.52 : 1.0;
   const fwdDriveUtilization =
-    !isAllWheel && isFwdOnly && throttleInput > 0.28 && (steerMag > 0.18 || absFwd < 12)
-      ? clamp(throttleInput * (sportMode ? 0.74 : 0.60) * (tcs && !driftMode ? 0.72 : 1.0), 0, 0.78)
+    !isAllWheel && isFwdOnly && !driftMode && throttleInput > 0.28 && (steerMag > 0.18 || absFwd < 12)
+      ? clamp(throttleInput * (sportMode ? 0.74 : 0.60) * (tcs ? 0.72 : 1.0), 0, 0.78)
       : 0;
   const muF =
-    (handbrakeInput ? 1.12 : 1.22) *
+    (handbrakeInput ? 1.12 : driftMode ? 1.28 : 1.22) *
     brakeWashout *
     surfaceGrip *
     Math.sqrt(Math.max(0.32, 1 - fwdDriveUtilization * fwdDriveUtilization));
 
-  const baseMuR = driftMode ? 0.90 : isAllWheel ? 1.20 : 1.16;
-  const rearDriveEnabled = (!isAllWheel && !isFwdOnly) || (isAllWheel && driftMode);
+  // Drift Mode ALWAYS places drive slip & slide strictly on the rear tires, keeping front tires planted for steering
+  const baseMuR = driftMode ? 0.84 : isAllWheel ? 1.20 : 1.16;
+  const rearDriveEnabled = driftMode || (!isAllWheel && !isFwdOnly);
   const rwdDriveUtilization =
-    rearDriveEnabled && throttleInput > 0.32 && (steerMag > 0.20 || isDriftingNow || driftMode)
+    rearDriveEnabled && throttleInput > 0.22 && (steerMag > 0.14 || isDriftingNow || driftMode || rearWheelSpinFrac > 0.22)
       ? clamp(
-          throttleInput *
-            (isAllWheel && driftMode ? 0.84 : driftMode ? 0.92 : sportMode ? 0.86 : 0.64) *
-            (tcs && !driftMode ? 0.72 : 1.0),
+          Math.max(
+            rearWheelSpinFrac * 0.94,
+            throttleInput * (driftMode ? 0.93 : sportMode ? 0.86 : 0.64),
+          ) * (tcs && !driftMode ? 0.72 : 1.0),
           0,
-          0.92,
+          0.95,
         )
       : 0;
-  const driftThermalDrop = isDriftingNow ? (driftMode ? 0.24 : 0.16) : 0;
+  const driftThermalDrop = isDriftingNow ? (driftMode ? 0.25 : 0.16) : 0;
   const muR = handbrakeInput
     ? 0.28 * surfaceGrip
     : clamp(
-        (baseMuR * Math.sqrt(Math.max(0.16, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
+        (baseMuR * Math.sqrt(Math.max(0.14, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
           driftThermalDrop) *
           surfaceGrip,
-        driftMode ? 0.26 : 0.32,
+        driftMode ? 0.24 : 0.32,
         1.20,
       );
 
@@ -291,8 +295,8 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     const alphaF = Math.atan2(vLatF, safeV) - wheelAngleF;
     const alphaR = Math.atan2(vLatR, safeV);
 
-    const stiffnessF = 9.8;
-    const stiffnessR = handbrakeInput ? 3.5 : driftMode ? 5.6 : isDriftingNow ? 6.4 : 9.4;
+    const stiffnessF = driftMode ? 10.6 : 9.8;
+    const stiffnessR = handbrakeInput ? 3.4 : driftMode ? 5.1 : isDriftingNow ? 6.2 : 9.4;
     const maxLatF = 9.82 * (frontAxleLoad * 2.04) * muF;
     const maxLatR = 9.82 * (rearAxleLoad * 1.96) * muR;
 
@@ -300,7 +304,7 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     const FyR = -maxLatR * Math.tanh(alphaR * stiffnessR * 0.28);
 
     // Real lateral slip tire scrub drag
-    const slipDrag = Math.abs(vLat) * 0.14;
+    const slipDrag = Math.abs(vLat) * (driftMode ? 0.095 : 0.14);
     if (absFwd > 1.5) {
       lonAccel -= Math.sign(vFwd) * slipDrag;
     }
@@ -312,22 +316,39 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     const selfAlignTorque = (-(FyF * halfWB) + FyR * halfWB) / yawInertiaFactor;
 
     const stabMul = (esp && !driftMode ? 1.18 : 1.0) * (stabilization ? 1.12 : 0.92);
-    const yawDampingCoef = (handbrakeInput ? 1.45 : driftMode ? 1.55 : isDriftingNow ? 1.85 : 3.65) * stabMul;
+    const yawDampingCoef = (handbrakeInput ? 1.45 : driftMode ? 1.42 : isDriftingNow ? 1.85 : 3.65) * stabMul;
     const yawDamping = -input.yawRate * yawDampingCoef;
 
     let driftAssistTorque = 0;
     const bodySlipAngle = Math.atan2(vLat, safeV);
+
+    // Rear-wheel power oversteer / weight fling initiation when steering under throttle in Drift Mode
+    const isCounterSteering =
+      isDriftingNow && rawSteerInput !== 0 && Math.sign(rawSteerInput) === Math.sign(vLat);
+    if (
+      rearDriveEnabled &&
+      driftMode &&
+      !handbrakeInput &&
+      throttleInput > 0.28 &&
+      absFwd > 2.2 &&
+      !isCounterSteering
+    ) {
+      const slipTaper = 1 - clamp(Math.abs(bodySlipAngle) / 0.62, 0, 0.88);
+      driftAssistTorque += -rawSteerInput * throttleInput * 2.75 * slipTaper;
+    }
+
     if (esp && !driftMode && !handbrakeInput && Math.abs(bodySlipAngle) > 0.28) {
       // ESP gently pulls excessive body slip back in line
       driftAssistTorque += -Math.sign(bodySlipAngle) * (Math.abs(bodySlipAngle) - 0.28) * 3.8;
-    } else if ((driftAssist || driftMode) && isDriftingNow && throttleInput > 0.25) {
-      if (Math.abs(bodySlipAngle) > 0.62) {
-        driftAssistTorque = -Math.sign(bodySlipAngle) * (Math.abs(bodySlipAngle) - 0.62) * 5.2;
+    } else if ((driftAssist || driftMode) && isDriftingNow && throttleInput > 0.22) {
+      const maxSlipHold = driftMode ? 0.72 : 0.60;
+      if (Math.abs(bodySlipAngle) > maxSlipHold) {
+        driftAssistTorque += -Math.sign(bodySlipAngle) * (Math.abs(bodySlipAngle) - maxSlipHold) * 5.6;
       }
     }
 
     yawAccel = selfAlignTorque + yawDamping + driftAssistTorque;
-    nextYawRate = clamp(input.yawRate + yawAccel * subDt, -3.2, 3.2);
+    nextYawRate = clamp(input.yawRate + yawAccel * subDt, -3.4, 3.4);
 
     const avgAlpha = Math.max(Math.abs(alphaF), Math.abs(alphaR));
     slipObserved = clamp((avgAlpha - 0.08) / 0.36, 0, 1);

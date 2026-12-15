@@ -266,7 +266,9 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     };
   }, []);
 
-  // Keyboard steer listeners (A/D/Arrows) + Horn (H)
+  // Keyboard steer listeners (A/D/Arrows), Horn (H), & Quick Gear Shift (E/Q or 1..6) without lifting off gas
+  const gearStateRef = useRef({ gear, manualGear, automatic: settings.car.automatic });
+  gearStateRef.current = { gear, manualGear, automatic: settings.car.automatic };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') keySteerRef.current.left = true;
@@ -274,6 +276,38 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       if (e.code === 'KeyH' && !e.repeat) {
         setHornActive(true);
         vehicleHornAudio.setActive(true);
+      }
+      if (e.repeat) return;
+      const cur = gearStateRef.current;
+      if (e.code === 'KeyE' || e.code === 'BracketRight') {
+        const nextNum = cur.gear === 'M' ? Math.min(6, cur.manualGear + 1) : 1;
+        setGear('M');
+        setManualGear(nextNum);
+        setSportActive(true);
+        onTouchChange({ gear: 'M', manualGear: nextNum, sportMode: true, handbrake: false });
+        showNotice(`Manual Gear ${nextNum}`);
+      } else if (e.code === 'KeyQ' || e.code === 'BracketLeft') {
+        if (cur.gear === 'M' && cur.manualGear > 1) {
+          const nextNum = cur.manualGear - 1;
+          setManualGear(nextNum);
+          onTouchChange({ gear: 'M', manualGear: nextNum });
+          showNotice(`Manual Gear ${nextNum}`);
+        } else if (cur.gear === 'M') {
+          setGear('N');
+          onTouchChange({ gear: 'N' });
+          showNotice('Neutral (N)');
+        } else if (cur.gear === 'N' || cur.gear === 'P' || cur.gear === 'D') {
+          setGear('R');
+          onTouchChange({ gear: 'R', handbrake: false });
+          showNotice('Reverse (R)');
+        }
+      } else if (!cur.automatic && /^Digit[1-6]$/.test(e.code)) {
+        const num = Number(e.code.slice(5));
+        setGear('M');
+        setManualGear(num);
+        setSportActive(true);
+        onTouchChange({ gear: 'M', manualGear: num, sportMode: true, handbrake: false });
+        showNotice(`Manual Gear ${num}`);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -290,7 +324,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [onTouchChange]);
 
   // Periodic FPS & Parktronic distance readout (every 200ms when active)
   useEffect(() => {
@@ -723,17 +757,24 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const displayGearBadge =
     gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
 
-  const activeDrivetrainSetting = settings.car.drivetrain;
+  const driftRwdActive = settings.car.driftMode;
+  const activeDrivetrainSetting = driftRwdActive ? 'RWD' : settings.car.drivetrain;
   const isAllAxles =
-    driveTrain === '4L' ||
-    driveTrain === '4H' ||
-    driveTrain === 'AWD' ||
-    activeDrivetrainSetting === 'AWD';
-  const isFrontDriven = isAllAxles || activeDrivetrainSetting === 'FWD';
-  const isRearDriven = isAllAxles || activeDrivetrainSetting === 'RWD';
+    !driftRwdActive &&
+    (driveTrain === '4L' ||
+      driveTrain === '4H' ||
+      driveTrain === 'AWD' ||
+      activeDrivetrainSetting === 'AWD');
+  const isFrontDriven = !driftRwdActive && (isAllAxles || activeDrivetrainSetting === 'FWD');
+  const isRearDriven = driftRwdActive || isAllAxles || activeDrivetrainSetting === 'RWD';
   const isCenterLocked = isAllAxles;
-  const drivetrainBadgeLabel =
-    driveTrain === '4L' ? '4L' : driveTrain === '4H' ? '4H' : activeDrivetrainSetting;
+  const drivetrainBadgeLabel = driftRwdActive
+    ? 'DRIFT'
+    : driveTrain === '4L'
+      ? '4L'
+      : driveTrain === '4H'
+        ? '4H'
+        : activeDrivetrainSetting;
 
   const darkButtons = settings.interface.darkButtons;
   const circleFillClass = darkButtons ? 'bg-black/55' : 'bg-transparent';
@@ -2216,17 +2257,20 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     onTouchChange({ clutch: lvl });
                   }}
                   onPointerUp={(e) => {
+                    if (clutchPointerIdRef.current !== e.pointerId) return;
                     e.stopPropagation();
                     clutchPointerIdRef.current = null;
                     setClutchLevel(0);
                     onTouchChange({ clutch: 0 });
                   }}
-                  onPointerCancel={() => {
+                  onPointerCancel={(e) => {
+                    if (clutchPointerIdRef.current !== e.pointerId) return;
                     clutchPointerIdRef.current = null;
                     setClutchLevel(0);
                     onTouchChange({ clutch: 0 });
                   }}
-                  onLostPointerCapture={() => {
+                  onLostPointerCapture={(e) => {
+                    if (clutchPointerIdRef.current !== e.pointerId) return;
                     clutchPointerIdRef.current = null;
                     setClutchLevel(0);
                     onTouchChange({ clutch: 0 });
@@ -2308,17 +2352,20 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     onTouchChange({ brake: true, brakePressure: lvl });
                   }}
                   onPointerUp={(e) => {
+                    if (brakePointerIdRef.current !== e.pointerId) return;
                     e.stopPropagation();
                     brakePointerIdRef.current = null;
                     setBrakeLevel(0);
                     onTouchChange({ brake: false, brakePressure: 0 });
                   }}
-                  onPointerCancel={() => {
+                  onPointerCancel={(e) => {
+                    if (brakePointerIdRef.current !== e.pointerId) return;
                     brakePointerIdRef.current = null;
                     setBrakeLevel(0);
                     onTouchChange({ brake: false, brakePressure: 0 });
                   }}
-                  onLostPointerCapture={() => {
+                  onLostPointerCapture={(e) => {
+                    if (brakePointerIdRef.current !== e.pointerId) return;
                     brakePointerIdRef.current = null;
                     setBrakeLevel(0);
                     onTouchChange({ brake: false, brakePressure: 0 });
@@ -2369,7 +2416,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     showNotice(
                       settings.car.automatic
                         ? 'Drag shifter to D to drive'
-                        : 'Hold N and drag into gear 1–6 or R',
+                        : 'Tap + or drag into gear 1–6 or R',
                     );
                   }
                   const lvl = computeAnalogLevel(
@@ -2393,17 +2440,20 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   onTouchChange({ throttle: lvl });
                 }}
                 onPointerUp={(e) => {
+                  if (throttlePointerIdRef.current !== e.pointerId) return;
                   e.stopPropagation();
                   throttlePointerIdRef.current = null;
                   setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
-                onPointerCancel={() => {
+                onPointerCancel={(e) => {
+                  if (throttlePointerIdRef.current !== e.pointerId) return;
                   throttlePointerIdRef.current = null;
                   setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
-                onLostPointerCapture={() => {
+                onLostPointerCapture={(e) => {
+                  if (throttlePointerIdRef.current !== e.pointerId) return;
                   throttlePointerIdRef.current = null;
                   setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });

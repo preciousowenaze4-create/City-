@@ -307,4 +307,39 @@ test('AWD with Drift Mode enabled breaks rear traction cleanly to sustain drift 
   assert.ok(peakSlip > 0.25, `Expected AWD drift mode to sustain real tire slip > 0.25, got ${peakSlip}`);
 });
 
+test('Drift Mode kicks rear tail into a controlled wide slide under throttle and catches with counter-steer', () => {
+  let state = { x: 0, z: 0, velX: 0, velZ: -18, yaw: 0, yawRate: 0 };
+  let peakLat = 0;
+  for (let i = 0; i < 160; i++) {
+    state = stepBicycleSubstep({
+      ...state,
+      subDt: 1 / 240,
+      wheelbase: 2.75,
+      massKg: 1700,
+      steerAngleRad: i < 90 ? 0.35 : -0.25,
+      rawSteerInput: i < 90 ? 0.78 : -0.55,
+      throttleInput: 0.95,
+      driveAccel: 7.2,
+      brakeDecel: 0,
+      coastingFree: false,
+      engineRunning: true,
+      activeGear: 'M',
+      fwdSlope: 0,
+      handbrakeInput: false,
+      isAllWheel: false,
+      isFwdOnly: false,
+      sportMode: true,
+      driftAssist: true,
+      driftMode: true,
+      rearWheelSpinFrac: 0.85,
+      surface: 'road',
+    });
+    const rightX = Math.cos(state.yaw);
+    const rightZ = -Math.sin(state.yaw);
+    const vLat = Math.abs(state.velX * rightX + state.velZ * rightZ);
+    peakLat = Math.max(peakLat, vLat);
+  }
+  assert.ok(peakLat > 2.2, `Expected Drift Mode rear weight fling lateral slip > 2.2 m/s, got ${peakLat}`);
+  assert.ok(Number.isFinite(state.yawRate) && Math.abs(state.yawRate) < 3.4);
+});
 

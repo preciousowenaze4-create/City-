@@ -1506,11 +1506,14 @@ export class CarAudioEngine {
         this.tireFilterB.gain.setTargetAtTime(0, now, 0.05);
         this.tireSrc.playbackRate.setTargetAtTime(0.8 + speedRoll * 0.45, now, 0.05);
       } else {
-        // Paved road or sidewalk: authentic tire rolling hum + tire screech under slip / hard brake
-        const slipAmt = absSpeed > 9 ? clamp((slip - 0.16) / 0.72, 0, 1) : 0;
+        // Paved road or sidewalk: authentic tire rolling hum + tire screech under slip / burnout / hard brake
+        const slipAmt = absSpeed > 2 || slip > 0.25 ? clamp((slip - 0.14) / 0.72, 0, 1) : 0;
         const brakeScrub = brake && absSpeed > 14 ? 0.14 : 0;
         const screechVol =
-          Math.max(slipAmt, brakeScrub) * clamp(absSpeed / 48, 0.25, 1.0) * 0.28 * this.tiresVolScale;
+          Math.max(slipAmt, brakeScrub) *
+          clamp(Math.max(absSpeed, slip * 52) / 46, 0.34, 1.0) *
+          0.32 *
+          this.tiresVolScale;
         const asphaltRollVol =
           absSpeed > 4 ? clamp((absSpeed - 4) / 110, 0, 1) * 0.065 * this.tiresVolScale : 0;
         const tireVol = Math.max(asphaltRollVol, screechVol);
@@ -1768,11 +1771,11 @@ export class CarAudioEngine {
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (nowMs - this.lastPopMs < 200) return false;
+    if (nowMs - this.lastPopMs < 130) return false;
     this.lastPopMs = nowMs;
     this.shiftCutUntilMs = nowMs + 64;
 
-    if (this.smoothedLoad > 0.24 || this.prevIgnition === 'running') {
+    if (this.smoothedLoad > 0.12 || this.prevIgnition === 'running') {
       const popBuf = this.clips.pop ? this.bufferCache.get(this.clips.pop) : null;
       if (!popBuf) return false;
 

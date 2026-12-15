@@ -950,10 +950,17 @@ export const InGameSettingsModal: React.FC<InGameSettingsModalProps> = ({
                     label="DRIFT MODE"
                     selected={settings.car.driftMode}
                     onSelect={() =>
-                      updateGameSettings((s) => ({
-                        ...s,
-                        car: { ...s.car, driftMode: !s.car.driftMode },
-                      }))
+                      updateGameSettings((s) => {
+                        const nextDrift = !s.car.driftMode;
+                        return {
+                          ...s,
+                          car: {
+                            ...s.car,
+                            driftMode: nextDrift,
+                            drivetrain: nextDrift ? 'RWD' : s.car.drivetrain,
+                          },
+                        };
+                      })
                     }
                   />
                 </div>
