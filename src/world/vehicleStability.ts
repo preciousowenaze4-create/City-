@@ -67,6 +67,10 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function mixNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 function damp(current: number, target: number, lambda: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
@@ -100,6 +104,7 @@ export interface BicycleSubstepInput {
   esp?: boolean;
   stabilization?: boolean;
   driftMode?: boolean;
+  surface?: 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 }
 
 export interface BicycleSubstepResult {
@@ -147,7 +152,29 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     esp = true,
     stabilization = true,
     driftMode = false,
+    surface = 'road',
   } = input;
+
+  const surfaceGrip =
+    surface === 'grass'
+      ? 0.64
+      : surface === 'gravel'
+        ? 0.74
+        : surface === 'water'
+          ? 0.48
+          : surface === 'sidewalk'
+            ? 0.96
+            : 1.0;
+  const surfaceRollingDrag =
+    surface === 'grass'
+      ? 0.68
+      : surface === 'gravel'
+        ? 0.52
+        : surface === 'water'
+          ? 1.35
+          : surface === 'sidewalk'
+            ? 0.05
+            : 0;
 
   const halfWB = wheelbase * 0.5;
   const steerMag = Math.abs(rawSteerInput);
@@ -174,19 +201,26 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
       ? clamp(1 - Math.abs(vLat) * 0.08, 0.55, 1.0)
       : 1.0;
 
-  // Longitudinal acceleration: engine drive - hydraulic brake - coast drag - aero drag
-  let lonAccel = driveAccel * tcsCut + gravSlopeAccel;
+  // Off-road surface traction factor (AWD claws better through grass/gravel than 2WD)
+  const surfaceDriveTraction = isAllWheel
+    ? mixNum(0.86, 1.0, surfaceGrip)
+    : mixNum(0.68, 1.0, surfaceGrip);
+
+  // Longitudinal acceleration: engine drive - hydraulic brake - coast/surface rolling drag - aero drag
+  let lonAccel = driveAccel * tcsCut * surfaceDriveTraction + gravSlopeAccel;
   const absLockupFactor = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.84 : 1.0;
   if (brakeDecel > 0) {
     if (absFwd > 0.08) {
       const stopTaper = absFwd < 1.8 ? clamp(absFwd / 1.8, 0.35, 1.0) : 1.0;
-      lonAccel -= Math.sign(vFwd) * brakeDecel * absLockupFactor * stopTaper;
+      lonAccel -= Math.sign(vFwd) * brakeDecel * absLockupFactor * stopTaper * mixNum(0.76, 1.0, surfaceGrip);
     } else {
       lonAccel -= vFwd * 12.0;
     }
   } else if (coastingFree && speedMag > 0.01) {
-    const coastDrag = activeGear === 'N' || !engineRunning ? 0.16 : 0.34;
+    const coastDrag = (activeGear === 'N' || !engineRunning ? 0.16 : 0.34) + surfaceRollingDrag;
     lonAccel -= Math.sign(vFwd) * coastDrag;
+  } else if (surfaceRollingDrag > 0 && speedMag > 0.08) {
+    lonAccel -= Math.sign(vFwd) * surfaceRollingDrag * 0.72;
   }
   lonAccel -= vFwd * absFwd * 0.00044;
 
@@ -196,22 +230,38 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   const frontAxleLoad = clamp(0.50 - weightShift, 0.22, 0.78);
   const rearAxleLoad = clamp(0.50 + weightShift, 0.22, 0.78);
 
-  // Tire friction circle & drift grip dynamics
-  // Without ABS, hard braking locks front tires and washes out lateral steering grip
+  // Tire friction circle & drift grip dynamics across FWD / RWD / AWD
   const brakeWashout = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.52 : 1.0;
-  const muF = (handbrakeInput ? 1.12 : 1.22) * brakeWashout;
-  const baseMuR = driftMode ? 0.92 : isAllWheel ? 1.20 : 1.16;
+  const fwdDriveUtilization =
+    !isAllWheel && isFwdOnly && throttleInput > 0.28 && (steerMag > 0.18 || absFwd < 12)
+      ? clamp(throttleInput * (sportMode ? 0.74 : 0.60) * (tcs && !driftMode ? 0.72 : 1.0), 0, 0.78)
+      : 0;
+  const muF =
+    (handbrakeInput ? 1.12 : 1.22) *
+    brakeWashout *
+    surfaceGrip *
+    Math.sqrt(Math.max(0.32, 1 - fwdDriveUtilization * fwdDriveUtilization));
+
+  const baseMuR = driftMode ? 0.90 : isAllWheel ? 1.20 : 1.16;
+  const rearDriveEnabled = (!isAllWheel && !isFwdOnly) || (isAllWheel && driftMode);
   const rwdDriveUtilization =
-    !isAllWheel && !isFwdOnly && throttleInput > 0.35 && (steerMag > 0.22 || isDriftingNow || driftMode)
-      ? clamp(throttleInput * (driftMode ? 0.92 : sportMode ? 0.86 : 0.64) * (tcs && !driftMode ? 0.72 : 1.0), 0, 0.92)
+    rearDriveEnabled && throttleInput > 0.32 && (steerMag > 0.20 || isDriftingNow || driftMode)
+      ? clamp(
+          throttleInput *
+            (isAllWheel && driftMode ? 0.84 : driftMode ? 0.92 : sportMode ? 0.86 : 0.64) *
+            (tcs && !driftMode ? 0.72 : 1.0),
+          0,
+          0.92,
+        )
       : 0;
   const driftThermalDrop = isDriftingNow ? (driftMode ? 0.24 : 0.16) : 0;
   const muR = handbrakeInput
-    ? 0.28
+    ? 0.28 * surfaceGrip
     : clamp(
-        baseMuR * Math.sqrt(Math.max(0.16, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
-          driftThermalDrop,
-        driftMode ? 0.34 : 0.42,
+        (baseMuR * Math.sqrt(Math.max(0.16, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
+          driftThermalDrop) *
+          surfaceGrip,
+        driftMode ? 0.26 : 0.32,
         1.20,
       );
 

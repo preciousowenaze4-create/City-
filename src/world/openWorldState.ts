@@ -45,11 +45,14 @@ import {
   describeCameraContext,
   isInsideSanFranciscoBounds,
   SAVED_GARAGE_CONFIG,
+  sandMixAt,
+  STREET_WIDTH,
   terrainHeightAt,
 } from './worldLayout';
 
 export const SIDEWALK_Y = 0.14;
 export const ROAD_DECK_Y = 0.03;
+export type GroundSurface = 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 
 interface RawBuildingJson {
   id: number;
@@ -216,6 +219,7 @@ export interface OpenWorldStateHandle {
     pauseBgStreaming?: boolean,
   ) => void;
   groundAt: (x: number, z: number, hintY?: number) => number;
+  surfaceAt: (x: number, z: number, hintY?: number) => GroundSurface;
   onRoad: (x: number, z: number, pad?: number) => boolean;
   onSidewalk: (x: number, z: number) => boolean;
   resolveCircle: (x: number, z: number, r: number, ignore?: DynamicObstacleProvider | null) => [number, number];
@@ -1714,6 +1718,104 @@ export async function createOpenWorldState(options: {
     return 0;
   };
 
+  const CONNECTOR_ROADS: ReadonlyArray<readonly [number, number, number, number, 'ew' | 'ns']> = [
+    [-2815, -40, 4270, STREET_WIDTH, 'ew'],
+    [2385, -40, 1930, STREET_WIDTH, 'ew'],
+    [2800, 720, 1100, STREET_WIDTH, 'ew'],
+    [275, -1850, 6150, STREET_WIDTH, 'ew'],
+    [675, 2250, 6150, STREET_WIDTH, 'ew'],
+    [-1250, 200, 4600, STREET_WIDTH, 'ns'],
+    [-3650, -1025, 4850, STREET_WIDTH, 'ns'],
+    [180, -2435, 3830, STREET_WIDTH, 'ns'],
+    [180, 2935, 2830, STREET_WIDTH, 'ns'],
+    [2250, 25, 4450, STREET_WIDTH, 'ns'],
+    [3350, -350, 5200, STREET_WIDTH, 'ns'],
+    [-2050, 3100, 1700, STREET_WIDTH, 'ns'],
+    [2700, -1200, 1180, STREET_WIDTH, 'ns'],
+  ];
+
+  const onConnectorRoad = (x: number, z: number): boolean => {
+    for (let i = 0; i < CONNECTOR_ROADS.length; i++) {
+      const [cx, cz, len, width, dir] = CONNECTOR_ROADS[i];
+      const hw = (dir === 'ew' ? len : width) * 0.5;
+      const hd = (dir === 'ew' ? width : len) * 0.5;
+      if (Math.abs(x - cx) <= hw && Math.abs(z - cz) <= hd) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const surfaceAt = (x: number, z: number, hintY?: number): GroundSurface => {
+    const extraH = extraTerrain?.groundAt(x, z, hintY);
+    if (extraH !== null && extraH !== undefined) return 'road';
+    if (isInsideCpmGarageBay(x, z, 2)) return 'road';
+    if (pointInAnyCustomDistrict(x, z, 0)) return 'road';
+    if (onConnectorRoad(x, z)) return 'road';
+    if (onRoad(x, z, 0.25)) return 'road';
+    if (onSidewalk(x, z)) return 'sidewalk';
+
+    for (const sec of ogwSectors.values()) {
+      if (
+        x >= sec.rect.minX - 10 &&
+        x <= sec.rect.maxX + 10 &&
+        z >= sec.rect.minZ - 10 &&
+        z <= sec.rect.maxZ + 10
+      ) {
+        for (let ri = 0; ri < sec.roads.length; ri++) {
+          const rd = sec.roads[ri];
+          if (
+            x >= rd.bbox.minX - rd.hw &&
+            x <= rd.bbox.maxX + rd.hw &&
+            z >= rd.bbox.minZ - rd.hw &&
+            z <= rd.bbox.maxZ + rd.hw
+          ) {
+            for (let pi = 0; pi < rd.p.length - 1; pi++) {
+              if (closestOnSeg(x, z, rd.p[pi][0], rd.p[pi][1], rd.p[pi + 1][0], rd.p[pi + 1][1]).d <= rd.hw + 0.5) {
+                return 'road';
+              }
+            }
+          }
+        }
+        return 'grass';
+      }
+    }
+
+    if (isInsideSanFranciscoBounds(x, z)) {
+      const sfH = sfCity.groundAt(x, z, hintY);
+      if (sfH !== null && sfH > -0.3) return 'road';
+      return 'water';
+    }
+
+    const th = terrainHeightAt(x, z);
+    if (th < -0.55) return 'water';
+
+    const chunks = nearChunks(x, z, 2);
+    for (let ci = 0; ci < chunks.length; ci++) {
+      const areas = chunks[ci].areas;
+      for (let ai = 0; ai < areas.length; ai++) {
+        const a = areas[ai];
+        if (
+          x < a.bbox.minX ||
+          x > a.bbox.maxX ||
+          z < a.bbox.minZ ||
+          z > a.bbox.maxZ
+        ) {
+          continue;
+        }
+        if (pointInShape(x, z, a.o, a.i)) {
+          if (a.k === 'parking' || a.k === 'plaza') return 'road';
+          if (a.k === 'sand' || a.k === 'playground' || a.k === 'track') return 'gravel';
+          if (a.k === 'water') return 'water';
+          if (a.k === 'grass' || a.k === 'wood' || a.k === 'pitch' || a.k === 'farm') return 'grass';
+        }
+      }
+    }
+
+    if (sandMixAt(x, z) > 0.25) return 'gravel';
+    return 'grass';
+  };
+
 
   const nearestRoad = (
     x: number,
@@ -1931,6 +2033,7 @@ export async function createOpenWorldState(options: {
       }
     },
     groundAt,
+    surfaceAt,
     onRoad,
     onSidewalk,
     resolveCircle,

@@ -419,10 +419,11 @@ export class OpenWorldEngine {
     });
 
     if (settings.car.drivetrain === 'AWD') {
-      this.touchControl.driveTrain = 'AWD';
-    } else if (this.touchControl.driveTrain === 'AWD') {
+      this.touchControl.driveTrain = this.touchControl.driveTrain === '4L' ? '4L' : 'AWD';
+    } else {
       this.touchControl.driveTrain = '2H';
     }
+    this.emitStats(true);
   }
 
   public unlockAudioOnGesture = (): void => {
@@ -531,7 +532,7 @@ export class OpenWorldEngine {
       this.touchControl.rightSignal = false;
       this.touchControl.hazard = false;
       this.touchControl.driveTrain =
-        getSelectedVehicleSpec().drivetrain === 'AWD' ? 'AWD' : '2H';
+        getGameSettings().car.drivetrain === 'AWD' ? 'AWD' : '2H';
       this.openWorldActors?.setIgnitionOff();
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);

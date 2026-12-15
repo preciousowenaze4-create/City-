@@ -40,8 +40,6 @@ interface TouchDriveHudProps {
   onReturnToGarage: () => void;
 }
 
-const DRIVE_TRAIN_MODES: readonly DriveTrainMode[] = ['4H', '4L', '2H', 'AWD'];
-
 const HUD_WIDGET_LABELS: Record<HudWidgetKey, string> = {
   steer: 'STEERING',
   cluster: 'CLUSTER',
@@ -681,11 +679,20 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   };
 
   const handleCycleDriveTrain = () => {
-    const curIdx = DRIVE_TRAIN_MODES.indexOf(driveTrain);
-    const next = DRIVE_TRAIN_MODES[(curIdx + 1) % DRIVE_TRAIN_MODES.length];
-    setDriveTrain(next);
-    onTouchChange({ driveTrain: next });
-    showNotice(`Drivetrain: ${next}`);
+    const curMode: 'RWD' | 'FWD' | 'AWD' | '4L' =
+      driveTrain === '4L' ? '4L' : settings.car.drivetrain;
+    const cycleOrder: ReadonlyArray<'RWD' | 'FWD' | 'AWD' | '4L'> = ['RWD', 'FWD', 'AWD', '4L'];
+    const nextMode = cycleOrder[(cycleOrder.indexOf(curMode) + 1) % cycleOrder.length];
+    const nextTouchDrive: DriveTrainMode =
+      nextMode === '4L' ? '4L' : nextMode === 'AWD' ? 'AWD' : '2H';
+    const nextCarDrivetrain = nextMode === '4L' ? 'AWD' : nextMode;
+    setDriveTrain(nextTouchDrive);
+    onTouchChange({ driveTrain: nextTouchDrive });
+    updateGameSettings((s) => ({
+      ...s,
+      car: { ...s.car, drivetrain: nextCarDrivetrain },
+    }));
+    showNotice(`Drivetrain: ${nextMode}`);
   };
 
   const handleToggleDoors = () => {
@@ -716,9 +723,17 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const displayGearBadge =
     gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
 
-  const isRearDriven =
-    driveTrain === '2H' || driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
-  const isFrontDriven = driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
+  const activeDrivetrainSetting = settings.car.drivetrain;
+  const isAllAxles =
+    driveTrain === '4L' ||
+    driveTrain === '4H' ||
+    driveTrain === 'AWD' ||
+    activeDrivetrainSetting === 'AWD';
+  const isFrontDriven = isAllAxles || activeDrivetrainSetting === 'FWD';
+  const isRearDriven = isAllAxles || activeDrivetrainSetting === 'RWD';
+  const isCenterLocked = isAllAxles;
+  const drivetrainBadgeLabel =
+    driveTrain === '4L' ? '4L' : driveTrain === '4H' ? '4H' : activeDrivetrainSetting;
 
   const darkButtons = settings.interface.darkButtons;
   const circleFillClass = darkButtons ? 'bg-black/55' : 'bg-transparent';
@@ -1919,7 +1934,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     y1="20"
                     x2="27"
                     y2="44"
-                    stroke={handbrakeOn ? '#ef4444' : 'rgba(226,232,240,0.65)'}
+                    stroke={isCenterLocked || handbrakeOn ? '#ef4444' : 'rgba(226,232,240,0.45)'}
                     strokeWidth="1.6"
                   />
                   <rect
@@ -1928,8 +1943,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     width="9"
                     height="10"
                     rx="1.5"
-                    fill={driveTrain === '4L' || driveTrain === 'AWD' ? 'rgba(239,68,68,0.5)' : 'rgba(239,68,68,0.28)'}
-                    stroke="#ef4444"
+                    fill={isCenterLocked ? 'rgba(239,68,68,0.48)' : 'rgba(255,255,255,0.12)'}
+                    stroke={isCenterLocked ? '#ef4444' : 'rgba(226,232,240,0.65)'}
                     strokeWidth="1.3"
                   />
 
@@ -1969,14 +1984,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 </g>
               </svg>
 
-              {/* Interactive (4H) Drivetrain Selector Badge */}
+              {/* Interactive Drivetrain Selector Badge (RWD / FWD / AWD / 4L) */}
               <button
                 type="button"
-                aria-label={`Drivetrain mode ${driveTrain}`}
+                aria-label={`Drivetrain mode ${drivetrainBadgeLabel}`}
                 onClick={handleCycleDriveTrain}
                 className={`absolute right-0 top-[27%] flex h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8 items-center justify-center rounded-full border border-white/75 ${circleFillClass} font-display text-[8px] sm:text-[9px] md:text-[10px] font-extrabold tracking-tight text-white shadow-[0_2px_6px_rgba(0,0,0,0.6)] transition-transform active:scale-90 hover:border-white ${iconBtnShadow}`}
               >
-                {driveTrain}
+                {drivetrainBadgeLabel}
               </button>
             </div>
           </div>

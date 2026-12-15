@@ -62,6 +62,7 @@ export interface PlayerVehicleInstance {
     leftSignalBlink?: boolean,
     rightSignalBlink?: boolean,
   ) => void;
+  setExhaustFx: (heat01: number, flame01: number, elapsed: number) => void;
   setDoorsOpen: (open: boolean) => void;
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
@@ -706,6 +707,208 @@ export async function createPlayerVehicleInstance(
   headlightLeft.target = headlightTargetL;
   headlightRight.target = headlightTargetR;
 
+  // Real-Time Exhaust Thermal Glow + Twin Volumetric GLSL Flame Plumes
+  const exhaustTips: Array<{ x: number; y: number; z: number }> = [];
+  const exhaustMats: Array<{ mat: THREE.MeshStandardMaterial; baseEmissive: THREE.Color }> = [];
+  root.updateMatrixWorld(true);
+  const rearBox = new THREE.Box3().setFromObject(root);
+  const measuredRearZ = Number.isFinite(rearBox.max.z) ? rearBox.max.z : 2.35;
+  const exhaustCandidates: Array<{ x: number; y: number; z: number }> = [];
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const name = `${m.name || ''} ${(Array.isArray(m.material) ? m.material.map((mm) => mm?.name || '').join(' ') : m.material?.name || '')}`.toLowerCase();
+    if (/exhaust|muffler|tailpipe|pipe_end/.test(name)) {
+      const mb = new THREE.Box3().setFromObject(m);
+      if (!mb.isEmpty() && mb.max.z > measuredRearZ - 0.55) {
+        exhaustCandidates.push({
+          x: (mb.min.x + mb.max.x) * 0.5,
+          y: Math.max(0.18, (mb.min.y + mb.max.y) * 0.5),
+          z: mb.max.z,
+        });
+      }
+      const mList = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mm of mList) {
+        const std = mm as THREE.MeshStandardMaterial;
+        if (std && 'emissive' in std && !exhaustMats.some((e) => e.mat === std)) {
+          exhaustMats.push({ mat: std, baseEmissive: std.emissive.clone() });
+        }
+      }
+    }
+  });
+  if (exhaustCandidates.length > 0) {
+    const leftTip = exhaustCandidates.reduce((a, b) => (a.x < b.x ? a : b));
+    const rightTip = exhaustCandidates.reduce((a, b) => (a.x > b.x ? a : b));
+    if (Math.abs(rightTip.x - leftTip.x) > 0.25) {
+      exhaustTips.push(leftTip, rightTip);
+    } else {
+      exhaustTips.push(leftTip);
+    }
+  } else {
+    const tipX = Math.min(0.62, Math.max(0.36, trackWidth * 0.33));
+    const tipY = 0.28;
+    const tipZ = measuredRearZ - 0.04;
+    exhaustTips.push({ x: -tipX, y: tipY, z: tipZ }, { x: tipX, y: tipY, z: tipZ });
+  }
+
+  // Crossed-card + tapered-cone geometry oriented along +Z (z = 0 at pipe exit -> +0.85 rear)
+  const flameConeGeo = new THREE.CylinderGeometry(0.125, 0.042, 0.88, 16, 8, true);
+  flameConeGeo.rotateX(Math.PI * 0.5);
+  flameConeGeo.translate(0, 0, 0.44);
+
+  const flameCoreGeo = new THREE.CylinderGeometry(0.068, 0.025, 0.56, 12, 6, true);
+  flameCoreGeo.rotateX(Math.PI * 0.5);
+  flameCoreGeo.translate(0, 0, 0.28);
+
+  const pipeGlowGeo = new THREE.CircleGeometry(0.056, 16);
+
+  const flameUniforms = {
+    uTime: { value: 0 },
+    uFlame: { value: 0 },
+    uHeat: { value: 0 },
+  };
+
+  const flameShaderMat = new THREE.ShaderMaterial({
+    uniforms: flameUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      uniform float uTime;
+      uniform float uFlame;
+      varying vec2 vUv;
+      varying float vAlong;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float along = clamp(pos.z / 0.88, 0.0, 1.0);
+        vAlong = along;
+        float flicker = sin(uTime * 52.0 - along * 11.0 + pos.x * 24.0) * 0.018 * along * uFlame;
+        float radialGrow = mix(0.65, 0.92 + uFlame * 0.58, along);
+        pos.x = pos.x * radialGrow + flicker;
+        pos.y = pos.y * radialGrow + cos(uTime * 46.0 - along * 9.0) * 0.014 * along * uFlame;
+        pos.z *= mix(0.45, 1.18, clamp(uFlame, 0.0, 1.0));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uFlame;
+      uniform float uHeat;
+      varying vec2 vUv;
+      varying float vAlong;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        float turb = sin(vUv.x * 18.84 + uTime * 34.0) * 0.5 + 0.5;
+        float axialNoise = sin(vAlong * 16.0 - uTime * 68.0 + turb * 3.1) * 0.5 + 0.5;
+        float envelope = (1.0 - smoothstep(0.18, 1.0, vAlong)) * smoothstep(0.0, 0.06, vAlong);
+        float tipFade = smoothstep(0.95, 0.35, vAlong - axialNoise * 0.22);
+        float alpha = envelope * tipFade * clamp(uFlame * 1.15, 0.0, 1.0);
+        if (alpha < 0.01) discard;
+
+        // Shock diamonds near nozzle: hot blue-white inner core transitioning to orange-amber flame
+        float shock = pow(max(0.0, cos(vAlong * 22.0 - uTime * 42.0)), 6.0) * (1.0 - vAlong);
+        vec3 blueCore = vec3(0.48, 0.78, 1.45);
+        vec3 whiteHot = vec3(1.5, 1.35, 1.05);
+        vec3 orangeFlame = vec3(1.35, 0.42, 0.06);
+        vec3 deepRed = vec3(0.85, 0.14, 0.02);
+
+        vec3 col = mix(blueCore, whiteHot, smoothstep(0.04, 0.25, vAlong) + shock * 0.55);
+        col = mix(col, orangeFlame, smoothstep(0.18, 0.62, vAlong));
+        col = mix(col, deepRed, smoothstep(0.62, 0.96, vAlong));
+        col *= (0.75 + 0.55 * axialNoise + uHeat * 0.25);
+
+        gl_FragColor = vec4(col, alpha * 0.92);
+      }
+    `,
+  });
+
+  const pipeGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xff3b00,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const exhaustMeshes: THREE.Mesh[] = [];
+  for (const tip of exhaustTips) {
+    const localY = tip.y - bottomOffsetY;
+    const outerFlame = new THREE.Mesh(flameConeGeo, flameShaderMat);
+    outerFlame.position.set(tip.x, localY, tip.z);
+    outerFlame.visible = false;
+    outerFlame.frustumCulled = false;
+
+    const innerFlame = new THREE.Mesh(flameCoreGeo, flameShaderMat);
+    innerFlame.position.set(tip.x, localY, tip.z);
+    innerFlame.visible = false;
+    innerFlame.frustumCulled = false;
+
+    const pipeGlow = new THREE.Mesh(pipeGlowGeo, pipeGlowMat);
+    pipeGlow.position.set(tip.x, localY, tip.z - 0.01);
+    pipeGlow.visible = false;
+    pipeGlow.frustumCulled = false;
+
+    chassisGroup.add(outerFlame, innerFlame, pipeGlow);
+    exhaustMeshes.push(outerFlame, innerFlame, pipeGlow);
+  }
+
+  const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
+  const avgTipX = exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length;
+  const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length - bottomOffsetY;
+  const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.z, 0) / exhaustTips.length;
+  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.06, avgTipZ + 0.35);
+  chassisGroup.add(exhaustFlameLight);
+
+  const _heatColorA = new THREE.Color(0x991b1b);
+  const _heatColorB = new THREE.Color(0xff6b1a);
+  const _heatColorCur = new THREE.Color();
+
+  const setExhaustFx = (heat01: number, flame01: number, elapsed: number) => {
+    const h = Math.min(1, Math.max(0, heat01));
+    const f = Math.min(1, Math.max(0, flame01));
+    flameUniforms.uTime.value = elapsed;
+    flameUniforms.uHeat.value = h;
+    flameUniforms.uFlame.value = f;
+
+    const showFlame = f > 0.03;
+    const showHeat = h > 0.22 || f > 0.05;
+    for (let i = 0; i < exhaustMeshes.length; i += 3) {
+      exhaustMeshes[i].visible = showFlame;
+      exhaustMeshes[i + 1].visible = showFlame;
+      exhaustMeshes[i + 2].visible = showHeat;
+    }
+
+    if (showHeat) {
+      const glowAlpha = Math.min(0.88, Math.max(0, (h - 0.22) * 0.92) + f * 0.45);
+      _heatColorCur.copy(_heatColorA).lerp(_heatColorB, Math.min(1, h * 1.15 + f * 0.4));
+      pipeGlowMat.color.copy(_heatColorCur);
+      pipeGlowMat.opacity = glowAlpha;
+    }
+
+    for (let i = 0; i < exhaustMats.length; i++) {
+      const entry = exhaustMats[i];
+      if (h > 0.25) {
+        const tHeat = (h - 0.25) / 0.75;
+        entry.mat.emissive.copy(_heatColorA).lerp(_heatColorB, tHeat);
+        entry.mat.emissiveIntensity = tHeat * 2.4 + f * 1.6;
+      } else {
+        entry.mat.emissive.copy(entry.baseEmissive);
+        entry.mat.emissiveIntensity = 0;
+      }
+    }
+
+    exhaustFlameLight.intensity = f * 9.5 + Math.max(0, h - 0.45) * 0.75;
+  };
+
   const setLights = (
     lowBeam: boolean,
     highBeam: boolean,
@@ -877,6 +1080,7 @@ export async function createPlayerVehicleInstance(
     headlightTargetL,
     headlightTargetR,
     setLights,
+    setExhaustFx,
     setDoorsOpen: (open: boolean) => {
       doorsTarget = open ? 1 : 0;
     },
@@ -925,6 +1129,11 @@ export async function createPlayerVehicleInstance(
     },
     dispose: () => {
       mixer.stopAllAction();
+      flameConeGeo.dispose();
+      flameCoreGeo.dispose();
+      pipeGlowGeo.dispose();
+      flameShaderMat.dispose();
+      pipeGlowMat.dispose();
       disposeObjectTree(root);
     },
   };

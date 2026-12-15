@@ -239,3 +239,72 @@ test('computeWheelGroundShock keeps all 4 tires flush on ground across dive, squ
   }
 });
 
+test('Coast-down with engine OFF slows down faster on grass and gravel than smooth asphalt road', () => {
+  const simulateCoast = (surface: 'road' | 'grass' | 'gravel') => {
+    let state = { x: 0, z: 0, velX: 0, velZ: -20, yaw: 0, yawRate: 0 };
+    for (let i = 0; i < 240; i++) {
+      state = stepBicycleSubstep({
+        ...state,
+        subDt: 1 / 240,
+        wheelbase: 2.75,
+        massKg: 1700,
+        steerAngleRad: 0,
+        rawSteerInput: 0,
+        throttleInput: 0,
+        driveAccel: 0,
+        brakeDecel: 0,
+        coastingFree: true,
+        engineRunning: false,
+        activeGear: 'N',
+        fwdSlope: 0,
+        handbrakeInput: false,
+        isAllWheel: false,
+        isFwdOnly: false,
+        sportMode: false,
+        driftAssist: false,
+        surface,
+      });
+    }
+    return Math.hypot(state.velX, state.velZ);
+  };
+
+  const roadSpd = simulateCoast('road');
+  const gravelSpd = simulateCoast('gravel');
+  const grassSpd = simulateCoast('grass');
+  assert.ok(gravelSpd < roadSpd - 0.35, `Expected gravel (${gravelSpd}) slower than road (${roadSpd})`);
+  assert.ok(grassSpd < gravelSpd - 0.1, `Expected grass (${grassSpd}) slower than gravel (${gravelSpd})`);
+});
+
+test('AWD with Drift Mode enabled breaks rear traction cleanly to sustain drift slip', () => {
+  let state = { x: 0, z: 0, velX: 0, velZ: -24, yaw: 0, yawRate: 0 };
+  let peakSlip = 0;
+  for (let i = 0; i < 180; i++) {
+    const res = stepBicycleSubstep({
+      ...state,
+      subDt: 1 / 240,
+      wheelbase: 2.75,
+      massKg: 1700,
+      steerAngleRad: 0.32,
+      rawSteerInput: 0.72,
+      throttleInput: 0.92,
+      driveAccel: 6.5,
+      brakeDecel: 0,
+      coastingFree: false,
+      engineRunning: true,
+      activeGear: 'D',
+      fwdSlope: 0,
+      handbrakeInput: false,
+      isAllWheel: true,
+      isFwdOnly: false,
+      sportMode: true,
+      driftAssist: true,
+      driftMode: true,
+      surface: 'road',
+    });
+    state = res;
+    peakSlip = Math.max(peakSlip, res.slipObserved);
+  }
+  assert.ok(peakSlip > 0.25, `Expected AWD drift mode to sustain real tire slip > 0.25, got ${peakSlip}`);
+});
+
+
