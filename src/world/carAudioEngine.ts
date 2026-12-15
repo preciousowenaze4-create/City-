@@ -770,7 +770,9 @@ function buildClipKey(profile: EngineSoundProfile, clips: VehicleAudioClips): st
 export class CarAudioEngine {
   private ctx: AudioContext | null = null;
 
-  // Audio buffer cache keyed by URL
+  // Audio buffer cache keyed by URL + raw byte cache for zero-wait unlock decode
+  private rawBytesCache = new Map<string, ArrayBuffer>();
+  private pendingRawFetches = new Map<string, Promise<ArrayBuffer | null>>();
   private bufferCache = new Map<string, AudioBuffer>();
   private pendingFetches = new Map<string, Promise<AudioBuffer | null>>();
 
@@ -792,8 +794,13 @@ export class CarAudioEngine {
   // Tire screech & ground surface rolling/gravel-stone noise layers (non-engine FX)
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
-  private tireFilterA: BiquadFilterNode | null = null;
-  private tireFilterB: BiquadFilterNode | null = null;
+  private tireScrubFilter: BiquadFilterNode | null = null;
+  private tireScrubGain: GainNode | null = null;
+  private tireSquealFilter1: BiquadFilterNode | null = null;
+  private tireSquealFilter2: BiquadFilterNode | null = null;
+  private tireSquealGain: GainNode | null = null;
+  private tireLfo: OscillatorNode | null = null;
+  private tireLfoGain: GainNode | null = null;
   private tireGain: GainNode | null = null;
 
   private gravelNoiseBuffer: AudioBuffer | null = null;
@@ -835,6 +842,50 @@ export class CarAudioEngine {
   constructor() {
     if (typeof window !== 'undefined') {
       this.bindFirstGesturePreload();
+      this.prefetchRawStemsForActiveProfile();
+    }
+  }
+
+  private getActiveClipUrls(): string[] {
+    const clipsSnapshot = this.clips;
+    const { onLoops, offLoops } = resolveLoopClips(clipsSnapshot);
+    const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
+    if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
+    if (clipsSnapshot.limiter) urls.add(clipsSnapshot.limiter);
+    for (const l of onLoops) urls.add(l.url);
+    for (const l of offLoops) urls.add(l.url);
+    return Array.from(urls);
+  }
+
+  private async fetchRawBytes(url: string): Promise<ArrayBuffer | null> {
+    if (!url || typeof fetch === 'undefined') return null;
+    const cached = this.rawBytesCache.get(url);
+    if (cached) return cached;
+    const inflight = this.pendingRawFetches.get(url);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const ab = await res.arrayBuffer();
+        this.rawBytesCache.set(url, ab);
+        return ab;
+      } catch {
+        return null;
+      } finally {
+        this.pendingRawFetches.delete(url);
+      }
+    })();
+
+    this.pendingRawFetches.set(url, task);
+    return task;
+  }
+
+  private prefetchRawStemsForActiveProfile(): void {
+    const urls = this.getActiveClipUrls();
+    for (const url of urls) {
+      void this.fetchRawBytes(url);
     }
   }
 
@@ -862,16 +913,19 @@ export class CarAudioEngine {
     if (!this.ctx) {
       this.ctx = new AudioCtx({ latencyHint: 'interactive' });
     }
-    if (this.ctx.state === 'suspended' && !this.suspendedByVisibility) {
-      await this.ctx.resume().catch(() => {});
-    }
 
+    // Build mixer graph and tire/surface voices synchronously BEFORE awaiting resume()
+    // so the very first tap (e.g. ignition key or gas pedal) never misses update() or startup!
     if (!this.initialized) {
       this.initialized = true;
       this.buildMixerGraph(this.ctx);
       this.tireNoiseBuffer = this.buildTireNoiseBuffer(this.ctx);
       this.gravelNoiseBuffer = this.buildGravelNoiseBuffer(this.ctx);
       this.ensureTireVoice(this.ctx);
+    }
+
+    if (this.ctx.state === 'suspended' && !this.suspendedByVisibility) {
+      await this.ctx.resume().catch(() => {});
     }
 
     await this.preloadActiveProfileBuffers(this.profileLoadSeq);
@@ -896,11 +950,10 @@ export class CarAudioEngine {
 
     const task = (async () => {
       try {
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const ab = await res.arrayBuffer();
-        if (!this.ctx || this.ctx.state === 'closed') return null;
-        const decoded = await this.ctx.decodeAudioData(ab);
+        const raw = await this.fetchRawBytes(url);
+        if (!raw || !this.ctx || this.ctx.state === 'closed') return null;
+        // Pass a copy because decodeAudioData detaches the ArrayBuffer
+        const decoded = await this.ctx.decodeAudioData(raw.slice(0));
         this.bufferCache.set(url, decoded);
         return decoded;
       } catch {
@@ -918,15 +971,9 @@ export class CarAudioEngine {
     if (!this.ctx) return;
     const clipsSnapshot = this.clips;
     const keySnapshot = this.activeClipKey;
-    const { onLoops, offLoops } = resolveLoopClips(clipsSnapshot);
+    const urls = this.getActiveClipUrls();
 
-    const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
-    if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
-    if (clipsSnapshot.limiter) urls.add(clipsSnapshot.limiter);
-    for (const l of onLoops) urls.add(l.url);
-    for (const l of offLoops) urls.add(l.url);
-
-    // Fetch start + idle first so ignition is instant even on slow connections
+    // Decode start + idle first so ignition is instant even on slow connections
     await Promise.all([
       this.fetchAndDecode(clipsSnapshot.start),
       this.fetchAndDecode(clipsSnapshot.idle),
@@ -936,7 +983,7 @@ export class CarAudioEngine {
       this.tryTriggerPendingStart();
     }
 
-    await Promise.all(Array.from(urls).map((u) => this.fetchAndDecode(u)));
+    await Promise.all(urls.map((u) => this.fetchAndDecode(u)));
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
       return;
@@ -965,7 +1012,7 @@ export class CarAudioEngine {
     engineLowpass.Q.value = 0.65;
 
     const engineOutGain = ctx.createGain();
-    engineOutGain.gain.value = this.carVolScale;
+    engineOutGain.gain.value = clamp(this.carVolScale * 1.25, 0, 1.35);
 
     const startGain = ctx.createGain();
     startGain.gain.value = 1.0;
@@ -979,7 +1026,7 @@ export class CarAudioEngine {
     startGain.connect(engineOutGain);
 
     const eventsBus = ctx.createGain();
-    eventsBus.gain.value = 0.85;
+    eventsBus.gain.value = 0.95;
 
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -4;
@@ -1000,7 +1047,7 @@ export class CarAudioEngine {
     ceiling.oversample = 'none';
 
     const masterVolume = ctx.createGain();
-    masterVolume.gain.value = this.muted ? 0 : 0.95 * this.masterVolScale;
+    masterVolume.gain.value = this.muted ? 0 : 0.98 * this.masterVolScale;
 
     engineOutGain.connect(comp);
     eventsBus.connect(comp);
@@ -1037,8 +1084,10 @@ export class CarAudioEngine {
     let last = 0;
     for (let i = 0; i < len; i++) {
       const white = Math.random() * 2 - 1;
-      last = last * 0.65 + white * 0.35;
-      data[i] = last;
+      // Rich mid/high rubber scrub spectrum so tire screech harmonics resonate clearly
+      last = last * 0.34 + white * 0.66;
+      const treadMod = 0.88 + 0.12 * Math.sin((i / ctx.sampleRate) * Math.PI * 2 * 38);
+      data[i] = clampNumber(last * treadMod, -1, 1);
     }
     const fade = 1024;
     for (let i = 0; i < fade; i++) {
@@ -1055,14 +1104,14 @@ export class CarAudioEngine {
     let lp = 0;
     let pebbleEnv = 0;
     for (let i = 0; i < len; i++) {
-      // Sparse real pebble/stone impacts mixed with dry grit bed
-      if (Math.random() < 0.0048) {
-        pebbleEnv = 0.55 + Math.random() * 0.45;
+      // Distinct loose pebble/stone impacts mixed with dry grit bed
+      if (Math.random() < 0.0065) {
+        pebbleEnv = 0.65 + Math.random() * 0.35;
       }
-      pebbleEnv *= 0.988;
+      pebbleEnv *= 0.986;
       const white = Math.random() * 2 - 1;
-      lp = lp * 0.45 + white * 0.55;
-      data[i] = clampNumber(lp * 0.28 + white * pebbleEnv * 0.95, -1, 1);
+      lp = lp * 0.42 + white * 0.58;
+      data[i] = clampNumber(lp * 0.34 + white * pebbleEnv * 0.95, -1, 1);
     }
     const fade = 1024;
     for (let i = 0; i < fade; i++) {
@@ -1077,40 +1126,75 @@ export class CarAudioEngine {
     const now = ctx.currentTime;
 
     if (!this.tireSrc && this.tireNoiseBuffer) {
-      const tireFilterA = ctx.createBiquadFilter();
-      tireFilterA.type = 'bandpass';
-      tireFilterA.frequency.setValueAtTime(1080, now);
-      tireFilterA.Q.setValueAtTime(3.6, now);
-
-      const tireFilterB = ctx.createBiquadFilter();
-      tireFilterB.type = 'peaking';
-      tireFilterB.frequency.setValueAtTime(1920, now);
-      tireFilterB.Q.setValueAtTime(4.0, now);
-      tireFilterB.gain.setValueAtTime(5.5, now);
-
       const tireGain = ctx.createGain();
-      tireGain.gain.setValueAtTime(0, now);
+      tireGain.gain.setValueAtTime(1.0, now);
+
+      // Parallel Branch 1: Wide asphalt scrub / rolling / grass swish layer
+      const tireScrubFilter = ctx.createBiquadFilter();
+      tireScrubFilter.type = 'bandpass';
+      tireScrubFilter.frequency.setValueAtTime(520, now);
+      tireScrubFilter.Q.setValueAtTime(0.95, now);
+
+      const tireScrubGain = ctx.createGain();
+      tireScrubGain.gain.setValueAtTime(0, now);
+
+      // Parallel Branch 2: Dual-band resonant tire screech / drift scream + flutter LFO
+      const tireSquealFilter1 = ctx.createBiquadFilter();
+      tireSquealFilter1.type = 'bandpass';
+      tireSquealFilter1.frequency.setValueAtTime(980, now);
+      tireSquealFilter1.Q.setValueAtTime(5.2, now);
+
+      const tireSquealFilter2 = ctx.createBiquadFilter();
+      tireSquealFilter2.type = 'bandpass';
+      tireSquealFilter2.frequency.setValueAtTime(1960, now);
+      tireSquealFilter2.Q.setValueAtTime(5.8, now);
+
+      const tireSquealGain = ctx.createGain();
+      tireSquealGain.gain.setValueAtTime(0, now);
+
+      const tireLfo = ctx.createOscillator();
+      tireLfo.type = 'sine';
+      tireLfo.frequency.setValueAtTime(13.5, now);
+      const tireLfoGain = ctx.createGain();
+      tireLfoGain.gain.setValueAtTime(85, now);
+      tireLfo.connect(tireLfoGain);
+      tireLfoGain.connect(tireSquealFilter1.frequency);
+      tireLfoGain.connect(tireSquealFilter2.frequency);
+      tireLfo.start(now);
 
       const tireSrc = ctx.createBufferSource();
       tireSrc.buffer = this.tireNoiseBuffer;
       tireSrc.loop = true;
-      tireSrc.connect(tireFilterA);
-      tireFilterA.connect(tireFilterB);
-      tireFilterB.connect(tireGain);
+
+      tireSrc.connect(tireScrubFilter);
+      tireScrubFilter.connect(tireScrubGain);
+      tireScrubGain.connect(tireGain);
+
+      tireSrc.connect(tireSquealFilter1);
+      tireSrc.connect(tireSquealFilter2);
+      tireSquealFilter1.connect(tireSquealGain);
+      tireSquealFilter2.connect(tireSquealGain);
+      tireSquealGain.connect(tireGain);
+
       tireGain.connect(this.eventsBus);
       tireSrc.start(now);
 
       this.tireSrc = tireSrc;
-      this.tireFilterA = tireFilterA;
-      this.tireFilterB = tireFilterB;
+      this.tireScrubFilter = tireScrubFilter;
+      this.tireScrubGain = tireScrubGain;
+      this.tireSquealFilter1 = tireSquealFilter1;
+      this.tireSquealFilter2 = tireSquealFilter2;
+      this.tireSquealGain = tireSquealGain;
+      this.tireLfo = tireLfo;
+      this.tireLfoGain = tireLfoGain;
       this.tireGain = tireGain;
     }
 
     if (!this.gravelSrc && this.gravelNoiseBuffer) {
       const gravelFilter = ctx.createBiquadFilter();
       gravelFilter.type = 'bandpass';
-      gravelFilter.frequency.setValueAtTime(1650, now);
-      gravelFilter.Q.setValueAtTime(1.4, now);
+      gravelFilter.frequency.setValueAtTime(1750, now);
+      gravelFilter.Q.setValueAtTime(1.15, now);
 
       const gravelGain = ctx.createGain();
       gravelGain.gain.setValueAtTime(0, now);
@@ -1207,12 +1291,24 @@ export class CarAudioEngine {
 
   private mountLoopVoices(): void {
     if (!this.ctx || !this.engineBus) return;
-    if (this.voiceSet && this.voiceSet.clipKey === this.activeClipKey) {
+    const { onLoops, offLoops, idleRpm } = resolveLoopClips(this.clips);
+    const needIdle = Boolean(this.clips.idle) && this.bufferCache.has(this.clips.idle);
+    const needLimiter = Boolean(this.clips.limiter) && this.bufferCache.has(this.clips.limiter!);
+    const availOnCount = onLoops.filter((l) => this.bufferCache.has(l.url)).length;
+    const availOffCount = offLoops.filter((l) => this.bufferCache.has(l.url)).length;
+
+    if (
+      this.voiceSet &&
+      this.voiceSet.clipKey === this.activeClipKey &&
+      (!needIdle || Boolean(this.voiceSet.idle)) &&
+      (!needLimiter || Boolean(this.voiceSet.limiter)) &&
+      this.voiceSet.on.length >= availOnCount &&
+      this.voiceSet.off.length >= availOffCount
+    ) {
       return;
     }
 
     this.disposeLoopVoices();
-    const { onLoops, offLoops, idleRpm } = resolveLoopClips(this.clips);
 
     const idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
     const on: LoopVoice[] = [];
@@ -1247,12 +1343,13 @@ export class CarAudioEngine {
 
     const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const elapsedSec = Math.max(0, (nowPerf - this.pendingStartRequestedMs) / 1000);
-    if (elapsedSec > 1.2) {
+    if (elapsedSec > 1.6) {
       this.pendingStartPlay = false;
+      this.startupComplete = true;
       return;
     }
 
-    const offset = clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.45));
+    const offset = clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.35));
     this.playStartBuffer(buf, offset);
     this.pendingStartPlay = false;
   }
@@ -1356,8 +1453,11 @@ export class CarAudioEngine {
     if (this.engineCutGain) {
       this.engineCutGain.gain.setTargetAtTime(1.0, now, 0.02);
     }
-    if (this.tireGain) {
-      this.tireGain.gain.setTargetAtTime(0, now, 0.02);
+    if (this.tireScrubGain) {
+      this.tireScrubGain.gain.setTargetAtTime(0, now, 0.02);
+    }
+    if (this.tireSquealGain) {
+      this.tireSquealGain.gain.setTargetAtTime(0, now, 0.02);
     }
     if (this.gravelGain) {
       this.gravelGain.gain.setTargetAtTime(0, now, 0.02);
@@ -1386,13 +1486,13 @@ export class CarAudioEngine {
     const now = this.ctx.currentTime;
     if (this.masterVolume) {
       this.masterVolume.gain.setTargetAtTime(
-        this.muted ? 0 : 0.95 * this.masterVolScale,
+        this.muted ? 0 : 0.98 * this.masterVolScale,
         now,
         0.025,
       );
     }
     if (this.engineOutGain) {
-      this.engineOutGain.gain.setTargetAtTime(this.carVolScale, now, 0.025);
+      this.engineOutGain.gain.setTargetAtTime(clamp(this.carVolScale * 1.25, 0, 1.35), now, 0.025);
     }
   }
 
@@ -1400,7 +1500,7 @@ export class CarAudioEngine {
     this.muted = muted;
     if (this.masterVolume && this.ctx) {
       this.masterVolume.gain.setTargetAtTime(
-        muted ? 0 : 0.95 * this.masterVolScale,
+        muted ? 0 : 0.98 * this.masterVolScale,
         this.ctx.currentTime,
         0.02,
       );
@@ -1444,6 +1544,7 @@ export class CarAudioEngine {
       this.profileLoadSeq += 1;
       this.stopStartClip(true);
       this.disposeLoopVoices();
+      this.prefetchRawStemsForActiveProfile();
       if (this.ctx) {
         void this.preloadActiveProfileBuffers(this.profileLoadSeq);
       }
@@ -1482,50 +1583,72 @@ export class CarAudioEngine {
   ): void {
     const absSpeed = Math.max(0, speedKmh);
     const speedRoll = clamp((absSpeed - 1.5) / 85, 0, 1);
+    const slipClamped = clamp(slip, 0, 1);
 
-    if (this.tireGain && this.tireFilterA && this.tireFilterB && this.tireSrc) {
+    if (
+      this.tireScrubGain &&
+      this.tireScrubFilter &&
+      this.tireSquealGain &&
+      this.tireSquealFilter1 &&
+      this.tireSquealFilter2 &&
+      this.tireSrc
+    ) {
       if (surface === 'grass') {
-        const grassSwish = (speedRoll * 0.55 + clamp(slip, 0, 1) * 0.45) * 0.14 * this.tiresVolScale;
-        this.tireGain.gain.setTargetAtTime(absSpeed > 1.5 ? grassSwish : 0, now, 0.045);
-        this.tireFilterA.frequency.setTargetAtTime(420 + speedRoll * 280, now, 0.05);
-        this.tireFilterA.Q.setTargetAtTime(1.1, now, 0.05);
-        this.tireFilterB.gain.setTargetAtTime(0, now, 0.05);
-        this.tireSrc.playbackRate.setTargetAtTime(0.62 + speedRoll * 0.42, now, 0.05);
+        const grassSwish =
+          (speedRoll * 0.62 + slipClamped * 0.58) * 0.28 * this.tiresVolScale;
+        this.tireScrubGain.gain.setTargetAtTime(absSpeed > 1.2 ? grassSwish : 0, now, 0.04);
+        this.tireScrubFilter.frequency.setTargetAtTime(380 + speedRoll * 320, now, 0.05);
+        this.tireScrubFilter.Q.setTargetAtTime(0.85, now, 0.05);
+        this.tireSquealGain.gain.setTargetAtTime(0, now, 0.035);
+        this.tireSrc.playbackRate.setTargetAtTime(0.68 + speedRoll * 0.48, now, 0.05);
       } else if (surface === 'gravel') {
-        const gravelBed = (speedRoll * 0.5 + clamp(slip, 0, 1) * 0.5) * 0.16 * this.tiresVolScale;
-        this.tireGain.gain.setTargetAtTime(absSpeed > 1.2 ? gravelBed : 0, now, 0.04);
-        this.tireFilterA.frequency.setTargetAtTime(640 + speedRoll * 420, now, 0.05);
-        this.tireFilterA.Q.setTargetAtTime(1.4, now, 0.05);
-        this.tireFilterB.gain.setTargetAtTime(1.5, now, 0.05);
-        this.tireSrc.playbackRate.setTargetAtTime(0.75 + speedRoll * 0.48, now, 0.05);
+        const gravelBed =
+          (speedRoll * 0.58 + slipClamped * 0.62) * 0.30 * this.tiresVolScale;
+        this.tireScrubGain.gain.setTargetAtTime(absSpeed > 1.0 ? gravelBed : 0, now, 0.04);
+        this.tireScrubFilter.frequency.setTargetAtTime(620 + speedRoll * 460, now, 0.05);
+        this.tireScrubFilter.Q.setTargetAtTime(1.1, now, 0.05);
+        this.tireSquealGain.gain.setTargetAtTime(0, now, 0.035);
+        this.tireSrc.playbackRate.setTargetAtTime(0.78 + speedRoll * 0.52, now, 0.05);
       } else if (surface === 'water') {
-        const splashVol = speedRoll * 0.22 * this.tiresVolScale;
-        this.tireGain.gain.setTargetAtTime(absSpeed > 1.2 ? splashVol : 0, now, 0.045);
-        this.tireFilterA.frequency.setTargetAtTime(760 + speedRoll * 540, now, 0.05);
-        this.tireFilterA.Q.setTargetAtTime(0.9, now, 0.05);
-        this.tireFilterB.gain.setTargetAtTime(0, now, 0.05);
-        this.tireSrc.playbackRate.setTargetAtTime(0.8 + speedRoll * 0.45, now, 0.05);
+        const splashVol = speedRoll * 0.36 * this.tiresVolScale;
+        this.tireScrubGain.gain.setTargetAtTime(absSpeed > 1.2 ? splashVol : 0, now, 0.045);
+        this.tireScrubFilter.frequency.setTargetAtTime(840 + speedRoll * 620, now, 0.05);
+        this.tireScrubFilter.Q.setTargetAtTime(0.75, now, 0.05);
+        this.tireSquealGain.gain.setTargetAtTime(0, now, 0.035);
+        this.tireSrc.playbackRate.setTargetAtTime(0.85 + speedRoll * 0.48, now, 0.05);
       } else {
-        // Paved road or sidewalk: authentic tire rolling hum + tire screech under slip / burnout / hard brake
-        const slipAmt = absSpeed > 2 || slip > 0.25 ? clamp((slip - 0.14) / 0.72, 0, 1) : 0;
-        const brakeScrub = brake && absSpeed > 14 ? 0.14 : 0;
-        const screechVol =
-          Math.max(slipAmt, brakeScrub) *
-          clamp(Math.max(absSpeed, slip * 52) / 46, 0.34, 1.0) *
-          0.32 *
-          this.tiresVolScale;
+        // Paved road or sidewalk: tire rolling hum + asphalt scrub + sharp dual-band rubber drift screech
+        const slipAmt =
+          absSpeed > 1.8 || slipClamped > 0.22
+            ? clamp((slipClamped - 0.10) / 0.65, 0, 1)
+            : 0;
+        const brakeScrub = brake && absSpeed > 10 ? clamp(absSpeed / 55, 0.20, 0.45) : 0;
+        const slipDrive = Math.max(slipAmt, brakeScrub);
+        const speedDrive = clamp(Math.max(absSpeed, slipClamped * 55) / 42, 0.38, 1.0);
+
         const asphaltRollVol =
-          absSpeed > 4 ? clamp((absSpeed - 4) / 110, 0, 1) * 0.065 * this.tiresVolScale : 0;
-        const tireVol = Math.max(asphaltRollVol, screechVol);
-        this.tireGain.gain.setTargetAtTime(tireVol, now, 0.035);
-        const targetFreqA = slipAmt > 0.05 ? 980 + slipAmt * 540 : 290 + speedRoll * 260;
-        const targetQ = slipAmt > 0.05 ? 3.5 : 1.05;
-        this.tireFilterA.frequency.setTargetAtTime(targetFreqA, now, 0.045);
-        this.tireFilterA.Q.setTargetAtTime(targetQ, now, 0.045);
-        this.tireFilterB.frequency.setTargetAtTime(1750 + slipAmt * 650, now, 0.045);
-        this.tireFilterB.gain.setTargetAtTime(slipAmt > 0.05 ? 5.5 : 0, now, 0.045);
+          absSpeed > 4 ? clamp((absSpeed - 4) / 95, 0, 1) * 0.095 * this.tiresVolScale : 0;
+        const scrubVol = Math.max(asphaltRollVol, slipDrive * speedDrive * 0.36 * this.tiresVolScale);
+        const squealVol =
+          slipAmt > 0.06
+            ? Math.pow(slipAmt, 0.82) * speedDrive * 0.56 * this.tiresVolScale
+            : brakeScrub > 0.28
+              ? (brakeScrub - 0.22) * 0.42 * this.tiresVolScale
+              : 0;
+
+        this.tireScrubGain.gain.setTargetAtTime(scrubVol, now, 0.03);
+        this.tireScrubFilter.frequency.setTargetAtTime(
+          slipDrive > 0.08 ? 780 + slipDrive * 520 : 280 + speedRoll * 260,
+          now,
+          0.045,
+        );
+        this.tireScrubFilter.Q.setTargetAtTime(slipDrive > 0.08 ? 1.15 : 0.85, now, 0.045);
+
+        this.tireSquealGain.gain.setTargetAtTime(squealVol, now, 0.028);
+        this.tireSquealFilter1.frequency.setTargetAtTime(920 + slipAmt * 480, now, 0.04);
+        this.tireSquealFilter2.frequency.setTargetAtTime(1880 + slipAmt * 760, now, 0.04);
         this.tireSrc.playbackRate.setTargetAtTime(
-          slipAmt > 0.05 ? 1.0 + slipAmt * 0.15 : 0.65 + speedRoll * 0.55,
+          slipDrive > 0.08 ? 1.02 + slipAmt * 0.16 : 0.70 + speedRoll * 0.52,
           now,
           0.05,
         );
@@ -1534,17 +1657,17 @@ export class CarAudioEngine {
 
     if (this.gravelGain && this.gravelFilter && this.gravelSrc) {
       const stoneActive = surface === 'gravel' || surface === 'grass';
-      if (stoneActive && absSpeed > 1.5) {
-        const stoneBase = surface === 'gravel' ? 0.24 : 0.075;
+      if (stoneActive && absSpeed > 1.2) {
+        const stoneBase = surface === 'gravel' ? 0.38 : 0.15;
         const stoneVol =
-          (speedRoll * 0.65 + clamp(slip, 0, 1) * 0.75) * stoneBase * this.tiresVolScale;
-        this.gravelGain.gain.setTargetAtTime(Math.min(0.32, stoneVol), now, 0.04);
+          (speedRoll * 0.65 + slipClamped * 0.78) * stoneBase * this.tiresVolScale;
+        this.gravelGain.gain.setTargetAtTime(Math.min(0.46, stoneVol), now, 0.038);
         this.gravelFilter.frequency.setTargetAtTime(
-          surface === 'gravel' ? 1550 + speedRoll * 1100 : 880 + speedRoll * 450,
+          surface === 'gravel' ? 1680 + speedRoll * 1150 : 940 + speedRoll * 480,
           now,
           0.05,
         );
-        this.gravelSrc.playbackRate.setTargetAtTime(0.68 + speedRoll * 0.72, now, 0.05);
+        this.gravelSrc.playbackRate.setTargetAtTime(0.72 + speedRoll * 0.75, now, 0.05);
       } else {
         this.gravelGain.gain.setTargetAtTime(0, now, 0.04);
       }
@@ -1612,17 +1735,19 @@ export class CarAudioEngine {
     }
 
     this.mountRequested = true;
-    if (!this.voiceSet || this.voiceSet.clipKey !== this.activeClipKey) {
-      this.mountLoopVoices();
-    }
+    this.mountLoopVoices();
 
     if (ignition === 'cranking') {
       if (this.prevIgnition !== 'cranking') {
         this.beginStartupSequence();
       }
       this.prevIgnition = 'cranking';
-      // Keep running loops strictly muted while real starter crank in start.wav plays
-      this.silenceEngineLoopsOnly(0.012);
+      // Keep running loops muted only while real starter crank in start.wav is actually playing
+      if (this.startSource) {
+        this.silenceEngineLoopsOnly(0.012);
+      } else if (this.voiceSet?.idle) {
+        this.applyVoiceTarget(this.voiceSet.idle, 0.25, 0.82, now, 0.04);
+      }
       return;
     }
 
@@ -1639,24 +1764,28 @@ export class CarAudioEngine {
     // During startup settling tail (before user presses throttle):
     // Let start.wav's single real catch bark play cleanly and fade seamlessly into calm idle.wav
     if (!this.startupComplete) {
-      if (loadInput >= 0.05 || elapsedStart >= 1.48) {
+      if (
+        loadInput >= 0.05 ||
+        elapsedStart >= 1.35 ||
+        (!this.startSource && !this.pendingStartPlay)
+      ) {
         this.startupComplete = true;
         if (loadInput >= 0.05 && this.startGain) {
           this.startGain.gain.setTargetAtTime(0, now, 0.07);
         }
       } else {
         const idleFade =
-          elapsedStart <= 0.62
+          elapsedStart <= 0.42
             ? 0
-            : Math.sin(clampNumber((elapsedStart - 0.62) / 0.56, 0, 1) * 0.5 * Math.PI);
+            : Math.sin(clampNumber((elapsedStart - 0.42) / 0.55, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
-          this.applyVoiceTarget(this.voiceSet.idle, idleFade * 0.94, 1.0, now, 0.025);
+          this.applyVoiceTarget(this.voiceSet.idle, idleFade * 0.96, 1.0, now, 0.025);
           for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
           for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
           this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
         }
         if (this.engineLowpass) {
-          this.engineLowpass.frequency.setTargetAtTime(4800, now, 0.05);
+          this.engineLowpass.frequency.setTargetAtTime(5200, now, 0.05);
         }
         return;
       }
@@ -1673,12 +1802,17 @@ export class CarAudioEngine {
       (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
 
     const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
+    const hasHighBands = this.voiceSet.on.length > 0 || this.voiceSet.off.length > 0;
     const isCalmIdle =
-      safeRpm <= baseIdle + 180 && loadInput < 0.03 && this.smoothedLoad < 0.05;
+      !hasHighBands ||
+      (safeRpm <= baseIdle + 180 && loadInput < 0.03 && this.smoothedLoad < 0.05);
 
     if (isCalmIdle) {
-      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.92, 1.14);
-      this.applyVoiceTarget(this.voiceSet.idle, 0.94, idleRate, now, 0.035);
+      // If multi-band stems are still decoding for a split second, still pitch-modulate idle cleanly
+      const idleRate = hasHighBands
+        ? clampNumber(safeRpm / idleStemRpm, 0.92, 1.14)
+        : clampNumber(safeRpm / idleStemRpm, 0.92, 2.2);
+      this.applyVoiceTarget(this.voiceSet.idle, 0.96, idleRate, now, 0.035);
       for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
       for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
       this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
@@ -1705,11 +1839,11 @@ export class CarAudioEngine {
       const offWeights = computeMultiBandWeights(safeRpm, this.voiceSet.off);
 
       const idleRate = clampNumber(safeRpm / idleStemRpm, 0.92, 1.28);
-      this.applyVoiceTarget(this.voiceSet.idle, idleWeight * 0.94, idleRate, now, 0.03);
+      this.applyVoiceTarget(this.voiceSet.idle, idleWeight * 0.96, idleRate, now, 0.03);
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const v = this.voiceSet.on[i];
-        const w = driveWeight * loadMix.on * onWeights[i] * 0.95;
+        const w = driveWeight * loadMix.on * onWeights[i] * 0.98;
         const rate = clampNumber(safeRpm / v.rpm, 0.68, 1.38);
         this.applyVoiceTarget(v, w, rate, now, 0.025);
       }
@@ -1919,14 +2053,34 @@ export class CarAudioEngine {
       // Ignore
     }
     try {
+      this.tireLfo?.stop();
+      this.tireLfo?.disconnect();
+      this.tireLfoGain?.disconnect();
+      this.tireScrubFilter?.disconnect();
+      this.tireScrubGain?.disconnect();
+      this.tireSquealFilter1?.disconnect();
+      this.tireSquealFilter2?.disconnect();
+      this.tireSquealGain?.disconnect();
+      this.tireGain?.disconnect();
+    } catch {
+      // Ignore
+    }
+    try {
       this.gravelSrc?.stop();
       this.gravelSrc?.disconnect();
+      this.gravelFilter?.disconnect();
+      this.gravelGain?.disconnect();
     } catch {
       // Ignore
     }
     this.tireSrc = null;
-    this.tireFilterA = null;
-    this.tireFilterB = null;
+    this.tireScrubFilter = null;
+    this.tireScrubGain = null;
+    this.tireSquealFilter1 = null;
+    this.tireSquealFilter2 = null;
+    this.tireSquealGain = null;
+    this.tireLfo = null;
+    this.tireLfoGain = null;
     this.tireGain = null;
     this.gravelSrc = null;
     this.gravelFilter = null;
@@ -1949,6 +2103,8 @@ export class CarAudioEngine {
     this.masterVolume = null;
     this.eventsBus = null;
 
+    this.rawBytesCache.clear();
+    this.pendingRawFetches.clear();
     this.bufferCache.clear();
     this.pendingFetches.clear();
 

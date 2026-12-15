@@ -210,7 +210,7 @@ export class OpenWorldEngine {
     sportMode: true,
     driftAssist: true,
     cruiseControl: false,
-    gear: 'P',
+    gear: getGameSettings().car.automatic ? 'D' : 'N',
     manualGear: 1,
     driveCameraIdx: 0,
     lowBeam: false,
@@ -524,7 +524,7 @@ export class OpenWorldEngine {
       this.showroomArrival = null;
       carAudioEngine.cancelGarageArrivalSound(true);
       this.clearShowroomCar();
-      this.touchControl.gear = 'P';
+      this.touchControl.gear = getGameSettings().car.automatic ? 'D' : 'N';
       this.touchControl.handbrake = false;
       this.touchControl.throttle = 0;
       this.touchControl.brake = false;
@@ -592,7 +592,7 @@ export class OpenWorldEngine {
     return {
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
-      gearLabel: pStatus?.gearLabel ?? 'P',
+      gearLabel: pStatus?.gearLabel ?? (this.currentSettings.car.automatic ? 'D' : 'N'),
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
       engineState: pStatus?.engineState ?? 'off',
@@ -2252,7 +2252,7 @@ export class OpenWorldEngine {
       capabilities: pStatus?.capabilities ?? DEFAULT_DRIVE_CAPABILITIES,
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
-      gearLabel: pStatus?.gearLabel ?? 'P',
+      gearLabel: pStatus?.gearLabel ?? (this.currentSettings.car.automatic ? 'D' : 'N'),
       driveTrain: this.touchControl.driveTrain,
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,

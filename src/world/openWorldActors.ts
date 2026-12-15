@@ -152,8 +152,8 @@ export async function createOpenWorldActors(options: {
     speed: 0, // signed forward m/s (+ forward, - reverse)
     lateralSpeed: 0, // m/s side slip (+ right, - left)
     rpm: 0,
-    gearLabel: 'P',
-    prevGearLabel: 'P',
+    gearLabel: 'D',
+    prevGearLabel: 'D',
     prevGearNum: 1,
     autoGear: 1,
     lastAutoShiftAt: -10,
@@ -976,14 +976,35 @@ export async function createOpenWorldActors(options: {
 
     const gearTorqueSpin = clamp(gearRatio / 1.85, 0.42, 1.38);
     const inForwardOrRevGear = activeGear === 'D' || activeGear === 'M' || activeGear === 'R';
+    const steerMagInput = Math.abs(rawSteerInput);
+    const lateralSlideNow = Math.abs(carState.lateralSpeed) > 1.25 && absSpeed > 2.2;
+    const cornerPowerSlide = steerMagInput > 0.20 && throttleInput > 0.42 && absSpeed > 2.6;
+    const hardLaunchChirp =
+      absSpeed < 5.0 &&
+      throttleInput > 0.90 &&
+      (!settings.car.tcs || driftRwdMode) &&
+      !brakeInput &&
+      !handbrakeInput;
     const rawWheelSpinTarget =
-      engineRunning && inForwardOrRevGear && throttleInput > 0.14 && clutchDriveScale > 0.15 && !handbrakeInput
+      engineRunning &&
+      inForwardOrRevGear &&
+      throttleInput > 0.14 &&
+      clutchDriveScale > 0.15 &&
+      !handbrakeInput
         ? driftRwdMode
-          ? clamp(throttleInput * (0.64 + 0.36 * gearTorqueSpin), 0, 1)
+          ? lateralSlideNow || cornerPowerSlide
+            ? clamp(throttleInput * (0.58 + 0.38 * gearTorqueSpin), 0, 1)
+            : hardLaunchChirp
+              ? clamp((1 - absSpeed / 5.0) * 0.46, 0, 0.46)
+              : 0
           : !isFwdOnly && !isAllWheel
-            ? clamp(throttleInput * (absSpeed < 16 ? 0.72 : 0.44) * clamp(gearTorqueSpin, 0.4, 1.1), 0, 0.85)
-            : isFwdOnly && absSpeed < 12
-              ? clamp(throttleInput * 0.65, 0, 0.75)
+            ? lateralSlideNow || (cornerPowerSlide && !settings.car.tcs && throttleInput > 0.70)
+              ? clamp(throttleInput * 0.72 * clamp(gearTorqueSpin, 0.45, 1.1), 0, 0.82)
+              : hardLaunchChirp && !settings.car.tcs
+                ? clamp((1 - absSpeed / 4.5) * 0.40, 0, 0.40)
+                : 0
+            : isFwdOnly && hardLaunchChirp && !settings.car.tcs
+              ? clamp((1 - absSpeed / 4.5) * 0.44, 0, 0.44)
               : 0
         : 0;
     carState.rearWheelSpinSlip = damp(
@@ -1173,7 +1194,9 @@ export async function createOpenWorldActors(options: {
 
     // 9. Engine RPM coupled to road speed + gear ratio + real rear-wheelspin cry + Instant Pedal-Release CPM Exhaust Fire
     const liveSpeedKmh = Math.abs(carState.speed) * 3.6;
-    const lateralSlideActive = Math.abs(carState.lateralSpeed) > 2.4 && liveSpeedKmh > 10;
+    const lateralSlideActive = Math.abs(carState.lateralSpeed) > 1.45 && liveSpeedKmh > 10;
+    const cornerDriftFlareActive =
+      driftRwdMode && steerMagInput > 0.22 && liveSpeedKmh > 12;
     const GEAR_SPAN_KMH = [54, 92, 134, 178, 224, 270, 310, 350];
 
     if (throttleInput > 0.14) {
@@ -1215,19 +1238,19 @@ export async function createOpenWorldActors(options: {
       } else if (activeGear === 'R') {
         const revSpinKmh = throttleInput > 0.15 ? 42 * throttleInput * carState.rearWheelSpinSlip : 0;
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, revSpinKmh), 8.5, dt);
-        const launchSlip = throttleInput * (1 - clamp(liveSpeedKmh / 14, 0, 1)) * 420;
-        const revFrac = clamp(Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh) / 65, 0, 1);
+        const launchSlip = throttleInput * 520;
+        const revFrac = clamp(Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh) / 62, 0, 1);
         const revCalmTarget =
-          throttleInput > 0.03 ? revFrac * 4900 + launchSlip : revFrac * 2600;
+          throttleInput > 0.03 ? revFrac * 4600 + launchSlip : revFrac * 2600;
         targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
       } else if (activeGear === 'M') {
         const gearIdx = clamp(activeGearNum - 1, 0, GEAR_SPAN_KMH.length - 1);
         const gearTopKmh = Math.min(phys.topSpeedKmh * 1.05, GEAR_SPAN_KMH[gearIdx]);
         const wheelSpinTargetKmh =
-          throttleInput > 0.12 && clutchDriveScale > 0.15
+          throttleInput > 0.12 && clutchDriveScale > 0.15 && carState.rearWheelSpinSlip > 0.08
             ? gearTopKmh *
               clamp(throttleInput * (driftRwdMode ? 0.98 : 0.78), 0, 0.99) *
-              (0.28 + 0.72 * carState.rearWheelSpinSlip)
+              carState.rearWheelSpinSlip
             : 0;
         const targetRearWheelKmh = Math.max(liveSpeedKmh, wheelSpinTargetKmh);
         carState.rearWheelSpeedKmh = damp(
@@ -1239,7 +1262,10 @@ export async function createOpenWorldActors(options: {
         const effectiveWheelKmh = Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh);
         const frac = clamp(effectiveWheelKmh / Math.max(24, gearTopKmh), 0, 1.02);
         const launchSlip = throttleInput * (1 - clamp(liveSpeedKmh / 18, 0, 1)) * 520;
-        const driftFlare = (lateralSlideActive || driftRwdMode) && throttleInput > 0.35 ? throttleInput * 920 : 0;
+        const driftFlare =
+          (lateralSlideActive || cornerDriftFlareActive) && throttleInput > 0.35
+            ? throttleInput * 860
+            : 0;
         const freeRevBlend = clutchDisengaged * throttleInput * (phys.redlineRpm - phys.idleRpm) * 0.7;
         const manualSpan = (phys.redlineRpm - phys.idleRpm) * (throttleInput > 0.03 ? 1.0 : 0.86);
         targetRpm =
@@ -1267,10 +1293,10 @@ export async function createOpenWorldActors(options: {
             : phys.topSpeedKmh) * (touch.sportMode ? 1.12 : 1.0);
         const wheelSpinSpanKmh = Math.min(gearTopKmh, GEAR_SPAN_KMH[gearIdx]);
         const wheelSpinTargetKmh =
-          throttleInput > 0.12
+          throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.08
             ? wheelSpinSpanKmh *
               clamp(throttleInput * (driftRwdMode ? 0.98 : 0.74), 0, 0.98) *
-              (0.25 + 0.75 * carState.rearWheelSpinSlip)
+              carState.rearWheelSpinSlip
             : 0;
         carState.rearWheelSpeedKmh = damp(
           carState.rearWheelSpeedKmh,
@@ -1284,7 +1310,10 @@ export async function createOpenWorldActors(options: {
           activeGearNum === 1
             ? throttleInput * (1 - clamp(liveSpeedKmh / 20, 0, 1)) * 520
             : throttleInput * 140;
-        const driftFlare = (lateralSlideActive || driftRwdMode) && throttleInput > 0.35 ? throttleInput * 860 : 0;
+        const driftFlare =
+          (lateralSlideActive || cornerDriftFlareActive) && throttleInput > 0.35
+            ? throttleInput * 820
+            : 0;
         const driveSpan = phys.redlineRpm - phys.idleRpm - 420;
         const coastConverterScale =
           throttleInput <= 0.03 ? clamp(0.42 + (liveSpeedKmh / 140) * 0.36, 0.38, 0.78) : 1.0;

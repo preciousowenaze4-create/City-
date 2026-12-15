@@ -125,7 +125,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
   // Transmission & Driving Modes
   const [gear, setGear] = useState<GearMode>(() =>
-    settings.car.automatic ? 'P' : 'N',
+    settings.car.automatic ? 'D' : 'N',
   );
   const [manualGear, setManualGear] = useState(1);
   const [sportActive, setSportActive] = useState(true);
@@ -195,7 +195,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const speedTextRef = useRef<SVGTextElement | null>(null);
   const gearTextRef = useRef<SVGTextElement | null>(null);
   const centerGearBadgeRef = useRef<SVGTextElement | null>(null);
-  const centerGearTextRef = useRef<string>('P');
+  const centerGearTextRef = useRef<string>(settings.car.automatic ? 'D' : 'N');
   const keySteerRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
 
   centerGearTextRef.current =
@@ -215,8 +215,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           onTouchChange({ gear: 'N', handbrake: false });
           showNotice('Manual H-Gate (Neutral)');
         } else {
-          setGear('P');
-          onTouchChange({ gear: 'P' });
+          setGear('D');
+          onTouchChange({ gear: 'D' });
           showNotice('Automatic Transmission');
         }
       }
@@ -225,9 +225,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
   // Sync initial gear mode on mount
   useEffect(() => {
-    if (!settings.car.automatic) {
-      onTouchChange({ gear: 'N' });
-    }
+    onTouchChange({ gear: settings.car.automatic ? 'D' : 'N' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -459,8 +457,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
   // CPM Circular Steering Wheel drag handlers (clockwise around center = right, CCW = left)
   const handleWheelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    engineRef.current?.unlockAudioOnGesture();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore on browsers where pointer capture is unavailable
+    }
     steerPointerIdRef.current = e.pointerId;
     const el = wheelRef.current ?? e.currentTarget;
     const rect = el.getBoundingClientRect();
@@ -551,6 +555,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     nextManualGear?: number,
     noticeText?: string,
   ) => {
+    engineRef.current?.unlockAudioOnGesture();
     setGear(nextGear);
     if (typeof nextManualGear === 'number') {
       setManualGear(nextManualGear);
@@ -566,7 +571,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     } else {
       onTouchChange({
         gear: nextGear,
-        handbrake: nextGear === 'P' ? true : handbrakeOn,
       });
     }
     if (noticeText) {
@@ -1183,7 +1187,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           BOTTOM TRANSPARENT DRIVING HUD OVERLAY
          ========================================================================= */}
       {!stats.freeCam && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0.5 sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.3),2px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 sm:gap-2">
+        <div className="pointer-events-none touch-none fixed inset-x-0 bottom-0.5 sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.3),2px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 sm:gap-2">
           {/* ---------------------------------------------------------------------
               BOTTOM-LEFT: STEERING (WHEEL / ARROW / TILT) + SIGNALS + HEADLIGHTS
              --------------------------------------------------------------------- */}
@@ -1260,8 +1264,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     type="button"
                     aria-label="Steer Left"
                     onPointerDown={(e) => {
+                      e.preventDefault();
                       e.stopPropagation();
-                      e.currentTarget.setPointerCapture(e.pointerId);
+                      engineRef.current?.unlockAudioOnGesture();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // Ignore
+                      }
                       setArrowSteerDir(-1);
                       steerValueRef.current = -1;
                       onTouchChange({ steer: -1 });
@@ -1303,8 +1313,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     type="button"
                     aria-label="Steer Right"
                     onPointerDown={(e) => {
+                      e.preventDefault();
                       e.stopPropagation();
-                      e.currentTarget.setPointerCapture(e.pointerId);
+                      engineRef.current?.unlockAudioOnGesture();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // Ignore
+                      }
                       setArrowSteerDir(1);
                       steerValueRef.current = 1;
                       onTouchChange({ steer: 1 });
@@ -2242,8 +2258,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   type="button"
                   aria-label="Analog clutch pedal"
                   onPointerDown={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
-                    e.currentTarget.setPointerCapture(e.pointerId);
+                    engineRef.current?.unlockAudioOnGesture();
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore
+                    }
                     clutchPointerIdRef.current = e.pointerId;
                     const lvl = computeAnalogLevel(e.clientY, e.currentTarget, true);
                     setClutchLevel(lvl);
@@ -2328,8 +2350,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   type="button"
                   aria-label="Brake pedal"
                   onPointerDown={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
-                    e.currentTarget.setPointerCapture(e.pointerId);
+                    engineRef.current?.unlockAudioOnGesture();
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore
+                    }
                     brakePointerIdRef.current = e.pointerId;
                     const lvl = computeAnalogLevel(
                       e.clientY,
@@ -2406,8 +2434,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 type="button"
                 aria-label="Accelerator pedal"
                 onPointerDown={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
                   throttlePointerIdRef.current = e.pointerId;
                   engineRef.current?.unlockAudioOnGesture();
                   if (stats.engineState === 'off') {
@@ -2416,7 +2449,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     showNotice(
                       settings.car.automatic
                         ? 'Drag shifter to D to drive'
-                        : 'Tap + or drag into gear 1–6 or R',
+                        : 'Drag into gear 1–6 or R',
                     );
                   }
                   const lvl = computeAnalogLevel(

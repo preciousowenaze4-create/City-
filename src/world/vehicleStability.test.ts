@@ -343,3 +343,41 @@ test('Drift Mode kicks rear tail into a controlled wide slide under throttle and
   assert.ok(Number.isFinite(state.yawRate) && Math.abs(state.yawRate) < 3.4);
 });
 
+test('Full throttle in a straight line (steer = 0) with Drift Mode ON accelerates straight without drifting sideways', () => {
+  let state = { x: 0, z: 0, velX: 0, velZ: -4, yaw: 0, yawRate: 0 };
+  let maxLat = 0;
+  for (let i = 0; i < 240; i++) {
+    state = stepBicycleSubstep({
+      ...state,
+      subDt: 1 / 240,
+      wheelbase: 2.75,
+      massKg: 1700,
+      steerAngleRad: 0,
+      rawSteerInput: 0,
+      throttleInput: 1.0,
+      driveAccel: 7.5,
+      brakeDecel: 0,
+      coastingFree: false,
+      engineRunning: true,
+      activeGear: 'D',
+      fwdSlope: 0,
+      handbrakeInput: false,
+      isAllWheel: false,
+      isFwdOnly: false,
+      sportMode: true,
+      driftAssist: true,
+      driftMode: true,
+      rearWheelSpinFrac: 0,
+      surface: 'road',
+    });
+    const rightX = Math.cos(state.yaw);
+    const rightZ = -Math.sin(state.yaw);
+    const vLat = Math.abs(state.velX * rightX + state.velZ * rightZ);
+    maxLat = Math.max(maxLat, vLat);
+  }
+  assert.ok(maxLat < 0.05, `Straight-line throttle should NOT drift sideways, got maxLat=${maxLat}`);
+  assert.ok(Math.abs(state.yaw) < 0.01, `Straight-line throttle should keep yaw ~0, got ${state.yaw}`);
+  assert.ok(-state.velZ > 10.5, `Car should accelerate cleanly forward, got -velZ=${-state.velZ}`);
+});
+
+

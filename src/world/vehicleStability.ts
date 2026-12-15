@@ -244,28 +244,32 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     surfaceGrip *
     Math.sqrt(Math.max(0.32, 1 - fwdDriveUtilization * fwdDriveUtilization));
 
-  // Drift Mode ALWAYS places drive slip & slide strictly on the rear tires, keeping front tires planted for steering
-  const baseMuR = driftMode ? 0.84 : isAllWheel ? 1.20 : 1.16;
+  // Drift Mode places power oversteer strictly on the rear tires ONLY when cornering/flicking or sliding,
+  // keeping straight-line acceleration planted and front tires grippy for counter-steer.
+  const isCorneringInput = steerMag > 0.14 && absFwd > 2.0;
+  const baseMuR = driftMode ? 0.96 : isAllWheel ? 1.20 : 1.16;
   const rearDriveEnabled = driftMode || (!isAllWheel && !isFwdOnly);
   const rwdDriveUtilization =
-    rearDriveEnabled && throttleInput > 0.22 && (steerMag > 0.14 || isDriftingNow || driftMode || rearWheelSpinFrac > 0.22)
+    rearDriveEnabled &&
+    throttleInput > 0.25 &&
+    (isCorneringInput || isDriftingNow || rearWheelSpinFrac > 0.25)
       ? clamp(
           Math.max(
-            rearWheelSpinFrac * 0.94,
-            throttleInput * (driftMode ? 0.93 : sportMode ? 0.86 : 0.64),
+            rearWheelSpinFrac * 0.90,
+            throttleInput * (driftMode ? 0.88 : sportMode ? 0.78 : 0.56),
           ) * (tcs && !driftMode ? 0.72 : 1.0),
           0,
-          0.95,
+          0.92,
         )
       : 0;
-  const driftThermalDrop = isDriftingNow ? (driftMode ? 0.25 : 0.16) : 0;
+  const driftThermalDrop = isDriftingNow ? (driftMode ? 0.24 : 0.14) : 0;
   const muR = handbrakeInput
     ? 0.28 * surfaceGrip
     : clamp(
-        (baseMuR * Math.sqrt(Math.max(0.14, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
+        (baseMuR * Math.sqrt(Math.max(0.16, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
           driftThermalDrop) *
           surfaceGrip,
-        driftMode ? 0.24 : 0.32,
+        driftMode ? 0.26 : 0.34,
         1.20,
       );
 
@@ -322,19 +326,20 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     let driftAssistTorque = 0;
     const bodySlipAngle = Math.atan2(vLat, safeV);
 
-    // Rear-wheel power oversteer / weight fling initiation when steering under throttle in Drift Mode
+    // Rear-wheel power oversteer / weight fling initiation ONLY when actively steering into a turn under throttle
     const isCounterSteering =
       isDriftingNow && rawSteerInput !== 0 && Math.sign(rawSteerInput) === Math.sign(vLat);
     if (
       rearDriveEnabled &&
       driftMode &&
       !handbrakeInput &&
+      steerMag > 0.12 &&
       throttleInput > 0.28 &&
       absFwd > 2.2 &&
       !isCounterSteering
     ) {
       const slipTaper = 1 - clamp(Math.abs(bodySlipAngle) / 0.62, 0, 0.88);
-      driftAssistTorque += -rawSteerInput * throttleInput * 2.75 * slipTaper;
+      driftAssistTorque += -rawSteerInput * throttleInput * 2.85 * slipTaper;
     }
 
     if (esp && !driftMode && !handbrakeInput && Math.abs(bodySlipAngle) > 0.28) {

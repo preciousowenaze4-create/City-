@@ -55,6 +55,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   const autoColRef = useRef<HTMLDivElement | null>(null);
   const autoPointerIdRef = useRef<number | null>(null);
   const autoStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const autoStartSlotRef = useRef<GearMode>('D');
   const enteredSeqDuringDragRef = useRef(false);
 
   const seqMRef = useRef<HTMLButtonElement | null>(null);
@@ -124,8 +125,13 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
     };
 
     const handleHRestPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
       e.stopPropagation();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore on browsers where pointer capture is unavailable
+      }
       gatePointerIdRef.current = e.pointerId;
       gateStartRef.current = { x: e.clientX, y: e.clientY, moved: false };
       setGateOpen(true);
@@ -169,36 +175,10 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       setHoverGateId(null);
     };
 
-    const stepHGate = (delta: 1 | -1) => {
-      // Order: R <-> N <-> 1 <-> 2 <-> 3 <-> 4 <-> 5 <-> 6
-      const clampedMax = Math.max(1, Math.min(6, maxGears));
-      if (delta === 1) {
-        if (gear === 'R') {
-          onSelectGear('N', undefined, 'Neutral (N)');
-        } else if (gear !== 'M') {
-          onSelectGear('M', 1, 'Manual Gear 1');
-        } else if (manualGear < clampedMax) {
-          const next = manualGear + 1;
-          onSelectGear('M', next, `Manual Gear ${next}`);
-        }
-      } else {
-        if (gear === 'M') {
-          if (manualGear > 1) {
-            const next = manualGear - 1;
-            onSelectGear('M', next, `Manual Gear ${next}`);
-          } else {
-            onSelectGear('N', undefined, 'Neutral (N)');
-          }
-        } else if (gear === 'N' || gear === 'P' || gear === 'D') {
-          onSelectGear('R', undefined, 'Reverse (R)');
-        }
-      }
-    };
-
     const displaySlot = hoverGateId ?? currentHLabel;
 
     return (
-      <div className="relative flex items-center justify-end gap-1.5 sm:gap-2">
+      <div className="relative flex items-center justify-end">
         {/* Expanded SVG H-Gate Track Overlay (anchored right-side) */}
         {gateOpen && (
           <div
@@ -293,36 +273,6 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
           </div>
         )}
 
-        {/* Quick Multi-Touch +/- Paddles beside H-Gate so you can shift Gears 1-6 while holding gas */}
-        {!gateOpen && (
-          <div className="flex flex-col items-center gap-1">
-            <button
-              type="button"
-              aria-label="Quick shift up"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                stepHGate(1);
-              }}
-              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-black transition-transform active:scale-90 touch-none ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
-            >
-              +
-            </button>
-            <button
-              type="button"
-              aria-label="Quick shift down"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                stepHGate(-1);
-              }}
-              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-black transition-transform active:scale-90 touch-none ${textShadowClass} ${baseCircleSurface} hover:border-sky-300`}
-            >
-              -
-            </button>
-          </div>
-        )}
-
         {/* Rest State Single White-Outlined Gear Circle (Image 6) */}
         <button
           type="button"
@@ -352,8 +302,13 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
     };
 
     const handleMPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
       e.stopPropagation();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore on browsers where pointer capture is unavailable
+      }
       seqPointerIdRef.current = e.pointerId;
       seqStartXRef.current = e.clientX;
     };
@@ -427,8 +382,13 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   // PART 2A: AUTOMATIC P-R-N-D SWIPE COLUMN (Image 5 right column)
   // =========================================================================
   const handleAutoPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore on browsers where pointer capture is unavailable
+    }
     autoPointerIdRef.current = e.pointerId;
     autoStartRef.current = { x: e.clientX, y: e.clientY };
     enteredSeqDuringDragRef.current = false;
@@ -439,10 +399,13 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       const relY = Math.max(0, Math.min(0.999, (e.clientY - rect.top) / rect.height));
       const idx = Math.floor(relY * AUTO_SLOTS.length);
       const chosen = AUTO_SLOTS[idx] ?? 'D';
+      autoStartSlotRef.current = chosen;
       setHoverAutoSlot(chosen);
       if (chosen !== gear) {
         onSelectGear(chosen, undefined, `Gear: ${chosen}`);
       }
+    } else {
+      autoStartSlotRef.current = gear === 'M' ? 'D' : gear;
     }
   };
 
@@ -451,10 +414,15 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
     e.stopPropagation();
 
     const dx = e.clientX - autoStartRef.current.x;
+    const dy = e.clientY - autoStartRef.current.y;
     const rect = autoColRef.current?.getBoundingClientRect();
 
-    // Swiping left onto M engages Sequential Manual (+/-) and immediately collapses P-R-N-D
-    if (dx < -34 || (rect && e.clientX < rect.left - 18)) {
+    // Swiping left deliberately from D onto M engages Sequential Manual (+/-) and collapses P-R-N-D
+    if (
+      autoStartSlotRef.current === 'D' &&
+      dx < -44 &&
+      Math.abs(dx) > Math.abs(dy) * 1.4
+    ) {
       enteredSeqDuringDragRef.current = true;
       autoPointerIdRef.current = null;
       setAutoDragging(false);
