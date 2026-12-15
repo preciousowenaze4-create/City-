@@ -1,17 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
-  ChevronDown,
-  ChevronUp,
   Play,
   RotateCcw,
-  Sun,
   Volume2,
   VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
 import { carAudioEngine } from '../world/carAudioEngine';
+import {
+  DEFAULT_HUD_LAYOUT,
+  getGameSettings,
+  subscribeGameSettings,
+  updateGameSettings,
+  type GameSettings,
+  type HudWidgetKey,
+} from '../world/gameSettings';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { TouchControlInput } from '../world/openWorldActors';
 import {
@@ -20,6 +25,8 @@ import {
   type GearMode,
   type VehicleCapabilities,
 } from '../world/vehicleCapabilities';
+import { GearShifterWidget } from './GearShifterWidget';
+import { InGameSettingsModal } from './InGameSettingsModal';
 
 interface TouchDriveHudProps {
   engineRef: React.RefObject<OpenWorldEngine | null>;
@@ -35,25 +42,13 @@ interface TouchDriveHudProps {
 
 const DRIVE_TRAIN_MODES: readonly DriveTrainMode[] = ['4H', '4L', '2H', 'AWD'];
 
-type DriveStep =
-  | { kind: 'mode'; gear: GearMode; sport: boolean; label: string }
-  | { kind: 'seq'; manualGear: number; label: string };
-
-const DRIVE_STEPS: readonly DriveStep[] = [
-  { kind: 'mode', gear: 'P', sport: false, label: 'P' },
-  { kind: 'mode', gear: 'R', sport: false, label: 'R' },
-  { kind: 'mode', gear: 'N', sport: false, label: 'N' },
-  { kind: 'mode', gear: 'D', sport: false, label: 'D' },
-  { kind: 'mode', gear: 'D', sport: true, label: 'S' },
-  { kind: 'seq', manualGear: 1, label: '1' },
-  { kind: 'seq', manualGear: 2, label: '2' },
-  { kind: 'seq', manualGear: 3, label: '3' },
-  { kind: 'seq', manualGear: 4, label: '4' },
-  { kind: 'seq', manualGear: 5, label: '5' },
-  { kind: 'seq', manualGear: 6, label: '6' },
-  { kind: 'seq', manualGear: 7, label: '7' },
-  { kind: 'seq', manualGear: 8, label: '8' },
-];
+const HUD_WIDGET_LABELS: Record<HudWidgetKey, string> = {
+  steer: 'STEERING',
+  cluster: 'CLUSTER',
+  actions: 'UTILITY BAR',
+  pedals: 'PEDALS',
+  shifter: 'GEAR SHIFTER',
+};
 
 const TACH_CX = 82;
 const TACH_CY = 82;
@@ -126,11 +121,16 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   // Audio Mute State
   const [audioMuted, setAudioMuted] = useState(() => carAudioEngine.isMuted());
 
+  // Persisted Game Settings
+  const [settings, setSettings] = useState<GameSettings>(() => getGameSettings());
+  const prevAutomaticRef = useRef(settings.car.automatic);
+
   // Transmission & Driving Modes
-  const [gear, setGear] = useState<GearMode>('P');
+  const [gear, setGear] = useState<GearMode>(() =>
+    settings.car.automatic ? 'P' : 'N',
+  );
   const [manualGear, setManualGear] = useState(1);
   const [sportActive, setSportActive] = useState(true);
-  const [gearRailOpen, setGearRailOpen] = useState(false);
   const [driveTrain, setDriveTrain] = useState<DriveTrainMode>(stats.driveTrain);
   const [handbrakeOn, setHandbrakeOn] = useState(false);
   const [cruiseControl, setCruiseControl] = useState(false);
@@ -142,11 +142,31 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [doorsLocked, setDoorsLocked] = useState(false);
   const [doorsOpen, setDoorsOpen] = useState(false);
 
-  // Modals & Interactive Presses
+  // Modals, Edit HUD & Interactive Presses
   const [hudModal, setHudModal] = useState<'menu' | 'settings' | 'phone' | null>(null);
+  const [editHudMode, setEditHudMode] = useState(false);
+  const [selectedHudWidget, setSelectedHudWidget] = useState<HudWidgetKey>('steer');
   const [hudNotice, setHudNotice] = useState<string | null>(null);
-  const [throttlePressed, setThrottlePressed] = useState(false);
-  const [brakePressed, setBrakePressed] = useState(false);
+
+  // Pedal press & analog levels (0..1)
+  const [throttleLevel, setThrottleLevel] = useState(0);
+  const [brakeLevel, setBrakeLevel] = useState(0);
+  const [clutchLevel, setClutchLevel] = useState(0);
+  const throttlePointerIdRef = useRef<number | null>(null);
+  const brakePointerIdRef = useRef<number | null>(null);
+  const clutchPointerIdRef = useRef<number | null>(null);
+
+  // Arrow & Tilt steer tracking
+  const [arrowSteerDir, setArrowSteerDir] = useState<-1 | 0 | 1>(0);
+  const [tiltAngleDeg, setTiltAngleDeg] = useState(0);
+  const [tiltSupported, setTiltSupported] = useState(true);
+
+  // Live FPS, Mirror heading & Parktronic & Speed Unit telemetry
+  const [fpsReadout, setFpsReadout] = useState(60);
+  const [mirrorHeadingDeg, setMirrorHeadingDeg] = useState(0);
+  const [parktronicDist, setParktronicDist] = useState<{ front: number; rear: number } | null>(null);
+  const speedUnitRef = useRef(settings.interface.speedUnit);
+  speedUnitRef.current = settings.interface.speedUnit;
 
   // Steering Wheel drag & spring tracking (true CPM circular rim rotation around center)
   const MAX_STEER_WHEEL_DEG = 165;
@@ -162,13 +182,15 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const steerPrevXRef = useRef(0);
   const steerValueRef = useRef(0);
 
-  // Gear hold-and-swipe refs
-  const gearRailRef = useRef<HTMLDivElement | null>(null);
-  const gearPointerIdRef = useRef<number | null>(null);
-  const gearDragStartYRef = useRef(0);
-  const gearDragMovedRef = useRef(false);
-  const gearWasOpenOnDownRef = useRef(false);
-  const gearLastSwipeLabelRef = useRef<string | null>(null);
+  // Edit HUD Dragging ref
+  const hudDragRef = useRef<{
+    widget: HudWidgetKey;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
 
   // Direct DOM refs for 60fps gauge updates
   const needleRef = useRef<SVGGElement | null>(null);
@@ -184,6 +206,32 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const showNotice = (text: string) => {
     setHudNotice(text);
   };
+
+  useEffect(() => {
+    return subscribeGameSettings((next) => {
+      setSettings(next);
+      if (prevAutomaticRef.current !== next.car.automatic) {
+        prevAutomaticRef.current = next.car.automatic;
+        if (!next.car.automatic) {
+          setGear('N');
+          onTouchChange({ gear: 'N', handbrake: false });
+          showNotice('Manual H-Gate (Neutral)');
+        } else {
+          setGear('P');
+          onTouchChange({ gear: 'P' });
+          showNotice('Automatic Transmission');
+        }
+      }
+    });
+  }, [onTouchChange]);
+
+  // Sync initial gear mode on mount
+  useEffect(() => {
+    if (!settings.car.automatic) {
+      onTouchChange({ gear: 'N' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     setDriveTrain(stats.driveTrain);
@@ -246,6 +294,70 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     };
   }, []);
 
+  // Periodic FPS & Parktronic distance readout (every 200ms when active)
+  useEffect(() => {
+    if (
+      !settings.interface.showFps &&
+      !settings.car.parktronic &&
+      !settings.graphics.showMirrors
+    ) {
+      setParktronicDist(null);
+      return;
+    }
+    const poseBuf = { x: 0, z: 0, camX: 0, camZ: 0, yaw: 0 };
+    const id = window.setInterval(() => {
+      if (settings.interface.showFps && engineRef.current) {
+        setFpsReadout(engineRef.current.getFps());
+      }
+      if (settings.graphics.showMirrors && engineRef.current) {
+        engineRef.current.getCameraPose(poseBuf);
+        setMirrorHeadingDeg(
+          Math.round(((((-poseBuf.yaw * 180) / Math.PI) % 360) + 360) % 360),
+        );
+      }
+      if (settings.car.parktronic && engineRef.current) {
+        setParktronicDist(engineRef.current.getParktronicDistances());
+      } else {
+        setParktronicDist(null);
+      }
+    }, 180);
+    return () => window.clearInterval(id);
+  }, [
+    engineRef,
+    settings.interface.showFps,
+    settings.car.parktronic,
+    settings.graphics.showMirrors,
+  ]);
+
+  // Device Orientation listener when steerMode === 'tilt'
+  useEffect(() => {
+    if (settings.interface.steerMode !== 'tilt') return;
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+      setTiltSupported(false);
+      return;
+    }
+
+    const onOrientation = (e: DeviceOrientationEvent) => {
+      const isLandscape = window.innerWidth > window.innerHeight;
+      const rawDeg = isLandscape ? (e.beta ?? 0) : (e.gamma ?? 0);
+      if (e.gamma === null && e.beta === null) return;
+      setTiltSupported(true);
+      const clampedDeg = Math.max(-35, Math.min(35, rawDeg));
+      setTiltAngleDeg(clampedDeg);
+      const normalized = Math.abs(clampedDeg) < 2.2 ? 0 : clampedDeg / 32;
+      const steerVal = Math.max(-1, Math.min(1, normalized));
+      steerValueRef.current = steerVal;
+      onTouchChange({ steer: steerVal });
+    };
+
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => {
+      window.removeEventListener('deviceorientation', onOrientation);
+      steerValueRef.current = 0;
+      onTouchChange({ steer: 0 });
+    };
+  }, [settings.interface.steerMode, onTouchChange]);
+
   // 60fps Loop: Smooth spring return for steering wheel + Live Tachometer needle & speed
   useEffect(() => {
     let rafId = 0;
@@ -255,8 +367,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       const dt = Math.min((now - lastTs) / 1000, 0.05);
       lastTs = now;
 
-      // Spring steering return when touch released
-      if (steerPointerIdRef.current === null && Math.abs(steerValueRef.current) > 0.002) {
+      // Spring steering return when wheel touch released (skip while arrow/tilt actively holding)
+      if (
+        steerPointerIdRef.current === null &&
+        arrowSteerDir === 0 &&
+        settings.interface.steerMode !== 'tilt' &&
+        Math.abs(steerValueRef.current) > 0.002
+      ) {
         steerValueRef.current *= Math.exp(-9.5 * dt);
         if (Math.abs(steerValueRef.current) < 0.004) {
           steerValueRef.current = 0;
@@ -284,7 +401,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           );
         }
         if (speedTextRef.current) {
-          const spd = Math.round(telemetry.speedKmh);
+          const rawKmh = telemetry.speedKmh;
+          const spd = Math.round(
+            speedUnitRef.current === 'mph' ? rawKmh * 0.621371 : rawKmh,
+          );
           speedTextRef.current.textContent = String(spd).padStart(3, '0');
         }
         if (gearTextRef.current) {
@@ -303,7 +423,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [engineRef, onTouchChange]);
+  }, [engineRef, onTouchChange, arrowSteerDir, settings.interface.steerMode]);
 
   // CPM Circular Steering Wheel drag handlers (clockwise around center = right, CCW = left)
   const handleWheelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -393,110 +513,133 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     showNotice(next ? 'Hazard Lights On' : 'Hazard Lights Off');
   };
 
-  // Drive Mode / Gear Shift Handlers
-  const applyDriveStep = (step: DriveStep, keepOpen = false) => {
-    if (step.kind === 'seq') {
-      setGear('M');
-      setManualGear(step.manualGear);
+  // Unified Gear Shifter Callback (Automatic P-R-N-D / M +/- & H-Pattern Gate)
+  const handleSelectShifterGear = (
+    nextGear: GearMode,
+    nextManualGear?: number,
+    noticeText?: string,
+  ) => {
+    setGear(nextGear);
+    if (typeof nextManualGear === 'number') {
+      setManualGear(nextManualGear);
+    }
+    if (nextGear === 'M') {
       setSportActive(true);
       onTouchChange({
         gear: 'M',
-        manualGear: step.manualGear,
+        manualGear: nextManualGear ?? manualGear,
         sportMode: true,
         handbrake: false,
       });
-      if (!keepOpen) setGearRailOpen(false);
-      showNotice(`Gear: M${step.manualGear}`);
-      return;
+    } else {
+      onTouchChange({
+        gear: nextGear,
+        handbrake: nextGear === 'P' ? true : handbrakeOn,
+      });
     }
-
-    setGear(step.gear);
-    setSportActive(step.sport);
-    onTouchChange({
-      gear: step.gear,
-      sportMode: step.sport,
-      handbrake: step.gear === 'P' ? true : handbrakeOn,
-    });
-    if (!keepOpen) setGearRailOpen(false);
-    showNotice(
-      step.sport ? 'Sport Drive (S)' : `Gear: ${step.gear}`,
-    );
+    if (noticeText) {
+      showNotice(noticeText);
+    }
   };
 
-  const currentStepIndex = DRIVE_STEPS.findIndex((step) => {
-    if (gear === 'M') {
-      return step.kind === 'seq' && step.manualGear === manualGear;
-    }
-    if (gear === 'D') {
-      return step.kind === 'mode' && step.gear === 'D' && step.sport === sportActive;
-    }
-    return step.kind === 'mode' && step.gear === gear;
-  });
-
-  const handleStepGear = (delta: 1 | -1) => {
-    const idx = currentStepIndex >= 0 ? currentStepIndex : 4;
-    const nextIdx = Math.max(0, Math.min(DRIVE_STEPS.length - 1, idx + delta));
-    applyDriveStep(DRIVE_STEPS[nextIdx], true);
-  };
-
-  const SWIPE_GEAR_SLOTS: readonly Extract<DriveStep, { kind: 'mode' }>[] = [
-    { kind: 'mode', gear: 'D', sport: true, label: 'S' },
-    { kind: 'mode', gear: 'D', sport: false, label: 'D' },
-    { kind: 'mode', gear: 'N', sport: false, label: 'N' },
-    { kind: 'mode', gear: 'R', sport: false, label: 'R' },
-    { kind: 'mode', gear: 'P', sport: false, label: 'P' },
-  ];
-
-  const handleGearPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  // Edit HUD drag & layout helpers
+  const startHudWidgetDrag = (
+    widget: HudWidgetKey,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!editHudMode) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    gearPointerIdRef.current = e.pointerId;
-    gearDragStartYRef.current = e.clientY;
-    gearDragMovedRef.current = false;
-    gearWasOpenOnDownRef.current = gearRailOpen;
-    gearLastSwipeLabelRef.current = null;
-    if (!gearRailOpen) {
-      setGearRailOpen(true);
+    setSelectedHudWidget(widget);
+    const cur = settings.interface.hudLayout[widget] ?? DEFAULT_HUD_LAYOUT[widget];
+    hudDragRef.current = {
+      widget,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: cur.x,
+      origY: cur.y,
+    };
+  };
+
+  const moveHudWidgetDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = hudDragRef.current;
+    if (!editHudMode || !drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+    const nextX = Math.max(-240, Math.min(240, Math.round(drag.origX + dx)));
+    const nextY = Math.max(-240, Math.min(180, Math.round(drag.origY + dy)));
+    updateGameSettings((s) => ({
+      ...s,
+      interface: {
+        ...s.interface,
+        hudLayout: {
+          ...s.interface.hudLayout,
+          [drag.widget]: {
+            ...s.interface.hudLayout[drag.widget],
+            x: nextX,
+            y: nextY,
+          },
+        },
+      },
+    }));
+  };
+
+  const endHudWidgetDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (hudDragRef.current && hudDragRef.current.pointerId === e.pointerId) {
+      e.stopPropagation();
+      hudDragRef.current = null;
     }
   };
 
-  const handleGearPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (gearPointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    const dyFromStart = gearDragStartYRef.current - e.clientY;
-    if (Math.abs(dyFromStart) > 6) {
-      gearDragMovedRef.current = true;
-    }
-    if (!gearDragMovedRef.current) return;
+  const getWidgetStyle = (widget: HudWidgetKey): React.CSSProperties => {
+    const l = settings.interface.hudLayout[widget] ?? DEFAULT_HUD_LAYOUT[widget];
+    return {
+      transform: `translate(${l.x}px, ${l.y}px) scale(${l.scale})`,
+      transformOrigin: 'center center',
+    };
+  };
 
-    const railEl = gearRailRef.current;
-    let slotIdx = 4;
-    if (railEl) {
-      const rect = railEl.getBoundingClientRect();
-      if (rect.height > 8) {
-        const rel = Math.max(0, Math.min(0.999, (e.clientY - rect.top) / rect.height));
-        slotIdx = Math.floor(rel * SWIPE_GEAR_SLOTS.length);
-      }
+  const adjustSelectedWidgetScale = (delta: number) => {
+    updateGameSettings((s) => {
+      const cur = s.interface.hudLayout[selectedHudWidget] ?? DEFAULT_HUD_LAYOUT[selectedHudWidget];
+      const nextScale = Math.max(0.75, Math.min(1.35, Number((cur.scale + delta).toFixed(2))));
+      return {
+        ...s,
+        interface: {
+          ...s.interface,
+          hudLayout: {
+            ...s.interface.hudLayout,
+            [selectedHudWidget]: { ...cur, scale: nextScale },
+          },
+        },
+      };
+    });
+  };
+
+  const computeAnalogLevel = (
+    clientY: number,
+    el: HTMLElement,
+    analogEnabled: boolean,
+  ): number => {
+    if (!analogEnabled) return 1;
+    const rect = el.getBoundingClientRect();
+    if (rect.height <= 4) return 1;
+    const frac = 1 - (clientY - rect.top) / rect.height;
+    return Math.max(0.14, Math.min(1, frac));
+  };
+
+  const requestTiltPermission = () => {
+    const DevOrient = window.DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (DevOrient && typeof DevOrient.requestPermission === 'function') {
+      void DevOrient.requestPermission().then((res) => {
+        showNotice(res === 'granted' ? 'Tilt Steering Enabled' : 'Tilt Permission Denied');
+      });
     } else {
-      // Fallback upward swipe step spacing if rail hasn't measured yet
-      slotIdx = Math.max(0, Math.min(4, 4 - Math.floor(Math.max(0, dyFromStart) / 26)));
-    }
-
-    const chosen = SWIPE_GEAR_SLOTS[slotIdx];
-    if (chosen && gearLastSwipeLabelRef.current !== chosen.label) {
-      gearLastSwipeLabelRef.current = chosen.label;
-      applyDriveStep(chosen, true);
-    }
-  };
-
-  const handleGearPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (gearPointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    gearPointerIdRef.current = null;
-    if (gearDragMovedRef.current) {
-      setGearRailOpen(false);
-    } else if (gearWasOpenOnDownRef.current) {
-      setGearRailOpen(false);
+      showNotice('Tilt device left/right to steer');
     }
   };
 
@@ -573,13 +716,133 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const displayGearBadge =
     gear === 'M' ? String(manualGear) : sportActive && gear === 'D' ? 'S' : gear;
 
-  const isRearDriven = driveTrain === '2H' || driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
+  const isRearDriven =
+    driveTrain === '2H' || driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
   const isFrontDriven = driveTrain === '4H' || driveTrain === '4L' || driveTrain === 'AWD';
 
-  const iconBtnShadow = 'drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]';
+  const darkButtons = settings.interface.darkButtons;
+  const circleFillClass = darkButtons ? 'bg-black/55' : 'bg-transparent';
+  const iconBtnShadow = 'drop-shadow-[0_1px_4px_rgba(0,0,0,0.88)]';
+  const motionBlurOpacity =
+    settings.graphics.motionBlur && stats.speedKmh > 55
+      ? Math.min(0.65, (stats.speedKmh - 55) / 145)
+      : 0;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden font-sans">
+      {/* Graphics: Vignette Overlay */}
+      {settings.graphics.vignette && (
+        <div
+          className="pointer-events-none fixed inset-0 z-0"
+          style={{
+            background:
+              'radial-gradient(circle at center, transparent 54%, rgba(0,0,0,0.58) 100%)',
+          }}
+        />
+      )}
+
+      {/* Graphics: Subtle Bloom Highlight Glow */}
+      {settings.graphics.bloom && (
+        <div
+          className="pointer-events-none fixed inset-0 z-0 mix-blend-screen"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 28%, rgba(186,230,253,0.16) 0%, transparent 62%)',
+          }}
+        />
+      )}
+
+      {/* Graphics: High-Speed Peripheral Motion Blur */}
+      {motionBlurOpacity > 0.02 && (
+        <div
+          className="pointer-events-none fixed inset-0 z-0 backdrop-blur-[2px]"
+          style={{
+            opacity: motionBlurOpacity,
+            WebkitMaskImage:
+              'radial-gradient(circle at center, transparent 48%, black 100%)',
+            maskImage:
+              'radial-gradient(circle at center, transparent 48%, black 100%)',
+          }}
+        />
+      )}
+
+      {/* Graphics: Show Mirrors (Compact Top-Center Rear-View Mirror Strip) */}
+      {settings.graphics.showMirrors && !stats.freeCam && (
+        <div className="pointer-events-none fixed top-[max(env(safe-area-inset-top),8px)] left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-xl border-2 border-white/75 bg-slate-950/45 px-4 py-1 text-white shadow-lg backdrop-blur-sm">
+          <span className="font-display text-[10px] font-bold uppercase tracking-widest text-sky-300">
+            MIRROR
+          </span>
+          <span className="h-3 w-[1px] bg-white/25" />
+          <span className="font-mono text-[11px] font-bold">
+            HDG {mirrorHeadingDeg}°
+          </span>
+          {parktronicDist && parktronicDist.rear < 4.5 && (
+            <span className="rounded bg-amber-500/30 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+              REAR {parktronicDist.rear.toFixed(1)}m
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Interface: SHOW FPS Badge */}
+      {settings.interface.showFps && (
+        <div className="pointer-events-none fixed top-[max(env(safe-area-inset-top),6px)] left-[calc(max(env(safe-area-inset-left),10px)+184px)] sm:left-[calc(max(env(safe-area-inset-left),10px)+210px)] rounded-md border border-white/30 bg-black/45 px-2 py-0.5 font-mono text-[11px] font-extrabold text-emerald-300 shadow">
+          FPS: {fpsReadout}
+        </div>
+      )}
+
+      {/* Interface: EDIT HUD Top Control Banner */}
+      {editHudMode && (
+        <div className="pointer-events-auto fixed top-14 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-sky-400/75 bg-slate-950/90 px-4 py-2 text-white shadow-2xl backdrop-blur-md">
+          <span className="font-sans text-[11px] font-extrabold uppercase tracking-wider text-sky-300">
+            EDIT HUD · {HUD_WIDGET_LABELS[selectedHudWidget]}
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => adjustSelectedWidgetScale(-0.08)}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/25 bg-white/10 font-bold hover:bg-white/20"
+            >
+              -
+            </button>
+            <span className="w-10 text-center font-mono text-[11px] font-bold">
+              {Math.round(
+                (settings.interface.hudLayout[selectedHudWidget]?.scale ?? 1) * 100,
+              )}
+              %
+            </span>
+            <button
+              type="button"
+              onClick={() => adjustSelectedWidgetScale(0.08)}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/25 bg-white/10 font-bold hover:bg-white/20"
+            >
+              +
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              updateGameSettings((s) => ({
+                ...s,
+                interface: {
+                  ...s.interface,
+                  hudLayout: structuredClone(DEFAULT_HUD_LAYOUT),
+                },
+              }))
+            }
+            className="rounded-lg border border-white/25 bg-white/10 px-2.5 py-1 font-sans text-[10px] font-extrabold uppercase hover:bg-white/20"
+          >
+            RESET
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditHudMode(false)}
+            className="rounded-lg bg-gradient-to-b from-[#2bc8ff] to-[#0094d8] px-3 py-1 font-sans text-[10px] font-extrabold uppercase text-white shadow"
+          >
+            SAVE
+          </button>
+        </div>
+      )}
       {/* =========================================================================
           TOP-LEFT UTILITY ICONS (Beside Compact Circular Mini-Map)
          ========================================================================= */}
@@ -826,15 +1089,61 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         </div>
       )}
 
+      {/* Car: Parktronic Proximity Sensor Bars (when obstacle < 4.4m at low speed/reverse) */}
+      {parktronicDist &&
+        (parktronicDist.front < 4.5 || parktronicDist.rear < 4.5) &&
+        !stats.freeCam && (
+          <div className="pointer-events-none fixed bottom-28 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-xl border border-white/30 bg-black/55 px-3 py-1 text-white backdrop-blur-sm">
+            {parktronicDist.front < 4.5 && (
+              <span
+                className={`font-mono text-[11px] font-extrabold ${
+                  parktronicDist.front < 1.2
+                    ? 'text-red-400 animate-pulse'
+                    : parktronicDist.front < 2.4
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                }`}
+              >
+                FRONT {parktronicDist.front.toFixed(1)}m
+              </span>
+            )}
+            {parktronicDist.rear < 4.5 && (
+              <span
+                className={`font-mono text-[11px] font-extrabold ${
+                  parktronicDist.rear < 1.2
+                    ? 'text-red-400 animate-pulse'
+                    : parktronicDist.rear < 2.4
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                }`}
+              >
+                REAR {parktronicDist.rear.toFixed(1)}m
+              </span>
+            )}
+          </div>
+        )}
+
       {/* =========================================================================
           BOTTOM TRANSPARENT DRIVING HUD OVERLAY
          ========================================================================= */}
       {!stats.freeCam && (
         <div className="pointer-events-none fixed inset-x-0 bottom-0.5 sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.3),2px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 sm:gap-2">
           {/* ---------------------------------------------------------------------
-              BOTTOM-LEFT: STEERING WHEEL + TURN SIGNALS + HEADLIGHTS + BOTTOM PILL
+              BOTTOM-LEFT: STEERING (WHEEL / ARROW / TILT) + SIGNALS + HEADLIGHTS
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-auto flex flex-col items-center shrink-0">
+          <div
+            style={getWidgetStyle('steer')}
+            onPointerDownCapture={(e) => startHudWidgetDrag('steer', e)}
+            onPointerMoveCapture={moveHudWidgetDrag}
+            onPointerUpCapture={endHudWidgetDrag}
+            className={`pointer-events-auto flex flex-col items-center shrink-0 ${
+              editHudMode
+                ? `cursor-move rounded-xl border-2 border-dashed p-1 ${
+                    selectedHudWidget === 'steer' ? 'border-sky-400 bg-sky-500/15' : 'border-white/45'
+                  }`
+                : ''
+            }`}
+          >
             <div className="relative flex items-center justify-center">
               {/* Top-Left Turn Signal Arrow Button (<=) */}
               <button
@@ -847,7 +1156,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     ? 'border-amber-400 bg-amber-500/35 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
                     : leftSignal
                       ? 'border-amber-400/75 bg-amber-500/15 text-amber-200'
-                      : 'border-white/55 bg-black/25 text-white/90 hover:border-white/85'
+                      : `border-white/65 ${circleFillClass} text-white/95 hover:border-white`
                 }`}
               >
                 <svg viewBox="0 0 24 24" className="h-4 w-4 sm:h-4.5 sm:w-4.5" fill="none">
@@ -873,7 +1182,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     ? 'border-amber-400 bg-amber-500/35 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
                     : rightSignal
                       ? 'border-amber-400/75 bg-amber-500/15 text-amber-200'
-                      : 'border-white/55 bg-black/25 text-white/90 hover:border-white/85'
+                      : `border-white/65 ${circleFillClass} text-white/95 hover:border-white`
                 }`}
               >
                 <svg viewBox="0 0 24 24" className="h-4 w-4 sm:h-4.5 sm:w-4.5" fill="none">
@@ -888,20 +1197,132 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 </svg>
               </button>
 
-              {/* Crisp Transparent Metallic Vector Steering Wheel (Preserved Size) */}
-              <div
-                ref={wheelRef}
-                role="slider"
-                aria-label="Steering Wheel"
-                aria-valuemin={-100}
-                aria-valuemax={100}
-                onPointerDown={handleWheelPointerDown}
-                onPointerMove={handleWheelPointerMove}
-                onPointerUp={handleWheelPointerUp}
-                onPointerCancel={handleWheelPointerUp}
-                onLostPointerCapture={handleWheelPointerUp}
-                className="relative h-[120px] w-[120px] sm:h-[138px] sm:w-[138px] md:h-[164px] md:w-[164px] cursor-grab active:cursor-grabbing touch-none select-none"
-              >
+              {/* STEER MODE 1: ARROW BUTTONS */}
+              {settings.interface.steerMode === 'arrow' && (
+                <div className="flex h-[116px] w-[144px] sm:h-[132px] sm:w-[162px] items-center justify-center gap-3 px-1">
+                  <button
+                    type="button"
+                    aria-label="Steer Left"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setArrowSteerDir(-1);
+                      steerValueRef.current = -1;
+                      onTouchChange({ steer: -1 });
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      setArrowSteerDir(0);
+                      steerValueRef.current = 0;
+                      onTouchChange({ steer: 0 });
+                    }}
+                    onPointerCancel={() => {
+                      setArrowSteerDir(0);
+                      steerValueRef.current = 0;
+                      onTouchChange({ steer: 0 });
+                    }}
+                    onLostPointerCapture={() => {
+                      setArrowSteerDir(0);
+                      steerValueRef.current = 0;
+                      onTouchChange({ steer: 0 });
+                    }}
+                    className={`flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 transition-all touch-none ${iconBtnShadow} ${
+                      arrowSteerDir === -1
+                        ? 'scale-95 border-sky-300 bg-sky-500/25 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.85)]'
+                        : `border-white/85 ${circleFillClass} text-white`
+                    }`}
+                  >
+                    <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none">
+                      <path
+                        d="M15 5L8 12L15 19"
+                        stroke="currentColor"
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Steer Right"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setArrowSteerDir(1);
+                      steerValueRef.current = 1;
+                      onTouchChange({ steer: 1 });
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      setArrowSteerDir(0);
+                      steerValueRef.current = 0;
+                      onTouchChange({ steer: 0 });
+                    }}
+                    onPointerCancel={() => {
+                      setArrowSteerDir(0);
+                      steerValueRef.current = 0;
+                      onTouchChange({ steer: 0 });
+                    }}
+                    onLostPointerCapture={() => {
+                      setArrowSteerDir(0);
+                      steerValueRef.current = 0;
+                      onTouchChange({ steer: 0 });
+                    }}
+                    className={`flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 transition-all touch-none ${iconBtnShadow} ${
+                      arrowSteerDir === 1
+                        ? 'scale-95 border-sky-300 bg-sky-500/25 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.85)]'
+                        : `border-white/85 ${circleFillClass} text-white`
+                    }`}
+                  >
+                    <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none">
+                      <path
+                        d="M9 5L16 12L9 19"
+                        stroke="currentColor"
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              )}
+
+              {/* STEER MODE 2: TILT INDICATOR */}
+              {settings.interface.steerMode === 'tilt' && (
+                <div className="flex h-[116px] w-[144px] sm:h-[132px] sm:w-[162px] flex-col items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={requestTiltPermission}
+                    className={`flex h-16 w-16 sm:h-20 sm:w-20 flex-col items-center justify-center rounded-full border-2 border-white/85 ${circleFillClass} text-white transition-transform active:scale-95 ${iconBtnShadow}`}
+                    style={{ transform: `rotate(${tiltAngleDeg.toFixed(1)}deg)` }}
+                  >
+                    <span className="font-display text-[10px] font-black tracking-wider text-sky-300">
+                      TILT
+                    </span>
+                    <span className="h-[2px] w-9 rounded-full bg-white/90 my-1" />
+                    <span className="font-mono text-[9px] font-bold text-white/85">
+                      {tiltSupported ? `${Math.round(tiltAngleDeg)}°` : 'TAP'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* STEER MODE 3: CIRCULAR STEERING WHEEL */}
+              {settings.interface.steerMode === 'wheel' && (
+                <div
+                  ref={wheelRef}
+                  role="slider"
+                  aria-label="Steering Wheel"
+                  aria-valuemin={-100}
+                  aria-valuemax={100}
+                  onPointerDown={handleWheelPointerDown}
+                  onPointerMove={handleWheelPointerMove}
+                  onPointerUp={handleWheelPointerUp}
+                  onPointerCancel={handleWheelPointerUp}
+                  onLostPointerCapture={handleWheelPointerUp}
+                  className="relative h-[120px] w-[120px] sm:h-[138px] sm:w-[138px] md:h-[164px] md:w-[164px] cursor-grab active:cursor-grabbing touch-none select-none"
+                >
                 <div
                   ref={wheelInnerRef}
                   className="h-full w-full will-change-transform flex items-center justify-center"
@@ -1056,6 +1477,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   </svg>
                 </div>
               </div>
+              )}
 
               {/* Bottom-Left Low Beam Headlight Button */}
               <button
@@ -1066,7 +1488,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 className={`absolute -bottom-0.5 -left-1 sm:-bottom-1 sm:-left-1.5 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
                   lowBeam
                     ? 'border-emerald-400 bg-emerald-500/25 text-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.8)]'
-                    : 'border-white/50 bg-black/25 text-white/90 hover:border-white/85'
+                    : `border-white/65 ${circleFillClass} text-white/95 hover:border-white`
                 }`}
               >
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
@@ -1092,7 +1514,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 className={`absolute -bottom-0.5 -right-1 sm:-bottom-1 sm:-right-1.5 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
                   highBeam
                     ? 'border-sky-400 bg-sky-500/25 text-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.85)]'
-                    : 'border-white/50 bg-black/25 text-white/90 hover:border-white/85'
+                    : `border-white/65 ${circleFillClass} text-white/95 hover:border-white`
                 }`}
               >
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
@@ -1111,7 +1533,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </div>
 
             {/* Bottom Signal & Hazard Pill: Left Arrow | Hazard Triangle | Right Arrow */}
-            <div className="mt-1 flex h-6 sm:h-6.5 w-26 sm:w-30 items-center justify-between rounded-full border border-white/55 bg-black/25 px-1.5 backdrop-blur-[1px] shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
+            <div className={`mt-1 flex h-6 sm:h-6.5 w-26 sm:w-30 items-center justify-between rounded-full border border-white/65 ${circleFillClass} px-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.45)]`}>
               <button
                 type="button"
                 aria-label="Signal Left"
@@ -1190,7 +1612,19 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           {/* ---------------------------------------------------------------------
               BOTTOM CENTER-LEFT: COMPACT TRANSPARENT INSTRUMENT CLUSTER & 4H
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-auto flex items-end shrink-0">
+          <div
+            style={getWidgetStyle('cluster')}
+            onPointerDownCapture={(e) => startHudWidgetDrag('cluster', e)}
+            onPointerMoveCapture={moveHudWidgetDrag}
+            onPointerUpCapture={endHudWidgetDrag}
+            className={`pointer-events-auto flex items-end shrink-0 ${
+              editHudMode
+                ? `cursor-move rounded-xl border-2 border-dashed p-1 ${
+                    selectedHudWidget === 'cluster' ? 'border-sky-400 bg-sky-500/15' : 'border-white/45'
+                  }`
+                : ''
+            }`}
+          >
             <div className="relative h-[66px] w-[120px] sm:h-[86px] sm:w-[156px] md:h-[106px] md:w-[192px]">
               <svg
                 viewBox="0 0 280 156"
@@ -1282,11 +1716,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   {displayGearBadge}
                 </text>
 
-                {/* Digital Speed Box [ 000 ] */}
+                {/* Digital Speed Box [ 000 KPH/MPH ] */}
                 <rect
-                  x="61"
+                  x="52"
                   y="108"
-                  width="42"
+                  width="60"
                   height="15"
                   rx="2.5"
                   fill="rgba(148,163,184,0.28)"
@@ -1295,16 +1729,27 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 />
                 <text
                   ref={speedTextRef}
-                  x="82"
+                  x="73"
                   y="119.5"
                   textAnchor="middle"
                   fill="#ffffff"
                   fontSize="11.5"
                   fontWeight="800"
-                  letterSpacing="1.6"
+                  letterSpacing="1.3"
                   fontFamily="ui-monospace, SFMono-Regular, monospace"
                 >
                   000
+                </text>
+                <text
+                  x="100"
+                  y="119"
+                  textAnchor="middle"
+                  fill="rgba(186,230,253,0.95)"
+                  fontSize="6.5"
+                  fontWeight="800"
+                  fontFamily="system-ui, sans-serif"
+                >
+                  {settings.interface.speedUnit === 'mph' ? 'MPH' : 'KPH'}
                 </text>
 
                 {/* Compact Bottom Fuel / Temp Micro Arc & 70 readout */}
@@ -1529,7 +1974,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 type="button"
                 aria-label={`Drivetrain mode ${driveTrain}`}
                 onClick={handleCycleDriveTrain}
-                className={`absolute right-0 top-[27%] flex h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8 items-center justify-center rounded-full border border-white/65 bg-black/25 font-display text-[8px] sm:text-[9px] md:text-[10px] font-extrabold tracking-tight text-white shadow-[0_2px_6px_rgba(0,0,0,0.6)] transition-transform active:scale-90 hover:border-white ${iconBtnShadow}`}
+                className={`absolute right-0 top-[27%] flex h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8 items-center justify-center rounded-full border border-white/75 ${circleFillClass} font-display text-[8px] sm:text-[9px] md:text-[10px] font-extrabold tracking-tight text-white shadow-[0_2px_6px_rgba(0,0,0,0.6)] transition-transform active:scale-90 hover:border-white ${iconBtnShadow}`}
               >
                 {driveTrain}
               </button>
@@ -1537,9 +1982,21 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           </div>
 
           {/* ---------------------------------------------------------------------
-              BOTTOM CENTER-RIGHT: PROFILE | IGNITION KEY | SOUND AUDIO | DOOR LOCK
+              BOTTOM CENTER-RIGHT: PROFILE | IGNITION KEY | HORN | DOOR LOCK
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-auto flex items-end gap-2 sm:gap-3 pb-1 shrink-0">
+          <div
+            style={getWidgetStyle('actions')}
+            onPointerDownCapture={(e) => startHudWidgetDrag('actions', e)}
+            onPointerMoveCapture={moveHudWidgetDrag}
+            onPointerUpCapture={endHudWidgetDrag}
+            className={`pointer-events-auto flex items-end gap-2 sm:gap-3 pb-1 shrink-0 ${
+              editHudMode
+                ? `cursor-move rounded-xl border-2 border-dashed px-2 py-1 ${
+                    selectedHudWidget === 'actions' ? 'border-sky-400 bg-sky-500/15' : 'border-white/45'
+                  }`
+                : ''
+            }`}
+          >
             {/* Driver / Profile Toggle */}
             <button
               type="button"
@@ -1678,200 +2135,280 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           </div>
 
           {/* ---------------------------------------------------------------------
-              BOTTOM-RIGHT: SHIFTER/HANDBRAKE, BRAKE PEDAL, GAS PEDAL & SWIPE GEAR
+              BOTTOM-RIGHT: CLUTCH (IF ANALOG CLUTCH), HANDBRAKE, BRAKE, GAS & SHIFTER
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-auto relative flex items-end gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Handbrake / Shifter Lever + Wide Horizontal Brake Pedal */}
-            <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                aria-label="Handbrake and parking lever"
-                aria-pressed={handbrakeOn}
-                onClick={handleToggleHandbrake}
-                className={`flex h-5.5 w-5.5 sm:h-6.5 sm:w-6.5 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
-                  handbrakeOn
-                    ? 'text-red-400 drop-shadow-[0_0_10px_rgba(248,113,113,0.95)]'
-                    : 'text-white/90 hover:text-white'
-                }`}
-              >
-                <svg viewBox="0 0 28 28" className="h-5.5 w-5.5" fill="none">
-                  <path
-                    d="M7 22H17.5L15.8 17.5H8.8L7 22Z"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinejoin="round"
-                    fill="currentColor"
-                    fillOpacity="0.25"
-                  />
-                  <path
-                    d="M12.8 17.5L21 7.2C21.6 6.4 22.8 6.4 23.5 7.1L24.5 8.1C25.2 8.8 25.1 10 24.4 10.6L15.2 18.2"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinejoin="round"
-                  />
-                  <circle cx="12.2" cy="19.8" r="1.2" fill="currentColor" />
-                </svg>
-              </button>
-
-              {/* Wide Horizontal Brake Pedal Outline */}
-              <button
-                type="button"
-                aria-label="Brake pedal"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  setBrakePressed(true);
-                  onTouchChange({ brake: true });
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  setBrakePressed(false);
-                  onTouchChange({ brake: false });
-                }}
-                onPointerCancel={() => {
-                  setBrakePressed(false);
-                  onTouchChange({ brake: false });
-                }}
-                onLostPointerCapture={() => {
-                  setBrakePressed(false);
-                  onTouchChange({ brake: false });
-                }}
-                className={`flex h-8 w-[48px] sm:h-10 sm:w-[66px] md:h-12 md:w-[78px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
-                  brakePressed
-                    ? 'scale-95 text-red-400 drop-shadow-[0_0_14px_rgba(248,113,113,0.85)]'
-                    : 'text-slate-200/90 hover:text-white'
-                }`}
-              >
-                <svg viewBox="0 0 96 58" className="h-full w-full pointer-events-none" fill="none">
-                  <path
-                    d="M10 10C10 6.7 12.7 4 16 4H80C83.3 4 86 6.7 86 10L82 46C81.6 49.8 78.4 53 74.5 53H21.5C17.6 53 14.4 49.8 14 46L10 10Z"
-                    fill={brakePressed ? 'rgba(239,68,68,0.22)' : 'rgba(20,24,32,0.22)'}
-                    stroke="currentColor"
-                    strokeWidth="4.2"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M18 12H78L75 45H21L18 12Z"
-                    stroke="currentColor"
-                    strokeOpacity="0.45"
-                    strokeWidth="1.4"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </button>
+          <div className="pointer-events-auto relative flex flex-col items-end gap-1.5 sm:gap-2 shrink-0">
+            {/* Gesture-Based Gear Shifter anchored strictly on the RIGHT side above pedals */}
+            <div
+              style={getWidgetStyle('shifter')}
+              onPointerDownCapture={(e) => startHudWidgetDrag('shifter', e)}
+              onPointerMoveCapture={moveHudWidgetDrag}
+              onPointerUpCapture={endHudWidgetDrag}
+              className={`flex justify-end ${
+                editHudMode
+                  ? `cursor-move rounded-xl border-2 border-dashed p-1.5 ${
+                      selectedHudWidget === 'shifter'
+                        ? 'border-sky-400 bg-sky-500/15'
+                        : 'border-white/45'
+                    }`
+                  : ''
+              }`}
+            >
+              <GearShifterWidget
+                automatic={settings.car.automatic}
+                gear={gear}
+                manualGear={manualGear}
+                maxGears={settings.car.automatic ? 8 : 6}
+                darkButtons={darkButtons}
+                onSelectGear={handleSelectShifterGear}
+              />
             </div>
 
-            {/* Tall Contoured Accelerator Pedal + Hold & Swipe (S)/(D)/(P)/(R) Gear Knob */}
-            <div className="relative flex flex-col items-center">
-              {/* Circular (S) Gear / Drive Mode Knob (Hold & Swipe Up/Down or Tap) */}
-              <div className="absolute -top-10 sm:-top-11 right-0 z-20 flex flex-col items-end">
-                {gearRailOpen && (
-                  <div className="mb-1 flex flex-col items-center gap-0.5 rounded-xl border border-white/45 bg-slate-950/85 p-1 shadow-2xl backdrop-blur-md">
-                    {/* Sequential +/- Step Strip at top so P sits directly above the knob */}
-                    <div className="mb-0.5 flex w-full items-center justify-between gap-0.5 border-b border-white/15 pb-0.5">
-                      <button
-                        type="button"
-                        aria-label="Shift gear up"
-                        onClick={() => handleStepGear(1)}
-                        className="flex h-5 flex-1 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20"
-                      >
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Shift gear down"
-                        onClick={() => handleStepGear(-1)}
-                        className="flex h-5 flex-1 items-center justify-center rounded bg-white/10 text-white hover:bg-white/20"
-                      >
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div ref={gearRailRef} className="flex flex-col items-center gap-0.5">
-                      {SWIPE_GEAR_SLOTS.map((item) => {
-                        const isCur =
-                          gear === item.gear &&
-                          (item.gear !== 'D' || sportActive === item.sport);
-                        return (
-                          <button
-                            key={item.label}
-                            type="button"
-                            onClick={() => applyDriveStep(item)}
-                            className={`flex h-6 w-9 items-center justify-center rounded-lg font-display text-xs font-black transition-colors ${
-                              isCur
-                                ? item.sport
-                                  ? 'bg-amber-400 text-slate-950'
-                                  : 'bg-red-500 text-white'
-                                : 'text-white/85 hover:bg-white/15'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
+            {/* Pedals Row (Clutch when enabled + Handbrake + Brake + Accelerator) */}
+            <div
+              style={getWidgetStyle('pedals')}
+              onPointerDownCapture={(e) => startHudWidgetDrag('pedals', e)}
+              onPointerMoveCapture={moveHudWidgetDrag}
+              onPointerUpCapture={endHudWidgetDrag}
+              className={`flex items-end gap-1.5 sm:gap-2.5 ${
+                editHudMode
+                  ? `cursor-move rounded-xl border-2 border-dashed p-1 ${
+                      selectedHudWidget === 'pedals'
+                        ? 'border-sky-400 bg-sky-500/15'
+                        : 'border-white/45'
+                    }`
+                  : ''
+              }`}
+            >
+              {/* Optional Analog Clutch Pedal (when ANALOG CLUTCH enabled) */}
+              {settings.interface.analogClutch && (
                 <button
                   type="button"
-                  aria-label="Hold and swipe gear selector"
-                  aria-expanded={gearRailOpen}
-                  onPointerDown={handleGearPointerDown}
-                  onPointerMove={handleGearPointerMove}
-                  onPointerUp={handleGearPointerUp}
-                  onPointerCancel={handleGearPointerUp}
-                  onLostPointerCapture={handleGearPointerUp}
-                  className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border-2 font-display text-xs sm:text-sm font-bold transition-all touch-none ${iconBtnShadow} ${
-                    gearRailOpen
-                      ? 'scale-105 border-sky-300 bg-sky-500/25 text-white shadow-[0_0_12px_rgba(56,189,248,0.85)]'
-                      : sportActive && gear === 'D'
-                        ? 'border-white/85 bg-black/25 text-white hover:border-white'
-                        : 'border-amber-300/85 bg-black/25 text-amber-200 hover:border-white'
+                  aria-label="Analog clutch pedal"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    clutchPointerIdRef.current = e.pointerId;
+                    const lvl = computeAnalogLevel(e.clientY, e.currentTarget, true);
+                    setClutchLevel(lvl);
+                    onTouchChange({ clutch: lvl });
+                  }}
+                  onPointerMove={(e) => {
+                    if (clutchPointerIdRef.current !== e.pointerId) return;
+                    e.stopPropagation();
+                    const lvl = computeAnalogLevel(e.clientY, e.currentTarget, true);
+                    setClutchLevel(lvl);
+                    onTouchChange({ clutch: lvl });
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    clutchPointerIdRef.current = null;
+                    setClutchLevel(0);
+                    onTouchChange({ clutch: 0 });
+                  }}
+                  onPointerCancel={() => {
+                    clutchPointerIdRef.current = null;
+                    setClutchLevel(0);
+                    onTouchChange({ clutch: 0 });
+                  }}
+                  onLostPointerCapture={() => {
+                    clutchPointerIdRef.current = null;
+                    setClutchLevel(0);
+                    onTouchChange({ clutch: 0 });
+                  }}
+                  className={`relative flex h-12 w-9 sm:h-14 sm:w-10 items-end justify-center overflow-hidden rounded-lg border-2 font-display text-xs font-black transition-transform touch-none ${iconBtnShadow} ${
+                    clutchLevel > 0.05
+                      ? 'scale-95 border-amber-300 text-amber-200'
+                      : `border-white/85 ${circleFillClass} text-white`
                   }`}
                 >
-                  {displayGearBadge}
+                  {clutchLevel > 0.02 && (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 bg-amber-400/35"
+                      style={{ height: `${Math.round(clutchLevel * 100)}%` }}
+                    />
+                  )}
+                  <span className="relative z-10 pb-1">C</span>
+                </button>
+              )}
+
+              {/* Handbrake Lever + Brake Pedal */}
+              <div className="flex flex-col items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  aria-label="Handbrake and parking lever"
+                  aria-pressed={handbrakeOn}
+                  onClick={handleToggleHandbrake}
+                  className={`flex h-5.5 w-5.5 sm:h-6.5 sm:w-6.5 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+                    handbrakeOn
+                      ? 'text-red-400 drop-shadow-[0_0_10px_rgba(248,113,113,0.95)]'
+                      : 'text-white/95 hover:text-white'
+                  }`}
+                >
+                  <svg viewBox="0 0 28 28" className="h-5.5 w-5.5" fill="none">
+                    <path
+                      d="M7 22H17.5L15.8 17.5H8.8L7 22Z"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinejoin="round"
+                      fill="currentColor"
+                      fillOpacity="0.25"
+                    />
+                    <path
+                      d="M12.8 17.5L21 7.2C21.6 6.4 22.8 6.4 23.5 7.1L24.5 8.1C25.2 8.8 25.1 10 24.4 10.6L15.2 18.2"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinejoin="round"
+                    />
+                    <circle cx="12.2" cy="19.8" r="1.2" fill="currentColor" />
+                  </svg>
+                </button>
+
+                {/* Wide Horizontal Brake Pedal Outline (supports Analog Brake slide) */}
+                <button
+                  type="button"
+                  aria-label="Brake pedal"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    brakePointerIdRef.current = e.pointerId;
+                    const lvl = computeAnalogLevel(
+                      e.clientY,
+                      e.currentTarget,
+                      settings.interface.analogBrake,
+                    );
+                    setBrakeLevel(lvl);
+                    onTouchChange({ brake: true, brakePressure: lvl });
+                  }}
+                  onPointerMove={(e) => {
+                    if (
+                      brakePointerIdRef.current !== e.pointerId ||
+                      !settings.interface.analogBrake
+                    ) {
+                      return;
+                    }
+                    e.stopPropagation();
+                    const lvl = computeAnalogLevel(e.clientY, e.currentTarget, true);
+                    setBrakeLevel(lvl);
+                    onTouchChange({ brake: true, brakePressure: lvl });
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    brakePointerIdRef.current = null;
+                    setBrakeLevel(0);
+                    onTouchChange({ brake: false, brakePressure: 0 });
+                  }}
+                  onPointerCancel={() => {
+                    brakePointerIdRef.current = null;
+                    setBrakeLevel(0);
+                    onTouchChange({ brake: false, brakePressure: 0 });
+                  }}
+                  onLostPointerCapture={() => {
+                    brakePointerIdRef.current = null;
+                    setBrakeLevel(0);
+                    onTouchChange({ brake: false, brakePressure: 0 });
+                  }}
+                  className={`relative flex h-8 w-[48px] sm:h-10 sm:w-[66px] md:h-12 md:w-[78px] items-center justify-center overflow-hidden transition-transform touch-none ${iconBtnShadow} ${
+                    brakeLevel > 0.05
+                      ? 'scale-95 text-red-400 drop-shadow-[0_0_14px_rgba(248,113,113,0.85)]'
+                      : 'text-white/95 hover:text-white'
+                  }`}
+                >
+                  <svg viewBox="0 0 96 58" className="h-full w-full pointer-events-none" fill="none">
+                    <path
+                      d="M10 10C10 6.7 12.7 4 16 4H80C83.3 4 86 6.7 86 10L82 46C81.6 49.8 78.4 53 74.5 53H21.5C17.6 53 14.4 49.8 14 46L10 10Z"
+                      fill={
+                        brakeLevel > 0.05
+                          ? `rgba(239,68,68,${(0.15 + brakeLevel * 0.3).toFixed(2)})`
+                          : darkButtons
+                            ? 'rgba(0,0,0,0.45)'
+                            : 'transparent'
+                      }
+                      stroke="currentColor"
+                      strokeWidth="4.2"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M18 12H78L75 45H21L18 12Z"
+                      stroke="currentColor"
+                      strokeOpacity="0.45"
+                      strokeWidth="1.4"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </button>
               </div>
 
-              {/* Tall Contoured Gas / Accelerator Pedal Outline */}
+              {/* Tall Contoured Gas / Accelerator Pedal Outline (supports Analog Accelerator slide) */}
               <button
                 type="button"
                 aria-label="Accelerator pedal"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture(e.pointerId);
+                  throttlePointerIdRef.current = e.pointerId;
                   engineRef.current?.unlockAudioOnGesture();
                   if (stats.engineState === 'off') {
                     showNotice('Tap KEY icon to start engine');
-                  } else if (gear === 'P') {
-                    showNotice('Hold (P) and swipe UP to D');
+                  } else if (gear === 'P' || gear === 'N') {
+                    showNotice(
+                      settings.car.automatic
+                        ? 'Drag shifter to D to drive'
+                        : 'Hold N and drag into gear 1–6 or R',
+                    );
                   }
-                  setThrottlePressed(true);
-                  onTouchChange({ throttle: 1 });
+                  const lvl = computeAnalogLevel(
+                    e.clientY,
+                    e.currentTarget,
+                    settings.interface.analogAccelerator,
+                  );
+                  setThrottleLevel(lvl);
+                  onTouchChange({ throttle: lvl });
+                }}
+                onPointerMove={(e) => {
+                  if (
+                    throttlePointerIdRef.current !== e.pointerId ||
+                    !settings.interface.analogAccelerator
+                  ) {
+                    return;
+                  }
+                  e.stopPropagation();
+                  const lvl = computeAnalogLevel(e.clientY, e.currentTarget, true);
+                  setThrottleLevel(lvl);
+                  onTouchChange({ throttle: lvl });
                 }}
                 onPointerUp={(e) => {
                   e.stopPropagation();
-                  setThrottlePressed(false);
+                  throttlePointerIdRef.current = null;
+                  setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
                 onPointerCancel={() => {
-                  setThrottlePressed(false);
+                  throttlePointerIdRef.current = null;
+                  setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
                 onLostPointerCapture={() => {
-                  setThrottlePressed(false);
+                  throttlePointerIdRef.current = null;
+                  setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
-                className={`flex h-[66px] w-[35px] sm:h-[82px] sm:w-[44px] md:h-[98px] md:w-[52px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
-                  throttlePressed
+                className={`relative flex h-[66px] w-[35px] sm:h-[82px] sm:w-[44px] md:h-[98px] md:w-[52px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
+                  throttleLevel > 0.05
                     ? 'scale-95 text-emerald-300 drop-shadow-[0_0_14px_rgba(52,211,153,0.85)]'
-                    : 'text-slate-200/90 hover:text-white'
+                    : 'text-white/95 hover:text-white'
                 }`}
               >
                 <svg viewBox="0 0 64 114" className="h-full w-full pointer-events-none" fill="none">
                   <path
                     d="M21 6C21 4 22.8 3 25 3H51C55.4 3 59 6.6 59 11V103C59 107.4 55.4 111 51 111H13C8.6 111 5 107.4 5 103V44C5 40 7.2 35.5 11.5 31.8C16.2 27.6 19.5 23.5 20.5 18L21 6Z"
-                    fill={throttlePressed ? 'rgba(52,211,153,0.22)' : 'rgba(20,24,32,0.22)'}
+                    fill={
+                      throttleLevel > 0.05
+                        ? `rgba(52,211,153,${(0.14 + throttleLevel * 0.28).toFixed(2)})`
+                        : darkButtons
+                          ? 'rgba(0,0,0,0.45)'
+                          : 'transparent'
+                    }
                     stroke="currentColor"
                     strokeWidth="4.2"
                     strokeLinejoin="round"
@@ -1912,8 +2449,24 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         </div>
       )}
 
-      {/* Settings / Menu / Smartphone Modal */}
-      {hudModal && (
+      {/* Full In-Game 4-Tab Settings Overlay (Top-Right Gear Button) */}
+      {hudModal === 'settings' && (
+        <InGameSettingsModal
+          settings={settings}
+          onResume={() => setHudModal(null)}
+          onReturnToMenu={() => {
+            setHudModal(null);
+            onReturnToGarage();
+          }}
+          onOpenEditHud={() => {
+            setHudModal(null);
+            setEditHudMode(true);
+          }}
+        />
+      )}
+
+      {/* Session Menu / Smartphone Modal */}
+      {(hudModal === 'menu' || hudModal === 'phone') && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
           onClick={() => setHudModal(null)}
@@ -1924,11 +2477,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="font-display text-base font-extrabold uppercase tracking-wider">
-                {hudModal === 'settings'
-                  ? 'Drive Settings'
-                  : hudModal === 'phone'
-                    ? 'Player Smartphone'
-                    : 'Session Menu'}
+                {hudModal === 'phone' ? 'Player Smartphone' : 'Session Menu'}
               </h2>
               <button
                 type="button"
@@ -2018,52 +2567,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 </span>
                 <RotateCcw className="h-3.5 w-3.5 text-slate-300" />
               </button>
-
-              {hudModal === 'settings' && (
-                <div className="rounded border border-white/15 bg-white/5 px-3 py-2.5">
-                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                    <Sun className="h-3.5 w-3.5 text-amber-300" />
-                    <span>Sun &amp; Sky</span>
-                  </div>
-                  <div className="grid grid-cols-5 gap-1">
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'morning', label: 'Morning' },
-                        { id: 'day', label: 'Day' },
-                        { id: 'golden', label: 'Golden' },
-                        { id: 'night', label: 'Night' },
-                      ] as const
-                    ).map((preset) => {
-                      const active =
-                        preset.id === 'morning'
-                          ? stats.timeMode !== 'auto' && stats.timeOfDay >= 7 && stats.timeOfDay <= 10.5
-                          : stats.timeMode === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            if (preset.id === 'morning') {
-                              engineRef.current?.setTimeMode('day');
-                              engineRef.current?.setTimeOfDay(8.8);
-                            } else {
-                              engineRef.current?.setTimeMode(preset.id);
-                            }
-                          }}
-                          className={`rounded py-1.5 font-display text-[10px] font-bold uppercase tracking-wide transition-colors ${
-                            active
-                              ? 'bg-amber-400 text-slate-950'
-                              : 'bg-white/10 text-slate-200 hover:bg-white/20'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
 
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
                 <button

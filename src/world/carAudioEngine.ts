@@ -822,6 +822,10 @@ export class CarAudioEngine {
   private muted = false;
   private suspendedByVisibility = false;
   private gestureUnlockBound = false;
+  private masterVolScale = 0.85;
+  private carVolScale = 0.85;
+  private sfxVolScale = 0.85;
+  private tiresVolScale = 0.85;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -955,7 +959,7 @@ export class CarAudioEngine {
     engineLowpass.Q.value = 0.65;
 
     const engineOutGain = ctx.createGain();
-    engineOutGain.gain.value = 1.0;
+    engineOutGain.gain.value = this.carVolScale;
 
     const startGain = ctx.createGain();
     startGain.gain.value = 1.0;
@@ -990,7 +994,7 @@ export class CarAudioEngine {
     ceiling.oversample = 'none';
 
     const masterVolume = ctx.createGain();
-    masterVolume.gain.value = this.muted ? 0 : 0.90;
+    masterVolume.gain.value = this.muted ? 0 : 0.95 * this.masterVolScale;
 
     engineOutGain.connect(comp);
     eventsBus.connect(comp);
@@ -1303,11 +1307,43 @@ export class CarAudioEngine {
     }
   }
 
+  public setVolumeLevels(levels: {
+    master?: number;
+    car?: number;
+    sfx?: number;
+    tires?: number;
+  }): void {
+    if (typeof levels.master === 'number') {
+      this.masterVolScale = clamp(levels.master, 0, 1);
+    }
+    if (typeof levels.car === 'number') {
+      this.carVolScale = clamp(levels.car, 0, 1);
+    }
+    if (typeof levels.sfx === 'number') {
+      this.sfxVolScale = clamp(levels.sfx, 0, 1);
+    }
+    if (typeof levels.tires === 'number') {
+      this.tiresVolScale = clamp(levels.tires, 0, 1);
+    }
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.masterVolume) {
+      this.masterVolume.gain.setTargetAtTime(
+        this.muted ? 0 : 0.95 * this.masterVolScale,
+        now,
+        0.025,
+      );
+    }
+    if (this.engineOutGain) {
+      this.engineOutGain.gain.setTargetAtTime(this.carVolScale, now, 0.025);
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterVolume && this.ctx) {
       this.masterVolume.gain.setTargetAtTime(
-        muted ? 0 : 0.90,
+        muted ? 0 : 0.95 * this.masterVolScale,
         this.ctx.currentTime,
         0.02,
       );
@@ -1548,7 +1584,7 @@ export class CarAudioEngine {
     // Tire screech proportional to real lateral/handbrake slip & speed
     if (this.tireGain && this.tireFilterA && this.tireFilterB) {
       const slipAmt = speedKmh > 12 ? clamp((slip - 0.18) / 0.72, 0, 1) : 0;
-      const tireVol = slipAmt * clamp(speedKmh / 50, 0.25, 1.0) * 0.26;
+      const tireVol = slipAmt * clamp(speedKmh / 50, 0.25, 1.0) * 0.28 * this.tiresVolScale;
       this.tireGain.gain.setTargetAtTime(tireVol, now, 0.035);
       this.tireFilterA.frequency.setTargetAtTime(980 + slipAmt * 520, now, 0.04);
       this.tireFilterB.frequency.setTargetAtTime(1750 + slipAmt * 650, now, 0.04);
@@ -1560,6 +1596,7 @@ export class CarAudioEngine {
    */
   public triggerShiftPop(intensity = 0.85): void {
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return;
+    if (this.sfxVolScale <= 0.01) return;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastPopMs < 200) return;
     this.lastPopMs = nowMs;
@@ -1575,7 +1612,7 @@ export class CarAudioEngine {
       src.playbackRate.setValueAtTime(0.92 + Math.random() * 0.16, now);
 
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(clampNumber(intensity * 0.76, 0.25, 0.92), now);
+      g.gain.setValueAtTime(clampNumber(intensity * 0.76, 0.25, 0.92) * this.sfxVolScale, now);
 
       src.connect(g);
       g.connect(this.eventsBus);
@@ -1592,7 +1629,7 @@ export class CarAudioEngine {
   }
 
   public triggerImpact(severity: number): void {
-    if (!this.ctx || !this.eventsBus || this.muted) return;
+    if (!this.ctx || !this.eventsBus || this.muted || this.sfxVolScale <= 0.01) return;
     const s = clamp(severity, 0.15, 1);
     const now = this.ctx.currentTime;
 
@@ -1612,7 +1649,7 @@ export class CarAudioEngine {
     filter.frequency.setValueAtTime(280 + s * 320, now);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.55 * s, now);
+    g.gain.setValueAtTime(0.55 * s * this.sfxVolScale, now);
     noiseSrc.connect(filter);
     filter.connect(g);
     g.connect(this.eventsBus);
@@ -1629,7 +1666,7 @@ export class CarAudioEngine {
   }
 
   public triggerExplosion(weightKg = 1700): void {
-    if (!this.ctx || !this.eventsBus || this.muted) return;
+    if (!this.ctx || !this.eventsBus || this.muted || this.sfxVolScale <= 0.01) return;
     const now = this.ctx.currentTime;
     const weightScale = clamp(weightKg / 1700, 0.8, 1.35);
 
@@ -1639,7 +1676,7 @@ export class CarAudioEngine {
     sub.frequency.exponentialRampToValueAtTime(28, now + 0.65);
 
     const subGain = this.ctx.createGain();
-    subGain.gain.setValueAtTime(0.85, now);
+    subGain.gain.setValueAtTime(0.85 * this.sfxVolScale, now);
     subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
     sub.connect(subGain);
     subGain.connect(this.eventsBus);
@@ -1671,7 +1708,7 @@ export class CarAudioEngine {
     lp.frequency.exponentialRampToValueAtTime(160, now + dur);
 
     const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(0.7, now);
+    nGain.gain.setValueAtTime(0.7 * this.sfxVolScale, now);
 
     noise.connect(lp);
     lp.connect(nGain);

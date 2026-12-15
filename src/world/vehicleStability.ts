@@ -95,6 +95,11 @@ export interface BicycleSubstepInput {
   isFwdOnly: boolean;
   sportMode: boolean;
   driftAssist: boolean;
+  abs?: boolean;
+  tcs?: boolean;
+  esp?: boolean;
+  stabilization?: boolean;
+  driftMode?: boolean;
 }
 
 export interface BicycleSubstepResult {
@@ -137,6 +142,11 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     isFwdOnly,
     sportMode,
     driftAssist,
+    abs = true,
+    tcs = true,
+    esp = true,
+    stabilization = true,
+    driftMode = false,
   } = input;
 
   const halfWB = wheelbase * 0.5;
@@ -157,12 +167,20 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   // Gravity slope component along chassis forward
   const gravSlopeAccel = -9.82 * fwdSlope;
 
+  // TCS: when active and not in Drift Mode, limit excessive wheelspin drive surge in corners
+  const isDriftingNow = Math.abs(vLat) > 1.6 && absFwd > 3.2;
+  const tcsCut =
+    tcs && !driftMode && !handbrakeInput && !isAllWheel && absFwd > 1.5 && (isDriftingNow || steerMag > 0.55)
+      ? clamp(1 - Math.abs(vLat) * 0.08, 0.55, 1.0)
+      : 1.0;
+
   // Longitudinal acceleration: engine drive - hydraulic brake - coast drag - aero drag
-  let lonAccel = driveAccel + gravSlopeAccel;
+  let lonAccel = driveAccel * tcsCut + gravSlopeAccel;
+  const absLockupFactor = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.84 : 1.0;
   if (brakeDecel > 0) {
     if (absFwd > 0.08) {
       const stopTaper = absFwd < 1.8 ? clamp(absFwd / 1.8, 0.35, 1.0) : 1.0;
-      lonAccel -= Math.sign(vFwd) * brakeDecel * stopTaper;
+      lonAccel -= Math.sign(vFwd) * brakeDecel * absLockupFactor * stopTaper;
     } else {
       lonAccel -= vFwd * 12.0;
     }
@@ -179,20 +197,21 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   const rearAxleLoad = clamp(0.50 + weightShift, 0.22, 0.78);
 
   // Tire friction circle & drift grip dynamics
-  const muF = handbrakeInput ? 1.12 : 1.22;
-  const baseMuR = isAllWheel ? 1.20 : 1.16;
-  const isDriftingNow = Math.abs(vLat) > 1.6 && absFwd > 3.2;
+  // Without ABS, hard braking locks front tires and washes out lateral steering grip
+  const brakeWashout = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.52 : 1.0;
+  const muF = (handbrakeInput ? 1.12 : 1.22) * brakeWashout;
+  const baseMuR = driftMode ? 0.92 : isAllWheel ? 1.20 : 1.16;
   const rwdDriveUtilization =
-    !isAllWheel && !isFwdOnly && throttleInput > 0.35 && (steerMag > 0.22 || isDriftingNow)
-      ? clamp(throttleInput * (sportMode ? 0.86 : 0.64), 0, 0.88)
+    !isAllWheel && !isFwdOnly && throttleInput > 0.35 && (steerMag > 0.22 || isDriftingNow || driftMode)
+      ? clamp(throttleInput * (driftMode ? 0.92 : sportMode ? 0.86 : 0.64) * (tcs && !driftMode ? 0.72 : 1.0), 0, 0.92)
       : 0;
-  const driftThermalDrop = isDriftingNow ? 0.16 : 0;
+  const driftThermalDrop = isDriftingNow ? (driftMode ? 0.24 : 0.16) : 0;
   const muR = handbrakeInput
     ? 0.28
     : clamp(
-        baseMuR * Math.sqrt(Math.max(0.18, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
+        baseMuR * Math.sqrt(Math.max(0.16, 1 - rwdDriveUtilization * rwdDriveUtilization)) -
           driftThermalDrop,
-        0.42,
+        driftMode ? 0.34 : 0.42,
         1.20,
       );
 
@@ -223,7 +242,7 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     const alphaR = Math.atan2(vLatR, safeV);
 
     const stiffnessF = 9.8;
-    const stiffnessR = handbrakeInput ? 3.5 : isDriftingNow ? 6.4 : 9.4;
+    const stiffnessR = handbrakeInput ? 3.5 : driftMode ? 5.6 : isDriftingNow ? 6.4 : 9.4;
     const maxLatF = 9.82 * (frontAxleLoad * 2.04) * muF;
     const maxLatR = 9.82 * (rearAxleLoad * 1.96) * muR;
 
@@ -242,12 +261,16 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     const yawInertiaFactor = clamp(massKg / 1650, 0.85, 1.35) * 1.12;
     const selfAlignTorque = (-(FyF * halfWB) + FyR * halfWB) / yawInertiaFactor;
 
-    const yawDampingCoef = handbrakeInput ? 1.45 : isDriftingNow ? 1.85 : 3.65;
+    const stabMul = (esp && !driftMode ? 1.18 : 1.0) * (stabilization ? 1.12 : 0.92);
+    const yawDampingCoef = (handbrakeInput ? 1.45 : driftMode ? 1.55 : isDriftingNow ? 1.85 : 3.65) * stabMul;
     const yawDamping = -input.yawRate * yawDampingCoef;
 
     let driftAssistTorque = 0;
-    if (driftAssist && isDriftingNow && throttleInput > 0.25) {
-      const bodySlipAngle = Math.atan2(vLat, safeV);
+    const bodySlipAngle = Math.atan2(vLat, safeV);
+    if (esp && !driftMode && !handbrakeInput && Math.abs(bodySlipAngle) > 0.28) {
+      // ESP gently pulls excessive body slip back in line
+      driftAssistTorque += -Math.sign(bodySlipAngle) * (Math.abs(bodySlipAngle) - 0.28) * 3.8;
+    } else if ((driftAssist || driftMode) && isDriftingNow && throttleInput > 0.25) {
       if (Math.abs(bodySlipAngle) > 0.62) {
         driftAssistTorque = -Math.sign(bodySlipAngle) * (Math.abs(bodySlipAngle) - 0.62) * 5.2;
       }

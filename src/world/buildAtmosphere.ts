@@ -27,6 +27,11 @@ export interface AtmosphereHandle {
       ) => void;
     },
   ) => void;
+  applyGraphicsSettings: (opts: {
+    shadows: 'off' | 'low' | 'medium' | 'high';
+    shadowDistance: number;
+    vfx: boolean;
+  }) => void;
   dispose: () => void;
 }
 
@@ -210,6 +215,37 @@ export function buildAtmosphere(
   scene.background = _cDayHorizon.clone();
   scene.fog = new THREE.FogExp2(0xbce0f7, 0.000016);
 
+  let vfxEnabled = true;
+
+  const applyGraphicsSettings = (opts: {
+    shadows: 'off' | 'low' | 'medium' | 'high';
+    shadowDistance: number;
+    vfx: boolean;
+  }) => {
+    vfxEnabled = opts.vfx;
+    const shadowsOn = opts.shadows !== 'off';
+    sunLight.castShadow = shadowsOn;
+    if (farSunLight) {
+      farSunLight.castShadow = shadowsOn && opts.shadows !== 'low';
+    }
+    const clampedDist = Math.max(20, Math.min(200, opts.shadowDistance));
+    const nearScale = (clampedDist / 90) * (isSoftwareGl ? 140 : 62);
+    sunLight.shadow.camera.left = -nearScale;
+    sunLight.shadow.camera.right = nearScale;
+    sunLight.shadow.camera.top = nearScale;
+    sunLight.shadow.camera.bottom = -nearScale;
+    sunLight.shadow.camera.updateProjectionMatrix();
+
+    if (farSunLight) {
+      const farScale = (clampedDist / 90) * 320;
+      farSunLight.shadow.camera.left = -farScale;
+      farSunLight.shadow.camera.right = farScale;
+      farSunLight.shadow.camera.top = farScale;
+      farSunLight.shadow.camera.bottom = -farScale;
+      farSunLight.shadow.camera.updateProjectionMatrix();
+    }
+  };
+
   const update = (
     hour: number,
     weather: WeatherMode,
@@ -300,7 +336,7 @@ export function buildAtmosphere(
     stars.visible = starVis > 0.02;
     starMat.opacity = starVis;
 
-    if (weather === 'rainy') {
+    if (weather === 'rainy' && vfxEnabled) {
       rainMesh.visible = true;
       rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
       const posAttr = rainGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -356,6 +392,7 @@ export function buildAtmosphere(
 
   return {
     update,
+    applyGraphicsSettings,
     dispose: () => {
       skyGeo.dispose();
       skyMat.dispose();

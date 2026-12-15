@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { getGameSettings } from './gameSettings';
 
 export type GearMode = 'P' | 'R' | 'N' | 'D' | 'M';
 export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
@@ -249,7 +250,9 @@ class VehicleHornAudio {
       this.gain = gain;
     }
 
-    this.gain.gain.setTargetAtTime(0.26, this.ctx.currentTime, 0.009);
+    const s = getGameSettings();
+    const vol = (s.other.soundVolume / 100) * (s.other.sfxVolume / 100);
+    this.gain.gain.setTargetAtTime(0.26 * vol, this.ctx.currentTime, 0.009);
   }
 
   public dispose(): void {
@@ -276,3 +279,49 @@ class VehicleHornAudio {
 }
 
 export const vehicleHornAudio = new VehicleHornAudio();
+
+class ParktronicAudio {
+  private ctx: AudioContext | null = null;
+  private lastBeepMs = 0;
+
+  public tick(distanceM: number | null): void {
+    if (typeof window === 'undefined' || distanceM === null || distanceM > 4.2) return;
+    const s = getGameSettings();
+    if (!s.car.parktronic) return;
+    const vol = (s.other.soundVolume / 100) * (s.other.sfxVolume / 100);
+    if (vol <= 0.01) return;
+
+    const nowMs = performance.now();
+    const intervalMs = distanceM < 1.1 ? 120 : distanceM < 2.2 ? 260 : 520;
+    if (nowMs - this.lastBeepMs < intervalMs) return;
+    this.lastBeepMs = nowMs;
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this.ctx) {
+        this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(distanceM < 1.1 ? 1560 : 1180, now);
+      gain.gain.setValueAtTime(0.055 * vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    } catch {
+      // Ignore audio unlock issues
+    }
+  }
+}
+
+export const parktronicAudio = new ParktronicAudio();

@@ -23,6 +23,12 @@ import {
 import { carAudioEngine } from './carAudioEngine';
 import { computeSolarState } from './cityLayoutMath';
 import {
+  getGameSettings,
+  subscribeGameSettings,
+  type GameSettings,
+  type TimeLightingPreset,
+} from './gameSettings';
+import {
   getCatalogVehicles,
   getSelectedVehicleSpec,
   type GarageVehicleSpec,
@@ -246,6 +252,15 @@ export class OpenWorldEngine {
   private resizeTimerIds: number[] = [];
   private disposed = false;
 
+  private currentSettings: GameSettings = getGameSettings();
+  private lastAppliedTimePreset: TimeLightingPreset = this.currentSettings.graphics.timePreset;
+  private unsubscribeSettings: (() => void) | null = null;
+  private measuredFps = 60;
+  private fpsAccumMs = 0;
+  private fpsFrames = 0;
+  private lastLoopTickMs = 0;
+  private lastFrameRenderedMs = 0;
+
   constructor(container: HTMLElement, listeners: OpenWorldListeners) {
     this.container = container;
     this.listeners = listeners;
@@ -337,6 +352,10 @@ export class OpenWorldEngine {
     this.scene.add(this.roads.root);
 
     this.bindEvents();
+    this.applyGameSettings(this.currentSettings, true);
+    this.unsubscribeSettings = subscribeGameSettings((next) => {
+      this.applyGameSettings(next, false);
+    });
     if (typeof window !== 'undefined') {
       (window as unknown as { __engine?: unknown }).__engine = this;
     }
@@ -348,7 +367,62 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    return Math.min(dpr, 2);
+    const baseDpr = Math.min(dpr, 2);
+    const resScale = Math.max(0.2, Math.min(1, this.currentSettings.graphics.resolution / 100));
+    return Math.max(0.35, baseDpr * resScale);
+  }
+
+  private applyGameSettings(settings: GameSettings, initial = false): void {
+    this.currentSettings = settings;
+
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    const wantShadows = !this.isSoftwareGl && settings.graphics.shadows !== 'off';
+    if (this.renderer.shadowMap.enabled !== wantShadows) {
+      this.renderer.shadowMap.enabled = wantShadows;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.renderer.toneMappingExposure = settings.graphics.bloom ? 1.26 : 1.08;
+
+    this.atmosphere.applyGraphicsSettings({
+      shadows: settings.graphics.shadows,
+      shadowDistance: settings.graphics.shadowDistance,
+      vfx: settings.graphics.vfx,
+    });
+
+    const targetFar = Math.max(12000, settings.graphics.renderDistance * 18);
+    if (Math.abs(this.camera.far - targetFar) > 10) {
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (initial || settings.graphics.timePreset !== this.lastAppliedTimePreset) {
+      this.lastAppliedTimePreset = settings.graphics.timePreset;
+      if (settings.graphics.timePreset === 'night') {
+        this.timeMode = 'night';
+        this.timeOfDay = 22.5;
+      } else if (settings.graphics.timePreset === 'evening') {
+        this.timeMode = 'sunset';
+        this.timeOfDay = 18.4;
+      } else if (settings.graphics.timePreset === 'day') {
+        this.timeMode = 'day';
+        this.timeOfDay = 12.5;
+      } else {
+        this.timeMode = 'auto';
+      }
+    }
+
+    carAudioEngine.setVolumeLevels({
+      master: settings.other.soundVolume / 100,
+      car: settings.other.carVolume / 100,
+      sfx: settings.other.sfxVolume / 100,
+      tires: settings.other.tiresVolume / 100,
+    });
+
+    if (settings.car.drivetrain === 'AWD') {
+      this.touchControl.driveTrain = 'AWD';
+    } else if (this.touchControl.driveTrain === 'AWD') {
+      this.touchControl.driveTrain = '2H';
+    }
   }
 
   public unlockAudioOnGesture = (): void => {
@@ -542,6 +616,14 @@ export class OpenWorldEngine {
 
   public getTrafficPositions(): readonly TrafficDotInfo[] {
     return this.openWorldActors?.getTrafficPositions() ?? [];
+  }
+
+  public getParktronicDistances(): { front: number; rear: number } | null {
+    return this.openWorldActors?.getParktronicDistances() ?? null;
+  }
+
+  public getFps(): number {
+    return this.measuredFps;
   }
 
   public getDebugSnapshot() {
@@ -1928,13 +2010,15 @@ export class OpenWorldEngine {
     }
 
     this.customDistricts?.updateAnimations(dt);
+    this.peopleCount = this.openWorldActors?.peopleCount ?? this.peopleCount;
 
     if (this.isLoaded && this.customDistricts) {
       const cx = this.camera.position.x;
       const cz = this.camera.position.z;
       const children = this.customDistricts.root.children;
-      const maxLodDistSq = (this.isIOS ? 12000 : 18500) ** 2;
-      const maxFullDistSq = (this.isIOS ? 1350 : this.isMobile ? 1950 : 2800) ** 2;
+      const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
+      const maxLodDistSq = (this.isIOS ? 12000 : Math.max(8000, renderDist * 14)) ** 2;
+      const maxFullDistSq = (this.isIOS ? 1350 : Math.max(480, renderDist * 2.4)) ** 2;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.name.startsWith('lod_')) {
@@ -2063,10 +2147,38 @@ export class OpenWorldEngine {
 
   private startLoop(): void {
     if (this.disposed || this.isPageHidden || this.isContextLost) return;
+    this.lastLoopTickMs = performance.now();
+    this.lastFrameRenderedMs = 0;
 
     const tick = () => {
       this.frameId = 0;
       if (this.disposed || this.isPageHidden || this.isContextLost) return;
+
+      const nowMs = performance.now();
+      const targetFps = this.currentSettings.graphics.frameRate || 60;
+      const minIntervalMs = targetFps >= 120 ? 0 : 1000 / targetFps;
+
+      if (
+        !this.isSoftwareGl &&
+        minIntervalMs > 18 &&
+        this.lastFrameRenderedMs > 0 &&
+        nowMs - this.lastFrameRenderedMs < minIntervalMs - 2.5
+      ) {
+        this.frameId = requestAnimationFrame(tick);
+        return;
+      }
+
+      const deltaLoopMs = this.lastLoopTickMs > 0 ? nowMs - this.lastLoopTickMs : 16.7;
+      this.lastLoopTickMs = nowMs;
+      this.lastFrameRenderedMs = nowMs;
+      this.fpsAccumMs += deltaLoopMs;
+      this.fpsFrames += 1;
+      if (this.fpsAccumMs >= 400) {
+        this.measuredFps = Math.max(1, Math.round((this.fpsFrames * 1000) / this.fpsAccumMs));
+        this.fpsAccumMs = 0;
+        this.fpsFrames = 0;
+      }
+
       const rawDt = this.clock.getDelta();
       const dt = Math.min(rawDt, 0.05);
       const elapsed = this.clock.getElapsedTime();
@@ -2149,6 +2261,8 @@ export class OpenWorldEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubscribeSettings?.();
+    this.unsubscribeSettings = null;
     this.stopLoop();
     if (this.resizeRafId) {
       cancelAnimationFrame(this.resizeRafId);

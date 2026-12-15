@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
 import { TouchDriveHud } from './components/TouchDriveHud';
 import { WorldMapHud } from './components/WorldMapHud';
+import {
+  getGameSettings,
+  subscribeGameSettings,
+  type GameSettings,
+} from './world/gameSettings';
 import {
   OpenWorldEngine,
   type WorldStats,
@@ -54,6 +59,26 @@ export default function App() {
   const [inGarageLobby, setInGarageLobby] = useState(true);
   const [spawnLoadingVisible, setSpawnLoadingVisible] = useState(false);
   const [spawnReady, setSpawnReady] = useState(false);
+  const [gameSettings, setGameSettings] = useState<GameSettings>(() => getGameSettings());
+
+  useEffect(() => {
+    return subscribeGameSettings(setGameSettings);
+  }, []);
+
+  const canvasFilterStyle = useMemo(() => {
+    const cc = gameSettings.graphics.colorCorrection;
+    if (!cc.enabled) return undefined;
+    const parts = [
+      `brightness(${cc.brightness}%)`,
+      `contrast(${cc.contrast}%)`,
+      `saturate(${cc.saturation}%)`,
+    ];
+    if (cc.preset === 'vivid') parts.push('saturate(128%) contrast(108%)');
+    if (cc.preset === 'warm') parts.push('sepia(18%) saturate(112%)');
+    if (cc.preset === 'cool') parts.push('hue-rotate(12deg) saturate(106%)');
+    if (cc.preset === 'noir') parts.push('grayscale(92%) contrast(118%)');
+    return parts.join(' ');
+  }, [gameSettings.graphics.colorCorrection]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -170,7 +195,11 @@ export default function App() {
 
   return (
     <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#0b1220]">
-      <div ref={mountRef} className="h-full w-full" />
+      <div
+        ref={mountRef}
+        className="h-full w-full"
+        style={canvasFilterStyle ? { filter: canvasFilterStyle } : undefined}
+      />
 
       {inGarageLobby ? (
         <GarageLobbyHud

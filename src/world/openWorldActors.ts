@@ -19,7 +19,10 @@ import {
   DEFAULT_CHASE_PITCH_RAD,
   getDefaultChaseDistance,
 } from './cameraFraming';
+import { createAmbientTrafficAndPeds } from './ambientTrafficAndPeds';
+import { getGameSettings } from './gameSettings';
 import { shouldHoldVehicleStandstill, stepBicycleSubstep } from './vehicleStability';
+import { parktronicAudio } from './vehicleCapabilities';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
 
 export interface TouchControlInput {
@@ -28,6 +31,8 @@ export interface TouchControlInput {
   steer: number; // -1..1 (-1 full left, +1 full right)
   throttle: number; // 0..1 accelerator pedal
   brake: boolean; // brake pedal
+  brakePressure?: number; // 0..1 progressive analog brake pressure
+  clutch?: number; // 0..1 progressive analog clutch (1 = depressed/disengaged)
   handbrake: boolean; // handbrake latch
   boost: boolean; // nitrous / sport burst
   sportMode: boolean; // sport gear tuning
@@ -106,11 +111,10 @@ export interface OpenWorldActorsHandle {
   resetDriveCamera: (camera: THREE.PerspectiveCamera) => void;
   getPlayerStatus: () => PlayerActorStatus;
   getTrafficPositions: () => readonly TrafficDotInfo[];
+  getParktronicDistances: () => { front: number; rear: number } | null;
   getFocusPoint: () => { x: number; z: number };
   dispose: () => void;
 }
-
-const EMPTY_TRAFFIC: readonly TrafficDotInfo[] = [];
 
 // 8-speed transmission ratios + ratio-matched upshift speeds (km/h)
 const AUTO_GEAR_RATIOS = [3.65, 2.42, 1.72, 1.32, 1.05, 0.86, 0.72, 0.62];
@@ -229,6 +233,40 @@ export async function createOpenWorldActors(options: {
       startOpacity: 0.45,
     });
   }
+  const ambientManager = createAmbientTrafficAndPeds(worldState);
+  root.add(ambientManager.root);
+
+  // Pooled 3D tire skidmark ring buffer
+  const MAX_SKIDMARKS = 140;
+  const skidGeo = new THREE.PlaneGeometry(0.28, 0.74);
+  skidGeo.rotateX(-Math.PI * 0.5);
+  const skidMat = new THREE.MeshBasicMaterial({
+    color: 0x111827,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const skidPool: THREE.Mesh[] = [];
+  for (let i = 0; i < MAX_SKIDMARKS; i++) {
+    const m = new THREE.Mesh(skidGeo, skidMat);
+    m.visible = false;
+    m.frustumCulled = false;
+    root.add(m);
+    skidPool.push(m);
+  }
+  let skidCursor = 0;
+  let skidSpawnAccum = 0;
+
+  const spawnSkidmark = (x: number, y: number, z: number, yaw: number) => {
+    const m = skidPool[skidCursor];
+    skidCursor = (skidCursor + 1) % MAX_SKIDMARKS;
+    m.position.set(x, y + 0.025, z);
+    m.rotation.set(0, yaw, 0);
+    m.visible = true;
+  };
+
   let fxCursor = 0;
   let smokeSpawnAccum = 0;
 
@@ -264,24 +302,27 @@ export async function createOpenWorldActors(options: {
   };
 
   const triggerBodyExplosionFx = (x: number, y: number, z: number, weightKg: number) => {
-    const count = 28;
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
-      const spd = 2.5 + Math.random() * 6.5;
-      const isFire = i < 14;
-      spawnFxParticle({
-        x: x + (Math.random() - 0.5) * 1.4,
-        y: y + 0.55 + Math.random() * 0.6,
-        z: z + (Math.random() - 0.5) * 2.0,
-        vx: Math.cos(ang) * spd,
-        vy: (isFire ? 3.2 : 2.2) + Math.random() * 4.5,
-        vz: Math.sin(ang) * spd,
-        color: isFire ? (i % 2 === 0 ? 0xff5a1f : 0xfacc15) : 0x1e293b,
-        life: isFire ? 0.55 + Math.random() * 0.35 : 1.15 + Math.random() * 0.55,
-        startScale: isFire ? 0.9 : 1.1,
-        endScale: isFire ? 2.8 : 4.2,
-        opacity: isFire ? 0.92 : 0.72,
-      });
+    const settings = getGameSettings();
+    if (settings.graphics.vfx) {
+      const count = 28;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+        const spd = 2.5 + Math.random() * 6.5;
+        const isFire = i < 14;
+        spawnFxParticle({
+          x: x + (Math.random() - 0.5) * 1.4,
+          y: y + 0.55 + Math.random() * 0.6,
+          z: z + (Math.random() - 0.5) * 2.0,
+          vx: Math.cos(ang) * spd,
+          vy: (isFire ? 3.2 : 2.2) + Math.random() * 4.5,
+          vz: Math.sin(ang) * spd,
+          color: isFire ? (i % 2 === 0 ? 0xff5a1f : 0xfacc15) : 0x1e293b,
+          life: isFire ? 0.55 + Math.random() * 0.35 : 1.15 + Math.random() * 0.55,
+          startScale: isFire ? 0.9 : 1.1,
+          endScale: isFire ? 2.8 : 4.2,
+          opacity: isFire ? 0.92 : 0.72,
+        });
+      }
     }
     carState.chassisBounceVel = Math.max(carState.chassisBounceVel, 4.2);
     carState.chassisPitchVel -= 1.35;
@@ -528,26 +569,58 @@ export async function createOpenWorldActors(options: {
     }
   };
 
+  const readGamepadInput = () => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return { steer: 0, throttle: 0, brake: 0, handbrake: false };
+    }
+    const pads = navigator.getGamepads();
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
+      if (!pad || !pad.connected) continue;
+      const rawAxis = Math.abs(pad.axes[0] ?? 0) > 0.08 ? (pad.axes[0] ?? 0) : 0;
+      const throttle = pad.buttons[7]?.value ?? 0;
+      const brake = pad.buttons[6]?.value ?? 0;
+      const handbrake = Boolean(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed);
+      return { steer: rawAxis, throttle, brake, handbrake };
+    }
+    return { steer: 0, throttle: 0, brake: 0, handbrake: false };
+  };
+
+  let lastGearModeSeen: GearMode = 'P';
+
   const updateCarPhysics = (
     dt: number,
     elapsed: number,
     keys: Record<string, boolean>,
     touch: TouchControlInput,
   ) => {
+    const settings = getGameSettings();
+    lastGearModeSeen = touch.gear;
     const phys = activeSpec.physics;
     const mass = phys.weightKg || 1700;
     const maxSteerRad = (phys.maxSteerDeg * Math.PI) / 180;
     const halfWB = activeWheelbase * 0.5;
     const halfTrack = activeTrackWidth * 0.5;
 
-    // 1. Speed-sensitive steering (predictable left/right turning at all speeds, zero spin-out)
+    const gp = settings.other.gamepad
+      ? readGamepadInput()
+      : { steer: 0, throttle: 0, brake: 0, handbrake: false };
+
+    // 1. Speed-sensitive steering scaled by Steering Sensitivity
     const keySteer =
       (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
       (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
-    const rawSteerInput = clamp(touch.steer + keySteer + touch.moveX * 0.9, -1, 1);
+    const steerSens = 0.35 + (settings.interface.steeringSensitivity / 100) * 1.3;
+    const rawSteerInput = clamp(
+      (touch.steer + keySteer + touch.moveX * 0.9 + gp.steer) * steerSens,
+      -1,
+      1,
+    );
 
     const absSpeed = Math.abs(carState.speed);
-    const speedSteerLimit = clamp(1.0 - absSpeed / 120, 0.32, 1.0);
+    const speedSteerLimit = settings.car.speedAdaptiveSteering
+      ? clamp(1.0 - absSpeed / 120, 0.32, 1.0)
+      : 1.0;
     carState.wheelSteerRad = damp(
       carState.wheelSteerRad,
       rawSteerInput * maxSteerRad * speedSteerLimit,
@@ -571,13 +644,19 @@ export async function createOpenWorldActors(options: {
     const keyThrottle = keys['KeyW'] || keys['ArrowUp'] ? 1 : 0;
     const keyBrake = Boolean(keys['KeyS'] || keys['ArrowDown']);
     const throttleInput = engineRunning
-      ? clamp(Math.max(touch.throttle, Math.max(0, touch.moveY), keyThrottle), 0, 1)
+      ? clamp(Math.max(touch.throttle, Math.max(0, touch.moveY), keyThrottle, gp.throttle), 0, 1)
       : 0;
-    const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake;
-    const handbrakeInput = touch.handbrake || Boolean(keys['Space']);
+    const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake || gp.brake > 0.12;
+    const handbrakeInput = touch.handbrake || Boolean(keys['Space']) || gp.handbrake;
 
-    // Progressive hydraulic brake pressure builds smoothly (no instant brick-wall snap!)
-    const brakeTarget = brakeInput ? 1 : 0;
+    // Progressive hydraulic brake pressure builds smoothly (honors Analog Brake when enabled)
+    const analogBrakeLevel =
+      settings.interface.analogBrake && typeof touch.brakePressure === 'number'
+        ? clamp(touch.brakePressure, 0.08, 1)
+        : gp.brake > 0.12
+          ? clamp(gp.brake, 0.08, 1)
+          : 1;
+    const brakeTarget = brakeInput ? analogBrakeLevel : 0;
     carState.brakePressure = damp(
       carState.brakePressure,
       brakeTarget,
@@ -647,6 +726,12 @@ export async function createOpenWorldActors(options: {
     const maxFootBrakeDecel = 9.2 * massBrakeFactor;
     const clutchEngage = clamp(0.45 + absSpeed / 2.2, 0.45, 1.0);
 
+    const clutchDisengaged =
+      settings.interface.analogClutch && activeGear === 'M'
+        ? clamp(touch.clutch ?? 0, 0, 1)
+        : 0;
+    const clutchDriveScale = 1 - clutchDisengaged;
+
     let driveAccel = 0; // signed along car forward (-Z)
     let brakeDecel = 0; // magnitude opposing current velocity
     let coastingFree = false;
@@ -685,11 +770,17 @@ export async function createOpenWorldActors(options: {
       if (carState.brakePressure > 0.02) {
         carState.cruiseTargetSpeed = 0;
         brakeDecel = maxFootBrakeDecel * carState.brakePressure;
-      } else if (throttleInput > 0.02) {
+      } else if (throttleInput > 0.02 && clutchDriveScale > 0.04) {
         const gearSpeedFrac = clamp(Math.max(0, carState.speed) / Math.max(8, manualTopMs), 0, 1);
         const gearPowerCurve = clamp(0.58 + gearRatio * 0.24, 0.52, 1.32);
         const aeroTaper = Math.max(0, 1 - Math.pow(gearSpeedFrac, 1.75));
-        driveAccel = baseMaxAccel * gearPowerCurve * clutchEngage * throttleInput * aeroTaper;
+        driveAccel =
+          baseMaxAccel *
+          gearPowerCurve *
+          clutchEngage *
+          clutchDriveScale *
+          throttleInput *
+          aeroTaper;
         if (touch.cruiseControl) {
           carState.cruiseTargetSpeed = Math.max(0, carState.speed);
         }
@@ -751,8 +842,12 @@ export async function createOpenWorldActors(options: {
     const SUBSTEPS = 4;
     const subDt = frameDt / SUBSTEPS;
 
-    const isAllWheel = touch.driveTrain !== '2H';
-    const isFwdOnly = phys.drivetrain === 'FWD' && touch.driveTrain === '2H';
+    const isAllWheel = settings.car.drivetrain === 'AWD' || touch.driveTrain !== '2H';
+    const isFwdOnly =
+      settings.car.drivetrain === 'FWD' ||
+      (phys.drivetrain === 'FWD' &&
+        settings.car.drivetrain !== 'RWD' &&
+        touch.driveTrain === '2H');
     const steerAngle = carState.wheelSteerRad; // +right, -left
 
     let stepLonAccel = 0;
@@ -791,6 +886,11 @@ export async function createOpenWorldActors(options: {
           isFwdOnly,
           sportMode: touch.sportMode,
           driftAssist: touch.driftAssist !== false,
+          abs: settings.car.abs,
+          tcs: settings.car.tcs,
+          esp: settings.car.esp,
+          stabilization: settings.car.stabilization,
+          driftMode: settings.car.driftMode,
         });
         carState.x = res.x;
         carState.z = res.z;
@@ -906,14 +1006,20 @@ export async function createOpenWorldActors(options: {
         carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD, 2.0, dt);
       }
     }
+    const camFxScale = clamp(settings.graphics.cameraEffects / 100, 0, 1.2);
     // Smooth longitudinal camera inertia: gentle stretch on acceleration, zero jarring brake hook
-    const targetCamLag = clamp(carState.lonAccelSmoothed * 0.032, -0.32, 0.38);
+    const targetCamLag = clamp(carState.lonAccelSmoothed * 0.032 * camFxScale, -0.32, 0.38);
     const camLagForce = (targetCamLag - carState.camLagDist) * 18.0 - carState.camLagDistVel * 8.5;
     carState.camLagDistVel += camLagForce * safeDt;
     carState.camLagDist = clamp(carState.camLagDist + carState.camLagDistVel * safeDt, -0.36, 0.42);
-    carState.camLatLag = damp(carState.camLatLag, clamp(carState.lateralSpeed * 0.035, -0.55, 0.55), 4.5, dt);
+    carState.camLatLag = damp(
+      carState.camLatLag,
+      clamp(carState.lateralSpeed * 0.035 * camFxScale, -0.55, 0.55),
+      4.5,
+      dt,
+    );
 
-    // 9. Engine RPM coupled strictly to road speed + gear ratio + wheelspin
+    // 9. Engine RPM coupled strictly to road speed + gear ratio + wheelspin + clutch slip
     const liveSpeedKmh = Math.abs(carState.speed) * 3.6;
     const lateralSlideActive = Math.abs(carState.lateralSpeed) > 3.2 && liveSpeedKmh > 16;
 
@@ -929,7 +1035,7 @@ export async function createOpenWorldActors(options: {
       const engageDip = carState.gearEngageDipTimer > 0 ? -85 : 0;
       let targetRpm = phys.idleRpm + flareBoost + engageDip;
 
-      if (activeGear === 'P' || activeGear === 'N') {
+      if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         const atLimiter = throttleInput > 0.85 && carState.rpm > phys.redlineRpm - 260;
         const limiterBounce = atLimiter ? Math.sin(elapsed * 44) * 145 : 0;
         if (atLimiter && Math.sin(elapsed * 44) > 0.92) {
@@ -952,12 +1058,14 @@ export async function createOpenWorldActors(options: {
         const frac = clamp(liveSpeedKmh / Math.max(24, gearTopKmh), 0, 1.04);
         const launchSlip = throttleInput * (1 - clamp(liveSpeedKmh / 18, 0, 1)) * 420;
         const driftFlare = lateralSlideActive && throttleInput > 0.4 ? throttleInput * 750 : 0;
+        const freeRevBlend = clutchDisengaged * throttleInput * (phys.redlineRpm - phys.idleRpm) * 0.7;
         targetRpm =
           phys.idleRpm +
           flareBoost +
           frac * (phys.redlineRpm - phys.idleRpm) +
           launchSlip +
-          driftFlare;
+          driftFlare +
+          freeRevBlend;
       } else {
         const gearTopKmh =
           (activeGearNum <= AUTO_SHIFT_UP_KMH.length
@@ -1058,9 +1166,29 @@ export async function createOpenWorldActors(options: {
       activeVehicle.updateAnimation(dt);
     }
 
-    // Spawn rear tire drift smoke & engine bay smoke, and advance particle pool
+    // Hide skidmarks immediately when toggled off
+    if (settings.graphics.hideSkidmarks) {
+      for (let i = 0; i < MAX_SKIDMARKS; i++) {
+        skidPool[i].visible = false;
+      }
+    } else {
+      skidSpawnAccum += dt;
+      const shouldLeaveSkid =
+        (carState.slipRatio > 0.28 && liveSpeedKmh > 10) ||
+        (!settings.car.abs && brakeDecel > 6.5 && liveSpeedKmh > 14);
+      if (shouldLeaveSkid && skidSpawnAccum >= 0.032) {
+        skidSpawnAccum = 0;
+        const trackYaw = Math.atan2(-carState.velX, -carState.velZ);
+        for (const idx of [2, 3]) {
+          const [wx, wz] = wheelWorldCoords[idx];
+          spawnSkidmark(wx, gH[idx], wz, trackYaw);
+        }
+      }
+    }
+
+    // Spawn rear tire drift smoke & engine bay smoke (honors HIDE SMOKE), and advance particle pool
     smokeSpawnAccum += dt;
-    if (smokeSpawnAccum >= 0.045) {
+    if (!settings.graphics.hideSmoke && smokeSpawnAccum >= 0.045) {
       smokeSpawnAccum = 0;
       if (carState.slipRatio > 0.26 && liveSpeedKmh > 12) {
         for (const idx of [2, 3]) {
@@ -1175,10 +1303,12 @@ export async function createOpenWorldActors(options: {
       groundAt: (x, z) => worldState.groundAt(x, z),
     });
 
-    // Subtle speed-based FOV kick (widens gently at high speed, relaxes cleanly on braking!)
+    // Subtle speed-based FOV kick scaled by CAMERA EFFECTS
+    const camFxScale = clamp(getGameSettings().graphics.cameraEffects / 100, 0, 1.2);
     const baseFov = aspect >= 1 ? 58 : 64;
     const speedNorm = clamp(Math.abs(carState.speed) / 72, 0, 1);
-    const targetFov = baseFov + speedNorm * 5.2 + clamp(carState.camLagDist * 1.6, -1.2, 1.5);
+    const targetFov =
+      baseFov + (speedNorm * 5.2 + clamp(carState.camLagDist * 1.6, -1.2, 1.5)) * camFxScale;
     if (Math.abs(camera.fov - targetFov) > 0.04) {
       camera.fov = damp(camera.fov, targetFov, 6.5, dt);
       camera.updateProjectionMatrix();
@@ -1189,6 +1319,36 @@ export async function createOpenWorldActors(options: {
     // Smooth speed-adaptive camera follow (cushioned under heavy braking instead of hooking!)
     camera.position.lerp(_camTargetPos, 1 - Math.exp(-9.5 * dt));
     camera.lookAt(_lookVec);
+  };
+
+  const probeBumperDistance = (dirSign: 1 | -1): number => {
+    const fwdX = -Math.sin(carState.yaw) * dirSign;
+    const fwdZ = -Math.cos(carState.yaw) * dirSign;
+    const bumperStart = 2.4;
+    for (let d = 0.4; d <= 4.4; d += 0.5) {
+      const px = carState.x + fwdX * (bumperStart + d);
+      const pz = carState.z + fwdZ * (bumperStart + d);
+      const [rx, rz] = worldState.resolveCircle(px, pz, 0.72);
+      if (Math.hypot(rx - px, rz - pz) > 0.06) {
+        return d;
+      }
+    }
+    return 9.9;
+  };
+
+  const getParktronicDistances = (): { front: number; rear: number } | null => {
+    const settings = getGameSettings();
+    if (!settings.car.parktronic || currentMode !== 'play') return null;
+    const spdKmh = Math.abs(carState.speed) * 3.6;
+    if (spdKmh > 22 && lastGearModeSeen !== 'R') return null;
+    const front = probeBumperDistance(1);
+    const rear = probeBumperDistance(-1);
+    if (lastGearModeSeen === 'R' && rear < 4.2) {
+      parktronicAudio.tick(rear);
+    } else if (lastGearModeSeen !== 'P' && lastGearModeSeen !== 'N' && front < 3.6 && spdKmh > 1.5) {
+      parktronicAudio.tick(front);
+    }
+    return { front, rear };
   };
 
   const teleportPlayer = (x: number, z: number, yaw?: number) => {
@@ -1278,7 +1438,7 @@ export async function createOpenWorldActors(options: {
     camera.lookAt(_lookVec);
   };
 
-  return {
+  const actorsHandle: OpenWorldActorsHandle = {
     root,
     peopleCount: 0,
     update: (dt, elapsed, mode, camera, keys, touch) => {
@@ -1289,6 +1449,7 @@ export async function createOpenWorldActors(options: {
       }
 
       if (mode === 'garage') {
+        ambientManager.root.visible = false;
         carAudioEngine.update({
           ignition: 'off',
           rpm: 0,
@@ -1299,6 +1460,19 @@ export async function createOpenWorldActors(options: {
         });
         return;
       }
+
+      ambientManager.root.visible = true;
+      const settings = getGameSettings();
+      ambientManager.update(
+        dt,
+        carState.x,
+        carState.z,
+        settings.other.pedestrianDensity,
+        settings.other.trafficCarDensity,
+        settings.graphics.propsDistance,
+        settings.other.pairAnimations,
+      );
+      actorsHandle.peopleCount = ambientManager.getActivePedCount();
 
       if (mode !== 'play') {
         carAudioEngine.update({
@@ -1373,7 +1547,8 @@ export async function createOpenWorldActors(options: {
       z: carState.z,
       yaw: carState.yaw,
     }),
-    getTrafficPositions: () => EMPTY_TRAFFIC,
+    getTrafficPositions: () => ambientManager.getTrafficDots(),
+    getParktronicDistances,
     getFocusPoint: () => ({ x: carState.x, z: carState.z }),
     dispose: () => {
       domElement.removeEventListener('pointerdown', onPointerDown);
@@ -1385,8 +1560,12 @@ export async function createOpenWorldActors(options: {
         p.mat.dispose();
       }
       fxGeo.dispose();
+      skidGeo.dispose();
+      skidMat.dispose();
+      ambientManager.dispose();
       activeVehicle?.dispose();
       carAudioEngine.dispose();
     },
   };
+  return actorsHandle;
 }
