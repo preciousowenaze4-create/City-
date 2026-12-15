@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import type { GarageVehicleSpec } from './garageVehicles';
+import {
+  DEFAULT_TRAVEL_M,
+  type GarageVehicleSpec,
+  type VehicleUpgradeConfig,
+} from './garageVehicles';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
 
@@ -113,6 +117,9 @@ export interface WheelRigUnit {
   baseSpinQuat?: THREE.Quaternion;
   baseLocalPos?: THREE.Vector3;
   localUpPerMeter?: THREE.Vector3;
+  localRightPerMeter?: THREE.Vector3;
+  localUpAxis?: THREE.Vector3;
+  localFwdAxis?: THREE.Vector3;
 }
 
 export interface ChassisDynamicsInput {
@@ -160,6 +167,7 @@ export interface PlayerVehicleInstance {
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
   setDamageVisual: (damage01: number) => void;
+  applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => void;
   applyDynamics: (input: ChassisDynamicsInput) => void;
   updateAnimation: (dt: number) => void;
   dispose: () => void;
@@ -366,6 +374,375 @@ function findNodeMatching(root: THREE.Object3D, pattern: RegExp): THREE.Object3D
   return match;
 }
 
+export interface ExteriorPaintEntry {
+  mat: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  baseRoughness: number;
+  baseMetalness: number;
+  baseClearcoat: number;
+  baseClearcoatRoughness: number;
+}
+
+export interface VehicleTuningController {
+  applyUpgrade: (upgrade: VehicleUpgradeConfig) => void;
+  updateStruts: (shockOffsets?: readonly number[]) => void;
+  getRideHeightOffset: () => number;
+  getRakePitchOffset: () => number;
+  getCornerTuning: (
+    label: 'fl' | 'fr' | 'rl' | 'rr',
+  ) => { camberDeg: number; offsetM: number; travelM: number; stiffness: number };
+  applyFinish: (finish: string, charFactor?: number) => void;
+  dispose: () => void;
+}
+
+const EXTERIOR_FINISH_PRESETS: Record<
+  string,
+  { hex?: number; roughness?: number; metalness?: number; clearcoat?: number; clearcoatRoughness?: number }
+> = {
+  Original: {},
+  'Frozen Portimao': { hex: 0x1e4d8c, roughness: 0.36, metalness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.38 },
+  'Carbon Black': { hex: 0x131720, roughness: 0.16, metalness: 0.55, clearcoat: 0.94, clearcoatRoughness: 0.08 },
+  'Signal Yellow': { hex: 0xeab308, roughness: 0.16, metalness: 0.25, clearcoat: 0.92, clearcoatRoughness: 0.1 },
+  'Alpine White': { hex: 0xf1f5f9, roughness: 0.16, metalness: 0.15, clearcoat: 0.92, clearcoatRoughness: 0.1 },
+};
+
+function createHelicalSpringGeometry(): THREE.TubeGeometry {
+  const pts: THREE.Vector3[] = [];
+  const turns = 6.5;
+  const steps = 84;
+  const radius = 0.044;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const ang = t * turns * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(ang) * radius, t, Math.sin(ang) * radius));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  return new THREE.TubeGeometry(curve, 84, 0.0085, 8, false);
+}
+
+/**
+ * Shared real-time 3D M2 CS tuning rig used by both the drivable world car and
+ * the garage / middle upgrade bay car:
+ * - Procedural 3D coilover struts (compress/stiffen, track offset, toggle visibility)
+ * - Live S58 EngineA vertex-shader lift for skinned engine geometry
+ * - Real-time suspension travel ride-height & rake + exterior finish overrides
+ */
+export function createVehicleTuningController(params: {
+  root: THREE.Object3D;
+  chassisGroup: THREE.Object3D;
+  model: THREE.Object3D;
+  bottomOffsetY: number;
+  wheels: {
+    fl: WheelRigUnit | null;
+    fr: WheelRigUnit | null;
+    rl: WheelRigUnit | null;
+    rr: WheelRigUnit | null;
+  };
+  exteriorPaintMats: ExteriorPaintEntry[];
+}): VehicleTuningController {
+  const { root, chassisGroup, model, bottomOffsetY, wheels, exteriorPaintMats } = params;
+  root.updateMatrixWorld(true);
+
+  // 1. Live EngineA lift via vertex shader (works identically on SkinnedMesh bones)
+  const engineEntries: Array<{
+    uniform: { value: THREE.Vector3 };
+    localUpPerMeter: THREE.Vector3;
+    mat: THREE.Material;
+  }> = [];
+
+  const originChassisW = new THREE.Vector3(0, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
+  const upChassisW = new THREE.Vector3(0, 1, 0).applyMatrix4(chassisGroup.matrixWorld);
+  const meshInv = new THREE.Matrix4();
+  const vO = new THREE.Vector3();
+  const vU = new THREE.Vector3();
+
+  model.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const nodeMatch = /engine/i.test(mesh.name || '');
+
+    for (let idx = 0; idx < mats.length; idx++) {
+      const m = mats[idx];
+      if (!m) continue;
+      const matMatch = /engine/i.test(m.name || '');
+      if (!matMatch && !nodeMatch) continue;
+
+      const cloned = m.clone();
+      meshInv.copy(mesh.matrixWorld).invert();
+      vO.copy(originChassisW).applyMatrix4(meshInv);
+      vU.copy(upChassisW).applyMatrix4(meshInv);
+      const localUpPerMeter = vU.sub(vO).clone();
+
+      const liftUniform = { value: new THREE.Vector3(0, 0, 0) };
+      const prevCompile = cloned.onBeforeCompile;
+      cloned.onBeforeCompile = (shader, renderer) => {
+        if (prevCompile) prevCompile.call(cloned, shader, renderer);
+        shader.uniforms.uEngineLiftLocal = liftUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform vec3 uEngineLiftLocal;')
+          .replace(
+            '#include <project_vertex>',
+            'transformed += uEngineLiftLocal;\n#include <project_vertex>',
+          );
+      };
+      cloned.customProgramCacheKey = () => `bmw_engine_lift_${engineEntries.length}`;
+
+      if (Array.isArray(mesh.material)) {
+        mesh.material[idx] = cloned;
+      } else {
+        mesh.material = cloned;
+      }
+      engineEntries.push({ uniform: liftUniform, localUpPerMeter, mat: cloned });
+    }
+  });
+
+  // 2. Procedural 4-corner 3D coilover strut assemblies inside chassisGroup wheel arches
+  const springGeo = createHelicalSpringGeometry();
+  const topCapGeo = new THREE.CylinderGeometry(0.062, 0.068, 0.024, 14);
+  const damperTubeGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.22, 12);
+  const pistonRodGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.22, 10);
+  const clevisGeo = new THREE.CylinderGeometry(0.030, 0.034, 0.036, 12);
+
+  const strutCapMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.35,
+    metalness: 0.78,
+  });
+  const strutChromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.14,
+    metalness: 0.94,
+  });
+  const strutSpringFrontMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    roughness: 0.26,
+    metalness: 0.68,
+  });
+  const strutSpringRearMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    roughness: 0.26,
+    metalness: 0.68,
+  });
+
+  interface StrutRig {
+    label: 'fl' | 'fr' | 'rl' | 'rr';
+    group: THREE.Group;
+    springMesh: THREE.Mesh;
+    damperMesh: THREE.Mesh;
+    pistonMesh: THREE.Mesh;
+    clevisMesh: THREE.Mesh;
+    topX: number;
+    topY: number;
+    topZ: number;
+    sideSign: number;
+  }
+
+  const struts: StrutRig[] = [];
+  const wheelKeys: Array<'fl' | 'fr' | 'rl' | 'rr'> = ['fl', 'fr', 'rl', 'rr'];
+  for (const key of wheelKeys) {
+    const unit = wheels[key];
+    if (!unit) continue;
+    const isFront = key === 'fl' || key === 'fr';
+    const sideSign = unit.basePos.x >= 0 ? 1 : -1;
+    const hubChassisY = unit.basePos.y - bottomOffsetY;
+    const topX = unit.basePos.x * 0.84;
+    const topY = hubChassisY + 0.42;
+    const topZ = unit.basePos.z;
+
+    const grp = new THREE.Group();
+    grp.name = `CoiloverStrut_${key}`;
+    grp.position.set(topX, topY, topZ);
+
+    const cap = new THREE.Mesh(topCapGeo, strutCapMat);
+    cap.position.set(0, -0.012, 0);
+    grp.add(cap);
+
+    const damperMesh = new THREE.Mesh(damperTubeGeo, strutCapMat);
+    damperMesh.position.set(0, -0.12, 0);
+    grp.add(damperMesh);
+
+    const pistonMesh = new THREE.Mesh(pistonRodGeo, strutChromeMat);
+    pistonMesh.position.set(0, -0.22, 0);
+    grp.add(pistonMesh);
+
+    const springMesh = new THREE.Mesh(
+      springGeo,
+      isFront ? strutSpringFrontMat : strutSpringRearMat,
+    );
+    springMesh.position.set(0, -0.03, 0);
+    grp.add(springMesh);
+
+    const clevisMesh = new THREE.Mesh(clevisGeo, strutCapMat);
+    clevisMesh.position.set(0, -0.32, 0);
+    grp.add(clevisMesh);
+
+    chassisGroup.add(grp);
+    struts.push({
+      label: key,
+      group: grp,
+      springMesh,
+      damperMesh,
+      pistonMesh,
+      clevisMesh,
+      topX,
+      topY,
+      topZ,
+      sideSign,
+    });
+  }
+
+  let currentUpgrade: VehicleUpgradeConfig | null = null;
+  let lastFinishApplied = '';
+  let lastCharApplied = 1;
+  const _softCol = new THREE.Color(0x06b6d4);
+  const _midCol = new THREE.Color(0x2563eb);
+  const _stiffCol = new THREE.Color(0xf59e0b);
+
+  const applyStiffnessColor = (mat: THREE.MeshStandardMaterial, stiffness: number) => {
+    const t = Math.max(0, Math.min(1, (stiffness - 15000) / (80000 - 15000)));
+    if (t < 0.5) {
+      mat.color.copy(_softCol).lerp(_midCol, t * 2);
+    } else {
+      mat.color.copy(_midCol).lerp(_stiffCol, (t - 0.5) * 2);
+    }
+  };
+
+  const applyFinish = (finish: string, charFactor = 1) => {
+    lastFinishApplied = finish;
+    lastCharApplied = charFactor;
+    const preset = EXTERIOR_FINISH_PRESETS[finish] ?? EXTERIOR_FINISH_PRESETS.Original;
+    for (const entry of exteriorPaintMats) {
+      if (typeof preset.hex === 'number') {
+        entry.mat.color.setHex(preset.hex).multiplyScalar(charFactor);
+      } else {
+        entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
+      }
+      entry.mat.roughness = preset.roughness ?? entry.baseRoughness;
+      entry.mat.metalness = preset.metalness ?? entry.baseMetalness;
+      const physMat = entry.mat as THREE.MeshPhysicalMaterial;
+      if ('clearcoat' in physMat && typeof physMat.clearcoat === 'number') {
+        physMat.clearcoat = preset.clearcoat ?? entry.baseClearcoat;
+        physMat.clearcoatRoughness =
+          preset.clearcoatRoughness ?? entry.baseClearcoatRoughness;
+      }
+    }
+  };
+
+  const updateStruts = (shockOffsets?: readonly number[]) => {
+    const upg = currentUpgrade;
+    const visible = upg ? upg.showSuspensionStruts : true;
+    const frontTravel = upg?.suspensionTravelFront ?? DEFAULT_TRAVEL_M;
+    const rearTravel = upg?.suspensionTravelRear ?? DEFAULT_TRAVEL_M;
+    const frontStiff = upg?.suspensionStiffnessFront ?? 40000;
+    const rearStiff = upg?.suspensionStiffnessRear ?? 40000;
+    const frontOffset = upg?.offsetFront ?? 0;
+    const rearOffset = upg?.offsetRear ?? 0;
+
+    applyStiffnessColor(strutSpringFrontMat, frontStiff);
+    applyStiffnessColor(strutSpringRearMat, rearStiff);
+
+    for (let i = 0; i < struts.length; i++) {
+      const s = struts[i];
+      s.group.visible = visible;
+      if (!visible) continue;
+
+      const isFront = s.label === 'fl' || s.label === 'fr';
+      const travel = isFront ? frontTravel : rearTravel;
+      const stiff = isFront ? frontStiff : rearStiff;
+      const offset = isFront ? frontOffset : rearOffset;
+      const shock = shockOffsets?.[i] ?? 0;
+
+      // Length tracks ride travel + live dynamic shock compression
+      const length = Math.max(
+        0.16,
+        Math.min(0.56, 0.34 + (travel - DEFAULT_TRAVEL_M) * 0.72 - shock * 0.85),
+      );
+      const springLen = Math.max(0.11, length - 0.06);
+      const coilScaleXZ = 0.88 + Math.max(0, Math.min(1, (stiff - 15000) / 65000)) * 0.28;
+
+      // Shift strut slightly toward wheel hub as offset pushes wheel out/in
+      s.group.position.x = s.topX + s.sideSign * offset * 0.55;
+      s.group.rotation.z = -s.sideSign * (0.09 + offset * 0.45);
+
+      s.springMesh.position.y = -0.028 - springLen;
+      s.springMesh.scale.set(coilScaleXZ, springLen, coilScaleXZ);
+      s.damperMesh.position.y = -0.11;
+      s.pistonMesh.position.y = -Math.max(0.14, length - 0.11);
+      s.clevisMesh.position.y = -length;
+    }
+  };
+
+  const applyUpgrade = (upgrade: VehicleUpgradeConfig) => {
+    currentUpgrade = upgrade;
+
+    // Update S58 engine height inside engine bay in real time
+    const engineMeters = Math.max(-0.04, Math.min(0.08, (upgrade.engineHeightMm || 0) * 0.001));
+    for (let i = 0; i < engineEntries.length; i++) {
+      const entry = engineEntries[i];
+      entry.uniform.value.copy(entry.localUpPerMeter).multiplyScalar(engineMeters);
+    }
+
+    if (upgrade.exteriorFinish !== lastFinishApplied) {
+      applyFinish(upgrade.exteriorFinish, lastCharApplied);
+    }
+
+    updateStruts();
+  };
+
+  return {
+    applyUpgrade,
+    updateStruts,
+    getRideHeightOffset: () => {
+      if (!currentUpgrade) return 0;
+      const avgTravel =
+        (currentUpgrade.suspensionTravelFront + currentUpgrade.suspensionTravelRear) * 0.5;
+      return Math.max(-0.09, Math.min(0.11, (avgTravel - DEFAULT_TRAVEL_M) * 0.58));
+    },
+    getRakePitchOffset: () => {
+      if (!currentUpgrade) return 0;
+      return Math.max(
+        -0.035,
+        Math.min(
+          0.035,
+          (currentUpgrade.suspensionTravelRear - currentUpgrade.suspensionTravelFront) * 0.10,
+        ),
+      );
+    },
+    getCornerTuning: (label) => {
+      const isFront = label === 'fl' || label === 'fr';
+      if (!currentUpgrade) {
+        return { camberDeg: 0, offsetM: 0, travelM: DEFAULT_TRAVEL_M, stiffness: 40000 };
+      }
+      return {
+        camberDeg: isFront ? currentUpgrade.camberFront : currentUpgrade.camberRear,
+        offsetM: isFront ? currentUpgrade.offsetFront : currentUpgrade.offsetRear,
+        travelM: isFront
+          ? currentUpgrade.suspensionTravelFront
+          : currentUpgrade.suspensionTravelRear,
+        stiffness: isFront
+          ? currentUpgrade.suspensionStiffnessFront
+          : currentUpgrade.suspensionStiffnessRear,
+      };
+    },
+    applyFinish,
+    dispose: () => {
+      springGeo.dispose();
+      topCapGeo.dispose();
+      damperTubeGeo.dispose();
+      pistonRodGeo.dispose();
+      clevisGeo.dispose();
+      strutCapMat.dispose();
+      strutChromeMat.dispose();
+      strutSpringFrontMat.dispose();
+      strutSpringRearMat.dispose();
+      for (const e of engineEntries) {
+        e.mat.dispose();
+      }
+    },
+  };
+}
+
 export async function createPlayerVehicleInstance(
   spec: GarageVehicleSpec,
   options?: { maxAnisotropy?: number; isMobile?: boolean; isSoftwareGl?: boolean },
@@ -516,16 +893,24 @@ export async function createPlayerVehicleInstance(
       minWheelRadius = Math.min(minWheelRadius, radius);
       globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
 
-      // Compute how 1 meter along root +Y maps into steerBone.parent local coordinates
+      // Compute how root +Y (up), +X (right), and +Z (rearward) map into bone coordinates
       let localUpPerMeter = new THREE.Vector3(0, 1, 0);
+      let localRightPerMeter = new THREE.Vector3(1, 0, 0);
       if (steerBone.parent) {
         const parentWorldInv = steerBone.parent.matrixWorld.clone().invert();
-        const originW = new THREE.Vector3(0, 0, 0);
-        const upW = new THREE.Vector3(0, 1, 0);
-        originW.applyMatrix4(parentWorldInv);
-        upW.applyMatrix4(parentWorldInv);
+        const originW = new THREE.Vector3(0, 0, 0).applyMatrix4(parentWorldInv);
+        const upW = new THREE.Vector3(0, 1, 0).applyMatrix4(parentWorldInv);
+        const rightW = new THREE.Vector3(1, 0, 0).applyMatrix4(parentWorldInv);
         localUpPerMeter = upW.sub(originW);
+        localRightPerMeter = rightW.sub(originW);
       }
+
+      const boneInv = steerBone.matrixWorld.clone().invert();
+      const bOrigin = new THREE.Vector3(0, 0, 0).applyMatrix4(boneInv);
+      const bUp = new THREE.Vector3(0, 1, 0).applyMatrix4(boneInv);
+      const bFwd = new THREE.Vector3(0, 0, 1).applyMatrix4(boneInv);
+      const localUpAxis = bUp.sub(bOrigin).normalize();
+      const localFwdAxis = bFwd.sub(bOrigin).normalize();
 
       wheels[def.label] = {
         label: def.label,
@@ -541,6 +926,9 @@ export async function createPlayerVehicleInstance(
         baseSpinQuat: spinBone.quaternion.clone(),
         baseLocalPos: steerBone.position.clone(),
         localUpPerMeter,
+        localRightPerMeter,
+        localUpAxis,
+        localFwdAxis,
       };
     }
   } else {
@@ -1192,10 +1580,48 @@ export async function createPlayerVehicleInstance(
   setLights(false, false, false, false, false, false, false);
 
   const _qDelta = new THREE.Quaternion();
-  const _euler = new THREE.Euler();
+  const _qCamber = new THREE.Quaternion();
   const _axisX = new THREE.Vector3(1, 0, 0);
   const _axisY = new THREE.Vector3(0, 1, 0);
   const _axisZ = new THREE.Vector3(0, 0, 1);
+
+  // Capture base exterior material colors/finish so paints & damage repair cleanly
+  const exteriorPaintMats: ExteriorPaintEntry[] = [];
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (!std || !('color' in std) || std.transparent) continue;
+      const mn = (std.name || '').toLowerCase();
+      if (/paint|body|exterior|carpaint/.test(mn) && !exteriorPaintMats.some((e) => e.mat === std)) {
+        const physMat = std as THREE.MeshPhysicalMaterial;
+        exteriorPaintMats.push({
+          mat: std,
+          baseColor: std.color.clone(),
+          baseRoughness: std.roughness ?? 0.2,
+          baseMetalness: std.metalness ?? 0.5,
+          baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0.85,
+          baseClearcoatRoughness:
+            typeof physMat.clearcoatRoughness === 'number' ? physMat.clearcoatRoughness : 0.12,
+        });
+      }
+    }
+  });
+
+  const tuningController = createVehicleTuningController({
+    root,
+    chassisGroup,
+    model,
+    bottomOffsetY,
+    wheels,
+    exteriorPaintMats,
+  });
+
+  let lastAppliedUpgrade: VehicleUpgradeConfig | null = null;
+  let lastCharFactor = 1;
+  const liveShockOffsets: [number, number, number, number] = [0, 0, 0, 0];
 
   const applyDynamics = (input: ChassisDynamicsInput) => {
     const {
@@ -1209,10 +1635,14 @@ export async function createPlayerVehicleInstance(
       shockOffsets,
     } = input;
 
+    const rideOffset = tuningController.getRideHeightOffset();
+    const rakePitch = tuningController.getRakePitchOffset();
+    const effBounceY = chassisBounceY + rideOffset;
+    const effPitch = chassisPitch + rakePitch;
+
     // 1. Sprung chassis pitch, roll, and vertical bounce applied directly to chassisGroup
-    // (ensures entire car body, interior, bumpers, calipers, and wheels move as one unified vehicle)
-    chassisGroup.position.y = bottomOffsetY + chassisBounceY + idleVibration;
-    chassisGroup.rotation.set(chassisPitch, 0, chassisRoll);
+    chassisGroup.position.y = bottomOffsetY + effBounceY + idleVibration;
+    chassisGroup.rotation.set(effPitch, 0, chassisRoll);
 
     if (bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
       bodyBone.position.copy(bodyBoneBasePos);
@@ -1225,64 +1655,70 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    // 3. All 4 wheels: true upright steering, exact ground-planted suspension travel, and independent axle spin
+    // 3. All 4 wheels: steering, real-time camber/offset, ground-planted shock travel, and axle spin
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
     for (let i = 0; i < unitList.length; i++) {
       const unit = unitList[i];
       if (!unit) continue;
-      const shock = computeWheelGroundShock({
-        terrainDeltaY: shockOffsets[i] || 0,
-        chassisBounceY,
-        idleVibration,
-        chassisPitch,
-        chassisRoll,
-        wheelX: unit.basePos.x,
-        wheelZ: unit.basePos.z,
-      });
+      const corner = tuningController.getCornerTuning(unit.label);
+      const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
+      const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * 0.085;
+      const shock =
+        computeWheelGroundShock({
+          terrainDeltaY: shockOffsets[i] || 0,
+          chassisBounceY: effBounceY,
+          idleVibration,
+          chassisPitch: effPitch,
+          chassisRoll,
+          wheelX: unit.basePos.x,
+          wheelZ: unit.basePos.z,
+          maxTravel: Math.max(0.24, corner.travelM * 1.15),
+        }) + camberGroundLift;
+      liveShockOffsets[i] = shock - rideOffset;
+
       const isFront = unit.label === 'fl' || unit.label === 'fr';
       const spinAngle = isFront ? wheelRollAngle : (rearWheelRollAngle ?? wheelRollAngle);
+      const sideSign = unit.basePos.x >= 0 ? 1 : -1;
+      const lateralShift = sideSign * corner.offsetM;
+      const inwardCamberAngle = sideSign * -camberRadSigned;
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
-        // Apply per-wheel suspension travel along calibrated parent-space +Y axis
         unit.steerPivot.position.copy(unit.baseLocalPos);
         if (unit.localUpPerMeter && Math.abs(shock) > 0.0001) {
           unit.steerPivot.position.addScaledVector(unit.localUpPerMeter, shock);
         }
-
-        if (isFront) {
-          _qDelta.setFromAxisAngle(_axisY, -steerRad);
-          unit.steerPivot.quaternion.copy(unit.baseSteerQuat).multiply(_qDelta);
-        } else {
-          unit.steerPivot.quaternion.copy(unit.baseSteerQuat);
+        if (unit.localRightPerMeter && Math.abs(lateralShift) > 0.0001) {
+          unit.steerPivot.position.addScaledVector(unit.localRightPerMeter, lateralShift);
         }
+
+        unit.steerPivot.quaternion.copy(unit.baseSteerQuat);
+        if (isFront) {
+          _qDelta.setFromAxisAngle(unit.localUpAxis ?? _axisY, -steerRad);
+          unit.steerPivot.quaternion.multiply(_qDelta);
+        }
+        if (Math.abs(inwardCamberAngle) > 0.0001) {
+          _qCamber.setFromAxisAngle(unit.localFwdAxis ?? _axisZ, inwardCamberAngle);
+          unit.steerPivot.quaternion.multiply(_qCamber);
+        }
+
         const rollDir = unit.isRightSide ? -1 : 1;
         _qDelta.setFromAxisAngle(_axisX, spinAngle * rollDir);
         unit.spinPivot.quaternion.copy(unit.baseSpinQuat).multiply(_qDelta);
       } else {
+        unit.steerPivot.position.x = unit.basePos.x + lateralShift;
         unit.steerPivot.position.y = unit.basePos.y + shock;
-        if (isFront) {
-          unit.steerPivot.rotation.y = -steerRad;
-        }
+        unit.steerPivot.rotation.set(
+          0,
+          isFront ? -steerRad : 0,
+          inwardCamberAngle,
+          'YXZ',
+        );
         unit.spinPivot.rotation.x = -spinAngle;
       }
     }
-  };
 
-  // Capture base exterior material colors so heavy wreck / explosion charring can be applied & repaired cleanly
-  const exteriorPaintMats: Array<{ mat: THREE.MeshStandardMaterial; baseColor: THREE.Color }> = [];
-  model.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (!m.isMesh) return;
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    for (const mat of mats) {
-      const std = mat as THREE.MeshStandardMaterial;
-      if (!std || !('color' in std) || std.transparent) continue;
-      const mn = (std.name || '').toLowerCase();
-      if (/paint|body|exterior|carpaint/.test(mn) && !exteriorPaintMats.some((e) => e.mat === std)) {
-        exteriorPaintMats.push({ mat: std, baseColor: std.color.clone() });
-      }
-    }
-  });
+    tuningController.updateStruts(liveShockOffsets);
+  };
 
   const mixer = new THREE.AnimationMixer(model);
 
@@ -1313,14 +1749,18 @@ export async function createPlayerVehicleInstance(
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
       if (hoodBone && hoodBaseQuat) {
-        // Progressive hood buckle; pops noticeably if wrecked (body explosion)
         _qDelta.setFromAxisAngle(_axisX, -d * (d >= 0.99 ? 0.24 : 0.08));
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
-      const charFactor = d >= 0.99 ? 0.38 : 1 - d * 0.22;
-      for (const entry of exteriorPaintMats) {
-        entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
-      }
+      lastCharFactor = d >= 0.99 ? 0.38 : 1 - d * 0.22;
+      tuningController.applyFinish(
+        lastAppliedUpgrade?.exteriorFinish ?? 'Original',
+        lastCharFactor,
+      );
+    },
+    applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => {
+      lastAppliedUpgrade = upgrade;
+      tuningController.applyUpgrade(upgrade);
     },
     applyDynamics,
     updateAnimation: (dt: number) => {
@@ -1349,6 +1789,7 @@ export async function createPlayerVehicleInstance(
     },
     dispose: () => {
       mixer.stopAllAction();
+      tuningController.dispose();
       for (const geo of exhaustGeos) {
         geo.dispose();
       }

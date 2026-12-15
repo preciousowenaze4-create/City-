@@ -5,14 +5,7 @@ export type GearMode = 'P' | 'R' | 'N' | 'D' | 'M';
 export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
 export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
-export type EngineSoundProfile =
-  | 'bmw_m2_cs_s58_i6'
-  | 'v8_amg'
-  | 'v10_huracan'
-  | 'v6_gtr'
-  | 'i4_turbo'
-  | 'flat6_gt'
-  | 'v8_supercharged';
+export type EngineSoundProfile = 'bmw_m2_cs_s58_i6';
 
 export interface EngineRpmLoopClip {
   rpm: number;

@@ -89,17 +89,9 @@ function renderBlocks(
   };
 }
 
-test('AudioWorklet engine produces clean cranking -> single catch -> steady idle -> rev sweep -> overrun across all 7 profiles', () => {
+test('AudioWorklet engine produces clean cranking -> single catch -> steady idle -> rev sweep -> overrun for locked BMW M2 CS profile', () => {
   const Processor = loadWorkletProcessor(48000);
-  const profiles: EngineSoundProfile[] = [
-    'bmw_m2_cs_s58_i6',
-    'v8_amg',
-    'v10_huracan',
-    'v6_gtr',
-    'i4_turbo',
-    'flat6_gt',
-    'v8_supercharged',
-  ];
+  const profiles: EngineSoundProfile[] = ['bmw_m2_cs_s58_i6'];
 
   for (const profile of profiles) {
     const { worklet } = buildWorkletConfigForProfile(profile);

@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { carAudioEngine } from './carAudioEngine';
 import { glideWallVelocity } from './cityLayoutMath';
-import { getSelectedVehicleSpec, type GarageVehicleSpec } from './garageVehicles';
+import {
+  DEFAULT_FINAL_DRIVE,
+  DEFAULT_GEAR_RATIOS,
+  DEFAULT_TRAVEL_M,
+  getEffectiveVehicleSpecs,
+  getSelectedVehicleSpec,
+  type GarageVehicleSpec,
+} from './garageVehicles';
 import { angleDelta, clamp, damp } from './openWorldGeo';
 import type { OpenWorldStateHandle } from './openWorldState';
 import {
@@ -102,6 +109,7 @@ export interface OpenWorldActorsHandle {
   ) => void;
   setActiveVehicle: (spec: GarageVehicleSpec) => Promise<void>;
   whenVehicleReady: () => Promise<void>;
+  refreshTuning: () => void;
   toggleIgnition: () => void;
   setIgnitionOff: () => void;
   setIgnitionRunningInstant: () => void;
@@ -117,9 +125,10 @@ export interface OpenWorldActorsHandle {
   dispose: () => void;
 }
 
-// 8-speed transmission ratios + ratio-matched upshift speeds (km/h)
+// Baseline 8-speed transmission ratios + upshift thresholds (scaled dynamically by live M2 CS gear ratio & final drive tuning)
 const AUTO_GEAR_RATIOS = [3.65, 2.42, 1.72, 1.32, 1.05, 0.86, 0.72, 0.62];
 const AUTO_SHIFT_UP_KMH = [42, 65, 92, 124, 162, 205, 252];
+const BASE_GEAR_SPAN_KMH = [54, 92, 134, 178, 224, 270, 310, 350];
 
 export async function createOpenWorldActors(options: {
   worldState: OpenWorldStateHandle;
@@ -461,6 +470,7 @@ export async function createOpenWorldActors(options: {
       activeVehicle = instance;
       activeVehicle.root.visible = currentMode !== 'garage';
       activeVehicle.setDamageVisual(0);
+      activeVehicle.applyTuningVisuals(getEffectiveVehicleSpecs(spec).upgrade);
       applyVehicleGeometryMetrics(instance);
       const mountGroundY = worldState.groundAt(carState.x, carState.z);
       carState.y = mountGroundY;
@@ -707,8 +717,15 @@ export async function createOpenWorldActors(options: {
     const settings = getGameSettings();
     lastGearModeSeen = touch.gear;
     const phys = activeSpec.physics;
+    const eff = getEffectiveVehicleSpecs(activeSpec);
+    const upg = eff.upgrade;
     const mass = phys.weightKg || 1700;
-    const maxSteerRad = (phys.maxSteerDeg * Math.PI) / 180;
+    const maxSteerDegLive = clamp(upg.steeringMaxAngle || phys.maxSteerDeg || 33, 20, 58);
+    const maxSteerRad = (maxSteerDegLive * Math.PI) / 180;
+    const liveGears = clamp(upg.gearCount || phys.gears || 8, 5, 8);
+    const finalDriveScale = clamp(upg.finalDrive / DEFAULT_FINAL_DRIVE, 0.65, 1.5);
+    const liveRedlineRpm = eff.maxRpm || phys.redlineRpm;
+    const liveHorsepower = eff.horsepower || phys.horsepower;
     const halfWB = activeWheelbase * 0.5;
     const halfTrack = activeTrackWidth * 0.5;
 
@@ -793,14 +810,26 @@ export async function createOpenWorldActors(options: {
     const speedKmh = absSpeed * 3.6;
     const topForwardSpeedMs =
       (phys.topSpeedKmh / 3.6) *
+      clamp(1 / Math.pow(finalDriveScale, 0.35), 0.78, 1.18) *
+      (1 + upg.engineStage * 0.045) *
       (touch.sportMode ? 1.05 : 1.0) *
       (touch.boost ? 1.14 : 1.0);
     const topReverseSpeedMs = 19.0;
 
+    const getGearRatioFactor = (idx0: number): number => {
+      const def = DEFAULT_GEAR_RATIOS[idx0] ?? 1.0;
+      const cur = upg.gearRatios[idx0] ?? def;
+      return clamp(def / Math.max(0.25, cur), 0.45, 2.2);
+    };
+    const getLiveShiftUpKmh = (idx0: number): number => {
+      const base = AUTO_SHIFT_UP_KMH[idx0] ?? 252;
+      return clamp((base * getGearRatioFactor(idx0)) / finalDriveScale, 20, 340);
+    };
+
     let activeGearNum = 1;
     let targetGearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
     if (activeGear === 'M') {
-      activeGearNum = clamp(touch.manualGear, 1, phys.gears);
+      activeGearNum = clamp(touch.manualGear, 1, liveGears);
       targetGearLabel = String(activeGearNum);
       if (engineRunning && activeGearNum !== carState.prevGearNum) {
         if (activeGearNum > carState.prevGearNum && (speedKmh > 6 || throttleInput > 0.25)) {
@@ -817,12 +846,13 @@ export async function createOpenWorldActors(options: {
       }
     } else if (activeGear === 'D') {
       const shiftUpBoost = touch.sportMode ? 1.12 : 1.0;
-      let g = clamp(carState.autoGear, 1, phys.gears);
-      if (elapsed - carState.lastAutoShiftAt > 0.35) {
+      const shiftCooldown = clamp(upg.shiftTimeSec * 1.8, 0.16, 0.55);
+      let g = clamp(carState.autoGear, 1, liveGears);
+      if (elapsed - carState.lastAutoShiftAt > shiftCooldown) {
         while (
-          g < phys.gears &&
+          g < liveGears &&
           g - 1 < AUTO_SHIFT_UP_KMH.length &&
-          speedKmh > AUTO_SHIFT_UP_KMH[g - 1] * shiftUpBoost &&
+          speedKmh > getLiveShiftUpKmh(g - 1) * shiftUpBoost &&
           throttleInput > 0.04
         ) {
           g++;
@@ -830,7 +860,7 @@ export async function createOpenWorldActors(options: {
         while (
           g > 1 &&
           g - 2 < AUTO_SHIFT_UP_KMH.length &&
-          speedKmh < AUTO_SHIFT_UP_KMH[g - 2] * shiftUpBoost * 0.78
+          speedKmh < getLiveShiftUpKmh(g - 2) * shiftUpBoost * 0.78
         ) {
           g--;
         }
@@ -863,11 +893,15 @@ export async function createOpenWorldActors(options: {
     const boostMul = touch.boost ? 1.32 : 1.0;
     const lowRangeMul = touch.driveTrain === '4L' ? 1.55 : 1.0;
     const ratioIdx = clamp(activeGearNum - 1, 0, AUTO_GEAR_RATIOS.length - 1);
-    const gearRatio = AUTO_GEAR_RATIOS[ratioIdx];
-    const baseMaxAccel = ((phys.horsepower * 25.0) / mass) * sportMul * boostMul * lowRangeMul;
+    const liveGearNorm =
+      (upg.gearRatios[ratioIdx] ?? DEFAULT_GEAR_RATIOS[ratioIdx]) /
+      (DEFAULT_GEAR_RATIOS[ratioIdx] || 1);
+    const gearRatio = AUTO_GEAR_RATIOS[ratioIdx] * liveGearNorm * finalDriveScale;
+    const baseMaxAccel = ((liveHorsepower * 25.0) / mass) * sportMul * boostMul * lowRangeMul;
     // Weight-calibrated hydraulic brake power (lighter sports cars stop crisper, heavy cars carry momentum)
     const massBrakeFactor = clamp(Math.sqrt(1700 / mass), 0.80, 1.16);
-    const maxFootBrakeDecel = 9.2 * massBrakeFactor;
+    const brakeUpgradeMul = clamp((upg.brakeForce || 1400) / 1400, 0.72, 1.45);
+    const maxFootBrakeDecel = 9.2 * massBrakeFactor * brakeUpgradeMul;
     const clutchEngage = clamp(0.45 + absSpeed / 2.2, 0.45, 1.0);
 
     const clutchDisengaged =
@@ -907,8 +941,8 @@ export async function createOpenWorldActors(options: {
       // D or M forward gears
       const manualTopMs =
         activeGear === 'M'
-          ? topForwardSpeedMs *
-            clamp(0.22 + (activeGearNum - 1) * (0.80 / Math.max(1, phys.gears - 1)), 0.22, 1.02)
+          ? (clamp((BASE_GEAR_SPAN_KMH[ratioIdx] * getGearRatioFactor(ratioIdx)) / finalDriveScale, 32, 390) / 3.6) *
+            (1 + upg.engineStage * 0.04)
           : topForwardSpeedMs;
 
       if (carState.brakePressure > 0.02) {
@@ -1041,6 +1075,10 @@ export async function createOpenWorldActors(options: {
     let stepLatAccel = 0;
     let maxSlipObserved = 0;
 
+    const avgSuspStiffness = (upg.suspensionStiffnessFront + upg.suspensionStiffnessRear) * 0.5;
+    const tyreGripMul =
+      upg.tyreCompound === 'SEMI-SLICK' ? 1.10 : upg.tyreCompound === 'SPORT' ? 1.0 : 0.90;
+
     if (standstillHold) {
       carState.velX = 0;
       carState.velZ = 0;
@@ -1079,6 +1117,14 @@ export async function createOpenWorldActors(options: {
           stabilization: settings.car.stabilization,
           driftMode: driftRwdMode,
           rearWheelSpinFrac: carState.rearWheelSpinSlip,
+          cgHeightM: eff.cgHeightM,
+          frontWeightFrac: upg.cogLongitudinal,
+          frontCamberDeg: upg.camberFront,
+          rearCamberDeg: upg.camberRear,
+          frontOffsetM: upg.offsetFront,
+          rearOffsetM: upg.offsetRear,
+          suspStiffnessAvg: avgSuspStiffness,
+          tyreGripMul,
           surface: groundSurface,
         });
         carState.x = res.x;
@@ -1122,64 +1168,79 @@ export async function createOpenWorldActors(options: {
       dt,
     );
 
-    // 7. Balanced Real-Weight 4-Corner Suspension Spring-Damper + Pitch (Squat/Dive) + Body Roll Heave
-    const suspSoftness = clamp(mass / 1550, 0.85, 1.38);
+    // 7. Real-Time M2 CS Suspension Spring-Damper + Pitch (Squat/Dive) + Body Roll Heave
+    const stiffnessScale = clamp(avgSuspStiffness / 40000, 0.45, 2.0);
+    const travelMax = clamp((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5, 0.08, 0.38);
+    const travelNorm = travelMax / DEFAULT_TRAVEL_M;
+    const suspSoftness = clamp(mass / 1650, 0.85, 1.35) / Math.pow(stiffnessScale, 0.55);
     const weightFlingRoll = clamp(
-      carState.latAccelSmoothed * 0.0068 * suspSoftness - sideSlope * 0.85,
-      -0.105,
-      0.105,
+      carState.latAccelSmoothed * 0.0065 * suspSoftness - sideSlope * 0.85,
+      -0.105 * travelNorm,
+      0.105 * travelNorm,
     );
     const targetPitch = clamp(
-      carState.lonAccelSmoothed * 0.0062 * suspSoftness + fwdSlope * 0.92,
-      -0.095,
-      0.095,
+      carState.lonAccelSmoothed * 0.0058 * suspSoftness + fwdSlope * 0.92,
+      -0.095 * travelNorm,
+      0.095 * travelNorm,
     );
     const targetRoll = weightFlingRoll;
 
     const safeDt = clamp(dt, 0.001, 0.033);
-    const pitchStiff = 92 / suspSoftness;
-    const pitchDamp = 9.8;
+    const pitchStiff = 96 * stiffnessScale;
+    const pitchDamp = 9.8 * Math.sqrt(stiffnessScale);
     const pitchAcc = (targetPitch - carState.chassisPitch) * pitchStiff - carState.chassisPitchVel * pitchDamp;
     carState.chassisPitchVel += pitchAcc * safeDt;
-    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.115, 0.115);
+    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.125, 0.125);
 
-    const rollStiff = 86 / suspSoftness;
-    const rollDamp = 9.2;
+    const rollStiff = 90 * stiffnessScale;
+    const rollDamp = 9.2 * Math.sqrt(stiffnessScale);
     const rollAcc = (targetRoll - carState.chassisRoll) * rollStiff - carState.chassisRollVel * rollDamp;
     carState.chassisRollVel += rollAcc * safeDt;
-    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.115, 0.115);
+    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.125, 0.125);
 
     const roughnessScale =
       (groundSurface === 'gravel' ? 0.020 : groundSurface === 'grass' ? 0.015 : 0) *
       clamp(horizSpeedNow / 14, 0, 1);
     const targetBounce = clamp(
-      -Math.abs(carState.lonAccelSmoothed) * 0.0018 +
+      -Math.abs(carState.lonAccelSmoothed) * 0.0016 / stiffnessScale +
         (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.35 : 0),
-      -0.04,
-      0.04,
+      -0.045 * travelNorm,
+      0.045 * travelNorm,
     );
-    const bounceForce = (targetBounce - carState.chassisBounceY) * 62 - carState.chassisBounceVel * 9.5;
+    const bounceForce =
+      (targetBounce - carState.chassisBounceY) * (64 * stiffnessScale) -
+      carState.chassisBounceVel * (9.5 * Math.sqrt(stiffnessScale));
     carState.chassisBounceVel += bounceForce * safeDt;
     carState.chassisBounceY = clamp(
       carState.chassisBounceY + carState.chassisBounceVel * safeDt,
-      -0.075,
-      0.18,
+      -0.09,
+      0.20,
     );
 
-    // Per-wheel independent shock travel (including ground gravel/grass impacts even when coasting OFF)
+    // Per-wheel independent shock travel (respecting front/rear travel & stiffness in real time)
     for (let i = 0; i < 4; i++) {
+      const isFrontCorner = i < 2;
+      const cornerTravel = isFrontCorner ? upg.suspensionTravelFront : upg.suspensionTravelRear;
+      const cornerStiffNorm = clamp(
+        (isFrontCorner ? upg.suspensionStiffnessFront : upg.suspensionStiffnessRear) / 40000,
+        0.45,
+        2.0,
+      );
       const wheelBump =
         roughnessScale > 0
           ? Math.sin(carState.wheelRollAngle * 3.4 + i * 2.09) * roughnessScale
           : 0;
-      const targetShock = clamp(gH[i] - avgGroundY + wheelBump, -0.14, 0.14);
-      const springF = (targetShock - carState.wheelShocks[i]) * 105 - carState.wheelShockVels[i] * 13.5;
+      const maxCornerShock = clamp(cornerTravel * 0.72, 0.06, 0.28);
+      const targetShock = clamp(gH[i] - avgGroundY + wheelBump, -maxCornerShock, maxCornerShock);
+      const springF =
+        (targetShock - carState.wheelShocks[i]) * (105 * cornerStiffNorm) -
+        carState.wheelShockVels[i] * (13.5 * Math.sqrt(cornerStiffNorm));
       carState.wheelShockVels[i] += springF * safeDt;
       carState.wheelShockVels[i] = clamp(carState.wheelShockVels[i], -4, 4);
       carState.wheelShocks[i] = clamp(
         carState.wheelShocks[i] + carState.wheelShockVels[i] * safeDt,
-        -0.15,
-        0.15,
+        -maxCornerShock,
+        maxCornerShock,
       );
     }
 
@@ -1215,12 +1276,11 @@ export async function createOpenWorldActors(options: {
       dt,
     );
 
-    // 9. Engine RPM coupled to road speed + gear ratio + real rear-wheelspin cry + Instant Pedal-Release CPM Exhaust Fire
+    // 9. Engine RPM coupled to road speed + live gear ratio + final drive + rear-wheelspin
     const liveSpeedKmh = Math.abs(carState.speed) * 3.6;
     const lateralSlideActive = Math.abs(carState.lateralSpeed) > 1.45 && liveSpeedKmh > 10;
     const cornerDriftFlareActive =
       driftRwdMode && steerMagInput > 0.22 && liveSpeedKmh > 12;
-    const GEAR_SPAN_KMH = [54, 92, 134, 178, 224, 270, 310, 350];
 
     if (throttleInput > 0.14) {
       carState.recentThrottlePeak = Math.max(carState.recentThrottlePeak, throttleInput);
@@ -1245,7 +1305,7 @@ export async function createOpenWorldActors(options: {
 
       if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const atLimiter = throttleInput > 0.88 && carState.rpm > phys.redlineRpm - 210;
+        const atLimiter = throttleInput > 0.88 && carState.rpm > liveRedlineRpm - 210;
         const limiterBounce = atLimiter ? Math.sin(elapsed * 32) * 95 : 0;
         if (atLimiter && elapsed - carState.lastLimiterPopAt > 0.20) {
           carState.lastLimiterPopAt = elapsed;
@@ -1256,7 +1316,7 @@ export async function createOpenWorldActors(options: {
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          throttleInput * (phys.redlineRpm - phys.idleRpm - 180) +
+          throttleInput * (liveRedlineRpm - phys.idleRpm - 180) +
           limiterBounce;
       } else if (activeGear === 'R') {
         const revSpinKmh = throttleInput > 0.15 ? 42 * throttleInput * carState.rearWheelSpinSlip : 0;
@@ -1267,8 +1327,13 @@ export async function createOpenWorldActors(options: {
           throttleInput > 0.03 ? revFrac * 4600 + launchSlip : revFrac * 2600;
         targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
       } else if (activeGear === 'M') {
-        const gearIdx = clamp(activeGearNum - 1, 0, GEAR_SPAN_KMH.length - 1);
-        const gearTopKmh = Math.min(phys.topSpeedKmh * 1.05, GEAR_SPAN_KMH[gearIdx]);
+        const gearIdx = clamp(activeGearNum - 1, 0, BASE_GEAR_SPAN_KMH.length - 1);
+        const gearSpanScaled = clamp(
+          (BASE_GEAR_SPAN_KMH[gearIdx] * getGearRatioFactor(gearIdx)) / finalDriveScale,
+          26,
+          420,
+        );
+        const gearTopKmh = Math.min(topForwardSpeedMs * 3.6 * 1.05, gearSpanScaled);
         const wheelSpinTargetKmh =
           throttleInput > 0.12 && clutchDriveScale > 0.15 && carState.rearWheelSpinSlip > 0.08
             ? gearTopKmh *
@@ -1289,8 +1354,8 @@ export async function createOpenWorldActors(options: {
           (lateralSlideActive || cornerDriftFlareActive) && throttleInput > 0.35
             ? throttleInput * 860
             : 0;
-        const freeRevBlend = clutchDisengaged * throttleInput * (phys.redlineRpm - phys.idleRpm) * 0.7;
-        const manualSpan = (phys.redlineRpm - phys.idleRpm) * (throttleInput > 0.03 ? 1.0 : 0.86);
+        const freeRevBlend = clutchDisengaged * throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.7;
+        const manualSpan = (liveRedlineRpm - phys.idleRpm) * (throttleInput > 0.03 ? 1.0 : 0.86);
         targetRpm =
           phys.idleRpm +
           flareBoost +
@@ -1300,7 +1365,7 @@ export async function createOpenWorldActors(options: {
           freeRevBlend;
         if (
           throttleInput > 0.88 &&
-          carState.rpm > phys.redlineRpm - 200 &&
+          carState.rpm > liveRedlineRpm - 200 &&
           elapsed - carState.lastLimiterPopAt > 0.22
         ) {
           carState.lastLimiterPopAt = elapsed;
@@ -1309,12 +1374,17 @@ export async function createOpenWorldActors(options: {
           carAudioEngine.triggerShiftPop(0.92);
         }
       } else {
-        const gearIdx = clamp(activeGearNum - 1, 0, GEAR_SPAN_KMH.length - 1);
+        const gearIdx = clamp(activeGearNum - 1, 0, BASE_GEAR_SPAN_KMH.length - 1);
         const gearTopKmh =
           (activeGearNum <= AUTO_SHIFT_UP_KMH.length
-            ? AUTO_SHIFT_UP_KMH[activeGearNum - 1]
-            : phys.topSpeedKmh) * (touch.sportMode ? 1.12 : 1.0);
-        const wheelSpinSpanKmh = Math.min(gearTopKmh, GEAR_SPAN_KMH[gearIdx]);
+            ? getLiveShiftUpKmh(activeGearNum - 1)
+            : topForwardSpeedMs * 3.6) * (touch.sportMode ? 1.12 : 1.0);
+        const gearSpanScaled = clamp(
+          (BASE_GEAR_SPAN_KMH[gearIdx] * getGearRatioFactor(gearIdx)) / finalDriveScale,
+          26,
+          420,
+        );
+        const wheelSpinSpanKmh = Math.min(gearTopKmh, gearSpanScaled);
         const wheelSpinTargetKmh =
           throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.08
             ? wheelSpinSpanKmh *
@@ -1337,7 +1407,7 @@ export async function createOpenWorldActors(options: {
           (lateralSlideActive || cornerDriftFlareActive) && throttleInput > 0.35
             ? throttleInput * 820
             : 0;
-        const driveSpan = phys.redlineRpm - phys.idleRpm - 420;
+        const driveSpan = liveRedlineRpm - phys.idleRpm - 420;
         const coastConverterScale =
           throttleInput <= 0.03 ? clamp(0.42 + (liveSpeedKmh / 140) * 0.36, 0.38, 0.78) : 1.0;
         targetRpm =
@@ -1353,7 +1423,7 @@ export async function createOpenWorldActors(options: {
       const clampedTarget = clamp(
         targetRpm,
         inCatchSurge ? 200 : phys.idleRpm * 0.92,
-        phys.redlineRpm,
+        liveRedlineRpm,
       );
 
       if (throttleInput <= 0.03 && carState.rpm > clampedTarget && !inCatchSurge) {
@@ -1451,6 +1521,7 @@ export async function createOpenWorldActors(options: {
     if (activeVehicle) {
       activeVehicle.root.position.set(carState.x, avgGroundY, carState.z);
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
+      activeVehicle.applyTuningVisuals(upg);
 
       const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
       activeVehicle.applyDynamics({
@@ -1897,6 +1968,9 @@ export async function createOpenWorldActors(options: {
     },
     setActiveVehicle: mountVehicleSpec,
     whenVehicleReady: () => initialMountPromise,
+    refreshTuning: () => {
+      activeVehicle?.applyTuningVisuals(getEffectiveVehicleSpecs(activeSpec).upgrade);
+    },
     toggleIgnition,
     setIgnitionOff,
     setIgnitionRunningInstant,

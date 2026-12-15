@@ -45,7 +45,6 @@ import {
   describeCameraContext,
   isInsideSanFranciscoBounds,
   SAVED_GARAGE_CONFIG,
-  sandMixAt,
   STREET_WIDTH,
   terrainHeightAt,
 } from './worldLayout';
@@ -277,9 +276,9 @@ const AREA_MAT: Record<string, OpenWorldMaterialKey> = {
   wood: 'grass',
   pitch: 'grass',
   farm: 'grass',
-  sand: 'pathGravel',
-  playground: 'pathGravel',
-  track: 'pathGravel',
+  sand: 'grass',
+  playground: 'paving',
+  track: 'paving',
   parking: 'lot',
   plaza: 'paving',
   water: 'water',
@@ -303,9 +302,9 @@ const TINT = {
   wood: new THREE.Color(0.78, 1.0, 0.68),
   pitch: new THREE.Color(0.95, 1.35, 0.78),
   farm: new THREE.Color(1.32, 1.15, 0.78),
-  sand: new THREE.Color(1.42, 1.28, 0.98),
-  playground: new THREE.Color(1.38, 1.24, 0.94),
-  track: new THREE.Color(1.42, 0.78, 0.6),
+  sand: new THREE.Color(0.95, 1.32, 0.76),
+  playground: new THREE.Color(0.96, 0.98, 1.0),
+  track: new THREE.Color(0.88, 0.9, 0.94),
   parking: new THREE.Color(1, 1, 1),
   plaza: new THREE.Color(1, 1, 1),
   water: new THREE.Color('#4d8db0'),
@@ -1804,15 +1803,13 @@ export async function createOpenWorldState(options: {
           continue;
         }
         if (pointInShape(x, z, a.o, a.i)) {
-          if (a.k === 'parking' || a.k === 'plaza') return 'road';
-          if (a.k === 'sand' || a.k === 'playground' || a.k === 'track') return 'gravel';
+          if (a.k === 'parking' || a.k === 'plaza' || a.k === 'playground' || a.k === 'track') return 'road';
           if (a.k === 'water') return 'water';
-          if (a.k === 'grass' || a.k === 'wood' || a.k === 'pitch' || a.k === 'farm') return 'grass';
+          if (a.k === 'sand' || a.k === 'grass' || a.k === 'wood' || a.k === 'pitch' || a.k === 'farm') return 'grass';
         }
       }
     }
 
-    if (sandMixAt(x, z) > 0.25) return 'gravel';
     return 'grass';
   };
 

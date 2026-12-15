@@ -105,6 +105,14 @@ export interface BicycleSubstepInput {
   stabilization?: boolean;
   driftMode?: boolean;
   rearWheelSpinFrac?: number;
+  cgHeightM?: number;
+  frontWeightFrac?: number;
+  frontCamberDeg?: number;
+  rearCamberDeg?: number;
+  frontOffsetM?: number;
+  rearOffsetM?: number;
+  suspStiffnessAvg?: number;
+  tyreGripMul?: number;
   surface?: 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 }
 
@@ -154,6 +162,14 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     stabilization = true,
     driftMode = false,
     rearWheelSpinFrac = 0,
+    cgHeightM,
+    frontWeightFrac = 0.52,
+    frontCamberDeg = 0,
+    rearCamberDeg = 0,
+    frontOffsetM = 0,
+    rearOffsetM = 0,
+    suspStiffnessAvg = 40000,
+    tyreGripMul = 1.0,
     surface = 'road',
   } = input;
 
@@ -208,13 +224,23 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     ? mixNum(0.86, 1.0, surfaceGrip)
     : mixNum(0.68, 1.0, surfaceGrip);
 
+  // Excessive camber reduces straight-line acceleration/braking contact patch
+  const avgCamberAbs = (Math.abs(frontCamberDeg) + Math.abs(rearCamberDeg)) * 0.5;
+  const camberLonFactor = clamp(1 - Math.max(0, avgCamberAbs - 2.0) * 0.015, 0.84, 1.0);
+
   // Longitudinal acceleration: engine drive - hydraulic brake - coast/surface rolling drag - aero drag
-  let lonAccel = driveAccel * tcsCut * surfaceDriveTraction + gravSlopeAccel;
+  let lonAccel = driveAccel * tcsCut * surfaceDriveTraction * camberLonFactor + gravSlopeAccel;
   const absLockupFactor = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.84 : 1.0;
   if (brakeDecel > 0) {
     if (absFwd > 0.08) {
       const stopTaper = absFwd < 1.8 ? clamp(absFwd / 1.8, 0.35, 1.0) : 1.0;
-      lonAccel -= Math.sign(vFwd) * brakeDecel * absLockupFactor * stopTaper * mixNum(0.76, 1.0, surfaceGrip);
+      lonAccel -=
+        Math.sign(vFwd) *
+        brakeDecel *
+        absLockupFactor *
+        stopTaper *
+        camberLonFactor *
+        mixNum(0.76, 1.0, surfaceGrip);
     } else {
       lonAccel -= vFwd * 12.0;
     }
@@ -226,11 +252,27 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   }
   lonAccel -= vFwd * absFwd * 0.00044;
 
-  // Dynamic longitudinal weight transfer between front & rear axles
-  const cgHeight = massKg > 1950 ? 0.60 : 0.48;
-  const weightShift = clamp((lonAccel * cgHeight) / (9.82 * Math.max(2.0, wheelbase)), -0.30, 0.30);
-  const frontAxleLoad = clamp(0.50 - weightShift, 0.22, 0.78);
-  const rearAxleLoad = clamp(0.50 + weightShift, 0.22, 0.78);
+  // Dynamic longitudinal weight transfer between front & rear axles using real CG height & bias
+  const cgHeight =
+    typeof cgHeightM === 'number' && Number.isFinite(cgHeightM)
+      ? clamp(cgHeightM, 0.30, 0.78)
+      : massKg > 1950
+        ? 0.58
+        : 0.46;
+  const staticFrontBias = clamp(frontWeightFrac, 0.32, 0.68);
+  const weightShift = clamp((lonAccel * cgHeight) / (9.82 * Math.max(2.0, wheelbase)), -0.32, 0.32);
+  const frontAxleLoad = clamp(staticFrontBias - weightShift, 0.22, 0.78);
+  const rearAxleLoad = clamp(1 - staticFrontBias + weightShift, 0.22, 0.78);
+
+  // Camber cornering profile: negative camber up to -3.5 deg sharpens lateral bite; extreme camber scrubs grip
+  const camberLatFactor = (camberDeg: number): number => {
+    const neg = Math.max(0, -camberDeg);
+    const bite = Math.min(neg, 3.5) * 0.018;
+    const excessPenalty = Math.max(0, Math.abs(camberDeg) - 4.0) * 0.032;
+    return clamp(1 + bite - excessPenalty, 0.74, 1.08);
+  };
+  const frontCamberMul = camberLatFactor(frontCamberDeg);
+  const rearCamberMul = camberLatFactor(rearCamberDeg);
 
   // Tire friction circle & drift grip dynamics across FWD / RWD / AWD
   const brakeWashout = !abs && brakeDecel > 6.5 && absFwd > 5.0 ? 0.52 : 1.0;
@@ -240,6 +282,8 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
       : 0;
   const muF =
     (handbrakeInput ? 1.12 : driftMode ? 1.28 : 1.22) *
+    tyreGripMul *
+    frontCamberMul *
     brakeWashout *
     surfaceGrip *
     Math.sqrt(Math.max(0.32, 1 - fwdDriveUtilization * fwdDriveUtilization));
@@ -247,7 +291,7 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   // Drift Mode places power oversteer strictly on the rear tires ONLY when cornering/flicking or sliding,
   // keeping straight-line acceleration planted and front tires grippy for counter-steer.
   const isCorneringInput = steerMag > 0.14 && absFwd > 2.0;
-  const baseMuR = driftMode ? 0.96 : isAllWheel ? 1.20 : 1.16;
+  const baseMuR = (driftMode ? 0.96 : isAllWheel ? 1.20 : 1.16) * tyreGripMul * rearCamberMul;
   const rearDriveEnabled = driftMode || (!isAllWheel && !isFwdOnly);
   const rwdDriveUtilization =
     rearDriveEnabled &&
@@ -270,7 +314,7 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
           driftThermalDrop) *
           surfaceGrip,
         driftMode ? 0.26 : 0.34,
-        1.20,
+        1.26,
       );
 
   let latForceNorm = 0;
@@ -299,8 +343,12 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     const alphaF = Math.atan2(vLatF, safeV) - wheelAngleF;
     const alphaR = Math.atan2(vLatR, safeV);
 
-    const stiffnessF = driftMode ? 10.6 : 9.8;
-    const stiffnessR = handbrakeInput ? 3.4 : driftMode ? 5.1 : isDriftingNow ? 6.2 : 9.4;
+    const suspNorm = clamp(suspStiffnessAvg / 40000, 0.72, 1.35);
+    const avgOffset = (frontOffsetM + rearOffsetM) * 0.5;
+    const trackStabilityMul = clamp(1 + avgOffset * 0.9, 0.90, 1.14);
+
+    const stiffnessF = (driftMode ? 10.6 : 9.8) * (0.86 + suspNorm * 0.14);
+    const stiffnessR = (handbrakeInput ? 3.4 : driftMode ? 5.1 : isDriftingNow ? 6.2 : 9.4) * (0.86 + suspNorm * 0.14);
     const maxLatF = 9.82 * (frontAxleLoad * 2.04) * muF;
     const maxLatR = 9.82 * (rearAxleLoad * 1.96) * muR;
 
@@ -316,10 +364,10 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     latForceNorm = FyF + FyR;
 
     // Yaw torque around +Y (+right force on front axle pushes nose RIGHT => -yawRate)
-    const yawInertiaFactor = clamp(massKg / 1650, 0.85, 1.35) * 1.12;
+    const yawInertiaFactor = clamp(massKg / 1650, 0.85, 1.35) * 1.12 * trackStabilityMul;
     const selfAlignTorque = (-(FyF * halfWB) + FyR * halfWB) / yawInertiaFactor;
 
-    const stabMul = (esp && !driftMode ? 1.18 : 1.0) * (stabilization ? 1.12 : 0.92);
+    const stabMul = (esp && !driftMode ? 1.18 : 1.0) * (stabilization ? 1.12 : 0.92) * trackStabilityMul;
     const yawDampingCoef = (handbrakeInput ? 1.45 : driftMode ? 1.42 : isDriftingNow ? 1.85 : 3.65) * stabMul;
     const yawDamping = -input.yawRate * yawDampingCoef;
 

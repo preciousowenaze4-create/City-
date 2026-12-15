@@ -19,15 +19,14 @@ import type { CarUpgradePhase, OpenWorldEngine } from '../world/OpenWorldEngine'
 import {
   acquireGarageVehicle,
   addCustomVehicleByUrl,
-  ENGINE_SOUND_PACKS,
+  DEFAULT_GEAR_RATIOS,
   getCatalogVehicles,
   getEffectiveVehicleSpecs,
   getGarageInventoryState,
   getOwnedVehicles,
   removeOwnedVehicle,
-  resolveEngineProfileForVehicle,
+  resetVehicleUpgradeCategory,
   selectOwnedVehicle,
-  setVehicleEngineProfile,
   subscribeGarageVehicles,
   toggleFavoriteVehicle,
   updateVehicleUpgrade,
@@ -36,7 +35,6 @@ import {
   type VehicleBodyType,
   type VehicleOrigin,
 } from '../world/garageVehicles';
-import type { EngineSoundProfile } from '../world/vehicleCapabilities';
 import {
   getAllStoredVehicleThumbnails,
   subscribeVehicleThumbnails,
@@ -59,6 +57,9 @@ type UpgradeTabId = 'exterior' | 'tuning' | 'gearbox' | 'suspension' | 'cog';
 
 const CLASS_OPTIONS = ['ALL', 'T1', 'T2', 'T3', 'S', 'S+'] as const;
 const EXTERIOR_FINISHES = ['Original', 'Frozen Portimao', 'Carbon Black', 'Signal Yellow', 'Alpine White'] as const;
+
+const RECT_SLIDER_CLS =
+  'h-2.5 w-full cursor-pointer appearance-none border border-white/55 bg-slate-950/70 accent-white [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-6 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-[1px] [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgba(0,0,0,0.85)] [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-6 [&::-moz-range-thumb]:rounded-[1px] [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white';
 
 function NewCarOutlineIcon({ className = 'h-8 w-8 sm:h-10 sm:w-10' }: { className?: string }) {
   return (
@@ -359,7 +360,6 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   const [linkNameInput, setLinkNameInput] = useState('');
   const [linkBrandInput, setLinkBrandInput] = useState('');
   const [linkDrivetrain, setLinkDrivetrain] = useState<'RWD' | 'AWD' | 'FWD'>('RWD');
-  const [linkEngineProfile, setLinkEngineProfile] = useState<EngineSoundProfile | 'auto'>('auto');
   const [, setVersion] = useState(0);
   const [vehicleThumbs, setVehicleThumbs] = useState<Record<string, string>>(() =>
     getAllStoredVehicleThumbnails(),
@@ -455,6 +455,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       return;
     }
 
+    setActiveUpgradeTab(null);
+    engine.setShowroomUpgradeTab(null);
+
     if (mode === 'garage') {
       engine.focusGarageView(0);
       if (selectedOwnedCar?.modelUrl) {
@@ -471,6 +474,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       engine.clearShowroomCar();
     }
   }, [mode, engineRef, filteredCatalogCars.length, selectedOwnedCar?.modelUrl]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setShowroomUpgradeTab(
+      mode === 'car_upgrade' && carUpgradePhase === 'ready' ? activeUpgradeTab : null,
+    );
+  }, [mode, carUpgradePhase, activeUpgradeTab, engineRef]);
 
   // Ground-snap the focused catalog car automatically once swiping stops
   useEffect(() => {
@@ -578,43 +589,22 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       setGarageNotice('Paste a valid https:// .glb car model URL');
       return;
     }
-    const chosenProfile =
-      linkEngineProfile === 'auto'
-        ? resolveEngineProfileForVehicle({
-            name: linkNameInput,
-            brand: linkBrandInput,
-            modelUrl: trimmed,
-          })
-        : linkEngineProfile;
     const created = addCustomVehicleByUrl({
       modelUrl: trimmed,
       name: linkNameInput,
       brand: linkBrandInput,
       drivetrain: linkDrivetrain,
-      engineProfile: chosenProfile,
     });
     setLinkUrlInput('');
     setLinkNameInput('');
     setLinkBrandInput('');
-    setLinkEngineProfile('auto');
     setInlineSheet(null);
     if (mode === 'new_cars') {
       onBackToGarage();
     }
     void engineRef.current?.previewShowroomCar(created.modelUrl);
     void engineRef.current?.setActiveGarageVehicle(created);
-    setGarageNotice(
-      `${created.name} added with ${ENGINE_SOUND_PACKS[created.physics.engineProfile].label}`,
-    );
-  };
-
-  const handleChangeSelectedSound = (profile: EngineSoundProfile) => {
-    if (!selectedOwnedCar) return;
-    const updated = setVehicleEngineProfile(selectedOwnedCar.id, profile);
-    if (updated) {
-      void engineRef.current?.setActiveGarageVehicle(updated);
-      setGarageNotice(`Exhaust matched: ${ENGINE_SOUND_PACKS[profile].label}`);
-    }
+    setGarageNotice(`${created.name} added to Garage (BMW M2 CS S58 Audio)`);
   };
 
   const handleToggleUpgradeAudio = () => {
@@ -623,6 +613,25 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     setEngineMuted(nextMuted);
     carAudioEngine.setMuted(nextMuted);
   };
+
+  const cogBoxRef = useRef<HTMLDivElement>(null);
+  const [draggingCog, setDraggingCog] = useState(false);
+
+  const applyCogFromPointer = useCallback(
+    (clientX: number, clientY: number) => {
+      if (!selectedOwnedCar || !cogBoxRef.current) return;
+      const rect = cogBoxRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const normX = Math.max(0.12, Math.min(0.88, (clientX - rect.left) / rect.width));
+      const normY = Math.max(0.15, Math.min(0.85, (clientY - rect.top) / rect.height));
+      // Silhouette nose faces RIGHT: left drag biases rear (0.30), right drag biases front (0.70)
+      const cogLongitudinal = Number((0.30 + ((normX - 0.12) / 0.76) * 0.40).toFixed(2));
+      // Top is higher CG (0.85), bottom is lower CG (0.15)
+      const cogHeight = Number((0.85 - ((normY - 0.15) / 0.70) * 0.70).toFixed(2));
+      updateVehicleUpgrade(selectedOwnedCar.id, { cogLongitudinal, cogHeight });
+    },
+    [selectedOwnedCar],
+  );
 
   // Shared Import Link Modal (used across Garage, New Cars, and Car Upgrade)
   const importLinkModal = inlineSheet === 'import_link' && (
@@ -705,20 +714,11 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300 mb-1">
-                Exhaust Sound Match
+                Sound Profile
               </label>
-              <select
-                value={linkEngineProfile}
-                onChange={(e) => setLinkEngineProfile(e.target.value as EngineSoundProfile | 'auto')}
-                className="w-full rounded border border-white/20 bg-slate-950/90 px-2.5 py-1.5 text-xs text-white focus:border-[#38bdf8] focus:outline-none"
-              >
-                <option value="auto">Auto-Match Car</option>
-                {Object.values(ENGINE_SOUND_PACKS).map((pack) => (
-                  <option key={pack.id} value={pack.id}>
-                    {pack.label}
-                  </option>
-                ))}
-              </select>
+              <div className="rounded border border-white/15 bg-slate-950/90 px-2.5 py-1.5 text-xs font-semibold text-sky-300">
+                BMW M2 CS (S58 Twin-Turbo I6)
+              </div>
             </div>
           </div>
           <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
@@ -1180,222 +1180,741 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             )}
           </aside>
 
-          {/* Compact non-obstructive tuning control drawer when a bottom category is active */}
+          {/* Interactive Upgrade Panels matching IMG_6298 (COG), IMG_6299 (Suspension), IMG_6300 (Gearbox) */}
           {upgradeUiReady && activeUpgradeTab && selectedOwnedCar && upg && (
-            <div className="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 z-30 w-[268px] sm:w-[320px] rounded-sm border border-white/50 bg-slate-950/55 backdrop-blur-sm p-3 text-white shadow-xl">
-              <div className="flex items-center justify-between border-b border-white/20 pb-1.5 mb-2">
-                <span className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
-                  {activeUpgradeTab} · {selectedOwnedCar.brand} {selectedOwnedCar.name}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setActiveUpgradeTab(null)}
-                  aria-label="Close upgrade options"
-                  className="text-white/80 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {activeUpgradeTab === 'exterior' && (
-                <div className="space-y-2">
-                  <p className="text-[11px] font-bold uppercase text-white/85">Finish & Model</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {EXTERIOR_FINISHES.map((finish) => (
-                      <button
-                        key={finish}
-                        type="button"
-                        onClick={() => {
-                          updateVehicleUpgrade(selectedOwnedCar.id, { exteriorFinish: finish });
-                          setGarageNotice(`Finish: ${finish}`);
-                        }}
-                        className={`rounded-sm border px-2 py-1 font-display text-[10px] font-bold uppercase ${
-                          upg.exteriorFinish === finish
-                            ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                            : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-                        }`}
-                      >
-                        {finish}
-                      </button>
-                    ))}
+            <>
+              {/* EXTERIOR & TUNING: Left-side compact non-obstructive panel */}
+              {(activeUpgradeTab === 'exterior' || activeUpgradeTab === 'tuning') && (
+                <div className="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 z-30 w-[280px] sm:w-[330px] rounded-sm border border-white/50 bg-slate-950/65 backdrop-blur-sm p-3 text-white shadow-xl">
+                  <div className="flex items-center justify-between border-b border-white/20 pb-1.5 mb-2.5">
+                    <span className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
+                      {activeUpgradeTab} · {selectedOwnedCar.brand} {selectedOwnedCar.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveUpgradeTab(null)}
+                      aria-label="Close upgrade options"
+                      className="text-white/80 hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setInlineSheet('import_link')}
-                    className="mt-1 w-full rounded-sm border border-white/40 bg-[#135b8d] py-1.5 font-display text-[11px] font-extrabold uppercase tracking-wider text-white hover:bg-[#1972b0]"
-                  >
-                    + Import Custom .GLB Car Link
-                  </button>
-                </div>
-              )}
 
-              {activeUpgradeTab === 'tuning' && (
-                <div className="space-y-2.5 max-h-[42vh] overflow-y-auto no-scrollbar">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase text-white/85 mb-1">Engine Stage</p>
-                    <div className="grid grid-cols-4 gap-1">
-                      {([0, 1, 2, 3] as const).map((stg) => (
-                        <button
-                          key={stg}
-                          type="button"
-                          onClick={() => {
-                            updateVehicleUpgrade(selectedOwnedCar.id, { engineStage: stg });
-                            setGarageNotice(`Engine Stage ${stg === 0 ? 'Stock' : stg}`);
-                          }}
-                          className={`rounded-sm border py-1 font-display text-[10px] font-extrabold uppercase ${
-                            upg.engineStage === stg
-                              ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                              : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-                          }`}
-                        >
-                          {stg === 0 ? 'Stock' : `Stg ${stg}`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-bold uppercase text-white/85 mb-1">Matched Exhaust Sound</p>
-                    <div className="space-y-1">
-                      {Object.values(ENGINE_SOUND_PACKS).map((pack) => {
-                        const active = selectedOwnedCar.physics.engineProfile === pack.id;
-                        return (
+                  {activeUpgradeTab === 'exterior' && (
+                    <div className="space-y-2.5">
+                      <p className="text-[11px] font-bold uppercase text-white/85">Finish & Model</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {EXTERIOR_FINISHES.map((finish) => (
                           <button
-                            key={pack.id}
+                            key={finish}
                             type="button"
-                            onClick={() => handleChangeSelectedSound(pack.id)}
-                            className={`flex w-full items-center justify-between rounded-sm border px-2.5 py-1 text-left text-[11px] ${
-                              active
-                                ? 'border-[#38bdf8] bg-[#135b8d]/80 text-white'
-                                : 'border-white/25 bg-white/5 text-white/90 hover:bg-white/15'
+                            onClick={() => {
+                              updateVehicleUpgrade(selectedOwnedCar.id, { exteriorFinish: finish });
+                              setGarageNotice(`Finish: ${finish}`);
+                            }}
+                            className={`rounded-sm border px-2 py-1 font-display text-[10px] font-bold uppercase ${
+                              upg.exteriorFinish === finish
+                                ? 'border-[#38bdf8] bg-[#135b8d] text-white'
+                                : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
                             }`}
                           >
-                            <span className="font-bold">{pack.label}</span>
-                            {active && <Check className="h-3.5 w-3.5 text-[#38bdf8]" />}
+                            {finish}
                           </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInlineSheet('import_link')}
+                        className="mt-1 w-full rounded-sm border border-white/40 bg-[#135b8d] py-1.5 font-display text-[11px] font-extrabold uppercase tracking-wider text-white hover:bg-[#1972b0]"
+                      >
+                        + Import Custom .GLB Car Link
+                      </button>
+                    </div>
+                  )}
+
+                  {activeUpgradeTab === 'tuning' && (
+                    <div className="space-y-3">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase text-white/85 mb-1">
+                          Engine Stage (Live S58 Spec)
+                        </p>
+                        <div className="grid grid-cols-4 gap-1">
+                          {([0, 1, 2, 3] as const).map((stg) => (
+                            <button
+                              key={stg}
+                              type="button"
+                              onClick={() => {
+                                updateVehicleUpgrade(selectedOwnedCar.id, { engineStage: stg });
+                                setGarageNotice(`Engine Stage ${stg === 0 ? 'Stock' : stg}`);
+                              }}
+                              className={`rounded-sm border py-1 font-display text-[10px] font-extrabold uppercase ${
+                                upg.engineStage === stg
+                                  ? 'border-[#38bdf8] bg-[#135b8d] text-white'
+                                  : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
+                              }`}
+                            >
+                              {stg === 0 ? 'Stock' : `Stg ${stg}`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between font-display text-[11px] font-extrabold uppercase tracking-wide">
+                          <span>ENGINE HEIGHT:</span>
+                          <span className="tabular-nums text-white">
+                            {upg.engineHeightMm > 0 ? `+${upg.engineHeightMm}` : upg.engineHeightMm} MM
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-25}
+                          max={60}
+                          step={1}
+                          value={upg.engineHeightMm}
+                          onChange={(e) =>
+                            updateVehicleUpgrade(selectedOwnedCar.id, {
+                              engineHeightMm: Number(e.target.value),
+                            })
+                          }
+                          className={`mt-1.5 ${RECT_SLIDER_CLS}`}
+                        />
+                      </div>
+
+                      <div className="rounded-sm border border-white/20 bg-white/5 px-2.5 py-1.5">
+                        <p className="text-[10px] font-bold uppercase text-white/65">Locked Sound Profile</p>
+                        <p className="font-display text-[11px] font-extrabold uppercase tracking-wide text-sky-300">
+                          BMW M2 CS · S58 Twin-Turbo I6
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetVehicleUpgradeCategory(selectedOwnedCar, 'tuning');
+                            setGarageNotice('Engine tuning reset');
+                          }}
+                          className="rounded-sm border-2 border-[#135b8d] bg-white px-4 py-1 font-display text-xs font-extrabold uppercase tracking-wider text-slate-950 hover:brightness-95"
+                        >
+                          RESET
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* GEARBOX (IMG_6300): GEAR RATIO panel */}
+              {activeUpgradeTab === 'gearbox' && (
+                <div className="pointer-events-auto fixed inset-x-0 top-12 sm:top-16 bottom-20 sm:bottom-24 z-30 flex flex-col items-center justify-center px-3">
+                  <div className="flex max-h-full w-full max-w-[460px] flex-col rounded-sm border border-white/20 bg-slate-950/65 px-4 py-3 text-white shadow-2xl backdrop-blur-[2px]">
+                    <div className="flex items-center justify-between pb-2">
+                      <span className="w-5" />
+                      <h3 className="font-display text-base sm:text-lg font-extrabold uppercase tracking-wider text-white">
+                        GEAR RATIO:
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setActiveUpgradeTab(null)}
+                        aria-label="Close gear ratio"
+                        className="text-white/75 hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex-1 space-y-2 overflow-y-auto pr-2">
+                      {/* FINAL DRIVE */}
+                      <div className="grid grid-cols-[54px_1fr_44px_42px] items-center gap-2">
+                        <span className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wide">
+                          FINAL
+                        </span>
+                        <input
+                          type="range"
+                          min={2.2}
+                          max={4.5}
+                          step={0.01}
+                          value={upg.finalDrive}
+                          onChange={(e) =>
+                            updateVehicleUpgrade(selectedOwnedCar.id, {
+                              finalDrive: Number(e.target.value),
+                            })
+                          }
+                          className={RECT_SLIDER_CLS}
+                        />
+                        <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                          {upg.finalDrive.toFixed(2)}
+                        </span>
+                        <div className="flex items-center justify-end gap-0.5">
+                          <button
+                            type="button"
+                            aria-label="Decrease final drive"
+                            onClick={() =>
+                              updateVehicleUpgrade(selectedOwnedCar.id, {
+                                finalDrive: Number(Math.max(2.2, upg.finalDrive - 0.05).toFixed(2)),
+                              })
+                            }
+                            className="flex h-6 w-5 items-center justify-center text-white hover:text-[#38bdf8]"
+                          >
+                            <ChevronLeft className="h-4 w-4 stroke-[3]" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Increase final drive"
+                            onClick={() =>
+                              updateVehicleUpgrade(selectedOwnedCar.id, {
+                                finalDrive: Number(Math.min(4.5, upg.finalDrive + 0.05).toFixed(2)),
+                              })
+                            }
+                            className="flex h-6 w-5 items-center justify-center text-white hover:text-[#38bdf8]"
+                          >
+                            <ChevronRight className="h-4 w-4 stroke-[3]" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* #1 .. #8 GEARS */}
+                      {upg.gearRatios.map((ratio, idx) => {
+                        const activeGearSlot = idx < upg.gearCount;
+                        const updateRatio = (nextVal: number) => {
+                          const clamped = Number(Math.max(0.4, Math.min(6.5, nextVal)).toFixed(2));
+                          const nextRatios = upg.gearRatios.map((r, i) => (i === idx ? clamped : r));
+                          updateVehicleUpgrade(selectedOwnedCar.id, { gearRatios: nextRatios });
+                        };
+                        return (
+                          <div
+                            key={idx}
+                            className={`grid grid-cols-[54px_1fr_44px_42px] items-center gap-2 ${
+                              activeGearSlot ? 'opacity-100' : 'opacity-40'
+                            }`}
+                          >
+                            <span className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wide">
+                              #{idx + 1}
+                            </span>
+                            <input
+                              type="range"
+                              min={0.4}
+                              max={6.5}
+                              step={0.01}
+                              value={ratio}
+                              onChange={(e) => updateRatio(Number(e.target.value))}
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {ratio.toFixed(2)}
+                            </span>
+                            <div className="flex items-center justify-end gap-0.5">
+                              <button
+                                type="button"
+                                aria-label={`Decrease gear ${idx + 1}`}
+                                onClick={() => updateRatio(ratio - 0.05)}
+                                className="flex h-6 w-5 items-center justify-center text-white hover:text-[#38bdf8]"
+                              >
+                                <ChevronLeft className="h-4 w-4 stroke-[3]" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Increase gear ${idx + 1}`}
+                                onClick={() => updateRatio(ratio + 0.05)}
+                                className="flex h-6 w-5 items-center justify-center text-white hover:text-[#38bdf8]"
+                              >
+                                <ChevronRight className="h-4 w-4 stroke-[3]" />
+                              </button>
+                            </div>
+                          </div>
                         );
                       })}
+
+                      {/* Gear Count & Shift Time */}
+                      <div className="mt-2 grid grid-cols-2 gap-3 border-t border-white/15 pt-2">
+                        <div>
+                          <span className="block font-display text-[10px] font-bold uppercase text-white/75 mb-1">
+                            FORWARD GEARS ({upg.gearCount})
+                          </span>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[5, 6, 7, 8].map((g) => (
+                              <button
+                                key={g}
+                                type="button"
+                                onClick={() => updateVehicleUpgrade(selectedOwnedCar.id, { gearCount: g })}
+                                className={`rounded-sm border py-0.5 font-display text-[10px] font-extrabold ${
+                                  upg.gearCount === g
+                                    ? 'border-[#38bdf8] bg-[#135b8d] text-white'
+                                    : 'border-white/30 bg-white/10 text-white'
+                                }`}
+                              >
+                                {g}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="flex justify-between font-display text-[10px] font-bold uppercase text-white/75 mb-1">
+                            <span>SHIFT TIME</span>
+                            <span className="text-white tabular-nums">{upg.shiftTimeSec.toFixed(2)}S</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.08}
+                            max={0.35}
+                            step={0.01}
+                            value={upg.shiftTimeSec}
+                            onChange={(e) =>
+                              updateVehicleUpgrade(selectedOwnedCar.id, {
+                                shiftTimeSec: Number(e.target.value),
+                              })
+                            }
+                            className={RECT_SLIDER_CLS}
+                          />
+                        </div>
+                      </div>
                     </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveUpgradeTab(null);
+                        setGarageNotice('Gearbox tuning saved');
+                      }}
+                      className="min-w-[116px] rounded-sm border-2 border-[#135b8d] bg-white px-6 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
+                    >
+                      DONE
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetVehicleUpgradeCategory(selectedOwnedCar, 'gearbox');
+                        setGarageNotice(`Gearbox reset (${DEFAULT_GEAR_RATIOS.length} SPD)`);
+                      }}
+                      className="min-w-[116px] rounded-sm border-2 border-[#135b8d] bg-white px-6 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
+                    >
+                      RESET
+                    </button>
                   </div>
                 </div>
               )}
 
-              {activeUpgradeTab === 'gearbox' && (
-                <div className="space-y-2.5">
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold uppercase">
-                      <span>Forward Gears</span>
-                      <span className="text-[#38bdf8]">{upg.gearCount}</span>
-                    </div>
-                    <div className="mt-1 grid grid-cols-4 gap-1">
-                      {[5, 6, 7, 8].map((g) => (
-                        <button
-                          key={g}
-                          type="button"
-                          onClick={() => updateVehicleUpgrade(selectedOwnedCar.id, { gearCount: g })}
-                          className={`rounded-sm border py-1 font-display text-[11px] font-extrabold ${
-                            upg.gearCount === g
-                              ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                              : 'border-white/30 bg-white/10 text-white'
-                          }`}
-                        >
-                          {g} SPD
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold uppercase">
-                      <span>Shift Time</span>
-                      <span className="text-[#38bdf8]">{upg.shiftTimeSec.toFixed(2)}S</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={0.35}
-                      step={0.01}
-                      value={upg.shiftTimeSec}
-                      onChange={(e) =>
-                        updateVehicleUpgrade(selectedOwnedCar.id, {
-                          shiftTimeSec: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full accent-[#38bdf8]"
-                    />
-                  </div>
-                </div>
-              )}
-
+              {/* SUSPENSION (IMG_6299): TRAVEL, STIFFNESS, INCLINE, OFFSET, STEERING MAX ANGLE, STRUTS */}
               {activeUpgradeTab === 'suspension' && (
-                <div className="space-y-2.5">
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold uppercase">
-                      <span>Ride Height</span>
-                      <span className="text-[#38bdf8]">
-                        {upg.suspensionHeightMm > 0 ? `+${upg.suspensionHeightMm}` : upg.suspensionHeightMm} mm
-                      </span>
+                <div className="pointer-events-auto fixed inset-x-0 top-12 sm:top-16 bottom-20 sm:bottom-24 z-30 flex flex-col items-center justify-center px-3">
+                  <div className="w-full max-w-[660px] max-h-full overflow-y-auto rounded-sm border border-white/20 bg-slate-950/65 px-4 py-3 text-white shadow-2xl backdrop-blur-[2px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+                      {/* TRAVEL: FRONT / REAR */}
+                      <div>
+                        <p className="text-center font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider mb-1">
+                          TRAVEL:
+                        </p>
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-[54px_1fr_42px] items-center gap-2">
+                            <span className="font-display text-xs font-extrabold uppercase">FRONT:</span>
+                            <input
+                              type="range"
+                              min={0.08}
+                              max={0.38}
+                              step={0.01}
+                              value={upg.suspensionTravelFront}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  suspensionTravelFront: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.suspensionTravelFront.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-[54px_1fr_42px] items-center gap-2">
+                            <span className="font-display text-xs font-extrabold uppercase">REAR:</span>
+                            <input
+                              type="range"
+                              min={0.08}
+                              max={0.38}
+                              step={0.01}
+                              value={upg.suspensionTravelRear}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  suspensionTravelRear: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.suspensionTravelRear.toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* STIFFNESS: FRONT / REAR */}
+                      <div>
+                        <p className="text-center font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider mb-1">
+                          STIFFNESS:
+                        </p>
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-[1fr_52px_36px] items-center gap-1.5">
+                            <input
+                              type="range"
+                              min={15000}
+                              max={80000}
+                              step={1000}
+                              value={upg.suspensionStiffnessFront}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  suspensionStiffnessFront: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.suspensionStiffnessFront}
+                            </span>
+                            <div className="flex items-center justify-end gap-0.5">
+                              <button
+                                type="button"
+                                aria-label="Decrease front stiffness"
+                                onClick={() =>
+                                  updateVehicleUpgrade(selectedOwnedCar.id, {
+                                    suspensionStiffnessFront: Math.max(
+                                      15000,
+                                      upg.suspensionStiffnessFront - 1000,
+                                    ),
+                                  })
+                                }
+                                className="flex h-5 w-4 items-center justify-center hover:text-[#38bdf8]"
+                              >
+                                <ChevronLeft className="h-4 w-4 stroke-[3]" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Increase front stiffness"
+                                onClick={() =>
+                                  updateVehicleUpgrade(selectedOwnedCar.id, {
+                                    suspensionStiffnessFront: Math.min(
+                                      80000,
+                                      upg.suspensionStiffnessFront + 1000,
+                                    ),
+                                  })
+                                }
+                                className="flex h-5 w-4 items-center justify-center hover:text-[#38bdf8]"
+                              >
+                                <ChevronRight className="h-4 w-4 stroke-[3]" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-[1fr_52px_36px] items-center gap-1.5">
+                            <input
+                              type="range"
+                              min={15000}
+                              max={80000}
+                              step={1000}
+                              value={upg.suspensionStiffnessRear}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  suspensionStiffnessRear: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.suspensionStiffnessRear}
+                            </span>
+                            <div className="flex items-center justify-end gap-0.5">
+                              <button
+                                type="button"
+                                aria-label="Decrease rear stiffness"
+                                onClick={() =>
+                                  updateVehicleUpgrade(selectedOwnedCar.id, {
+                                    suspensionStiffnessRear: Math.max(
+                                      15000,
+                                      upg.suspensionStiffnessRear - 1000,
+                                    ),
+                                  })
+                                }
+                                className="flex h-5 w-4 items-center justify-center hover:text-[#38bdf8]"
+                              >
+                                <ChevronLeft className="h-4 w-4 stroke-[3]" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Increase rear stiffness"
+                                onClick={() =>
+                                  updateVehicleUpgrade(selectedOwnedCar.id, {
+                                    suspensionStiffnessRear: Math.min(
+                                      80000,
+                                      upg.suspensionStiffnessRear + 1000,
+                                    ),
+                                  })
+                                }
+                                className="flex h-5 w-4 items-center justify-center hover:text-[#38bdf8]"
+                              >
+                                <ChevronRight className="h-4 w-4 stroke-[3]" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* INCLINE (CAMBER): FRONT / REAR */}
+                      <div className="pt-1">
+                        <p className="text-center font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider mb-1">
+                          INCLINE:
+                        </p>
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-[54px_1fr_42px] items-center gap-2">
+                            <span className="font-display text-xs font-extrabold uppercase">FRONT:</span>
+                            <input
+                              type="range"
+                              min={-12}
+                              max={4}
+                              step={0.25}
+                              value={upg.camberFront}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  camberFront: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.camberFront.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-[54px_1fr_42px] items-center gap-2">
+                            <span className="font-display text-xs font-extrabold uppercase">REAR:</span>
+                            <input
+                              type="range"
+                              min={-12}
+                              max={4}
+                              step={0.25}
+                              value={upg.camberRear}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  camberRear: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.camberRear.toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* OFFSET: FRONT / REAR */}
+                      <div className="pt-1">
+                        <p className="text-center font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider mb-1">
+                          OFFSET:
+                        </p>
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-[1fr_42px] items-center gap-2">
+                            <input
+                              type="range"
+                              min={-0.08}
+                              max={0.14}
+                              step={0.005}
+                              value={upg.offsetFront}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  offsetFront: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.offsetFront.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-[1fr_42px] items-center gap-2">
+                            <input
+                              type="range"
+                              min={-0.08}
+                              max={0.14}
+                              step={0.005}
+                              value={upg.offsetRear}
+                              onChange={(e) =>
+                                updateVehicleUpgrade(selectedOwnedCar.id, {
+                                  offsetRear: Number(e.target.value),
+                                })
+                              }
+                              className={RECT_SLIDER_CLS}
+                            />
+                            <span className="text-right font-display text-xs sm:text-sm font-extrabold tabular-nums">
+                              {upg.offsetRear.toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <input
-                      type="range"
-                      min={-30}
-                      max={30}
-                      step={5}
-                      value={upg.suspensionHeightMm}
-                      onChange={(e) =>
-                        updateVehicleUpgrade(selectedOwnedCar.id, {
-                          suspensionHeightMm: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full accent-[#38bdf8]"
-                    />
+
+                    {/* STEERING MAX ANGLE & STRUTS VISIBILITY */}
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-2">
+                      <div className="flex flex-1 min-w-[230px] items-center gap-2.5">
+                        <span className="font-display text-[11px] sm:text-xs font-extrabold uppercase leading-tight">
+                          STEERING<br />MAX ANGLE:
+                        </span>
+                        <input
+                          type="range"
+                          min={24}
+                          max={55}
+                          step={1}
+                          value={upg.steeringMaxAngle}
+                          onChange={(e) =>
+                            updateVehicleUpgrade(selectedOwnedCar.id, {
+                              steeringMaxAngle: Number(e.target.value),
+                            })
+                          }
+                          className={`flex-1 ${RECT_SLIDER_CLS}`}
+                        />
+                        <span className="w-7 text-right font-display text-sm font-extrabold tabular-nums">
+                          {upg.steeringMaxAngle}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateVehicleUpgrade(selectedOwnedCar.id, {
+                            showSuspensionStruts: !upg.showSuspensionStruts,
+                          })
+                        }
+                        className={`rounded-sm border px-3 py-1 font-display text-[11px] font-extrabold uppercase tracking-wider transition-colors ${
+                          upg.showSuspensionStruts
+                            ? 'border-[#38bdf8] bg-[#135b8d] text-white'
+                            : 'border-white/40 bg-white/10 text-white/80 hover:bg-white/20'
+                        }`}
+                      >
+                        STRUTS: {upg.showSuspensionStruts ? 'VISIBLE' : 'HIDDEN'}
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold uppercase">
-                      <span>Brake Force</span>
-                      <span className="text-[#38bdf8]">{upg.brakeForce}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1000}
-                      max={2000}
-                      step={50}
-                      value={upg.brakeForce}
-                      onChange={(e) =>
-                        updateVehicleUpgrade(selectedOwnedCar.id, {
-                          brakeForce: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full accent-[#38bdf8]"
-                    />
+
+                  <div className="mt-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveUpgradeTab(null);
+                        setGarageNotice('Suspension setup saved');
+                      }}
+                      className="min-w-[116px] rounded-sm border-2 border-[#135b8d] bg-white px-6 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
+                    >
+                      SAVE
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetVehicleUpgradeCategory(selectedOwnedCar, 'suspension');
+                        setGarageNotice('Suspension reset to factory M2 CS');
+                      }}
+                      className="min-w-[116px] rounded-sm border-2 border-[#135b8d] bg-white px-6 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
+                    >
+                      RESET
+                    </button>
                   </div>
                 </div>
               )}
 
+              {/* COG (IMG_6298): CENTER OF GRAVITY (TOUCH&DRAG) + RESET */}
               {activeUpgradeTab === 'cog' && (
-                <div className="space-y-2.5">
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold uppercase">
-                      <span>Weight Bias (Front/Rear)</span>
-                      <span className="text-[#38bdf8]">
-                        {upg.cogBias}% / {100 - upg.cogBias}%
-                      </span>
+                <>
+                  <div className="pointer-events-auto fixed right-3 sm:right-6 bottom-24 sm:bottom-28 z-30 w-[236px] sm:w-[272px] rounded-sm border border-white/25 bg-slate-950/65 p-3 text-white shadow-2xl backdrop-blur-[2px]">
+                    <div className="flex items-start justify-between">
+                      <span className="w-4" />
+                      <div className="text-center leading-tight">
+                        <p className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider">
+                          CENTER OF GRAVITY:
+                        </p>
+                        <p className="font-display text-[11px] font-bold uppercase tracking-wider text-white/85">
+                          (TOUCH&amp;DRAG)
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveUpgradeTab(null)}
+                        aria-label="Close center of gravity"
+                        className="text-white/75 hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
-                    <input
-                      type="range"
-                      min={35}
-                      max={65}
-                      step={1}
-                      value={upg.cogBias}
-                      onChange={(e) =>
-                        updateVehicleUpgrade(selectedOwnedCar.id, {
-                          cogBias: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full accent-[#38bdf8]"
-                    />
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-bold uppercase text-white/85 mb-1">Tyre Compound</p>
-                    <div className="grid grid-cols-3 gap-1">
+
+                    {/* Touch & Drag Car Silhouette Area */}
+                    <div
+                      ref={cogBoxRef}
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        setDraggingCog(true);
+                        applyCogFromPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (!draggingCog) return;
+                        applyCogFromPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerUp={(e) => {
+                        if (draggingCog) {
+                          setDraggingCog(false);
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          }
+                        }
+                      }}
+                      onPointerCancel={() => setDraggingCog(false)}
+                      className="relative mt-2 h-[96px] sm:h-[110px] w-full cursor-grab touch-none select-none active:cursor-grabbing"
+                    >
+                      {/* Clean white BMW coupe side silhouette */}
+                      <svg
+                        viewBox="0 0 240 100"
+                        fill="none"
+                        className="h-full w-full pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M22 66L24 52L34 45L60 30C78 21 106 20 132 25L168 38L206 44C215 46 220 53 220 62L216 70H194C194 59 185 51 174 51C163 51 154 59 154 70H86C86 59 77 51 66 51C55 51 46 59 46 70H26L22 66Z"
+                          fill="#ffffff"
+                        />
+                        <path
+                          d="M66 34L86 26H122L148 37H66V34Z"
+                          fill="#1e293b"
+                          opacity="0.35"
+                        />
+                        <circle cx="66" cy="70" r="15" stroke="#ffffff" strokeWidth="3.2" fill="#0f172a" />
+                        <circle cx="66" cy="70" r="7" stroke="#ffffff" strokeWidth="1.8" />
+                        <circle cx="174" cy="70" r="15" stroke="#ffffff" strokeWidth="3.2" fill="#0f172a" />
+                        <circle cx="174" cy="70" r="7" stroke="#ffffff" strokeWidth="1.8" />
+                      </svg>
+
+                      {/* Blue-ringed draggable CG dot */}
+                      {(() => {
+                        const dotLeftPct =
+                          (0.12 + ((upg.cogLongitudinal - 0.3) / 0.4) * 0.76) * 100;
+                        const dotTopPct =
+                          (0.85 - ((upg.cogHeight - 0.15) / 0.7) * 0.7) * 100;
+                        return (
+                          <div
+                            style={{
+                              left: `${Math.max(10, Math.min(90, dotLeftPct))}%`,
+                              top: `${Math.max(12, Math.min(86, dotTopPct))}%`,
+                            }}
+                            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-6 w-6 rounded-full border-[2.5px] border-[#0284c7] bg-slate-500/70 shadow-[0_0_8px_rgba(2,132,199,0.85)]"
+                          />
+                        );
+                      })()}
+                    </div>
+
+                    <div className="mt-1 flex items-center justify-between font-display text-[10px] font-bold uppercase text-white/85 tabular-nums">
+                      <span>
+                        F/R: {Math.round(upg.cogLongitudinal * 100)}% /{' '}
+                        {100 - Math.round(upg.cogLongitudinal * 100)}%
+                      </span>
+                      <span>CGH: {eff?.cgHeightM.toFixed(2)}M</span>
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-3 gap-1">
                       {(['TOURING', 'SPORT', 'SEMI-SLICK'] as TyreCompound[]).map((compound) => (
                         <button
                           key={compound}
@@ -1403,7 +1922,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                           onClick={() =>
                             updateVehicleUpgrade(selectedOwnedCar.id, { tyreCompound: compound })
                           }
-                          className={`rounded-sm border py-1 font-display text-[10px] font-extrabold uppercase ${
+                          className={`rounded-sm border py-0.5 font-display text-[9px] font-extrabold uppercase ${
                             upg.tyreCompound === compound
                               ? 'border-[#38bdf8] bg-[#135b8d] text-white'
                               : 'border-white/30 bg-white/10 text-white'
@@ -1414,9 +1933,23 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                       ))}
                     </div>
                   </div>
-                </div>
+
+                  {/* Bottom-center white RESET button matching IMG_6298 */}
+                  <div className="pointer-events-none fixed inset-x-0 bottom-20 sm:bottom-24 z-30 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetVehicleUpgradeCategory(selectedOwnedCar, 'cog');
+                        setGarageNotice('Center of gravity reset (52% / 48%)');
+                      }}
+                      className="pointer-events-auto min-w-[132px] rounded-sm border-2 border-[#135b8d] bg-white px-7 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
+                    >
+                      RESET
+                    </button>
+                  </div>
+                </>
               )}
-            </div>
+            </>
           )}
 
           {/* Bottom 5 Thin-Line Upgrade Category Icons directly over the garage floor matching reference */}
@@ -1699,8 +2232,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </div>
             <div className="mt-4 space-y-3 text-sm text-slate-200">
               <p className="text-xs sm:text-sm text-slate-300">
-                Browse showroom models or import any custom .glb car link with its own matched
-                engine exhaust sound.
+                Browse showroom models or import any custom .glb car link into your garage.
               </p>
               <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
                 <button

@@ -395,306 +395,48 @@ function makeTwinTurbo(overrides?: Partial<NonNullable<EngineWorkletConfig['turb
   };
 }
 
-export function buildWorkletConfigForProfile(profile: EngineSoundProfile): {
+export function buildWorkletConfigForProfile(_profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6'): {
   worklet: EngineWorkletConfig;
   mixer: MixerProfileSpec;
 } {
-  switch (profile) {
-    case 'bmw_m2_cs_s58_i6':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x5802,
-          redlineRpm: 7200,
-          firingOrder: [1, 5, 3, 6, 2, 4],
-          bankBFirstCylinder: 4, // twin-scroll 3+3 divided manifold
-          bankB: { gain: 0.92, timingDeg: 1.5 },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.00255, feedback: 0.22, lpHz: 4400 },
-            headerB: { delayS: 0.00278, feedback: 0.22, lpHz: 4400 },
-            main: { delayS: 0.0069, feedback: 0.20, lpHz: 2300 },
-            flapOpenRpm: [2600, 4800],
-            lowpass: { baseHz: 680, perRpmHz: 0.56, loadMin: 0.52, maxHz: 6800, q: 0.72 },
-          },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4200, fullRpm: 7000, level: 0.17 },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
-          turbo: makeTwinTurbo({
-            spoolRpm: [2000, 4200],
-            whine: { hzLo: 2300, hzHi: 4900, h2: 0.20, level: 0.020, loadMin: 0.25 },
-            bov: { ...makeTwinTurbo().bov, level: 0.020 },
-          }),
-        },
-        mixer: {
-          exhaust: 1.15,
-          intake: 0.80,
-          mech: 0.52,
-          drive: 0.95,
-          width: 0.92,
-          bodyHz: 132,
-          bodyGainDb: 3.4,
-          lowShelf: { hz: 115, gainDb: 2.5 },
-          highShelf: { hz: 3600, gainDb: 0.4 },
-          lowpassHz: 11000,
-          outputGain: 1.05,
-        },
-      };
-
-    case 'v8_amg':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x4008,
-          redlineRpm: 7000,
-          firingOrder: [1, 5, 4, 8, 6, 3, 7, 2],
-          bankBFirstCylinder: 5,
-          imbalance: { timingDeg: 2.8, gainLo: 0.12, gainHi: 0.06 },
-          bankB: { gain: 0.86, timingDeg: 4.0 },
-          lump: { rho: 0.87, sigmaLo: 0.068, sigmaHi: 0.018, fadeRpm: [1100, 3000] },
-          pulse: {
-            ...BASE_WORKLET_TEMPLATE.pulse,
-            rpmGainHi: 1.28,
-          },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0032, feedback: 0.24, lpHz: 3900 },
-            headerB: { delayS: 0.00365, feedback: 0.24, lpHz: 3900 },
-            main: { delayS: 0.0078, feedback: 0.22, lpHz: 2050 },
-            flapOpenRpm: [2200, 4400],
-            lowpass: { baseHz: 560, perRpmHz: 0.48, loadMin: 0.52, maxHz: 5800, q: 0.72 },
-          },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4600, fullRpm: 6900, level: 0.14 },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [8, 12, 16] },
-          turbo: makeTwinTurbo({
-            spoolRpm: [1900, 4000],
-            whine: { hzLo: 2000, hzHi: 4500, h2: 0.18, level: 0.016, loadMin: 0.25 },
-          }),
-        },
-        mixer: {
-          exhaust: 1.24,
-          intake: 0.74,
-          mech: 0.50,
-          drive: 1.05,
-          width: 0.96,
-          bodyHz: 105,
-          bodyGainDb: 4.2,
-          lowShelf: { hz: 98, gainDb: 3.6 },
-          highShelf: { hz: 3200, gainDb: -0.5 },
-          lowpassHz: 10000,
-          outputGain: 1.08,
-        },
-      };
-
-    case 'v10_huracan':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x5210,
-          redlineRpm: 8500,
-          firingOrder: [1, 6, 5, 10, 2, 7, 3, 8, 4, 9],
-          firingIntervalsDeg: [54, 90, 54, 90, 54, 90, 54, 90, 54, 90],
-          bankBFirstCylinder: 6,
-          imbalance: { timingDeg: 1.6, gainLo: 0.09, gainHi: 0.04 },
-          bankB: { gain: 0.90, timingDeg: 1.6 },
-          lump: { rho: 0.85, sigmaLo: 0.042, sigmaHi: 0.012, fadeRpm: [1300, 3200] },
-          pulse: {
-            ...BASE_WORKLET_TEMPLATE.pulse,
-            decayFracLo: 0.30,
-            decayFracHi: 0.20,
-            decayMinS: 0.00034,
-            rpmGainHi: 1.42,
-          },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.00215, feedback: 0.24, lpHz: 5200 },
-            headerB: { delayS: 0.00232, feedback: 0.24, lpHz: 5200 },
-            main: { delayS: 0.0054, feedback: 0.20, lpHz: 2700 },
-            flapOpenRpm: [3200, 5600],
-            lowpass: { baseHz: 800, perRpmHz: 0.62, loadMin: 0.50, maxHz: 8000, q: 0.7 },
-          },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5400, fullRpm: 8300, drive: 3.1, level: 0.21, lpHz: 7800 },
-          intake: {
-            ...BASE_WORKLET_TEMPLATE.intake,
-            howl: { hzLo: 1020, hzHi: 1380, q: 2.0, gain: 0.72 },
-            gain: 0.62,
-          },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [5, 10, 15] },
-          turbo: null,
-        },
-        mixer: {
-          exhaust: 1.15,
-          intake: 0.90,
-          mech: 0.58,
-          drive: 0.96,
-          width: 0.98,
-          bodyHz: 158,
-          bodyGainDb: 2.8,
-          lowShelf: { hz: 130, gainDb: 1.8 },
-          highShelf: { hz: 3800, gainDb: 1.4 },
-          lowpassHz: 13500,
-          outputGain: 1.06,
-        },
-      };
-
-    case 'v6_gtr':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x3806,
-          redlineRpm: 7100,
-          firingOrder: [1, 2, 3, 4, 5, 6],
-          bankBFirstCylinder: 4,
-          bankB: { gain: 0.89, timingDeg: 2.0 },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0027, feedback: 0.22, lpHz: 4300 },
-            headerB: { delayS: 0.00295, feedback: 0.22, lpHz: 4300 },
-            main: { delayS: 0.0068, feedback: 0.20, lpHz: 2200 },
-            flapOpenRpm: [2800, 5000],
-            lowpass: { baseHz: 620, perRpmHz: 0.52, loadMin: 0.52, maxHz: 6400, q: 0.7 },
-          },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
-          turbo: makeTwinTurbo({
-            spoolRpm: [2100, 4300],
-            whine: { hzLo: 2400, hzHi: 5500, h2: 0.24, level: 0.028, loadMin: 0.22 },
-            bov: { ...makeTwinTurbo().bov, level: 0.032, flutterHz: 28 },
-          }),
-        },
-        mixer: {
-          exhaust: 1.15,
-          intake: 0.86,
-          mech: 0.54,
-          drive: 0.96,
-          width: 0.92,
-          bodyHz: 122,
-          bodyGainDb: 3.5,
-          lowShelf: { hz: 112, gainDb: 2.5 },
-          highShelf: { hz: 3400, gainDb: 0.3 },
-          lowpassHz: 10800,
-          outputGain: 1.05,
-        },
-      };
-
-    case 'i4_turbo':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x2004,
-          redlineRpm: 6800,
-          firingOrder: [1, 3, 4, 2],
-          bankBFirstCylinder: 3,
-          bankB: { gain: 0.96, timingDeg: 0.8 },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0024, feedback: 0.20, lpHz: 4100 },
-            headerB: { delayS: 0.00255, feedback: 0.20, lpHz: 4100 },
-            main: { delayS: 0.0061, feedback: 0.18, lpHz: 2250 },
-            flapOpenRpm: [2900, 5000],
-            lowpass: { baseHz: 630, perRpmHz: 0.50, loadMin: 0.52, maxHz: 6000, q: 0.7 },
-          },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 6, 8, 12] },
-          turbo: makeTwinTurbo({
-            spoolRpm: [1900, 4100],
-            whine: { hzLo: 2300, hzHi: 5200, h2: 0.22, level: 0.026, loadMin: 0.22 },
-            bov: { ...makeTwinTurbo().bov, level: 0.030 },
-          }),
-        },
-        mixer: {
-          exhaust: 1.12,
-          intake: 0.84,
-          mech: 0.52,
-          drive: 0.92,
-          width: 0.88,
-          bodyHz: 138,
-          bodyGainDb: 3.2,
-          lowShelf: { hz: 120, gainDb: 2.2 },
-          highShelf: { hz: 3400, gainDb: 0 },
-          lowpassHz: 10500,
-          outputGain: 1.05,
-        },
-      };
-
-    case 'flat6_gt':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x0911,
-          redlineRpm: 7400,
-          firingOrder: [1, 6, 2, 4, 3, 5],
-          bankBFirstCylinder: 4,
-          imbalance: { timingDeg: 2.2, gainLo: 0.11, gainHi: 0.06 },
-          bankB: { gain: 0.88, timingDeg: 2.6 },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0024, feedback: 0.24, lpHz: 4600 },
-            headerB: { delayS: 0.0026, feedback: 0.24, lpHz: 4600 },
-            main: { delayS: 0.0062, feedback: 0.19, lpHz: 2400 },
-            flapOpenRpm: [3000, 5500],
-            lowpass: { baseHz: 720, perRpmHz: 0.56, loadMin: 0.50, maxHz: 7400, q: 0.7 },
-          },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5000, fullRpm: 7350, drive: 3.0, level: 0.19, lpHz: 7200 },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
-          turbo: null,
-        },
-        mixer: {
-          exhaust: 1.15,
-          intake: 0.86,
-          mech: 0.56,
-          drive: 0.94,
-          width: 0.95,
-          bodyHz: 148,
-          bodyGainDb: 3.0,
-          lowShelf: { hz: 120, gainDb: 2.0 },
-          highShelf: { hz: 3500, gainDb: 0.8 },
-          lowpassHz: 12500,
-          outputGain: 1.05,
-        },
-      };
-
-    case 'v8_supercharged':
-      return {
-        worklet: {
-          ...BASE_WORKLET_TEMPLATE,
-          seed: 0x6208,
-          redlineRpm: 6500,
-          firingOrder: [1, 8, 4, 3, 6, 5, 7, 2],
-          bankBFirstCylinder: 5,
-          imbalance: { timingDeg: 3.2, gainLo: 0.14, gainHi: 0.07 },
-          bankB: { gain: 0.84, timingDeg: 4.2 },
-          lump: { rho: 0.88, sigmaLo: 0.075, sigmaHi: 0.022, fadeRpm: [1050, 2900] },
-          exhaust: {
-            ...BASE_WORKLET_TEMPLATE.exhaust,
-            headerA: { delayS: 0.0034, feedback: 0.25, lpHz: 3800 },
-            headerB: { delayS: 0.00385, feedback: 0.25, lpHz: 3800 },
-            main: { delayS: 0.0082, feedback: 0.22, lpHz: 1900 },
-            flapOpenRpm: [2100, 4200],
-            lowpass: { baseHz: 520, perRpmHz: 0.46, loadMin: 0.52, maxHz: 5400, q: 0.72 },
-          },
-          rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4500, fullRpm: 6450, level: 0.14 },
-          mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [8, 12, 16] },
-          turbo: null,
-          supercharger: {
-            hzLo: 1100,
-            hzHi: 4800,
-            level: 0.024,
-            loadMin: 0.28,
-          },
-        },
-        mixer: {
-          exhaust: 1.24,
-          intake: 0.76,
-          mech: 0.60,
-          drive: 1.08,
-          width: 0.96,
-          bodyHz: 98,
-          bodyGainDb: 4.5,
-          lowShelf: { hz: 92, gainDb: 4.0 },
-          highShelf: { hz: 3200, gainDb: 0.5 },
-          lowpassHz: 10200,
-          outputGain: 1.08,
-        },
-      };
-  }
+  return {
+    worklet: {
+      ...BASE_WORKLET_TEMPLATE,
+      seed: 0x5802,
+      redlineRpm: 7200,
+      firingOrder: [1, 5, 3, 6, 2, 4],
+      bankBFirstCylinder: 4, // twin-scroll 3+3 divided manifold
+      bankB: { gain: 0.92, timingDeg: 1.5 },
+      exhaust: {
+        ...BASE_WORKLET_TEMPLATE.exhaust,
+        headerA: { delayS: 0.00255, feedback: 0.22, lpHz: 4400 },
+        headerB: { delayS: 0.00278, feedback: 0.22, lpHz: 4400 },
+        main: { delayS: 0.0069, feedback: 0.20, lpHz: 2300 },
+        flapOpenRpm: [2600, 4800],
+        lowpass: { baseHz: 680, perRpmHz: 0.56, loadMin: 0.52, maxHz: 6800, q: 0.72 },
+      },
+      rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 4200, fullRpm: 7000, level: 0.17 },
+      mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 9, 12, 18] },
+      turbo: makeTwinTurbo({
+        spoolRpm: [2000, 4200],
+        whine: { hzLo: 2300, hzHi: 4900, h2: 0.20, level: 0.020, loadMin: 0.25 },
+        bov: { ...makeTwinTurbo().bov, level: 0.020 },
+      }),
+    },
+    mixer: {
+      exhaust: 1.15,
+      intake: 0.80,
+      mech: 0.52,
+      drive: 0.95,
+      width: 0.92,
+      bodyHz: 132,
+      bodyGainDb: 3.4,
+      lowShelf: { hz: 115, gainDb: 2.5 },
+      highShelf: { hz: 3600, gainDb: 0.4 },
+      lowpassHz: 11000,
+      outputGain: 1.05,
+    },
+  };
 }
 
 

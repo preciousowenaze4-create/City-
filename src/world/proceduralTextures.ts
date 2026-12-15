@@ -377,26 +377,15 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   };
   pitLaneImg.src = '/models/textures/asphalt_pit_lane_diff_1k.jpg';
 
-  // 6c. Sun-Baked Dry Sand Terrain (Wind-rippled desert sand & warm ochre grit)
+  // 6c. Clean Coastal Stone & Turf Texture (sand/grit stripped)
   const sdCanvas = document.createElement('canvas');
   sdCanvas.width = 512;
   sdCanvas.height = 512;
   const sdCtx = sdCanvas.getContext('2d')!;
-  sdCtx.fillStyle = '#d8b778';
+  sdCtx.fillStyle = '#4e7844';
   sdCtx.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y += 8) {
-    const shade = (y / 8) % 2 === 0 ? 'rgba(246, 224, 178, 0.16)' : 'rgba(156, 122, 74, 0.14)';
-    sdCtx.fillStyle = shade;
-    sdCtx.fillRect(0, y, 512, 4);
-  }
-  for (let i = 0; i < 36000; i++) {
-    const mod = (i * 23) % 5;
-    sdCtx.fillStyle =
-      mod === 0
-        ? 'rgba(255, 240, 208, 0.18)'
-        : mod === 1
-          ? 'rgba(138, 102, 58, 0.14)'
-          : 'rgba(196, 162, 106, 0.12)';
+  for (let i = 0; i < 18000; i++) {
+    sdCtx.fillStyle = i % 2 === 0 ? 'rgba(116, 168, 86, 0.12)' : 'rgba(42, 72, 36, 0.12)';
     sdCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 2);
   }
   const drySandTerrain = finalizeTexture(sdCanvas, anisotropy, 1100, 1100);
@@ -434,25 +423,16 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const iceSnowTerrain = finalizeTexture(icCanvas, anisotropy, 1100, 1100);
   all.push(iceSnowTerrain);
 
-  // 7. Rainy Season Mud & Wet Earth Texture
+  // 7. Clean Slate Ground Texture (mud & dirt stripped)
   const wvCanvas = document.createElement('canvas');
   wvCanvas.width = 512;
   wvCanvas.height = 512;
   const wvCtx = wvCanvas.getContext('2d')!;
-  wvCtx.fillStyle = '#3c3125';
+  wvCtx.fillStyle = '#475569';
   wvCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 16000; i++) {
-    wvCtx.fillStyle =
-      i % 4 === 0 ? '#2b2219' : i % 4 === 1 ? '#4b3d2d' : 'rgba(54, 72, 44, 0.45)';
-    wvCtx.fillRect((i * 5413) % 512, (i * 9377) % 512, 3, 3);
-  }
-  for (let p = 0; p < 14; p++) {
-    const px = (p * 137 + 40) % 440;
-    const py = (p * 223 + 40) % 440;
-    wvCtx.fillStyle = 'rgba(72, 92, 110, 0.48)';
-    wvCtx.beginPath();
-    wvCtx.ellipse(px, py, 24 + (p % 18), 14 + (p % 12), p * 0.6, 0, Math.PI * 2);
-    wvCtx.fill();
+  for (let i = 0; i < 8000; i++) {
+    wvCtx.fillStyle = i % 2 === 0 ? 'rgba(100, 116, 139, 0.14)' : 'rgba(30, 41, 59, 0.14)';
+    wvCtx.fillRect((i * 5413) % 512, (i * 9377) % 512, 2, 2);
   }
   const wetVillageGround = finalizeTexture(wvCanvas, anisotropy, 14, 14);
   all.push(wetVillageGround);

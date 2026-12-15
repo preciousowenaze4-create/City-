@@ -689,6 +689,15 @@ async function parseAndBakeTemplate(
         }
       }
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const matNames = mats.map((m) => (m?.name || '').toLowerCase()).join('|');
+      const fullName = getHierarchicalName(mesh);
+      const isGarageClutterOrDirt =
+        spec.dedupeKey === 'cpm_garage' &&
+        (/garage_grime|dumpster|pallet|crate|barrel|cone|tirestack|mulch|grime|tiremarks|oil|cracks|cardboard|drum_/i.test(
+          fullName,
+        ) ||
+          /grime|mulch|tiremarks|oil|cracks|dumpster|cardboard|drum_/i.test(matNames));
+
       for (let i = 0; i < mats.length; i++) {
         if (mats[i]) {
           sanitizeAndCollectMaterial(
@@ -701,13 +710,19 @@ async function parseAndBakeTemplate(
           );
         }
       }
-      const fullName = getHierarchicalName(mesh);
       const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement/i.test(
         fullName,
       );
       const maxHoriz = Math.max(size.x, size.z);
-      mesh.castShadow = !isSoftwareGl && !isMobile && !isGroundOrRoad && size.y >= 1.8 && maxHoriz < 140;
-      mesh.receiveShadow = true;
+      mesh.visible = !isGarageClutterOrDirt;
+      mesh.castShadow =
+        !isGarageClutterOrDirt &&
+        !isSoftwareGl &&
+        !isMobile &&
+        !isGroundOrRoad &&
+        size.y >= 1.8 &&
+        maxHoriz < 140;
+      mesh.receiveShadow = !isGarageClutterOrDirt;
     });
 
     return {

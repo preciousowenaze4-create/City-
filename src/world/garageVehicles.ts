@@ -11,15 +11,33 @@ export type TyreCompound = 'TOURING' | 'SPORT' | 'SEMI-SLICK';
 
 export interface VehicleUpgradeConfig {
   engineStage: 0 | 1 | 2 | 3;
+  engineHeightMm: number;
   gearCount: number;
   shiftTimeSec: number;
+  finalDrive: number;
+  gearRatios: number[];
   brakeForce: number;
-  suspensionHeightMm: number;
-  suspensionStiffness: number;
-  cogBias: number;
+  suspensionTravelFront: number;
+  suspensionTravelRear: number;
+  suspensionStiffnessFront: number;
+  suspensionStiffnessRear: number;
+  camberFront: number;
+  camberRear: number;
+  offsetFront: number;
+  offsetRear: number;
+  steeringMaxAngle: number;
+  showSuspensionStruts: boolean;
+  cogLongitudinal: number;
+  cogHeight: number;
   tyreCompound: TyreCompound;
   exteriorFinish: string;
 }
+
+export const DEFAULT_GEAR_RATIOS: readonly number[] = [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.87, 0.72];
+export const DEFAULT_FINAL_DRIVE = 3.27;
+export const DEFAULT_TRAVEL_M = 0.22;
+export const DEFAULT_STIFFNESS = 40000;
+export const DEFAULT_STEER_DEG = 33;
 
 export interface GarageVehicleSpec {
   id: string;
@@ -83,8 +101,8 @@ function makeClipSet(
 export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta> = {
   bmw_m2_cs_s58_i6: {
     id: 'bmw_m2_cs_s58_i6',
-    label: 'BMW M Twin-Turbo I6',
-    shortDesc: '3.0L S58/S55 Inline-6 Exhaust',
+    label: 'BMW M2 CS (S58 Twin-Turbo I6)',
+    shortDesc: 'Authentic 3.0L S58 Inline-6 Exhaust & Valvetronic',
     idleRpm: 780,
     redlineRpm: 7200,
     clips: makeClipSet(
@@ -100,156 +118,15 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       [1800, 2600, 3600, 4800, 6200],
     ),
   },
-  v8_amg: {
-    id: 'v8_amg',
-    label: 'AMG Biturbo V8',
-    shortDesc: '4.0L Twin-Turbo V8 Bark',
-    idleRpm: 720,
-    redlineRpm: 7000,
-    clips: makeClipSet(
-      'v8_amg',
-      {
-        idle: 720,
-        onLow: 2300,
-        onHigh: 5000,
-        offLow: 1700,
-        offHigh: 4800,
-      },
-      [1600, 2300, 3100, 4000, 5000, 6000, 6900],
-      [1700, 2600, 3600, 4800, 6200],
-    ),
-  },
-  v10_huracan: {
-    id: 'v10_huracan',
-    label: 'Exotic 5.2L V10',
-    shortDesc: 'High-Revving Naturally Aspirated V10',
-    idleRpm: 880,
-    redlineRpm: 8500,
-    clips: makeClipSet(
-      'v10_huracan',
-      {
-        idle: 880,
-        onLow: 3000,
-        onHigh: 6000,
-        offLow: 2600,
-        offHigh: 6200,
-      },
-      [2000, 3000, 4000, 5000, 6000, 7000, 8100],
-      [2600, 3600, 4800, 6200, 7400],
-    ),
-  },
-  v6_gtr: {
-    id: 'v6_gtr',
-    label: 'GT-R Twin-Turbo V6',
-    shortDesc: '3.8L VR38DETT Turbo V6',
-    idleRpm: 800,
-    redlineRpm: 7100,
-    clips: makeClipSet(
-      'v6_gtr',
-      {
-        idle: 800,
-        onLow: 2300,
-        onHigh: 5000,
-        offLow: 1700,
-        offHigh: 4800,
-      },
-      [1600, 2300, 3100, 4000, 5000, 6000, 6800],
-      [1700, 2600, 3600, 4800, 6200],
-    ),
-  },
-  i4_turbo: {
-    id: 'i4_turbo',
-    label: 'Sport Turbo Inline-4',
-    shortDesc: '2.0L Turbocharged Hatchback/Sedan',
-    idleRpm: 820,
-    redlineRpm: 6800,
-    clips: makeClipSet(
-      'i4_turbo',
-      {
-        idle: 820,
-        onLow: 2200,
-        onHigh: 5000,
-        offLow: 1700,
-        offHigh: 4800,
-      },
-      [1500, 2200, 3000, 4000, 5000, 6000, 6700],
-      [1700, 2600, 3600, 4800, 6200],
-    ),
-  },
-  flat6_gt: {
-    id: 'flat6_gt',
-    label: 'Porsche GT Flat-6',
-    shortDesc: '3.8L Twin-Turbo Boxer-6',
-    idleRpm: 820,
-    redlineRpm: 7400,
-    clips: makeClipSet(
-      'flat6_gt',
-      {
-        idle: 820,
-        onLow: 3000,
-        onHigh: 6000,
-        offLow: 2000,
-        offHigh: 6000,
-      },
-      [2000, 3000, 4000, 5000, 6000, 7000],
-      [2000, 3000, 4000, 5000, 6000, 7000],
-    ),
-  },
-  v8_supercharged: {
-    id: 'v8_supercharged',
-    label: 'Supercharged Muscle V8',
-    shortDesc: '6.2L Hellcat Supercharged V8',
-    idleRpm: 700,
-    redlineRpm: 6500,
-    clips: makeClipSet(
-      'v8_supercharged',
-      {
-        idle: 700,
-        onLow: 2100,
-        onHigh: 4800,
-        offLow: 1800,
-        offHigh: 3600,
-      },
-      [1400, 2100, 2900, 3800, 4800, 5800, 6400],
-      [1800, 2700, 3600, 4600],
-    ),
-  },
 };
 
-export function resolveEngineProfileForVehicle(input: {
+export function resolveEngineProfileForVehicle(_input?: {
   name?: string;
   brand?: string;
   modelUrl?: string;
   engineProfile?: EngineSoundProfile;
 }): EngineSoundProfile {
-  if (input.engineProfile && ENGINE_SOUND_PACKS[input.engineProfile]) {
-    return input.engineProfile;
-  }
-  const text = `${input.brand ?? ''} ${input.name ?? ''} ${input.modelUrl ?? ''}`.toLowerCase();
-
-  if (/hellcat|demon|charger|challenger|srt|hemi|supercharg|muscle|zl1|trx|shelby/.test(text)) {
-    return 'v8_supercharged';
-  }
-  if (/huracan|gallardo|aventador|revuelto|lamborghini|lambo|r8|viper|v10|v12|lfa|svj/.test(text)) {
-    return 'v10_huracan';
-  }
-  if (/porsche|911|gt2|gt3|gt4|cayman|boxster|flat6|ruf|carrera/.test(text)) {
-    return 'flat6_gt';
-  }
-  if (/gtr|gt-r|nissan|r35|r34|r33|skyline|370z|350z|infiniti|q50|v6|nsx/.test(text)) {
-    return 'v6_gtr';
-  }
-  if (/amg|c63|g63|e63|mercedes|benz|mustang|camaro|corvette|c8|z06|ferrari|458|488|f8|sf90|mclaren|720s|765|aston|v8|m5|m8|bugatti|koenigsegg/.test(text)) {
-    return 'v8_amg';
-  }
-  if (/golf|gti|civic|type_r|typer|subaru|wrx|sti|evo|focus|miata|honda|toyota|corolla|i4|hatch|polo/.test(text)) {
-    return 'i4_turbo';
-  }
-  if (/bmw|m2|m3|m4|s58|s55|b58|supra|i6/.test(text)) {
-    return 'bmw_m2_cs_s58_i6';
-  }
-  // Distinct non-BMW default for unrecognized generic cars
-  return 'v8_amg';
+  return 'bmw_m2_cs_s58_i6';
 }
 
 export const BMW_M2_CS_REMOTE_URL =
@@ -259,7 +136,7 @@ export const BMW_M2_CS_MODEL_URL = BMW_M2_CS_LOCAL_URL;
 
 /**
  * Built-in uploaded user vehicles catalog.
- * 2026 BMW M2 CS calibrated to real 3.0L Twin-Turbo Inline-6 (S58) specs & real BMW M exhaust audio.
+ * 2026 BMW M2 CS calibrated strictly to real 3.0L Twin-Turbo Inline-6 (S58) specs & authentic M2 CS audio.
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
@@ -294,7 +171,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       redlineRpm: 7200,
       idleRpm: 780,
       drivetrain: 'RWD',
-      maxSteerDeg: 34,
+      maxSteerDeg: DEFAULT_STEER_DEG,
       gears: 8,
     },
     capabilities: {
@@ -325,7 +202,6 @@ interface PersistedGarageCarsState {
   favoriteIds: string[];
   selectedOwnedId: string | null;
   customCars: GarageVehicleSpec[];
-  soundOverrides: Record<string, EngineSoundProfile>;
   upgradeOverrides: Record<string, Partial<VehicleUpgradeConfig>>;
 }
 
@@ -336,46 +212,28 @@ let state: PersistedGarageCarsState = {
   favoriteIds: [],
   selectedOwnedId: 'bmw_m2_cs_2026',
   customCars: [],
-  soundOverrides: {},
   upgradeOverrides: {},
 };
 let hydrated = false;
 const listeners = new Set<() => void>();
 
-function applySoundProfileToSpec(
-  car: GarageVehicleSpec,
-  overrideProfile?: EngineSoundProfile,
-): GarageVehicleSpec {
-  const profile =
-    overrideProfile && ENGINE_SOUND_PACKS[overrideProfile]
-      ? overrideProfile
-      : resolveEngineProfileForVehicle({
-          name: car.name,
-          brand: car.brand,
-          modelUrl: car.modelUrl,
-          engineProfile: car.physics?.engineProfile,
-        });
-  const pack = ENGINE_SOUND_PACKS[profile];
+function applySoundProfileToSpec(car: GarageVehicleSpec): GarageVehicleSpec {
+  const pack = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6;
   return {
     ...car,
     physics: {
       ...car.physics,
-      engineProfile: profile,
+      engineProfile: 'bmw_m2_cs_s58_i6',
       audioClips: pack.clips,
-      idleRpm: car.physics.idleRpm || pack.idleRpm,
-      redlineRpm: car.physics.redlineRpm || pack.redlineRpm,
+      idleRpm: car.physics?.idleRpm || pack.idleRpm,
+      redlineRpm: car.physics?.redlineRpm || pack.redlineRpm,
     },
   };
 }
 
 function getAllCatalogRaw(): GarageVehicleSpec[] {
-  const overrides = state.soundOverrides || {};
-  const builtIn = UPLOADED_GARAGE_CARS.map((c) =>
-    applySoundProfileToSpec(c, overrides[c.id]),
-  );
-  const custom = (state.customCars || []).map((c) =>
-    applySoundProfileToSpec(c, overrides[c.id]),
-  );
+  const builtIn = UPLOADED_GARAGE_CARS.map((c) => applySoundProfileToSpec(c));
+  const custom = (state.customCars || []).map((c) => applySoundProfileToSpec(c));
   return [...builtIn, ...custom];
 }
 
@@ -393,12 +251,8 @@ function hydrateState(): void {
             (c): c is GarageVehicleSpec =>
               Boolean(c && typeof c.id === 'string' && typeof c.modelUrl === 'string'),
           )
-          .map((c) => applySoundProfileToSpec(c, c.physics?.engineProfile))
+          .map((c) => applySoundProfileToSpec(c))
       : [];
-    const soundOverrides =
-      parsed.soundOverrides && typeof parsed.soundOverrides === 'object'
-        ? parsed.soundOverrides
-        : {};
     const upgradeOverrides =
       parsed.upgradeOverrides && typeof parsed.upgradeOverrides === 'object'
         ? parsed.upgradeOverrides
@@ -425,7 +279,6 @@ function hydrateState(): void {
       favoriteIds,
       selectedOwnedId,
       customCars,
-      soundOverrides,
       upgradeOverrides,
     };
   } catch {
@@ -523,60 +376,13 @@ export function addCustomVehicleByUrl(input: {
       .replace(/[_-]+/g, ' ')
       .trim() || 'Custom Car';
   const name = input.name?.trim() || rawSlug;
-  const brand = input.brand?.trim() || 'CUSTOM';
-  const profile = resolveEngineProfileForVehicle({
-    name,
-    brand,
-    modelUrl: trimmedUrl,
-    engineProfile: input.engineProfile,
-  });
-  const pack = ENGINE_SOUND_PACKS[profile];
-  const fullText = `${brand} ${name} ${trimmedUrl}`.toLowerCase();
-  const isSuvOrTruck = /urus|g63|gwagon|g-wagen|suv|truck|ram|trx|escalade|defender|cayenne|rangerover|range_rover/.test(fullText);
-  const isHypercar = /aventador|revuelto|svj|bugatti|koenigsegg|sf90|765|p1|laferrari/.test(fullText);
-  const drivetrain =
-    input.drivetrain ??
-    (profile === 'v6_gtr' || profile === 'v10_huracan' || isSuvOrTruck
-      ? 'AWD'
-      : profile === 'i4_turbo'
-        ? 'FWD'
-        : 'RWD');
-  const defaultHp = isHypercar
-    ? 780
-    : profile === 'v10_huracan'
-      ? 631
-      : profile === 'v8_supercharged'
-        ? 717
-        : profile === 'v8_amg'
-          ? 577
-          : profile === 'flat6_gt'
-            ? 518
-            : profile === 'v6_gtr'
-              ? 565
-              : profile === 'i4_turbo'
-                ? 315
-                : 523;
-  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : defaultHp;
-  const defaultWeight = isSuvOrTruck
-    ? 2380
-    : profile === 'v8_supercharged'
-      ? 2015
-      : profile === 'v10_huracan'
-        ? isHypercar
-          ? 1575
-          : 1422
-        : profile === 'flat6_gt'
-          ? 1435
-          : profile === 'i4_turbo'
-            ? 1380
-            : profile === 'v6_gtr'
-              ? 1752
-              : profile === 'v8_amg'
-                ? 1765
-                : 1700;
-  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : defaultWeight;
-  const topSpeedKmh = isHypercar ? 350 : hp >= 620 ? 328 : hp >= 500 ? 305 : 265;
-  const zeroToHundredSec = hp >= 700 ? 2.8 : hp >= 600 ? 3.0 : hp >= 500 ? 3.6 : 4.8;
+  const brand = input.brand?.trim() || 'BMW';
+  const pack = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6;
+  const drivetrain = input.drivetrain ?? 'RWD';
+  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : 523;
+  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : 1700;
+  const topSpeedKmh = hp >= 620 ? 328 : hp >= 500 ? 302 : 265;
+  const zeroToHundredSec = hp >= 600 ? 3.2 : hp >= 500 ? 3.7 : 4.8;
 
   const id = `custom_${Date.now().toString(36)}`;
   const spec: GarageVehicleSpec = {
@@ -591,7 +397,7 @@ export function addCustomVehicleByUrl(input: {
     drivetrain,
     isCustomLink: true,
     physics: {
-      engineProfile: profile,
+      engineProfile: 'bmw_m2_cs_s58_i6',
       audioClips: pack.clips,
       horsepower: hp,
       weightKg,
@@ -600,8 +406,8 @@ export function addCustomVehicleByUrl(input: {
       redlineRpm: pack.redlineRpm,
       idleRpm: pack.idleRpm,
       drivetrain,
-      maxSteerDeg: 36,
-      gears: 7,
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 8,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
@@ -624,10 +430,6 @@ export function addCustomVehicleByUrl(input: {
     customCars: [...state.customCars, spec],
     ownedIds: [...state.ownedIds, id],
     selectedOwnedId: id,
-    soundOverrides: {
-      ...state.soundOverrides,
-      [id]: profile,
-    },
   };
   persistState();
   emit();
@@ -636,19 +438,9 @@ export function addCustomVehicleByUrl(input: {
 
 export function setVehicleEngineProfile(
   vehicleId: string,
-  profile: EngineSoundProfile,
+  _profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6',
 ): GarageVehicleSpec | null {
   hydrateState();
-  if (!ENGINE_SOUND_PACKS[profile]) return null;
-  state = {
-    ...state,
-    soundOverrides: {
-      ...state.soundOverrides,
-      [vehicleId]: profile,
-    },
-  };
-  persistState();
-  emit();
   return getAllCatalogRaw().find((c) => c.id === vehicleId) ?? null;
 }
 
@@ -695,19 +487,47 @@ export function removeOwnedVehicle(id: string): void {
   emit();
 }
 
+export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
+  return {
+    engineStage: 0,
+    engineHeightMm: 0,
+    gearCount: car.physics.gears ?? 8,
+    shiftTimeSec: car.shiftTimeSec ?? 0.18,
+    finalDrive: DEFAULT_FINAL_DRIVE,
+    gearRatios: [...DEFAULT_GEAR_RATIOS],
+    brakeForce: car.brakeForce ?? 1400,
+    suspensionTravelFront: DEFAULT_TRAVEL_M,
+    suspensionTravelRear: DEFAULT_TRAVEL_M,
+    suspensionStiffnessFront: DEFAULT_STIFFNESS,
+    suspensionStiffnessRear: DEFAULT_STIFFNESS,
+    camberFront: 0,
+    camberRear: 0,
+    offsetFront: 0,
+    offsetRear: 0,
+    steeringMaxAngle: car.physics.maxSteerDeg ?? DEFAULT_STEER_DEG,
+    showSuspensionStruts: true,
+    cogLongitudinal: 0.52,
+    cogHeight: 0.42,
+    tyreCompound: car.tyreType ?? 'SPORT',
+    exteriorFinish: 'Original',
+  };
+}
+
 export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
   hydrateState();
+  const defaults = createDefaultVehicleUpgradeConfig(car);
   const saved = state.upgradeOverrides?.[car.id] ?? {};
+  const savedRatios = Array.isArray(saved.gearRatios) && saved.gearRatios.length === 8
+    ? saved.gearRatios.map((r, i) => (typeof r === 'number' && Number.isFinite(r) ? r : defaults.gearRatios[i]))
+    : defaults.gearRatios;
   return {
-    engineStage: saved.engineStage ?? 0,
-    gearCount: saved.gearCount ?? car.physics.gears ?? 6,
-    shiftTimeSec: saved.shiftTimeSec ?? car.shiftTimeSec ?? 0.22,
-    brakeForce: saved.brakeForce ?? car.brakeForce ?? 1250,
-    suspensionHeightMm: saved.suspensionHeightMm ?? 0,
-    suspensionStiffness: saved.suspensionStiffness ?? 50,
-    cogBias: saved.cogBias ?? 50,
-    tyreCompound: saved.tyreCompound ?? car.tyreType ?? 'SPORT',
-    exteriorFinish: saved.exteriorFinish ?? 'Original',
+    ...defaults,
+    ...saved,
+    gearRatios: savedRatios,
+    showSuspensionStruts:
+      typeof saved.showSuspensionStruts === 'boolean'
+        ? saved.showSuspensionStruts
+        : defaults.showSuspensionStruts,
   };
 }
 
@@ -715,19 +535,35 @@ export function getEffectiveVehicleSpecs(car: GarageVehicleSpec) {
   const upg = getVehicleUpgradeConfig(car);
   const stageBonusHp = upg.engineStage * 55;
   const stageBonusNm = upg.engineStage * 72;
-  const baseTorque = car.torqueNm ?? Math.round(car.horsepower * 1.18);
+  const baseTorque = car.torqueNm ?? 650;
   const hp = car.horsepower + stageBonusHp;
   const torqueNm = baseTorque + stageBonusNm;
   const maxRpm = car.physics.redlineRpm + upg.engineStage * 200;
+  const avgTravelDelta =
+    ((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5 - DEFAULT_TRAVEL_M);
   const dragCoeff = Number(
-    ((car.dragCoeff ?? 0.34) + (upg.suspensionHeightMm > 0 ? 0.008 : upg.suspensionHeightMm < 0 ? -0.008 : 0)).toFixed(4),
+    clampNum((car.dragCoeff ?? 0.34) + avgTravelDelta * 0.08, 0.28, 0.42).toFixed(4),
   );
   const tyreGripBonus =
     upg.tyreCompound === 'SEMI-SLICK' ? 100 : upg.tyreCompound === 'SPORT' ? 100 : 94;
-  const frontGrip = Math.max(85, Math.min(100, Math.round(tyreGripBonus - Math.max(0, 50 - upg.cogBias) * 0.15)));
-  const rearGrip = Math.max(85, Math.min(100, Math.round(tyreGripBonus - Math.max(0, upg.cogBias - 50) * 0.15)));
+  const camberFrontPenalty = Math.max(0, Math.abs(upg.camberFront) - 3.5) * 0.9;
+  const camberRearPenalty = Math.max(0, Math.abs(upg.camberRear) - 3.5) * 0.9;
+  const frontBiasPct = Math.round(upg.cogLongitudinal * 100);
+  const frontGrip = Math.max(
+    80,
+    Math.min(100, Math.round(tyreGripBonus - Math.max(0, 50 - frontBiasPct) * 0.2 - camberFrontPenalty)),
+  );
+  const rearGrip = Math.max(
+    80,
+    Math.min(100, Math.round(tyreGripBonus - Math.max(0, frontBiasPct - 52) * 0.2 - camberRearPenalty)),
+  );
   const vehicleClass =
     hp >= 650 ? 'S+' : hp >= 500 ? (car.vehicleClass ?? 'S') : hp >= 320 ? 'T3' : 'T2';
+  const cgHeightM = clampNum(
+    0.34 + upg.cogHeight * 0.32 + upg.engineHeightMm * 0.0005,
+    0.32,
+    0.72,
+  );
 
   return {
     upgrade: upg,
@@ -741,14 +577,17 @@ export function getEffectiveVehicleSpecs(car: GarageVehicleSpec) {
     brakeForce: upg.brakeForce,
     shiftTimeSec: upg.shiftTimeSec,
     aspiration:
-      upg.engineStage >= 2
-        ? 'HIGH BOOST TURBO'
-        : car.aspiration ?? (car.physics.engineProfile === 'v10_huracan' ? 'NO TURBO' : 'TURBO'),
+      upg.engineStage >= 2 ? 'HIGH BOOST TURBO' : (car.aspiration ?? 'TWIN TURBO'),
     vehicleClass,
     mileageKm: car.mileageKm ?? 0.0,
     frontGrip,
     rearGrip,
+    cgHeightM,
   };
+}
+
+function clampNum(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 export function updateVehicleUpgrade(
@@ -770,6 +609,48 @@ export function updateVehicleUpgrade(
   persistState();
   emit();
   return getAllCatalogRaw().find((c) => c.id === vehicleId) ?? null;
+}
+
+export function resetVehicleUpgradeCategory(
+  car: GarageVehicleSpec,
+  category: 'suspension' | 'cog' | 'gearbox' | 'tuning' | 'exterior',
+): void {
+  const d = createDefaultVehicleUpgradeConfig(car);
+  if (category === 'suspension') {
+    updateVehicleUpgrade(car.id, {
+      suspensionTravelFront: d.suspensionTravelFront,
+      suspensionTravelRear: d.suspensionTravelRear,
+      suspensionStiffnessFront: d.suspensionStiffnessFront,
+      suspensionStiffnessRear: d.suspensionStiffnessRear,
+      camberFront: d.camberFront,
+      camberRear: d.camberRear,
+      offsetFront: d.offsetFront,
+      offsetRear: d.offsetRear,
+      steeringMaxAngle: d.steeringMaxAngle,
+      showSuspensionStruts: d.showSuspensionStruts,
+    });
+  } else if (category === 'cog') {
+    updateVehicleUpgrade(car.id, {
+      cogLongitudinal: d.cogLongitudinal,
+      cogHeight: d.cogHeight,
+    });
+  } else if (category === 'gearbox') {
+    updateVehicleUpgrade(car.id, {
+      gearCount: d.gearCount,
+      shiftTimeSec: d.shiftTimeSec,
+      finalDrive: d.finalDrive,
+      gearRatios: [...d.gearRatios],
+    });
+  } else if (category === 'tuning') {
+    updateVehicleUpgrade(car.id, {
+      engineStage: d.engineStage,
+      engineHeightMm: d.engineHeightMm,
+    });
+  } else if (category === 'exterior') {
+    updateVehicleUpgrade(car.id, {
+      exteriorFinish: d.exteriorFinish,
+    });
+  }
 }
 
 export function subscribeGarageVehicles(cb: () => void): () => void {

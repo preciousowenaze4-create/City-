@@ -7,7 +7,6 @@ import {
 import {
   EMERALD_ISLAND_CENTER,
   EMERALD_ISLAND_RADIUS,
-  sandMixAt,
   SF_WORLD_BOUNDS,
   STREET_WIDTH,
   terrainHeightAt,
@@ -37,7 +36,7 @@ export function buildRoadAndTerrain(
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Clean Sunlit Green Earth Terrain + Sandy Shoreline (mainland coast + Emerald Palms Island)
+  // 1. Clean Sunlit Green Turf Terrain (no desert sand or dirt textures)
   const terrainSegs = isSoftwareGl ? 160 : 220;
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
@@ -48,11 +47,8 @@ export function buildRoadAndTerrain(
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   const colorArray = new Float32Array(posAttr.count * 3);
-  const sandMixArray = new Float32Array(posAttr.count);
 
   const cBase = new THREE.Color(0x9fb378);
-  const cSand = new THREE.Color(0xe6cf9e);
-  const tmpCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
@@ -60,29 +56,17 @@ export function buildRoadAndTerrain(
     const y = terrainHeightAt(x, z);
     posAttr.setY(i, y >= 0 ? -0.06 : y);
 
-    tmpCol.copy(cBase);
-    const sandMix = sandMixAt(x, z);
-    if (sandMix > 0) {
-      tmpCol.lerp(cSand, sandMix * 0.82);
-    }
-
-    sandMixArray[i] = sandMix;
-    colorArray[i * 3] = tmpCol.r;
-    colorArray[i * 3 + 1] = tmpCol.g;
-    colorArray[i * 3 + 2] = tmpCol.b;
+    colorArray[i * 3] = cBase.r;
+    colorArray[i * 3 + 1] = cBase.g;
+    colorArray[i * 3 + 2] = cBase.b;
   }
 
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
-  terrainGeo.setAttribute('aSandMix', new THREE.BufferAttribute(sandMixArray, 1));
   terrainGeo.computeVertexNormals();
 
   const terrainGrassTex = textures.grassTerrain.clone();
   terrainGrassTex.repeat.set(1400, 1400);
   if (terrainGrassTex.image) terrainGrassTex.needsUpdate = true;
-
-  const terrainSandTex = textures.drySandTerrain.clone();
-  terrainSandTex.repeat.set(1400, 1400);
-  if (terrainSandTex.image) terrainSandTex.needsUpdate = true;
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainGrassTex,
@@ -91,40 +75,11 @@ export function buildRoadAndTerrain(
     metalness: 0.02,
     envMapIntensity: 0.28,
   });
-  terrainMat.customProgramCacheKey = () => 'terrain-openworld-grass-v4';
-  terrainMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSandMap = { value: terrainSandTex };
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        attribute float aSandMix;
-        varying float vSandMix;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vSandMix = aSandMix;`,
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform sampler2D uSandMap;
-        varying float vSandMix;`,
-      )
-      .replace(
-        'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
-        `vec4 sampledGrass = texture2D( map, vMapUv );
-        vec4 sampledSand = texture2D( uSandMap, vMapUv );
-        vec4 sampledDiffuseColor = mix( sampledGrass, sampledSand, clamp( vSandMix, 0.0, 1.0 ) );`,
-      );
-  };
 
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   root.add(terrain);
-  disposables.push(terrainGeo, terrainMat, terrainGrassTex, terrainSandTex);
+  disposables.push(terrainGeo, terrainMat, terrainGrassTex);
 
   // 2. Clean GTA Boulevard Connectors linking Davis City, Districts, and OpenGeoWorld Hubs
   const roadNormalLoader = new THREE.TextureLoader();
