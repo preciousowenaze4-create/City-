@@ -5,6 +5,22 @@ import type {
   VehiclePhysicsProfile,
 } from './vehicleCapabilities';
 
+export type VehicleOrigin = 'EUROPE' | 'JAPAN' | 'USA';
+export type VehicleBodyType = 'SEDAN' | 'SPORT' | 'OFFROAD';
+export type TyreCompound = 'TOURING' | 'SPORT' | 'SEMI-SLICK';
+
+export interface VehicleUpgradeConfig {
+  engineStage: 0 | 1 | 2 | 3;
+  gearCount: number;
+  shiftTimeSec: number;
+  brakeForce: number;
+  suspensionHeightMm: number;
+  suspensionStiffness: number;
+  cogBias: number;
+  tyreCompound: TyreCompound;
+  exteriorFinish: string;
+}
+
 export interface GarageVehicleSpec {
   id: string;
   name: string;
@@ -15,6 +31,18 @@ export interface GarageVehicleSpec {
   horsepower: number;
   weightKg: number;
   drivetrain: 'RWD' | 'FWD' | 'AWD';
+  origin?: VehicleOrigin;
+  bodyType?: VehicleBodyType;
+  vehicleClass?: string;
+  isNew?: boolean;
+  isPremium?: boolean;
+  torqueNm?: number;
+  dragCoeff?: number;
+  aspiration?: string;
+  brakeForce?: number;
+  shiftTimeSec?: number;
+  tyreType?: TyreCompound;
+  mileageKm?: number;
   physics: VehiclePhysicsProfile;
   capabilities: Partial<VehicleCapabilities>;
   thumbnailUrl?: string;
@@ -244,6 +272,18 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     horsepower: 523,
     weightKg: 1700,
     drivetrain: 'RWD',
+    origin: 'EUROPE',
+    bodyType: 'SPORT',
+    vehicleClass: 'S',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 650,
+    dragCoeff: 0.34,
+    aspiration: 'TWIN TURBO',
+    brakeForce: 1400,
+    shiftTimeSec: 0.18,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
     physics: {
       engineProfile: 'bmw_m2_cs_s58_i6',
       audioClips: ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips,
@@ -286,6 +326,7 @@ interface PersistedGarageCarsState {
   selectedOwnedId: string | null;
   customCars: GarageVehicleSpec[];
   soundOverrides: Record<string, EngineSoundProfile>;
+  upgradeOverrides: Record<string, Partial<VehicleUpgradeConfig>>;
 }
 
 const STORAGE_KEY = 'city_online_garage_vehicles_v3';
@@ -296,6 +337,7 @@ let state: PersistedGarageCarsState = {
   selectedOwnedId: 'bmw_m2_cs_2026',
   customCars: [],
   soundOverrides: {},
+  upgradeOverrides: {},
 };
 let hydrated = false;
 const listeners = new Set<() => void>();
@@ -357,6 +399,10 @@ function hydrateState(): void {
       parsed.soundOverrides && typeof parsed.soundOverrides === 'object'
         ? parsed.soundOverrides
         : {};
+    const upgradeOverrides =
+      parsed.upgradeOverrides && typeof parsed.upgradeOverrides === 'object'
+        ? parsed.upgradeOverrides
+        : {};
     const validIds = new Set([
       ...UPLOADED_GARAGE_CARS.map((c) => c.id),
       ...customCars.map((c) => c.id),
@@ -380,6 +426,7 @@ function hydrateState(): void {
       selectedOwnedId,
       customCars,
       soundOverrides,
+      upgradeOverrides,
     };
   } catch {
     // Ignore storage access failures cleanly
@@ -646,6 +693,83 @@ export function removeOwnedVehicle(id: string): void {
   };
   persistState();
   emit();
+}
+
+export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
+  hydrateState();
+  const saved = state.upgradeOverrides?.[car.id] ?? {};
+  return {
+    engineStage: saved.engineStage ?? 0,
+    gearCount: saved.gearCount ?? car.physics.gears ?? 6,
+    shiftTimeSec: saved.shiftTimeSec ?? car.shiftTimeSec ?? 0.22,
+    brakeForce: saved.brakeForce ?? car.brakeForce ?? 1250,
+    suspensionHeightMm: saved.suspensionHeightMm ?? 0,
+    suspensionStiffness: saved.suspensionStiffness ?? 50,
+    cogBias: saved.cogBias ?? 50,
+    tyreCompound: saved.tyreCompound ?? car.tyreType ?? 'SPORT',
+    exteriorFinish: saved.exteriorFinish ?? 'Original',
+  };
+}
+
+export function getEffectiveVehicleSpecs(car: GarageVehicleSpec) {
+  const upg = getVehicleUpgradeConfig(car);
+  const stageBonusHp = upg.engineStage * 55;
+  const stageBonusNm = upg.engineStage * 72;
+  const baseTorque = car.torqueNm ?? Math.round(car.horsepower * 1.18);
+  const hp = car.horsepower + stageBonusHp;
+  const torqueNm = baseTorque + stageBonusNm;
+  const maxRpm = car.physics.redlineRpm + upg.engineStage * 200;
+  const dragCoeff = Number(
+    ((car.dragCoeff ?? 0.34) + (upg.suspensionHeightMm > 0 ? 0.008 : upg.suspensionHeightMm < 0 ? -0.008 : 0)).toFixed(4),
+  );
+  const tyreGripBonus =
+    upg.tyreCompound === 'SEMI-SLICK' ? 100 : upg.tyreCompound === 'SPORT' ? 100 : 94;
+  const frontGrip = Math.max(85, Math.min(100, Math.round(tyreGripBonus - Math.max(0, 50 - upg.cogBias) * 0.15)));
+  const rearGrip = Math.max(85, Math.min(100, Math.round(tyreGripBonus - Math.max(0, upg.cogBias - 50) * 0.15)));
+  const vehicleClass =
+    hp >= 650 ? 'S+' : hp >= 500 ? (car.vehicleClass ?? 'S') : hp >= 320 ? 'T3' : 'T2';
+
+  return {
+    upgrade: upg,
+    horsepower: hp,
+    torqueNm,
+    maxRpm,
+    tyreType: upg.tyreCompound,
+    gears: upg.gearCount,
+    dragCoeff,
+    drivetrain: car.drivetrain,
+    brakeForce: upg.brakeForce,
+    shiftTimeSec: upg.shiftTimeSec,
+    aspiration:
+      upg.engineStage >= 2
+        ? 'HIGH BOOST TURBO'
+        : car.aspiration ?? (car.physics.engineProfile === 'v10_huracan' ? 'NO TURBO' : 'TURBO'),
+    vehicleClass,
+    mileageKm: car.mileageKm ?? 0.0,
+    frontGrip,
+    rearGrip,
+  };
+}
+
+export function updateVehicleUpgrade(
+  vehicleId: string,
+  patch: Partial<VehicleUpgradeConfig>,
+): GarageVehicleSpec | null {
+  hydrateState();
+  const prev = state.upgradeOverrides?.[vehicleId] ?? {};
+  state = {
+    ...state,
+    upgradeOverrides: {
+      ...state.upgradeOverrides,
+      [vehicleId]: {
+        ...prev,
+        ...patch,
+      },
+    },
+  };
+  persistState();
+  emit();
+  return getAllCatalogRaw().find((c) => c.id === vehicleId) ?? null;
 }
 
 export function subscribeGarageVehicles(cb: () => void): () => void {

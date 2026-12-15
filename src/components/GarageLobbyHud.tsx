@@ -185,11 +185,11 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 }) => {
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
   const [startFlowOpen, setStartFlowOpen] = useState(false);
-  const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars'>('main');
+  const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars' | 'car_upgrade'>('main');
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
 
   const handleTopLeftClick = () => {
-    if (lobbyView === 'new_cars') {
+    if (lobbyView === 'new_cars' || lobbyView === 'car_upgrade') {
       setLobbyView('garage');
       return;
     }
@@ -203,7 +203,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
-      {/* CPM Top White Navigation Bar (preserved across Main, Garage, and New Cars) */}
+      {/* CPM Top White Navigation Bar (preserved across Main, Garage, New Cars, and Car Upgrade) */}
       {!startFlowOpen && (
       <header className="pointer-events-auto fixed top-0 inset-x-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
         {/* Left Blue Square Settings / Back Button */}
@@ -211,7 +211,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           type="button"
           onClick={handleTopLeftClick}
           aria-label={
-            lobbyView === 'new_cars'
+            lobbyView === 'new_cars' || lobbyView === 'car_upgrade'
               ? 'Back to garage'
               : lobbyView === 'garage'
                 ? 'Back to lobby'
@@ -270,17 +270,19 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             </span>
           </button>
 
-          {/* CLAN */}
-          <button
-            type="button"
-            onClick={() => setActivePanel('clan')}
-            className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-          >
-            <Shield className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
-            <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-              CLAN
-            </span>
-          </button>
+          {/* CLAN (shown in Main, Garage, and Car Upgrade) */}
+          {lobbyView !== 'new_cars' && (
+            <button
+              type="button"
+              onClick={() => setActivePanel('clan')}
+              className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
+            >
+              <Shield className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
+              <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
+                CLAN
+              </span>
+            </button>
+          )}
 
           {/* Flexible gap before BUY PREMIUM */}
           <div className="min-w-2 flex-1" />
@@ -365,12 +367,13 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       </nav>
       )}
 
-      {/* Garage & New Cars Showroom Sub-Views */}
+      {/* Garage, New Cars & Car Upgrade Showroom Sub-Views */}
       {!startFlowOpen && lobbyView !== 'main' && (
         <GarageShowroomViews
           mode={lobbyView}
           engineRef={engineRef}
           onOpenNewCars={() => setLobbyView('new_cars')}
+          onOpenCarUpgrade={() => setLobbyView('car_upgrade')}
           onBackToGarage={() => setLobbyView('garage')}
           onCycleGarageView={onCycleGarageView}
         />
