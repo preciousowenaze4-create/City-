@@ -9,6 +9,7 @@ import {
   isLandscapeAspect,
   shouldReapplyGarageFraming,
 } from './cameraFraming';
+import { clusterExhaustBins } from './playerVehicleManager';
 
 test('aspect orientation detection works for portrait vs landscape', () => {
   assert.equal(isLandscapeAspect(390 / 844), false);
@@ -20,8 +21,8 @@ test('portrait garage preserves 78 deg showcase FOV and closer view', () => {
   const portraitAspect = 390 / 844;
   assert.equal(computeTargetCameraFov(true, portraitAspect), 78);
   const view = getGarageShowcaseView(0, portraitAspect);
-  assert.equal(view.position.z, 172.5);
-  assert.equal(view.target.y, 1.02);
+  assert.equal(view.position.z, 174.8);
+  assert.equal(view.target.y, 1.00);
 });
 
 test('landscape garage uses wider FOV and clean bollard-free twin-bay framing', () => {
@@ -37,15 +38,15 @@ test('landscape garage uses wider FOV and clean bollard-free twin-bay framing', 
     lView.position.z - lView.target.z,
   );
 
-  // Verify the car floor (y=0.256), garage bay lintel (y~4.8), and both bays stay cleanly in frame
+  // Verify the car floor (y=0.256), garage bay lintel, and both bays stay cleanly in frame
   const vFovRad = (computeTargetCameraFov(true, phoneLandscape) * Math.PI) / 180;
   const halfSpanAtCar = lDist * Math.tan(vFovRad * 0.5);
   const halfHorizAtCar = halfSpanAtCar * phoneLandscape;
   const bottomVisibleY = lView.target.y - halfSpanAtCar;
   const topVisibleY = lView.target.y + halfSpanAtCar;
   assert.ok(bottomVisibleY < -2.0, `concrete apron must remain visible below car, got ${bottomVisibleY}`);
-  assert.ok(topVisibleY > 5.0, `garage lintel must remain visible above car, got ${topVisibleY}`);
-  assert.ok(halfHorizAtCar > 10.5, `both bays + bush must fit horizontally, got ${halfHorizAtCar}`);
+  assert.ok(topVisibleY > 4.4, `car roof and garage line must remain visible above car, got ${topVisibleY}`);
+  assert.ok(halfHorizAtCar > 7.2, `both bays must fit horizontally, got ${halfHorizAtCar}`);
 });
 
 test('shouldReapplyGarageFraming detects portrait <-> landscape switches cleanly', () => {
@@ -119,3 +120,34 @@ test('chase camera supports zooming closer (pinch in) and farther (pinch out) ar
   assert.ok(closeD < 4.0, `Expected close zoom < 4.0m, got ${closeD}`);
   assert.ok(farD > 13.0, `Expected far zoom > 13.0m, got ${farD}`);
 });
+
+test('clusterExhaustBins extracts real exhaust pipe barrel tips from vertex clusters', () => {
+  const pts: Array<{ x: number; y: number; z: number }> = [];
+
+  // Generate synthetic quad exhaust pipes matching BMW M2 CS geometry:
+  // Left Outer: x ~ -0.48, Left Inner: x ~ -0.33, Right Inner: x ~ +0.33, Right Outer: x ~ +0.48
+  const pipeCenters = [-0.484, -0.335, 0.335, 0.484];
+  for (const cx of pipeCenters) {
+    for (let theta = 0; theta < Math.PI * 2; theta += Math.PI / 10) {
+      for (let z = 2.78; z <= 2.86; z += 0.02) {
+        pts.push({
+          x: cx + Math.cos(theta) * 0.048,
+          y: 0.378 + Math.sin(theta) * 0.048,
+          z,
+        });
+      }
+    }
+  }
+
+  const clusters = clusterExhaustBins(pts, 0.014);
+  assert.equal(clusters.length, 4, `Expected 4 exhaust clusters, got ${clusters.length}`);
+  assert.ok(clusters[0].x < -0.42 && clusters[0].x > -0.54, 'Left outer pipe centered');
+  assert.ok(clusters[1].x < -0.28 && clusters[1].x > -0.38, 'Left inner pipe centered');
+  assert.ok(clusters[2].x > 0.28 && clusters[2].x < 0.38, 'Right inner pipe centered');
+  assert.ok(clusters[3].x > 0.42 && clusters[3].x < 0.54, 'Right outer pipe centered');
+  for (const c of clusters) {
+    assert.ok(c.radius >= 0.035 && c.radius <= 0.075, 'Tailpipe radius within bounds');
+    assert.ok(c.zInner < c.zRim, 'zInner is anchored inside the tailpipe barrel');
+  }
+});
+

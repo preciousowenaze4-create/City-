@@ -426,6 +426,11 @@ export class OpenWorldEngine {
     this.emitStats(true);
   }
 
+  public handleLoadingTap = (): void => {
+    this.unlockAudioOnGesture();
+    carAudioEngine.startGarageEngineOnGesture();
+  };
+
   public unlockAudioOnGesture = (): void => {
     void carAudioEngine.unlock().then(() => {
       if (
@@ -477,14 +482,15 @@ export class OpenWorldEngine {
     if (this.garageLocked) {
       this.controls.enabled = true;
       this.controls.enablePan = false;
-      this.controls.rotateSpeed = 0.5;
-      this.controls.zoomSpeed = 0.65;
-      this.controls.minDistance = 4.2;
-      this.controls.maxDistance = 24.0;
-      this.controls.minAzimuthAngle = 2.28;
-      this.controls.maxAzimuthAngle = -2.28;
-      this.controls.minPolarAngle = 1.02;
-      this.controls.maxPolarAngle = 1.56;
+      this.controls.rotateSpeed = 0.9;
+      this.controls.zoomSpeed = 0.95;
+      this.controls.minDistance = 2.8;
+      this.controls.maxDistance = 22.0;
+      this.controls.minAzimuthAngle = -Infinity;
+      this.controls.maxAzimuthAngle = Infinity;
+      // Allow swiping up high (~18 deg) and down to wheel/rim ground level (~89.7 deg)
+      this.controls.minPolarAngle = 0.32;
+      this.controls.maxPolarAngle = 1.565;
     } else if (this.freeCam) {
       this.controls.enabled = true;
       this.controls.enablePan = true;
@@ -522,7 +528,7 @@ export class OpenWorldEngine {
       this.isFlying = false;
       this.pendingShowroomArrival = false;
       this.showroomArrival = null;
-      carAudioEngine.cancelGarageArrivalSound(true);
+      carAudioEngine.cancelGarageArrivalSound(false);
       this.clearShowroomCar();
       this.touchControl.gear = getGameSettings().car.automatic ? 'D' : 'N';
       this.touchControl.handbrake = false;
@@ -533,7 +539,12 @@ export class OpenWorldEngine {
       this.touchControl.hazard = false;
       this.touchControl.driveTrain =
         getGameSettings().car.drivetrain === 'AWD' ? 'AWD' : '2H';
-      this.openWorldActors?.setIgnitionOff();
+      // If car was already started in garage, keep it running smoothly with zero delay
+      if (carAudioEngine.isGarageEngineActive()) {
+        this.openWorldActors?.setIgnitionRunningInstant();
+      } else {
+        this.openWorldActors?.setIgnitionOff();
+      }
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
       this.customDistricts?.updateStreaming(focus.x, focus.z);
@@ -727,16 +738,16 @@ export class OpenWorldEngine {
 
     arr.elapsed += dt;
     const rawS = THREE.MathUtils.clamp(arr.elapsed / arr.duration, 0, 1);
-    // Smooth CPM drive-in easing: brisk roll-in along right-side road -> smooth brake into bay
+    // Smooth CPM drive-in easing: brisk roll-in along road -> smooth curve & brake into bay
     const u = 1 - Math.pow(1 - rawS, 1.9);
 
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
-    const p0x = bay.x - 22.8;
-    const p0z = bay.z - 5.2;
-    const p1x = bay.x - 14.5;
-    const p1z = bay.z - 1.9;
-    const p2x = bay.x - 6.8;
-    const p2z = bay.z;
+    const p0x = bay.x - 30.0;
+    const p0z = bay.z - 9.6;
+    const p1x = bay.x - 19.5;
+    const p1z = bay.z - 8.0;
+    const p2x = bay.x - 8.8;
+    const p2z = bay.z - 1.2;
     const p3x = bay.x;
     const p3z = bay.z;
 
@@ -777,7 +788,7 @@ export class OpenWorldEngine {
     arr.lastZ = z;
     arr.lastYaw = yaw;
 
-    // Gentle nose dip during braking (0.58 -> 0.97) then smooth suspension settle
+    // Gentle nose dip during braking (0.56 -> 0.985) then smooth suspension settle
     const braking = rawS >= 0.56 && rawS < 0.985;
     let brakePitch = 0;
     if (rawS >= 0.56 && rawS < 1.0) {
@@ -787,6 +798,39 @@ export class OpenWorldEngine {
 
     const finished = rawS >= 1;
     arr.applyPose(u, speedMs, arr.wheelRollAngle, finished ? 0 : arr.steerRad, finished ? 0 : brakePitch, braking, finished);
+
+    // Smoothly follow the arriving car along the road & curve, converging onto closer showcase preset
+    if (!this.isUserInteracting) {
+      const finalView = getGarageShowcaseView(0, this.camera.aspect);
+      const trackCamX = x + 3.8 + (1 - rawS) * 2.2;
+      const trackCamY = bay.y + 1.48 + (1 - rawS) * 0.28;
+      const trackCamZ = z - 5.4 - (1 - rawS) * 1.6;
+
+      const camBlend = Math.pow(rawS, 1.45);
+      const targetCamX = THREE.MathUtils.lerp(trackCamX, finalView.position.x, camBlend);
+      const targetCamY = THREE.MathUtils.lerp(trackCamY, finalView.position.y, camBlend);
+      const targetCamZ = THREE.MathUtils.lerp(trackCamZ, finalView.position.z, camBlend);
+
+      const targetLookX = THREE.MathUtils.lerp(x, finalView.target.x, camBlend);
+      const targetLookY = THREE.MathUtils.lerp(bay.y + 0.95, finalView.target.y, camBlend);
+      const targetLookZ = THREE.MathUtils.lerp(z, finalView.target.z, camBlend);
+
+      this.camera.position.set(targetCamX, targetCamY, targetCamZ);
+      this.controls.target.set(targetLookX, targetLookY, targetLookZ);
+      this.controls.update();
+    }
+
+    // Engine audio sync: smooth approach throttle & gear drive, settling into steady cool idle
+    const speedKmh = Math.abs(speedMs * 3.6);
+    const arrivalRpm = finished ? 780 : Math.round(780 + Math.min(1, speedKmh / 28) * 1050);
+    const arrivalThrottle = finished || braking ? 0 : 0.28;
+    carAudioEngine.updateGarageEngine({
+      rpm: arrivalRpm,
+      throttle: arrivalThrottle,
+      speedKmh,
+      dt,
+    });
+
     if (finished) {
       arr.active = false;
     }
@@ -950,12 +994,12 @@ export class OpenWorldEngine {
       wrapper.add(showroomFill);
 
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
-      const p0x = bay.x - 22.8;
-      const p0z = bay.z - 5.2;
-      const p1x = bay.x - 14.5;
-      const p1z = bay.z - 1.9;
-      const p2x = bay.x - 6.8;
-      const p2z = bay.z;
+      const p0x = bay.x - 30.0;
+      const p0z = bay.z - 9.6;
+      const p1x = bay.x - 19.5;
+      const p1z = bay.z - 8.0;
+      const p2x = bay.x - 8.8;
+      const p2z = bay.z - 1.2;
       const p3x = bay.x;
       const p3z = bay.z;
 
@@ -2126,7 +2170,7 @@ export class OpenWorldEngine {
         this.openWorldState?.groundAt(this.camera.position.x, this.camera.position.z) ??
           terrainHeightAt(this.camera.position.x, this.camera.position.z),
       );
-      const minCamClearance = this.garageLocked ? 0.9 : 1.6;
+      const minCamClearance = this.garageLocked ? 0.38 : 1.6;
       if (this.camera.position.y < groundY + minCamClearance) {
         this.camera.position.y = groundY + minCamClearance;
       }

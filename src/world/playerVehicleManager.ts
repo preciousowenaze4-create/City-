@@ -6,6 +6,99 @@ import type { GarageVehicleSpec } from './garageVehicles';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
 
+export interface ExhaustPipeTip {
+  x: number;
+  y: number;
+  zInner: number;
+  zRim: number;
+  radius: number;
+}
+
+export function clusterExhaustBins(
+  points: Array<{ x: number; y: number; z: number }>,
+  binSize = 0.014,
+): ExhaustPipeTip[] {
+  if (points.length < 12) return [];
+  const buckets = new Map<number, Array<{ x: number; y: number; z: number }>>();
+  let minBin = Infinity;
+  let maxBin = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const b = Math.round(p.x / binSize);
+    if (b < minBin) minBin = b;
+    if (b > maxBin) maxBin = b;
+    let arr = buckets.get(b);
+    if (!arr) {
+      arr = [];
+      buckets.set(b, arr);
+    }
+    arr.push(p);
+  }
+
+  const tips: ExhaustPipeTip[] = [];
+  let b = minBin;
+  while (b <= maxBin) {
+    if (!buckets.has(b)) {
+      b++;
+      continue;
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let count = 0;
+
+    // Merge contiguous occupied bins (allow max 1 empty sub-bin due to vertex tessellation)
+    while (b <= maxBin) {
+      const arr = buckets.get(b);
+      if (arr) {
+        for (let i = 0; i < arr.length; i++) {
+          const p = arr[i];
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+          if (p.z < minZ) minZ = p.z;
+          if (p.z > maxZ) maxZ = p.z;
+          count++;
+        }
+        b++;
+      } else if (buckets.has(b + 1) && maxX - minX < 0.16) {
+        b++;
+      } else {
+        break;
+      }
+    }
+
+    const w = maxX - minX;
+    const h = maxY - minY;
+    const depth = maxZ - minZ;
+    const aspect = h / Math.max(0.01, w);
+    if (
+      count >= 12 &&
+      w >= 0.055 &&
+      w <= 0.24 &&
+      h >= 0.045 &&
+      h <= 0.24 &&
+      depth >= 0.025 &&
+      aspect >= 0.42 &&
+      aspect <= 2.2
+    ) {
+      const radius = Math.min(0.082, Math.max(0.036, (w + h) * 0.25));
+      tips.push({
+        x: (minX + maxX) * 0.5,
+        y: (minY + maxY) * 0.5,
+        zInner: minZ + depth * 0.30,
+        zRim: maxZ,
+        radius,
+      });
+    }
+  }
+  return tips;
+}
+
 export interface WheelRigUnit {
   label: 'fl' | 'fr' | 'rl' | 'rr';
   steerPivot: THREE.Object3D;
@@ -707,62 +800,126 @@ export async function createPlayerVehicleInstance(
   headlightLeft.target = headlightTargetL;
   headlightRight.target = headlightTargetR;
 
-  // Real-Time Exhaust Thermal Glow + Animated Waving CPM Fire Plumes (3-axis turbulent ribbons)
-  const exhaustTips: Array<{ x: number; y: number; z: number }> = [];
-  const exhaustMats: Array<{ mat: THREE.MeshStandardMaterial; baseEmissive: THREE.Color }> = [];
   root.updateMatrixWorld(true);
-  const rearBox = new THREE.Box3().setFromObject(root);
-  const measuredRearZ = Number.isFinite(rearBox.max.z) ? rearBox.max.z : 2.35;
-  const exhaustCandidates: Array<{ minX: number; maxX: number; x: number; y: number; z: number }> = [];
+  model.traverse((node) => {
+    const skinned = node as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton) {
+      skinned.skeleton.update();
+    }
+  });
+
+  // Real Exhaust Pipe Geometry Scanner: finds exact inner tailpipe barrels inside rear diffuser (2 or 4 pipes)
+  const chassisLocalBox = new THREE.Box3();
+  const _scanV = new THREE.Vector3();
   model.traverse((obj) => {
     const m = obj as THREE.Mesh;
-    if (!m.isMesh) return;
-    const name = `${m.name || ''} ${(Array.isArray(m.material) ? m.material.map((mm) => mm?.name || '').join(' ') : m.material?.name || '')}`.toLowerCase();
-    if (/exhaust|muffler|tailpipe|pipe_end/.test(name)) {
-      const mb = new THREE.Box3().setFromObject(m);
-      if (!mb.isEmpty() && mb.max.z > measuredRearZ - 0.55) {
-        exhaustCandidates.push({
-          minX: mb.min.x,
-          maxX: mb.max.x,
-          x: (mb.min.x + mb.max.x) * 0.5,
-          y: Math.max(0.24, (mb.min.y + mb.max.y) * 0.5),
-          z: Math.max(mb.max.z, measuredRearZ - 0.08),
-        });
+    if (!m.isMesh || !m.geometry?.attributes?.position) return;
+    const posAttr = m.geometry.attributes.position;
+    const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+    const step = posAttr.count > 6000 ? 4 : 1;
+    for (let i = 0; i < posAttr.count; i += step) {
+      if (isSkinned) {
+        (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
+      } else {
+        _scanV.fromBufferAttribute(posAttr, i);
       }
-      const mList = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mm of mList) {
-        const std = mm as THREE.MeshStandardMaterial;
-        if (std && 'emissive' in std && !exhaustMats.some((e) => e.mat === std)) {
-          exhaustMats.push({ mat: std, baseEmissive: std.emissive.clone() });
-        }
+      _scanV.applyMatrix4(m.matrixWorld);
+      chassisGroup.worldToLocal(_scanV);
+      chassisLocalBox.expandByPoint(_scanV);
+    }
+  });
+  const chassisRearZ = Number.isFinite(chassisLocalBox.max.z) ? chassisLocalBox.max.z : 2.86;
+
+  const detectedNamedTips: ExhaustPipeTip[] = [];
+  const detectedGeoTips: ExhaustPipeTip[] = [];
+  const maxPipeOffsetX = Math.min(0.72, Math.max(0.45, trackWidth * 0.44));
+
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || !m.geometry?.attributes?.position) return;
+    const matNames = (Array.isArray(m.material) ? m.material : [m.material])
+      .map((mm) => (mm?.name || '').toLowerCase())
+      .join(' ');
+    const fullLabel = `${(m.name || '').toLowerCase()} ${matNames}`;
+    const isExplicitExhaust = /exhaust|muffler|tailpipe|pipe_end/.test(fullLabel);
+    const isExcludedMesh =
+      !isExplicitExhaust &&
+      /glass|window|light|lamp|emiss|wheel|tire|tyre|rim|brake|caliper|paint|carpaint|carbon|mirror|seat|interior|steering|badge|trigger_/.test(
+        fullLabel,
+      );
+    if (isExcludedMesh) return;
+
+    const posAttr = m.geometry.attributes.position;
+    const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+    const pts: Array<{ x: number; y: number; z: number }> = [];
+    for (let i = 0; i < posAttr.count; i++) {
+      if (isSkinned) {
+        (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
+      } else {
+        _scanV.fromBufferAttribute(posAttr, i);
+      }
+      _scanV.applyMatrix4(m.matrixWorld);
+      chassisGroup.worldToLocal(_scanV);
+      if (
+        _scanV.z >= chassisRearZ - 0.34 &&
+        _scanV.z <= chassisRearZ + 0.02 &&
+        _scanV.y >= 0.14 &&
+        _scanV.y <= 0.56 &&
+        Math.abs(_scanV.x) >= 0.06 &&
+        Math.abs(_scanV.x) <= maxPipeOffsetX
+      ) {
+        pts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
+      }
+    }
+
+    const clusters = clusterExhaustBins(pts, 0.014).filter(
+      (c) => c.zRim >= chassisRearZ - 0.24,
+    );
+    if (clusters.length > 0) {
+      if (isExplicitExhaust) {
+        detectedNamedTips.push(...clusters);
+      } else {
+        detectedGeoTips.push(...clusters);
       }
     }
   });
-  if (exhaustCandidates.length > 0) {
-    const leftTip = exhaustCandidates.reduce((a, b) => (a.x < b.x ? a : b));
-    const rightTip = exhaustCandidates.reduce((a, b) => (a.x > b.x ? a : b));
-    if (Math.abs(rightTip.x - leftTip.x) > 0.25) {
-      exhaustTips.push(
-        { x: leftTip.x, y: leftTip.y, z: leftTip.z },
-        { x: rightTip.x, y: rightTip.y, z: rightTip.z },
-      );
-    } else if (rightTip.maxX - leftTip.minX > 0.65) {
-      const spanX = (rightTip.maxX - leftTip.minX) * 0.36;
-      const tipY = Math.max(0.26, leftTip.y);
-      const tipZ = Math.max(leftTip.z, measuredRearZ - 0.04);
-      exhaustTips.push({ x: -spanX, y: tipY, z: tipZ }, { x: spanX, y: tipY, z: tipZ });
-    } else {
-      exhaustTips.push({ x: leftTip.x, y: leftTip.y, z: leftTip.z });
-    }
-  } else {
-    const tipX = Math.min(0.62, Math.max(0.36, trackWidth * 0.33));
-    const tipY = 0.29;
-    const tipZ = measuredRearZ - 0.02;
-    exhaustTips.push({ x: -tipX, y: tipY, z: tipZ }, { x: tipX, y: tipY, z: tipZ });
+
+  let exhaustTips: ExhaustPipeTip[] =
+    detectedNamedTips.length > 0 ? detectedNamedTips : detectedGeoTips;
+  if (exhaustTips.length > 4) {
+    exhaustTips = exhaustTips
+      .slice()
+      .sort((a, b) => b.zRim - a.zRim)
+      .slice(0, 4);
+  }
+  exhaustTips.sort((a, b) => a.x - b.x);
+
+  if (exhaustTips.length === 0) {
+    const fallbackX = Math.min(0.42, Math.max(0.28, trackWidth * 0.23));
+    exhaustTips = [
+      {
+        x: -fallbackX,
+        y: 0.35,
+        zInner: chassisRearZ - 0.12,
+        zRim: chassisRearZ - 0.03,
+        radius: 0.055,
+      },
+      {
+        x: fallbackX,
+        y: 0.35,
+        zInner: chassisRearZ - 0.12,
+        zRim: chassisRearZ - 0.03,
+        radius: 0.055,
+      },
+    ];
   }
 
-  // Build 3-axis crossed wavy flame-ribbon geometry (vUv.x: 0..1 across width, vUv.y: 0 at nozzle -> 1 at tip)
-  const buildCrossedFlameGeo = (width: number, length: number): THREE.BufferGeometry => {
+  // Build 3-axis crossed wavy flame-ribbon geometry originating cleanly inside the pipe barrel
+  const buildCrossedFlameGeo = (
+    width: number,
+    length: number,
+    seedOffset: number,
+  ): THREE.BufferGeometry => {
     const segW = 8;
     const segL = 22;
     const positions: number[] = [];
@@ -776,7 +933,7 @@ export async function createPlayerVehicleInstance(
       const ang = angles[f];
       const cosA = Math.cos(ang);
       const sinA = Math.sin(ang);
-      const seed = f * 2.17;
+      const seed = seedOffset + f * 2.17;
       for (let iy = 0; iy <= segL; iy++) {
         const v = iy / segL;
         const z = v * length;
@@ -809,11 +966,6 @@ export async function createPlayerVehicleInstance(
     return geo;
   };
 
-  const FLAME_LEN = 1.34;
-  const flameRibbonGeo = buildCrossedFlameGeo(0.46, FLAME_LEN);
-  const flameNozzleDiscGeo = new THREE.CircleGeometry(0.14, 18);
-  const pipeGlowGeo = new THREE.CircleGeometry(0.062, 16);
-
   const flameUniforms = {
     uTime: { value: 0 },
     uFlame: { value: 0 },
@@ -840,21 +992,22 @@ export async function createPlayerVehicleInstance(
         float along = clamp(uv.y, 0.0, 1.0);
         vAlong = along;
 
-        // Taper width organically: narrow at pipe exit, billowing belly, jagged licking tip
-        float profileWidth = sin(pow(along, 0.55) * 3.14159) * 1.15 + (1.0 - along) * 0.28;
-        float widthScale = mix(0.45, 1.18, clamp(uFlame, 0.0, 1.0)) * profileWidth;
+        // Tight inside pipe mouth (0..0.14), expands into waving flame body outside tailpipe rim
+        float profileWidth = 0.42 * (1.0 - smoothstep(0.0, 0.25, along)) + sin(pow(along, 0.62) * 3.14159) * 1.18;
+        float widthScale = mix(0.62, 1.16, clamp(uFlame, 0.0, 1.0)) * profileWidth;
         pos.x *= widthScale;
         pos.y *= widthScale;
 
-        // Real burning kitchen-fire waving curl + upward buoyancy lick (not rigid straight cone!)
-        float waveA = sin(uTime * 30.0 - along * 7.8 + aSeed);
-        float waveB = sin(uTime * 48.0 - along * 13.5 + aSeed * 1.9);
-        float waveC = cos(uTime * 23.0 - along * 5.6 + aSeed * 0.7);
-        float swayAmp = (0.08 + 0.09 * uFlame) * pow(along, 1.1);
-        pos.x += (waveA * 0.72 + waveB * 0.38) * swayAmp;
-        pos.y += (waveC * 0.58 + waveB * 0.28) * swayAmp + (0.19 * along * along) * (0.55 + 0.45 * uFlame);
+        // Waving combustion fire curl outside the pipe mouth + natural upward heat lick
+        float outsideFactor = smoothstep(0.08, 0.35, along);
+        float waveA = sin(uTime * 31.0 - along * 8.2 + aSeed);
+        float waveB = sin(uTime * 49.0 - along * 14.0 + aSeed * 1.9);
+        float waveC = cos(uTime * 24.0 - along * 6.0 + aSeed * 0.7);
+        float swayAmp = (0.055 + 0.075 * uFlame) * outsideFactor * pow(along, 0.9);
+        pos.x += (waveA * 0.70 + waveB * 0.36) * swayAmp;
+        pos.y += (waveC * 0.56 + waveB * 0.26) * swayAmp + (0.15 * along * along) * outsideFactor * (0.55 + 0.45 * uFlame);
 
-        float lengthPulse = mix(0.42, 1.16, clamp(uFlame, 0.0, 1.0)) * (0.88 + 0.18 * sin(uTime * 39.0 + aSeed));
+        float lengthPulse = mix(0.48, 1.14, clamp(uFlame, 0.0, 1.0)) * (0.88 + 0.16 * sin(uTime * 41.0 + aSeed));
         pos.z *= lengthPulse;
 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -897,93 +1050,64 @@ export async function createPlayerVehicleInstance(
       }
 
       void main() {
-        // Turbulent outward-licking fire FBM scrolling downstream from exhaust tip
-        vec2 flowUv = vec2(vUv.x * 4.4 + vSeed * 0.37, vAlong * 3.8 - uTime * 11.2);
+        vec2 flowUv = vec2(vUv.x * 4.2 + vSeed * 0.41, vAlong * 3.9 - uTime * 12.4);
         float turb = fbm(flowUv);
-        float fineFlicker = noise2D(vec2(vUv.x * 11.0 - uTime * 6.0, vAlong * 9.5 - uTime * 19.0));
+        float fineFlicker = noise2D(vec2(vUv.x * 11.5 - uTime * 6.5, vAlong * 9.8 - uTime * 20.5));
 
-        // Organic waving flame body mask (no rectangular plane silhouette)
         float centeredX = (vUv.x - 0.5) * 2.0;
-        float sideWobble = (turb - 0.48) * 0.85 * (0.25 + vAlong * 0.9);
-        float radialDist = abs(centeredX + sideWobble * 0.45);
-        float widthMask = 1.0 - smoothstep(0.14, 0.92, radialDist + vAlong * 0.25);
+        float sideWobble = (turb - 0.48) * 0.82 * (0.20 + vAlong * 0.92);
+        float radialDist = abs(centeredX + sideWobble * 0.42);
+        float widthMask = 1.0 - smoothstep(0.16, 0.94, radialDist + vAlong * 0.22);
 
-        // Ragged licking flame tongues at the tip
-        float startFade = smoothstep(0.0, 0.06, vAlong);
+        float startFade = smoothstep(0.0, 0.05, vAlong);
         float tongueCutoff = 0.92 - (1.0 - turb) * 0.42 - (1.0 - fineFlicker) * 0.16;
-        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.45, tongueCutoff, vAlong);
+        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.42, tongueCutoff, vAlong);
 
-        float fireDensity = widthMask * startFade * tipMask * (0.58 + turb * 0.72);
-        float alpha = clamp(fireDensity * uFlame * 1.45, 0.0, 1.0);
-        if (alpha < 0.015) discard;
+        float fireDensity = widthMask * startFade * tipMask * (0.62 + turb * 0.72);
+        float alpha = clamp(fireDensity * uFlame * 1.48, 0.0, 1.0);
+        if (alpha < 0.02) discard;
 
-        // Authentic CPM flame temperature palette: blue nozzle -> blinding yellow-white -> orange -> crimson licking tips
-        vec3 blueFlash = vec3(0.40, 0.78, 1.85);
-        vec3 whiteCore = vec3(1.95, 1.65, 0.95);
-        vec3 amberFire = vec3(1.65, 0.52, 0.05);
-        vec3 redTip = vec3(1.10, 0.14, 0.01);
+        vec3 blueNozzle = vec3(0.45, 0.82, 1.95);
+        vec3 whiteCore = vec3(1.95, 1.68, 0.95);
+        vec3 amberFire = vec3(1.72, 0.54, 0.06);
+        vec3 redTip = vec3(1.12, 0.15, 0.01);
 
-        float coreHeat = clamp((1.0 - radialDist * 1.35) * (1.0 - vAlong * 0.95) + fineFlicker * 0.2, 0.0, 1.0);
-        vec3 col = mix(amberFire, whiteCore, smoothstep(0.32, 0.85, coreHeat));
-        col = mix(col, blueFlash, (1.0 - smoothstep(0.03, 0.22, vAlong)) * (0.45 + 0.35 * uFlame));
-        col = mix(col, redTip, smoothstep(0.55, 0.96, vAlong + (1.0 - turb) * 0.15));
-        col *= (0.85 + 0.45 * fineFlicker + uHeat * 0.25);
+        float coreHeat = clamp((1.0 - radialDist * 1.32) * (1.0 - vAlong * 0.92) + fineFlicker * 0.2, 0.0, 1.0);
+        vec3 col = mix(amberFire, whiteCore, smoothstep(0.32, 0.84, coreHeat));
+        col = mix(col, blueNozzle, (1.0 - smoothstep(0.04, 0.24, vAlong)) * (0.50 + 0.35 * uFlame));
+        col = mix(col, redTip, smoothstep(0.56, 0.96, vAlong + (1.0 - turb) * 0.15));
+        col *= (0.88 + 0.44 * fineFlicker + uHeat * 0.20);
 
         gl_FragColor = vec4(col, alpha * 0.94);
       }
     `,
   });
 
-  const nozzleFlashMat = new THREE.MeshBasicMaterial({
-    color: 0xffaa33,
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-
-  const pipeGlowMat = new THREE.MeshBasicMaterial({
-    color: 0xff3b00,
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-
+  const FLAME_LEN = exhaustTips.length >= 4 ? 0.78 : 0.92;
+  const exhaustGeos: THREE.BufferGeometry[] = [];
   const exhaustMeshes: THREE.Mesh[] = [];
-  for (const tip of exhaustTips) {
-    const localY = tip.y - bottomOffsetY;
-    const flameGroupMesh = new THREE.Mesh(flameRibbonGeo, flameShaderMat);
-    flameGroupMesh.position.set(tip.x, localY, tip.z + 0.02);
-    flameGroupMesh.visible = false;
-    flameGroupMesh.frustumCulled = false;
+  for (let i = 0; i < exhaustTips.length; i++) {
+    const tip = exhaustTips[i];
+    // Anchor inside the real tailpipe barrel so the fire pushes straight out from inside the pipe
+    const plumeWidth = Math.max(0.14, tip.radius * 3.1);
+    const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 3.71);
+    exhaustGeos.push(geo);
 
-    const nozzleFlash = new THREE.Mesh(flameNozzleDiscGeo, nozzleFlashMat);
-    nozzleFlash.position.set(tip.x, localY, tip.z + 0.06);
-    nozzleFlash.visible = false;
-    nozzleFlash.frustumCulled = false;
+    const flameMesh = new THREE.Mesh(geo, flameShaderMat);
+    flameMesh.position.set(tip.x, tip.y, tip.zInner);
+    flameMesh.visible = false;
+    flameMesh.frustumCulled = false;
 
-    const pipeGlow = new THREE.Mesh(pipeGlowGeo, pipeGlowMat);
-    pipeGlow.position.set(tip.x, localY, tip.z - 0.01);
-    pipeGlow.visible = false;
-    pipeGlow.frustumCulled = false;
-
-    chassisGroup.add(flameGroupMesh, nozzleFlash, pipeGlow);
-    exhaustMeshes.push(flameGroupMesh, nozzleFlash, pipeGlow);
+    chassisGroup.add(flameMesh);
+    exhaustMeshes.push(flameMesh);
   }
 
-  const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 10.5, 2.0);
+  const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
   const avgTipX = exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length;
-  const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length - bottomOffsetY;
-  const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.z, 0) / exhaustTips.length;
-  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.08, avgTipZ + 0.45);
+  const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length;
+  const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length;
+  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.06, avgTipZ + 0.35);
   chassisGroup.add(exhaustFlameLight);
-
-  const _heatColorA = new THREE.Color(0x991b1b);
-  const _heatColorB = new THREE.Color(0xff6b1a);
-  const _heatColorCur = new THREE.Color();
 
   const setExhaustFx = (heat01: number, flame01: number, elapsed: number) => {
     const h = Math.min(1, Math.max(0, heat01));
@@ -992,45 +1116,17 @@ export async function createPlayerVehicleInstance(
     flameUniforms.uHeat.value = h;
     flameUniforms.uFlame.value = f;
 
-    const showFlame = f > 0.03;
-    const showHeat = h > 0.18 || f > 0.04;
-    for (let i = 0; i < exhaustMeshes.length; i += 3) {
+    const showFlame = f > 0.025;
+    for (let i = 0; i < exhaustMeshes.length; i++) {
       exhaustMeshes[i].visible = showFlame;
-      exhaustMeshes[i + 1].visible = showFlame;
-      exhaustMeshes[i + 2].visible = showHeat;
-      if (showFlame) {
-        const s = 0.72 + f * 0.42 + Math.sin(elapsed * 46 + i) * 0.12;
-        exhaustMeshes[i + 1].scale.setScalar(s);
-      }
     }
 
     if (showFlame) {
-      nozzleFlashMat.opacity = Math.min(0.62, f * (0.45 + 0.2 * Math.sin(elapsed * 52)));
+      const flickerLight = 0.76 + 0.24 * Math.sin(elapsed * 54);
+      exhaustFlameLight.intensity = f * 8.5 * flickerLight;
     } else {
-      nozzleFlashMat.opacity = 0;
+      exhaustFlameLight.intensity = 0;
     }
-
-    if (showHeat) {
-      const glowAlpha = Math.min(0.92, Math.max(0, (h - 0.18) * 0.92) + f * 0.55);
-      _heatColorCur.copy(_heatColorA).lerp(_heatColorB, Math.min(1, h * 1.15 + f * 0.45));
-      pipeGlowMat.color.copy(_heatColorCur);
-      pipeGlowMat.opacity = glowAlpha;
-    }
-
-    for (let i = 0; i < exhaustMats.length; i++) {
-      const entry = exhaustMats[i];
-      if (h > 0.22 || f > 0.08) {
-        const tHeat = Math.min(1, Math.max(0, (h - 0.22) / 0.78) + f * 0.45);
-        entry.mat.emissive.copy(_heatColorA).lerp(_heatColorB, tHeat);
-        entry.mat.emissiveIntensity = tHeat * 2.6 + f * 2.0;
-      } else {
-        entry.mat.emissive.copy(entry.baseEmissive);
-        entry.mat.emissiveIntensity = 0;
-      }
-    }
-
-    const flickerLight = 0.78 + 0.22 * Math.sin(elapsed * 54);
-    exhaustFlameLight.intensity = f * 11.5 * flickerLight + Math.max(0, h - 0.42) * 0.85;
   };
 
   const setLights = (
@@ -1253,12 +1349,10 @@ export async function createPlayerVehicleInstance(
     },
     dispose: () => {
       mixer.stopAllAction();
-      flameRibbonGeo.dispose();
-      flameNozzleDiscGeo.dispose();
-      pipeGlowGeo.dispose();
+      for (const geo of exhaustGeos) {
+        geo.dispose();
+      }
       flameShaderMat.dispose();
-      nozzleFlashMat.dispose();
-      pipeGlowMat.dispose();
       disposeObjectTree(root);
     },
   };

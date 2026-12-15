@@ -356,18 +356,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-195.0, 1.92, 172.5),
-    target: new THREE.Vector3(-197.8, 1.02, 181.2),
+    position: new THREE.Vector3(-196.4, 1.38, 174.5),
+    target: new THREE.Vector3(-197.8, 0.95, 181.2),
   },
   {
     label: 'Front Quarter Bay',
-    position: new THREE.Vector3(-191.2, 1.95, 174.6),
-    target: new THREE.Vector3(-197.8, 0.98, 181.2),
+    position: new THREE.Vector3(-191.8, 1.40, 175.2),
+    target: new THREE.Vector3(-197.8, 0.92, 181.2),
   },
   {
     label: 'Rear Quarter View',
-    position: new THREE.Vector3(-204.0, 1.95, 174.4),
-    target: new THREE.Vector3(-197.8, 0.98, 181.2),
+    position: new THREE.Vector3(-203.8, 1.40, 175.2),
+    target: new THREE.Vector3(-197.8, 0.92, 181.2),
   },
 ];
 
@@ -375,8 +375,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'CPM Tuning Garage',
-    position: new THREE.Vector3(-195.0, 1.92, 172.5),
-    target: new THREE.Vector3(-197.8, 1.02, 181.2),
+    position: new THREE.Vector3(-196.4, 1.38, 174.5),
+    target: new THREE.Vector3(-197.8, 0.95, 181.2),
   },
   {
     id: 'gta_downtown',

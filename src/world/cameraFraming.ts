@@ -56,17 +56,17 @@ export function computeTargetCameraFov(
 const PORTRAIT_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
   {
     label: 'Garage Showcase',
-    position: { x: -195.0, y: 1.92, z: 172.5 },
-    target: { x: -197.8, y: 1.02, z: 181.2 },
+    position: { x: -195.2, y: 1.76, z: 174.8 },
+    target: { x: -197.8, y: 1.00, z: 181.2 },
   },
   {
     label: 'Front Quarter Bay',
-    position: { x: -191.2, y: 1.95, z: 174.6 },
+    position: { x: -192.4, y: 1.80, z: 176.2 },
     target: { x: -197.8, y: 0.98, z: 181.2 },
   },
   {
     label: 'Rear Quarter View',
-    position: { x: -204.0, y: 1.95, z: 174.4 },
+    position: { x: -203.2, y: 1.80, z: 176.0 },
     target: { x: -197.8, y: 0.98, z: 181.2 },
   },
 ];
@@ -75,17 +75,17 @@ const PORTRAIT_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
 const LANDSCAPE_GARAGE_VIEWS: readonly CameraPresetCoords[] = [
   {
     label: 'Garage Showcase',
-    position: { x: -196.2, y: 1.42, z: 171.3 },
+    position: { x: -196.4, y: 1.38, z: 174.5 },
     target: { x: -197.8, y: 0.95, z: 181.2 },
   },
   {
     label: 'Front Quarter Bay',
-    position: { x: -189.2, y: 1.45, z: 172.2 },
+    position: { x: -191.8, y: 1.40, z: 175.2 },
     target: { x: -197.8, y: 0.92, z: 181.2 },
   },
   {
     label: 'Rear Quarter View',
-    position: { x: -206.0, y: 1.45, z: 172.2 },
+    position: { x: -203.8, y: 1.40, z: 175.2 },
     target: { x: -197.8, y: 0.92, z: 181.2 },
   },
 ];

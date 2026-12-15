@@ -829,6 +829,7 @@ export class CarAudioEngine {
   private pendingStartRequestedMs = 0;
   private startupComplete = false;
   private mountRequested = false;
+  private garageEngineActive = false;
 
   private initialized = false;
   private muted = false;
@@ -979,7 +980,11 @@ export class CarAudioEngine {
       this.fetchAndDecode(clipsSnapshot.idle),
     ]);
 
-    if (seq === this.profileLoadSeq && this.pendingStartPlay && this.prevIgnition !== 'off') {
+    if (
+      seq === this.profileLoadSeq &&
+      this.pendingStartPlay &&
+      (this.prevIgnition !== 'off' || this.garageEngineActive)
+    ) {
       this.tryTriggerPendingStart();
     }
 
@@ -989,7 +994,7 @@ export class CarAudioEngine {
       return;
     }
 
-    if (this.mountRequested || this.prevIgnition !== 'off') {
+    if (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive) {
       this.mountLoopVoices();
     }
   }
@@ -1519,7 +1524,10 @@ export class CarAudioEngine {
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
-    } else if (this.ctx.state === 'suspended' && this.prevIgnition !== 'off') {
+    } else if (
+      this.ctx.state === 'suspended' &&
+      (this.prevIgnition !== 'off' || this.garageEngineActive)
+    ) {
       void this.ctx.resume().catch(() => {});
     }
   }
@@ -2034,12 +2042,66 @@ export class CarAudioEngine {
     };
   }
 
-  public playGarageArrivalSound(_durationSec = 2.85): boolean {
-    return false;
+  public isGarageEngineActive(): boolean {
+    return this.garageEngineActive;
   }
 
-  public cancelGarageArrivalSound(_immediate = true): void {
-    // No-op: garage arrival stays quiet until ignition is pressed.
+  public startGarageEngineOnGesture(): boolean {
+    this.garageEngineActive = true;
+    this.mountRequested = true;
+    void this.unlock();
+    if (!this.ctx || !this.initialized) return false;
+    this.mountLoopVoices();
+    if (this.prevIgnition === 'off') {
+      this.prevIgnition = 'running';
+      this.beginStartupSequence();
+    }
+    return this.ctx.state === 'running';
+  }
+
+  public updateGarageEngine(params: {
+    rpm: number;
+    throttle: number;
+    speedKmh: number;
+    dt?: number;
+  }): void {
+    if (!this.garageEngineActive) return;
+    this.update({
+      ignition: 'running',
+      rpm: params.rpm,
+      throttle: params.throttle,
+      speedKmh: params.speedKmh,
+      slip: 0,
+      garageSoftMode: false,
+      inGear: params.speedKmh > 1.2,
+      sportMode: false,
+      surface: 'road',
+      brake: false,
+      dt: params.dt ?? 0.016,
+    });
+  }
+
+  public playGarageArrivalSound(_durationSec = 2.85): boolean {
+    this.garageEngineActive = true;
+    this.mountRequested = true;
+    if (!this.ctx || !this.initialized || this.ctx.state !== 'running') {
+      return false;
+    }
+    this.mountLoopVoices();
+    if (this.prevIgnition === 'off') {
+      this.prevIgnition = 'running';
+      this.beginStartupSequence();
+    }
+    return true;
+  }
+
+  public cancelGarageArrivalSound(stopEngine = false): void {
+    this.garageEngineActive = false;
+    if (stopEngine && this.prevIgnition !== 'off') {
+      this.stopStartClip(false);
+      this.silenceAllVoices(0.04);
+      this.prevIgnition = 'off';
+    }
   }
 
   public dispose(): void {

@@ -104,6 +104,7 @@ export interface OpenWorldActorsHandle {
   whenVehicleReady: () => Promise<void>;
   toggleIgnition: () => void;
   setIgnitionOff: () => void;
+  setIgnitionRunningInstant: () => void;
   repairVehicle: () => void;
   enterOrExitVehicle: () => void;
   summonCarNearPlayer: () => void;
@@ -582,6 +583,20 @@ export async function createOpenWorldActors(options: {
     carState.rpm = 0;
   };
 
+  const setIgnitionRunningInstant = () => {
+    if (carState.health <= 5 || carState.wrecked) {
+      carState.health = 100;
+      carState.wrecked = false;
+      activeVehicle?.setDamageVisual(0);
+    }
+    const baseIdle = activeSpec.physics.idleRpm || 780;
+    carState.engineState = 'running';
+    carState.crankTimer = 0;
+    carState.crankWaitSec = 0;
+    carState.flareTimer = 0;
+    carState.rpm = Math.max(carState.rpm, baseIdle);
+  };
+
   const repairVehicle = () => {
     carState.health = 100;
     carState.wrecked = false;
@@ -793,6 +808,10 @@ export async function createOpenWorldActors(options: {
           carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.22);
           carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.92);
           carAudioEngine.triggerShiftPop(0.88);
+        } else if (activeGearNum < carState.prevGearNum && speedKmh > 18) {
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.24);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.90);
+          carAudioEngine.triggerShiftPop(0.86);
         }
         carState.prevGearNum = activeGearNum;
       }
@@ -828,6 +847,10 @@ export async function createOpenWorldActors(options: {
           carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
           carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.85);
           carAudioEngine.triggerShiftPop(0.84);
+        } else if (g < carState.prevGearNum && speedKmh > 22) {
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
+          carAudioEngine.triggerShiftPop(0.80);
         }
         carState.prevGearNum = g;
       }
@@ -1363,7 +1386,8 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      // Immediately shoot real-time waving CPM exhaust fire whenever lifting foot off gas pedal!
+      // Immediately shoot real-time waving CPM exhaust fire from engine combustion pushes:
+      // 1) Foot lifted off gas pedal (overrun backfire), 2) Hard WOT stomp push at mid/high RPM, 3) Boost surge
       if (
         carState.prevThrottleInput > 0.14 &&
         throttleInput <= 0.06 &&
@@ -1371,22 +1395,33 @@ export async function createOpenWorldActors(options: {
         elapsed - carState.lastOverrunPopAt > 0.16
       ) {
         carState.lastOverrunPopAt = elapsed;
-        const popPower = clamp(0.68 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.72, 1.0);
-        carState.flameHoldTimer = 0.25;
+        const popPower = clamp(0.70 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.74, 1.0);
+        carState.flameHoldTimer = 0.26;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
         carState.recentThrottlePeak = 0;
         carAudioEngine.triggerShiftPop(popPower);
+      } else if (
+        carState.prevThrottleInput < 0.28 &&
+        throttleInput >= 0.75 &&
+        rpmNorm > 0.44 &&
+        elapsed - carState.lastOverrunPopAt > 0.28
+      ) {
+        carState.lastOverrunPopAt = elapsed;
+        const pushPower = clamp(0.66 + rpmNorm * 0.26, 0.70, 0.96);
+        carState.flameHoldTimer = 0.22;
+        carState.exhaustFlame = Math.max(carState.exhaustFlame, pushPower);
+        carAudioEngine.triggerShiftPop(pushPower);
       }
 
       if (carState.flameHoldTimer > 0) {
         carState.flameHoldTimer = Math.max(0, carState.flameHoldTimer - dt);
-        const burnPulse = 0.80 + 0.20 * Math.sin(elapsed * 44);
+        const burnPulse = 0.82 + 0.18 * Math.sin(elapsed * 44);
         carState.exhaustFlame = Math.max(carState.exhaustFlame, burnPulse);
       }
 
       const continuousBoostFlame =
         touch.boost && throttleInput > 0.7 && rpmNorm > 0.55
-          ? 0.62 + Math.sin(elapsed * 42) * 0.18
+          ? 0.65 + Math.sin(elapsed * 42) * 0.18
           : 0;
       carState.exhaustFlame = Math.max(
         continuousBoostFlame,
@@ -1819,14 +1854,6 @@ export async function createOpenWorldActors(options: {
 
       if (mode === 'garage') {
         ambientManager.root.visible = false;
-        carAudioEngine.update({
-          ignition: 'off',
-          rpm: 0,
-          throttle: 0,
-          speedKmh: 0,
-          slip: 0,
-          garageSoftMode: true,
-        });
         return;
       }
 
@@ -1872,6 +1899,7 @@ export async function createOpenWorldActors(options: {
     whenVehicleReady: () => initialMountPromise,
     toggleIgnition,
     setIgnitionOff,
+    setIgnitionRunningInstant,
     repairVehicle,
     enterOrExitVehicle: () => {},
     summonCarNearPlayer: () => {},

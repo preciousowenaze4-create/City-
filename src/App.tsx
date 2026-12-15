@@ -185,6 +185,10 @@ export default function App() {
   }, []);
 
   const [loadingDismissed, setLoadingDismissed] = useState(false);
+  const handleLoadingTap = useCallback(() => {
+    engineRef.current?.handleLoadingTap();
+  }, []);
+
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
     engineRef.current?.setOverlayVisible(false);
@@ -237,7 +241,11 @@ export default function App() {
       <PWAOverlay />
 
       {!loadingDismissed && !errorMessage && (
-        <LoadingScreen stats={stats} onEnter={handleEnterWorld} />
+        <LoadingScreen
+          stats={stats}
+          onEnter={handleEnterWorld}
+          onUserTap={handleLoadingTap}
+        />
       )}
 
       {/* Normal First Loading Screen fading smoothly when entering offline / single-player spawn */}
@@ -247,6 +255,7 @@ export default function App() {
           mode="spawn"
           spawnReady={spawnReady}
           onEnter={handleSpawnFadeDone}
+          onUserTap={handleLoadingTap}
         />
       )}
 

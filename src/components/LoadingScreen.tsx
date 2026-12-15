@@ -278,6 +278,7 @@ interface LoadingScreenProps {
   mode?: 'boot' | 'spawn';
   spawnReady?: boolean;
   onEnter: () => void;
+  onUserTap?: () => void;
 }
 
 const LOADING_BG_URL = '/assets/aistudio/IMG_6001_062a0fc4.jpeg';
@@ -291,6 +292,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   mode = 'boot',
   spawnReady = false,
   onEnter,
+  onUserTap,
 }) => {
   const artwork = useRef<TireArtwork | null>(null);
   if (!artwork.current) {
@@ -384,10 +386,11 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const opacityClass =
     fadingOut || !fadedIn
       ? 'opacity-0 pointer-events-none'
-      : 'opacity-100';
+      : 'opacity-100 cursor-pointer';
 
   return (
     <div
+      onPointerDown={onUserTap}
       className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-500 ease-out ${opacityClass}`}
     >
       {/* 1. BMW Workshop Background Image */}
