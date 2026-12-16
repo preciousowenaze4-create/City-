@@ -866,7 +866,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
       {/* Interface: EDIT HUD Top Control Banner */}
       {editHudMode && (
-        <div className="pointer-events-auto fixed top-14 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-sky-400/75 bg-slate-950/90 px-4 py-2 text-white shadow-2xl backdrop-blur-md">
+        <div className="pointer-events-auto fixed top-14 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-sky-400/75 bg-slate-950/95 px-4 py-2 text-white shadow-2xl">
           <span className="font-sans text-[11px] font-extrabold uppercase tracking-wider text-sky-300">
             EDIT HUD · {HUD_WIDGET_LABELS[selectedHudWidget]}
           </span>
@@ -2591,7 +2591,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           onClick={() => setHudModal(null)}
         >
           <div
-            className="w-full max-w-sm rounded-xl border border-white/20 bg-slate-900/95 p-5 text-white shadow-2xl backdrop-blur-md"
+            className="w-full max-w-sm rounded-xl border border-white/20 bg-slate-900/95 p-5 text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">

@@ -138,41 +138,31 @@ export default function App() {
     }
   }, []);
 
-  const handleStartExplore = useCallback(() => {
-    engineRef.current?.unlockAudioOnGesture();
-    engineRef.current?.ensureWorkshopHidden();
-    engineRef.current?.setGarageLocked(false);
-    engineRef.current?.renderImmediateFrame();
-    setInGarageLobby(false);
+  const handleStartExplore = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setSpawnLoadingVisible(true);
+    try {
+      await engine.prepareWorldSpawn();
+      setInGarageLobby(false);
+    } finally {
+      setSpawnLoadingVisible(false);
+    }
   }, []);
 
   const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
     const engine = engineRef.current;
     setSpawnLoadingVisible(true);
-    engine?.unlockAudioOnGesture();
-    engine?.ensureWorkshopHidden();
 
     try {
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
-
-      engine?.clearShowroomCar();
-      engine?.setGarageLocked(false);
-      setInGarageLobby(false);
-
       if (engine) {
-        if (dest.kind === 'zone') {
-          engine.flyToZone(dest.zoneId);
-        } else if (dest.kind === 'coords') {
-          engine.flyToCoordinates(dest.x, dest.z);
-        }
-        engine.renderImmediateFrame();
+        await engine.prepareWorldSpawn(
+          dest.kind === 'zone'
+            ? { kind: 'zone', zoneId: dest.zoneId }
+            : { kind: 'coords', x: dest.x, z: dest.z },
+        );
       }
-
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
+      setInGarageLobby(false);
     } finally {
       setSpawnLoadingVisible(false);
     }

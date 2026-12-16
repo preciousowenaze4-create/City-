@@ -630,7 +630,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           title="Delete selected decal"
           aria-label="Delete selected decal"
           disabled={!activeLayer}
-          className="flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border border-white/55 bg-white/10 backdrop-blur-[2px] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-red-600/85 disabled:opacity-40"
+          className="flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border border-white/55 bg-slate-900/80 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-red-600/85 disabled:opacity-40"
         >
           <Trash2 className="h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4" />
         </button>
@@ -641,10 +641,10 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           title={activeLayer?.locked ? 'Unlock decal layer' : 'Lock decal layer'}
           aria-label={activeLayer?.locked ? 'Unlock decal layer' : 'Lock decal layer'}
           disabled={!activeLayer}
-          className={`flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border backdrop-blur-[2px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors disabled:opacity-40 ${
+          className={`flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors disabled:opacity-40 ${
             activeLayer?.locked
               ? 'border-amber-400 bg-amber-500/85 text-slate-950'
-              : 'border-white/55 bg-white/10 text-white hover:bg-white/20'
+              : 'border-white/55 bg-slate-900/80 text-white hover:bg-white/20'
           }`}
         >
           {activeLayer?.locked ? (
@@ -663,7 +663,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           }}
           title="Reset all paint, wheels, window tint, and decals"
           aria-label="Reset all exterior customization"
-          className="flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border border-white/55 bg-white/10 backdrop-blur-[2px] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-white/20"
+          className="flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border border-white/55 bg-slate-900/80 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-white/20"
         >
           <RotateCcw className="h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4" />
         </button>
@@ -676,7 +676,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       {isTextLayerActive && activeLayer && (
         <div
           data-testid="custom-text-editor"
-          className="pointer-events-auto fixed top-10 [@media(min-height:600px)]:top-13 left-2 [@media(min-height:600px)]:left-4 z-30 flex w-[164px] [@media(min-height:600px)]:w-[196px] flex-col gap-1 rounded-[2px] border border-white/55 bg-slate-900/55 backdrop-blur-[3px] p-1.5 text-white shadow-lg"
+          className="pointer-events-auto fixed top-10 [@media(min-height:600px)]:top-13 left-2 [@media(min-height:600px)]:left-4 z-30 flex w-[164px] [@media(min-height:600px)]:w-[196px] flex-col gap-1 rounded-[2px] border border-white/55 bg-slate-900/90 p-1.5 text-white shadow-lg"
         >
           <div className="flex items-center justify-between gap-1">
             <span className="font-display text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase tracking-wider text-sky-200 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
@@ -767,7 +767,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       {trayMode === 'WHEELS' && (
         <div
           data-testid="wheel-sizer-panel"
-          className="pointer-events-auto fixed top-1.5 [@media(min-height:600px)]:top-3 right-2 [@media(min-height:600px)]:right-4 z-30 flex w-[154px] [@media(min-height:600px)]:w-[198px] flex-col gap-1 rounded-[2px] border border-white/45 bg-slate-900/35 backdrop-blur-[2px] p-1.5 text-white shadow-lg"
+          className="pointer-events-auto fixed top-1.5 [@media(min-height:600px)]:top-3 right-2 [@media(min-height:600px)]:right-4 z-30 flex w-[154px] [@media(min-height:600px)]:w-[198px] flex-col gap-1 rounded-[2px] border border-white/45 bg-slate-900/90 p-1.5 text-white shadow-lg"
         >
           {/* R | ALL | F Selector */}
           <div className="grid grid-cols-3 overflow-hidden rounded-[2px] border border-white/65 bg-white/10">
@@ -859,7 +859,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       )}
 
       {notice && (
-        <div className="pointer-events-none fixed top-11 [@media(min-height:600px)]:top-14 left-1/2 -translate-x-1/2 z-30 rounded-[2px] border border-white/45 bg-slate-900/65 backdrop-blur-[2px] px-3 py-1 font-display text-[11px] font-bold uppercase tracking-wider text-white shadow">
+        <div className="pointer-events-none fixed top-11 [@media(min-height:600px)]:top-14 left-1/2 -translate-x-1/2 z-30 rounded-[2px] border border-white/45 bg-slate-900/90 px-3 py-1 font-display text-[11px] font-bold uppercase tracking-wider text-white shadow">
           {notice}
         </div>
       )}
@@ -991,7 +991,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
 
           {/* #COLOR CODE Hex Input Bar (₦0 Free badge) */}
-          <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center justify-between gap-1 rounded-[2px] border border-white/55 bg-slate-900/50 backdrop-blur-[2px] px-2">
+          <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center justify-between gap-1 rounded-[2px] border border-white/55 bg-slate-900/85 px-2">
             <input
               type="text"
               value={hexDraft}
@@ -1029,7 +1029,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
         <div className="pointer-events-auto flex flex-wrap items-end justify-between gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {trayMode !== 'WHEELS' && trayMode !== 'EDIT' ? (
-              <div className="flex overflow-hidden rounded-[2px] border border-white/65 bg-slate-900/35 backdrop-blur-[2px]">
+              <div className="flex overflow-hidden rounded-[2px] border border-white/65 bg-slate-900/85">
                 <button
                   type="button"
                   onClick={() => setVinylTab('all')}
@@ -1054,7 +1054,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-1 rounded-[2px] border border-white/55 bg-slate-900/35 backdrop-blur-[2px] px-2 py-0.5 [@media(min-height:600px)]:py-1 text-[10px] font-extrabold uppercase text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
+              <div className="flex items-center gap-1 rounded-[2px] border border-white/55 bg-slate-900/85 px-2 py-0.5 [@media(min-height:600px)]:py-1 text-[10px] font-extrabold uppercase text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
                 {trayMode === 'WHEELS' ? (
                   <span>60 WHEELS · ₦0</span>
                 ) : (
@@ -1069,7 +1069,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
             {/* Instant SHORTEN / WIDEN quick buttons whenever a decal is placed (for flags, stickers, text) */}
             {activeLayer && trayMode !== 'WHEELS' && (
-              <div className="flex items-center overflow-hidden rounded-[2px] border border-white/55 bg-slate-900/45 backdrop-blur-[2px]">
+              <div className="flex items-center overflow-hidden rounded-[2px] border border-white/55 bg-slate-900/85">
                 <button
                   type="button"
                   aria-label="Shorten decal horizontally"
@@ -1098,7 +1098,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           <div className="flex flex-col items-end sm:items-center gap-0.5">
             <div className="flex items-center gap-1">
               {/* Quick Mode Pills for 1-tap switching on large screens */}
-              <div className="hidden lg:flex items-center overflow-hidden rounded-[2px] border border-white/55 bg-slate-900/35 backdrop-blur-[2px]">
+              <div className="hidden lg:flex items-center overflow-hidden rounded-[2px] border border-white/55 bg-slate-900/85">
                 {TRAY_MODES.map((m) => (
                   <button
                     key={m}
@@ -1161,7 +1161,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
         {/* Sub-filter Strip for FLAGS search & STICKERS 2,400+ categories + search */}
         {!barCollapsed && trayMode === 'FLAGS' && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-[2px] border border-white/45 bg-slate-900/45 backdrop-blur-[2px] px-2 py-0.5 text-white">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-[2px] border border-white/45 bg-slate-900/85 px-2 py-0.5 text-white">
             <Search className="h-3.5 w-3.5 shrink-0 text-white/75" />
             <input
               type="text"
@@ -1184,7 +1184,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
         )}
 
         {!barCollapsed && trayMode === 'STICKERS' && (
-          <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-[2px] border border-white/45 bg-slate-900/45 backdrop-blur-[2px] px-2 py-0.5 text-white">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-[2px] border border-white/45 bg-slate-900/85 px-2 py-0.5 text-white">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {STICKER_CATEGORIES.map((cat) => (
                 <button
@@ -1251,7 +1251,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                           onClick={() => handleSelectWheel(w.id, w.name)}
                           title={`${w.name} (${w.brand}) · ₦0 Free`}
                           aria-label={`Select wheel ${w.name}`}
-                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border backdrop-blur-[1px] transition-colors cursor-pointer ${
+                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border transition-colors cursor-pointer ${
                             isActive
                               ? 'border-[#22c55e] bg-emerald-500/20 shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
                               : 'border-white/55 bg-white/[0.08] hover:border-white'
@@ -1290,7 +1290,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                       return (
                         <div
                           key={item.id}
-                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border backdrop-blur-[1px] transition-colors ${
+                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border transition-colors ${
                             isUsedOnCar
                               ? 'border-[#22c55e] bg-emerald-500/20 shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
                               : 'border-white/55 bg-white/[0.08] hover:border-white'
@@ -1360,7 +1360,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
         {/* Active Layer Editor (Pos X/Y, Scale, WIDEN/SHORTEN Stretch, Rotate, Side, Text) */}
         {!barCollapsed && trayMode === 'EDIT' && (
-          <div className="pointer-events-auto rounded-[2px] border border-white/55 bg-slate-900/60 backdrop-blur-[3px] p-2 text-white">
+          <div className="pointer-events-auto rounded-[2px] border border-white/55 bg-slate-900/90 p-2 text-white">
             {upgrade.vinyls.length > 0 && activeLayer ? (
               <div className="space-y-1.5">
                 {/* Active layer chips */}

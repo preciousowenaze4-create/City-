@@ -461,7 +461,7 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxAaDpr = this.isMobile || this.isIOS ? 1.5 : 2;
+    const maxAaDpr = this.isMobile || this.isIOS ? 1.25 : 1.75;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
       : Math.min(dpr, 1.15);
@@ -632,6 +632,24 @@ export class OpenWorldEngine {
     }
   }
 
+  private syncAtmosphereImmediate(
+    dt = 0.016,
+    camPos: THREE.Vector3 = this.camera.position,
+  ): void {
+    if (!this.cities) return;
+    this.atmosphere.update(this.timeOfDay, this.weather, dt, camPos, {
+      towerMaterial: this.cities.towerMaterial,
+      streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
+      stationGlowMaterial: this.cities.stationGlowMaterial,
+      windowGlowMaterial: this.cities.windowGlowMaterial,
+      raceFloodMaterials: this.roads.raceFloodMaterials,
+      onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
+        this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+        this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+      },
+    });
+  }
+
   public setGarageLocked(locked: boolean): void {
     this.garageLocked = locked;
     this.syncViewportDimensions(false);
@@ -689,12 +707,81 @@ export class OpenWorldEngine {
       } else {
         this.openWorldActors?.setIgnitionOff();
       }
+      this.renderer.shadowMap.autoUpdate = true;
+      this.renderer.shadowMap.needsUpdate = true;
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
       this.customDistricts?.updateStreaming(focus.x, focus.z);
       this.openWorldActors?.resetDriveCamera(this.camera);
+      this.openWorldActors?.update(
+        0.016,
+        this.clock.getElapsedTime(),
+        this.freeCam ? 'freecam' : 'play',
+        this.camera,
+        this.keys,
+        this.touchControl,
+        false,
+      );
+      this.syncAtmosphereImmediate(0.016);
     }
     this.emitStats(true);
+  }
+
+  public async prepareWorldSpawn(
+    dest?:
+      | { kind: 'zone'; zoneId: WorldZoneId }
+      | { kind: 'coords'; x: number; z: number },
+  ): Promise<void> {
+    if (this.disposed) return;
+    this.unlockAudioOnGesture();
+    this.ensureWorkshopHidden();
+    this.clearShowroomCar();
+
+    if (this.activeVehicleSyncTimer) {
+      window.clearTimeout(this.activeVehicleSyncTimer);
+      this.activeVehicleSyncTimer = 0;
+    }
+    const pendingSpec = this.pendingActiveVehicleSpec;
+    this.pendingActiveVehicleSpec = null;
+
+    this.setGarageLocked(false);
+
+    if (pendingSpec && this.openWorldActors) {
+      await this.openWorldActors.setActiveVehicle(pendingSpec);
+    } else if (this.openWorldActors) {
+      await this.openWorldActors.whenVehicleReady();
+    }
+    if (this.disposed) return;
+
+    if (dest?.kind === 'zone') {
+      this.flyToZone(dest.zoneId);
+    } else if (dest?.kind === 'coords') {
+      this.flyToCoordinates(dest.x, dest.z);
+    }
+
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.openWorldActors?.update(
+      0.016,
+      this.clock.getElapsedTime(),
+      this.freeCam ? 'freecam' : 'play',
+      this.camera,
+      this.keys,
+      this.touchControl,
+      false,
+    );
+    this.syncAtmosphereImmediate(0.016);
+
+    if (!this.isSoftwareGl && !this.isContextLost) {
+      await Promise.race([
+        this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 750)),
+      ]);
+    }
+    if (!this.disposed) {
+      this.renderImmediateFrame();
+      this.emitStats(true);
+    }
   }
 
   public toggleFreeCam(): void {
@@ -977,16 +1064,16 @@ export class OpenWorldEngine {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x2a313b);
+    envScene.background = new THREE.Color(0x9eb2c7);
 
     const floorGeo = new THREE.PlaneGeometry(24, 24);
-    const floorMat = new THREE.MeshBasicMaterial({ color: 0x626b76 });
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0xb8c5d3 });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI * 0.5;
     floor.position.y = -2.2;
     envScene.add(floor);
 
-    const barGeo = new THREE.BoxGeometry(0.18, 4.6, 0.12);
+    const barGeo = new THREE.BoxGeometry(0.24, 4.6, 0.14);
     const barMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     for (let i = -2; i <= 2; i++) {
       const strip = new THREE.Mesh(barGeo, barMat);
@@ -995,7 +1082,19 @@ export class OpenWorldEngine {
       envScene.add(strip);
     }
 
-    const ceilGeo = new THREE.BoxGeometry(0.28, 0.08, 12.0);
+    // Broad front/camera-side studio softbox panels so metallic & clearcoat car paint reflects bright studio light instead of dark walls
+    const softboxGeo = new THREE.PlaneGeometry(10.0, 4.2);
+    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xf4f8fc, side: THREE.DoubleSide });
+    const frontPanel = new THREE.Mesh(softboxGeo, softboxMat);
+    frontPanel.position.set(5.4, 2.0, 0);
+    frontPanel.rotation.y = Math.PI * 0.5;
+    const endPanelA = new THREE.Mesh(softboxGeo, softboxMat);
+    endPanelA.position.set(0, 2.0, -5.8);
+    const endPanelB = new THREE.Mesh(softboxGeo, softboxMat);
+    endPanelB.position.set(0, 2.0, 5.8);
+    envScene.add(frontPanel, endPanelA, endPanelB);
+
+    const ceilGeo = new THREE.BoxGeometry(0.45, 0.08, 12.0);
     const ceilLeft = new THREE.Mesh(ceilGeo, barMat);
     ceilLeft.position.set(-1.6, 4.8, 0);
     const ceilRight = new THREE.Mesh(ceilGeo, barMat);
@@ -1007,6 +1106,8 @@ export class OpenWorldEngine {
     floorMat.dispose();
     barGeo.dispose();
     barMat.dispose();
+    softboxGeo.dispose();
+    softboxMat.dispose();
     ceilGeo.dispose();
     pmrem.dispose();
     return rt;
@@ -1156,7 +1257,7 @@ export class OpenWorldEngine {
     }
 
     const wScene = new THREE.Scene();
-    wScene.background = new THREE.Color(0x525a64);
+    wScene.background = new THREE.Color(0x6c7785);
     wScene.environment = this.workshopEnvRT.texture;
 
     const model = gltf.scene;
@@ -1185,7 +1286,7 @@ export class OpenWorldEngine {
             std.toneMapped = false;
           }
           if (mn.includes('floor') || mn === 'basic_white') {
-            std.color = new THREE.Color(0x7c848f);
+            std.color = new THREE.Color(0x88919c);
             std.roughness = Math.max(std.roughness ?? 0.5, 0.5);
           }
         }
@@ -1218,11 +1319,11 @@ export class OpenWorldEngine {
     const studioBooth = this.buildWorkshopSprayBoothBackdrop(floorY);
     wScene.add(studioBooth);
 
-    // Studio spray-booth lighting: balanced overhead + subtle side rim for authentic paint/glass reflections
-    const ambient = new THREE.AmbientLight(0xdce4ee, 0.45);
-    const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x4b5563, 0.95);
-    const key = new THREE.DirectionalLight(0xffffff, 2.15);
-    key.position.set(2.4, 5.4, 2.2);
+    // Studio spray-booth lighting: balanced overhead + camera-side fill for vibrant, non-black paint colors
+    const ambient = new THREE.AmbientLight(0xeef4fb, 0.85);
+    const hemi = new THREE.HemisphereLight(0xf8fbff, 0x6b7685, 1.25);
+    const key = new THREE.DirectionalLight(0xffffff, 2.35);
+    key.position.set(3.2, 5.8, 2.4);
     key.target.position.set(0, floorY + 0.5, 4.65);
     if (!this.isSoftwareGl) {
       key.castShadow = true;
@@ -1236,10 +1337,10 @@ export class OpenWorldEngine {
       key.shadow.bias = -0.0004;
       key.shadow.normalBias = 0.015;
     }
-    const fill = new THREE.PointLight(0xe0ecff, 11, 16, 1.4);
-    fill.position.set(4.2, 2.1, 4.65);
-    const rim = new THREE.PointLight(0xfff5e8, 8, 16, 1.4);
-    rim.position.set(-3.4, 2.6, 6.2);
+    const fill = new THREE.PointLight(0xebf4ff, 16, 18, 1.35);
+    fill.position.set(4.5, 2.2, 4.65);
+    const rim = new THREE.PointLight(0xfff7ed, 12, 18, 1.35);
+    rim.position.set(-3.4, 2.8, 6.2);
 
     wScene.add(ambient, hemi, key, key.target, fill, rim);
 
@@ -1352,7 +1453,6 @@ export class OpenWorldEngine {
           return false;
         }
         this.controls.update();
-        this.renderer.render(this.workshopScene, this.camera);
         this.renderer.render(this.workshopScene, this.camera);
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       }
@@ -2269,7 +2369,13 @@ export class OpenWorldEngine {
   }
 
   public canCaptureLivePreview(zoneId?: WorldZoneId): boolean {
-    if (this.disposed || this.isContextLost || !this.isLoaded) {
+    if (
+      this.disposed ||
+      this.isContextLost ||
+      !this.isLoaded ||
+      !this.garageLocked ||
+      this.inExteriorWorkshop
+    ) {
       return false;
     }
     if (!zoneId) return true;
@@ -2282,8 +2388,8 @@ export class OpenWorldEngine {
     zoneId?: WorldZoneId,
     allowDuringBoot = false,
   ): string | null {
-    if (this.disposed || this.isContextLost) return null;
-    if (!allowDuringBoot && !this.isLoaded) return null;
+    if (this.disposed || this.isContextLost || this.inExteriorWorkshop) return null;
+    if (!allowDuringBoot && (!this.isLoaded || !this.garageLocked)) return null;
 
     const w = 220;
     const h = 308;
@@ -2336,15 +2442,7 @@ export class OpenWorldEngine {
         }
       }
 
-      if (this.cities) {
-        this.atmosphere.update(this.timeOfDay, this.weather, 0, cam.position, {
-          towerMaterial: this.cities.towerMaterial,
-          streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-          stationGlowMaterial: this.cities.stationGlowMaterial,
-          windowGlowMaterial: this.cities.windowGlowMaterial,
-          raceFloodMaterials: this.roads.raceFloodMaterials,
-        });
-      }
+      this.syncAtmosphereImmediate(0, cam.position);
 
       const prevRT = this.renderer.getRenderTarget();
       try {
@@ -2357,15 +2455,7 @@ export class OpenWorldEngine {
         for (let i = 0; i < savedVis.length; i++) {
           savedVis[i].obj.visible = savedVis[i].vis;
         }
-        if (this.cities) {
-          this.atmosphere.update(this.timeOfDay, this.weather, 0, this.camera.position, {
-            towerMaterial: this.cities.towerMaterial,
-            streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-            stationGlowMaterial: this.cities.stationGlowMaterial,
-            windowGlowMaterial: this.cities.windowGlowMaterial,
-            raceFloodMaterials: this.roads.raceFloodMaterials,
-          });
-        }
+        this.syncAtmosphereImmediate(0, this.camera.position);
       }
     };
 
@@ -2591,13 +2681,26 @@ export class OpenWorldEngine {
   }
 
   private async prewarmBackgroundAssets(): Promise<void> {
-    if (this.disposed || this.isContextLost) return;
+    if (
+      this.disposed ||
+      this.isContextLost ||
+      !this.garageLocked ||
+      this.inExteriorWorkshop
+    ) {
+      return;
+    }
     const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
-    this.renderer.shadowMap.autoUpdate = false;
     try {
       const owned = getOwnedVehicles();
       for (let i = 0; i < owned.length; i++) {
-        if (this.disposed || this.isContextLost || !this.garageLocked) break;
+        if (
+          this.disposed ||
+          this.isContextLost ||
+          !this.garageLocked ||
+          this.inExteriorWorkshop
+        ) {
+          break;
+        }
         const url = owned[i].modelUrl;
         if (url && url !== this.showroomCurrentUrl) {
           await loadVehicleGltfCached(url).catch(() => {});
@@ -2607,31 +2710,49 @@ export class OpenWorldEngine {
 
       const catalog = getCatalogVehicles();
       for (let i = 0; i < catalog.length; i++) {
-        if (this.disposed || this.isContextLost) break;
+        if (
+          this.disposed ||
+          this.isContextLost ||
+          !this.garageLocked ||
+          this.inExteriorWorkshop
+        ) {
+          break;
+        }
         const car = catalog[i];
         if (!getStoredVehicleThumbnail(car.modelUrl)) {
+          this.renderer.shadowMap.autoUpdate = false;
           await this.ensureVehicleThumbnail(car.modelUrl);
+          this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
           await new Promise<void>((resolve) => window.setTimeout(resolve, 90));
         }
       }
 
       for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
-        if (this.disposed || this.isContextLost || !this.garageLocked) break;
+        if (
+          this.disposed ||
+          this.isContextLost ||
+          !this.garageLocked ||
+          this.inExteriorWorkshop
+        ) {
+          break;
+        }
         const loc = SPAWN_LOCATIONS[i];
         if (getStoredStreetPreview(loc.id)) continue;
+        this.renderer.shadowMap.autoUpdate = false;
         const snap = this.captureStreetPreview(
           { x: loc.previewCam.x, y: loc.previewCam.y, z: loc.previewCam.z },
           { x: loc.previewCam.tx, y: loc.previewCam.ty, z: loc.previewCam.tz },
           loc.previewCam.zoneId,
           true,
         );
+        this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
         if (snap) {
           setStoredStreetPreview(loc.id, snap);
         }
         await new Promise<void>((resolve) => window.setTimeout(resolve, 110));
       }
     } finally {
-      this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
+      this.renderer.shadowMap.autoUpdate = !this.garageLocked ? true : prevAutoUpdate;
       this.renderer.shadowMap.needsUpdate = true;
     }
   }
@@ -2762,23 +2883,7 @@ export class OpenWorldEngine {
       this.loadProgress = 97;
       this.emitStats(true);
 
-      this.atmosphere.update(
-        this.timeOfDay,
-        this.weather,
-        0.016,
-        this.camera.position,
-        {
-          towerMaterial: this.cities.towerMaterial,
-          streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-          stationGlowMaterial: this.cities.stationGlowMaterial,
-          windowGlowMaterial: this.cities.windowGlowMaterial,
-          raceFloodMaterials: this.roads.raceFloodMaterials,
-          onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
-            this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-            this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-          },
-        },
-      );
+      this.syncAtmosphereImmediate(0.016);
 
       // Compile initial Garage + Car shaders while behind LoadingScreen
       await this.compileSceneSafe();
@@ -2980,6 +3085,8 @@ export class OpenWorldEngine {
   public flyToZone(zoneId: WorldZoneId): void {
     this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
     const spec = CUSTOM_DISTRICTS.find((d) => d.id === zoneId);
     const preset = CAMERA_PRESETS.find((p) => p.id === zoneId);
 
@@ -3003,6 +3110,7 @@ export class OpenWorldEngine {
       this.openWorldActors.resetDriveCamera(this.camera);
       this.customDistricts?.prioritizeZone(zoneId);
       this.customDistricts?.updateStreaming(safeX, safeZ);
+      this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();
       this.emitStats(true);
       return;
@@ -3015,6 +3123,7 @@ export class OpenWorldEngine {
       _camFlyTarget.copy(preset.target);
       this.isFlying = true;
       this.customDistricts?.prioritizeZone(zoneId);
+      this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();
       this.emitStats(true);
       return;
@@ -3032,6 +3141,7 @@ export class OpenWorldEngine {
       );
       this.isFlying = true;
       this.customDistricts?.prioritizeZone(zoneId);
+      this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();
       this.emitStats(true);
     }
@@ -3040,12 +3150,16 @@ export class OpenWorldEngine {
   public teleportPlayer(x: number, z: number, yaw = 0): void {
     this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
     if (this.openWorldActors) {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       this.openWorldActors.teleportPlayer(x, z, yaw);
       this.openWorldActors.resetDriveCamera(this.camera);
       this.customDistricts?.updateStreaming(x, z);
       this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
+      this.syncAtmosphereImmediate(0.016);
+      this.renderImmediateFrame();
       this.emitStats(true);
     }
   }
@@ -3053,6 +3167,8 @@ export class OpenWorldEngine {
   public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
     this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
     if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
       this.teleportPlayer(x, z);
       return;
@@ -3067,6 +3183,7 @@ export class OpenWorldEngine {
     this.isFlying = true;
     this.customDistricts?.updateStreaming(x, z);
     this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
+    this.syncAtmosphereImmediate(0.016);
     this.renderImmediateFrame();
     this.emitStats(true);
   }
@@ -3098,7 +3215,10 @@ export class OpenWorldEngine {
         _camFlyPos.set(sector.spawnX - 75, 68, sector.spawnZ + 95);
         this.isFlying = true;
       }
+      this.renderer.shadowMap.autoUpdate = true;
+      this.renderer.shadowMap.needsUpdate = true;
       this.mapRevision += 1;
+      this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();
       this.emitStats(true);
       return { x: sector.spawnX, z: sector.spawnZ, cityName: sector.cityName };

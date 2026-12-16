@@ -171,22 +171,137 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       [1800, 2800, 4000, 5400, 6800],
     ),
   },
+  turbo_i4_sport: {
+    id: 'turbo_i4_sport',
+    label: '2.0T Sport I4 (Modern Turbo)',
+    shortDesc: 'Modern 2020+ Turbocharged 4-Cylinder & Crisp Anti-Lag Pops',
+    idleRpm: 820,
+    redlineRpm: 7200,
+    clips: makeClipSet(
+      'turbo_i4_sport',
+      {
+        idle: 820,
+        onLow: 2200,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
+      },
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6000],
+    ),
+  },
+  american_v8_muscle: {
+    id: 'american_v8_muscle',
+    label: 'Cross-Plane V8 Muscle',
+    shortDesc: 'Deep American V8 Rumble, Supercharged Bite & Shotgun Pops',
+    idleRpm: 680,
+    redlineRpm: 6800,
+    clips: makeClipSet(
+      'american_v8_muscle',
+      {
+        idle: 680,
+        onLow: 2100,
+        onHigh: 4800,
+        offLow: 1600,
+        offHigh: 4600,
+      },
+      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
+      [1600, 2400, 3400, 4600, 5800],
+    ),
+  },
+  exotic_v10_supercar: {
+    id: 'exotic_v10_supercar',
+    label: 'Exotic V10 / V12 Supercar',
+    shortDesc: 'High-Revving Naturally Aspirated Exotic Scream (8,800 RPM)',
+    idleRpm: 920,
+    redlineRpm: 8800,
+    clips: makeClipSet(
+      'exotic_v10_supercar',
+      {
+        idle: 920,
+        onLow: 2400,
+        onHigh: 5800,
+        offLow: 1800,
+        offHigh: 5400,
+      },
+      [1600, 2400, 3400, 4600, 5800, 7000, 8200],
+      [1800, 2800, 4000, 5400, 6800],
+    ),
+  },
+  modern_gt_v6: {
+    id: 'modern_gt_v6',
+    label: 'Twin-Turbo V6 / GT Coupe (2020+)',
+    shortDesc: 'Modern Performance Twin-Turbo V6 & Valved Sports Exhaust',
+    idleRpm: 760,
+    redlineRpm: 7400,
+    clips: makeClipSet(
+      'modern_gt_v6',
+      {
+        idle: 760,
+        onLow: 2200,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
+      },
+      [1600, 2200, 3000, 4000, 5000, 6000, 7200],
+      [1800, 2600, 3600, 4800, 6200],
+    ),
+  },
 };
 
 export function resolveEngineProfileForVehicle(input?: {
   name?: string;
   brand?: string;
   modelUrl?: string;
+  horsepower?: number;
   engineProfile?: EngineSoundProfile;
 }): EngineSoundProfile {
-  if (input?.engineProfile && ENGINE_SOUND_PACKS[input.engineProfile]) {
+  const haystack = `${input?.brand ?? ''} ${input?.name ?? ''} ${input?.modelUrl ?? ''}`.toLowerCase();
+
+  // Respect explicit non-default profile override when already specialized
+  if (
+    input?.engineProfile &&
+    ENGINE_SOUND_PACKS[input.engineProfile] &&
+    input.engineProfile !== 'bmw_m2_cs_s58_i6'
+  ) {
     return input.engineProfile;
   }
-  const haystack = `${input?.brand ?? ''} ${input?.name ?? ''} ${input?.modelUrl ?? ''}`.toLowerCase();
-  if (/honda|civic|type[_\s-]*r|fd2|ek9|ep3|fk8|fl5|k20|vtec|integra|s2000/.test(haystack)) {
+
+  // Only genuine BMW models use the BMW M2 CS S58 inline-6 sound
+  if (/\bbmw\b|m2[_\s-]*cs|\bm3\b|\bm4\b|\bm5\b|\bm8\b|s58|s55|g87|g80|g82|f80|f82/.test(haystack)) {
+    return 'bmw_m2_cs_s58_i6';
+  }
+
+  // Exotic V10 / V12 / flat-plane supercars (including NSX)
+  if (/nsx|ferrari|lambo|lamborghini|huracan|aventador|gallardo|mclaren|porsche|gt3|gt2|carrera|audi[\s_-]*r8|\br8\b|\blfa\b|pagani|bugatti|koenigsegg|aston|laferrari|458|720s|v10|v12/.test(haystack)) {
+    return 'exotic_v10_supercar';
+  }
+
+  // American V8 muscle cars, trucks & AMG V8s
+  if (/mustang|camaro|corvette|challenger|charger|hellcat|demon|zl1|gt350|gt500|shelby|chevy|chevrolet|dodge|ram[\s_-]|ford[\s_-]*f|pickup|ls3|hemi|viper|cts-?v|trackhawk|\bv8\b/.test(haystack)) {
+    return 'american_v8_muscle';
+  }
+
+  // Honda cars: turbo 2017+ Civic Type R (FK8/FL5) / Si / 2020+ turbo vs classic NA K20 i-VTEC
+  if (/honda|civic|type[_\s-]*r|fd2|ek9|ep3|eg6|dc2|dc5|fk8|fl5|k20|vtec|integra|s2000|accord|crx|prelude/.test(haystack)) {
+    if (/fk8|fl5|turbo|201[8-9]|202[0-9]|2030/.test(haystack)) {
+      return 'turbo_i4_sport';
+    }
     return 'honda_k20a_i4';
   }
-  return 'bmw_m2_cs_s58_i6';
+
+  // Sport 4-cyl turbo hot hatches & JDM 4-bangers
+  if (/golf|gti|focus[\s_-]*rs|veloster|wrx|sti|subaru|evo|lancer|brz|gt86|toyota[\s_-]*86|fr-?s|miata|mx-?5|\bi4\b|2\.0t/.test(haystack)) {
+    return 'turbo_i4_sport';
+  }
+
+  // High-power 2020+ custom/uploaded cars without explicit brand match
+  if ((input?.horsepower ?? 0) >= 620) {
+    return 'exotic_v10_supercar';
+  }
+
+  // Default for all 2020+ / uploaded / non-BMW cars: modern Twin-Turbo V6 GT (never BMW)
+  return 'modern_gt_v6';
 }
 
 export const BMW_M2_CS_REMOTE_URL =
@@ -347,6 +462,7 @@ function applySoundProfileToSpec(car: GarageVehicleSpec): GarageVehicleSpec {
     name: car.name,
     brand: car.brand,
     modelUrl: car.modelUrl,
+    horsepower: car.horsepower,
     engineProfile: car.physics?.engineProfile,
   });
   const pack = ENGINE_SOUND_PACKS[profile];
@@ -441,13 +557,39 @@ function hydrateState(): void {
   }
 }
 
-function persistState(): void {
+let persistTimer: number | null = null;
+
+function flushPersistState(): void {
   if (typeof window === 'undefined') return;
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota errors
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPersistState);
+  window.addEventListener('beforeunload', flushPersistState);
+}
+
+function persistState(immediate = false): void {
+  if (typeof window === 'undefined') return;
+  if (immediate) {
+    flushPersistState();
+    return;
+  }
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+  }
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    flushPersistState();
+  }, 220);
 }
 
 function emit(): void {
@@ -535,16 +677,52 @@ export function addCustomVehicleByUrl(input: {
     name,
     brand: input.brand,
     modelUrl: trimmedUrl,
+    horsepower: input.horsepower,
     engineProfile: input.engineProfile,
   });
-  const isHonda = resolvedProfile === 'honda_k20a_i4';
-  const brand = input.brand?.trim() || (isHonda ? 'Honda' : 'BMW');
+  const isHonda =
+    resolvedProfile === 'honda_k20a_i4' ||
+    /honda|civic|type[_\s-]*r|integra|s2000/.test(`${name} ${input.brand ?? ''} ${trimmedUrl}`.toLowerCase());
+  const isTurboI4 = resolvedProfile === 'turbo_i4_sport';
+  const isV8 = resolvedProfile === 'american_v8_muscle';
+  const isExotic = resolvedProfile === 'exotic_v10_supercar';
+  const brand =
+    input.brand?.trim() ||
+    (isHonda
+      ? 'Honda'
+      : isV8
+        ? 'V8 Muscle'
+        : isExotic
+          ? 'Supercar'
+          : isTurboI4
+            ? 'Sport'
+            : 'GT');
   const pack = ENGINE_SOUND_PACKS[resolvedProfile];
-  const drivetrain = input.drivetrain ?? (isHonda ? 'FWD' : 'RWD');
-  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : (isHonda ? 255 : 523);
-  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : (isHonda ? 1270 : 1700);
-  const topSpeedKmh = hp >= 620 ? 328 : hp >= 500 ? 302 : 262;
-  const zeroToHundredSec = hp >= 600 ? 3.2 : hp >= 500 ? 3.7 : 5.5;
+  const drivetrain = input.drivetrain ?? (isHonda ? 'FWD' : isExotic ? 'AWD' : 'RWD');
+  const hp =
+    input.horsepower && input.horsepower > 60
+      ? input.horsepower
+      : isHonda && !isTurboI4
+        ? 255
+        : isTurboI4
+          ? 320
+          : isV8
+            ? 560
+            : isExotic
+              ? 680
+              : 480;
+  const weightKg =
+    input.weightKg && input.weightKg > 600
+      ? input.weightKg
+      : isHonda
+        ? 1290
+        : isV8
+          ? 1760
+          : isExotic
+            ? 1450
+            : 1620;
+  const topSpeedKmh = hp >= 620 ? 332 : hp >= 500 ? 302 : hp >= 360 ? 284 : 262;
+  const zeroToHundredSec = hp >= 600 ? 3.1 : hp >= 500 ? 3.7 : hp >= 360 ? 4.3 : 5.4;
 
   const id = `custom_${Date.now().toString(36)}`;
   const spec: GarageVehicleSpec = {
@@ -569,7 +747,7 @@ export function addCustomVehicleByUrl(input: {
       idleRpm: pack.idleRpm,
       drivetrain,
       maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: isHonda ? 6 : 8,
+      gears: isHonda && !isTurboI4 ? 6 : 8,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
@@ -595,14 +773,14 @@ export function addCustomVehicleByUrl(input: {
     ownedIds: [...state.ownedIds, id],
     selectedOwnedId: id,
   };
-  persistState();
+  persistState(true);
   emit();
   return spec;
 }
 
 export function setVehicleEngineProfile(
   vehicleId: string,
-  profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6',
+  profile: EngineSoundProfile = 'modern_gt_v6',
 ): GarageVehicleSpec | null {
   hydrateState();
   const pack = ENGINE_SOUND_PACKS[profile];

@@ -414,7 +414,7 @@ export function cloneVehicleSceneWithUniqueMaterials(
     const isExtCaster = !isSoftwareGl && isExteriorShadowMesh(mesh);
     mesh.castShadow = isExtCaster;
     mesh.receiveShadow = isExtCaster;
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = !(mesh as THREE.SkinnedMesh).isSkinnedMesh;
     mesh.visible = true;
     if (Array.isArray(mesh.material)) {
       mesh.material = mesh.material.map((m) => {
@@ -1235,6 +1235,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
 export interface ExteriorPaintEntry {
   mat: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
+  origMap: THREE.Texture | null;
   baseRoughness: number;
   baseMetalness: number;
   baseClearcoat: number;
@@ -1277,6 +1278,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
     list.push({
       mat: std,
       baseColor: std.color.clone(),
+      origMap: std.map ?? null,
       baseRoughness: std.roughness ?? 0.2,
       baseMetalness: std.metalness ?? 0.5,
       baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0.85,
@@ -1867,12 +1869,20 @@ export function createVehicleTuningController(params: {
     const preset = EXTERIOR_FINISH_PRESETS[finish] ?? EXTERIOR_FINISH_PRESETS.Original;
     const hasHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
     for (const entry of exteriorPaintMats) {
+      const prevHasMap = Boolean(entry.mat.map);
       if (hasHex) {
+        // Clear dark baked body textures (e.g. Honda Bodycolor tex_0) so custom hex renders true instead of black
+        entry.mat.map = null;
         entry.mat.color.set(customHex).multiplyScalar(charFactor);
       } else if (typeof preset.hex === 'number') {
+        entry.mat.map = null;
         entry.mat.color.setHex(preset.hex).multiplyScalar(charFactor);
       } else {
+        entry.mat.map = entry.origMap;
         entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
+      }
+      if (prevHasMap !== Boolean(entry.mat.map)) {
+        entry.mat.needsUpdate = true;
       }
       entry.mat.roughness = preset.roughness ?? entry.baseRoughness;
       entry.mat.metalness = preset.metalness ?? entry.baseMetalness;
@@ -1999,6 +2009,9 @@ export function createVehicleTuningController(params: {
       const hasWindowHex = /^#[0-9a-fA-F]{6}$/.test(windowHex);
       for (const gEntry of windowGlassMats) {
         const physGlass = gEntry.mat as THREE.MeshPhysicalMaterial;
+        const prevTransparent = gEntry.mat.transparent;
+        const prevHasTransmission =
+          'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
         if (hasWindowHex) {
           _tmpCol.set(windowHex);
           gEntry.mat.transparent = true;
@@ -2011,6 +2024,7 @@ export function createVehicleTuningController(params: {
           gEntry.mat.roughness = 0.10;
           gEntry.mat.metalness = 0.12;
         } else {
+          gEntry.mat.transparent = true;
           gEntry.mat.color.copy(gEntry.baseColor);
           gEntry.mat.opacity = gEntry.baseOpacity;
           gEntry.mat.roughness = gEntry.baseRoughness;
@@ -2018,7 +2032,11 @@ export function createVehicleTuningController(params: {
           gEntry.mat.envMapIntensity = gEntry.baseEnvMapIntensity;
           if ('transmission' in physGlass) physGlass.transmission = gEntry.baseTransmission;
         }
-        gEntry.mat.needsUpdate = true;
+        const nextHasTransmission =
+          'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
+        if (prevTransparent !== gEntry.mat.transparent || prevHasTransmission !== nextHasTransmission) {
+          gEntry.mat.needsUpdate = true;
+        }
       }
 
       // Calipers

@@ -8,7 +8,7 @@ import {
   computeMultiBandWeights,
   estimateEffectivePitchHz,
 } from './carAudioMath';
-import { ENGINE_SOUND_PACKS, UPLOADED_GARAGE_CARS } from './garageVehicles';
+import { ENGINE_SOUND_PACKS, resolveEngineProfileForVehicle, UPLOADED_GARAGE_CARS } from './garageVehicles';
 
 const BMW_STEM_RPMS = UPLOADED_GARAGE_CARS[0].physics.audioClips.stemRpms!;
 const BMW_IDLE_RPM = UPLOADED_GARAGE_CARS[0].physics.idleRpm;
@@ -167,3 +167,49 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
     );
   }
 });
+
+test('resolveEngineProfileForVehicle gives distinct authentic profiles and never reuses BMW sound for Honda or other cars', () => {
+  // Honda Civic Type R must receive honda_k20a_i4, NEVER BMW
+  const hondaProfile = resolveEngineProfileForVehicle({
+    brand: 'Honda',
+    name: 'Civic Type R',
+  });
+  assert.equal(hondaProfile, 'honda_k20a_i4');
+  assert.notEqual(hondaProfile, 'bmw_m2_cs_s58_i6');
+
+  // BMW M2 CS must receive bmw_m2_cs_s58_i6
+  const bmwProfile = resolveEngineProfileForVehicle({
+    brand: 'BMW',
+    name: 'M2 CS',
+  });
+  assert.equal(bmwProfile, 'bmw_m2_cs_s58_i6');
+
+  // American muscle / V8
+  const v8Profile = resolveEngineProfileForVehicle({
+    brand: 'Ford',
+    name: 'Mustang GT V8',
+  });
+  assert.equal(v8Profile, 'american_v8_muscle');
+
+  // Supercar V10
+  const v10Profile = resolveEngineProfileForVehicle({
+    brand: 'Lamborghini',
+    name: 'Huracan V10',
+  });
+  assert.equal(v10Profile, 'exotic_v10_supercar');
+
+  // Modern 2020+ Turbo I4 Sport
+  const turboI4Profile = resolveEngineProfileForVehicle({
+    brand: 'Volkswagen',
+    name: 'Golf R 2.0T',
+  });
+  assert.equal(turboI4Profile, 'turbo_i4_sport');
+
+  // Modern GT V6
+  const v6Profile = resolveEngineProfileForVehicle({
+    brand: 'Nissan',
+    name: 'GT-R Twin-Turbo V6',
+  });
+  assert.equal(v6Profile, 'modern_gt_v6');
+});
+

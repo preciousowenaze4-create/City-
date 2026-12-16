@@ -273,17 +273,50 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const pose: CameraPose = { ...DEFAULT_CAM_POSE };
 
     let lastRadarDrawMs = 0;
+    let lastDrawnX = NaN;
+    let lastDrawnZ = NaN;
+    let lastDrawnYaw = NaN;
+    let lastTrafficCount = -1;
+
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 820);
 
     const drawRadar = (nowMs: number) => {
-      if (nowMs - lastRadarDrawMs < 33) {
+      const elapsed = nowMs - lastRadarDrawMs;
+      if (elapsed < 42) {
         rafId = requestAnimationFrame(drawRadar);
         return;
       }
+
+      engineRef.current?.getCameraPose(pose);
+      const moved =
+        Math.hypot(
+          pose.x - (isNaN(lastDrawnX) ? 0 : lastDrawnX),
+          pose.z - (isNaN(lastDrawnZ) ? 0 : lastDrawnZ),
+        ) > 0.25;
+      const turned =
+        Math.abs(pose.yaw - (isNaN(lastDrawnYaw) ? 0 : lastDrawnYaw)) > 0.015;
+      const traffic = engineRef.current?.getTrafficPositions() ?? [];
+      const trafficChanged = traffic.length !== lastTrafficCount;
+
+      if (!moved && !turned && !trafficChanged && elapsed < 320) {
+        rafId = requestAnimationFrame(drawRadar);
+        return;
+      }
+
       lastRadarDrawMs = nowMs;
+      lastDrawnX = pose.x;
+      lastDrawnZ = pose.z;
+      lastDrawnYaw = pose.yaw;
+      lastTrafficCount = traffic.length;
+
       const canvas = miniCanvasRef.current;
       const mapSheet = bakedMapRef.current;
       if (canvas && mapSheet) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = isMobile
+          ? Math.min(window.devicePixelRatio || 1, 1.25)
+          : Math.min(window.devicePixelRatio || 1, 1.75);
         const cssW = canvas.clientWidth || 100;
         const cssH = canvas.clientHeight || 100;
         const targetW = Math.round(cssW * dpr);
@@ -295,8 +328,6 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          engineRef.current?.getCameraPose(pose);
-
           ctx.save();
           ctx.scale(dpr, dpr);
           ctx.clearRect(0, 0, cssW, cssH);
@@ -329,7 +360,6 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           // Project live traffic dots & POI badges in rotated radar frame
           const cosY = Math.cos(-pose.yaw);
           const sinY = Math.sin(-pose.yaw);
-          const traffic = engineRef.current?.getTrafficPositions() ?? [];
           for (let i = 0; i < traffic.length; i++) {
             const t = traffic[i];
             const dx = (t.x - pose.x) * pxPerMeter;

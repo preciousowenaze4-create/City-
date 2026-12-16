@@ -5,7 +5,13 @@ export type GearMode = 'P' | 'R' | 'N' | 'D' | 'M';
 export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
 export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
-export type EngineSoundProfile = 'bmw_m2_cs_s58_i6' | 'honda_k20a_i4';
+export type EngineSoundProfile =
+  | 'bmw_m2_cs_s58_i6'
+  | 'honda_k20a_i4'
+  | 'turbo_i4_sport'
+  | 'american_v8_muscle'
+  | 'exotic_v10_supercar'
+  | 'modern_gt_v6';
 
 export interface EngineRpmLoopClip {
   rpm: number;

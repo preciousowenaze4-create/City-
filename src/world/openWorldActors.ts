@@ -499,7 +499,13 @@ export async function createOpenWorldActors(options: {
   let prevPinchDist = 0;
   let currentMode: 'garage' | 'play' | 'freecam' = 'garage';
 
-  const initialMountPromise = mountVehicleSpec(activeSpec);
+  let currentMountPromise: Promise<void> = Promise.resolve();
+  const mountVehicleSpecTracked = (spec: GarageVehicleSpec): Promise<void> => {
+    const p = mountVehicleSpec(spec);
+    currentMountPromise = p;
+    return p;
+  };
+  const initialMountPromise = mountVehicleSpecTracked(activeSpec);
 
   const computePinchDistance = (): number => {
     const pts = Array.from(activePointers.values());
@@ -575,7 +581,7 @@ export async function createOpenWorldActors(options: {
     }
     if (carState.engineState === 'off') {
       carState.engineState = 'cranking';
-      carState.crankTimer = 0.46;
+      carState.crankTimer = 0.36;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
       carState.rpm = 220;
@@ -1998,8 +2004,8 @@ export async function createOpenWorldActors(options: {
         out.yaw = carState.camYaw;
       }
     },
-    setActiveVehicle: mountVehicleSpec,
-    whenVehicleReady: () => initialMountPromise,
+    setActiveVehicle: mountVehicleSpecTracked,
+    whenVehicleReady: () => currentMountPromise,
     refreshTuning: () => {
       cachedEffSpecs = getEffectiveVehicleSpecs(activeSpec);
       activeVehicle?.applyTuningVisuals(cachedEffSpecs.upgrade);

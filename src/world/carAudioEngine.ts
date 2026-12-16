@@ -399,12 +399,13 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
   worklet: EngineWorkletConfig;
   mixer: MixerProfileSpec;
 } {
-  if (profile === 'honda_k20a_i4') {
+  if (profile === 'honda_k20a_i4' || profile === 'turbo_i4_sport') {
+    const isTurbo = profile === 'turbo_i4_sport';
     return {
       worklet: {
         ...BASE_WORKLET_TEMPLATE,
-        seed: 0x20a4,
-        redlineRpm: 8600,
+        seed: isTurbo ? 0x2020 : 0x20a4,
+        redlineRpm: isTurbo ? 7200 : 8600,
         firingOrder: [1, 3, 4, 2],
         bankBFirstCylinder: 3,
         bankB: { gain: 0.96, timingDeg: 1.2 },
@@ -413,12 +414,12 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
           headerA: { delayS: 0.0022, feedback: 0.24, lpHz: 5200 },
           headerB: { delayS: 0.00245, feedback: 0.24, lpHz: 5200 },
           main: { delayS: 0.0056, feedback: 0.22, lpHz: 3200 },
-          flapOpenRpm: [5400, 6000],
+          flapOpenRpm: isTurbo ? [3200, 4800] : [5400, 6000],
           lowpass: { baseHz: 760, perRpmHz: 0.62, loadMin: 0.48, maxHz: 8200, q: 0.78 },
         },
-        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5400, fullRpm: 8600, level: 0.21 },
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: isTurbo ? 4200 : 5400, fullRpm: isTurbo ? 7000 : 8600, level: 0.21 },
         mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 8, 12, 16] },
-        turbo: null,
+        turbo: isTurbo ? makeTwinTurbo({ spoolRpm: [2200, 4500] }) : null,
       },
       mixer: {
         exhaust: 1.18,
@@ -435,11 +436,83 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
       },
     };
   }
+  if (profile === 'american_v8_muscle') {
+    return {
+      worklet: {
+        ...BASE_WORKLET_TEMPLATE,
+        seed: 0x6208,
+        redlineRpm: 6800,
+        firingOrder: [1, 8, 7, 2, 6, 5, 4, 3],
+        bankBFirstCylinder: 5,
+        bankB: { gain: 0.94, timingDeg: 2.2 },
+        exhaust: {
+          ...BASE_WORKLET_TEMPLATE.exhaust,
+          headerA: { delayS: 0.0031, feedback: 0.24, lpHz: 3600 },
+          headerB: { delayS: 0.0034, feedback: 0.24, lpHz: 3600 },
+          main: { delayS: 0.0078, feedback: 0.22, lpHz: 1900 },
+          flapOpenRpm: [2400, 4400],
+          lowpass: { baseHz: 560, perRpmHz: 0.48, loadMin: 0.54, maxHz: 5800, q: 0.72 },
+        },
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 3800, fullRpm: 6600, level: 0.16 },
+        mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 8, 12, 16] },
+        turbo: null,
+      },
+      mixer: {
+        exhaust: 1.24,
+        intake: 0.78,
+        mech: 0.48,
+        drive: 1.02,
+        width: 0.94,
+        bodyHz: 108,
+        bodyGainDb: 4.2,
+        lowShelf: { hz: 95, gainDb: 3.2 },
+        highShelf: { hz: 3200, gainDb: 0.2 },
+        lowpassHz: 9800,
+        outputGain: 1.06,
+      },
+    };
+  }
+  if (profile === 'exotic_v10_supercar') {
+    return {
+      worklet: {
+        ...BASE_WORKLET_TEMPLATE,
+        seed: 0x1010,
+        redlineRpm: 8800,
+        firingOrder: [1, 6, 5, 10, 2, 7, 3, 8, 4, 9],
+        bankBFirstCylinder: 6,
+        bankB: { gain: 0.95, timingDeg: 1.1 },
+        exhaust: {
+          ...BASE_WORKLET_TEMPLATE.exhaust,
+          headerA: { delayS: 0.0020, feedback: 0.26, lpHz: 6200 },
+          headerB: { delayS: 0.00215, feedback: 0.26, lpHz: 6200 },
+          main: { delayS: 0.0049, feedback: 0.22, lpHz: 3600 },
+          flapOpenRpm: [3600, 5600],
+          lowpass: { baseHz: 840, perRpmHz: 0.72, loadMin: 0.46, maxHz: 9600, q: 0.8 },
+        },
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5200, fullRpm: 8800, level: 0.22 },
+        mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [5, 10, 15, 20] },
+        turbo: null,
+      },
+      mixer: {
+        exhaust: 1.20,
+        intake: 0.94,
+        mech: 0.56,
+        drive: 0.94,
+        width: 0.92,
+        bodyHz: 168,
+        bodyGainDb: 2.6,
+        lowShelf: { hz: 130, gainDb: 1.5 },
+        highShelf: { hz: 4800, gainDb: 1.2 },
+        lowpassHz: 13500,
+        outputGain: 1.05,
+      },
+    };
+  }
   return {
     worklet: {
       ...BASE_WORKLET_TEMPLATE,
-      seed: 0x5802,
-      redlineRpm: 7200,
+      seed: profile === 'modern_gt_v6' ? 0x3506 : 0x5802,
+      redlineRpm: profile === 'modern_gt_v6' ? 7400 : 7200,
       firingOrder: [1, 5, 3, 6, 2, 4],
       bankBFirstCylinder: 4, // twin-scroll 3+3 divided manifold
       bankB: { gain: 0.92, timingDeg: 1.5 },
@@ -586,15 +659,6 @@ export class CarAudioEngine {
   private gravelFilter: BiquadFilterNode | null = null;
   private gravelGain: GainNode | null = null;
 
-  // Ambient city/wind bed + gentle cruise synth pad
-  private ambienceSrc: AudioBufferSourceNode | null = null;
-  private ambienceFilter: BiquadFilterNode | null = null;
-  private ambienceGain: GainNode | null = null;
-  private musicOsc1: OscillatorNode | null = null;
-  private musicOsc2: OscillatorNode | null = null;
-  private musicFilter: BiquadFilterNode | null = null;
-  private musicGain: GainNode | null = null;
-
   private profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6';
   private clips: VehicleAudioClips = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips;
   private idleRpm = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.idleRpm;
@@ -610,7 +674,7 @@ export class CarAudioEngine {
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
 
-  // Startup sequencing state (ensures crisp single crank+bark -> balanced idle)
+  // Startup sequencing state (crisp starter crank+catch -> immediate steady idle)
   private startSeqStartedAt = -1;
   private pendingStartPlay = false;
   private pendingStartRequestedMs = 0;
@@ -626,8 +690,6 @@ export class CarAudioEngine {
   private carVolScale = 0.85;
   private sfxVolScale = 0.85;
   private tiresVolScale = 0.85;
-  private ambienceVolScale = 0.7;
-  private musicVolScale = 0.65;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -763,11 +825,15 @@ export class CarAudioEngine {
     const keySnapshot = this.activeClipKey;
     const urls = this.getActiveClipUrls();
 
-    // Decode start + idle first so ignition and garage idle sound are instant
-    await Promise.all([
-      this.fetchAndDecode(clipsSnapshot.start),
-      this.fetchAndDecode(clipsSnapshot.idle),
+    // Decode start + idle + pop + low rev stems immediately so ignition & first throttle never wait
+    const criticalUrls = new Set<string>([
+      clipsSnapshot.start,
+      clipsSnapshot.idle,
+      clipsSnapshot.onLow,
+      clipsSnapshot.offLow,
     ]);
+    if (clipsSnapshot.pop) criticalUrls.add(clipsSnapshot.pop);
+    await Promise.all(Array.from(criticalUrls).map((u) => this.fetchAndDecode(u)));
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
       return;
@@ -785,7 +851,7 @@ export class CarAudioEngine {
     }
 
     // Stagger remaining RPM stems in small batches to avoid freezing mobile WebAudio/main thread
-    const remaining = urls.filter((u) => u !== clipsSnapshot.start && u !== clipsSnapshot.idle && !this.bufferCache.has(u));
+    const remaining = urls.filter((u) => !criticalUrls.has(u) && !this.bufferCache.has(u));
     const batchSize = 3;
     for (let i = 0; i < remaining.length; i += batchSize) {
       if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
@@ -841,44 +907,6 @@ export class CarAudioEngine {
     const eventsBus = ctx.createGain();
     eventsBus.gain.value = 0.95 * this.sfxVolScale;
 
-    // Lightweight procedural city/wind ambience bed
-    const ambLen = ctx.sampleRate * 2;
-    const ambBuf = ctx.createBuffer(1, ambLen, ctx.sampleRate);
-    const ambData = ambBuf.getChannelData(0);
-    let pink = 0;
-    for (let i = 0; i < ambLen; i++) {
-      pink = pink * 0.96 + (Math.random() * 2 - 1) * 0.04;
-      ambData[i] = pink * 2.2;
-    }
-    const ambienceSrc = ctx.createBufferSource();
-    ambienceSrc.buffer = ambBuf;
-    ambienceSrc.loop = true;
-    const ambienceFilter = ctx.createBiquadFilter();
-    ambienceFilter.type = 'lowpass';
-    ambienceFilter.frequency.value = 340;
-    const ambienceGain = ctx.createGain();
-    ambienceGain.gain.value = this.ambienceVolScale * 0.06;
-    ambienceSrc.connect(ambienceFilter).connect(ambienceGain);
-    ambienceSrc.start();
-
-    // Subtle warm ambient cruise pad scaled by musicVolScale
-    const musicOsc1 = ctx.createOscillator();
-    musicOsc1.type = 'sine';
-    musicOsc1.frequency.value = 110;
-    const musicOsc2 = ctx.createOscillator();
-    musicOsc2.type = 'triangle';
-    musicOsc2.frequency.value = 164.81;
-    const musicFilter = ctx.createBiquadFilter();
-    musicFilter.type = 'lowpass';
-    musicFilter.frequency.value = 260;
-    const musicGain = ctx.createGain();
-    musicGain.gain.value = this.musicVolScale * 0.025;
-    musicOsc1.connect(musicFilter);
-    musicOsc2.connect(musicFilter);
-    musicFilter.connect(musicGain);
-    musicOsc1.start();
-    musicOsc2.start();
-
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -4;
     comp.knee.value = 10;
@@ -902,8 +930,6 @@ export class CarAudioEngine {
 
     engineOutGain.connect(comp);
     eventsBus.connect(comp);
-    ambienceGain.connect(comp);
-    musicGain.connect(comp);
     comp.connect(lim).connect(ceiling).connect(masterVolume).connect(ctx.destination);
 
     this.engineBus = engineBus;
@@ -913,13 +939,6 @@ export class CarAudioEngine {
     this.engineOutGain = engineOutGain;
     this.startGain = startGain;
     this.eventsBus = eventsBus;
-    this.ambienceSrc = ambienceSrc;
-    this.ambienceFilter = ambienceFilter;
-    this.ambienceGain = ambienceGain;
-    this.musicOsc1 = musicOsc1;
-    this.musicOsc2 = musicOsc2;
-    this.musicFilter = musicFilter;
-    this.musicGain = musicGain;
     this.masterVolume = masterVolume;
 
     this.mixerNodes = [
@@ -930,10 +949,6 @@ export class CarAudioEngine {
       engineOutGain,
       startGain,
       eventsBus,
-      ambienceFilter,
-      ambienceGain,
-      musicFilter,
-      musicGain,
       comp,
       lim,
       ceiling,
@@ -1348,12 +1363,6 @@ export class CarAudioEngine {
     if (typeof levels.tires === 'number') {
       this.tiresVolScale = clamp(levels.tires, 0, 1);
     }
-    if (typeof levels.ambience === 'number') {
-      this.ambienceVolScale = clamp(levels.ambience, 0, 1);
-    }
-    if (typeof levels.music === 'number') {
-      this.musicVolScale = clamp(levels.music, 0, 1);
-    }
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.masterVolume) {
@@ -1368,12 +1377,6 @@ export class CarAudioEngine {
     }
     if (this.eventsBus) {
       this.eventsBus.gain.setTargetAtTime(0.95 * this.sfxVolScale, now, 0.025);
-    }
-    if (this.ambienceGain) {
-      this.ambienceGain.gain.setTargetAtTime(this.ambienceVolScale * 0.08, now, 0.04);
-    }
-    if (this.musicGain) {
-      this.musicGain.gain.setTargetAtTime(this.musicVolScale * 0.032, now, 0.05);
     }
   }
 
@@ -1605,15 +1608,6 @@ export class CarAudioEngine {
     // Ground rolling, grass rustle, tire screech, and stone/gravel crunch always run in real time,
     // even when engine ignition is OFF and the car coasts or slides!
     this.updateSurfaceAndTireAudio(now, speedKmh, slip, surface, brake);
-    if (this.ambienceGain && this.ambienceFilter) {
-      const speedAir = clamp(Math.abs(speedKmh) / 160, 0, 1);
-      this.ambienceGain.gain.setTargetAtTime(
-        (0.055 + speedAir * 0.14) * this.ambienceVolScale,
-        now,
-        0.08,
-      );
-      this.ambienceFilter.frequency.setTargetAtTime(320 + speedAir * 760, now, 0.08);
-    }
 
     if (ignition === 'off') {
       if (this.prevIgnition !== 'off') {
@@ -1635,11 +1629,14 @@ export class CarAudioEngine {
         this.beginStartupSequence();
       }
       this.prevIgnition = 'cranking';
-      // Keep running loops muted only while real starter crank in start.wav is actually playing
-      if (this.startSource) {
+      // Let start.wav's cranking phase play cleanly and softly pre-warm idle near catch
+      const crankElapsed =
+        this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
+      if (this.startSource && crankElapsed < 0.28) {
         this.silenceEngineLoopsOnly(0.012);
       } else if (this.voiceSet?.idle) {
-        this.applyVoiceTarget(this.voiceSet.idle, 0.25, 0.82, now, 0.04);
+        const preWarm = clampNumber((crankElapsed - 0.24) / 0.22, 0, 1);
+        this.applyVoiceTarget(this.voiceSet.idle, preWarm * 0.55, 0.94, now, 0.03);
       }
       return;
     }
@@ -1654,31 +1651,28 @@ export class CarAudioEngine {
     const elapsedStart =
       this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
 
-    // During startup settling tail (before user presses throttle):
-    // Let start.wav's single real catch bark play cleanly and fade seamlessly into calm idle.wav
+    // Immediate startup handoff: as soon as crank catches (~0.24s) fade smoothly right into normal idle,
+    // and never block throttle revving once the engine is running!
     if (!this.startupComplete) {
       if (
-        loadInput >= 0.05 ||
-        elapsedStart >= 1.35 ||
+        loadInput >= 0.03 ||
+        elapsedStart >= 0.85 ||
         (!this.startSource && !this.pendingStartPlay)
       ) {
         this.startupComplete = true;
-        if (loadInput >= 0.05 && this.startGain) {
-          this.startGain.gain.setTargetAtTime(0, now, 0.07);
+        if (loadInput >= 0.03 && this.startGain) {
+          this.startGain.gain.setTargetAtTime(0, now, 0.045);
         }
       } else {
-        const idleFade =
-          elapsedStart <= 0.42
-            ? 0
-            : Math.sin(clampNumber((elapsedStart - 0.42) / 0.55, 0, 1) * 0.5 * Math.PI);
+        const idleFade = Math.sin(clampNumber((elapsedStart - 0.22) / 0.45, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
-          this.applyVoiceTarget(this.voiceSet.idle, idleFade * 0.96, 1.0, now, 0.025);
+          this.applyVoiceTarget(this.voiceSet.idle, Math.max(0.28, idleFade) * 0.96, 1.0, now, 0.025);
           for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
           for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
           this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
         }
         if (this.engineLowpass) {
-          this.engineLowpass.frequency.setTargetAtTime(5200, now, 0.05);
+          this.engineLowpass.frequency.setTargetAtTime(5600, now, 0.04);
         }
         return;
       }
@@ -1688,42 +1682,35 @@ export class CarAudioEngine {
 
     const safeDt = clampNumber(dt, 0.004, 0.05);
     const baseIdle = Math.max(500, this.idleRpm);
-    const safeRpm = clampNumber(rpm, baseIdle * 0.88, this.redlineRpm + 250);
+    const safeRpm = clampNumber(rpm, baseIdle * 0.90, this.redlineRpm + 250);
+    // Crisp throttle response & fast settle on lift so on/off bands don't clash and create AM/FM warble
     const loadRate =
-      loadInput > this.smoothedLoad ? 18.0 : loadInput < 0.04 ? 14.0 : 9.0;
+      loadInput > this.smoothedLoad ? 20.0 : loadInput < 0.04 ? 22.0 : 10.0;
     this.smoothedLoad +=
       (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
 
     const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
     const hasHighBands = this.voiceSet.on.length > 0 || this.voiceSet.off.length > 0;
-    const isCalmIdle =
-      !hasHighBands ||
-      (safeRpm <= baseIdle + 180 && loadInput < 0.03 && this.smoothedLoad < 0.05);
 
-    if (isCalmIdle) {
-      // If multi-band stems are still decoding for a split second, still pitch-modulate idle cleanly
-      const idleRate = hasHighBands
-        ? clampNumber(safeRpm / idleStemRpm, 0.92, 1.14)
-        : clampNumber(safeRpm / idleStemRpm, 0.92, 2.2);
-      this.applyVoiceTarget(this.voiceSet.idle, 0.96, idleRate, now, 0.035);
-      for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
-      for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
+    if (!hasHighBands) {
+      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.90, 2.2);
+      this.applyVoiceTarget(this.voiceSet.idle, 0.96, idleRate, now, 0.03);
       this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
     } else {
       const firstBandRpm = Math.min(
         this.voiceSet.on[0]?.rpm ?? 1600,
         this.voiceSet.off[0]?.rpm ?? 1800,
       );
+      // Continuous, jump-free equal-power blend between idle and drive bands (eliminates threshold warble)
       const [driveWeight, idleWeight] = equalPowerCrossfade(
         safeRpm,
-        baseIdle + 130,
-        Math.max(baseIdle + 520, firstBandRpm - 180),
+        baseIdle + 35,
+        Math.max(baseIdle + 460, firstBandRpm + 60),
       );
 
-      // Clean linear load mix so leaving the gas immediately enters smooth decel -> calm idle
       const sportLoadBias = sportMode && this.smoothedLoad > 0.08 ? 0.03 : 0;
       const effectiveLoad = clampNumber(
-        this.smoothedLoad * (inGear ? 1.0 : 0.95) + sportLoadBias,
+        this.smoothedLoad * (inGear ? 1.0 : 0.96) + sportLoadBias,
         0,
         1,
       );
@@ -1731,24 +1718,24 @@ export class CarAudioEngine {
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const offWeights = computeMultiBandWeights(safeRpm, this.voiceSet.off);
 
-      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.92, 1.28);
-      this.applyVoiceTarget(this.voiceSet.idle, idleWeight * 0.96, idleRate, now, 0.03);
+      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.92, 1.24);
+      this.applyVoiceTarget(this.voiceSet.idle, idleWeight * 0.96, idleRate, now, 0.028);
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const v = this.voiceSet.on[i];
         const w = driveWeight * loadMix.on * onWeights[i] * 0.98;
-        const rate = clampNumber(safeRpm / v.rpm, 0.68, 1.38);
-        this.applyVoiceTarget(v, w, rate, now, 0.025);
+        const rate = clampNumber(safeRpm / v.rpm, 0.72, 1.32);
+        this.applyVoiceTarget(v, w, rate, now, 0.024);
       }
 
-      // Gently taper off-throttle band below 1100 RPM when coasting so idle settles peacefully without pitch beating
+      // Smooth decel fade down toward idle RPM so off-throttle overrun settles seamlessly without beating
       const decelCalmFade =
-        loadInput < 0.04 ? clampNumber((safeRpm - (baseIdle + 80)) / 360, 0, 1) : 1.0;
+        loadInput < 0.04 ? clampNumber((safeRpm - (baseIdle + 45)) / 320, 0, 1) : 1.0;
       for (let i = 0; i < this.voiceSet.off.length; i++) {
         const v = this.voiceSet.off[i];
-        const w = driveWeight * loadMix.off * offWeights[i] * 0.86 * decelCalmFade;
-        const rate = clampNumber(safeRpm / v.rpm, 0.66, 1.38);
-        this.applyVoiceTarget(v, w, rate, now, 0.028);
+        const w = driveWeight * loadMix.off * offWeights[i] * 0.84 * decelCalmFade;
+        const rate = clampNumber(safeRpm / v.rpm, 0.70, 1.32);
+        this.applyVoiceTarget(v, w, rate, now, 0.026);
       }
 
       const limiterWeight =
@@ -2022,16 +2009,6 @@ export class CarAudioEngine {
     } catch {
       // Ignore
     }
-    try {
-      this.ambienceSrc?.stop();
-      this.ambienceSrc?.disconnect();
-      this.musicOsc1?.stop();
-      this.musicOsc1?.disconnect();
-      this.musicOsc2?.stop();
-      this.musicOsc2?.disconnect();
-    } catch {
-      // Ignore
-    }
     this.tireSrc = null;
     this.tireScrubFilter = null;
     this.tireScrubGain = null;
@@ -2044,13 +2021,6 @@ export class CarAudioEngine {
     this.gravelSrc = null;
     this.gravelFilter = null;
     this.gravelGain = null;
-    this.ambienceSrc = null;
-    this.ambienceFilter = null;
-    this.ambienceGain = null;
-    this.musicOsc1 = null;
-    this.musicOsc2 = null;
-    this.musicFilter = null;
-    this.musicGain = null;
 
     for (const n of this.mixerNodes) {
       try {

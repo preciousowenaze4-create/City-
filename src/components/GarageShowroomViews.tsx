@@ -766,7 +766,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
           aria-label="Filter showroom vehicles"
           className="pointer-events-auto fixed top-13 sm:top-16 left-2.5 sm:left-4 z-20 flex flex-col gap-1.5 w-[188px] sm:w-[228px]"
         >
-          <div className="rounded-sm border border-white/60 bg-slate-950/25 backdrop-blur-[1px] p-1.5 sm:p-2 text-white shadow-sm">
+          <div className="rounded-sm border border-white/60 bg-slate-950/80 p-1.5 sm:p-2 text-white shadow-sm">
             {/* Row 1: NEW | ALL | PREMIUM */}
             <div className="grid grid-cols-3 gap-1">
               <button
@@ -1209,7 +1209,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             <>
               {/* TUNING: Left-side compact non-obstructive panel */}
               {activeUpgradeTab === 'tuning' && (
-                <div className="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 z-30 w-[280px] sm:w-[330px] rounded-sm border border-white/50 bg-slate-950/65 backdrop-blur-sm p-3 text-white shadow-xl">
+                <div className="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 z-30 w-[280px] sm:w-[330px] rounded-sm border border-white/50 bg-slate-950/85 p-3 text-white shadow-xl">
                   <div className="flex items-center justify-between border-b border-white/20 pb-1.5 mb-2.5">
                     <span className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
                       {activeUpgradeTab} · {selectedOwnedCar.brand} {selectedOwnedCar.name}
@@ -1301,7 +1301,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               {/* GEARBOX (IMG_6300): GEAR RATIO panel */}
               {activeUpgradeTab === 'gearbox' && (
                 <div className="pointer-events-auto fixed inset-x-0 top-12 sm:top-16 bottom-20 sm:bottom-24 z-30 flex flex-col items-center justify-center px-3">
-                  <div className="flex max-h-full w-full max-w-[460px] flex-col rounded-sm border border-white/20 bg-slate-950/65 px-4 py-3 text-white shadow-2xl backdrop-blur-[2px]">
+                  <div className="flex max-h-full w-full max-w-[460px] flex-col rounded-sm border border-white/20 bg-slate-950/85 px-4 py-3 text-white shadow-2xl">
                     <div className="flex items-center justify-between pb-2">
                       <span className="w-5" />
                       <h3 className="font-display text-base sm:text-lg font-extrabold uppercase tracking-wider text-white">
@@ -1493,7 +1493,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               {/* SUSPENSION (IMG_6299): TRAVEL, STIFFNESS, INCLINE, OFFSET, STEERING MAX ANGLE, STRUTS */}
               {activeUpgradeTab === 'suspension' && (
                 <div className="pointer-events-auto fixed inset-x-0 top-12 sm:top-16 bottom-20 sm:bottom-24 z-30 flex flex-col items-center justify-center px-3">
-                  <div className="w-full max-w-[660px] max-h-full overflow-y-auto rounded-sm border border-white/20 bg-slate-950/65 px-4 py-3 text-white shadow-2xl backdrop-blur-[2px]">
+                  <div className="w-full max-w-[660px] max-h-full overflow-y-auto rounded-sm border border-white/20 bg-slate-950/85 px-4 py-3 text-white shadow-2xl">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
                       {/* TRAVEL: FRONT / REAR */}
                       <div>
@@ -1815,7 +1815,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               {/* COG (IMG_6298): CENTER OF GRAVITY (TOUCH&DRAG) + RESET */}
               {activeUpgradeTab === 'cog' && (
                 <>
-                  <div className="pointer-events-auto fixed right-3 sm:right-6 bottom-24 sm:bottom-28 z-30 w-[236px] sm:w-[272px] rounded-sm border border-white/25 bg-slate-950/65 p-3 text-white shadow-2xl backdrop-blur-[2px]">
+                  <div className="pointer-events-auto fixed right-3 sm:right-6 bottom-24 sm:bottom-28 z-30 w-[236px] sm:w-[272px] rounded-sm border border-white/25 bg-slate-950/85 p-3 text-white shadow-2xl">
                     <div className="flex items-start justify-between">
                       <span className="w-4" />
                       <div className="text-center leading-tight">

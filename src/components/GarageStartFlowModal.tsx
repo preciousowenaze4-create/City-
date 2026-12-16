@@ -95,27 +95,43 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
     });
 
     const engine = engineRef.current;
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
     if (engine) {
-      for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
-        const loc = SPAWN_LOCATIONS[i];
-        if (getStoredStreetPreview(loc.id)) continue;
-        if (!engine.canCaptureLivePreview(loc.previewCam.zoneId)) continue;
-        const snap = engine.captureStreetPreview(
-          { x: loc.previewCam.x, y: loc.previewCam.y, z: loc.previewCam.z },
-          {
-            x: loc.previewCam.tx,
-            y: loc.previewCam.ty,
-            z: loc.previewCam.tz,
-          },
-          loc.previewCam.zoneId,
-        );
-        if (snap) {
-          setStoredStreetPreview(loc.id, snap);
+      let idx = 0;
+      const captureNext = () => {
+        if (cancelled) return;
+        while (idx < SPAWN_LOCATIONS.length) {
+          const loc = SPAWN_LOCATIONS[idx++];
+          if (getStoredStreetPreview(loc.id)) continue;
+          if (!engine.canCaptureLivePreview(loc.previewCam.zoneId)) continue;
+          const snap = engine.captureStreetPreview(
+            { x: loc.previewCam.x, y: loc.previewCam.y, z: loc.previewCam.z },
+            {
+              x: loc.previewCam.tx,
+              y: loc.previewCam.ty,
+              z: loc.previewCam.tz,
+            },
+            loc.previewCam.zoneId,
+          );
+          if (snap) {
+            setStoredStreetPreview(loc.id, snap);
+          }
+          // Yield to browser main thread before processing the next location
+          timerId = setTimeout(captureNext, 90);
+          return;
         }
-      }
+      };
+      // Defer start until after modal enter transition has painted
+      timerId = setTimeout(captureNext, 120);
     }
 
-    return unsub;
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+      unsub();
+    };
   }, [engineRef]);
 
   const handleBack = () => {

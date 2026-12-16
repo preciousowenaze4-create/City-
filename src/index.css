@@ -15,6 +15,14 @@
     background-color: #0b1220;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
+
+  button,
+  [role="button"],
+  input[type="range"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
 }
 
 .font-display {
