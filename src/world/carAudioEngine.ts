@@ -825,15 +825,9 @@ export class CarAudioEngine {
     const keySnapshot = this.activeClipKey;
     const urls = this.getActiveClipUrls();
 
-    // Decode start + idle + pop + low rev stems immediately so ignition & first throttle never wait
-    const criticalUrls = new Set<string>([
-      clipsSnapshot.start,
-      clipsSnapshot.idle,
-      clipsSnapshot.onLow,
-      clipsSnapshot.offLow,
-    ]);
-    if (clipsSnapshot.pop) criticalUrls.add(clipsSnapshot.pop);
-    await Promise.all(Array.from(criticalUrls).map((u) => this.fetchAndDecode(u)));
+    // Phase 1: Decode start + idle immediately so ignition crank & first catch never wait
+    const bootUrls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
+    await Promise.all(Array.from(bootUrls).map((u) => this.fetchAndDecode(u)));
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
       return;
@@ -850,18 +844,10 @@ export class CarAudioEngine {
       this.mountLoopVoices();
     }
 
-    // Stagger remaining RPM stems in small batches to avoid freezing mobile WebAudio/main thread
-    const remaining = urls.filter((u) => !criticalUrls.has(u) && !this.bufferCache.has(u));
-    const batchSize = 3;
-    for (let i = 0; i < remaining.length; i += batchSize) {
-      if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
-        return;
-      }
-      const batch = remaining.slice(i, i + batchSize);
-      await Promise.all(batch.map((u) => this.fetchAndDecode(u)));
-      if (i + batchSize < remaining.length) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 12));
-      }
+    // Phase 2: Decode all RPM / overrun / pop / limiter stems in parallel immediately (zero artificial delay)
+    const remaining = urls.filter((u) => !bootUrls.has(u) && !this.bufferCache.has(u));
+    if (remaining.length > 0) {
+      await Promise.all(remaining.map((u) => this.fetchAndDecode(u)));
     }
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
@@ -1171,23 +1157,58 @@ export class CarAudioEngine {
   private mountLoopVoices(): void {
     if (!this.ctx || !this.engineBus) return;
     const { onLoops, offLoops, idleRpm } = resolveLoopClips(this.clips);
-    const needIdle = Boolean(this.clips.idle) && this.bufferCache.has(this.clips.idle);
-    const needLimiter = Boolean(this.clips.limiter) && this.bufferCache.has(this.clips.limiter!);
-    const availOnCount = onLoops.filter((l) => this.bufferCache.has(l.url)).length;
-    const availOffCount = offLoops.filter((l) => this.bufferCache.has(l.url)).length;
 
-    if (
-      this.voiceSet &&
-      this.voiceSet.clipKey === this.activeClipKey &&
-      (!needIdle || Boolean(this.voiceSet.idle)) &&
-      (!needLimiter || Boolean(this.voiceSet.limiter)) &&
-      this.voiceSet.on.length >= availOnCount &&
-      this.voiceSet.off.length >= availOffCount
-    ) {
-      return;
+    // Only tear down voices when switching to a different vehicle sound pack
+    if (this.voiceSet && this.voiceSet.clipKey !== this.activeClipKey) {
+      this.disposeLoopVoices();
     }
 
-    this.disposeLoopVoices();
+    if (this.voiceSet && this.voiceSet.clipKey === this.activeClipKey) {
+      // Incrementally attach any newly decoded stems without interrupting already-playing voices
+      if (!this.voiceSet.idle && this.clips.idle) {
+        this.voiceSet.idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
+      }
+      const existingOn = new Set(this.voiceSet.on.map((v) => `${v.rpm}|${v.url}`));
+      let addedOn = false;
+      onLoops.forEach((l, i) => {
+        const key = `${l.rpm}|${l.url}`;
+        if (!existingOn.has(key)) {
+          const v = this.createLoopVoice(l.url, l.rpm, ((i * 0.23) + 0.07) % 1);
+          if (v) {
+            this.voiceSet!.on.push(v);
+            addedOn = true;
+          }
+        }
+      });
+      if (addedOn) {
+        this.voiceSet.on.sort((a, b) => a.rpm - b.rpm);
+      }
+
+      const existingOff = new Set(this.voiceSet.off.map((v) => `${v.rpm}|${v.url}`));
+      let addedOff = false;
+      offLoops.forEach((l, i) => {
+        const key = `${l.rpm}|${l.url}`;
+        if (!existingOff.has(key)) {
+          const v = this.createLoopVoice(l.url, l.rpm, ((i * 0.29) + 0.13) % 1);
+          if (v) {
+            this.voiceSet!.off.push(v);
+            addedOff = true;
+          }
+        }
+      });
+      if (addedOff) {
+        this.voiceSet.off.sort((a, b) => a.rpm - b.rpm);
+      }
+
+      if (!this.voiceSet.limiter && this.clips.limiter) {
+        this.voiceSet.limiter = this.createLoopVoice(
+          this.clips.limiter,
+          Math.max(5000, this.redlineRpm - 100),
+          0.11,
+        );
+      }
+      return;
+    }
 
     const idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
     const on: LoopVoice[] = [];
@@ -1651,28 +1672,38 @@ export class CarAudioEngine {
     const elapsedStart =
       this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
 
-    // Immediate startup handoff: as soon as crank catches (~0.24s) fade smoothly right into normal idle,
-    // and never block throttle revving once the engine is running!
+    // Aligned startup handoff (crank 0.36s + catch flare 0.42s = 0.78s total):
+    // Track live flare RPM cleanly into idle, and hand off to full throttle revving instantly with zero lag.
     if (!this.startupComplete) {
       if (
         loadInput >= 0.03 ||
-        elapsedStart >= 0.85 ||
+        elapsedStart >= 0.78 ||
         (!this.startSource && !this.pendingStartPlay)
       ) {
         this.startupComplete = true;
         if (loadInput >= 0.03 && this.startGain) {
-          this.startGain.gain.setTargetAtTime(0, now, 0.045);
+          this.startGain.gain.setTargetAtTime(0, now, 0.055);
         }
       } else {
-        const idleFade = Math.sin(clampNumber((elapsedStart - 0.22) / 0.45, 0, 1) * 0.5 * Math.PI);
+        const idleFade = Math.sin(clampNumber((elapsedStart - 0.24) / 0.54, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
-          this.applyVoiceTarget(this.voiceSet.idle, Math.max(0.28, idleFade) * 0.96, 1.0, now, 0.025);
+          const baseIdle = Math.max(500, this.idleRpm);
+          const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
+          const flareRpm = clampNumber(rpm, baseIdle * 0.94, baseIdle * 1.24);
+          const flareRate = clampNumber(flareRpm / idleStemRpm, 0.94, 1.24);
+          this.applyVoiceTarget(
+            this.voiceSet.idle,
+            Math.max(0.36, idleFade) * 0.96,
+            flareRate,
+            now,
+            0.024,
+          );
           for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
           for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
           this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
         }
         if (this.engineLowpass) {
-          this.engineLowpass.frequency.setTargetAtTime(5600, now, 0.04);
+          this.engineLowpass.frequency.setTargetAtTime(6400, now, 0.04);
         }
         return;
       }
@@ -1964,7 +1995,9 @@ export class CarAudioEngine {
     this.mountLoopVoices();
     if (this.prevIgnition === 'off') {
       this.prevIgnition = 'running';
-      this.beginStartupSequence();
+      this.startupComplete = true;
+      this.pendingStartPlay = false;
+      this.startSeqStartedAt = -1;
     }
     return true;
   }

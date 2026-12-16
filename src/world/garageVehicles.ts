@@ -282,11 +282,8 @@ export function resolveEngineProfileForVehicle(input?: {
     return 'american_v8_muscle';
   }
 
-  // Honda cars: turbo 2017+ Civic Type R (FK8/FL5) / Si / 2020+ turbo vs classic NA K20 i-VTEC
+  // Honda cars: authentic high-revving Honda Civic / Type R / VTEC I4 sound (including 2020-2023+ models)
   if (/honda|civic|type[_\s-]*r|fd2|ek9|ep3|eg6|dc2|dc5|fk8|fl5|k20|vtec|integra|s2000|accord|crx|prelude/.test(haystack)) {
-    if (/fk8|fl5|turbo|201[8-9]|202[0-9]|2030/.test(haystack)) {
-      return 'turbo_i4_sport';
-    }
     return 'honda_k20a_i4';
   }
 
@@ -703,7 +700,7 @@ export function addCustomVehicleByUrl(input: {
     input.horsepower && input.horsepower > 60
       ? input.horsepower
       : isHonda && !isTurboI4
-        ? 255
+        ? (/fk8|fl5|turbo|202[0-9]|2030/.test(`${name} ${input.brand ?? ''} ${trimmedUrl}`.toLowerCase()) ? 315 : 255)
         : isTurboI4
           ? 320
           : isV8

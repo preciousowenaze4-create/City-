@@ -169,13 +169,43 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
 });
 
 test('resolveEngineProfileForVehicle gives distinct authentic profiles and never reuses BMW sound for Honda or other cars', () => {
-  // Honda Civic Type R must receive honda_k20a_i4, NEVER BMW
+  // Honda Civic Type R (including 2020/2023+ models) must receive honda_k20a_i4, NEVER BMW
   const hondaProfile = resolveEngineProfileForVehicle({
     brand: 'Honda',
     name: 'Civic Type R',
   });
   assert.equal(hondaProfile, 'honda_k20a_i4');
   assert.notEqual(hondaProfile, 'bmw_m2_cs_s58_i6');
+
+  const honda2023Profile = resolveEngineProfileForVehicle({
+    brand: 'Honda',
+    name: 'Civic Type R 2023',
+  });
+  assert.equal(honda2023Profile, 'honda_k20a_i4');
+  assert.notEqual(honda2023Profile, 'bmw_m2_cs_s58_i6');
+
+  // Honda K20A multi-band stem weights climb smoothly from 880 idle to 8600 redline
+  const hondaPack = ENGINE_SOUND_PACKS.honda_k20a_i4;
+  let prevHondaHz = 0;
+  for (let rpm = hondaPack.idleRpm; rpm <= hondaPack.redlineRpm; rpm += 200) {
+    const mix = computeEngineStemMix({
+      rpm,
+      throttle: 0.9,
+      smoothedLoad: 0.9,
+      idleRpm: hondaPack.idleRpm,
+      redlineRpm: hondaPack.redlineRpm,
+      stemRpms: hondaPack.clips.stemRpms!,
+      inGear: true,
+      sportMode: true,
+    });
+    const effHz = estimateEffectivePitchHz(mix, {
+      idle: 29.3,
+      onLow: 80.0,
+      onHigh: 193.3,
+    });
+    assert.ok(effHz > prevHondaHz, `Expected Honda monotonic pitch at ${rpm} RPM`);
+    prevHondaHz = effHz;
+  }
 
   // BMW M2 CS must receive bmw_m2_cs_s58_i6
   const bmwProfile = resolveEngineProfileForVehicle({
