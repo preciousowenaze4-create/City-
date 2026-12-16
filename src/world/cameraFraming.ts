@@ -169,3 +169,22 @@ export function computeChaseCameraFraming(params: {
     camPos: { x: camX, y: camY, z: camZ },
   };
 }
+
+/**
+ * Computes optimal side-profile camera distance in the Exterior Paint & Wheel Workshop
+ * so the full ~4.55m vehicle and studio bay framing stay clear of walls and bottom UI across
+ * desktop (1440x900), phone landscape (844x390), and portrait (390x844).
+ */
+export function computeWorkshopSideCameraDistance(
+  aspect: number,
+  fovDeg: number,
+): number {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.25 ? aspect : 16 / 9;
+  const safeFov = Number.isFinite(fovDeg) ? Math.max(35, Math.min(85, fovDeg)) : 53;
+  const vHalf = Math.tan((safeFov * 0.5 * Math.PI) / 180);
+  const hHalf = vHalf * safeAspect;
+  const distForWidth = 3.25 / Math.max(hHalf, 0.2);
+  const distForHeight = 1.68 / Math.max(vHalf, 0.2);
+  return Math.max(4.75, Math.min(7.8, Math.max(distForWidth, distForHeight)));
+}
+

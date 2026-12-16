@@ -16,6 +16,17 @@ import {
   VINYL_SHAPES,
 } from './vinylDecalLibrary';
 import { getWheelSpecById, WHEEL_CATALOG } from './wheelCatalog';
+import { computeWorkshopSideCameraDistance } from './cameraFraming';
+
+test('workshop side-profile camera distance fits car clearly inside booth bounds across desktop and phone', () => {
+  const desktopDist = computeWorkshopSideCameraDistance(1440 / 900, 53);
+  const mobileLandscapeDist = computeWorkshopSideCameraDistance(844 / 390, 55);
+  const portraitDist = computeWorkshopSideCameraDistance(390 / 844, 78);
+
+  assert.ok(desktopDist >= 4.75 && desktopDist <= 7.8);
+  assert.ok(mobileLandscapeDist >= 4.75 && mobileLandscapeDist <= 7.8);
+  assert.ok(portraitDist >= desktopDist && portraitDist <= 7.8);
+});
 
 test('exterior customization defaults to BMW M2 CS stock and free zero-cost catalogs', () => {
   const car = getSelectedVehicleSpec();

@@ -17,6 +17,7 @@ import {
 } from './customDistrictAssets';
 import {
   computeTargetCameraFov,
+  computeWorkshopSideCameraDistance,
   getGarageShowcaseView,
   shouldReapplyGarageFraming,
 } from './cameraFraming';
@@ -287,6 +288,7 @@ export class OpenWorldEngine {
   private inExteriorWorkshop = false;
   private workshopScene: THREE.Scene | null = null;
   private workshopGroup: THREE.Group | null = null;
+  private workshopEnvRT: THREE.WebGLRenderTarget | null = null;
   private workshopFloorY = 0.01;
   private workshopCarPos = new THREE.Vector3(0, 0.01, 4.65);
   private workshopSavedCamPos = new THREE.Vector3();
@@ -539,12 +541,12 @@ export class OpenWorldEngine {
       this.controls.enablePan = false;
       this.controls.rotateSpeed = 0.85;
       this.controls.zoomSpeed = 0.9;
-      this.controls.minDistance = 2.6;
-      this.controls.maxDistance = 6.2;
+      this.controls.minDistance = 3.0;
+      this.controls.maxDistance = 8.2;
       this.controls.minAzimuthAngle = -Infinity;
       this.controls.maxAzimuthAngle = Infinity;
       this.controls.minPolarAngle = 0.42;
-      this.controls.maxPolarAngle = 1.51;
+      this.controls.maxPolarAngle = 1.50;
     } else if (this.garageLocked) {
       this.controls.enabled = true;
       this.controls.enablePan = false;
@@ -867,7 +869,184 @@ export class OpenWorldEngine {
       this.workshopGroup = null;
     }
 
+    if (this.workshopEnvRT) {
+      this.workshopEnvRT.dispose();
+      this.workshopEnvRT = null;
+    }
+
     evictVehicleGltfCache(MODERN_GARAGE_WORKSHOP_URL);
+  }
+
+  private buildWorkshopStudioEnvTexture(): THREE.WebGLRenderTarget {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x2a313b);
+
+    const floorGeo = new THREE.PlaneGeometry(24, 24);
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0x626b76 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI * 0.5;
+    floor.position.y = -2.2;
+    envScene.add(floor);
+
+    const barGeo = new THREE.BoxGeometry(0.18, 4.6, 0.12);
+    const barMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    for (let i = -2; i <= 2; i++) {
+      const strip = new THREE.Mesh(barGeo, barMat);
+      strip.position.set(-5.0, 2.2, i * 2.5);
+      strip.rotation.x = -0.58;
+      envScene.add(strip);
+    }
+
+    const ceilGeo = new THREE.BoxGeometry(0.28, 0.08, 12.0);
+    const ceilLeft = new THREE.Mesh(ceilGeo, barMat);
+    ceilLeft.position.set(-1.6, 4.8, 0);
+    const ceilRight = new THREE.Mesh(ceilGeo, barMat);
+    ceilRight.position.set(1.8, 4.8, 0);
+    envScene.add(ceilLeft, ceilRight);
+
+    const rt = pmrem.fromScene(envScene, 0.03);
+    floorGeo.dispose();
+    floorMat.dispose();
+    barGeo.dispose();
+    barMat.dispose();
+    ceilGeo.dispose();
+    pmrem.dispose();
+    return rt;
+  }
+
+  private buildWorkshopSprayBoothBackdrop(floorY: number): THREE.Group {
+    const booth = new THREE.Group();
+    booth.name = 'Studio_Spray_Booth';
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x67707b,
+      roughness: 0.72,
+      metalness: 0.14,
+    });
+    const darkTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x222831,
+      roughness: 0.55,
+      metalness: 0.35,
+    });
+    const ledMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fbff,
+      toneMapped: false,
+    });
+    const ledHousingMat = new THREE.MeshStandardMaterial({
+      color: 0x3b424d,
+      roughness: 0.45,
+      metalness: 0.45,
+    });
+
+    // Smooth rear booth wall behind car (-X side)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.4, 20.0), wallMat);
+    backWall.position.set(-5.15, floorY + 2.7, 4.5);
+    backWall.receiveShadow = true;
+    booth.add(backWall);
+
+    // Lower baseboard trim on rear booth wall
+    const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 20.0), darkTrimMat);
+    baseTrim.position.set(-5.12, floorY + 0.12, 4.5);
+    booth.add(baseTrim);
+
+    // 5 crisp diagonal studio LED light strips along rear booth wall (matching Image 4)
+    const stripZCenters = [7.8, 5.25, 2.7, 0.15, -2.4];
+    for (const sz of stripZCenters) {
+      const fixture = new THREE.Group();
+      fixture.position.set(-5.04, floorY + 2.55, sz);
+      fixture.rotation.x = -0.58;
+
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.06, 4.65, 0.14), ledHousingMat);
+      const emitter = new THREE.Mesh(new THREE.BoxGeometry(0.04, 4.58, 0.085), ledMat);
+      emitter.position.x = 0.03;
+      fixture.add(housing, emitter);
+      booth.add(fixture);
+    }
+
+    // Overhead studio LED light bars for crisp roof & hood reflections
+    for (const ox of [-2.2, 0.1, 2.4]) {
+      const ceilBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 13.0), ledMat);
+      ceilBar.position.set(ox, floorY + 4.95, 4.5);
+      booth.add(ceilBar);
+    }
+
+    // Far-right booth wall (-Z side, out past car nose cone area)
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(16.0, 5.4, 0.16), wallMat);
+    rightWall.position.set(2.8, floorY + 2.7, -5.2);
+    booth.add(rightWall);
+
+    // Left spray-booth double doors (+Z side, visible cleanly on screen left behind car)
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(15.6, 5.4, 0.18), darkTrimMat);
+    doorFrame.position.set(2.6, floorY + 2.7, 10.25);
+    booth.add(doorFrame);
+
+    const doorPanelMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa2ac,
+      roughness: 0.42,
+      metalness: 0.25,
+    });
+    const doorGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x11161e,
+      roughness: 0.12,
+      metalness: 0.65,
+    });
+    const orangeAccentMat = new THREE.MeshStandardMaterial({
+      color: 0xd96b1f,
+      roughness: 0.48,
+      metalness: 0.12,
+    });
+
+    for (const dx of [-3.45, -1.65]) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.66, 3.65, 0.08), doorPanelMat);
+      leaf.position.set(dx, floorY + 1.84, 10.14);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.95, 0.09), doorGlassMat);
+      pane.position.set(dx, floorY + 2.15, 10.12);
+      booth.add(leaf, pane);
+    }
+    const jambStripe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3.7, 0.12), orangeAccentMat);
+    jambStripe.position.set(-4.35, floorY + 1.85, 10.11);
+    booth.add(jambStripe);
+
+    // Clean light-grey satin epoxy floor & crisp orange bay boundary lines
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x868e97,
+      roughness: 0.48,
+      metalness: 0.08,
+    });
+    const epoxyFloor = new THREE.Mesh(new THREE.PlaneGeometry(16.2, 16.0), floorMat);
+    epoxyFloor.rotation.x = -Math.PI * 0.5;
+    epoxyFloor.position.set(2.8, floorY + 0.002, 2.5);
+    epoxyFloor.receiveShadow = true;
+    booth.add(epoxyFloor);
+
+    const bayLineMat = new THREE.MeshBasicMaterial({ color: 0xe07a24 });
+    const lineLeft = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 0.045), bayLineMat);
+    lineLeft.rotation.x = -Math.PI * 0.5;
+    lineLeft.position.set(0, floorY + 0.005, 8.2);
+    const lineRight = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 0.045), bayLineMat);
+    lineRight.rotation.x = -Math.PI * 0.5;
+    lineRight.position.set(0, floorY + 0.005, 1.1);
+    const lineBack = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 7.1), bayLineMat);
+    lineBack.rotation.x = -Math.PI * 0.5;
+    lineBack.position.set(-2.38, floorY + 0.005, 4.65);
+    booth.add(lineLeft, lineRight, lineBack);
+
+    // Minimal far-corner accents (well behind and to right of car nose, clear of camera)
+    const coneBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.32), darkTrimMat);
+    coneBase.position.set(-4.35, floorY + 0.015, -1.5);
+    const coneBody = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.44, 14), orangeAccentMat);
+    coneBody.position.set(-4.35, floorY + 0.24, -1.5);
+    const blowerBox = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.95, 0.65), doorPanelMat);
+    blowerBox.position.set(-4.45, floorY + 0.48, -3.5);
+    booth.add(coneBase, coneBody, blowerBox);
+
+    booth.updateMatrixWorld(true);
+    booth.traverse((o) => {
+      o.matrixAutoUpdate = false;
+    });
+    return booth;
   }
 
   private async ensureWorkshopSceneLoaded(): Promise<void> {
@@ -876,12 +1055,25 @@ export class OpenWorldEngine {
     const gltf = await loadWorkshopGlbFast(MODERN_GARAGE_WORKSHOP_URL);
     if (this.disposed) return;
 
+    if (!this.workshopEnvRT) {
+      this.workshopEnvRT = this.buildWorkshopStudioEnvTexture();
+    }
+
     const wScene = new THREE.Scene();
-    wScene.background = new THREE.Color(0x1f242c);
-    wScene.environment = this.envRT?.texture ?? null;
+    wScene.background = new THREE.Color(0x525a64);
+    wScene.environment = this.workshopEnvRT.texture;
 
     const model = gltf.scene;
     model.traverse((obj) => {
+      const objName = (obj.name || '').toLowerCase();
+      if (
+        objName.includes('workshop_interior') ||
+        objName.includes('workshop_props') ||
+        objName.includes('hanging_engine')
+      ) {
+        obj.visible = false;
+      }
+
       const m = obj as THREE.Mesh;
       if (m.isMesh) {
         const mats = Array.isArray(m.material) ? m.material : [m.material];
@@ -893,11 +1085,12 @@ export class OpenWorldEngine {
           if (mn.includes('light')) {
             isLightMesh = true;
             std.emissive = new THREE.Color(0xf8fbff);
-            std.emissiveIntensity = 1.65;
+            std.emissiveIntensity = 1.6;
             std.toneMapped = false;
           }
           if (mn.includes('floor') || mn === 'basic_white') {
-            std.roughness = Math.max(std.roughness ?? 0.45, 0.42);
+            std.color = new THREE.Color(0x7c848f);
+            std.roughness = Math.max(std.roughness ?? 0.5, 0.5);
           }
         }
         m.castShadow = !this.isSoftwareGl && !isLightMesh;
@@ -925,11 +1118,15 @@ export class OpenWorldEngine {
     this.workshopFloorY = floorY;
     this.workshopCarPos.set(0, floorY, 4.65);
 
-    // Studio indoor bay lighting (bright balanced overhead + clean reflections matching IMG_6303)
-    const ambient = new THREE.AmbientLight(0xdce6f5, 0.55);
-    const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x3b4454, 1.05);
-    const key = new THREE.DirectionalLight(0xffffff, 2.05);
-    key.position.set(2.8, 5.2, 1.4);
+    // Overlay clean Image-4 studio spray-booth walls, diagonal LED strips, left booth doors & epoxy floor
+    const studioBooth = this.buildWorkshopSprayBoothBackdrop(floorY);
+    wScene.add(studioBooth);
+
+    // Studio spray-booth lighting: balanced overhead + subtle side rim for authentic paint/glass reflections
+    const ambient = new THREE.AmbientLight(0xdce4ee, 0.45);
+    const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x4b5563, 0.95);
+    const key = new THREE.DirectionalLight(0xffffff, 2.15);
+    key.position.set(2.4, 5.4, 2.2);
     key.target.position.set(0, floorY + 0.5, 4.65);
     if (!this.isSoftwareGl) {
       key.castShadow = true;
@@ -943,10 +1140,10 @@ export class OpenWorldEngine {
       key.shadow.bias = -0.0004;
       key.shadow.normalBias = 0.015;
     }
-    const fill = new THREE.PointLight(0xdbeafe, 14, 16, 1.4);
-    fill.position.set(3.8, 2.4, 2.2);
-    const rim = new THREE.PointLight(0xfff4e6, 10, 16, 1.4);
-    rim.position.set(-3.6, 2.3, 8.2);
+    const fill = new THREE.PointLight(0xe0ecff, 11, 16, 1.4);
+    fill.position.set(4.2, 2.1, 4.65);
+    const rim = new THREE.PointLight(0xfff5e8, 8, 16, 1.4);
+    rim.position.set(-3.4, 2.6, 6.2);
 
     wScene.add(ambient, hemi, key, key.target, fill, rim);
 
@@ -958,25 +1155,26 @@ export class OpenWorldEngine {
     const cx = this.workshopCarPos.x;
     const cy = this.workshopFloorY;
     const cz = this.workshopCarPos.z;
+    const dist = computeWorkshopSideCameraDistance(this.camera.aspect, this.camera.fov);
     const portrait = this.camera.aspect < 1;
-    const distScale = portrait ? 1.24 : 1.0;
+    const distScale = portrait ? 1.18 : 1.0;
 
     let pos: THREE.Vector3;
     let target: THREE.Vector3;
 
     if (sideTarget === 'top') {
-      pos = new THREE.Vector3(cx + 2.2 * distScale, cy + 4.05 * distScale, cz - 1.15);
-      target = new THREE.Vector3(cx, cy + 0.65, cz);
+      pos = new THREE.Vector3(cx + 2.2 * distScale, cy + 4.15 * distScale, cz - 0.85);
+      target = new THREE.Vector3(cx, cy + 0.62, cz);
     } else if (sideTarget === 'front') {
-      pos = new THREE.Vector3(cx + 1.55 * distScale, cy + 1.18, cz - 3.95 * distScale);
-      target = new THREE.Vector3(cx, cy + 0.52, cz - 0.35);
+      pos = new THREE.Vector3(cx + 1.85 * distScale, cy + 1.15, cz - 4.15 * distScale);
+      target = new THREE.Vector3(cx, cy + 0.5, cz - 0.35);
     } else if (sideTarget === 'rear') {
-      pos = new THREE.Vector3(cx + 1.75 * distScale, cy + 1.25, cz + 4.15 * distScale);
-      target = new THREE.Vector3(cx, cy + 0.56, cz + 0.25);
+      pos = new THREE.Vector3(cx + 1.85 * distScale, cy + 1.2, cz + 4.25 * distScale);
+      target = new THREE.Vector3(cx, cy + 0.54, cz + 0.25);
     } else {
-      // Side / three-quarter profile framing matching IMG_6303 (car centered cleanly above bottom vinyl strip)
-      pos = new THREE.Vector3(cx + 4.45 * distScale, cy + 1.26, cz - 1.85 * distScale);
-      target = new THREE.Vector3(cx, cy + 0.44, cz + 0.08);
+      // Clean side profile facing right (yaw = 0 -> nose at -Z = screen right, matching Image 4)
+      pos = new THREE.Vector3(cx + dist, cy + 0.94, cz);
+      target = new THREE.Vector3(cx, cy + 0.4, cz);
     }
 
     if (immediate) {
@@ -1033,12 +1231,13 @@ export class OpenWorldEngine {
           this.workshopCarPos.x,
           this.workshopFloorY,
           this.workshopCarPos.z,
-          -0.22,
+          0,
         );
         this.showroomGroup.updateMatrixWorld(true);
       }
 
       this.syncShowroomTuning();
+      this.updateCameraFov();
       this.applyCameraControlConstraints();
       this.applyWorkshopCameraFraming(true);
 
@@ -1900,7 +2099,7 @@ export class OpenWorldEngine {
         setWorldPose(
           this.workshopCarPos.x,
           this.workshopCarPos.z,
-          -0.22,
+          0,
           0,
           0,
           0,
@@ -2560,6 +2759,12 @@ export class OpenWorldEngine {
     this.lastResizeAspect = nextAspect;
 
     if (
+      this.inExteriorWorkshop &&
+      !this.isUserInteracting &&
+      (majorAspectShift || forceGarageSnap)
+    ) {
+      this.applyWorkshopCameraFraming(true);
+    } else if (
       this.garageLocked &&
       !this.isUserInteracting &&
       (majorAspectShift || forceGarageSnap)
@@ -3032,8 +3237,8 @@ export class OpenWorldEngine {
         if (this.camera.position.y < minCamY) {
           this.camera.position.y = minCamY;
         }
-        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -6.4, 6.4);
-        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -3.2, 13.8);
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.6, 8.6);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -4.2, 9.6);
       } else {
         const groundY = Math.max(
           0,

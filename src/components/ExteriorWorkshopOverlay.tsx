@@ -611,16 +611,23 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
       {/* Top-Right Workshop Quick Action Icons (Trash, Lock, Reset Exterior) */}
-      <div className="pointer-events-auto fixed top-12 sm:top-14 right-20 sm:right-24 z-30 flex items-center gap-1.5">
+      <div
+        data-testid="workshop-top-actions"
+        className={`pointer-events-auto fixed top-1.5 [@media(min-height:600px)]:top-3 z-30 flex items-center gap-1.5 transition-[right] ${
+          trayMode === 'WHEELS'
+            ? 'right-[172px] [@media(min-height:600px)]:right-[226px]'
+            : 'right-2 [@media(min-height:600px)]:right-4'
+        }`}
+      >
         <button
           type="button"
           onClick={handleDeleteActiveVinyl}
           title="Delete selected decal"
           aria-label="Delete selected decal"
           disabled={!activeLayer}
-          className="flex h-8 w-8 items-center justify-center rounded-sm border border-white/40 bg-slate-950/75 text-white transition-colors hover:bg-red-600/85 disabled:opacity-40"
+          className="flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border border-white/55 bg-white/10 backdrop-blur-[2px] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-red-600/85 disabled:opacity-40"
         >
-          <Trash2 className="h-4 w-4" />
+          <Trash2 className="h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4" />
         </button>
 
         <button
@@ -629,13 +636,17 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           title={activeLayer?.locked ? 'Unlock decal layer' : 'Lock decal layer'}
           aria-label={activeLayer?.locked ? 'Unlock decal layer' : 'Lock decal layer'}
           disabled={!activeLayer}
-          className={`flex h-8 w-8 items-center justify-center rounded-sm border transition-colors disabled:opacity-40 ${
+          className={`flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border backdrop-blur-[2px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors disabled:opacity-40 ${
             activeLayer?.locked
               ? 'border-amber-400 bg-amber-500/85 text-slate-950'
-              : 'border-white/40 bg-slate-950/75 text-white hover:bg-slate-800'
+              : 'border-white/55 bg-white/10 text-white hover:bg-white/20'
           }`}
         >
-          {activeLayer?.locked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+          {activeLayer?.locked ? (
+            <Lock className="h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4" />
+          ) : (
+            <Unlock className="h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4" />
+          )}
         </button>
 
         <button
@@ -647,26 +658,29 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           }}
           title="Reset all paint, wheels, window tint, and decals"
           aria-label="Reset all exterior customization"
-          className="flex h-8 w-8 items-center justify-center rounded-sm border border-white/40 bg-slate-950/75 text-white transition-colors hover:bg-slate-800"
+          className="flex h-7 w-7 [@media(min-height:600px)]:h-8 [@media(min-height:600px)]:w-8 items-center justify-center rounded-[2px] border border-white/55 bg-white/10 backdrop-blur-[2px] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-white/20"
         >
-          <RotateCcw className="h-4 w-4" />
+          <RotateCcw className="h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4" />
         </button>
       </div>
 
       {/* ====================================================================
           TOP-LEFT CUSTOM TEXT EDITOR BOX ("T" Tool matching IMG_6308)
-          Shown automatically whenever a Text decal is selected, or inside EDIT
+          Positioned in upper left corner, completely clear of bottom tray, car, and color picker
       ==================================================================== */}
       {isTextLayerActive && activeLayer && (
-        <div className="pointer-events-auto fixed top-12 sm:top-14 left-2 sm:left-4 z-30 flex w-[184px] sm:w-[216px] flex-col gap-1.5 rounded-[2px] border border-white/45 bg-slate-950/88 p-2 text-white shadow-xl">
+        <div
+          data-testid="custom-text-editor"
+          className="pointer-events-auto fixed top-10 [@media(min-height:600px)]:top-13 left-2 [@media(min-height:600px)]:left-4 z-30 flex w-[164px] [@media(min-height:600px)]:w-[196px] flex-col gap-1 rounded-[2px] border border-white/55 bg-slate-900/55 backdrop-blur-[3px] p-1.5 text-white shadow-lg"
+        >
           <div className="flex items-center justify-between gap-1">
-            <span className="font-display text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
+            <span className="font-display text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase tracking-wider text-sky-200 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
               CUSTOM TEXT · ₦0
             </span>
             <button
               type="button"
               onClick={() => setPaintTarget('VINYL')}
-              className="rounded-[2px] border border-white/30 bg-white/10 px-1.5 py-0.5 font-display text-[9px] font-bold uppercase text-white hover:bg-[#135b8d]"
+              className="rounded-[2px] border border-white/40 bg-white/15 px-1.5 py-0.5 font-display text-[9px] font-bold uppercase text-white hover:bg-[#135b8d]"
             >
               COLOR
             </button>
@@ -680,11 +694,11 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             disabled={activeLayer.locked}
             onChange={(e) => updateActiveLayer({ text: e.target.value })}
             placeholder="Text"
-            className="h-7 w-full rounded-[2px] border border-slate-300 bg-white px-2 text-center font-display text-xs font-bold text-slate-950 focus:outline-none disabled:opacity-50"
+            className="h-6 [@media(min-height:600px)]:h-7 w-full rounded-[2px] border border-white/70 bg-white px-2 text-center font-display text-[11px] [@media(min-height:600px)]:text-xs font-bold text-slate-950 focus:outline-none disabled:opacity-50"
           />
 
-          {/* Font Cycle Bar (< Arial >) matching IMG_6308 */}
-          <div className="flex h-7 items-center justify-between overflow-hidden rounded-[2px] border border-white/40 bg-white text-slate-950">
+          {/* Font Cycle Bar (< Arial >) */}
+          <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center justify-between overflow-hidden rounded-[2px] border border-white/60 bg-white text-slate-950">
             <button
               type="button"
               aria-label="Previous text font"
@@ -698,7 +712,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             >
               <ChevronLeft className="h-3.5 w-3.5 stroke-[3]" />
             </button>
-            <span className="font-display text-[11px] font-extrabold tracking-wide">
+            <span className="font-display text-[10px] [@media(min-height:600px)]:text-[11px] font-extrabold tracking-wide">
               {activeLayer.fontFamily ?? 'Arial'}
             </span>
             <button
@@ -716,15 +730,14 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             </button>
           </div>
 
-          {/* BOLD & ITALIC Checkboxes + Quick WIDEN / SHORTEN */}
-          <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase">
+          <div className="flex items-center justify-between gap-2 text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
             <label className="flex items-center gap-1 cursor-pointer">
               <input
                 type="checkbox"
                 checked={activeLayer.bold !== false}
                 disabled={activeLayer.locked}
                 onChange={(e) => updateActiveLayer({ bold: e.target.checked })}
-                className="h-3.5 w-3.5 accent-[#135b8d]"
+                className="h-3 w-3 [@media(min-height:600px)]:h-3.5 [@media(min-height:600px)]:w-3.5 accent-[#135b8d]"
               />
               <span>BOLD</span>
             </label>
@@ -734,7 +747,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 checked={Boolean(activeLayer.italic)}
                 disabled={activeLayer.locked}
                 onChange={(e) => updateActiveLayer({ italic: e.target.checked })}
-                className="h-3.5 w-3.5 accent-[#135b8d]"
+                className="h-3 w-3 [@media(min-height:600px)]:h-3.5 [@media(min-height:600px)]:w-3.5 accent-[#135b8d]"
               />
               <span>ITALIC</span>
             </label>
@@ -743,26 +756,26 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       )}
 
       {/* ====================================================================
-          TOP-RIGHT WHEEL SIZER PANEL MATCHING IMG_6308 (Shown in WHEELS Mode)
-          R | ALL | F + WHEEL SIZE + RIM SIZE + WIDTH + RESET WHEEL SIZE
+          FLOATING TOP-RIGHT WHEEL SIZER (Image 4 clean style, zero black slab)
+          Positioned top-right with generous vertical gap above Color Picker
       ==================================================================== */}
       {trayMode === 'WHEELS' && (
         <div
           data-testid="wheel-sizer-panel"
-          className="pointer-events-auto fixed top-22 sm:top-24 right-2 sm:right-4 z-30 flex w-[178px] sm:w-[206px] flex-col gap-1.5 rounded-[2px] border border-white/45 bg-slate-950/90 p-2 text-white shadow-2xl"
+          className="pointer-events-auto fixed top-1.5 [@media(min-height:600px)]:top-3 right-2 [@media(min-height:600px)]:right-4 z-30 flex w-[154px] [@media(min-height:600px)]:w-[198px] flex-col gap-1 rounded-[2px] border border-white/45 bg-slate-900/35 backdrop-blur-[2px] p-1.5 text-white shadow-lg"
         >
           {/* R | ALL | F Selector */}
-          <div className="grid grid-cols-3 overflow-hidden rounded-[2px] border border-white/60 bg-slate-900">
+          <div className="grid grid-cols-3 overflow-hidden rounded-[2px] border border-white/65 bg-white/10">
             {(['R', 'ALL', 'F'] as const).map((scope) => (
               <button
                 key={scope}
                 type="button"
                 aria-label={`Wheel axle ${scope}`}
                 onClick={() => setWheelScope(scope)}
-                className={`py-1 font-display text-[11px] font-extrabold uppercase transition-colors ${
+                className={`py-0.5 [@media(min-height:600px)]:py-1 font-display text-[10px] [@media(min-height:600px)]:text-[11px] font-extrabold uppercase transition-colors ${
                   wheelScope === scope
                     ? 'bg-[#135b8d] text-white'
-                    : 'text-white/85 hover:bg-white/10'
+                    : 'text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] hover:bg-white/15'
                 }`}
               >
                 {scope}
@@ -770,10 +783,10 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             ))}
           </div>
 
-          <label className="flex flex-col gap-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+          <label className="flex flex-col gap-0.5 text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase tracking-wider [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
             <div className="flex items-center justify-between">
               <span>WHEEL SIZE</span>
-              <span className="font-mono text-[10px] text-sky-300">
+              <span className="font-mono text-[9px] [@media(min-height:600px)]:text-[10px] text-sky-200">
                 {wheelSizeVal.toFixed(2)}x
               </span>
             </div>
@@ -785,14 +798,14 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               step={0.01}
               value={wheelSizeVal}
               onChange={(e) => updateWheelDimension('wheelSize', Number(e.target.value))}
-              className="h-2.5 w-full accent-white cursor-pointer"
+              className="h-2 w-full accent-white cursor-pointer"
             />
           </label>
 
-          <label className="flex flex-col gap-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+          <label className="flex flex-col gap-0.5 text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase tracking-wider [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
             <div className="flex items-center justify-between">
               <span>RIM SIZE</span>
-              <span className="font-mono text-[10px] text-sky-300">
+              <span className="font-mono text-[9px] [@media(min-height:600px)]:text-[10px] text-sky-200">
                 {rimSizeVal.toFixed(2)}x
               </span>
             </div>
@@ -804,14 +817,14 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               step={0.01}
               value={rimSizeVal}
               onChange={(e) => updateWheelDimension('rimSize', Number(e.target.value))}
-              className="h-2.5 w-full accent-white cursor-pointer"
+              className="h-2 w-full accent-white cursor-pointer"
             />
           </label>
 
-          <label className="flex flex-col gap-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+          <label className="flex flex-col gap-0.5 text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase tracking-wider [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
             <div className="flex items-center justify-between">
               <span>WIDTH</span>
-              <span className="font-mono text-[10px] text-sky-300">
+              <span className="font-mono text-[9px] [@media(min-height:600px)]:text-[10px] text-sky-200">
                 {wheelWidthVal.toFixed(2)}x
               </span>
             </div>
@@ -823,7 +836,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               step={0.01}
               value={wheelWidthVal}
               onChange={(e) => updateWheelDimension('wheelWidth', Number(e.target.value))}
-              className="h-2.5 w-full accent-white cursor-pointer"
+              className="h-2 w-full accent-white cursor-pointer"
             />
           </label>
 
@@ -833,7 +846,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               resetVehicleUpgradeCategory(car, 'wheel_size');
               setNotice('Wheel size reset to Stock · ₦0');
             }}
-            className="mt-0.5 flex h-7 w-full items-center justify-center rounded-[2px] border border-white/60 bg-slate-900 font-display text-[10px] font-extrabold uppercase tracking-wider text-white transition-colors hover:bg-[#135b8d]"
+            className="mt-0.5 flex h-6 [@media(min-height:600px)]:h-7 w-full items-center justify-center rounded-[2px] border border-white/65 bg-white/15 font-display text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase tracking-wider text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] transition-colors hover:bg-[#135b8d]"
           >
             RESET WHEEL SIZE
           </button>
@@ -841,19 +854,31 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       )}
 
       {notice && (
-        <div className="pointer-events-none fixed top-13 sm:top-16 left-1/2 -translate-x-1/2 z-30 rounded-sm border border-white/35 bg-slate-950/90 px-3 py-1 font-display text-[11px] font-bold uppercase tracking-wider text-white shadow">
+        <div className="pointer-events-none fixed top-11 [@media(min-height:600px)]:top-14 left-1/2 -translate-x-1/2 z-30 rounded-[2px] border border-white/45 bg-slate-900/65 backdrop-blur-[2px] px-3 py-1 font-display text-[11px] font-bold uppercase tracking-wider text-white shadow">
           {notice}
         </div>
       )}
 
       {/* ====================================================================
-          BOTTOM-RIGHT COLOR PICKER CARD (< CAR / WINDOW / WHEELS >)
+          BOTTOM-RIGHT COLOR PICKER CARD (< CAR / WINDOW / RIMS / CALIPERS >)
       ==================================================================== */}
-      <div className="pointer-events-auto fixed right-2 sm:right-4 bottom-2 sm:bottom-3 z-30 flex items-end gap-1.5">
-        {/* Vertical Luminance / Brightness Bar */}
-        <div className="flex flex-col items-center justify-end pb-1">
-          <div className="relative flex h-[126px] sm:h-[146px] w-4 items-center justify-center">
-            <div className="h-full w-1.5 rounded-full border border-white/50 bg-gradient-to-b from-white via-slate-400 to-black" />
+      <div
+        data-testid="color-picker-panel"
+        className="pointer-events-auto fixed right-2 [@media(min-height:600px)]:right-4 bottom-1.5 [@media(min-height:600px)]:bottom-3 z-30 flex items-end gap-1.5"
+      >
+        {/* Reset button + Vertical Luminance / Brightness Bar */}
+        <div className="flex flex-col items-center justify-end gap-1 pb-0.5">
+          <button
+            type="button"
+            onClick={handleResetTargetPaint}
+            title={`Reset ${paintTarget.toLowerCase()} color`}
+            aria-label={`Reset ${paintTarget.toLowerCase()} color`}
+            className="flex h-5 w-5 [@media(min-height:600px)]:h-6 [@media(min-height:600px)]:w-6 items-center justify-center rounded-full border border-white/65 bg-slate-900/45 text-white hover:bg-[#135b8d]"
+          >
+            <RotateCcw className="h-3 w-3 [@media(min-height:600px)]:h-3.5 [@media(min-height:600px)]:w-3.5" />
+          </button>
+          <div className="relative flex h-[96px] [@media(min-height:600px)]:h-[138px] w-4 items-center justify-center">
+            <div className="h-full w-1.5 rounded-full border border-white/60 bg-gradient-to-b from-white via-slate-400 to-black" />
             <input
               type="range"
               aria-label="Color brightness"
@@ -871,40 +896,30 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
         </div>
 
-        {/* Main Color Picker Card (< CAR | WINDOW | WHEELS | CALIPERS | VINYL >) */}
-        <div className="relative flex w-[156px] sm:w-[186px] flex-col gap-1">
-          <button
-            type="button"
-            onClick={handleResetTargetPaint}
-            title={`Reset ${paintTarget.toLowerCase()} color`}
-            aria-label={`Reset ${paintTarget.toLowerCase()} color`}
-            className="flex h-6 w-6 items-center justify-center rounded-full border border-white/50 bg-slate-950/80 text-white hover:bg-[#135b8d]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-
-          <div className="overflow-hidden rounded-[2px] border border-white/60 bg-slate-950/90 shadow-2xl">
-            {/* Target Row: < CAR / WINDOW / WHEELS / CALIPERS / VINYL > */}
-            <div className="flex h-7 items-center justify-between bg-white text-slate-950">
+        {/* Main Color Picker Card (< CAR | WINDOW | RIMS | CALIPERS | VINYL >) */}
+        <div className="relative flex w-[150px] [@media(min-height:600px)]:w-[186px] flex-col gap-1">
+          <div className="overflow-hidden rounded-[2px] border border-white/65 bg-slate-900/30 shadow-xl">
+            {/* Target Row: < CAR / WINDOW / RIMS / CALIPERS / VINYL > */}
+            <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center justify-between bg-white text-slate-950">
               <button
                 type="button"
                 aria-label="Previous paint target"
                 onClick={() => handleCycleTarget(-1)}
-                className="flex h-full w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
+                className="flex h-full w-6 [@media(min-height:600px)]:w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
               >
                 <ChevronLeft className="h-4 w-4 stroke-[3]" />
               </button>
               <span
                 data-testid="paint-target-label"
-                className="font-display text-xs font-extrabold uppercase tracking-wider"
+                className="font-display text-[11px] [@media(min-height:600px)]:text-xs font-extrabold uppercase tracking-wider"
               >
-                {paintTarget}
+                {paintTarget === 'WHEELS' ? 'RIMS' : paintTarget}
               </span>
               <button
                 type="button"
                 aria-label="Next paint target"
                 onClick={() => handleCycleTarget(1)}
-                className="flex h-full w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
+                className="flex h-full w-6 [@media(min-height:600px)]:w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
               >
                 <ChevronRight className="h-4 w-4 stroke-[3]" />
               </button>
@@ -928,7 +943,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 }
               }}
               onPointerCancel={() => setDraggingSpectrum(false)}
-              className="relative h-[86px] sm:h-[104px] w-full cursor-crosshair touch-none"
+              className="relative h-[70px] [@media(min-height:600px)]:h-[104px] w-full cursor-crosshair touch-none"
             >
               <canvas
                 ref={spectrumCanvasRef}
@@ -942,28 +957,28 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                   top: `${handleDotTopPct}%`,
                   backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(hexDraft) ? hexDraft : '#1D4ED8',
                 }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-4 w-4 rounded-full border-2 border-[#0284c7] ring-1 ring-white shadow"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-3.5 w-3.5 [@media(min-height:600px)]:h-4 [@media(min-height:600px)]:w-4 rounded-full border-2 border-[#0284c7] ring-1 ring-white shadow"
               />
             </div>
 
             {/* Finish / Color / Side Row */}
-            <div className="flex h-7 items-center justify-between bg-white text-slate-950">
+            <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center justify-between bg-white text-slate-950">
               <button
                 type="button"
                 aria-label="Previous finish mode"
                 onClick={() => handleCycleFinishOrSide(-1)}
-                className="flex h-full w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
+                className="flex h-full w-6 [@media(min-height:600px)]:w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
               >
                 <ChevronLeft className="h-4 w-4 stroke-[3]" />
               </button>
-              <span className="font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider">
+              <span className="font-display text-[10px] [@media(min-height:600px)]:text-xs font-extrabold uppercase tracking-wider">
                 {lowerTargetBarText}
               </span>
               <button
                 type="button"
                 aria-label="Next finish mode"
                 onClick={() => handleCycleFinishOrSide(1)}
-                className="flex h-full w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
+                className="flex h-full w-6 [@media(min-height:600px)]:w-7 items-center justify-center text-[#135b8d] hover:bg-slate-200"
               >
                 <ChevronRight className="h-4 w-4 stroke-[3]" />
               </button>
@@ -971,7 +986,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
 
           {/* #COLOR CODE Hex Input Bar (₦0 Free badge) */}
-          <div className="flex h-7 items-center justify-between gap-1 rounded-[2px] border border-white/50 bg-slate-950/92 px-2">
+          <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center justify-between gap-1 rounded-[2px] border border-white/55 bg-slate-900/50 backdrop-blur-[2px] px-2">
             <input
               type="text"
               value={hexDraft}
@@ -991,9 +1006,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 }
               }}
               placeholder="#COLOR CODE"
-              className="w-full bg-transparent text-center font-display text-[11px] font-bold uppercase tracking-wider text-white placeholder:text-white/70 focus:outline-none"
+              className="w-full bg-transparent text-center font-display text-[10px] [@media(min-height:600px)]:text-[11px] font-bold uppercase tracking-wider text-white placeholder:text-white/75 focus:outline-none"
             />
-            <span className="shrink-0 font-display text-[10px] font-extrabold text-emerald-400">
+            <span className="shrink-0 font-display text-[10px] font-extrabold text-emerald-300 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
               ₦0
             </span>
           </div>
@@ -1002,18 +1017,21 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
       {/* ====================================================================
           BOTTOM-LEFT / CENTER TRAY (< VINYLS | WHEELS | FLAGS | STICKERS | EDIT >)
+          Clean borderless horizontal strip matching Image 2 & Image 4 (zero black dashboard box)
       ==================================================================== */}
-      <div className="pointer-events-none fixed left-2 sm:left-4 right-[188px] sm:right-[224px] bottom-2 sm:bottom-3 z-30 flex flex-col gap-1">
+      <div className="pointer-events-none fixed left-2 [@media(min-height:600px)]:left-4 right-[196px] [@media(min-height:600px)]:right-[248px] bottom-1.5 [@media(min-height:600px)]:bottom-3 z-30 flex flex-col gap-1">
         {/* Top Control Strip: ALL / FAVORITE + Layer Count + Quick Widen/Shorten + < MODE > */}
-        <div className="pointer-events-auto flex flex-wrap items-end justify-between gap-1.5">
+        <div className="pointer-events-auto flex flex-wrap items-end justify-between gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {trayMode !== 'WHEELS' && trayMode !== 'EDIT' ? (
-              <div className="flex overflow-hidden rounded-[2px] border border-white/60 bg-slate-950/75">
+              <div className="flex overflow-hidden rounded-[2px] border border-white/65 bg-slate-900/35 backdrop-blur-[2px]">
                 <button
                   type="button"
                   onClick={() => setVinylTab('all')}
-                  className={`px-2.5 sm:px-3.5 py-1 font-display text-[10px] sm:text-xs font-extrabold uppercase tracking-wider transition-colors ${
-                    vinylTab === 'all' ? 'bg-[#135b8d] text-white' : 'text-white hover:bg-white/10'
+                  className={`px-2.5 [@media(min-height:600px)]:px-3.5 py-0.5 [@media(min-height:600px)]:py-1 font-display text-[10px] [@media(min-height:600px)]:text-xs font-extrabold uppercase tracking-wider transition-colors ${
+                    vinylTab === 'all'
+                      ? 'bg-[#135b8d] text-white'
+                      : 'text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] hover:bg-white/15'
                   }`}
                 >
                   ALL
@@ -1021,17 +1039,17 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 <button
                   type="button"
                   onClick={() => setVinylTab('favorite')}
-                  className={`border-l border-white/60 px-2.5 sm:px-3 py-1 font-display text-[10px] sm:text-xs font-extrabold uppercase tracking-wider transition-colors ${
+                  className={`border-l border-white/65 px-2.5 [@media(min-height:600px)]:px-3 py-0.5 [@media(min-height:600px)]:py-1 font-display text-[10px] [@media(min-height:600px)]:text-xs font-extrabold uppercase tracking-wider transition-colors ${
                     vinylTab === 'favorite'
                       ? 'bg-[#135b8d] text-white'
-                      : 'text-white hover:bg-white/10'
+                      : 'text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] hover:bg-white/15'
                   }`}
                 >
                   FAVORITE
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-[2px] border border-white/40 bg-slate-950/80 px-2 py-1 text-[10px] font-extrabold uppercase text-white">
+              <div className="flex items-center gap-1 rounded-[2px] border border-white/55 bg-slate-900/35 backdrop-blur-[2px] px-2 py-0.5 [@media(min-height:600px)]:py-1 text-[10px] font-extrabold uppercase text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
                 {trayMode === 'WHEELS' ? (
                   <span>60 WHEELS · ₦0</span>
                 ) : (
@@ -1040,23 +1058,23 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               </div>
             )}
 
-            <span className="font-display text-xs sm:text-sm font-extrabold tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)]">
+            <span className="font-display text-xs [@media(min-height:600px)]:text-sm font-extrabold tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
               {upgrade.vinyls.length} / 10
             </span>
 
             {/* Instant SHORTEN / WIDEN quick buttons whenever a decal is placed (for flags, stickers, text) */}
             {activeLayer && trayMode !== 'WHEELS' && (
-              <div className="flex items-center overflow-hidden rounded-[2px] border border-white/50 bg-slate-950/85">
+              <div className="flex items-center overflow-hidden rounded-[2px] border border-white/55 bg-slate-900/45 backdrop-blur-[2px]">
                 <button
                   type="button"
                   aria-label="Shorten decal horizontally"
                   disabled={activeLayer.locked}
                   onClick={() => handleWidenOrShorten(-0.2)}
-                  className="px-2 py-1 font-display text-[10px] font-extrabold uppercase text-white hover:bg-[#135b8d] disabled:opacity-40"
+                  className="px-1.5 py-0.5 font-display text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase text-white hover:bg-[#135b8d] disabled:opacity-40"
                 >
                   SHORTEN -
                 </button>
-                <span className="border-x border-white/25 px-1.5 py-1 font-mono text-[10px] font-bold text-sky-300">
+                <span className="border-x border-white/30 px-1.5 py-0.5 font-mono text-[9px] [@media(min-height:600px)]:text-[10px] font-bold text-sky-200">
                   {(activeLayer.scaleX ?? 1).toFixed(1)}x
                 </span>
                 <button
@@ -1064,7 +1082,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                   aria-label="Widen decal horizontally"
                   disabled={activeLayer.locked}
                   onClick={() => handleWidenOrShorten(0.2)}
-                  className="px-2 py-1 font-display text-[10px] font-extrabold uppercase text-white hover:bg-[#135b8d] disabled:opacity-40"
+                  className="px-1.5 py-0.5 font-display text-[9px] [@media(min-height:600px)]:text-[10px] font-extrabold uppercase text-white hover:bg-[#135b8d] disabled:opacity-40"
                 >
                   WIDEN +
                 </button>
@@ -1074,8 +1092,8 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
           <div className="flex flex-col items-end sm:items-center gap-0.5">
             <div className="flex items-center gap-1">
-              {/* Quick Mode Pills for 1-tap switching */}
-              <div className="hidden lg:flex items-center overflow-hidden rounded-[2px] border border-white/45 bg-slate-950/80">
+              {/* Quick Mode Pills for 1-tap switching on large screens */}
+              <div className="hidden lg:flex items-center overflow-hidden rounded-[2px] border border-white/55 bg-slate-900/35 backdrop-blur-[2px]">
                 {TRAY_MODES.map((m) => (
                   <button
                     key={m}
@@ -1087,7 +1105,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                     className={`px-2 py-0.5 font-display text-[10px] font-extrabold uppercase tracking-wider transition-colors ${
                       trayMode === m
                         ? 'bg-[#135b8d] text-white'
-                        : 'text-white/80 hover:bg-white/10'
+                        : 'text-white/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] hover:bg-white/15'
                     }`}
                   >
                     {m}
@@ -1099,28 +1117,28 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 type="button"
                 onClick={() => setBarCollapsed((c) => !c)}
                 aria-label={barCollapsed ? 'Expand tray' : 'Collapse tray'}
-                className="flex h-5 w-10 items-center justify-center text-white/90 hover:text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                className="flex h-4 w-8 items-center justify-center text-white/90 hover:text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
               >
                 {barCollapsed ? (
-                  <ChevronUp className="h-5 w-5 stroke-[2.8]" />
+                  <ChevronUp className="h-4 w-4 stroke-[2.8]" />
                 ) : (
-                  <ChevronDown className="h-5 w-5 stroke-[2.8]" />
+                  <ChevronDown className="h-4 w-4 stroke-[2.8]" />
                 )}
               </button>
             </div>
 
-            <div className="flex h-7 items-center overflow-hidden rounded-[2px] border border-white/60 bg-white text-slate-950 shadow">
+            <div className="flex h-6 [@media(min-height:600px)]:h-7 items-center overflow-hidden rounded-[2px] border border-white/65 bg-white text-slate-950 shadow">
               <button
                 type="button"
                 aria-label="Previous customization category"
                 onClick={() => handleCycleTrayMode(-1)}
-                className="flex h-full w-7 items-center justify-center bg-[#135b8d] text-white hover:bg-[#1972b0]"
+                className="flex h-full w-6 [@media(min-height:600px)]:w-7 items-center justify-center bg-[#135b8d] text-white hover:bg-[#1972b0]"
               >
                 <ChevronLeft className="h-4 w-4 stroke-[3]" />
               </button>
               <span
                 data-testid="workshop-tray-mode-label"
-                className="min-w-[88px] text-center font-display text-xs font-extrabold uppercase tracking-wider"
+                className="min-w-[78px] [@media(min-height:600px)]:min-w-[88px] text-center font-display text-[11px] [@media(min-height:600px)]:text-xs font-extrabold uppercase tracking-wider"
               >
                 {trayMode}
               </span>
@@ -1128,7 +1146,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 type="button"
                 aria-label="Next customization category"
                 onClick={() => handleCycleTrayMode(1)}
-                className="flex h-full w-7 items-center justify-center bg-[#135b8d] text-white hover:bg-[#1972b0]"
+                className="flex h-full w-6 [@media(min-height:600px)]:w-7 items-center justify-center bg-[#135b8d] text-white hover:bg-[#1972b0]"
               >
                 <ChevronRight className="h-4 w-4 stroke-[3]" />
               </button>
@@ -1138,21 +1156,21 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
         {/* Sub-filter Strip for FLAGS search & STICKERS 2,400+ categories + search */}
         {!barCollapsed && trayMode === 'FLAGS' && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-[2px] border border-white/30 bg-slate-950/88 px-2 py-1 text-white">
-            <Search className="h-3.5 w-3.5 shrink-0 text-white/60" />
+          <div className="pointer-events-auto flex items-center gap-2 rounded-[2px] border border-white/45 bg-slate-900/45 backdrop-blur-[2px] px-2 py-0.5 text-white">
+            <Search className="h-3.5 w-3.5 shrink-0 text-white/75" />
             <input
               type="text"
               value={flagSearch}
               onChange={(e) => setFlagSearch(e.target.value)}
               aria-label="Search country flags"
               placeholder={`Search ${COUNTRY_FLAGS.length} country flags (Nigeria, USA, Japan, Germany...)`}
-              className="w-full bg-transparent font-display text-[11px] font-bold text-white placeholder:text-white/55 focus:outline-none"
+              className="w-full bg-transparent font-display text-[11px] font-bold text-white placeholder:text-white/70 focus:outline-none"
             />
             {flagSearch && (
               <button
                 type="button"
                 onClick={() => setFlagSearch('')}
-                className="text-[10px] font-extrabold uppercase text-sky-300"
+                className="text-[10px] font-extrabold uppercase text-sky-200"
               >
                 CLEAR
               </button>
@@ -1161,7 +1179,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
         )}
 
         {!barCollapsed && trayMode === 'STICKERS' && (
-          <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-[2px] border border-white/30 bg-slate-950/88 px-2 py-1 text-white">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-[2px] border border-white/45 bg-slate-900/45 backdrop-blur-[2px] px-2 py-0.5 text-white">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {STICKER_CATEGORIES.map((cat) => (
                 <button
@@ -1170,38 +1188,38 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                   onClick={() => setStickerCategory(cat.id)}
                   className={`shrink-0 rounded-[2px] border px-2 py-0.5 font-display text-[10px] font-extrabold uppercase transition-colors ${
                     stickerCategory === cat.id
-                      ? 'border-sky-400 bg-[#135b8d] text-white'
-                      : 'border-white/25 bg-white/10 text-white/85 hover:bg-white/15'
+                      ? 'border-sky-300 bg-[#135b8d] text-white'
+                      : 'border-white/35 bg-white/10 text-white hover:bg-white/20'
                   }`}
                 >
                   {cat.label}
                 </button>
               ))}
             </div>
-            <div className="flex min-w-[140px] flex-1 items-center gap-1.5 border-l border-white/20 pl-2">
-              <Search className="h-3.5 w-3.5 shrink-0 text-white/60" />
+            <div className="flex min-w-[130px] flex-1 items-center gap-1.5 border-l border-white/25 pl-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-white/75" />
               <input
                 type="text"
                 value={stickerSearch}
                 onChange={(e) => setStickerSearch(e.target.value)}
                 aria-label="Search stickers"
                 placeholder={`Search ${STICKER_CATALOG.length} stickers (#01, drift, apex...)`}
-                className="w-full bg-transparent font-display text-[11px] font-bold text-white placeholder:text-white/55 focus:outline-none"
+                className="w-full bg-transparent font-display text-[11px] font-bold text-white placeholder:text-white/70 focus:outline-none"
               />
             </div>
           </div>
         )}
 
-        {/* Virtualized Horizontal Strip for VINYLS, WHEELS (60), FLAGS (74), STICKERS (2,400+) */}
+        {/* Virtualized Horizontal Strip (Transparent edge-less tray — NO black dashboard box!) */}
         {!barCollapsed && trayMode !== 'EDIT' && (
           <div
             ref={stripScrollRef}
             onScroll={(e) => setScrollLeftPx(e.currentTarget.scrollLeft)}
             data-testid="workshop-horizontal-strip"
-            className="pointer-events-auto flex items-stretch gap-1.5 overflow-x-auto no-scrollbar rounded-[2px] border border-white/35 bg-black/85 p-1"
+            className="pointer-events-auto flex items-stretch gap-1.5 overflow-x-auto no-scrollbar bg-transparent p-0"
           >
             {virtualTotalCount === 0 ? (
-              <div className="flex h-14 w-full items-center justify-center px-3 text-xs font-bold uppercase text-white/75">
+              <div className="flex h-14 w-full items-center justify-center rounded-[2px] border border-white/35 bg-white/10 px-3 text-xs font-bold uppercase text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
                 {vinylTab === 'favorite'
                   ? 'No favorites yet — tap the star on any item'
                   : 'No matching items found'}
@@ -1228,32 +1246,32 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                           onClick={() => handleSelectWheel(w.id, w.name)}
                           title={`${w.name} (${w.brand}) · ₦0 Free`}
                           aria-label={`Select wheel ${w.name}`}
-                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border transition-colors cursor-pointer ${
+                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border backdrop-blur-[1px] transition-colors cursor-pointer ${
                             isActive
-                              ? 'border-[#22c55e] bg-slate-900'
-                              : 'border-white/25 bg-black/95 hover:border-white/70'
+                              ? 'border-[#22c55e] bg-emerald-500/20 shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
+                              : 'border-white/55 bg-white/[0.08] hover:border-white'
                           }`}
                         >
-                          <span className="absolute top-0.5 left-1 font-mono text-[8px] font-bold text-white/55">
+                          <span className="absolute top-0.5 left-1 font-mono text-[8px] font-bold text-white/85 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
                             {w.index === 0 ? 'STK' : `#${w.index}`}
                           </span>
-                          <div className="flex h-11 w-full items-center justify-center pt-1.5 pb-0.5">
+                          <div className="flex h-9 [@media(min-height:600px)]:h-11 w-full items-center justify-center pt-1 pb-0.5">
                             {thumb ? (
                               <img
                                 src={thumb}
                                 alt={w.name}
-                                className="h-9 w-9 object-contain pointer-events-none"
+                                className="h-8 w-8 [@media(min-height:600px)]:h-9 [@media(min-height:600px)]:w-9 object-contain pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
                                 draggable={false}
                               />
                             ) : (
-                              <span className="text-[9px] text-white/60">RIM</span>
+                              <span className="text-[9px] text-white">RIM</span>
                             )}
                           </div>
-                          <div className="flex w-full items-center justify-center gap-1 border-t border-white/15 bg-black py-0.5">
-                            <span className="inline-flex h-3 w-3 items-center justify-center rounded-[1px] bg-emerald-500/20 text-[8px] font-black text-emerald-400">
+                          <div className="flex w-full items-center justify-center gap-1 border-t border-white/30 bg-slate-900/35 py-0.5">
+                            <span className="inline-flex h-3 w-3 items-center justify-center rounded-[1px] bg-emerald-500/25 text-[8px] font-black text-emerald-300">
                               ₦
                             </span>
-                            <span className="font-display text-[10px] font-extrabold tabular-nums text-emerald-400">
+                            <span className="font-display text-[10px] font-extrabold tabular-nums text-emerald-300 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
                               0
                             </span>
                           </div>
@@ -1267,10 +1285,10 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                       return (
                         <div
                           key={item.id}
-                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border transition-colors ${
+                          className={`relative flex w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border backdrop-blur-[1px] transition-colors ${
                             isUsedOnCar
-                              ? 'border-[#22c55e] bg-slate-900'
-                              : 'border-white/25 bg-black/95 hover:border-white/70'
+                              ? 'border-[#22c55e] bg-emerald-500/20 shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
+                              : 'border-white/55 bg-white/[0.08] hover:border-white'
                           }`}
                         >
                           <button
@@ -1280,7 +1298,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                               toggleFavoriteVinylShape(item.id);
                             }}
                             aria-label={`Favorite ${item.label}`}
-                            className="absolute top-0.5 right-0.5 z-10 p-0.5 text-white/40 hover:text-amber-400"
+                            className="absolute top-0.5 right-0.5 z-10 p-0.5 text-white/70 hover:text-amber-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
                           >
                             <Star
                               className={`h-3 w-3 ${
@@ -1296,25 +1314,25 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                             aria-label={`Apply ${item.label}`}
                             className="flex w-full flex-col items-center pt-1 pb-0.5 cursor-pointer"
                           >
-                            <div className="flex h-10 sm:h-11 w-full items-center justify-center">
+                            <div className="flex h-9 [@media(min-height:600px)]:h-11 w-full items-center justify-center">
                               {thumbUrl ? (
                                 <img
                                   src={thumbUrl}
                                   alt={item.label}
-                                  className="h-9 w-11 sm:h-10 sm:w-12 object-contain pointer-events-none"
+                                  className="h-8 w-10 [@media(min-height:600px)]:h-10 [@media(min-height:600px)]:w-12 object-contain pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
                                   draggable={false}
                                 />
                               ) : (
-                                <span className="font-display text-[9px] font-bold text-white/75 px-1 truncate">
+                                <span className="font-display text-[9px] font-bold text-white px-1 truncate [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">
                                   {item.label}
                                 </span>
                               )}
                             </div>
-                            <div className="mt-0.5 flex w-full items-center justify-center gap-1 border-t border-white/15 bg-black py-0.5">
-                              <span className="inline-flex h-3 w-3 items-center justify-center rounded-[1px] bg-emerald-500/20 text-[8px] font-black text-emerald-400">
+                            <div className="mt-0.5 flex w-full items-center justify-center gap-1 border-t border-white/30 bg-slate-900/35 py-0.5">
+                              <span className="inline-flex h-3 w-3 items-center justify-center rounded-[1px] bg-emerald-500/25 text-[8px] font-black text-emerald-300">
                                 ₦
                               </span>
-                              <span className="font-display text-[10px] font-extrabold tabular-nums text-emerald-400">
+                              <span className="font-display text-[10px] font-extrabold tabular-nums text-emerald-300 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
                                 0
                               </span>
                             </div>
@@ -1337,7 +1355,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
         {/* Active Layer Editor (Pos X/Y, Scale, WIDEN/SHORTEN Stretch, Rotate, Side, Text) */}
         {!barCollapsed && trayMode === 'EDIT' && (
-          <div className="pointer-events-auto rounded-[2px] border border-white/35 bg-slate-950/92 p-2 text-white">
+          <div className="pointer-events-auto rounded-[2px] border border-white/55 bg-slate-900/60 backdrop-blur-[3px] p-2 text-white">
             {upgrade.vinyls.length > 0 && activeLayer ? (
               <div className="space-y-1.5">
                 {/* Active layer chips */}
@@ -1360,7 +1378,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                         className={`shrink-0 rounded-[2px] border px-2 py-0.5 font-display text-[10px] font-extrabold uppercase ${
                           active
                             ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                            : 'border-white/30 bg-white/10 text-white/80'
+                            : 'border-white/35 bg-white/10 text-white/90'
                         }`}
                       >
                         #{i + 1} {chipLabel} · ₦0
@@ -1380,7 +1398,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                       className={`rounded-[2px] border px-2 py-0.5 font-display text-[10px] font-extrabold uppercase disabled:opacity-45 ${
                         activeLayer.side === side
                           ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                          : 'border-white/30 bg-white/10 text-white/85'
+                          : 'border-white/35 bg-white/10 text-white/90'
                       }`}
                     >
                       {VINYL_SIDE_LABELS[side]}
@@ -1392,7 +1410,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                     className={`ml-auto rounded-[2px] border px-2 py-0.5 font-display text-[10px] font-extrabold uppercase ${
                       paintTarget === 'VINYL'
                         ? 'border-emerald-400 bg-emerald-600 text-white'
-                        : 'border-white/30 bg-white/10 text-white'
+                        : 'border-white/35 bg-white/10 text-white'
                     }`}
                   >
                     TINT COLOR
@@ -1495,7 +1513,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 </div>
               </div>
             ) : (
-              <div className="flex h-12 items-center justify-center text-xs font-bold uppercase text-white/75">
+              <div className="flex h-12 items-center justify-center text-xs font-bold uppercase text-white/85">
                 Pick a vinyl, flag, sticker, or &quot;T&quot; text (₦0 Free) to place and edit it on your car
               </div>
             )}
