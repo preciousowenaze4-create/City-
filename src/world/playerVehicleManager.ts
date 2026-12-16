@@ -7,6 +7,7 @@ import {
   type GarageVehicleSpec,
   type VehicleUpgradeConfig,
 } from './garageVehicles';
+import { fetchGlbWithProgress } from './glbCache';
 import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
@@ -219,6 +220,28 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
 
   cachedGltfPromises.set(url, promise);
   return promise;
+}
+
+export function evictVehicleGltfCache(url: string): void {
+  cachedGltfPromises.delete(url);
+}
+
+/**
+ * Loads the Modern Garage Workshop GLB strictly on demand when entering EXTERIOR mode:
+ * reads from IndexedDB cache when available (near-instant on repeat opens) or streams once
+ * over CORS and stores the binary in IndexedDB, parsing directly without retaining a permanent
+ * Three.js scene copy in memory when unloaded during driving, cities, and races.
+ */
+export async function loadWorkshopGlbFast(url: string): Promise<GLTF> {
+  const loader = getLoader();
+  try {
+    const buffer = await fetchGlbWithProgress(url, {
+      expectedBytes: 14_800_000,
+    });
+    return await loader.parseAsync(buffer, '');
+  } catch {
+    return await loader.loadAsync(url);
+  }
 }
 
 /**

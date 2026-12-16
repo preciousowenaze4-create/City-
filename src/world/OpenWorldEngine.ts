@@ -51,7 +51,9 @@ import {
   cloneVehicleSceneWithUniqueMaterials,
   collectVehicleExteriorMaterials,
   createVehicleTuningController,
+  evictVehicleGltfCache,
   loadVehicleGltfCached,
+  loadWorkshopGlbFast,
   type VehicleTuningController,
   type WheelRigUnit,
 } from './playerVehicleManager';
@@ -593,6 +595,8 @@ export class OpenWorldEngine {
       void this.previewShowroomCar(selected.modelUrl);
       this.maybeBeginShowroomArrival();
     } else {
+      // Unload Modern Garage Workshop completely before entering driving, cities, or races
+      this.unloadWorkshopScene();
       this.isFlying = false;
       this.pendingShowroomArrival = false;
       this.carUpgradePhase = 'idle';
@@ -817,38 +821,93 @@ export class OpenWorldEngine {
     this.syncShowroomTuning();
   }
 
+  private unloadWorkshopScene(): void {
+    this.workshopLoadSeq += 1;
+    this.inExteriorWorkshop = false;
+
+    const wScene = this.workshopScene;
+    if (wScene) {
+      if (this.showroomGroup && this.showroomGroup.parent === wScene) {
+        wScene.remove(this.showroomGroup);
+      }
+
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      const disposedTex = new Set<THREE.Texture>();
+
+      wScene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+          disposedGeos.add(mesh.geometry);
+          mesh.geometry.dispose();
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          if (!mat || disposedMats.has(mat)) continue;
+          disposedMats.add(mat);
+          const rec = mat as unknown as Record<string, unknown>;
+          for (const key of Object.keys(rec)) {
+            const val = rec[key];
+            if (val && typeof val === 'object' && (val as THREE.Texture).isTexture) {
+              const tex = val as THREE.Texture;
+              if (!disposedTex.has(tex)) {
+                disposedTex.add(tex);
+                tex.dispose();
+              }
+            }
+          }
+          mat.dispose();
+        }
+      });
+
+      wScene.environment = null;
+      wScene.clear();
+      this.workshopScene = null;
+      this.workshopGroup = null;
+    }
+
+    evictVehicleGltfCache(MODERN_GARAGE_WORKSHOP_URL);
+  }
+
   private async ensureWorkshopSceneLoaded(): Promise<void> {
     if (this.workshopScene && this.workshopGroup) return;
 
-    const gltf = await loadVehicleGltfCached(MODERN_GARAGE_WORKSHOP_URL);
+    const gltf = await loadWorkshopGlbFast(MODERN_GARAGE_WORKSHOP_URL);
     if (this.disposed) return;
 
     const wScene = new THREE.Scene();
     wScene.background = new THREE.Color(0x1f242c);
     wScene.environment = this.envRT?.texture ?? null;
 
-    const model = gltf.scene.clone(true);
+    const model = gltf.scene;
     model.traverse((obj) => {
       const m = obj as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.castShadow = !this.isSoftwareGl;
-      m.receiveShadow = true;
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mat of mats) {
-        const std = mat as THREE.MeshStandardMaterial;
-        if (!std) continue;
-        const mn = (std.name || '').toLowerCase();
-        if (mn.includes('light')) {
-          std.emissive = new THREE.Color(0xf8fbff);
-          std.emissiveIntensity = 1.65;
-          std.toneMapped = false;
+      if (m.isMesh) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        let isLightMesh = false;
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (!std) continue;
+          const mn = (std.name || '').toLowerCase();
+          if (mn.includes('light')) {
+            isLightMesh = true;
+            std.emissive = new THREE.Color(0xf8fbff);
+            std.emissiveIntensity = 1.65;
+            std.toneMapped = false;
+          }
+          if (mn.includes('floor') || mn === 'basic_white') {
+            std.roughness = Math.max(std.roughness ?? 0.45, 0.42);
+          }
         }
-        if (mn.includes('floor') || mn === 'basic_white') {
-          std.roughness = Math.max(std.roughness ?? 0.45, 0.42);
-        }
+        m.castShadow = !this.isSoftwareGl && !isLightMesh;
+        m.receiveShadow = true;
       }
     });
     model.updateMatrixWorld(true);
+    model.traverse((obj) => {
+      obj.matrixAutoUpdate = false;
+    });
     wScene.add(model);
 
     // Measure exact floor Y in the center work bay (x=0, z=4.65)
@@ -947,6 +1006,7 @@ export class OpenWorldEngine {
         selected?.modelUrl ? this.previewShowroomCar(selected.modelUrl) : Promise.resolve(),
       ]);
       if (this.disposed || seq !== this.workshopLoadSeq || !this.workshopScene) {
+        this.unloadWorkshopScene();
         return false;
       }
 
@@ -974,30 +1034,40 @@ export class OpenWorldEngine {
       this.applyCameraControlConstraints();
       this.applyWorkshopCameraFraming(true);
 
-      if (!this.isSoftwareGl) {
+      // Pre-warm shaders & render warmed frames behind the solid LOADING... screen before revealing
+      if (!this.isSoftwareGl && !this.isContextLost) {
         await Promise.race([
           this.renderer.compileAsync(this.workshopScene, this.camera).catch(() => {
             this.renderer.compile(this.workshopScene!, this.camera);
           }),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1400)),
         ]);
+        if (this.disposed || seq !== this.workshopLoadSeq || !this.workshopScene) {
+          this.unloadWorkshopScene();
+          return false;
+        }
+        this.controls.update();
+        this.renderer.render(this.workshopScene, this.camera);
+        this.renderer.render(this.workshopScene, this.camera);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      if (this.disposed || seq !== this.workshopLoadSeq) {
+        return false;
       }
       this.emitStats(true);
       return true;
     } catch (err) {
       console.error('[OpenWorldEngine] Failed to enter exterior workshop:', err);
-      this.inExteriorWorkshop = false;
+      this.unloadWorkshopScene();
       return false;
     }
   }
 
   public exitExteriorWorkshop(restoreCamera = true): void {
+    const wasInWorkshop = this.inExteriorWorkshop;
     this.workshopLoadSeq += 1;
-    if (!this.inExteriorWorkshop) return;
-    this.inExteriorWorkshop = false;
-    this.isFlying = false;
 
-    if (this.showroomGroup) {
+    if (wasInWorkshop && this.showroomGroup) {
       this.scene.add(this.showroomGroup);
       if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
         this.showroomArrival?.setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
@@ -1007,14 +1077,17 @@ export class OpenWorldEngine {
       }
     }
 
+    this.unloadWorkshopScene();
     this.applyCameraControlConstraints();
-    if (restoreCamera && this.workshopSavedCamPos.lengthSq() > 0) {
+    if (wasInWorkshop && restoreCamera && this.workshopSavedCamPos.lengthSq() > 0) {
       this.camera.position.copy(this.workshopSavedCamPos);
       this.controls.target.copy(this.workshopSavedCamTarget);
       this.controls.update();
     }
     this.syncShowroomTuning();
-    this.emitStats(true);
+    if (wasInWorkshop) {
+      this.emitStats(true);
+    }
   }
 
   private syncShowroomTuning(): void {
@@ -2531,6 +2604,7 @@ export class OpenWorldEngine {
   };
 
   public flyToZone(zoneId: WorldZoneId): void {
+    this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
     const spec = CUSTOM_DISTRICTS.find((d) => d.id === zoneId);
     const preset = CAMERA_PRESETS.find((p) => p.id === zoneId);
@@ -2587,6 +2661,7 @@ export class OpenWorldEngine {
   }
 
   public teleportPlayer(x: number, z: number, yaw = 0): void {
+    this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
     if (this.openWorldActors) {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
@@ -2599,6 +2674,7 @@ export class OpenWorldEngine {
   }
 
   public flyToCoordinates(x: number, z: number, heightOffset = 38, distOffset = 68): void {
+    this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
     if (!this.garageLocked && !this.freeCam && this.openWorldActors) {
       this.teleportPlayer(x, z);
@@ -2622,6 +2698,7 @@ export class OpenWorldEngine {
     z: number;
     cityName: string;
   } | null> {
+    this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
     if (!this.openWorldState) return null;
     const prevArea = this.currentArea;
@@ -3097,12 +3174,7 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.clearShowroomCar();
-    if (this.workshopScene) {
-      this.disposeShowroomClonedMats(this.workshopScene);
-      this.workshopScene.environment = null;
-      this.workshopScene = null;
-      this.workshopGroup = null;
-    }
+    this.unloadWorkshopScene();
 
     this.voices.dispose();
     this.controls.dispose();

@@ -193,6 +193,8 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
     if (exteriorWorkshopPhase !== 'closed') return;
     setActivePanel(null);
     setExteriorWorkshopPhase('loading');
+    // Let the browser paint the solid LOADING... overlay before GLB parse & shader pre-warm
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     try {
       const ok = await engineRef.current?.enterExteriorWorkshop();
       setExteriorWorkshopPhase(ok ? 'open' : 'closed');
@@ -231,7 +233,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
       {/* CPM Top White Navigation Bar (compact < | Cash | Coins in Exterior Workshop, full bar elsewhere) */}
-      {!startFlowOpen && exteriorWorkshopPhase !== 'loading' && (
+      {!startFlowOpen && (
       <header
         className={`pointer-events-auto fixed top-0 left-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)] ${
           isWorkshopOpen ? 'w-fit border-r' : 'right-0'
@@ -437,15 +439,17 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
         />
       )}
 
-      {/* Clean Black Loading Screen while fetching Workshop GLB (IMG_6302) */}
+      {/* Solid Black/Dark "LOADING..." Screen matching IMG_6270 with zero flicker */}
       {exteriorWorkshopPhase === 'loading' && (
         <div
           role="status"
           aria-live="polite"
           aria-label="Loading exterior workshop"
-          className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center bg-black text-white"
+          className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center bg-[#161616] text-white"
         >
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
+          <span className="font-display text-lg sm:text-xl font-extrabold uppercase tracking-[0.14em] text-white">
+            LOADING...
+          </span>
         </div>
       )}
 
@@ -455,6 +459,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           engineRef={engineRef}
           onClose={() => setStartFlowOpen(false)}
           onLaunchSpawn={async (dest) => {
+            engineRef.current?.exitExteriorWorkshop(false);
             setExteriorWorkshopPhase('closed');
             setStartFlowOpen(false);
             await onLaunchSpawn(dest);

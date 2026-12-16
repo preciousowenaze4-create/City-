@@ -1092,10 +1092,6 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       );
     }
 
-    if (exteriorWorkshopPhase === 'loading') {
-      return null;
-    }
-
     return (
       <>
         {/* Only fade in Car Upgrade UI AFTER car parks inside middle bay and middle door closes/locks */}
