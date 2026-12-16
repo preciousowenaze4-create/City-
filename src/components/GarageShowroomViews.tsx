@@ -20,6 +20,7 @@ import {
   acquireGarageVehicle,
   addCustomVehicleByUrl,
   DEFAULT_GEAR_RATIOS,
+  ENGINE_SOUND_PACKS,
   getCatalogVehicles,
   getEffectiveVehicleSpecs,
   getGarageInventoryState,
@@ -610,7 +611,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     }
     void engineRef.current?.previewShowroomCar(created.modelUrl);
     void engineRef.current?.setActiveGarageVehicle(created);
-    setGarageNotice(`${created.name} added to Garage (BMW M2 CS S58 Audio)`);
+    const packLabel = ENGINE_SOUND_PACKS[created.physics.engineProfile]?.label ?? 'Authentic Engine Audio';
+    setGarageNotice(`${created.name} added to Garage (${packLabel})`);
   };
 
   const handleToggleUpgradeAudio = () => {
@@ -723,7 +725,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 Sound Profile
               </label>
               <div className="rounded border border-white/15 bg-slate-950/90 px-2.5 py-1.5 text-xs font-semibold text-sky-300">
-                BMW M2 CS (S58 Twin-Turbo I6)
+                Auto-matched (S58 I6 / Honda K20A)
               </div>
             </div>
           </div>
@@ -1223,7 +1225,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                     <div className="space-y-3">
                       <div>
                         <p className="text-[11px] font-bold uppercase text-white/85 mb-1">
-                          Engine Stage (Live S58 Spec)
+                          Engine Stage ({selectedOwnedCar.brand} {selectedOwnedCar.name})
                         </p>
                         <div className="grid grid-cols-4 gap-1">
                           {([0, 1, 2, 3] as const).map((stg) => (
@@ -1271,7 +1273,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                       <div className="rounded-sm border border-white/20 bg-white/5 px-2.5 py-1.5">
                         <p className="text-[10px] font-bold uppercase text-white/65">Locked Sound Profile</p>
                         <p className="font-display text-[11px] font-extrabold uppercase tracking-wide text-sky-300">
-                          BMW M2 CS · S58 Twin-Turbo I6
+                          {ENGINE_SOUND_PACKS[selectedOwnedCar.physics.engineProfile]?.label ??
+                            `${selectedOwnedCar.brand} ${selectedOwnedCar.name}`}
                         </p>
                       </div>
 
@@ -1796,7 +1799,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                       type="button"
                       onClick={() => {
                         resetVehicleUpgradeCategory(selectedOwnedCar, 'suspension');
-                        setGarageNotice('Suspension reset to factory M2 CS');
+                        setGarageNotice(`Suspension reset to factory ${selectedOwnedCar.name}`);
                       }}
                       className="min-w-[116px] rounded-sm border-2 border-[#135b8d] bg-white px-6 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
                     >

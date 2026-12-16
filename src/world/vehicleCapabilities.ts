@@ -5,7 +5,7 @@ export type GearMode = 'P' | 'R' | 'N' | 'D' | 'M';
 export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
 export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
-export type EngineSoundProfile = 'bmw_m2_cs_s58_i6';
+export type EngineSoundProfile = 'bmw_m2_cs_s58_i6' | 'honda_k20a_i4';
 
 export interface EngineRpmLoopClip {
   rpm: number;
@@ -117,7 +117,7 @@ export function inspectModelCapabilities(
 
   const allText = [...animLower, ...nodeLower].join(' ');
 
-  if (/door_left_open|door_right_open|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright/.test(allText)) {
+  if (/door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright/.test(allText)) {
     caps.hasOpeningDoors = true;
   }
   if (/hood_open|animate_hood/.test(allText)) {
@@ -126,11 +126,11 @@ export function inspectModelCapabilities(
   if (/boot_open|trunk|tailgate|animate_trunk/.test(allText)) {
     caps.hasOpeningTrunk = true;
   }
-  if (/headlight|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights/.test(allText)) {
+  if (/headlight|light_head|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights/.test(allText)) {
     caps.hasLowBeamLights = true;
     caps.hasHighBeamLights = true;
   }
-  if (/turn_signal|blinker|indicator_left|indicator_right/.test(allText)) {
+  if (/turn_signal|blinker|indicator_left|indicator_right|light_turn/.test(allText)) {
     caps.hasTurnSignals = true;
     caps.hasHazardLights = true;
   }

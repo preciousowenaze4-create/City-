@@ -152,14 +152,40 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       [1800, 2600, 3600, 4800, 6200],
     ),
   },
+  honda_k20a_i4: {
+    id: 'honda_k20a_i4',
+    label: 'Honda Civic Type R (K20A i-VTEC I4)',
+    shortDesc: 'High-Revving 2.0L K20A DOHC i-VTEC & Titanium Exhaust',
+    idleRpm: 880,
+    redlineRpm: 8600,
+    clips: makeClipSet(
+      'honda_civic_type_r',
+      {
+        idle: 880,
+        onLow: 2400,
+        onHigh: 5800,
+        offLow: 1800,
+        offHigh: 5400,
+      },
+      [1600, 2400, 3400, 4600, 5800, 7000, 8200],
+      [1800, 2800, 4000, 5400, 6800],
+    ),
+  },
 };
 
-export function resolveEngineProfileForVehicle(_input?: {
+export function resolveEngineProfileForVehicle(input?: {
   name?: string;
   brand?: string;
   modelUrl?: string;
   engineProfile?: EngineSoundProfile;
 }): EngineSoundProfile {
+  if (input?.engineProfile && ENGINE_SOUND_PACKS[input.engineProfile]) {
+    return input.engineProfile;
+  }
+  const haystack = `${input?.brand ?? ''} ${input?.name ?? ''} ${input?.modelUrl ?? ''}`.toLowerCase();
+  if (/honda|civic|type[_\s-]*r|fd2|ek9|ep3|fk8|fl5|k20|vtec|integra|s2000/.test(haystack)) {
+    return 'honda_k20a_i4';
+  }
   return 'bmw_m2_cs_s58_i6';
 }
 
@@ -168,9 +194,14 @@ export const BMW_M2_CS_REMOTE_URL =
 export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
 export const BMW_M2_CS_MODEL_URL = BMW_M2_CS_LOCAL_URL;
 
+export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/honda_civic_type_r_animated.glb';
+export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
+export const HONDA_CIVIC_TYPE_R_MODEL_URL = HONDA_CIVIC_TYPE_R_LOCAL_URL;
+
 /**
  * Built-in uploaded user vehicles catalog.
- * 2026 BMW M2 CS calibrated strictly to real 3.0L Twin-Turbo Inline-6 (S58) specs & authentic M2 CS audio.
+ * Each vehicle has its own authentic specs, capabilities, and dedicated real recorded engine audio pack.
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
@@ -229,10 +260,67 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningTrunk: true,
     },
   },
+  {
+    id: 'honda_civic_type_r_fd2',
+    name: 'Civic Type R (FD2)',
+    brand: 'Honda',
+    modelUrl: HONDA_CIVIC_TYPE_R_MODEL_URL,
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 255,
+    weightKg: 1270,
+    drivetrain: 'FWD',
+    origin: 'JAPAN',
+    bodyType: 'SPORT',
+    vehicleClass: 'T2',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 235,
+    dragCoeff: 0.32,
+    aspiration: 'NA i-VTEC',
+    brakeForce: 1350,
+    shiftTimeSec: 0.16,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    physics: {
+      engineProfile: 'honda_k20a_i4',
+      audioClips: ENGINE_SOUND_PACKS.honda_k20a_i4.clips,
+      horsepower: 255,
+      weightKg: 1270,
+      topSpeedKmh: 262,
+      zeroToHundredSec: 5.5,
+      redlineRpm: 8600,
+      idleRpm: 880,
+      drivetrain: 'FWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 6,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: false,
+      hasOpeningTrunk: false,
+    },
+  },
 ];
 
 interface PersistedGarageCarsState {
   ownedIds: string[];
+  seededBuiltInIds?: string[];
   favoriteIds: string[];
   favoriteVinylIds: string[];
   selectedOwnedId: string | null;
@@ -243,10 +331,11 @@ interface PersistedGarageCarsState {
 const STORAGE_KEY = 'city_online_garage_vehicles_v3';
 
 let state: PersistedGarageCarsState = {
-  ownedIds: ['bmw_m2_cs_2026'],
+  ownedIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
+  seededBuiltInIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
   favoriteIds: [],
   favoriteVinylIds: [],
-  selectedOwnedId: 'bmw_m2_cs_2026',
+  selectedOwnedId: UPLOADED_GARAGE_CARS[0].id,
   customCars: [],
   upgradeOverrides: {},
 };
@@ -254,12 +343,18 @@ let hydrated = false;
 const listeners = new Set<() => void>();
 
 function applySoundProfileToSpec(car: GarageVehicleSpec): GarageVehicleSpec {
-  const pack = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6;
+  const profile = resolveEngineProfileForVehicle({
+    name: car.name,
+    brand: car.brand,
+    modelUrl: car.modelUrl,
+    engineProfile: car.physics?.engineProfile,
+  });
+  const pack = ENGINE_SOUND_PACKS[profile];
   return {
     ...car,
     physics: {
       ...car.physics,
-      engineProfile: 'bmw_m2_cs_s58_i6',
+      engineProfile: profile,
       audioClips: pack.clips,
       idleRpm: car.physics?.idleRpm || pack.idleRpm,
       redlineRpm: car.physics?.redlineRpm || pack.redlineRpm,
@@ -300,8 +395,24 @@ function hydrateState(): void {
     const ownedIds = Array.isArray(parsed.ownedIds)
       ? parsed.ownedIds.filter((id) => validIds.has(id))
       : [];
+    const prevSeeded = new Set(
+      Array.isArray(parsed.seededBuiltInIds)
+        ? parsed.seededBuiltInIds.filter((id): id is string => typeof id === 'string')
+        : ['bmw_m2_cs_2026'],
+    );
+    const mergedOwned = [...ownedIds];
+    let seededUpdated = !Array.isArray(parsed.seededBuiltInIds);
+    for (const builtIn of UPLOADED_GARAGE_CARS) {
+      if (!prevSeeded.has(builtIn.id)) {
+        prevSeeded.add(builtIn.id);
+        seededUpdated = true;
+        if (!mergedOwned.includes(builtIn.id)) {
+          mergedOwned.push(builtIn.id);
+        }
+      }
+    }
     const safeOwned =
-      ownedIds.length > 0 ? ownedIds : [UPLOADED_GARAGE_CARS[0].id];
+      mergedOwned.length > 0 ? mergedOwned : [UPLOADED_GARAGE_CARS[0].id];
     const favoriteIds = Array.isArray(parsed.favoriteIds)
       ? parsed.favoriteIds.filter((id) => safeOwned.includes(id))
       : [];
@@ -315,12 +426,16 @@ function hydrateState(): void {
         : (safeOwned[0] ?? null);
     state = {
       ownedIds: safeOwned,
+      seededBuiltInIds: Array.from(prevSeeded),
       favoriteIds,
       favoriteVinylIds,
       selectedOwnedId,
       customCars,
       upgradeOverrides,
     };
+    if (seededUpdated) {
+      persistState();
+    }
   } catch {
     // Ignore storage access failures cleanly
   }
@@ -416,13 +531,20 @@ export function addCustomVehicleByUrl(input: {
       .replace(/[_-]+/g, ' ')
       .trim() || 'Custom Car';
   const name = input.name?.trim() || rawSlug;
-  const brand = input.brand?.trim() || 'BMW';
-  const pack = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6;
-  const drivetrain = input.drivetrain ?? 'RWD';
-  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : 523;
-  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : 1700;
-  const topSpeedKmh = hp >= 620 ? 328 : hp >= 500 ? 302 : 265;
-  const zeroToHundredSec = hp >= 600 ? 3.2 : hp >= 500 ? 3.7 : 4.8;
+  const resolvedProfile = resolveEngineProfileForVehicle({
+    name,
+    brand: input.brand,
+    modelUrl: trimmedUrl,
+    engineProfile: input.engineProfile,
+  });
+  const isHonda = resolvedProfile === 'honda_k20a_i4';
+  const brand = input.brand?.trim() || (isHonda ? 'Honda' : 'BMW');
+  const pack = ENGINE_SOUND_PACKS[resolvedProfile];
+  const drivetrain = input.drivetrain ?? (isHonda ? 'FWD' : 'RWD');
+  const hp = input.horsepower && input.horsepower > 60 ? input.horsepower : (isHonda ? 255 : 523);
+  const weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : (isHonda ? 1270 : 1700);
+  const topSpeedKmh = hp >= 620 ? 328 : hp >= 500 ? 302 : 262;
+  const zeroToHundredSec = hp >= 600 ? 3.2 : hp >= 500 ? 3.7 : 5.5;
 
   const id = `custom_${Date.now().toString(36)}`;
   const spec: GarageVehicleSpec = {
@@ -437,7 +559,7 @@ export function addCustomVehicleByUrl(input: {
     drivetrain,
     isCustomLink: true,
     physics: {
-      engineProfile: 'bmw_m2_cs_s58_i6',
+      engineProfile: resolvedProfile,
       audioClips: pack.clips,
       horsepower: hp,
       weightKg,
@@ -447,12 +569,14 @@ export function addCustomVehicleByUrl(input: {
       idleRpm: pack.idleRpm,
       drivetrain,
       maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 8,
+      gears: isHonda ? 6 : 8,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
       hasLowBeamLights: true,
       hasHighBeamLights: true,
+      hasTurnSignals: isHonda,
+      hasHazardLights: isHonda,
       hasHorn: true,
       hasHandbrake: true,
       hasParkingBrake: true,
@@ -478,9 +602,29 @@ export function addCustomVehicleByUrl(input: {
 
 export function setVehicleEngineProfile(
   vehicleId: string,
-  _profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6',
+  profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6',
 ): GarageVehicleSpec | null {
   hydrateState();
+  const pack = ENGINE_SOUND_PACKS[profile];
+  const idx = state.customCars.findIndex((c) => c.id === vehicleId);
+  if (idx >= 0) {
+    const updated = {
+      ...state.customCars[idx],
+      physics: {
+        ...state.customCars[idx].physics,
+        engineProfile: profile,
+        audioClips: pack.clips,
+        idleRpm: pack.idleRpm,
+        redlineRpm: pack.redlineRpm,
+      },
+    };
+    const nextCustom = [...state.customCars];
+    nextCustom[idx] = updated;
+    state = { ...state, customCars: nextCustom };
+    persistState();
+    emit();
+    return updated;
+  }
   return getAllCatalogRaw().find((c) => c.id === vehicleId) ?? null;
 }
 

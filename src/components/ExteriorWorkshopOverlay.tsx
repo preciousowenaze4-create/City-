@@ -482,7 +482,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   const handleResetTargetPaint = () => {
     if (paintTarget === 'CAR') {
       updateVehicleUpgrade(car.id, { exteriorFinish: 'Original', exteriorPaintHex: '' });
-      setNotice('Body paint reset to Factory M2 CS');
+      setNotice(`Body paint reset to Factory ${car.name}`);
     } else if (paintTarget === 'WINDOW') {
       updateVehicleUpgrade(car.id, { windowPaintHex: '' });
       setNotice('Window glass reset to Factory Tint');
@@ -654,7 +654,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           onClick={() => {
             resetVehicleUpgradeCategory(car, 'exterior');
             setSelectedLayerId(null);
-            setNotice('Exterior reset to Factory BMW M2 CS');
+            setNotice(`Exterior reset to Factory ${car.brand} ${car.name}`);
           }}
           title="Reset all paint, wheels, window tint, and decals"
           aria-label="Reset all exterior customization"

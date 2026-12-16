@@ -1379,7 +1379,7 @@ export async function createOpenWorldActors(options: {
       } else {
         const gearIdx = clamp(activeGearNum - 1, 0, BASE_GEAR_SPAN_KMH.length - 1);
         const gearTopKmh =
-          (activeGearNum <= AUTO_SHIFT_UP_KMH.length
+          (activeGearNum < liveGears && activeGearNum <= AUTO_SHIFT_UP_KMH.length
             ? getLiveShiftUpKmh(activeGearNum - 1)
             : topForwardSpeedMs * 3.6) * (touch.sportMode ? 1.12 : 1.0);
         const gearSpanScaled = clamp(

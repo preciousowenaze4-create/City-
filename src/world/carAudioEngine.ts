@@ -395,10 +395,46 @@ function makeTwinTurbo(overrides?: Partial<NonNullable<EngineWorkletConfig['turb
   };
 }
 
-export function buildWorkletConfigForProfile(_profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6'): {
+export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6'): {
   worklet: EngineWorkletConfig;
   mixer: MixerProfileSpec;
 } {
+  if (profile === 'honda_k20a_i4') {
+    return {
+      worklet: {
+        ...BASE_WORKLET_TEMPLATE,
+        seed: 0x20a4,
+        redlineRpm: 8600,
+        firingOrder: [1, 3, 4, 2],
+        bankBFirstCylinder: 3,
+        bankB: { gain: 0.96, timingDeg: 1.2 },
+        exhaust: {
+          ...BASE_WORKLET_TEMPLATE.exhaust,
+          headerA: { delayS: 0.0022, feedback: 0.24, lpHz: 5200 },
+          headerB: { delayS: 0.00245, feedback: 0.24, lpHz: 5200 },
+          main: { delayS: 0.0056, feedback: 0.22, lpHz: 3200 },
+          flapOpenRpm: [5400, 6000],
+          lowpass: { baseHz: 760, perRpmHz: 0.62, loadMin: 0.48, maxHz: 8200, q: 0.78 },
+        },
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 5400, fullRpm: 8600, level: 0.21 },
+        mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 8, 12, 16] },
+        turbo: null,
+      },
+      mixer: {
+        exhaust: 1.18,
+        intake: 0.92,
+        mech: 0.56,
+        drive: 0.92,
+        width: 0.88,
+        bodyHz: 158,
+        bodyGainDb: 2.8,
+        lowShelf: { hz: 120, gainDb: 1.8 },
+        highShelf: { hz: 4200, gainDb: 0.9 },
+        lowpassHz: 12500,
+        outputGain: 1.05,
+      },
+    };
+  }
   return {
     worklet: {
       ...BASE_WORKLET_TEMPLATE,

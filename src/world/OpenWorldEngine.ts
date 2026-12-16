@@ -26,13 +26,17 @@ import { computeSolarState } from './cityLayoutMath';
 import {
   getGameSettings,
   subscribeGameSettings,
+  updateGameSettings,
   type GameSettings,
   type TimeLightingPreset,
 } from './gameSettings';
 import {
   getCatalogVehicles,
   getEffectiveVehicleSpecs,
+  getOwnedVehicles,
   getSelectedVehicleSpec,
+  resolveEngineProfileForVehicle,
+  ENGINE_SOUND_PACKS,
   subscribeGarageVehicles,
   type GarageVehicleSpec,
 } from './garageVehicles';
@@ -55,8 +59,9 @@ import {
   evictVehicleGltfCache,
   loadVehicleGltfCached,
   loadWorkshopGlbFast,
+  rigVehicleWheelsAndParts,
+  setupVehicleLightsController,
   type VehicleTuningController,
-  type WheelRigUnit,
 } from './playerVehicleManager';
 import { computeWheelGroundShock } from './vehicleStability';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
@@ -683,6 +688,15 @@ export class OpenWorldEngine {
 
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
     this.touchControl.driveTrain = spec.drivetrain === 'AWD' ? 'AWD' : '2H';
+    carAudioEngine.setProfile(spec.physics.engineProfile, spec.physics.audioClips, {
+      idleRpm: spec.physics.idleRpm,
+      redlineRpm: spec.physics.redlineRpm,
+    });
+    updateGameSettings((s) =>
+      s.car.drivetrain === spec.drivetrain
+        ? s
+        : { ...s, car: { ...s.car, drivetrain: spec.drivetrain } },
+    );
     if (this.openWorldActors) {
       await this.openWorldActors.setActiveVehicle(spec);
       this.emitStats(true);
@@ -1455,7 +1469,8 @@ export class OpenWorldEngine {
       this.controls.update();
 
       const speedKmh = Math.abs(speedMs * 3.6);
-      const rpm = finished ? 780 : Math.round(820 + Math.min(1, speedKmh / 24) * 1250);
+      const idleRpm = getSelectedVehicleSpec().physics.idleRpm || 780;
+      const rpm = finished ? idleRpm : Math.round(idleRpm + 40 + Math.min(1, speedKmh / 24) * 1250);
       const throttle = finished || braking ? 0 : 0.34;
       const slip = Math.min(0.42, Math.abs(seq.steerRad) * 0.85 + (braking ? 0.14 : 0));
       carAudioEngine.updateGarageEngine({
@@ -1479,7 +1494,7 @@ export class OpenWorldEngine {
     if (this.carUpgradePhase === 'closing_door') {
       seq.doorWaitElapsed += dt;
       carAudioEngine.updateGarageEngine({
-        rpm: 780,
+        rpm: getSelectedVehicleSpec().physics.idleRpm || 780,
         throttle: 0,
         speedKmh: 0,
         slip: 0,
@@ -1496,7 +1511,7 @@ export class OpenWorldEngine {
 
     if (this.carUpgradePhase === 'ready') {
       carAudioEngine.updateGarageEngine({
-        rpm: 780,
+        rpm: getSelectedVehicleSpec().physics.idleRpm || 780,
         throttle: 0,
         speedKmh: 0,
         slip: 0,
@@ -1653,7 +1668,8 @@ export class OpenWorldEngine {
 
     // Engine audio sync: smooth approach throttle & gear drive, settling into steady cool idle
     const speedKmh = Math.abs(speedMs * 3.6);
-    const arrivalRpm = finished ? 780 : Math.round(780 + Math.min(1, speedKmh / 28) * 1050);
+    const idleRpm = getSelectedVehicleSpec().physics.idleRpm || 780;
+    const arrivalRpm = finished ? idleRpm : Math.round(idleRpm + Math.min(1, speedKmh / 28) * 1050);
     const arrivalThrottle = finished || braking ? 0 : 0.28;
     carAudioEngine.updateGarageEngine({
       rpm: arrivalRpm,
@@ -1667,12 +1683,38 @@ export class OpenWorldEngine {
     }
   }
 
+  private resolveShowroomVehicleSpec(modelUrl: string): GarageVehicleSpec | null {
+    const selected = getSelectedVehicleSpec();
+    if (selected?.modelUrl === modelUrl) return selected;
+    const ownedMatch = getOwnedVehicles().find((c) => c.modelUrl === modelUrl);
+    if (ownedMatch) return ownedMatch;
+    const catalogMatch = getCatalogVehicles().find((c) => c.modelUrl === modelUrl);
+    return catalogMatch ?? null;
+  }
+
   public async previewShowroomCar(modelUrl: string | null): Promise<void> {
     if (this.disposed) return;
     if (!modelUrl || !modelUrl.trim()) {
       this.clearShowroomCar();
       return;
     }
+
+    // Sync real engine audio pack immediately when previewing BMW M2 CS vs Honda Civic Type R
+    const previewSpec = this.resolveShowroomVehicleSpec(modelUrl);
+    if (previewSpec) {
+      carAudioEngine.setProfile(previewSpec.physics.engineProfile, previewSpec.physics.audioClips, {
+        idleRpm: previewSpec.physics.idleRpm,
+        redlineRpm: previewSpec.physics.redlineRpm,
+      });
+    } else {
+      const resolvedProfile = resolveEngineProfileForVehicle({ modelUrl });
+      const pack = ENGINE_SOUND_PACKS[resolvedProfile];
+      carAudioEngine.setProfile(resolvedProfile, pack.clips, {
+        idleRpm: pack.idleRpm,
+        redlineRpm: pack.redlineRpm,
+      });
+    }
+
     if (this.showroomCurrentUrl === modelUrl && this.showroomGroup) {
       this.maybeBeginShowroomArrival();
       return;
@@ -1741,90 +1783,16 @@ export class OpenWorldEngine {
       wrapper.updateMatrixWorld(true);
       updateShowroomSkeletons();
 
-      // Find wheel + steering/body/hood bones & calibrate world->bone local axes for symmetric camber/offset/suspension
-      const findNode = (pat: RegExp): THREE.Object3D | null => {
-        let hit: THREE.Object3D | null = null;
-        model.traverse((n) => {
-          if (!hit && n.name && pat.test(n.name)) hit = n;
-        });
-        return hit;
-      };
-
-      const showroomWheels: {
-        fl: WheelRigUnit | null;
-        fr: WheelRigUnit | null;
-        rl: WheelRigUnit | null;
-        rr: WheelRigUnit | null;
-      } = { fl: null, fr: null, rl: null, rr: null };
-
-      const boneDefs: Array<{
-        label: 'fl' | 'fr' | 'rl' | 'rr';
-        caliperPat: RegExp;
-        wheelPat: RegExp;
-        meshPat: RegExp;
-        isRightSide: boolean;
-      }> = [
-        { label: 'fl', caliperPat: /^Calliper[\s_]+Front[\s_]+L/i, wheelPat: /^Wheel[\s_]+Front[\s_]+L/i, meshPat: /Wheel1A_LF/i, isRightSide: false },
-        { label: 'fr', caliperPat: /^Calliper[\s_]+Front[\s_]+R/i, wheelPat: /^Wheel[\s_]+Front[\s_]+R/i, meshPat: /Wheel1A_RF/i, isRightSide: true },
-        { label: 'rl', caliperPat: /^Calliper[\s_]+Rear[\s_]+L/i, wheelPat: /^Wheel[\s_]+Rear[\s_]+L/i, meshPat: /Wheel1A_LR/i, isRightSide: false },
-        { label: 'rr', caliperPat: /^Calliper[\s_]+Rear[\s_]+R/i, wheelPat: /^Wheel[\s_]+Rear[\s_]+R/i, meshPat: /Wheel1A_RR/i, isRightSide: true },
-      ];
-
-      const _wPos = new THREE.Vector3();
-      for (const def of boneDefs) {
-        const steerBone = findNode(def.caliperPat);
-        const spinBone = findNode(def.wheelPat);
-        if (!steerBone || !spinBone) continue;
-        steerBone.getWorldPosition(_wPos);
-        let radius = Math.max(0.28, _wPos.y);
-        const meshNode = findNode(def.meshPat);
-        if (meshNode) {
-          const wb = new THREE.Box3().setFromObject(meshNode);
-          if (!wb.isEmpty()) radius = Math.max(0.28, (wb.max.y - wb.min.y) * 0.5);
-        }
-
-        let localUpPerMeter = new THREE.Vector3(0, 1, 0);
-        let localRightPerMeter = new THREE.Vector3(1, 0, 0);
-        if (steerBone.parent) {
-          const pInv = steerBone.parent.matrixWorld.clone().invert();
-          const oW = new THREE.Vector3(0, 0, 0).applyMatrix4(pInv);
-          const uW = new THREE.Vector3(0, 1, 0).applyMatrix4(pInv);
-          const rW = new THREE.Vector3(1, 0, 0).applyMatrix4(pInv);
-          localUpPerMeter = uW.sub(oW);
-          localRightPerMeter = rW.sub(oW);
-        }
-
-        const bInv = steerBone.matrixWorld.clone().invert();
-        const bO = new THREE.Vector3(0, 0, 0).applyMatrix4(bInv);
-        const bU = new THREE.Vector3(0, 1, 0).applyMatrix4(bInv);
-        const bF = new THREE.Vector3(0, 0, 1).applyMatrix4(bInv);
-        const localUpAxis = bU.sub(bO).normalize();
-        const localFwdAxis = bF.sub(bO).normalize();
-
-        showroomWheels[def.label] = {
-          label: def.label,
-          steerPivot: steerBone,
-          spinPivot: spinBone,
-          basePos: _wPos.clone(),
-          radius,
-          shockOffset: 0,
-          shockVel: 0,
-          isBoneRig: true,
-          isRightSide: def.isRightSide,
-          baseSteerQuat: steerBone.quaternion.clone(),
-          baseSpinQuat: spinBone.quaternion.clone(),
-          baseLocalPos: steerBone.position.clone(),
-          localUpPerMeter,
-          localRightPerMeter,
-          localUpAxis,
-          localFwdAxis,
-        };
-      }
-
-      const steeringWheelBone = findNode(/^Animate_Steering_Wheel/i);
-      const steeringWheelBaseQuat = steeringWheelBone?.quaternion.clone() ?? null;
-      const hoodBone = findNode(/^Animate_Hood_1_/i);
-      const hoodBaseQuat = hoodBone?.quaternion.clone() ?? null;
+      // Shared real-time wheel, brake rotor/caliper, steering wheel & hood rigging across BMW M2 CS & Honda FD2
+      const rigged = rigVehicleWheelsAndParts(wrapper, model);
+      const showroomWheels = rigged.wheels;
+      const {
+        steeringWheelBone,
+        steeringWheelBaseQuat,
+        steeringWheelAxis,
+        hoodBone,
+        hoodBaseQuat,
+      } = rigged;
       this.showroomHoodState = {
         bone: hoodBone,
         baseQuat: hoodBaseQuat,
@@ -1832,62 +1800,8 @@ export class OpenWorldEngine {
         current: 0,
       };
 
-      // Illuminate real front headlights & rear red LED taillights in showroom + capture exterior paint, wheels & calipers
-      const showroomRearGlowUniform = { value: new THREE.Color(1.5, 0.12, 0.12) };
-      const showroomBrakeMats: THREE.MeshStandardMaterial[] = [];
-
-      model.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const nodeName = (obj.name || '').toLowerCase();
-        const mBox = new THREE.Box3().setFromObject(mesh);
-        const spanZ = mBox.isEmpty() ? 0 : mBox.max.z - mBox.min.z;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (let idx = 0; idx < mats.length; idx++) {
-          const std = mats[idx] as THREE.MeshStandardMaterial;
-          if (!std) continue;
-          const matName = (std.name || '').toLowerCase();
-
-          if (!('emissive' in std)) continue;
-          if (matName === 'lighta') {
-            if (nodeName === 'object_81' || nodeName === 'object_105' || spanZ < 0.45) {
-              std.emissive.setHex(0x000000);
-              std.emissiveIntensity = 0;
-              continue;
-            }
-            if (spanZ > 2.0) {
-              const splitMat = std.clone();
-              if (splitMat.map && !splitMat.emissiveMap) splitMat.emissiveMap = splitMat.map;
-              splitMat.emissive.setHex(0xffffff);
-              splitMat.emissiveIntensity = 1.0;
-              splitMat.onBeforeCompile = (shader) => {
-                shader.uniforms.uRearGlow = showroomRearGlowUniform;
-                shader.vertexShader = shader.vertexShader
-                  .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;')
-                  .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLightCarZ = position.z;');
-                shader.fragmentShader = shader.fragmentShader
-                  .replace('#include <common>', '#include <common>\nvarying float vLightCarZ;\nuniform vec3 uRearGlow;')
-                  .replace(
-                    '#include <emissivemap_fragment>',
-                    `#include <emissivemap_fragment>
-                    vec3 sGlow = vLightCarZ > 0.45 ? vec3(2.2, 2.15, 2.0) : (vLightCarZ < -0.45 ? uRearGlow : vec3(0.0));
-                    totalEmissiveRadiance *= sGlow;`,
-                  );
-              };
-              splitMat.customProgramCacheKey = () => 'bmw_showroom_lighta_v2';
-              if (Array.isArray(mesh.material)) {
-                mesh.material[idx] = splitMat;
-              } else {
-                mesh.material = splitMat;
-              }
-            }
-          } else if (matName === 'glassred' || matName.includes('emiss_g')) {
-            std.emissive.setHex(0xff1e1e);
-            std.emissiveIntensity = 1.5;
-            showroomBrakeMats.push(std);
-          }
-        }
-      });
+      const showroomLightsCtrl = setupVehicleLightsController(wrapper);
+      showroomLightsCtrl.apply(true, false, false, true, false, false, false);
 
       const extMatSet = collectVehicleExteriorMaterials(model);
       this.showroomTuning = createVehicleTuningController({
@@ -1903,7 +1817,8 @@ export class OpenWorldEngine {
         paintBoundsMin: extMatSet.paintBoundsMin,
         paintBoundsSize: extMatSet.paintBoundsSize,
       });
-      this.showroomTuning.applyUpgrade(getEffectiveVehicleSpecs(getSelectedVehicleSpec()).upgrade);
+      const tuningSpec = previewSpec ?? getSelectedVehicleSpec();
+      this.showroomTuning.applyUpgrade(getEffectiveVehicleSpecs(tuningSpec).upgrade);
 
       // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
@@ -1979,13 +1894,13 @@ export class OpenWorldEngine {
         const appliedSteer = Math.abs(steerRad) > 0.0001 ? steerRad : steerPreview;
 
         if (steeringWheelBone && steeringWheelBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisZ, -appliedSteer * 4.5);
+          _qDelta.setFromAxisAngle(steeringWheelAxis, -appliedSteer * 4.5);
           steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
         }
 
         for (let i = 0; i < wheelList.length; i++) {
           const w = wheelList[i];
-          if (!w || !w.baseSteerQuat || !w.baseSpinQuat || !w.baseLocalPos) continue;
+          if (!w) continue;
           const corner = this.showroomTuning?.getCornerTuning(w.label) ?? {
             camberDeg: 0,
             offsetM: 0,
@@ -2016,38 +1931,55 @@ export class OpenWorldEngine {
           const lateralShift = sideSign * corner.offsetM;
           const inwardCamberAngle = sideSign * -camberRadSigned;
 
-          w.steerPivot.position.copy(w.baseLocalPos);
-          if (w.localUpPerMeter && Math.abs(shock) > 0.0001) {
-            w.steerPivot.position.addScaledVector(w.localUpPerMeter, shock);
-          }
-          if (w.localRightPerMeter && Math.abs(lateralShift) > 0.0001) {
-            w.steerPivot.position.addScaledVector(w.localRightPerMeter, lateralShift);
-          }
+          if (w.isBoneRig && w.baseSteerQuat && w.baseSpinQuat && w.baseLocalPos) {
+            w.steerPivot.position.copy(w.baseLocalPos);
+            if (w.localUpPerMeter && Math.abs(shock) > 0.0001) {
+              w.steerPivot.position.addScaledVector(w.localUpPerMeter, shock);
+            }
+            if (w.localRightPerMeter && Math.abs(lateralShift) > 0.0001) {
+              w.steerPivot.position.addScaledVector(w.localRightPerMeter, lateralShift);
+            }
 
-          w.steerPivot.quaternion.copy(w.baseSteerQuat);
-          if (isFront && Math.abs(appliedSteer) > 0.0001) {
-            _qDelta.setFromAxisAngle(w.localUpAxis ?? _axisY, -appliedSteer);
-            w.steerPivot.quaternion.multiply(_qDelta);
-          }
-          if (Math.abs(inwardCamberAngle) > 0.0001) {
-            _qCamber.setFromAxisAngle(w.localFwdAxis ?? _axisZ, inwardCamberAngle);
-            w.steerPivot.quaternion.multiply(_qCamber);
-          }
+            w.steerPivot.quaternion.copy(w.baseSteerQuat);
+            if (isFront && Math.abs(appliedSteer) > 0.0001) {
+              _qDelta.setFromAxisAngle(w.localUpAxis ?? _axisY, -appliedSteer);
+              w.steerPivot.quaternion.multiply(_qDelta);
+            }
+            if (Math.abs(inwardCamberAngle) > 0.0001) {
+              _qCamber.setFromAxisAngle(w.localFwdAxis ?? _axisZ, inwardCamberAngle);
+              w.steerPivot.quaternion.multiply(_qCamber);
+            }
 
-          const rollDir = w.isRightSide ? -1 : 1;
-          _qDelta.setFromAxisAngle(_axisX, rollAngle * rollDir);
-          w.spinPivot.quaternion.copy(w.baseSpinQuat).multiply(_qDelta);
+            if (w.localSpinAxis) {
+              _qDelta.setFromAxisAngle(w.localSpinAxis, rollAngle);
+            } else {
+              const rollDir = w.isRightSide ? -1 : 1;
+              _qDelta.setFromAxisAngle(_axisX, rollAngle * rollDir);
+            }
+            w.spinPivot.quaternion.copy(w.baseSpinQuat).multiply(_qDelta);
+
+            if (w.extraSpinTargets) {
+              for (let d = 0; d < w.extraSpinTargets.length; d++) {
+                const disc = w.extraSpinTargets[d];
+                _qDelta.setFromAxisAngle(disc.localSpinAxis, rollAngle);
+                disc.obj.quaternion.copy(disc.baseQuat).multiply(_qDelta);
+              }
+            }
+          } else {
+            w.steerPivot.position.x = w.basePos.x + lateralShift;
+            w.steerPivot.position.y = w.basePos.y + shock;
+            w.steerPivot.rotation.set(
+              0,
+              isFront ? -appliedSteer : 0,
+              inwardCamberAngle,
+              'YXZ',
+            );
+            w.spinPivot.rotation.x = -rollAngle;
+          }
         }
 
         this.showroomTuning?.updateStruts(liveShocks);
-
-        if (braking) {
-          showroomRearGlowUniform.value.setRGB(4.4, 0.16, 0.16);
-          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 4.6;
-        } else {
-          showroomRearGlowUniform.value.setRGB(1.5, 0.12, 0.12);
-          for (const bm of showroomBrakeMats) bm.emissiveIntensity = 1.5;
-        }
+        showroomLightsCtrl.apply(true, false, braking, true, false, false, false);
       };
 
       this.showroomRefreshPose = () => {
@@ -2348,27 +2280,9 @@ export class OpenWorldEngine {
 
       const size = new THREE.Box3().setFromObject(wrapper).getSize(new THREE.Vector3());
 
-      // Illuminate front DRL headlights subtly so car looks alive in card preview
-      model.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const nodeName = (obj.name || '').toLowerCase();
-        const mBox = new THREE.Box3().setFromObject(mesh);
-        const spanZ = mBox.isEmpty() ? 0 : mBox.max.z - mBox.min.z;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (let idx = 0; idx < mats.length; idx++) {
-          const std = mats[idx] as THREE.MeshStandardMaterial;
-          if (!std || !('emissive' in std)) continue;
-          const matName = (std.name || '').toLowerCase();
-          if (matName === 'lighta' && spanZ > 2.0 && nodeName !== 'object_81' && nodeName !== 'object_105') {
-            std.emissive.setHex(0xffffff);
-            std.emissiveIntensity = 0.85;
-          } else if (matName === 'glassred' || matName.includes('emiss_g')) {
-            std.emissive.setHex(0xff1e1e);
-            std.emissiveIntensity = 0.7;
-          }
-        }
-      });
+      // Illuminate front DRL headlights & rear tails subtly so car looks alive in card preview
+      const thumbLightsCtrl = setupVehicleLightsController(wrapper);
+      thumbLightsCtrl.apply(false, false, false, true, false, false, false);
 
       const thumbScene = new THREE.Scene();
       thumbScene.environment = this.scene.environment;

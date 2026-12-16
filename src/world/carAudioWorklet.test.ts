@@ -89,9 +89,9 @@ function renderBlocks(
   };
 }
 
-test('AudioWorklet engine produces clean cranking -> single catch -> steady idle -> rev sweep -> overrun for locked BMW M2 CS profile', () => {
+test('AudioWorklet engine produces clean cranking -> single catch -> steady idle -> rev sweep -> overrun for both BMW M2 CS and Honda Civic Type R profiles', () => {
   const Processor = loadWorkletProcessor(48000);
-  const profiles: EngineSoundProfile[] = ['bmw_m2_cs_s58_i6'];
+  const profiles: EngineSoundProfile[] = ['bmw_m2_cs_s58_i6', 'honda_k20a_i4'];
 
   for (const profile of profiles) {
     const { worklet } = buildWorkletConfigForProfile(profile);
