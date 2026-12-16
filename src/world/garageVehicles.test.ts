@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ENGINE_SWAP_CATALOG,
+  getEffectiveVehicleSpecs,
   getGarageInventoryState,
   getOwnedVehicles,
   getSelectedVehicleSpec,
   getVehicleUpgradeConfig,
+  OTHER_UPGRADE_CATALOG,
   resetVehicleUpgradeCategory,
+  resolveRealWorldCarSpecs,
   selectOwnedVehicle,
   toggleFavoriteVinylShape,
   updateVehicleUpgrade,
@@ -254,5 +258,103 @@ test('Honda Civic Type R model is compressed (< 3MB) with Draco and WebP for lag
   // Compressed size must be under 3.0 MB (was 10.02 MB)
   assert.ok(stats.size < 3.0 * 1024 * 1024, `Size should be < 3MB, got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
   assert.ok(stats.size > 1.5 * 1024 * 1024, `Size should be > 1.5MB to preserve full geometry & textures, got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
+});
+
+test('all engine swaps and performance upgrades cost ₦0 and match catalog structure', () => {
+  assert.equal(ENGINE_SWAP_CATALOG.length, 9);
+  for (const engine of ENGINE_SWAP_CATALOG) {
+    assert.equal(engine.priceNaira, 0);
+    assert.ok(engine.baseHp >= 350);
+    assert.ok(engine.baseNm >= 450);
+    assert.ok(engine.redlineRpm >= 6800);
+  }
+
+  assert.equal(OTHER_UPGRADE_CATALOG.length, 14);
+  for (const part of OTHER_UPGRADE_CATALOG) {
+    assert.equal(part.priceNaira, 0);
+    assert.ok(part.artKey.length > 0);
+  }
+});
+
+test('real-world car horsepower and specs scale accurately for Dodge, Mercedes-Benz, McLaren, BMW, and Honda', () => {
+  const demon = resolveRealWorldCarSpecs({ name: 'Challenger SRT Demon 170', brand: 'Dodge', modelUrl: 'dodge_demon.glb' });
+  assert.ok(demon.horsepower >= 840);
+  assert.ok(demon.torqueNm >= 1000);
+  assert.equal(demon.vehicleClass, 'S+');
+
+  const hellcat = resolveRealWorldCarSpecs({ name: 'Charger SRT Hellcat Redeye', brand: 'Dodge', modelUrl: 'dodge_charger_hellcat.glb' });
+  assert.ok(hellcat.horsepower >= 707);
+  assert.ok(hellcat.torqueNm >= 880);
+
+  const amgBlack = resolveRealWorldCarSpecs({ name: 'AMG GT Black Series', brand: 'Mercedes-Benz', modelUrl: 'amg_gt_black_series.glb' });
+  assert.equal(amgBlack.horsepower, 720);
+  assert.equal(amgBlack.torqueNm, 800);
+
+  const mclaren765 = resolveRealWorldCarSpecs({ name: '765LT Spider', brand: 'McLaren', modelUrl: 'mclaren_765lt.glb' });
+  assert.ok(mclaren765.horsepower >= 755);
+  assert.equal(mclaren765.vehicleClass, 'S+');
+
+  const mclarenP1 = resolveRealWorldCarSpecs({ name: 'P1 GTR', brand: 'McLaren', modelUrl: 'mclaren_p1.glb' });
+  assert.ok(mclarenP1.horsepower >= 900);
+
+  const civicFl5 = resolveRealWorldCarSpecs({ name: 'Civic Type R FL5 2023', brand: 'Honda', modelUrl: 'civic_fl5_2023.glb' });
+  assert.equal(civicFl5.horsepower, 315);
+  assert.equal(civicFl5.drivetrain, 'FWD');
+});
+
+test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, and exhaust flames and reset cleanly', () => {
+  const owned = getOwnedVehicles();
+  const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
+  assert.ok(bmw);
+  resetVehicleUpgradeCategory(bmw, 'tuning');
+
+  const stockEff = getEffectiveVehicleSpecs(bmw);
+  assert.equal(stockEff.horsepower, 523);
+  assert.equal(stockEff.engineSoundProfile, 'bmw_m2_cs_s58_i6');
+
+  // Preview V8 4.0L Biturbo
+  const previewV8 = getEffectiveVehicleSpecs(bmw, { engineId: 'v8_40_biturbo' });
+  assert.equal(previewV8.horsepower, 850);
+  assert.equal(previewV8.torqueNm, 1050);
+  assert.equal(previewV8.engineSoundProfile, 'american_v8_muscle');
+  assert.ok(previewV8.exhaustFlameIntensity > stockEff.exhaustFlameIntensity);
+
+  // Equip Engine + Triple Turbo + Race Exhaust + ECU + Brembo 6-Pot + Racing Gearbox + Offroad Tyre
+  updateVehicleUpgrade(bmw.id, {
+    engineId: 'v12_60_twinturbo',
+    turboTier: 3,
+    exhaustTier: 2,
+    ecuStage: 2,
+    engineStage: 3,
+    brakeTier: 2,
+    brakeForce: 2450,
+    gearboxTier: 1,
+    shiftTimeSec: 0.11,
+    tyreCompound: 'OFFROAD',
+  });
+
+  const tunedEff = getEffectiveVehicleSpecs(bmw);
+  assert.ok(tunedEff.horsepower > 1600);
+  assert.ok(tunedEff.torqueNm > 1800);
+  assert.equal(tunedEff.brakeForce, 2450);
+  assert.equal(tunedEff.shiftTimeSec, 0.11);
+  assert.equal(tunedEff.tyreType, 'OFFROAD');
+  assert.equal(tunedEff.engineSoundProfile, 'exotic_v10_supercar');
+  assert.ok(tunedEff.exhaustFlameIntensity >= 2.0);
+
+  // Reset engine tab only leaves OTHER upgrades intact
+  resetVehicleUpgradeCategory(bmw, 'tuning_engine');
+  const afterEngineReset = getEffectiveVehicleSpecs(bmw);
+  assert.equal(afterEngineReset.upgrade.engineId, 'stock');
+  assert.equal(afterEngineReset.upgrade.turboTier, 3);
+  assert.equal(afterEngineReset.upgrade.brakeForce, 2450);
+
+  // Reset OTHER tab restores brakes, turbo, tyres, and shifts cleanly
+  resetVehicleUpgradeCategory(bmw, 'tuning_other');
+  const afterAllReset = getEffectiveVehicleSpecs(bmw);
+  assert.equal(afterAllReset.horsepower, 523);
+  assert.equal(afterAllReset.upgrade.turboTier, 0);
+  assert.equal(afterAllReset.upgrade.exhaustTier, 0);
+  assert.equal(afterAllReset.tyreType, 'SPORT');
 });
 

@@ -5,6 +5,7 @@ import {
   DEFAULT_FINAL_DRIVE,
   DEFAULT_GEAR_RATIOS,
   DEFAULT_TRAVEL_M,
+  ENGINE_SOUND_PACKS,
   getEffectiveVehicleSpecs,
   getSelectedVehicleSpec,
   type GarageVehicleSpec,
@@ -441,13 +442,32 @@ export async function createOpenWorldActors(options: {
     activeTrackWidth = instance?.trackWidth ?? 1.52;
   };
 
+  const syncActiveVehicleAudio = (
+    spec: GarageVehicleSpec,
+    eff: ReturnType<typeof getEffectiveVehicleSpecs>,
+  ) => {
+    const useSwapProfile = eff.upgrade.engineId !== 'stock';
+    const profile = useSwapProfile ? eff.engineSoundProfile : spec.physics.engineProfile;
+    const pack = ENGINE_SOUND_PACKS[profile];
+    const clips = useSwapProfile && pack ? pack.clips : spec.physics.audioClips;
+    const idleRpm = useSwapProfile && pack ? pack.idleRpm : spec.physics.idleRpm;
+    carAudioEngine.setProfile(profile, clips, {
+      idleRpm,
+      redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
+    });
+    carAudioEngine.setTuningCharacteristics({
+      engineId: eff.upgrade.engineId,
+      exhaustTier: eff.upgrade.exhaustTier,
+      turboTier: eff.upgrade.turboTier,
+      ecuStage: eff.upgrade.ecuStage,
+    });
+  };
+
   const mountVehicleSpec = async (spec: GarageVehicleSpec) => {
     const seq = ++vehicleLoadSeq;
     activeSpec = spec;
-    carAudioEngine.setProfile(spec.physics.engineProfile, spec.physics.audioClips, {
-      idleRpm: spec.physics.idleRpm,
-      redlineRpm: spec.physics.redlineRpm,
-    });
+    cachedEffSpecs = getEffectiveVehicleSpecs(spec);
+    syncActiveVehicleAudio(spec, cachedEffSpecs);
     try {
       const instance = await createPlayerVehicleInstance(spec, {
         maxAnisotropy: options.maxAnisotropy,
@@ -818,9 +838,8 @@ export async function createOpenWorldActors(options: {
 
     const speedKmh = absSpeed * 3.6;
     const topForwardSpeedMs =
-      (phys.topSpeedKmh / 3.6) *
+      ((eff.topSpeedKmh || phys.topSpeedKmh) / 3.6) *
       clamp(1 / Math.pow(finalDriveScale, 0.35), 0.78, 1.18) *
-      (1 + upg.engineStage * 0.045) *
       (touch.sportMode ? 1.05 : 1.0) *
       (touch.boost ? 1.14 : 1.0);
     const topReverseSpeedMs = 19.0;
@@ -855,7 +874,7 @@ export async function createOpenWorldActors(options: {
       }
     } else if (activeGear === 'D') {
       const shiftUpBoost = touch.sportMode ? 1.12 : 1.0;
-      const shiftCooldown = clamp(upg.shiftTimeSec * 1.8, 0.16, 0.55);
+      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec) * 1.8, 0.11, 0.55);
       let g = clamp(carState.autoGear, 1, liveGears);
       if (elapsed - carState.lastAutoShiftAt > shiftCooldown) {
         while (
@@ -909,7 +928,7 @@ export async function createOpenWorldActors(options: {
     const baseMaxAccel = ((liveHorsepower * 25.0) / mass) * sportMul * boostMul * lowRangeMul;
     // Weight-calibrated hydraulic brake power (lighter sports cars stop crisper, heavy cars carry momentum)
     const massBrakeFactor = clamp(Math.sqrt(1700 / mass), 0.80, 1.16);
-    const brakeUpgradeMul = clamp((upg.brakeForce || 1400) / 1400, 0.72, 1.45);
+    const brakeUpgradeMul = clamp((eff.brakeForce || upg.brakeForce || 1400) / 1400, 0.72, 1.80);
     const maxFootBrakeDecel = 9.2 * massBrakeFactor * brakeUpgradeMul;
     const clutchEngage = clamp(0.45 + absSpeed / 2.2, 0.45, 1.0);
 
@@ -1085,8 +1104,15 @@ export async function createOpenWorldActors(options: {
     let maxSlipObserved = 0;
 
     const avgSuspStiffness = (upg.suspensionStiffnessFront + upg.suspensionStiffnessRear) * 0.5;
+    const isOffroadTyre = upg.tyreCompound === 'OFFROAD';
     const tyreGripMul =
-      upg.tyreCompound === 'SEMI-SLICK' ? 1.10 : upg.tyreCompound === 'SPORT' ? 1.0 : 0.90;
+      upg.tyreCompound === 'SEMI-SLICK'
+        ? 1.14
+        : upg.tyreCompound === 'SPORT'
+          ? 1.03
+          : isOffroadTyre
+            ? 0.94
+            : 0.92;
 
     if (standstillHold) {
       carState.velX = 0;
@@ -1134,6 +1160,7 @@ export async function createOpenWorldActors(options: {
           rearOffsetM: upg.offsetRear,
           suspStiffnessAvg: avgSuspStiffness,
           tyreGripMul,
+          isOffroadTyre,
           surface: groundSurface,
         });
         carState.x = res.x;
@@ -1454,52 +1481,55 @@ export async function createOpenWorldActors(options: {
 
       // Real-time Exhaust Pipe Heating + Immediate Pedal-Release Backfire Waving Flames
       const rpmNorm = clamp(
-        (carState.rpm - phys.idleRpm) / Math.max(1200, phys.redlineRpm - phys.idleRpm),
+        (carState.rpm - phys.idleRpm) / Math.max(1200, liveRedlineRpm - phys.idleRpm),
         0,
         1,
       );
+      const hasAggressiveExhaust = upg.exhaustTier >= 1 || upg.ecuStage >= 2 || upg.engineId !== 'stock';
       const heatRate =
         (rpmNorm * 0.62 + throttleInput * 0.45) *
-        (throttleInput > 0.45 || touch.boost || driftRwdMode ? 0.34 : 0.10) +
+        (throttleInput > 0.45 || touch.boost || driftRwdMode || hasAggressiveExhaust ? 0.36 : 0.12) +
         (touch.boost && throttleInput > 0.3 ? 0.30 : 0);
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
       // Immediately shoot real-time waving CPM exhaust fire from engine combustion pushes:
       // 1) Foot lifted off gas pedal (overrun backfire), 2) Hard WOT stomp push at mid/high RPM, 3) Boost surge
+      const overrunMinRpm = hasAggressiveExhaust ? 0.09 : 0.12;
+      const overrunCooldown = upg.exhaustTier >= 2 ? 0.13 : 0.16;
       if (
         carState.prevThrottleInput > 0.14 &&
         throttleInput <= 0.06 &&
-        (rpmNorm > 0.12 || carState.recentThrottlePeak > 0.20) &&
-        elapsed - carState.lastOverrunPopAt > 0.16
+        (rpmNorm > overrunMinRpm || carState.recentThrottlePeak > 0.20) &&
+        elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
-        const popPower = clamp(0.70 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.74, 1.0);
-        carState.flameHoldTimer = 0.26;
+        const popPower = clamp(0.72 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.76, 1.0);
+        carState.flameHoldTimer = hasAggressiveExhaust ? 0.34 : 0.26;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
         carState.recentThrottlePeak = 0;
         carAudioEngine.triggerShiftPop(popPower);
       } else if (
         carState.prevThrottleInput < 0.28 &&
         throttleInput >= 0.75 &&
-        rpmNorm > 0.44 &&
-        elapsed - carState.lastOverrunPopAt > 0.28
+        rpmNorm > (hasAggressiveExhaust ? 0.38 : 0.44) &&
+        elapsed - carState.lastOverrunPopAt > 0.26
       ) {
         carState.lastOverrunPopAt = elapsed;
-        const pushPower = clamp(0.66 + rpmNorm * 0.26, 0.70, 0.96);
-        carState.flameHoldTimer = 0.22;
+        const pushPower = clamp(0.68 + rpmNorm * 0.26, 0.72, 0.98);
+        carState.flameHoldTimer = hasAggressiveExhaust ? 0.28 : 0.22;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, pushPower);
         carAudioEngine.triggerShiftPop(pushPower);
       }
 
       if (carState.flameHoldTimer > 0) {
         carState.flameHoldTimer = Math.max(0, carState.flameHoldTimer - dt);
-        const burnPulse = 0.82 + 0.18 * Math.sin(elapsed * 44);
+        const burnPulse = 0.84 + 0.16 * Math.sin(elapsed * 44);
         carState.exhaustFlame = Math.max(carState.exhaustFlame, burnPulse);
       }
 
       const continuousBoostFlame =
-        touch.boost && throttleInput > 0.7 && rpmNorm > 0.55
+        (touch.boost || upg.exhaustTier >= 2) && throttleInput > 0.78 && rpmNorm > 0.72
           ? 0.65 + Math.sin(elapsed * 42) * 0.18
           : 0;
       carState.exhaustFlame = Math.max(
@@ -1547,6 +1577,7 @@ export async function createOpenWorldActors(options: {
         settings.graphics.vfx ? carState.exhaustTemp : 0,
         settings.graphics.vfx ? carState.exhaustFlame : 0,
         elapsed,
+        eff.exhaustFlameIntensity,
       );
 
       const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
@@ -2009,6 +2040,7 @@ export async function createOpenWorldActors(options: {
     refreshTuning: () => {
       cachedEffSpecs = getEffectiveVehicleSpecs(activeSpec);
       activeVehicle?.applyTuningVisuals(cachedEffSpecs.upgrade);
+      syncActiveVehicleAudio(activeSpec, cachedEffSpecs);
     },
     toggleIgnition,
     setIgnitionOff,

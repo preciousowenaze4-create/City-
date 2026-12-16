@@ -7,7 +7,333 @@ import type {
 
 export type VehicleOrigin = 'EUROPE' | 'JAPAN' | 'USA';
 export type VehicleBodyType = 'SEDAN' | 'SPORT' | 'OFFROAD';
-export type TyreCompound = 'TOURING' | 'SPORT' | 'SEMI-SLICK';
+export type TyreCompound = 'OFFROAD' | 'TOURING' | 'SPORT' | 'SEMI-SLICK';
+
+export type EngineSwapId =
+  | 'stock'
+  | 'i4_20_turbo'
+  | 'i6_25_twincam'
+  | 'v6_30_twinturbo'
+  | 'v6_38_supercharged'
+  | 'v8_50_hemi'
+  | 'v8_40_biturbo'
+  | 'v10_50_racing'
+  | 'v10_52_exotic'
+  | 'v12_60_twinturbo';
+
+export type OtherTuningItemId =
+  | 'turbo_1'
+  | 'turbo_2'
+  | 'turbo_3'
+  | 'tyre_offroad'
+  | 'tyre_touring'
+  | 'tyre_sport'
+  | 'tyre_semislick'
+  | 'exhaust_1'
+  | 'exhaust_2'
+  | 'ecu_1'
+  | 'brake_1'
+  | 'brake_2'
+  | 'intercooler_1'
+  | 'gearbox_1';
+
+export interface EngineSwapItem {
+  id: Exclude<EngineSwapId, 'stock'>;
+  titleTop: string;
+  titleBottom: string;
+  artKey: string;
+  priceNaira: 0;
+  baseHp: number;
+  baseNm: number;
+  redlineRpm: number;
+  aspiration: string;
+  soundProfile: EngineSoundProfile;
+  exhaustDesc: string;
+  flameTier: 1 | 2 | 3;
+}
+
+export interface OtherTuningItem {
+  id: OtherTuningItemId;
+  category: 'turbo' | 'tyre' | 'exhaust' | 'ecu' | 'brake' | 'intercooler' | 'gearbox';
+  titleTop: string;
+  titleBottom: string;
+  artKey: string;
+  priceNaira: 0;
+  patch: Partial<VehicleUpgradeConfig>;
+  summaryLine: string;
+}
+
+export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
+  {
+    id: 'i4_20_turbo',
+    titleTop: 'I4 2.0L',
+    titleBottom: 'TURBO',
+    artKey: 'i4_20_turbo',
+    priceNaira: 0,
+    baseHp: 350,
+    baseNm: 450,
+    redlineRpm: 7600,
+    aspiration: 'TURBO I4',
+    soundProfile: 'turbo_i4_sport',
+    exhaustDesc: 'CRISP TURBO BARK / SHARP SHIFT POPS',
+    flameTier: 1,
+  },
+  {
+    id: 'i6_25_twincam',
+    titleTop: 'I6 2.5L',
+    titleBottom: 'TWIN-CAM',
+    artKey: 'i6_25_twincam',
+    priceNaira: 0,
+    baseHp: 460,
+    baseNm: 560,
+    redlineRpm: 7500,
+    aspiration: 'TWIN-CAM I6',
+    soundProfile: 'bmw_m2_cs_s58_i6',
+    exhaustDesc: 'METALLIC I6 HOWL / CRISP OVERRUN CRACKLE',
+    flameTier: 1,
+  },
+  {
+    id: 'v6_30_twinturbo',
+    titleTop: 'V6 3.0L',
+    titleBottom: 'TWIN-TURBO',
+    artKey: 'v6_30_twinturbo',
+    priceNaira: 0,
+    baseHp: 580,
+    baseNm: 710,
+    redlineRpm: 7400,
+    aspiration: 'TWIN-TURBO V6',
+    soundProfile: 'modern_gt_v6',
+    exhaustDesc: 'VALVED V6 GROWL / TWIN FLAME POP',
+    flameTier: 2,
+  },
+  {
+    id: 'v6_38_supercharged',
+    titleTop: 'V6 3.8L',
+    titleBottom: 'SUPERCHARGED',
+    artKey: 'v6_38_supercharged',
+    priceNaira: 0,
+    baseHp: 645,
+    baseNm: 790,
+    redlineRpm: 7300,
+    aspiration: 'SUPERCHARGED V6',
+    soundProfile: 'modern_gt_v6',
+    exhaustDesc: 'BLOWER WHINE & THROATY EXHAUST BARK',
+    flameTier: 2,
+  },
+  {
+    id: 'v8_50_hemi',
+    titleTop: 'V8 5.0L',
+    titleBottom: 'HEMI',
+    artKey: 'v8_50_hemi',
+    priceNaira: 0,
+    baseHp: 715,
+    baseNm: 890,
+    redlineRpm: 6900,
+    aspiration: 'NA / HEMI V8',
+    soundProfile: 'american_v8_muscle',
+    exhaustDesc: 'THUNDEROUS MUSCLE RUMBLE / SHOTGUN POPS',
+    flameTier: 2,
+  },
+  {
+    id: 'v8_40_biturbo',
+    titleTop: 'V8 4.0L',
+    titleBottom: 'BITURBO',
+    artKey: 'v8_40_biturbo',
+    priceNaira: 0,
+    baseHp: 850,
+    baseNm: 1050,
+    redlineRpm: 7400,
+    aspiration: 'TWIN-TURBO V8',
+    soundProfile: 'american_v8_muscle',
+    exhaustDesc: 'DEEP V8 ROAR / LARGE FLAME BURST',
+    flameTier: 3,
+  },
+  {
+    id: 'v10_50_racing',
+    titleTop: 'V10 5.0L',
+    titleBottom: 'RACING',
+    artKey: 'v10_50_racing',
+    priceNaira: 0,
+    baseHp: 930,
+    baseNm: 980,
+    redlineRpm: 8800,
+    aspiration: 'RACING V10',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'F1 V10 SCREAM / TITANIUM FLAME TORCH',
+    flameTier: 3,
+  },
+  {
+    id: 'v10_52_exotic',
+    titleTop: 'V10 5.2L',
+    titleBottom: 'EXOTIC',
+    artKey: 'v10_52_exotic',
+    priceNaira: 0,
+    baseHp: 1040,
+    baseNm: 1120,
+    redlineRpm: 8900,
+    aspiration: 'EXOTIC V10',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'HIGH-PITCH EXOTIC ROAR / MULTI-CRACK FLAME',
+    flameTier: 3,
+  },
+  {
+    id: 'v12_60_twinturbo',
+    titleTop: 'V12 6.0L',
+    titleBottom: 'TWIN-TURBO',
+    artKey: 'v12_60_twinturbo',
+    priceNaira: 0,
+    baseHp: 1220,
+    baseNm: 1380,
+    redlineRpm: 8600,
+    aspiration: 'TWIN-TURBO V12',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'HYPER V12 SYMPHONY / AFTERBURNER FLAMES',
+    flameTier: 3,
+  },
+] as const;
+
+export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
+  {
+    id: 'turbo_1',
+    category: 'turbo',
+    titleTop: 'TURBO',
+    titleBottom: '',
+    artKey: 'turbo_1',
+    priceNaira: 0,
+    patch: { turboTier: 1 },
+    summaryLine: '+110 HP · SINGLE TURBO SPOOL & BOV',
+  },
+  {
+    id: 'turbo_2',
+    category: 'turbo',
+    titleTop: 'TWIN TURBO',
+    titleBottom: '',
+    artKey: 'turbo_2',
+    priceNaira: 0,
+    patch: { turboTier: 2 },
+    summaryLine: '+215 HP · TWIN TURBO & DUAL BOV FLUTTER',
+  },
+  {
+    id: 'turbo_3',
+    category: 'turbo',
+    titleTop: 'TRIPLE',
+    titleBottom: 'TURBO',
+    artKey: 'turbo_3',
+    priceNaira: 0,
+    patch: { turboTier: 3 },
+    summaryLine: '+360 HP · TRIPLE TURBO & EXTREME BOOST',
+  },
+  {
+    id: 'tyre_offroad',
+    category: 'tyre',
+    titleTop: 'OFFROAD',
+    titleBottom: 'TYRE',
+    artKey: 'tyre_offroad',
+    priceNaira: 0,
+    patch: { tyreCompound: 'OFFROAD' },
+    summaryLine: 'ALL-TERRAIN TREAD (+28% GRASS/GRAVEL GRIP)',
+  },
+  {
+    id: 'tyre_touring',
+    category: 'tyre',
+    titleTop: 'TOURING',
+    titleBottom: 'TYRE',
+    artKey: 'tyre_touring',
+    priceNaira: 0,
+    patch: { tyreCompound: 'TOURING' },
+    summaryLine: 'STREET TOURING COMPOUND (BALANCED)',
+  },
+  {
+    id: 'tyre_sport',
+    category: 'tyre',
+    titleTop: 'SPORT',
+    titleBottom: 'TYRE',
+    artKey: 'tyre_sport',
+    priceNaira: 0,
+    patch: { tyreCompound: 'SPORT' },
+    summaryLine: 'HIGH-GRIP SPORT (DRAG COMPOUND)',
+  },
+  {
+    id: 'tyre_semislick',
+    category: 'tyre',
+    titleTop: 'SEMI-SLICK',
+    titleBottom: 'TYRE',
+    artKey: 'tyre_semislick',
+    priceNaira: 0,
+    patch: { tyreCompound: 'SEMI-SLICK' },
+    summaryLine: 'R-COMPOUND TRACK SLICK (+12% LAUNCH GRIP)',
+  },
+  {
+    id: 'exhaust_1',
+    category: 'exhaust',
+    titleTop: 'NEW',
+    titleBottom: 'EXHAUST',
+    artKey: 'exhaust_1',
+    priceNaira: 0,
+    patch: { exhaustTier: 1 },
+    summaryLine: '+42 HP · DEEP VALVED EXHAUST & FLAME POPS',
+  },
+  {
+    id: 'exhaust_2',
+    category: 'exhaust',
+    titleTop: 'RACE',
+    titleBottom: 'EXHAUST',
+    artKey: 'exhaust_2',
+    priceNaira: 0,
+    patch: { exhaustTier: 2 },
+    summaryLine: '+85 HP · TITANIUM STRAIGHT-PIPE & BIG FLAMES',
+  },
+  {
+    id: 'ecu_1',
+    category: 'ecu',
+    titleTop: 'ECU',
+    titleBottom: 'TUNING',
+    artKey: 'ecu_1',
+    priceNaira: 0,
+    patch: { ecuStage: 2, engineStage: 3 },
+    summaryLine: '+165 HP · +400 RPM & STAGE 3 FLAME MAP',
+  },
+  {
+    id: 'brake_1',
+    category: 'brake',
+    titleTop: 'BRAKE',
+    titleBottom: '',
+    artKey: 'brake_1',
+    priceNaira: 0,
+    patch: { brakeTier: 1, brakeForce: 2050 },
+    summaryLine: 'VENTED SPORT ROTORS (2050 FORCE)',
+  },
+  {
+    id: 'brake_2',
+    category: 'brake',
+    titleTop: 'BREMBO',
+    titleBottom: '6-POT',
+    artKey: 'brake_2',
+    priceNaira: 0,
+    patch: { brakeTier: 2, brakeForce: 2450 },
+    summaryLine: 'BREMBO CARBON-CERAMIC 6-POT (2450 FORCE)',
+  },
+  {
+    id: 'intercooler_1',
+    category: 'intercooler',
+    titleTop: 'INTERCOOLER',
+    titleBottom: '',
+    artKey: 'intercooler_1',
+    priceNaira: 0,
+    patch: { intercoolerTier: 1 },
+    summaryLine: '+68 HP · FRONT-MOUNT CHARGE COOLER',
+  },
+  {
+    id: 'gearbox_1',
+    category: 'gearbox',
+    titleTop: 'RACING',
+    titleBottom: 'GEARBOX',
+    artKey: 'gearbox_1',
+    priceNaira: 0,
+    patch: { gearboxTier: 1, shiftTimeSec: 0.11 },
+    summaryLine: '0.110S SEQUENTIAL RACING SHIFTS',
+  },
+] as const;
 
 export type VinylPlacementSide = 'side_both' | 'top' | 'front' | 'rear';
 export type DecalFontFamily = 'Arial' | 'Impact' | 'Oswald' | 'Racing' | 'Monospace';
@@ -32,6 +358,13 @@ export interface VehicleVinylLayer {
 }
 
 export interface VehicleUpgradeConfig {
+  engineId: EngineSwapId;
+  turboTier: 0 | 1 | 2 | 3;
+  exhaustTier: 0 | 1 | 2;
+  ecuStage: 0 | 1 | 2;
+  brakeTier: 0 | 1 | 2;
+  intercoolerTier: 0 | 1;
+  gearboxTier: 0 | 1;
   engineStage: 0 | 1 | 2 | 3;
   engineHeightMm: number;
   gearCount: number;
@@ -272,13 +605,13 @@ export function resolveEngineProfileForVehicle(input?: {
     return 'bmw_m2_cs_s58_i6';
   }
 
-  // Exotic V10 / V12 / flat-plane supercars (including NSX)
-  if (/nsx|ferrari|lambo|lamborghini|huracan|aventador|gallardo|mclaren|porsche|gt3|gt2|carrera|audi[\s_-]*r8|\br8\b|\blfa\b|pagani|bugatti|koenigsegg|aston|laferrari|458|720s|v10|v12/.test(haystack)) {
+  // Exotic V10 / V12 / flat-plane V8 supercars (McLaren, Ferrari, Lamborghini, Porsche GT, NSX, R8, Pagani, Bugatti)
+  if (/nsx|ferrari|lambo|lamborghini|huracan|aventador|gallardo|mclaren|720s|765lt|750s|600lt|570s|artura|\bp1\b|senna|porsche|gt3|gt2|carrera|audi[\s_-]*r8|\br8\b|\blfa\b|pagani|bugatti|koenigsegg|aston|laferrari|458|488|f8|sf90|v10|v12/.test(haystack)) {
     return 'exotic_v10_supercar';
   }
 
-  // American V8 muscle cars, trucks & AMG V8s
-  if (/mustang|camaro|corvette|challenger|charger|hellcat|demon|zl1|gt350|gt500|shelby|chevy|chevrolet|dodge|ram[\s_-]|ford[\s_-]*f|pickup|ls3|hemi|viper|cts-?v|trackhawk|\bv8\b/.test(haystack)) {
+  // American V8 muscle cars, trucks & Mercedes-AMG V8s
+  if (/mustang|camaro|corvette|challenger|charger|hellcat|demon|redeye|scat[\s_-]*pack|zl1|gt350|gt500|shelby|chevy|chevrolet|dodge|ram[\s_-]|ford[\s_-]*f|pickup|ls3|hemi|viper|cts-?v|trackhawk|amg|mercedes|benz|c63|e63|g63|gt63|black[\s_-]*series|\bv8\b/.test(haystack)) {
     return 'american_v8_muscle';
   }
 
@@ -287,8 +620,8 @@ export function resolveEngineProfileForVehicle(input?: {
     return 'honda_k20a_i4';
   }
 
-  // Sport 4-cyl turbo hot hatches & JDM 4-bangers
-  if (/golf|gti|focus[\s_-]*rs|veloster|wrx|sti|subaru|evo|lancer|brz|gt86|toyota[\s_-]*86|fr-?s|miata|mx-?5|\bi4\b|2\.0t/.test(haystack)) {
+  // Sport 4-cyl turbo hot hatches & JDM 4-bangers (including A45 AMG)
+  if (/golf|gti|a45|cla45|focus[\s_-]*rs|veloster|wrx|sti|subaru|evo|lancer|brz|gt86|toyota[\s_-]*86|fr-?s|miata|mx-?5|\bi4\b|2\.0t/.test(haystack)) {
     return 'turbo_i4_sport';
   }
 
@@ -299,6 +632,468 @@ export function resolveEngineProfileForVehicle(input?: {
 
   // Default for all 2020+ / uploaded / non-BMW cars: modern Twin-Turbo V6 GT (never BMW)
   return 'modern_gt_v6';
+}
+
+export interface RealWorldCarSpecEstimate {
+  brand: string;
+  horsepower: number;
+  torqueNm: number;
+  redlineRpm: number;
+  topSpeedKmh: number;
+  zeroToHundredSec: number;
+  weightKg: number;
+  drivetrain: 'RWD' | 'FWD' | 'AWD';
+  aspiration: string;
+  vehicleClass: string;
+  gears: number;
+  engineProfile: EngineSoundProfile;
+}
+
+/**
+ * Resolves authentic factory specifications for real-world car brands and trims
+ * (Dodge, Mercedes-Benz/AMG, McLaren, BMW, Honda, Lamborghini, Ferrari, Porsche, Nissan, Ford, Chevrolet).
+ */
+export function resolveRealWorldCarSpecs(input: {
+  name?: string;
+  brand?: string;
+  modelUrl?: string;
+  horsepower?: number;
+  weightKg?: number;
+  drivetrain?: 'RWD' | 'FWD' | 'AWD';
+  engineProfile?: EngineSoundProfile;
+}): RealWorldCarSpecEstimate {
+  const haystack = `${input.brand ?? ''} ${input.name ?? ''} ${input.modelUrl ?? ''}`.toLowerCase();
+
+  let brand = input.brand?.trim() || '';
+  let horsepower = input.horsepower && input.horsepower > 60 ? input.horsepower : 0;
+  let torqueNm = 0;
+  let redlineRpm = 0;
+  let topSpeedKmh = 0;
+  let zeroToHundredSec = 0;
+  let weightKg = input.weightKg && input.weightKg > 600 ? input.weightKg : 0;
+  let drivetrain: 'RWD' | 'FWD' | 'AWD' | undefined = input.drivetrain;
+  let aspiration = '';
+  let vehicleClass = '';
+  let gears = 8;
+
+  // 1. DODGE
+  if (/dodge|charger|challenger|hellcat|demon|redeye|viper|trackhawk|durango/.test(haystack)) {
+    brand = brand || 'Dodge';
+    if (/demon[\s_-]*170/.test(haystack)) {
+      horsepower ||= 1025;
+      torqueNm = 1281;
+      redlineRpm = 6500;
+      topSpeedKmh = 346;
+      zeroToHundredSec = 1.7;
+      weightKg ||= 1939;
+      drivetrain ||= 'RWD';
+      aspiration = 'SUPERCHARGED 6.2L V8';
+      vehicleClass = 'S+';
+    } else if (/redeye|jailbreak|super[\s_-]*stock/.test(haystack)) {
+      horsepower ||= 797;
+      torqueNm = 959;
+      redlineRpm = 6500;
+      topSpeedKmh = 327;
+      zeroToHundredSec = 3.4;
+      weightKg ||= 2020;
+      drivetrain ||= 'RWD';
+      aspiration = 'SUPERCHARGED HEMI V8';
+      vehicleClass = 'S+';
+    } else if (/hellcat|srt/.test(haystack)) {
+      horsepower ||= 717;
+      torqueNm = 889;
+      redlineRpm = 6400;
+      topSpeedKmh = 320;
+      zeroToHundredSec = 3.6;
+      weightKg ||= 2010;
+      drivetrain ||= 'RWD';
+      aspiration = 'SUPERCHARGED 6.2L HEMI';
+      vehicleClass = 'S+';
+    } else if (/viper/.test(haystack)) {
+      horsepower ||= 645;
+      torqueNm = 813;
+      redlineRpm = 6400;
+      topSpeedKmh = 332;
+      zeroToHundredSec = 3.3;
+      weightKg ||= 1521;
+      drivetrain ||= 'RWD';
+      aspiration = 'NA 8.4L V10';
+      vehicleClass = 'S';
+      gears = 6;
+    } else {
+      horsepower ||= 485;
+      torqueNm = 644;
+      redlineRpm = 6400;
+      topSpeedKmh = 282;
+      zeroToHundredSec = 4.2;
+      weightKg ||= 1940;
+      drivetrain ||= 'RWD';
+      aspiration = 'NA 6.4L HEMI V8';
+      vehicleClass = 'S';
+    }
+  }
+  // 2. MERCEDES-BENZ / AMG
+  else if (/mercedes|benz|\bamg\b|gt[\s_-]*black|gt[\s_-]*63|c63|e63|g63|s63|sls|a45/.test(haystack)) {
+    brand = brand || 'Mercedes-AMG';
+    if (/black[\s_-]*series|gt[\s_-]*r/.test(haystack)) {
+      horsepower ||= 720;
+      torqueNm = 800;
+      redlineRpm = 7200;
+      topSpeedKmh = 325;
+      zeroToHundredSec = 3.1;
+      weightKg ||= 1540;
+      drivetrain ||= 'RWD';
+      aspiration = 'BI-TURBO 4.0L V8';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else if (/gt[\s_-]*63|e63|s63/.test(haystack)) {
+      horsepower ||= 630;
+      torqueNm = 900;
+      redlineRpm = 7000;
+      topSpeedKmh = 315;
+      zeroToHundredSec = 3.1;
+      weightKg ||= 2040;
+      drivetrain ||= 'AWD';
+      aspiration = 'BI-TURBO 4.0L V8';
+      vehicleClass = 'S';
+      gears = 9;
+    } else if (/a45|cla45/.test(haystack)) {
+      horsepower ||= 416;
+      torqueNm = 500;
+      redlineRpm = 7200;
+      topSpeedKmh = 270;
+      zeroToHundredSec = 3.9;
+      weightKg ||= 1635;
+      drivetrain ||= 'AWD';
+      aspiration = 'TWIN-SCROLL TURBO I4';
+      vehicleClass = 'T3';
+      gears = 8;
+    } else {
+      horsepower ||= 577;
+      torqueNm = 850;
+      redlineRpm = 7000;
+      topSpeedKmh = 304;
+      zeroToHundredSec = 3.6;
+      weightKg ||= 1780;
+      drivetrain ||= 'RWD';
+      aspiration = 'BI-TURBO V8';
+      vehicleClass = 'S';
+    }
+  }
+  // 3. McLAREN
+  else if (/mclaren|765lt|750s|720s|600lt|570s|artura|\bp1\b|senna/.test(haystack)) {
+    brand = brand || 'McLaren';
+    if (/\bp1\b|speedtail/.test(haystack)) {
+      horsepower ||= 903;
+      torqueNm = 900;
+      redlineRpm = 8500;
+      topSpeedKmh = 350;
+      zeroToHundredSec = 2.8;
+      weightKg ||= 1395;
+      drivetrain ||= 'RWD';
+      aspiration = 'HYBRID TWIN-TURBO V8';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else if (/765lt|senna/.test(haystack)) {
+      horsepower ||= 789;
+      torqueNm = 800;
+      redlineRpm = 8500;
+      topSpeedKmh = 335;
+      zeroToHundredSec = 2.7;
+      weightKg ||= 1339;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN-TURBO 4.0L V8';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else if (/750s/.test(haystack)) {
+      horsepower ||= 740;
+      torqueNm = 800;
+      redlineRpm = 8500;
+      topSpeedKmh = 332;
+      zeroToHundredSec = 2.8;
+      weightKg ||= 1389;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN-TURBO 4.0L V8';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else if (/720s/.test(haystack)) {
+      horsepower ||= 710;
+      torqueNm = 770;
+      redlineRpm = 8500;
+      topSpeedKmh = 341;
+      zeroToHundredSec = 2.9;
+      weightKg ||= 1419;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN-TURBO 4.0L V8';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else {
+      horsepower ||= 592;
+      torqueNm = 620;
+      redlineRpm = 8500;
+      topSpeedKmh = 328;
+      zeroToHundredSec = 2.9;
+      weightKg ||= 1356;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN-TURBO 3.8L V8';
+      vehicleClass = 'S';
+      gears = 7;
+    }
+  }
+  // 4. LAMBORGHINI
+  else if (/lamborghini|lambo|huracan|aventador|revuelto|svj|urus/.test(haystack)) {
+    brand = brand || 'Lamborghini';
+    if (/revuelto|aventador|svj/.test(haystack)) {
+      horsepower ||= /revuelto/.test(haystack) ? 1001 : 770;
+      torqueNm = 720;
+      redlineRpm = 8700;
+      topSpeedKmh = 350;
+      zeroToHundredSec = 2.7;
+      weightKg ||= 1550;
+      drivetrain ||= 'AWD';
+      aspiration = 'NA 6.5L V12';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else {
+      horsepower ||= 631;
+      torqueNm = 600;
+      redlineRpm = 8500;
+      topSpeedKmh = 325;
+      zeroToHundredSec = 2.9;
+      weightKg ||= 1422;
+      drivetrain ||= 'AWD';
+      aspiration = 'NA 5.2L V10';
+      vehicleClass = 'S';
+      gears = 7;
+    }
+  }
+  // 5. FERRARI
+  else if (/ferrari|sf90|laferrari|488|f8|458|812|296/.test(haystack)) {
+    brand = brand || 'Ferrari';
+    if (/sf90|laferrari/.test(haystack)) {
+      horsepower ||= 986;
+      torqueNm = 800;
+      redlineRpm = 8500;
+      topSpeedKmh = 340;
+      zeroToHundredSec = 2.5;
+      weightKg ||= 1570;
+      drivetrain ||= 'AWD';
+      aspiration = 'HYBRID TWIN-TURBO V8';
+      vehicleClass = 'S+';
+    } else if (/812/.test(haystack)) {
+      horsepower ||= 789;
+      torqueNm = 718;
+      redlineRpm = 8900;
+      topSpeedKmh = 340;
+      zeroToHundredSec = 2.9;
+      weightKg ||= 1630;
+      drivetrain ||= 'RWD';
+      aspiration = 'NA 6.5L V12';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else {
+      horsepower ||= 710;
+      torqueNm = 770;
+      redlineRpm = 8000;
+      topSpeedKmh = 340;
+      zeroToHundredSec = 2.9;
+      weightKg ||= 1435;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN-TURBO 3.9L V8';
+      vehicleClass = 'S+';
+      gears = 7;
+    }
+  }
+  // 6. PORSCHE
+  else if (/porsche|gt3|gt2|911|carrera|taycan/.test(haystack)) {
+    brand = brand || 'Porsche';
+    if (/gt2/.test(haystack)) {
+      horsepower ||= 700;
+      torqueNm = 750;
+      redlineRpm = 7200;
+      topSpeedKmh = 340;
+      zeroToHundredSec = 2.8;
+      weightKg ||= 1470;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN-TURBO FLAT-6';
+      vehicleClass = 'S+';
+      gears = 7;
+    } else {
+      horsepower ||= 518;
+      torqueNm = 465;
+      redlineRpm = 9000;
+      topSpeedKmh = 318;
+      zeroToHundredSec = 3.2;
+      weightKg ||= 1450;
+      drivetrain ||= 'RWD';
+      aspiration = 'NA 4.0L FLAT-6';
+      vehicleClass = 'S';
+      gears = 7;
+    }
+  }
+  // 7. BMW
+  else if (/\bbmw\b|m2|m3|m4|m5|m8/.test(haystack)) {
+    brand = brand || 'BMW';
+    if (/m5|m8/.test(haystack)) {
+      horsepower ||= 627;
+      torqueNm = 750;
+      redlineRpm = 7200;
+      topSpeedKmh = 305;
+      zeroToHundredSec = 3.0;
+      weightKg ||= 1825;
+      drivetrain ||= 'AWD';
+      aspiration = 'TWIN-TURBO 4.4L V8';
+      vehicleClass = 'S';
+    } else {
+      horsepower ||= 523;
+      torqueNm = 650;
+      redlineRpm = 7200;
+      topSpeedKmh = 302;
+      zeroToHundredSec = 3.7;
+      weightKg ||= 1700;
+      drivetrain ||= 'RWD';
+      aspiration = 'TWIN TURBO';
+      vehicleClass = 'S';
+    }
+  }
+  // 8. HONDA
+  else if (/honda|civic|type[_\s-]*r|fd2|fk8|fl5|nsx|s2000/.test(haystack)) {
+    brand = brand || 'Honda';
+    if (/nsx/.test(haystack)) {
+      horsepower ||= 600;
+      torqueNm = 667;
+      redlineRpm = 7500;
+      topSpeedKmh = 308;
+      zeroToHundredSec = 2.9;
+      weightKg ||= 1725;
+      drivetrain ||= 'AWD';
+      aspiration = 'HYBRID TWIN-TURBO V6';
+      vehicleClass = 'S';
+    } else if (/fk8|fl5|202[0-9]/.test(haystack)) {
+      horsepower ||= 315;
+      torqueNm = 420;
+      redlineRpm = 7000;
+      topSpeedKmh = 275;
+      zeroToHundredSec = 4.9;
+      weightKg ||= 1430;
+      drivetrain ||= 'FWD';
+      aspiration = 'VTEC TURBO I4';
+      vehicleClass = 'T3';
+      gears = 6;
+    } else {
+      horsepower ||= 255;
+      torqueNm = 235;
+      redlineRpm = 8600;
+      topSpeedKmh = 262;
+      zeroToHundredSec = 5.5;
+      weightKg ||= 1270;
+      drivetrain ||= 'FWD';
+      aspiration = 'NA i-VTEC';
+      vehicleClass = 'T2';
+      gears = 6;
+    }
+  }
+  // 9. NISSAN / FORD / CHEVROLET / AUDI / BUGATTI
+  else if (/gtr|gt-r|nissan|skyline|370z|400z/.test(haystack)) {
+    brand = brand || 'Nissan';
+    horsepower ||= /nismo/.test(haystack) ? 600 : 565;
+    torqueNm = 633;
+    redlineRpm = 7100;
+    topSpeedKmh = 315;
+    zeroToHundredSec = 2.9;
+    weightKg ||= 1752;
+    drivetrain ||= 'AWD';
+    aspiration = 'TWIN-TURBO 3.8L V6';
+    vehicleClass = 'S';
+    gears = 6;
+  } else if (/mustang|gt500|ford[\s_-]*gt/.test(haystack)) {
+    brand = brand || 'Ford';
+    horsepower ||= /gt500/.test(haystack) ? 760 : /ford[\s_-]*gt/.test(haystack) ? 660 : 480;
+    torqueNm = horsepower >= 700 ? 847 : 562;
+    redlineRpm = 7500;
+    topSpeedKmh = horsepower >= 660 ? 330 : 280;
+    zeroToHundredSec = horsepower >= 660 ? 3.2 : 4.2;
+    weightKg ||= 1710;
+    drivetrain ||= 'RWD';
+    aspiration = horsepower >= 700 ? 'SUPERCHARGED V8' : 'NA 5.0L COYOTE V8';
+    vehicleClass = horsepower >= 650 ? 'S+' : 'S';
+  } else if (/corvette|camaro|zl1|z06|chevy|chevrolet/.test(haystack)) {
+    brand = brand || 'Chevrolet';
+    horsepower ||= /z06|zr1/.test(haystack) ? 670 : /zl1/.test(haystack) ? 650 : 495;
+    torqueNm = /zl1/.test(haystack) ? 881 : 637;
+    redlineRpm = /z06/.test(haystack) ? 8600 : 6600;
+    topSpeedKmh = 315;
+    zeroToHundredSec = 3.0;
+    weightKg ||= 1650;
+    drivetrain ||= 'RWD';
+    aspiration = /zl1/.test(haystack) ? 'SUPERCHARGED LT4 V8' : 'NA V8';
+    vehicleClass = horsepower >= 650 ? 'S+' : 'S';
+  } else if (/bugatti|chiron|veyron|koenigsegg|jesko|agera|pagani/.test(haystack)) {
+    brand = brand || (/pagani/.test(haystack) ? 'Pagani' : /koenigsegg/.test(haystack) ? 'Koenigsegg' : 'Bugatti');
+    horsepower ||= 1479;
+    torqueNm = 1600;
+    redlineRpm = 8500;
+    topSpeedKmh = 420;
+    zeroToHundredSec = 2.4;
+    weightKg ||= 1995;
+    drivetrain ||= 'AWD';
+    aspiration = 'QUAD-TURBO W16';
+    vehicleClass = 'S+';
+    gears = 7;
+  }
+
+  const engineProfile = resolveEngineProfileForVehicle({
+    name: input.name,
+    brand,
+    modelUrl: input.modelUrl,
+    horsepower: horsepower || undefined,
+    engineProfile: input.engineProfile,
+  });
+  const pack = ENGINE_SOUND_PACKS[engineProfile];
+
+  if (!horsepower) {
+    horsepower =
+      engineProfile === 'exotic_v10_supercar'
+        ? 680
+        : engineProfile === 'american_v8_muscle'
+          ? 560
+          : engineProfile === 'honda_k20a_i4'
+            ? 255
+            : engineProfile === 'turbo_i4_sport'
+              ? 320
+              : 480;
+  }
+  torqueNm ||= Math.round(horsepower * 1.18);
+  redlineRpm ||= pack.redlineRpm;
+  weightKg ||= engineProfile === 'honda_k20a_i4' ? 1290 : engineProfile === 'american_v8_muscle' ? 1760 : 1580;
+  drivetrain ||= engineProfile === 'honda_k20a_i4' ? 'FWD' : engineProfile === 'exotic_v10_supercar' ? 'AWD' : 'RWD';
+  topSpeedKmh ||= horsepower >= 750 ? 342 : horsepower >= 620 ? 326 : horsepower >= 500 ? 302 : horsepower >= 360 ? 284 : 262;
+  zeroToHundredSec ||= horsepower >= 750 ? 2.8 : horsepower >= 600 ? 3.1 : horsepower >= 500 ? 3.7 : 4.8;
+  aspiration ||=
+    engineProfile === 'exotic_v10_supercar'
+      ? 'NA V10'
+      : engineProfile === 'american_v8_muscle'
+        ? 'MUSCLE V8'
+        : engineProfile === 'honda_k20a_i4'
+          ? 'NA i-VTEC'
+          : 'TWIN TURBO';
+  vehicleClass ||= horsepower >= 650 ? 'S+' : horsepower >= 500 ? 'S' : horsepower >= 320 ? 'T3' : 'T2';
+  brand ||= engineProfile === 'honda_k20a_i4' ? 'Honda' : engineProfile === 'american_v8_muscle' ? 'Muscle' : engineProfile === 'exotic_v10_supercar' ? 'Supercar' : 'GT';
+
+  return {
+    brand,
+    horsepower,
+    torqueNm,
+    redlineRpm,
+    topSpeedKmh,
+    zeroToHundredSec,
+    weightKg,
+    drivetrain,
+    aspiration,
+    vehicleClass,
+    gears,
+    engineProfile,
+  };
 }
 
 export const BMW_M2_CS_REMOTE_URL =
@@ -670,81 +1465,48 @@ export function addCustomVehicleByUrl(input: {
       .replace(/[_-]+/g, ' ')
       .trim() || 'Custom Car';
   const name = input.name?.trim() || rawSlug;
-  const resolvedProfile = resolveEngineProfileForVehicle({
+  const realSpecs = resolveRealWorldCarSpecs({
     name,
     brand: input.brand,
     modelUrl: trimmedUrl,
     horsepower: input.horsepower,
+    weightKg: input.weightKg,
+    drivetrain: input.drivetrain,
     engineProfile: input.engineProfile,
   });
-  const isHonda =
-    resolvedProfile === 'honda_k20a_i4' ||
-    /honda|civic|type[_\s-]*r|integra|s2000/.test(`${name} ${input.brand ?? ''} ${trimmedUrl}`.toLowerCase());
-  const isTurboI4 = resolvedProfile === 'turbo_i4_sport';
-  const isV8 = resolvedProfile === 'american_v8_muscle';
-  const isExotic = resolvedProfile === 'exotic_v10_supercar';
-  const brand =
-    input.brand?.trim() ||
-    (isHonda
-      ? 'Honda'
-      : isV8
-        ? 'V8 Muscle'
-        : isExotic
-          ? 'Supercar'
-          : isTurboI4
-            ? 'Sport'
-            : 'GT');
-  const pack = ENGINE_SOUND_PACKS[resolvedProfile];
-  const drivetrain = input.drivetrain ?? (isHonda ? 'FWD' : isExotic ? 'AWD' : 'RWD');
-  const hp =
-    input.horsepower && input.horsepower > 60
-      ? input.horsepower
-      : isHonda && !isTurboI4
-        ? (/fk8|fl5|turbo|202[0-9]|2030/.test(`${name} ${input.brand ?? ''} ${trimmedUrl}`.toLowerCase()) ? 315 : 255)
-        : isTurboI4
-          ? 320
-          : isV8
-            ? 560
-            : isExotic
-              ? 680
-              : 480;
-  const weightKg =
-    input.weightKg && input.weightKg > 600
-      ? input.weightKg
-      : isHonda
-        ? 1290
-        : isV8
-          ? 1760
-          : isExotic
-            ? 1450
-            : 1620;
-  const topSpeedKmh = hp >= 620 ? 332 : hp >= 500 ? 302 : hp >= 360 ? 284 : 262;
-  const zeroToHundredSec = hp >= 600 ? 3.1 : hp >= 500 ? 3.7 : hp >= 360 ? 4.3 : 5.4;
+  const isHonda = realSpecs.engineProfile === 'honda_k20a_i4';
+  const pack = ENGINE_SOUND_PACKS[realSpecs.engineProfile];
 
   const id = `custom_${Date.now().toString(36)}`;
   const spec: GarageVehicleSpec = {
     id,
     name,
-    brand,
+    brand: realSpecs.brand,
     modelUrl: trimmedUrl,
     priceCash: 0,
     priceCoins: 0,
-    horsepower: hp,
-    weightKg,
-    drivetrain,
+    horsepower: realSpecs.horsepower,
+    weightKg: realSpecs.weightKg,
+    drivetrain: realSpecs.drivetrain,
+    vehicleClass: realSpecs.vehicleClass,
+    torqueNm: realSpecs.torqueNm,
+    aspiration: realSpecs.aspiration,
+    brakeForce: 1400,
+    shiftTimeSec: 0.18,
+    tyreType: 'SPORT',
     isCustomLink: true,
     physics: {
-      engineProfile: resolvedProfile,
+      engineProfile: realSpecs.engineProfile,
       audioClips: pack.clips,
-      horsepower: hp,
-      weightKg,
-      topSpeedKmh,
-      zeroToHundredSec,
-      redlineRpm: pack.redlineRpm,
+      horsepower: realSpecs.horsepower,
+      weightKg: realSpecs.weightKg,
+      topSpeedKmh: realSpecs.topSpeedKmh,
+      zeroToHundredSec: realSpecs.zeroToHundredSec,
+      redlineRpm: realSpecs.redlineRpm,
       idleRpm: pack.idleRpm,
-      drivetrain,
+      drivetrain: realSpecs.drivetrain,
       maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: isHonda && !isTurboI4 ? 6 : 8,
+      gears: realSpecs.gears,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
@@ -848,6 +1610,13 @@ export function removeOwnedVehicle(id: string): void {
 
 export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
   return {
+    engineId: 'stock',
+    turboTier: 0,
+    exhaustTier: 0,
+    ecuStage: 0,
+    brakeTier: 0,
+    intercoolerTier: 0,
+    gearboxTier: 0,
     engineStage: 0,
     engineHeightMm: 0,
     gearCount: car.physics.gears ?? 8,
@@ -901,6 +1670,17 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
   return {
     ...defaults,
     ...saved,
+    engineId:
+      typeof saved.engineId === 'string' &&
+      (saved.engineId === 'stock' || ENGINE_SWAP_CATALOG.some((e) => e.id === saved.engineId))
+        ? saved.engineId
+        : 'stock',
+    turboTier: (safeNum(saved.turboTier, defaults.turboTier, 0, 3) as 0 | 1 | 2 | 3),
+    exhaustTier: (safeNum(saved.exhaustTier, defaults.exhaustTier, 0, 2) as 0 | 1 | 2),
+    ecuStage: (safeNum(saved.ecuStage, defaults.ecuStage, 0, 2) as 0 | 1 | 2),
+    brakeTier: (safeNum(saved.brakeTier, defaults.brakeTier, 0, 2) as 0 | 1 | 2),
+    intercoolerTier: (safeNum(saved.intercoolerTier, defaults.intercoolerTier, 0, 1) as 0 | 1),
+    gearboxTier: (safeNum(saved.gearboxTier, defaults.gearboxTier, 0, 1) as 0 | 1),
     gearRatios: savedRatios,
     vinyls: savedVinyls,
     exteriorPaintHex: typeof saved.exteriorPaintHex === 'string' ? saved.exteriorPaintHex : '',
@@ -924,21 +1704,69 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
   };
 }
 
-export function getEffectiveVehicleSpecs(car: GarageVehicleSpec) {
-  const upg = getVehicleUpgradeConfig(car);
-  const stageBonusHp = upg.engineStage * 55;
-  const stageBonusNm = upg.engineStage * 72;
-  const baseTorque = car.torqueNm ?? 650;
-  const hp = car.horsepower + stageBonusHp;
-  const torqueNm = baseTorque + stageBonusNm;
-  const maxRpm = car.physics.redlineRpm + upg.engineStage * 200;
+export function getEffectiveVehicleSpecs(
+  car: GarageVehicleSpec,
+  previewOverride?: Partial<VehicleUpgradeConfig>,
+) {
+  const baseUpg = getVehicleUpgradeConfig(car);
+  const upg: VehicleUpgradeConfig = previewOverride ? { ...baseUpg, ...previewOverride } : baseUpg;
+
+  const swapMeta =
+    upg.engineId !== 'stock'
+      ? ENGINE_SWAP_CATALOG.find((e) => e.id === upg.engineId) ?? null
+      : null;
+
+  const carReal = resolveRealWorldCarSpecs({
+    name: car.name,
+    brand: car.brand,
+    modelUrl: car.modelUrl,
+    horsepower: car.horsepower,
+    weightKg: car.weightKg,
+    drivetrain: car.drivetrain,
+    engineProfile: car.physics.engineProfile,
+  });
+
+  const baseHp = swapMeta ? Math.max(swapMeta.baseHp, car.horsepower) : car.horsepower;
+  const baseNm = swapMeta ? Math.max(swapMeta.baseNm, car.torqueNm ?? carReal.torqueNm) : (car.torqueNm ?? carReal.torqueNm);
+  const baseRpm = swapMeta ? swapMeta.redlineRpm : car.physics.redlineRpm;
+
+  const turboHp = upg.turboTier === 3 ? 360 : upg.turboTier === 2 ? 215 : upg.turboTier === 1 ? 110 : 0;
+  const turboNm = upg.turboTier === 3 ? 410 : upg.turboTier === 2 ? 250 : upg.turboTier === 1 ? 130 : 0;
+  const exhaustHp = upg.exhaustTier === 2 ? 85 : upg.exhaustTier === 1 ? 42 : 0;
+  const exhaustNm = upg.exhaustTier === 2 ? 92 : upg.exhaustTier === 1 ? 48 : 0;
+  const ecuHp = upg.ecuStage >= 2 ? 165 : upg.ecuStage === 1 ? 90 : upg.engineStage * 55;
+  const ecuNm = upg.ecuStage >= 2 ? 195 : upg.ecuStage === 1 ? 110 : upg.engineStage * 72;
+  const intercoolerHp = upg.intercoolerTier >= 1 ? 68 : 0;
+  const intercoolerNm = upg.intercoolerTier >= 1 ? 82 : 0;
+
+  const hp = Math.round(baseHp + turboHp + exhaustHp + ecuHp + intercoolerHp);
+  const torqueNm = Math.round(baseNm + turboNm + exhaustNm + ecuNm + intercoolerNm);
+  const maxRpm = Math.round(
+    baseRpm + (upg.ecuStage >= 2 ? 400 : upg.ecuStage === 1 ? 200 : upg.engineStage * 200),
+  );
+
+  const stockSpeed = car.physics.topSpeedKmh || carReal.topSpeedKmh;
+  const powerRatio = hp / Math.max(120, car.horsepower);
+  const topSpeedKmh = Math.round(
+    clampNum(stockSpeed * Math.pow(powerRatio, 0.24) + upg.exhaustTier * 4 + upg.turboTier * 6, 220, 445),
+  );
+  const zeroToHundredSec = Number(
+    clampNum((car.physics.zeroToHundredSec || carReal.zeroToHundredSec) / Math.pow(powerRatio, 0.32), 1.6, 8.5).toFixed(1),
+  );
+
   const avgTravelDelta =
     ((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5 - DEFAULT_TRAVEL_M);
   const dragCoeff = Number(
     clampNum((car.dragCoeff ?? 0.34) + avgTravelDelta * 0.08, 0.28, 0.42).toFixed(4),
   );
   const tyreGripBonus =
-    upg.tyreCompound === 'SEMI-SLICK' ? 100 : upg.tyreCompound === 'SPORT' ? 100 : 94;
+    upg.tyreCompound === 'SEMI-SLICK'
+      ? 100
+      : upg.tyreCompound === 'SPORT'
+        ? 100
+        : upg.tyreCompound === 'OFFROAD'
+          ? 96
+          : 94;
   const camberFrontPenalty = Math.max(0, Math.abs(upg.camberFront) - 3.5) * 0.9;
   const camberRearPenalty = Math.max(0, Math.abs(upg.camberRear) - 3.5) * 0.9;
   const frontBiasPct = Math.round(upg.cogLongitudinal * 100);
@@ -950,32 +1778,107 @@ export function getEffectiveVehicleSpecs(car: GarageVehicleSpec) {
     80,
     Math.min(100, Math.round(tyreGripBonus - Math.max(0, frontBiasPct - 52) * 0.2 - camberRearPenalty)),
   );
+
+  const brakeForce =
+    upg.brakeTier >= 2 ? 2450 : upg.brakeTier === 1 ? 2050 : upg.brakeForce;
+  const brakeDesc =
+    brakeForce >= 2400
+      ? `BREMBO 6-POT (${brakeForce})`
+      : brakeForce >= 2000
+        ? `SPORT VENTED (${brakeForce})`
+        : `${brakeForce}`;
+
+  const shiftTimeSec = upg.gearboxTier >= 1 ? Math.min(upg.shiftTimeSec, 0.11) : upg.shiftTimeSec;
+  const shiftDesc =
+    shiftTimeSec <= 0.12
+      ? `${shiftTimeSec.toFixed(3)}S (RACING)`
+      : `${shiftTimeSec.toFixed(3)}S`;
+
   const vehicleClass =
-    hp >= 650 ? 'S+' : hp >= 500 ? (car.vehicleClass ?? 'S') : hp >= 320 ? 'T3' : 'T2';
+    hp >= 800
+      ? 'S+ / T4'
+      : hp >= 650
+        ? 'S+'
+        : hp >= 500
+          ? (car.vehicleClass ?? 'S')
+          : hp >= 320
+            ? 'T3'
+            : 'T2';
+
   const cgHeightM = clampNum(
     0.34 + upg.cogHeight * 0.32 + upg.engineHeightMm * 0.0005,
     0.32,
     0.72,
   );
 
+  const aspiration =
+    upg.turboTier === 3
+      ? 'TRIPLE TURBO'
+      : upg.turboTier === 2
+        ? 'TWIN TURBO'
+        : upg.turboTier === 1
+          ? 'TURBOCHARGED'
+          : swapMeta
+            ? swapMeta.aspiration
+            : upg.engineStage >= 2
+              ? 'HIGH BOOST TURBO'
+              : (car.aspiration ?? carReal.aspiration);
+
+  const engineSoundProfile: EngineSoundProfile = swapMeta
+    ? swapMeta.soundProfile
+    : car.physics.engineProfile;
+
+  const dynamicExhaustDesc =
+    upg.exhaustTier >= 2
+      ? 'TITANIUM RACE / LARGE FLAME BURST'
+      : upg.exhaustTier === 1
+        ? 'DEEP VALVED ROAR / CRACKLE POP'
+        : swapMeta
+          ? swapMeta.exhaustDesc
+          : upg.ecuStage >= 2
+            ? 'STAGE 3 CRACKLE / FLAME POP MAP'
+            : 'FACTORY SPORT EXHAUST';
+
+  const exhaustFlameIntensity = clampNum(
+    1.0 + upg.exhaustTier * 0.35 + upg.turboTier * 0.18 + (upg.ecuStage >= 2 ? 0.35 : 0) + ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
+    1.0,
+    2.4,
+  );
+
+  const tyreDesc =
+    upg.tyreCompound === 'SPORT'
+      ? 'SPORT (DRAG COMPOUND)'
+      : upg.tyreCompound === 'SEMI-SLICK'
+        ? 'SEMI-SLICK (R-COMPOUND)'
+        : upg.tyreCompound === 'OFFROAD'
+          ? 'OFFROAD (ALL-TERRAIN)'
+          : 'TOURING (STREET)';
+
   return {
     upgrade: upg,
     horsepower: hp,
     torqueNm,
     maxRpm,
+    topSpeedKmh,
+    zeroToHundredSec,
     tyreType: upg.tyreCompound,
+    tyreDesc,
     gears: upg.gearCount,
     dragCoeff,
     drivetrain: car.drivetrain,
-    brakeForce: upg.brakeForce,
-    shiftTimeSec: upg.shiftTimeSec,
-    aspiration:
-      upg.engineStage >= 2 ? 'HIGH BOOST TURBO' : (car.aspiration ?? 'TWIN TURBO'),
+    brakeForce,
+    brakeDesc,
+    shiftTimeSec,
+    shiftDesc,
+    aspiration,
     vehicleClass,
     mileageKm: car.mileageKm ?? 0.0,
     frontGrip,
     rearGrip,
     cgHeightM,
+    engineSoundProfile,
+    dynamicExhaustDesc,
+    exhaustFlameIntensity,
   };
 }
 
@@ -1006,7 +1909,15 @@ export function updateVehicleUpgrade(
 
 export function resetVehicleUpgradeCategory(
   car: GarageVehicleSpec,
-  category: 'suspension' | 'cog' | 'gearbox' | 'tuning' | 'exterior' | 'wheel_size',
+  category:
+    | 'suspension'
+    | 'cog'
+    | 'gearbox'
+    | 'tuning'
+    | 'tuning_engine'
+    | 'tuning_other'
+    | 'exterior'
+    | 'wheel_size',
 ): void {
   const d = createDefaultVehicleUpgradeConfig(car);
   if (category === 'suspension') {
@@ -1034,8 +1945,36 @@ export function resetVehicleUpgradeCategory(
       finalDrive: d.finalDrive,
       gearRatios: [...d.gearRatios],
     });
+  } else if (category === 'tuning_engine') {
+    updateVehicleUpgrade(car.id, {
+      engineId: d.engineId,
+      engineStage: d.engineStage,
+      engineHeightMm: d.engineHeightMm,
+    });
+  } else if (category === 'tuning_other') {
+    updateVehicleUpgrade(car.id, {
+      turboTier: d.turboTier,
+      exhaustTier: d.exhaustTier,
+      ecuStage: d.ecuStage,
+      brakeTier: d.brakeTier,
+      brakeForce: d.brakeForce,
+      intercoolerTier: d.intercoolerTier,
+      gearboxTier: d.gearboxTier,
+      shiftTimeSec: d.shiftTimeSec,
+      tyreCompound: d.tyreCompound,
+    });
   } else if (category === 'tuning') {
     updateVehicleUpgrade(car.id, {
+      engineId: d.engineId,
+      turboTier: d.turboTier,
+      exhaustTier: d.exhaustTier,
+      ecuStage: d.ecuStage,
+      brakeTier: d.brakeTier,
+      brakeForce: d.brakeForce,
+      intercoolerTier: d.intercoolerTier,
+      gearboxTier: d.gearboxTier,
+      shiftTimeSec: d.shiftTimeSec,
+      tyreCompound: d.tyreCompound,
       engineStage: d.engineStage,
       engineHeightMm: d.engineHeightMm,
     });

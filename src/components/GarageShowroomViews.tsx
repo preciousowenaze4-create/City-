@@ -41,6 +41,7 @@ import {
   subscribeVehicleThumbnails,
 } from '../world/vehicleThumbnails';
 import { ExteriorWorkshopOverlay } from './ExteriorWorkshopOverlay';
+import { PerformanceTuningOverlay } from './PerformanceTuningOverlay';
 
 export type GarageSubView = 'garage' | 'new_cars' | 'car_upgrade';
 
@@ -486,6 +487,15 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    if (
+      mode === 'car_upgrade' &&
+      carUpgradePhase === 'ready' &&
+      exteriorWorkshopPhase === 'closed' &&
+      activeUpgradeTab === 'tuning'
+    ) {
+      // PerformanceTuningOverlay drives 'tuning_engine' vs 'tuning_other' directly
+      return;
+    }
     engine.setShowroomUpgradeTab(
       mode === 'car_upgrade' && carUpgradePhase === 'ready' && exteriorWorkshopPhase === 'closed'
         ? activeUpgradeTab
@@ -1107,195 +1117,121 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               : 'pointer-events-none opacity-0 duration-150'
           }`}
         >
-          {/* Mid-Left Gear/Stage Circle & Exhaust Speaker Toggle */}
-          <div
-            className={`${
-              upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-            } fixed left-4 sm:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-3`}
-          >
-            <div className="flex flex-col items-center gap-0.5">
-              <ChevronUp className="h-4 w-4 text-white stroke-[2.6] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]" />
-              <div className="flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border-[1.75px] border-white bg-transparent font-display text-lg font-bold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
-                {(upg?.engineStage ?? 0) + 1}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleToggleUpgradeAudio}
-              aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
-              className="relative flex h-11 w-11 items-center justify-center text-white transition-transform hover:scale-110 active:scale-95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+          {/* Mid-Left Gear/Stage Circle & Exhaust Speaker Toggle (hidden while full-screen tuning cards are open) */}
+          {activeUpgradeTab !== 'tuning' && (
+            <div
+              className={`${
+                upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
+              } fixed left-4 sm:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-3`}
             >
-              {!engineMuted ? (
+              <div className="flex flex-col items-center gap-0.5">
+                <ChevronUp className="h-4 w-4 text-white stroke-[2.6] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]" />
+                <div className="flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border-[1.75px] border-white bg-transparent font-display text-lg font-bold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
+                  {(upg?.engineStage ?? 0) + 1}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleToggleUpgradeAudio}
+                aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
+                className="relative flex h-11 w-11 items-center justify-center text-white transition-transform hover:scale-110 active:scale-95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+              >
+                {!engineMuted ? (
+                  <>
+                    <Volume2 className="h-8 w-8 stroke-[1.9]" />
+                    <Check className="absolute -bottom-0.5 -right-0.5 h-4 w-4 text-emerald-400 stroke-[3]" />
+                  </>
+                ) : (
+                  <VolumeX className="h-8 w-8 stroke-[1.9] text-white/75" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Top-Right Crisp White Spec Readouts directly over the garage scene (hidden when tuning specs panel is active) */}
+          {activeUpgradeTab !== 'tuning' && (
+            <aside
+              aria-label="Vehicle upgrade specifications"
+              className="pointer-events-none fixed top-12 sm:top-14 right-3 sm:right-5 z-20 text-right [text-shadow:0_1px_3px_rgba(0,0,0,0.98),0_0_6px_rgba(0,0,0,0.8)]"
+            >
+              {eff ? (
                 <>
-                  <Volume2 className="h-8 w-8 stroke-[1.9]" />
-                  <Check className="absolute -bottom-0.5 -right-0.5 h-4 w-4 text-emerald-400 stroke-[3]" />
+                  <dl className="space-y-0.5 font-display text-[11px] sm:text-xs font-bold uppercase tracking-wider tabular-nums leading-tight text-white">
+                    <div>
+                      <span className="text-white/90">HP: </span>
+                      <span className="font-extrabold text-white">{eff.horsepower}HP ({eff.maxRpm})</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">TORQUE: </span>
+                      <span className="font-extrabold text-white">{eff.torqueNm}NM (2650-5500)</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">MAX RPM: </span>
+                      <span className="font-extrabold text-white">{eff.maxRpm}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">TYRE: </span>
+                      <span className="font-extrabold text-white">{eff.tyreType}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">GEARS: </span>
+                      <span className="font-extrabold text-white">{eff.gears}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">DC: </span>
+                      <span className="font-extrabold text-white">{eff.dragCoeff}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">DRIVING WHEEL: </span>
+                      <span className="font-extrabold text-white">{eff.drivetrain}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">BRAKE: </span>
+                      <span className="font-extrabold text-white">{eff.brakeForce}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">SHIFT TIME: </span>
+                      <span className="font-extrabold text-white">{eff.shiftTimeSec.toFixed(2)}S</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">ASPIRATION: </span>
+                      <span className="font-extrabold text-white">{eff.aspiration}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">CLASS: </span>
+                      <span className="font-extrabold text-white">{eff.vehicleClass}</span>
+                    </div>
+                    <div>
+                      <span className="text-white/90">MILEAGE: </span>
+                      <span className="font-extrabold text-white">{eff.mileageKm.toFixed(1)} KM</span>
+                    </div>
+                  </dl>
+
+                  <WheelGripDiagram frontGrip={eff.frontGrip} rearGrip={eff.rearGrip} />
                 </>
               ) : (
-                <VolumeX className="h-8 w-8 stroke-[1.9] text-white/75" />
+                <p className="font-display text-xs font-bold uppercase text-white">
+                  No vehicle selected
+                </p>
               )}
-            </button>
-          </div>
+            </aside>
+          )}
 
-          {/* Top-Right Crisp White Spec Readouts directly over the garage scene (NO dark boxes!) */}
-          <aside
-            aria-label="Vehicle upgrade specifications"
-            className="pointer-events-none fixed top-12 sm:top-14 right-3 sm:right-5 z-20 text-right [text-shadow:0_1px_3px_rgba(0,0,0,0.98),0_0_6px_rgba(0,0,0,0.8)]"
-          >
-            {eff ? (
-              <>
-                <dl className="space-y-0.5 font-display text-[11px] sm:text-xs font-bold uppercase tracking-wider tabular-nums leading-tight text-white">
-                  <div>
-                    <span className="text-white/90">HP: </span>
-                    <span className="font-extrabold text-white">{eff.horsepower}HP ({eff.maxRpm})</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">TORQUE: </span>
-                    <span className="font-extrabold text-white">{eff.torqueNm}NM (2650-5500)</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">MAX RPM: </span>
-                    <span className="font-extrabold text-white">{eff.maxRpm}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">TYRE: </span>
-                    <span className="font-extrabold text-white">{eff.tyreType}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">GEARS: </span>
-                    <span className="font-extrabold text-white">{eff.gears}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">DC: </span>
-                    <span className="font-extrabold text-white">{eff.dragCoeff}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">DRIVING WHEEL: </span>
-                    <span className="font-extrabold text-white">{eff.drivetrain}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">BRAKE: </span>
-                    <span className="font-extrabold text-white">{eff.brakeForce}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">SHIFT TIME: </span>
-                    <span className="font-extrabold text-white">{eff.shiftTimeSec.toFixed(2)}S</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">ASPIRATION: </span>
-                    <span className="font-extrabold text-white">{eff.aspiration}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">CLASS: </span>
-                    <span className="font-extrabold text-white">{eff.vehicleClass}</span>
-                  </div>
-                  <div>
-                    <span className="text-white/90">MILEAGE: </span>
-                    <span className="font-extrabold text-white">{eff.mileageKm.toFixed(1)} KM</span>
-                  </div>
-                </dl>
-
-                <WheelGripDiagram frontGrip={eff.frontGrip} rearGrip={eff.rearGrip} />
-              </>
-            ) : (
-              <p className="font-display text-xs font-bold uppercase text-white">
-                No vehicle selected
-              </p>
-            )}
-          </aside>
-
-          {/* Interactive Upgrade Panels matching IMG_6298 (COG), IMG_6299 (Suspension), IMG_6300 (Gearbox) */}
+          {/* Interactive Upgrade Panels */}
           {upgradeUiReady && activeUpgradeTab && selectedOwnedCar && upg && (
             <>
-              {/* TUNING: Left-side compact non-obstructive panel */}
+              {/* TUNING: Exact ENGINE | OTHER cards + Specifications + RESET / BUY / EQUIP */}
               {activeUpgradeTab === 'tuning' && (
-                <div className="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 z-30 w-[280px] sm:w-[330px] rounded-sm border border-white/50 bg-slate-950/85 p-3 text-white shadow-xl">
-                  <div className="flex items-center justify-between border-b border-white/20 pb-1.5 mb-2.5">
-                    <span className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
-                      {activeUpgradeTab} · {selectedOwnedCar.brand} {selectedOwnedCar.name}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveUpgradeTab(null)}
-                      aria-label="Close upgrade options"
-                      className="text-white/80 hover:text-white"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  {activeUpgradeTab === 'tuning' && (
-                    <div className="space-y-3">
-                      <div>
-                        <p className="text-[11px] font-bold uppercase text-white/85 mb-1">
-                          Engine Stage ({selectedOwnedCar.brand} {selectedOwnedCar.name})
-                        </p>
-                        <div className="grid grid-cols-4 gap-1">
-                          {([0, 1, 2, 3] as const).map((stg) => (
-                            <button
-                              key={stg}
-                              type="button"
-                              onClick={() => {
-                                updateVehicleUpgrade(selectedOwnedCar.id, { engineStage: stg });
-                                setGarageNotice(`Engine Stage ${stg === 0 ? 'Stock' : stg}`);
-                              }}
-                              className={`rounded-sm border py-1 font-display text-[10px] font-extrabold uppercase ${
-                                upg.engineStage === stg
-                                  ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                                  : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-                              }`}
-                            >
-                              {stg === 0 ? 'Stock' : `Stg ${stg}`}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between font-display text-[11px] font-extrabold uppercase tracking-wide">
-                          <span>ENGINE HEIGHT:</span>
-                          <span className="tabular-nums text-white">
-                            {upg.engineHeightMm > 0 ? `+${upg.engineHeightMm}` : upg.engineHeightMm} MM
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-25}
-                          max={60}
-                          step={1}
-                          value={upg.engineHeightMm}
-                          onChange={(e) =>
-                            updateVehicleUpgrade(selectedOwnedCar.id, {
-                              engineHeightMm: Number(e.target.value),
-                            })
-                          }
-                          className={`mt-1.5 ${RECT_SLIDER_CLS}`}
-                        />
-                      </div>
-
-                      <div className="rounded-sm border border-white/20 bg-white/5 px-2.5 py-1.5">
-                        <p className="text-[10px] font-bold uppercase text-white/65">Locked Sound Profile</p>
-                        <p className="font-display text-[11px] font-extrabold uppercase tracking-wide text-sky-300">
-                          {ENGINE_SOUND_PACKS[selectedOwnedCar.physics.engineProfile]?.label ??
-                            `${selectedOwnedCar.brand} ${selectedOwnedCar.name}`}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            resetVehicleUpgradeCategory(selectedOwnedCar, 'tuning');
-                            setGarageNotice('Engine tuning reset');
-                          }}
-                          className="rounded-sm border-2 border-[#135b8d] bg-white px-4 py-1 font-display text-xs font-extrabold uppercase tracking-wider text-slate-950 hover:brightness-95"
-                        >
-                          RESET
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <PerformanceTuningOverlay
+                  car={selectedOwnedCar}
+                  upgrade={upg}
+                  engineMuted={engineMuted}
+                  onToggleMute={handleToggleUpgradeAudio}
+                  onClose={() => setActiveUpgradeTab(null)}
+                  onNotice={setGarageNotice}
+                  engineRef={engineRef}
+                />
               )}
 
               {/* GEARBOX (IMG_6300): GEAR RATIO panel */}
@@ -1946,58 +1882,68 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
           )}
 
           {/* Bottom 5 Thin-Line Upgrade Category Icons directly over the garage floor matching reference */}
-          <div className="pointer-events-none fixed inset-x-0 bottom-2.5 sm:bottom-4 z-20 flex flex-col items-center">
-            {garageNotice && (
-              <div className="mb-2 rounded-sm border border-white/40 bg-slate-950/60 px-3 py-1 text-[11px] font-semibold text-white shadow">
-                {garageNotice}
-              </div>
-            )}
+          {activeUpgradeTab !== 'tuning' ? (
+            <div className="pointer-events-none fixed inset-x-0 bottom-2.5 sm:bottom-4 z-20 flex flex-col items-center">
+              {garageNotice && (
+                <div className="mb-2 rounded-sm border border-white/40 bg-slate-950/60 px-3 py-1 text-[11px] font-semibold text-white shadow">
+                  {garageNotice}
+                </div>
+              )}
 
-            <nav
-              aria-label="Car upgrade categories"
-              className={`${
-                upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-              } flex w-full max-w-3xl items-center justify-around px-3 sm:px-8`}
-            >
-              {(
-                [
-                  { id: 'exterior', label: 'EXTERIOR', icon: ExteriorSprayIcon },
-                  { id: 'tuning', label: 'TUNING', icon: EngineTuningIcon },
-                  { id: 'gearbox', label: 'GEARBOX', icon: GearboxDualIcon },
-                  { id: 'suspension', label: 'SUSPENSION', icon: SuspensionCoilIcon },
-                  { id: 'cog', label: 'COG', icon: CogBalanceIcon },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => {
-                const active = activeUpgradeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      if (id === 'exterior') {
-                        setActiveUpgradeTab(null);
-                        onOpenExteriorWorkshop();
-                        return;
-                      }
-                      setActiveUpgradeTab((cur) => (cur === id ? null : id));
-                    }}
-                    className={`flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 ${
-                      active ? 'scale-105' : ''
-                    }`}
-                  >
-                    <Icon className="h-9 w-9 sm:h-11 sm:w-11" />
-                    <span
-                      className={`font-display text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)] ${
-                        active ? 'underline underline-offset-4 decoration-2' : ''
+              <nav
+                aria-label="Car upgrade categories"
+                className={`${
+                  upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
+                } flex w-full max-w-3xl items-center justify-around px-3 sm:px-8`}
+              >
+                {(
+                  [
+                    { id: 'exterior', label: 'EXTERIOR', icon: ExteriorSprayIcon },
+                    { id: 'tuning', label: 'TUNING', icon: EngineTuningIcon },
+                    { id: 'gearbox', label: 'GEARBOX', icon: GearboxDualIcon },
+                    { id: 'suspension', label: 'SUSPENSION', icon: SuspensionCoilIcon },
+                    { id: 'cog', label: 'COG', icon: CogBalanceIcon },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => {
+                  const active = activeUpgradeTab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        if (id === 'exterior') {
+                          setActiveUpgradeTab(null);
+                          onOpenExteriorWorkshop();
+                          return;
+                        }
+                        setActiveUpgradeTab((cur) => (cur === id ? null : id));
+                      }}
+                      className={`flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 ${
+                        active ? 'scale-105' : ''
                       }`}
                     >
-                      {label}
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
+                      <Icon className="h-9 w-9 sm:h-11 sm:w-11" />
+                      <span
+                        className={`font-display text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)] ${
+                          active ? 'underline underline-offset-4 decoration-2' : ''
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          ) : (
+            garageNotice && (
+              <div className="pointer-events-none fixed inset-x-0 top-24 sm:top-28 z-40 flex justify-center">
+                <div className="rounded-sm border border-[#4ade80]/60 bg-[#0b0f14]/90 px-3.5 py-1 font-display text-[11px] font-bold uppercase tracking-wider text-white shadow-lg">
+                  {garageNotice}
+                </div>
+              </div>
+            )
+          )}
         </div>
 
         {importLinkModal}

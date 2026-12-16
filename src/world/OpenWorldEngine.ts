@@ -55,12 +55,14 @@ import {
 import {
   cloneVehicleSceneWithUniqueMaterials,
   collectVehicleExteriorMaterials,
+  createExhaustFlameRig,
   createVehicleTuningController,
   evictVehicleGltfCache,
   loadVehicleGltfCached,
   loadWorkshopGlbFast,
   rigVehicleWheelsAndParts,
   setupVehicleLightsController,
+  type ExhaustFlameRig,
   type VehicleTuningController,
 } from './playerVehicleManager';
 import { computeWheelGroundShock } from './vehicleStability';
@@ -150,6 +152,7 @@ interface CachedShowroomRig {
   modelUrl: string;
   wrapper: THREE.Group;
   tuning: VehicleTuningController;
+  exhaustRig: ExhaustFlameRig;
   hoodBone: THREE.Object3D | null;
   hoodBaseQuat: THREE.Quaternion | null;
   arrival: {
@@ -308,6 +311,14 @@ export class OpenWorldEngine {
   } | null = null;
   private upgradeBayLight: THREE.PointLight | null = null;
   private showroomTuning: VehicleTuningController | null = null;
+  private showroomExhaustRig: ExhaustFlameRig | null = null;
+  private showroomRevHeld = false;
+  private showroomRevRpm = 780;
+  private showroomRevPrevThrottle = 0;
+  private showroomRevFlame = 0;
+  private showroomRevHeat = 0;
+  private showroomRevFlameHold = 0;
+  private showroomRevLastPopAt = 0;
   private showroomHoodState: {
     bone: THREE.Object3D | null;
     baseQuat: THREE.Quaternion | null;
@@ -816,9 +827,23 @@ export class OpenWorldEngine {
 
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
     this.touchControl.driveTrain = spec.drivetrain === 'AWD' ? 'AWD' : '2H';
-    carAudioEngine.setProfile(spec.physics.engineProfile, spec.physics.audioClips, {
-      idleRpm: spec.physics.idleRpm,
-      redlineRpm: spec.physics.redlineRpm,
+    const eff = getEffectiveVehicleSpecs(spec);
+    const useSwapProfile = eff.upgrade.engineId !== 'stock';
+    const profile = useSwapProfile ? eff.engineSoundProfile : spec.physics.engineProfile;
+    const pack = ENGINE_SOUND_PACKS[profile];
+    carAudioEngine.setProfile(
+      profile,
+      useSwapProfile && pack ? pack.clips : spec.physics.audioClips,
+      {
+        idleRpm: useSwapProfile && pack ? pack.idleRpm : spec.physics.idleRpm,
+        redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
+      },
+    );
+    carAudioEngine.setTuningCharacteristics({
+      engineId: eff.upgrade.engineId,
+      exhaustTier: eff.upgrade.exhaustTier,
+      turboTier: eff.upgrade.turboTier,
+      ecuStage: eff.upgrade.ecuStage,
     });
     updateGameSettings((s) =>
       s.car.drivetrain === spec.drivetrain
@@ -985,6 +1010,10 @@ export class OpenWorldEngine {
   public exitCarUpgradeBay(): void {
     this.exitExteriorWorkshop(false);
     this.showroomUpgradeTab = null;
+    this.showroomRevHeld = false;
+    this.showroomRevFlame = 0;
+    this.showroomRevFlameHold = 0;
+    this.showroomExhaustRig?.setExhaustFx(0, 0, 0, 1, false);
     this.showroomHoodState.target = 0;
     this.showroomSteerPreviewTarget = 0;
     if (this.carUpgradePhase === 'idle' && !this.upgradeSeq) return;
@@ -1002,8 +1031,30 @@ export class OpenWorldEngine {
 
   public setShowroomUpgradeTab(tab: string | null): void {
     this.showroomUpgradeTab = tab;
-    this.showroomHoodState.target = tab === 'tuning' ? 1 : 0;
+    this.showroomHoodState.target = tab === 'tuning' || tab === 'tuning_engine' ? 1 : 0;
+    if (!tab || !tab.startsWith('tuning')) {
+      this.showroomRevHeld = false;
+      this.showroomRevFlame = 0;
+      this.showroomRevFlameHold = 0;
+      this.showroomExhaustRig?.setExhaustFx(0, 0, 0, 1, false);
+    }
     this.syncShowroomTuning();
+  }
+
+  public setShowroomRevHeld(held: boolean): void {
+    if (held) {
+      this.unlockAudioOnGesture();
+      carAudioEngine.startGarageEngineOnGesture();
+    }
+    this.showroomRevHeld = held;
+  }
+
+  public triggerShowroomPopBurst(): void {
+    this.unlockAudioOnGesture();
+    carAudioEngine.startGarageEngineOnGesture();
+    this.showroomRevFlame = 1.0;
+    this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, 0.28);
+    carAudioEngine.triggerShiftPop(0.95);
   }
 
   private unloadWorkshopScene(): void {
@@ -1525,6 +1576,25 @@ export class OpenWorldEngine {
     const eff = getEffectiveVehicleSpecs(targetSpec);
     const upg = eff.upgrade;
     this.showroomTuning.applyUpgrade(upg);
+
+    const useSwapProfile = upg.engineId !== 'stock';
+    const profile = useSwapProfile ? eff.engineSoundProfile : targetSpec.physics.engineProfile;
+    const pack = ENGINE_SOUND_PACKS[profile];
+    carAudioEngine.setProfile(
+      profile,
+      useSwapProfile && pack ? pack.clips : targetSpec.physics.audioClips,
+      {
+        idleRpm: useSwapProfile && pack ? pack.idleRpm : targetSpec.physics.idleRpm,
+        redlineRpm: eff.maxRpm || targetSpec.physics.redlineRpm,
+      },
+    );
+    carAudioEngine.setTuningCharacteristics({
+      engineId: upg.engineId,
+      exhaustTier: upg.exhaustTier,
+      turboTier: upg.turboTier,
+      ecuStage: upg.ecuStage,
+    });
+
     if (
       (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') &&
       this.showroomUpgradeTab === 'suspension'
@@ -1686,14 +1756,84 @@ export class OpenWorldEngine {
       const showroomSpec =
         this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
         getSelectedVehicleSpec();
-      carAudioEngine.updateGarageEngine({
-        rpm: showroomSpec?.physics.idleRpm || 780,
-        throttle: 0,
-        speedKmh: 0,
-        slip: 0,
-        brake: false,
-        dt,
-      });
+      const eff = getEffectiveVehicleSpecs(showroomSpec);
+      const idleRpm = showroomSpec?.physics.idleRpm || 780;
+      const redlineRpm = eff.maxRpm || showroomSpec?.physics.redlineRpm || 7200;
+      const elapsedNow = this.clock.getElapsedTime();
+      const revThrottle = this.showroomRevHeld ? 1.0 : 0.0;
+      const isTuningTab = Boolean(this.showroomUpgradeTab?.startsWith('tuning'));
+
+      if (isTuningTab) {
+        const atLimiter = revThrottle > 0.85 && this.showroomRevRpm > redlineRpm - 210;
+        const limiterBounce = atLimiter ? Math.sin(elapsedNow * 32) * 110 : 0;
+        const targetRpm =
+          idleRpm +
+          revThrottle * (redlineRpm - idleRpm - 140) +
+          limiterBounce;
+        const rate = targetRpm >= this.showroomRevRpm ? 13.5 : 4.2;
+        this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
+
+        if (atLimiter && elapsedNow - this.showroomRevLastPopAt > 0.19) {
+          this.showroomRevLastPopAt = elapsedNow;
+          this.showroomRevFlame = 0.98;
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, 0.22);
+          carAudioEngine.triggerShiftPop(0.94);
+        }
+        if (this.showroomRevPrevThrottle > 0.2 && revThrottle <= 0.05 && this.showroomRevRpm > idleRpm + 900) {
+          this.showroomRevFlame = 1.0;
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, 0.34);
+          carAudioEngine.triggerShiftPop(0.96);
+        }
+        this.showroomRevPrevThrottle = revThrottle;
+
+        const rpmNorm = THREE.MathUtils.clamp((this.showroomRevRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm), 0, 1);
+        this.showroomRevHeat = THREE.MathUtils.clamp(
+          this.showroomRevHeat + ((revThrottle > 0.1 ? 0.55 : -0.18) * dt),
+          0,
+          1,
+        );
+        if (this.showroomRevFlameHold > 0) {
+          this.showroomRevFlameHold = Math.max(0, this.showroomRevFlameHold - dt);
+          this.showroomRevFlame = Math.max(this.showroomRevFlame, 0.84 + 0.16 * Math.sin(elapsedNow * 42));
+        } else {
+          this.showroomRevFlame = THREE.MathUtils.damp(
+            this.showroomRevFlame,
+            revThrottle > 0.8 && rpmNorm > 0.82 && eff.upgrade.exhaustTier >= 2 ? 0.72 : 0,
+            6.5,
+            dt,
+          );
+        }
+
+        carAudioEngine.updateGarageEngine({
+          rpm: Math.round(this.showroomRevRpm),
+          throttle: revThrottle,
+          speedKmh: 0,
+          slip: 0,
+          brake: false,
+          dt,
+        });
+        this.showroomExhaustRig?.setExhaustFx(
+          this.showroomRevHeat,
+          this.showroomRevFlame,
+          elapsedNow,
+          eff.exhaustFlameIntensity,
+          this.currentSettings.graphics.vfx,
+        );
+      } else {
+        this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, idleRpm, 8, dt);
+        this.showroomRevFlame = 0;
+        this.showroomRevHeat = 0;
+        this.showroomRevPrevThrottle = 0;
+        this.showroomExhaustRig?.setExhaustFx(0, 0, elapsedNow, 1, false);
+        carAudioEngine.updateGarageEngine({
+          rpm: idleRpm,
+          throttle: 0,
+          speedKmh: 0,
+          slip: 0,
+          brake: false,
+          dt,
+        });
+      }
     }
   }
 
@@ -1724,6 +1864,10 @@ export class OpenWorldEngine {
     this.showroomArrival = null;
     this.showroomRefreshPose = null;
     this.showroomSetCustomPose = null;
+    this.showroomExhaustRig = null;
+    this.showroomRevHeld = false;
+    this.showroomRevFlame = 0;
+    this.showroomRevFlameHold = 0;
     this.showroomHoodState = { bone: null, baseQuat: null, target: 0, current: 0 };
     this.showroomTuning = null;
   }
@@ -1731,6 +1875,7 @@ export class OpenWorldEngine {
   private disposeCachedShowroomRig(entry: CachedShowroomRig): void {
     this.scene.remove(entry.wrapper);
     this.workshopScene?.remove(entry.wrapper);
+    entry.exhaustRig.dispose();
     entry.tuning.dispose();
     this.disposeShowroomClonedMats(entry.wrapper);
   }
@@ -1936,19 +2081,29 @@ export class OpenWorldEngine {
     this.showroomCurrentUrl = entry.modelUrl;
     this.showroomVehicleId = previewSpec?.id ?? null;
     this.showroomTuning = entry.tuning;
+    this.showroomExhaustRig = entry.exhaustRig;
     this.showroomArrival = entry.arrival;
     this.showroomRefreshPose = entry.refreshPose;
     this.showroomSetCustomPose = entry.setCustomPose;
+    const hoodOpenNow =
+      this.showroomUpgradeTab === 'tuning' || this.showroomUpgradeTab === 'tuning_engine';
     this.showroomHoodState = {
       bone: entry.hoodBone,
       baseQuat: entry.hoodBaseQuat,
-      target: this.showroomUpgradeTab === 'tuning' ? 1 : 0,
-      current: this.showroomUpgradeTab === 'tuning' ? 1 : 0,
+      target: hoodOpenNow ? 1 : 0,
+      current: hoodOpenNow ? 1 : 0,
     };
 
     const tuningSpec = previewSpec ?? this.resolveShowroomVehicleSpec(entry.modelUrl);
     if (tuningSpec) {
-      entry.tuning.applyUpgrade(getEffectiveVehicleSpecs(tuningSpec).upgrade);
+      const eff = getEffectiveVehicleSpecs(tuningSpec);
+      entry.tuning.applyUpgrade(eff.upgrade);
+      carAudioEngine.setTuningCharacteristics({
+        engineId: eff.upgrade.engineId,
+        exhaustTier: eff.upgrade.exhaustTier,
+        turboTier: eff.upgrade.turboTier,
+        ecuStage: eff.upgrade.ecuStage,
+      });
     }
 
     entry.arrival.active = false;
@@ -1994,9 +2149,23 @@ export class OpenWorldEngine {
     // Sync real engine audio pack immediately when previewing BMW M2 CS vs Honda Civic Type R
     const previewSpec = this.resolveShowroomVehicleSpec(modelUrl, vehicleId);
     if (previewSpec) {
-      carAudioEngine.setProfile(previewSpec.physics.engineProfile, previewSpec.physics.audioClips, {
-        idleRpm: previewSpec.physics.idleRpm,
-        redlineRpm: previewSpec.physics.redlineRpm,
+      const eff = getEffectiveVehicleSpecs(previewSpec);
+      const useSwapProfile = eff.upgrade.engineId !== 'stock';
+      const profile = useSwapProfile ? eff.engineSoundProfile : previewSpec.physics.engineProfile;
+      const pack = ENGINE_SOUND_PACKS[profile];
+      carAudioEngine.setProfile(
+        profile,
+        useSwapProfile && pack ? pack.clips : previewSpec.physics.audioClips,
+        {
+          idleRpm: useSwapProfile && pack ? pack.idleRpm : previewSpec.physics.idleRpm,
+          redlineRpm: eff.maxRpm || previewSpec.physics.redlineRpm,
+        },
+      );
+      carAudioEngine.setTuningCharacteristics({
+        engineId: eff.upgrade.engineId,
+        exhaustTier: eff.upgrade.exhaustTier,
+        turboTier: eff.upgrade.turboTier,
+        ecuStage: eff.upgrade.ecuStage,
       });
     } else {
       const resolvedProfile = resolveEngineProfileForVehicle({ modelUrl });
@@ -2004,6 +2173,12 @@ export class OpenWorldEngine {
       carAudioEngine.setProfile(resolvedProfile, pack.clips, {
         idleRpm: pack.idleRpm,
         redlineRpm: pack.redlineRpm,
+      });
+      carAudioEngine.setTuningCharacteristics({
+        engineId: 'stock',
+        exhaustTier: 0,
+        turboTier: 0,
+        ecuStage: 0,
       });
     }
 
@@ -2103,6 +2278,11 @@ export class OpenWorldEngine {
       showroomLightsCtrl.apply(true, false, false, true, false, false, false);
 
       const extMatSet = collectVehicleExteriorMaterials(model);
+      const trackWidth =
+        showroomWheels.fl && showroomWheels.fr
+          ? Math.abs(showroomWheels.fr.basePos.x - showroomWheels.fl.basePos.x)
+          : 1.54;
+      const exhaustRig = createExhaustFlameRig(model, chassisGroup, modelUrl, trackWidth);
       const tuningCtrl = createVehicleTuningController({
         root: wrapper,
         chassisGroup,
@@ -2332,6 +2512,7 @@ export class OpenWorldEngine {
         modelUrl,
         wrapper,
         tuning: tuningCtrl,
+        exhaustRig,
         hoodBone,
         hoodBaseQuat,
         arrival: arrivalObj,

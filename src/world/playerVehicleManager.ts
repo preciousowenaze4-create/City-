@@ -177,7 +177,12 @@ export interface PlayerVehicleInstance {
     leftSignalBlink?: boolean,
     rightSignalBlink?: boolean,
   ) => void;
-  setExhaustFx: (heat01: number, flame01: number, elapsed: number) => void;
+  setExhaustFx: (
+    heat01: number,
+    flame01: number,
+    elapsed: number,
+    flameScale?: number,
+  ) => void;
   setRenderOptions: (opts: {
     ambientOcclusion: boolean;
     showFineDetails: boolean;
@@ -2173,6 +2178,375 @@ interface CachedChassisExhaustMetrics {
 
 const cachedChassisMetricsByUrl = new Map<string, CachedChassisExhaustMetrics>();
 
+export interface ExhaustFlameRig {
+  chassisMinZ: number;
+  chassisRearZ: number;
+  exhaustTips: ExhaustPipeTip[];
+  setExhaustFx: (
+    heat01: number,
+    flame01: number,
+    elapsed: number,
+    flameScale?: number,
+    allowVfx?: boolean,
+  ) => void;
+  dispose: () => void;
+}
+
+/**
+ * Shared real tailpipe flame rig used by both the driving player car and the garage showroom car.
+ * Automatically scans real GLB exhaust tips and renders waving 3D combustion plumes from inside the pipe barrels.
+ */
+export function createExhaustFlameRig(
+  model: THREE.Object3D,
+  chassisGroup: THREE.Group,
+  modelUrl: string,
+  trackWidth: number,
+): ExhaustFlameRig {
+  let cachedMetrics = cachedChassisMetricsByUrl.get(modelUrl);
+  if (!cachedMetrics) {
+    const chassisLocalBox = new THREE.Box3();
+    const _scanV = new THREE.Vector3();
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      const posAttr = m.geometry.attributes.position;
+      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+      const step = posAttr.count > 6000 ? 4 : 1;
+      for (let i = 0; i < posAttr.count; i += step) {
+        if (isSkinned) {
+          (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
+        } else {
+          _scanV.fromBufferAttribute(posAttr, i);
+        }
+        _scanV.applyMatrix4(m.matrixWorld);
+        chassisGroup.worldToLocal(_scanV);
+        chassisLocalBox.expandByPoint(_scanV);
+      }
+    });
+    const chassisRearZ = Number.isFinite(chassisLocalBox.max.z) ? chassisLocalBox.max.z : 2.86;
+    const chassisMinZ = Number.isFinite(chassisLocalBox.min.z) ? chassisLocalBox.min.z : -2.6;
+
+    const detectedNamedTips: ExhaustPipeTip[] = [];
+    const detectedGeoTips: ExhaustPipeTip[] = [];
+    const maxPipeOffsetX = Math.min(0.72, Math.max(0.45, trackWidth * 0.44));
+
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      const matNames = (Array.isArray(m.material) ? m.material : [m.material])
+        .map((mm) => (mm?.name || '').toLowerCase())
+        .join(' ');
+      const parentName = (m.parent?.name || '').toLowerCase();
+      const grandParentName = (m.parent?.parent?.name || '').toLowerCase();
+      const fullLabel = `${(m.name || '').toLowerCase()} ${parentName} ${grandParentName} ${matNames}`;
+      const isExplicitExhaust = /exhaust|muffler|tailpipe|pipe_end/.test(fullLabel);
+      const isExcludedMesh =
+        !isExplicitExhaust &&
+        /glass|window|light|lamp|emiss|wheel|tire|tyre|rim|brake|caliper|paint|carpaint|carbon|mirror|seat|interior|steering|badge|trigger_/.test(
+          fullLabel,
+        );
+      if (isExcludedMesh) return;
+
+      const posAttr = m.geometry.attributes.position;
+      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+      const pts: Array<{ x: number; y: number; z: number }> = [];
+      for (let i = 0; i < posAttr.count; i++) {
+        if (isSkinned) {
+          (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
+        } else {
+          _scanV.fromBufferAttribute(posAttr, i);
+        }
+        _scanV.applyMatrix4(m.matrixWorld);
+        chassisGroup.worldToLocal(_scanV);
+        if (
+          _scanV.z >= chassisRearZ - 0.34 &&
+          _scanV.z <= chassisRearZ + 0.02 &&
+          _scanV.y >= 0.14 &&
+          _scanV.y <= 0.56 &&
+          Math.abs(_scanV.x) >= 0.06 &&
+          Math.abs(_scanV.x) <= maxPipeOffsetX
+        ) {
+          pts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
+        }
+      }
+
+      const clusters = clusterExhaustBins(pts, 0.014).filter(
+        (c) => c.zRim >= chassisRearZ - 0.24,
+      );
+      if (clusters.length > 0) {
+        if (isExplicitExhaust) {
+          detectedNamedTips.push(...clusters);
+        } else {
+          detectedGeoTips.push(...clusters);
+        }
+      }
+    });
+
+    let scannedTips: ExhaustPipeTip[] =
+      detectedNamedTips.length > 0 ? detectedNamedTips : detectedGeoTips;
+    if (scannedTips.length > 4) {
+      scannedTips = scannedTips
+        .slice()
+        .sort((a, b) => b.zRim - a.zRim)
+        .slice(0, 4);
+    }
+    scannedTips.sort((a, b) => a.x - b.x);
+
+    if (scannedTips.length === 0) {
+      const fallbackX = Math.min(0.42, Math.max(0.28, trackWidth * 0.23));
+      scannedTips = [
+        {
+          x: -fallbackX,
+          y: 0.35,
+          zInner: chassisRearZ - 0.12,
+          zRim: chassisRearZ - 0.03,
+          radius: 0.055,
+        },
+        {
+          x: fallbackX,
+          y: 0.35,
+          zInner: chassisRearZ - 0.12,
+          zRim: chassisRearZ - 0.03,
+          radius: 0.055,
+        },
+      ];
+    }
+
+    cachedMetrics = {
+      chassisMinZ,
+      chassisRearZ,
+      exhaustTips: scannedTips,
+    };
+    cachedChassisMetricsByUrl.set(modelUrl, cachedMetrics);
+  }
+
+  const exhaustTips = cachedMetrics.exhaustTips;
+
+  const buildCrossedFlameGeo = (
+    width: number,
+    length: number,
+    seedOffset: number,
+  ): THREE.BufferGeometry => {
+    const segW = 8;
+    const segL = 22;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const seeds: number[] = [];
+    const indices: number[] = [];
+    const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+    let vertOffset = 0;
+
+    for (let f = 0; f < angles.length; f++) {
+      const ang = angles[f];
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const seed = seedOffset + f * 2.17;
+      for (let iy = 0; iy <= segL; iy++) {
+        const v = iy / segL;
+        const z = v * length;
+        for (let ix = 0; ix <= segW; ix++) {
+          const u = ix / segW;
+          const xLocal = (u - 0.5) * width;
+          positions.push(xLocal * cosA, xLocal * sinA, z);
+          uvs.push(u, v);
+          seeds.push(seed);
+        }
+      }
+      const rowStride = segW + 1;
+      for (let iy = 0; iy < segL; iy++) {
+        for (let ix = 0; ix < segW; ix++) {
+          const a = vertOffset + iy * rowStride + ix;
+          const b = a + 1;
+          const c = a + rowStride;
+          const d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+      }
+      vertOffset += (segL + 1) * (segW + 1);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
+    geo.setIndex(indices);
+    return geo;
+  };
+
+  const flameUniforms = {
+    uTime: { value: 0 },
+    uFlame: { value: 0 },
+    uHeat: { value: 0 },
+    uFlameScale: { value: 1.0 },
+  };
+
+  const flameShaderMat = new THREE.ShaderMaterial({
+    uniforms: flameUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute float aSeed;
+      uniform float uTime;
+      uniform float uFlame;
+      uniform float uFlameScale;
+      varying vec2 vUv;
+      varying float vAlong;
+      varying float vSeed;
+      void main() {
+        vUv = uv;
+        vSeed = aSeed;
+        vec3 pos = position;
+        float along = clamp(uv.y, 0.0, 1.0);
+        vAlong = along;
+
+        float profileWidth = 0.42 * (1.0 - smoothstep(0.0, 0.25, along)) + sin(pow(along, 0.62) * 3.14159) * 1.18;
+        float widthScale = mix(0.62, 1.18, clamp(uFlame, 0.0, 1.0)) * profileWidth * mix(1.0, uFlameScale, 0.45);
+        pos.x *= widthScale;
+        pos.y *= widthScale;
+
+        float outsideFactor = smoothstep(0.08, 0.35, along);
+        float waveA = sin(uTime * 31.0 - along * 8.2 + aSeed);
+        float waveB = sin(uTime * 49.0 - along * 14.0 + aSeed * 1.9);
+        float waveC = cos(uTime * 24.0 - along * 6.0 + aSeed * 0.7);
+        float swayAmp = (0.055 + 0.075 * uFlame) * outsideFactor * pow(along, 0.9);
+        pos.x += (waveA * 0.70 + waveB * 0.36) * swayAmp;
+        pos.y += (waveC * 0.56 + waveB * 0.26) * swayAmp + (0.15 * along * along) * outsideFactor * (0.55 + 0.45 * uFlame);
+
+        float lengthPulse = mix(0.48, 1.16, clamp(uFlame, 0.0, 1.0)) * uFlameScale * (0.88 + 0.16 * sin(uTime * 41.0 + aSeed));
+        pos.z *= lengthPulse;
+
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uFlame;
+      uniform float uHeat;
+      varying vec2 vUv;
+      varying float vAlong;
+      varying float vSeed;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.45);
+        return fract(p.x * p.y);
+      }
+
+      float noise2D(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.55;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise2D(p);
+          p = p * 2.08 + vec2(1.7, -3.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 flowUv = vec2(vUv.x * 4.2 + vSeed * 0.41, vAlong * 3.9 - uTime * 12.4);
+        float turb = fbm(flowUv);
+        float fineFlicker = noise2D(vec2(vUv.x * 11.5 - uTime * 6.5, vAlong * 9.8 - uTime * 20.5));
+
+        float centeredX = (vUv.x - 0.5) * 2.0;
+        float sideWobble = (turb - 0.48) * 0.82 * (0.20 + vAlong * 0.92);
+        float radialDist = abs(centeredX + sideWobble * 0.42);
+        float widthMask = 1.0 - smoothstep(0.16, 0.94, radialDist + vAlong * 0.22);
+
+        float startFade = smoothstep(0.0, 0.05, vAlong);
+        float tongueCutoff = 0.92 - (1.0 - turb) * 0.42 - (1.0 - fineFlicker) * 0.16;
+        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.42, tongueCutoff, vAlong);
+
+        float fireDensity = widthMask * startFade * tipMask * (0.62 + turb * 0.72);
+        float alpha = clamp(fireDensity * uFlame * 1.48, 0.0, 1.0);
+        if (alpha < 0.02) discard;
+
+        vec3 blueNozzle = vec3(0.45, 0.82, 1.95);
+        vec3 whiteCore = vec3(1.95, 1.68, 0.95);
+        vec3 amberFire = vec3(1.72, 0.54, 0.06);
+        vec3 redTip = vec3(1.12, 0.15, 0.01);
+
+        float coreHeat = clamp((1.0 - radialDist * 1.32) * (1.0 - vAlong * 0.92) + fineFlicker * 0.2, 0.0, 1.0);
+        vec3 col = mix(amberFire, whiteCore, smoothstep(0.32, 0.84, coreHeat));
+        col = mix(col, blueNozzle, (1.0 - smoothstep(0.04, 0.24, vAlong)) * (0.50 + 0.35 * uFlame));
+        col = mix(col, redTip, smoothstep(0.56, 0.96, vAlong + (1.0 - turb) * 0.15));
+        col *= (0.88 + 0.44 * fineFlicker + uHeat * 0.20);
+
+        gl_FragColor = vec4(col, alpha * 0.94);
+      }
+    `,
+  });
+
+  const FLAME_LEN = exhaustTips.length >= 4 ? 0.78 : 0.92;
+  const exhaustGeos: THREE.BufferGeometry[] = [];
+  const exhaustMeshes: THREE.Mesh[] = [];
+  for (let i = 0; i < exhaustTips.length; i++) {
+    const tip = exhaustTips[i];
+    const plumeWidth = Math.max(0.14, tip.radius * 3.1);
+    const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 3.71);
+    exhaustGeos.push(geo);
+
+    const flameMesh = new THREE.Mesh(geo, flameShaderMat);
+    flameMesh.position.set(tip.x, tip.y, tip.zInner);
+    flameMesh.visible = false;
+    flameMesh.frustumCulled = false;
+
+    chassisGroup.add(flameMesh);
+    exhaustMeshes.push(flameMesh);
+  }
+
+  const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
+  const avgTipX = exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length;
+  const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length;
+  const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length;
+  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.06, avgTipZ + 0.35);
+  chassisGroup.add(exhaustFlameLight);
+
+  return {
+    chassisMinZ: cachedMetrics.chassisMinZ,
+    chassisRearZ: cachedMetrics.chassisRearZ,
+    exhaustTips,
+    setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
+      const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
+      const f = allowVfx ? Math.min(1.25, Math.max(0, flame01)) : 0;
+      flameUniforms.uTime.value = elapsed;
+      flameUniforms.uHeat.value = h;
+      flameUniforms.uFlame.value = f;
+      flameUniforms.uFlameScale.value = Math.min(1.85, Math.max(0.75, flameScale));
+
+      const showFlame = allowVfx && f > 0.025;
+      for (let i = 0; i < exhaustMeshes.length; i++) {
+        exhaustMeshes[i].visible = showFlame;
+      }
+      if (showFlame) {
+        const flickerLight = 0.76 + 0.24 * Math.sin(elapsed * 54);
+        exhaustFlameLight.intensity = f * 8.5 * Math.min(1.5, flameScale) * flickerLight;
+      } else {
+        exhaustFlameLight.intensity = 0;
+      }
+    },
+    dispose: () => {
+      for (const geo of exhaustGeos) {
+        geo.dispose();
+      }
+      flameShaderMat.dispose();
+    },
+  };
+}
+
 export async function createPlayerVehicleInstance(
   spec: GarageVehicleSpec,
   options?: { maxAnisotropy?: number; isMobile?: boolean; isSoftwareGl?: boolean },
@@ -2313,328 +2687,14 @@ export async function createPlayerVehicleInstance(
     }
   });
 
-  // Real Exhaust Pipe Geometry Scanner (cached by modelUrl to avoid re-scanning 200k+ vertices on car switch)
-  let cachedMetrics = cachedChassisMetricsByUrl.get(spec.modelUrl);
-  if (!cachedMetrics) {
-    const chassisLocalBox = new THREE.Box3();
-    const _scanV = new THREE.Vector3();
-    model.traverse((obj) => {
-      const m = obj as THREE.Mesh;
-      if (!m.isMesh || !m.geometry?.attributes?.position) return;
-      const posAttr = m.geometry.attributes.position;
-      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
-      const step = posAttr.count > 6000 ? 4 : 1;
-      for (let i = 0; i < posAttr.count; i += step) {
-        if (isSkinned) {
-          (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
-        } else {
-          _scanV.fromBufferAttribute(posAttr, i);
-        }
-        _scanV.applyMatrix4(m.matrixWorld);
-        chassisGroup.worldToLocal(_scanV);
-        chassisLocalBox.expandByPoint(_scanV);
-      }
-    });
-    const chassisRearZ = Number.isFinite(chassisLocalBox.max.z) ? chassisLocalBox.max.z : 2.86;
-    const chassisMinZ = Number.isFinite(chassisLocalBox.min.z) ? chassisLocalBox.min.z : -2.6;
-
-    const detectedNamedTips: ExhaustPipeTip[] = [];
-    const detectedGeoTips: ExhaustPipeTip[] = [];
-    const maxPipeOffsetX = Math.min(0.72, Math.max(0.45, trackWidth * 0.44));
-
-    model.traverse((obj) => {
-      const m = obj as THREE.Mesh;
-      if (!m.isMesh || !m.geometry?.attributes?.position) return;
-      const matNames = (Array.isArray(m.material) ? m.material : [m.material])
-        .map((mm) => (mm?.name || '').toLowerCase())
-        .join(' ');
-      const parentName = (m.parent?.name || '').toLowerCase();
-      const grandParentName = (m.parent?.parent?.name || '').toLowerCase();
-      const fullLabel = `${(m.name || '').toLowerCase()} ${parentName} ${grandParentName} ${matNames}`;
-      const isExplicitExhaust = /exhaust|muffler|tailpipe|pipe_end/.test(fullLabel);
-      const isExcludedMesh =
-        !isExplicitExhaust &&
-        /glass|window|light|lamp|emiss|wheel|tire|tyre|rim|brake|caliper|paint|carpaint|carbon|mirror|seat|interior|steering|badge|trigger_/.test(
-          fullLabel,
-        );
-      if (isExcludedMesh) return;
-
-      const posAttr = m.geometry.attributes.position;
-      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
-      const pts: Array<{ x: number; y: number; z: number }> = [];
-      for (let i = 0; i < posAttr.count; i++) {
-        if (isSkinned) {
-          (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
-        } else {
-          _scanV.fromBufferAttribute(posAttr, i);
-        }
-        _scanV.applyMatrix4(m.matrixWorld);
-        chassisGroup.worldToLocal(_scanV);
-        if (
-          _scanV.z >= chassisRearZ - 0.34 &&
-          _scanV.z <= chassisRearZ + 0.02 &&
-          _scanV.y >= 0.14 &&
-          _scanV.y <= 0.56 &&
-          Math.abs(_scanV.x) >= 0.06 &&
-          Math.abs(_scanV.x) <= maxPipeOffsetX
-        ) {
-          pts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
-        }
-      }
-
-      const clusters = clusterExhaustBins(pts, 0.014).filter(
-        (c) => c.zRim >= chassisRearZ - 0.24,
-      );
-      if (clusters.length > 0) {
-        if (isExplicitExhaust) {
-          detectedNamedTips.push(...clusters);
-        } else {
-          detectedGeoTips.push(...clusters);
-        }
-      }
-    });
-
-    let scannedTips: ExhaustPipeTip[] =
-      detectedNamedTips.length > 0 ? detectedNamedTips : detectedGeoTips;
-    if (scannedTips.length > 4) {
-      scannedTips = scannedTips
-        .slice()
-        .sort((a, b) => b.zRim - a.zRim)
-        .slice(0, 4);
-    }
-    scannedTips.sort((a, b) => a.x - b.x);
-
-    if (scannedTips.length === 0) {
-      const fallbackX = Math.min(0.42, Math.max(0.28, trackWidth * 0.23));
-      scannedTips = [
-        {
-          x: -fallbackX,
-          y: 0.35,
-          zInner: chassisRearZ - 0.12,
-          zRim: chassisRearZ - 0.03,
-          radius: 0.055,
-        },
-        {
-          x: fallbackX,
-          y: 0.35,
-          zInner: chassisRearZ - 0.12,
-          zRim: chassisRearZ - 0.03,
-          radius: 0.055,
-        },
-      ];
-    }
-
-    cachedMetrics = {
-      chassisMinZ,
-      chassisRearZ,
-      exhaustTips: scannedTips,
-    };
-    cachedChassisMetricsByUrl.set(spec.modelUrl, cachedMetrics);
-  }
-
-  const chassisRearZ = cachedMetrics.chassisRearZ;
-  const exhaustTips = cachedMetrics.exhaustTips;
-  if (Number.isFinite(cachedMetrics.chassisMinZ)) {
-    const frontBumpZ = cachedMetrics.chassisMinZ + 0.14;
+  const exhaustRig = createExhaustFlameRig(model, chassisGroup, spec.modelUrl, trackWidth);
+  const chassisRearZ = exhaustRig.chassisRearZ;
+  if (Number.isFinite(exhaustRig.chassisMinZ)) {
+    const frontBumpZ = exhaustRig.chassisMinZ + 0.14;
     const beamX = Math.min(0.68 * s, Math.max(0.54, trackWidth * 0.38));
     headlightLeft.position.set(-beamX, 0.72 * s, frontBumpZ);
     headlightRight.position.set(beamX, 0.72 * s, frontBumpZ);
   }
-
-  // Build 3-axis crossed wavy flame-ribbon geometry originating cleanly inside the pipe barrel
-  const buildCrossedFlameGeo = (
-    width: number,
-    length: number,
-    seedOffset: number,
-  ): THREE.BufferGeometry => {
-    const segW = 8;
-    const segL = 22;
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const seeds: number[] = [];
-    const indices: number[] = [];
-    const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
-    let vertOffset = 0;
-
-    for (let f = 0; f < angles.length; f++) {
-      const ang = angles[f];
-      const cosA = Math.cos(ang);
-      const sinA = Math.sin(ang);
-      const seed = seedOffset + f * 2.17;
-      for (let iy = 0; iy <= segL; iy++) {
-        const v = iy / segL;
-        const z = v * length;
-        for (let ix = 0; ix <= segW; ix++) {
-          const u = ix / segW;
-          const xLocal = (u - 0.5) * width;
-          positions.push(xLocal * cosA, xLocal * sinA, z);
-          uvs.push(u, v);
-          seeds.push(seed);
-        }
-      }
-      const rowStride = segW + 1;
-      for (let iy = 0; iy < segL; iy++) {
-        for (let ix = 0; ix < segW; ix++) {
-          const a = vertOffset + iy * rowStride + ix;
-          const b = a + 1;
-          const c = a + rowStride;
-          const d = c + 1;
-          indices.push(a, b, d, a, d, c);
-        }
-      }
-      vertOffset += (segL + 1) * (segW + 1);
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
-    geo.setIndex(indices);
-    return geo;
-  };
-
-  const flameUniforms = {
-    uTime: { value: 0 },
-    uFlame: { value: 0 },
-    uHeat: { value: 0 },
-  };
-
-  const flameShaderMat = new THREE.ShaderMaterial({
-    uniforms: flameUniforms,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    vertexShader: `
-      attribute float aSeed;
-      uniform float uTime;
-      uniform float uFlame;
-      varying vec2 vUv;
-      varying float vAlong;
-      varying float vSeed;
-      void main() {
-        vUv = uv;
-        vSeed = aSeed;
-        vec3 pos = position;
-        float along = clamp(uv.y, 0.0, 1.0);
-        vAlong = along;
-
-        // Tight inside pipe mouth (0..0.14), expands into waving flame body outside tailpipe rim
-        float profileWidth = 0.42 * (1.0 - smoothstep(0.0, 0.25, along)) + sin(pow(along, 0.62) * 3.14159) * 1.18;
-        float widthScale = mix(0.62, 1.16, clamp(uFlame, 0.0, 1.0)) * profileWidth;
-        pos.x *= widthScale;
-        pos.y *= widthScale;
-
-        // Waving combustion fire curl outside the pipe mouth + natural upward heat lick
-        float outsideFactor = smoothstep(0.08, 0.35, along);
-        float waveA = sin(uTime * 31.0 - along * 8.2 + aSeed);
-        float waveB = sin(uTime * 49.0 - along * 14.0 + aSeed * 1.9);
-        float waveC = cos(uTime * 24.0 - along * 6.0 + aSeed * 0.7);
-        float swayAmp = (0.055 + 0.075 * uFlame) * outsideFactor * pow(along, 0.9);
-        pos.x += (waveA * 0.70 + waveB * 0.36) * swayAmp;
-        pos.y += (waveC * 0.56 + waveB * 0.26) * swayAmp + (0.15 * along * along) * outsideFactor * (0.55 + 0.45 * uFlame);
-
-        float lengthPulse = mix(0.48, 1.14, clamp(uFlame, 0.0, 1.0)) * (0.88 + 0.16 * sin(uTime * 41.0 + aSeed));
-        pos.z *= lengthPulse;
-
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform float uFlame;
-      uniform float uHeat;
-      varying vec2 vUv;
-      varying float vAlong;
-      varying float vSeed;
-
-      float hash21(vec2 p) {
-        p = fract(p * vec2(127.1, 311.7));
-        p += dot(p, p + 34.45);
-        return fract(p.x * p.y);
-      }
-
-      float noise2D(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i);
-        float b = hash21(i + vec2(1.0, 0.0));
-        float c = hash21(i + vec2(0.0, 1.0));
-        float d = hash21(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.55;
-        for (int i = 0; i < 3; i++) {
-          v += a * noise2D(p);
-          p = p * 2.08 + vec2(1.7, -3.1);
-          a *= 0.5;
-        }
-        return v;
-      }
-
-      void main() {
-        vec2 flowUv = vec2(vUv.x * 4.2 + vSeed * 0.41, vAlong * 3.9 - uTime * 12.4);
-        float turb = fbm(flowUv);
-        float fineFlicker = noise2D(vec2(vUv.x * 11.5 - uTime * 6.5, vAlong * 9.8 - uTime * 20.5));
-
-        float centeredX = (vUv.x - 0.5) * 2.0;
-        float sideWobble = (turb - 0.48) * 0.82 * (0.20 + vAlong * 0.92);
-        float radialDist = abs(centeredX + sideWobble * 0.42);
-        float widthMask = 1.0 - smoothstep(0.16, 0.94, radialDist + vAlong * 0.22);
-
-        float startFade = smoothstep(0.0, 0.05, vAlong);
-        float tongueCutoff = 0.92 - (1.0 - turb) * 0.42 - (1.0 - fineFlicker) * 0.16;
-        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.42, tongueCutoff, vAlong);
-
-        float fireDensity = widthMask * startFade * tipMask * (0.62 + turb * 0.72);
-        float alpha = clamp(fireDensity * uFlame * 1.48, 0.0, 1.0);
-        if (alpha < 0.02) discard;
-
-        vec3 blueNozzle = vec3(0.45, 0.82, 1.95);
-        vec3 whiteCore = vec3(1.95, 1.68, 0.95);
-        vec3 amberFire = vec3(1.72, 0.54, 0.06);
-        vec3 redTip = vec3(1.12, 0.15, 0.01);
-
-        float coreHeat = clamp((1.0 - radialDist * 1.32) * (1.0 - vAlong * 0.92) + fineFlicker * 0.2, 0.0, 1.0);
-        vec3 col = mix(amberFire, whiteCore, smoothstep(0.32, 0.84, coreHeat));
-        col = mix(col, blueNozzle, (1.0 - smoothstep(0.04, 0.24, vAlong)) * (0.50 + 0.35 * uFlame));
-        col = mix(col, redTip, smoothstep(0.56, 0.96, vAlong + (1.0 - turb) * 0.15));
-        col *= (0.88 + 0.44 * fineFlicker + uHeat * 0.20);
-
-        gl_FragColor = vec4(col, alpha * 0.94);
-      }
-    `,
-  });
-
-  const FLAME_LEN = exhaustTips.length >= 4 ? 0.78 : 0.92;
-  const exhaustGeos: THREE.BufferGeometry[] = [];
-  const exhaustMeshes: THREE.Mesh[] = [];
-  for (let i = 0; i < exhaustTips.length; i++) {
-    const tip = exhaustTips[i];
-    // Anchor inside the real tailpipe barrel so the fire pushes straight out from inside the pipe
-    const plumeWidth = Math.max(0.14, tip.radius * 3.1);
-    const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 3.71);
-    exhaustGeos.push(geo);
-
-    const flameMesh = new THREE.Mesh(geo, flameShaderMat);
-    flameMesh.position.set(tip.x, tip.y, tip.zInner);
-    flameMesh.visible = false;
-    flameMesh.frustumCulled = false;
-
-    chassisGroup.add(flameMesh);
-    exhaustMeshes.push(flameMesh);
-  }
-
-  const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
-  const avgTipX = exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length;
-  const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length;
-  const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length;
-  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.06, avgTipZ + 0.35);
-  chassisGroup.add(exhaustFlameLight);
 
   // Soft underbody contact AO shadow plane controlled by AMBIENT OCCLUSION setting
   const aoCanvas = document.createElement('canvas');
@@ -2695,10 +2755,7 @@ export async function createPlayerVehicleInstance(
     allowVfxState = opts.allowVfx;
     showHeadlightBeamsState = opts.showHeadlightBeams;
     if (!opts.allowVfx) {
-      for (let i = 0; i < exhaustMeshes.length; i++) {
-        exhaustMeshes[i].visible = false;
-      }
-      exhaustFlameLight.intensity = 0;
+      exhaustRig.setExhaustFx(0, 0, 0, 1, false);
     }
     if (!opts.showHeadlightBeams) {
       headlightLeft.intensity = 0;
@@ -2712,24 +2769,13 @@ export async function createPlayerVehicleInstance(
     }
   };
 
-  const setExhaustFx = (heat01: number, flame01: number, elapsed: number) => {
-    const h = allowVfxState ? Math.min(1, Math.max(0, heat01)) : 0;
-    const f = allowVfxState ? Math.min(1, Math.max(0, flame01)) : 0;
-    flameUniforms.uTime.value = elapsed;
-    flameUniforms.uHeat.value = h;
-    flameUniforms.uFlame.value = f;
-
-    const showFlame = allowVfxState && f > 0.025;
-    for (let i = 0; i < exhaustMeshes.length; i++) {
-      exhaustMeshes[i].visible = showFlame;
-    }
-
-    if (showFlame) {
-      const flickerLight = 0.76 + 0.24 * Math.sin(elapsed * 54);
-      exhaustFlameLight.intensity = f * 8.5 * flickerLight;
-    } else {
-      exhaustFlameLight.intensity = 0;
-    }
+  const setExhaustFx = (
+    heat01: number,
+    flame01: number,
+    elapsed: number,
+    flameScale = 1.0,
+  ) => {
+    exhaustRig.setExhaustFx(heat01, flame01, elapsed, flameScale, allowVfxState);
   };
 
   const setLights = (
@@ -2985,10 +3031,7 @@ export async function createPlayerVehicleInstance(
       aoGeo.dispose();
       aoMat.dispose();
       aoTex.dispose();
-      for (const geo of exhaustGeos) {
-        geo.dispose();
-      }
-      flameShaderMat.dispose();
+      exhaustRig.dispose();
       disposeObjectTree(root);
     },
   };

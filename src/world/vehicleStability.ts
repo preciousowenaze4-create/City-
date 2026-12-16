@@ -113,6 +113,7 @@ export interface BicycleSubstepInput {
   rearOffsetM?: number;
   suspStiffnessAvg?: number;
   tyreGripMul?: number;
+  isOffroadTyre?: boolean;
   surface?: 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 }
 
@@ -170,14 +171,15 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     rearOffsetM = 0,
     suspStiffnessAvg = 40000,
     tyreGripMul = 1.0,
+    isOffroadTyre = false,
     surface = 'road',
   } = input;
 
   const surfaceGrip =
     surface === 'grass'
-      ? 0.64
+      ? (isOffroadTyre ? 0.86 : 0.64)
       : surface === 'gravel'
-        ? 0.74
+        ? (isOffroadTyre ? 0.94 : 0.74)
         : surface === 'water'
           ? 0.48
           : surface === 'sidewalk'
@@ -185,9 +187,9 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
             : 1.0;
   const surfaceRollingDrag =
     surface === 'grass'
-      ? 0.68
+      ? (isOffroadTyre ? 0.34 : 0.68)
       : surface === 'gravel'
-        ? 0.52
+        ? (isOffroadTyre ? 0.24 : 0.52)
         : surface === 'water'
           ? 1.35
           : surface === 'sidewalk'
