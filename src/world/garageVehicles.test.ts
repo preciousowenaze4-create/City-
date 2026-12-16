@@ -8,47 +8,117 @@ import {
   toggleFavoriteVinylShape,
   updateVehicleUpgrade,
 } from './garageVehicles';
-import { VINYL_SHAPES } from './vinylDecalLibrary';
+import {
+  COUNTRY_FLAGS,
+  filterStickers,
+  findDecalDefinition,
+  STICKER_CATALOG,
+  VINYL_SHAPES,
+} from './vinylDecalLibrary';
+import { getWheelSpecById, WHEEL_CATALOG } from './wheelCatalog';
 
-test('exterior customization defaults to BMW M2 CS stock and free zero-cost vinyl library', () => {
+test('exterior customization defaults to BMW M2 CS stock and free zero-cost catalogs', () => {
   const car = getSelectedVehicleSpec();
   resetVehicleUpgradeCategory(car, 'exterior');
 
   const upg = getVehicleUpgradeConfig(car);
   assert.equal(upg.exteriorFinish, 'Original');
   assert.equal(upg.exteriorPaintHex, '');
+  assert.equal(upg.windowPaintHex, '');
   assert.equal(upg.wheelPaintHex, '');
+  assert.equal(upg.wheelStyleId, 'stock');
+  assert.equal(upg.wheelSizeFront, 1);
+  assert.equal(upg.wheelSizeRear, 1);
+  assert.equal(upg.rimSizeFront, 1);
+  assert.equal(upg.rimSizeRear, 1);
+  assert.equal(upg.wheelWidthFront, 1);
+  assert.equal(upg.wheelWidthRear, 1);
   assert.equal(upg.caliperPaintHex, '');
   assert.equal(upg.vinyls.length, 0);
 
-  // Vehicle and all vinyl shapes must cost 0 (₦0 / free)
+  // Vehicle and all exterior options must cost 0 (₦0 / free)
   assert.equal(car.priceCash, 0);
   assert.equal(car.priceCoins, 0);
+
   assert.ok(VINYL_SHAPES.length >= 16);
   for (const shape of VINYL_SHAPES) {
     assert.ok(shape.id.length > 0 && shape.label.length > 0);
+    assert.equal(shape.priceNaira ?? 0, 0);
   }
+
+  // 60 real 3D wheel options (stock + wheel_01..wheel_59) all at ₦0
+  assert.equal(WHEEL_CATALOG.length, 60);
+  for (const wheel of WHEEL_CATALOG) {
+    assert.equal(wheel.priceNaira, 0);
+  }
+  assert.equal(getWheelSpecById('wheel_01').id, 'wheel_01');
+  assert.equal(getWheelSpecById('wheel_59').id, 'wheel_59');
+
+  // 70+ Country Flags and 2,000+ Stickers all at ₦0
+  assert.ok(COUNTRY_FLAGS.length >= 70);
+  for (const flag of COUNTRY_FLAGS) {
+    assert.equal(flag.category, 'flags');
+    assert.equal(flag.priceNaira ?? 0, 0);
+  }
+
+  assert.ok(STICKER_CATALOG.length >= 2000);
+  for (const st of STICKER_CATALOG.slice(0, 200)) {
+    assert.equal(st.category, 'stickers');
+    assert.equal(st.priceNaira, 0);
+  }
+  assert.ok(filterStickers('Nigeria', 'all', false, []).length === 0); // sticker search filters stickers
+  assert.ok(filterStickers('01', 'numbers', false, []).length > 0);
+  assert.equal(findDecalDefinition('flag_ng')?.label, 'Nigeria');
+  assert.equal(findDecalDefinition('sticker_0001')?.category, 'stickers');
 });
 
-test('exterior paint hex, wheel/caliper hex, vinyl layers, and favorites update & reset cleanly', () => {
+test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets persist cleanly', () => {
   const car = getSelectedVehicleSpec();
   updateVehicleUpgrade(car.id, {
     exteriorFinish: 'Metallic',
     exteriorPaintHex: '#B91C1C',
+    windowPaintHex: '#0F0013',
     wheelPaintHex: '#E2E8F0',
     caliperPaintHex: '#22C55E',
+    wheelStyleId: 'wheel_01',
+    wheelSizeFront: 1.12,
+    wheelSizeRear: 1.16,
+    rimSizeFront: 1.08,
+    rimSizeRear: 1.1,
+    wheelWidthFront: 1.24,
+    wheelWidthRear: 1.32,
     vinyls: [
       {
-        id: 'layer_test_1',
-        shapeId: VINYL_SHAPES[0].id,
+        id: 'layer_flag_1',
+        shapeId: 'flag_ng',
         colorHex: '#FFFFFF',
         side: 'side_both',
         x: 0.15,
         y: -0.04,
         scale: 1.1,
-        rotationDeg: 15,
+        scaleX: 2.25,
+        scaleY: 0.9,
+        rotationDeg: 0,
         opacity: 1,
         locked: false,
+      },
+      {
+        id: 'layer_text_1',
+        shapeId: 'letter_t',
+        colorHex: '#FACC15',
+        side: 'side_both',
+        x: 0,
+        y: 0.1,
+        scale: 1.0,
+        scaleX: 1.8,
+        scaleY: 1.0,
+        rotationDeg: 0,
+        opacity: 1,
+        locked: false,
+        text: 'M2 CS SPEC',
+        fontFamily: 'Racing',
+        bold: true,
+        italic: true,
       },
     ],
   });
@@ -56,21 +126,44 @@ test('exterior paint hex, wheel/caliper hex, vinyl layers, and favorites update 
   const updated = getVehicleUpgradeConfig(car);
   assert.equal(updated.exteriorFinish, 'Metallic');
   assert.equal(updated.exteriorPaintHex, '#B91C1C');
+  assert.equal(updated.windowPaintHex, '#0F0013');
   assert.equal(updated.wheelPaintHex, '#E2E8F0');
   assert.equal(updated.caliperPaintHex, '#22C55E');
-  assert.equal(updated.vinyls.length, 1);
-  assert.equal(updated.vinyls[0].side, 'side_both');
+  assert.equal(updated.wheelStyleId, 'wheel_01');
+  assert.equal(updated.wheelSizeFront, 1.12);
+  assert.equal(updated.wheelSizeRear, 1.16);
+  assert.equal(updated.rimSizeFront, 1.08);
+  assert.equal(updated.wheelWidthRear, 1.32);
+  assert.equal(updated.vinyls.length, 2);
+  assert.equal(updated.vinyls[0].scaleX, 2.25);
+  assert.equal(updated.vinyls[1].text, 'M2 CS SPEC');
+  assert.equal(updated.vinyls[1].fontFamily, 'Racing');
+  assert.equal(updated.vinyls[1].bold, true);
+  assert.equal(updated.vinyls[1].italic, true);
 
-  toggleFavoriteVinylShape(VINYL_SHAPES[2].id);
-  assert.ok(getGarageInventoryState().favoriteVinylIds.includes(VINYL_SHAPES[2].id));
-  toggleFavoriteVinylShape(VINYL_SHAPES[2].id);
-  assert.ok(!getGarageInventoryState().favoriteVinylIds.includes(VINYL_SHAPES[2].id));
+  // Wheel size only reset leaves paint/window/wheel style intact
+  resetVehicleUpgradeCategory(car, 'wheel_size');
+  const afterWheelSizeReset = getVehicleUpgradeConfig(car);
+  assert.equal(afterWheelSizeReset.wheelSizeFront, 1);
+  assert.equal(afterWheelSizeReset.wheelSizeRear, 1);
+  assert.equal(afterWheelSizeReset.rimSizeFront, 1);
+  assert.equal(afterWheelSizeReset.wheelWidthRear, 1);
+  assert.equal(afterWheelSizeReset.wheelStyleId, 'wheel_01');
+  assert.equal(afterWheelSizeReset.windowPaintHex, '#0F0013');
 
+  toggleFavoriteVinylShape('flag_ng');
+  assert.ok(getGarageInventoryState().favoriteVinylIds.includes('flag_ng'));
+  toggleFavoriteVinylShape('flag_ng');
+  assert.ok(!getGarageInventoryState().favoriteVinylIds.includes('flag_ng'));
+
+  // Full exterior reset restores everything cleanly
   resetVehicleUpgradeCategory(car, 'exterior');
   const afterReset = getVehicleUpgradeConfig(car);
   assert.equal(afterReset.exteriorFinish, 'Original');
   assert.equal(afterReset.exteriorPaintHex, '');
+  assert.equal(afterReset.windowPaintHex, '');
   assert.equal(afterReset.wheelPaintHex, '');
   assert.equal(afterReset.caliperPaintHex, '');
+  assert.equal(afterReset.wheelStyleId, 'stock');
   assert.equal(afterReset.vinyls.length, 0);
 });

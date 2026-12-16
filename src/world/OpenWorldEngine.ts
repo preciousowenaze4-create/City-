@@ -1016,6 +1016,14 @@ export class OpenWorldEngine {
       }
       this.inExteriorWorkshop = true;
       this.isFlying = false;
+      if (this.carUpgradePhase === 'driving_in' || this.carUpgradePhase === 'closing_door') {
+        this.carUpgradePhase = 'ready';
+        this.upgradeSeq = null;
+        this.customDistricts?.setMiddleGarageDoorClosed(true, true);
+      }
+      if (this.showroomArrival) {
+        this.showroomArrival.active = false;
+      }
       this.showroomHoodState.target = 0;
       this.showroomSteerPreviewTarget = 0;
 
@@ -1086,7 +1094,27 @@ export class OpenWorldEngine {
     }
     this.syncShowroomTuning();
     if (wasInWorkshop) {
+      this.renderImmediateFrame();
       this.emitStats(true);
+    }
+  }
+
+  public renderImmediateFrame(): void {
+    if (this.disposed || this.isContextLost) return;
+    const activeScene =
+      this.inExteriorWorkshop && this.workshopScene ? this.workshopScene : this.scene;
+    if (!this.overlayVisible) {
+      this.stepSimulation(0.016, this.clock.getElapsedTime(), 0.016);
+    }
+    if (this.inExteriorWorkshop || this.garageLocked || this.freeCam) {
+      this.controls.update();
+    }
+    this.renderer.render(activeScene, this.camera);
+  }
+
+  public ensureWorkshopHidden(): void {
+    if (this.workshopScene || this.inExteriorWorkshop) {
+      this.exitExteriorWorkshop(false);
     }
   }
 
@@ -1652,6 +1680,7 @@ export class OpenWorldEngine {
         exteriorPaintMats: extMatSet.exteriorPaintMats,
         wheelPaintMats: extMatSet.wheelPaintMats,
         caliperPaintMats: extMatSet.caliperPaintMats,
+        windowGlassMats: extMatSet.windowGlassMats,
         paintBoundsMin: extMatSet.paintBoundsMin,
         paintBoundsSize: extMatSet.paintBoundsSize,
       });
@@ -1718,9 +1747,10 @@ export class OpenWorldEngine {
         wrapper.rotation.set(0, yaw, 0);
 
         const rideOffset = this.showroomTuning?.getRideHeightOffset() ?? 0;
+        const wheelAvgDelta = this.showroomTuning?.getWheelRadiusAvgDelta() ?? 0;
         const rakePitch = this.showroomTuning?.getRakePitchOffset() ?? 0;
         const effPitch = brakePitch + rakePitch;
-        chassisGroup.position.y = rideOffset;
+        chassisGroup.position.y = rideOffset + wheelAvgDelta;
         chassisGroup.rotation.set(effPitch, 0, 0);
 
         const steerPreview =
@@ -1745,6 +1775,8 @@ export class OpenWorldEngine {
           };
           const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
           const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * 0.085;
+          const cornerRadiusDiff =
+            (this.showroomTuning?.getWheelRadiusCornerDelta(w.label) ?? 0) - wheelAvgDelta;
           const shock =
             computeWheelGroundShock({
               terrainDeltaY: 0,
@@ -1755,7 +1787,9 @@ export class OpenWorldEngine {
               wheelX: w.basePos.x,
               wheelZ: w.basePos.z,
               maxTravel: Math.max(0.24, corner.travelM * 1.15),
-            }) + camberGroundLift;
+            }) +
+            camberGroundLift +
+            cornerRadiusDiff;
           liveShocks[i] = shock - rideOffset;
 
           const isFront = w.label === 'fl' || w.label === 'fr';
@@ -2629,6 +2663,7 @@ export class OpenWorldEngine {
       this.openWorldActors.resetDriveCamera(this.camera);
       this.customDistricts?.prioritizeZone(zoneId);
       this.customDistricts?.updateStreaming(safeX, safeZ);
+      this.renderImmediateFrame();
       this.emitStats(true);
       return;
     }
@@ -2640,6 +2675,7 @@ export class OpenWorldEngine {
       _camFlyTarget.copy(preset.target);
       this.isFlying = true;
       this.customDistricts?.prioritizeZone(zoneId);
+      this.renderImmediateFrame();
       this.emitStats(true);
       return;
     }
@@ -2656,6 +2692,7 @@ export class OpenWorldEngine {
       );
       this.isFlying = true;
       this.customDistricts?.prioritizeZone(zoneId);
+      this.renderImmediateFrame();
       this.emitStats(true);
     }
   }
@@ -2690,6 +2727,7 @@ export class OpenWorldEngine {
     this.isFlying = true;
     this.customDistricts?.updateStreaming(x, z);
     this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
+    this.renderImmediateFrame();
     this.emitStats(true);
   }
 
@@ -2721,6 +2759,7 @@ export class OpenWorldEngine {
         this.isFlying = true;
       }
       this.mapRevision += 1;
+      this.renderImmediateFrame();
       this.emitStats(true);
       return { x: sector.spawnX, z: sector.spawnZ, cityName: sector.cityName };
     } catch {
@@ -2793,9 +2832,9 @@ export class OpenWorldEngine {
           ? _camFlyTarget.z
           : this.controls.target.z;
 
-    if (mode === 'garage' && this.carUpgradePhase !== 'idle') {
-      this.stepCarUpgradeSequence(dt);
-    } else if (mode === 'garage' && this.showroomArrival?.active) {
+    if (!this.inExteriorWorkshop && mode === 'garage' && this.carUpgradePhase !== 'idle') {
+      this.stepCarUpgradeSequence(arrivalDt);
+    } else if (!this.inExteriorWorkshop && mode === 'garage' && this.showroomArrival?.active) {
       this.stepShowroomArrival(arrivalDt);
     }
 

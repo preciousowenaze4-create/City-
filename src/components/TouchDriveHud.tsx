@@ -27,6 +27,7 @@ import {
 } from '../world/vehicleCapabilities';
 import { GearShifterWidget } from './GearShifterWidget';
 import { InGameSettingsModal } from './InGameSettingsModal';
+import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
 
 interface TouchDriveHudProps {
   engineRef: React.RefObject<OpenWorldEngine | null>;
@@ -134,6 +135,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [cruiseControl, setCruiseControl] = useState(false);
   const [driftAssist, setDriftAssist] = useState(true);
   const [raceMode, setRaceMode] = useState(false);
+  const [raceLoading, setRaceLoading] = useState(false);
   const [driveCameraIdx, setDriveCameraIdx] = useState(0);
 
   // Doors & Lock
@@ -935,12 +937,20 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             aria-label="Racing mode"
             onClick={() => {
               const next = !raceMode;
-              setRaceMode(next);
               if (next) {
+                setRaceLoading(true);
+                engineRef.current?.ensureWorkshopHidden();
+                setRaceMode(true);
                 setSportActive(true);
                 onTouchChange({ sportMode: true });
+                window.setTimeout(() => {
+                  setRaceLoading(false);
+                  showNotice('Race Mode Active');
+                }, 240);
+              } else {
+                setRaceMode(false);
+                showNotice('Street Mode');
               }
-              showNotice(next ? 'Race Mode Active' : 'Street Mode');
             }}
             className={`flex h-6 w-7 sm:h-7 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               raceMode ? 'text-amber-300' : 'text-white/90 hover:text-white'
@@ -2691,6 +2701,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           </div>
         </div>
       )}
+      <ReusableLoadingOverlay visible={raceLoading} label="Loading race mode" />
     </div>
   );
 };

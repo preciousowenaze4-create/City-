@@ -9,6 +9,11 @@ import {
 } from './garageVehicles';
 import { fetchGlbWithProgress } from './glbCache';
 import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
+import {
+  buildCustom3DWheelGroup,
+  getWheelSpecById,
+  type Custom3DWheelHandle,
+} from './wheelCatalog';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
 
@@ -407,22 +412,34 @@ export interface ExteriorPaintEntry {
   baseClearcoatRoughness: number;
 }
 
+export interface WindowGlassEntry {
+  mat: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  baseOpacity: number;
+  baseRoughness: number;
+  baseMetalness: number;
+  baseTransmission: number;
+  baseEnvMapIntensity: number;
+}
+
 export interface VehicleExteriorMaterialSet {
   exteriorPaintMats: ExteriorPaintEntry[];
   wheelPaintMats: ExteriorPaintEntry[];
   caliperPaintMats: ExteriorPaintEntry[];
+  windowGlassMats: WindowGlassEntry[];
   paintBoundsMin: THREE.Vector3;
   paintBoundsSize: THREE.Vector3;
 }
 
 /**
- * Collects unique body-paint, wheel-rim, and brake-caliper materials plus paint rest-pose bounds
- * so both Showroom/Workshop and Open-World cars share identical color, finish, and vinyl decals.
+ * Collects unique body-paint, wheel-rim, brake-caliper, and window-glass materials plus
+ * paint rest-pose bounds so both Showroom/Workshop and Open-World cars share identical customization.
  */
 export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleExteriorMaterialSet {
   const exteriorPaintMats: ExteriorPaintEntry[] = [];
   const wheelPaintMats: ExteriorPaintEntry[] = [];
   const caliperPaintMats: ExteriorPaintEntry[] = [];
+  const windowGlassMats: WindowGlassEntry[] = [];
   const paintBox = new THREE.Box3();
 
   const pushEntry = (list: ExteriorPaintEntry[], std: THREE.MeshStandardMaterial) => {
@@ -445,8 +462,32 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
-      if (!std || !('color' in std) || std.transparent) continue;
+      if (!std || !('color' in std)) continue;
       const mn = (std.name || '').toLowerCase();
+
+      // Collect cabin/windshield glass (explicitly excluding taillights GlassRed & headlight lenses)
+      if (
+        (std.transparent || /glass|window|windshield|tint/.test(mn)) &&
+        /glass|window|windshield|tint/.test(mn) &&
+        !/glassred|red|tail|brake|light|lamp|emiss|mirror/.test(mn)
+      ) {
+        if (!windowGlassMats.some((w) => w.mat === std)) {
+          std.transparent = true;
+          const physGlass = std as THREE.MeshPhysicalMaterial;
+          windowGlassMats.push({
+            mat: std,
+            baseColor: std.color.clone(),
+            baseOpacity: typeof std.opacity === 'number' ? std.opacity : 0.28,
+            baseRoughness: std.roughness ?? 0.08,
+            baseMetalness: std.metalness ?? 0.12,
+            baseTransmission: typeof physGlass.transmission === 'number' ? physGlass.transmission : 0,
+            baseEnvMapIntensity: typeof std.envMapIntensity === 'number' ? std.envMapIntensity : 1,
+          });
+        }
+        continue;
+      }
+
+      if (std.transparent) continue;
       if (/caliper|calliper/.test(mn) && /paint|zone|body/.test(mn)) {
         pushEntry(caliperPaintMats, std);
       } else if (/caliperpaint/.test(mn)) {
@@ -479,6 +520,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
     exteriorPaintMats,
     wheelPaintMats,
     caliperPaintMats,
+    windowGlassMats,
     paintBoundsMin,
     paintBoundsSize,
   };
@@ -488,6 +530,8 @@ export interface VehicleTuningController {
   applyUpgrade: (upgrade: VehicleUpgradeConfig) => void;
   updateStruts: (shockOffsets?: readonly number[]) => void;
   getRideHeightOffset: () => number;
+  getWheelRadiusAvgDelta: () => number;
+  getWheelRadiusCornerDelta: (label: 'fl' | 'fr' | 'rl' | 'rr') => number;
   getRakePitchOffset: () => number;
   getCornerTuning: (
     label: 'fl' | 'fr' | 'rl' | 'rr',
@@ -548,6 +592,7 @@ export function createVehicleTuningController(params: {
   exteriorPaintMats: ExteriorPaintEntry[];
   wheelPaintMats?: ExteriorPaintEntry[];
   caliperPaintMats?: ExteriorPaintEntry[];
+  windowGlassMats?: WindowGlassEntry[];
   paintBoundsMin?: THREE.Vector3;
   paintBoundsSize?: THREE.Vector3;
 }): VehicleTuningController {
@@ -560,6 +605,7 @@ export function createVehicleTuningController(params: {
     exteriorPaintMats,
     wheelPaintMats = [],
     caliperPaintMats = [],
+    windowGlassMats = [],
     paintBoundsMin = new THREE.Vector3(-0.95, 0.12, -2.35),
     paintBoundsSize = new THREE.Vector3(1.90, 1.28, 4.60),
   } = params;
@@ -827,8 +873,105 @@ export function createVehicleTuningController(params: {
     }
   }
 
+  // 2C. Original Wheel Mesh Detection & Real-Time Custom 3D Wheel Mounts
+  interface CornerWheelMount {
+    label: 'fl' | 'fr' | 'rl' | 'rr';
+    unit: WheelRigUnit;
+    mountGroup: THREE.Group;
+    originalMeshes: THREE.Mesh[];
+    baseRadius: number;
+    baseWidth: number;
+    handle: Custom3DWheelHandle | null;
+  }
+
+  const detectedWheelMeshes: Array<{
+    mesh: THREE.Mesh;
+    centerWorld: THREE.Vector3;
+    radius: number;
+    width: number;
+  }> = [];
+  const tmpWheelBox = new THREE.Box3();
+  const tmpWheelSize = new THREE.Vector3();
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const hasWheelMat = mats.some((mat) => /wheel1a|tire|tyre|wheel|rubber|rim/i.test(mat?.name || ''));
+    const hasNonWheelMat = mats.every((mat) => /caliper|calliper|disc|rotor/i.test(mat?.name || ''));
+    if (!hasWheelMat || hasNonWheelMat) return;
+    tmpWheelBox.setFromObject(m);
+    if (!tmpWheelBox.isEmpty()) {
+      tmpWheelBox.getSize(tmpWheelSize);
+      const radius = Math.max(0.24, tmpWheelSize.y * 0.5);
+      const width = Math.max(0.18, Math.min(0.42, tmpWheelSize.x));
+      detectedWheelMeshes.push({
+        mesh: m,
+        centerWorld: tmpWheelBox.getCenter(new THREE.Vector3()),
+        radius,
+        width,
+      });
+    }
+  });
+
+  const cornerMounts: CornerWheelMount[] = [];
+  const rootOriginWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(root.matrixWorld);
+  for (const key of wheelKeys) {
+    const unit = wheels[key];
+    if (!unit) continue;
+
+    // Unit base position in world space
+    const unitWorldPos = unit.basePos.clone().applyMatrix4(root.matrixWorld);
+    const matchedMeshes: THREE.Mesh[] = [];
+    let bestCenterWorld = unitWorldPos.clone();
+    let bestDist = 0.65;
+    let baseRadius = unit.radius || 0.36;
+    let baseWidth = 0.29;
+
+    for (const dw of detectedWheelMeshes) {
+      const dist = Math.hypot(dw.centerWorld.x - unitWorldPos.x, dw.centerWorld.z - unitWorldPos.z);
+      if (dist < 0.45) {
+        matchedMeshes.push(dw.mesh);
+      }
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestCenterWorld = dw.centerWorld.clone();
+        baseRadius = dw.radius;
+        baseWidth = dw.width;
+      }
+    }
+
+    const spinWorldInv = unit.spinPivot.matrixWorld.clone().invert();
+    const hubLocalPos = bestCenterWorld.clone().applyMatrix4(spinWorldInv);
+    const sideSignRoot = unit.basePos.x >= 0 ? 1 : -1;
+    const outRootW = new THREE.Vector3(sideSignRoot, 0, 0).applyMatrix4(root.matrixWorld);
+    const pOrig = rootOriginWorld.clone().applyMatrix4(spinWorldInv);
+    const pOut = outRootW.clone().applyMatrix4(spinWorldInv);
+    const localOutVec = pOut.sub(pOrig);
+    const localScalePerWorldMeter = Math.max(0.01, localOutVec.length());
+    const localOutDir = localOutVec.clone().normalize();
+
+    const mountGroup = new THREE.Group();
+    mountGroup.name = `CustomWheelMount_${key}`;
+    mountGroup.position.copy(hubLocalPos);
+    mountGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), localOutDir);
+    mountGroup.scale.setScalar(localScalePerWorldMeter);
+    unit.spinPivot.add(mountGroup);
+
+    cornerMounts.push({
+      label: key,
+      unit,
+      mountGroup,
+      originalMeshes: matchedMeshes,
+      baseRadius,
+      baseWidth,
+      handle: null,
+    });
+  }
+
   let currentUpgrade: VehicleUpgradeConfig | null = null;
   let lastFinishKey = '';
+  let lastWheelStyleId = 'stock';
+  let lastWheelSizeKey = '';
   let lastVinylSignature = '';
   let lastCharApplied = 1;
   const _softCol = new THREE.Color(0x06b6d4);
@@ -923,13 +1066,86 @@ export function createVehicleTuningController(params: {
     }
 
     const paintHex = upgrade.exteriorPaintHex || '';
+    const windowHex = upgrade.windowPaintHex || '';
     const wheelHex = upgrade.wheelPaintHex || '';
     const caliperHex = upgrade.caliperPaintHex || '';
-    const finishKey = `${upgrade.exteriorFinish}|${paintHex}|${wheelHex}|${caliperHex}`;
+    const wheelStyleId = upgrade.wheelStyleId || 'stock';
+    const finishKey = `${upgrade.exteriorFinish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${wheelStyleId}`;
+
+    // Real-time 3D Wheel / Rim swap across all 4 hubs
+    if (wheelStyleId !== lastWheelStyleId) {
+      lastWheelStyleId = wheelStyleId;
+      const useCustom = wheelStyleId !== 'stock';
+      const spec = useCustom ? getWheelSpecById(wheelStyleId) : null;
+
+      for (const cm of cornerMounts) {
+        if (cm.handle) {
+          cm.mountGroup.remove(cm.handle.group);
+          cm.handle.dispose();
+          cm.handle = null;
+        }
+        for (const orig of cm.originalMeshes) {
+          orig.visible = !useCustom;
+        }
+        if (useCustom && spec) {
+          const handle = buildCustom3DWheelGroup(spec, cm.baseRadius, cm.baseWidth);
+          cm.mountGroup.add(handle.group);
+          cm.handle = handle;
+        }
+      }
+      lastWheelSizeKey = '';
+    }
+
+    // Real-time Wheel Size / Rim Size / Width updates (0ms scale update, no rebuild)
+    const wheelSizeKey = `${wheelStyleId}|${upgrade.wheelSizeFront}|${upgrade.wheelSizeRear}|${upgrade.rimSizeFront}|${upgrade.rimSizeRear}|${upgrade.wheelWidthFront}|${upgrade.wheelWidthRear}|${wheelHex}`;
+    if (wheelSizeKey !== lastWheelSizeKey) {
+      lastWheelSizeKey = wheelSizeKey;
+      for (const cm of cornerMounts) {
+        const isFront = cm.label === 'fl' || cm.label === 'fr';
+        const wSize = isFront ? (upgrade.wheelSizeFront || 1) : (upgrade.wheelSizeRear || 1);
+        const rSize = isFront ? (upgrade.rimSizeFront || 1) : (upgrade.rimSizeRear || 1);
+        const wWidth = isFront ? (upgrade.wheelWidthFront || 1) : (upgrade.wheelWidthRear || 1);
+
+        if (cm.handle) {
+          cm.unit.spinPivot.scale.setScalar(1);
+          cm.handle.applyScale(wSize, rSize, wWidth);
+          cm.handle.applyTint(wheelHex);
+        } else {
+          // Stock SkinnedMesh wheel scales cleanly around bone pivot
+          cm.unit.spinPivot.scale.set(wSize, wSize, wSize);
+        }
+      }
+    }
 
     if (finishKey !== lastFinishKey) {
       lastFinishKey = finishKey;
       applyFinish(upgrade.exteriorFinish, lastCharApplied, paintHex);
+
+      // Window / Glass Tint & Color
+      const hasWindowHex = /^#[0-9a-fA-F]{6}$/.test(windowHex);
+      for (const gEntry of windowGlassMats) {
+        const physGlass = gEntry.mat as THREE.MeshPhysicalMaterial;
+        if (hasWindowHex) {
+          _tmpCol.set(windowHex);
+          gEntry.mat.transparent = true;
+          gEntry.mat.color.copy(_tmpCol);
+          if ('transmission' in physGlass) physGlass.transmission = 0;
+          gEntry.mat.envMapIntensity = 0.25;
+          const lum = 0.299 * _tmpCol.r + 0.587 * _tmpCol.g + 0.114 * _tmpCol.b;
+          // Distinct dark/colored tint across windshield & side windows without env-reflection washout
+          gEntry.mat.opacity = Math.max(0.55, Math.min(0.95, 0.92 - lum * 0.36));
+          gEntry.mat.roughness = 0.10;
+          gEntry.mat.metalness = 0.12;
+        } else {
+          gEntry.mat.color.copy(gEntry.baseColor);
+          gEntry.mat.opacity = gEntry.baseOpacity;
+          gEntry.mat.roughness = gEntry.baseRoughness;
+          gEntry.mat.metalness = gEntry.baseMetalness;
+          gEntry.mat.envMapIntensity = gEntry.baseEnvMapIntensity;
+          if ('transmission' in physGlass) physGlass.transmission = gEntry.baseTransmission;
+        }
+        gEntry.mat.needsUpdate = true;
+      }
 
       // Calipers
       const hasCaliperHex = /^#[0-9a-fA-F]{6}$/.test(caliperHex);
@@ -941,7 +1157,7 @@ export function createVehicleTuningController(params: {
         }
       }
 
-      // Wheels / Rims
+      // Stock Wheels / Rims tint
       const hasWheelHex = /^#[0-9a-fA-F]{6}$/.test(wheelHex);
       if (hasWheelHex) {
         _tmpCol.set(wheelHex);
@@ -972,9 +1188,31 @@ export function createVehicleTuningController(params: {
     updateStruts();
   };
 
+  const getWheelRadiusCornerDelta = (label: 'fl' | 'fr' | 'rl' | 'rr'): number => {
+    if (!currentUpgrade) return 0;
+    const isFront = label === 'fl' || label === 'fr';
+    const wSize = isFront
+      ? (currentUpgrade.wheelSizeFront || 1)
+      : (currentUpgrade.wheelSizeRear || 1);
+    const baseR = wheels[label]?.radius ?? 0.36;
+    return baseR * (wSize - 1);
+  };
+
+  const getWheelRadiusAvgDelta = (): number => {
+    return (
+      (getWheelRadiusCornerDelta('fl') +
+        getWheelRadiusCornerDelta('fr') +
+        getWheelRadiusCornerDelta('rl') +
+        getWheelRadiusCornerDelta('rr')) *
+      0.25
+    );
+  };
+
   return {
     applyUpgrade,
     updateStruts,
+    getWheelRadiusAvgDelta,
+    getWheelRadiusCornerDelta,
     getRideHeightOffset: () => {
       if (!currentUpgrade) return 0;
       const avgTravel =
@@ -983,13 +1221,16 @@ export function createVehicleTuningController(params: {
     },
     getRakePitchOffset: () => {
       if (!currentUpgrade) return 0;
-      return Math.max(
+      const travelRake = Math.max(
         -0.035,
         Math.min(
           0.035,
           (currentUpgrade.suspensionTravelRear - currentUpgrade.suspensionTravelFront) * 0.10,
         ),
       );
+      const wheelSizeRake =
+        ((currentUpgrade.wheelSizeFront || 1) - (currentUpgrade.wheelSizeRear || 1)) * 0.04;
+      return travelRake + wheelSizeRake;
     },
     getCornerTuning: (label) => {
       const isFront = label === 'fl' || label === 'fr';
@@ -1009,6 +1250,14 @@ export function createVehicleTuningController(params: {
     },
     applyFinish,
     dispose: () => {
+      for (const cm of cornerMounts) {
+        if (cm.handle) {
+          cm.mountGroup.remove(cm.handle.group);
+          cm.handle.dispose();
+          cm.handle = null;
+        }
+        cm.unit.spinPivot.remove(cm.mountGroup);
+      }
       springGeo.dispose();
       topCapGeo.dispose();
       damperTubeGeo.dispose();
@@ -1879,6 +2128,7 @@ export async function createPlayerVehicleInstance(
     exteriorPaintMats: extMatSet.exteriorPaintMats,
     wheelPaintMats: extMatSet.wheelPaintMats,
     caliperPaintMats: extMatSet.caliperPaintMats,
+    windowGlassMats: extMatSet.windowGlassMats,
     paintBoundsMin: extMatSet.paintBoundsMin,
     paintBoundsSize: extMatSet.paintBoundsSize,
   });
@@ -1900,12 +2150,13 @@ export async function createPlayerVehicleInstance(
     } = input;
 
     const rideOffset = tuningController.getRideHeightOffset();
+    const wheelAvgDelta = tuningController.getWheelRadiusAvgDelta();
     const rakePitch = tuningController.getRakePitchOffset();
     const effBounceY = chassisBounceY + rideOffset;
     const effPitch = chassisPitch + rakePitch;
 
     // 1. Sprung chassis pitch, roll, and vertical bounce applied directly to chassisGroup
-    chassisGroup.position.y = bottomOffsetY + effBounceY + idleVibration;
+    chassisGroup.position.y = bottomOffsetY + effBounceY + wheelAvgDelta + idleVibration;
     chassisGroup.rotation.set(effPitch, 0, chassisRoll);
 
     if (bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
@@ -1927,6 +2178,8 @@ export async function createPlayerVehicleInstance(
       const corner = tuningController.getCornerTuning(unit.label);
       const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
       const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * 0.085;
+      const cornerRadiusDiff =
+        tuningController.getWheelRadiusCornerDelta(unit.label) - wheelAvgDelta;
       const shock =
         computeWheelGroundShock({
           terrainDeltaY: shockOffsets[i] || 0,
@@ -1937,7 +2190,9 @@ export async function createPlayerVehicleInstance(
           wheelX: unit.basePos.x,
           wheelZ: unit.basePos.z,
           maxTravel: Math.max(0.24, corner.travelM * 1.15),
-        }) + camberGroundLift;
+        }) +
+        camberGroundLift +
+        cornerRadiusDiff;
       liveShockOffsets[i] = shock - rideOffset;
 
       const isFront = unit.label === 'fl' || unit.label === 'fr';

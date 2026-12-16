@@ -18,6 +18,7 @@ import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { SpawnDestination } from '../world/spawnCatalog';
 import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
+import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
 
 export type LobbyPanelId =
   | 'settings'
@@ -193,8 +194,10 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
     if (exteriorWorkshopPhase !== 'closed') return;
     setActivePanel(null);
     setExteriorWorkshopPhase('loading');
-    // Let the browser paint the solid LOADING... overlay before GLB parse & shader pre-warm
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    // Ensure solid LOADING... overlay is painted with zero blinking before GLB parse & shader pre-warm
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
     try {
       const ok = await engineRef.current?.enterExteriorWorkshop();
       setExteriorWorkshopPhase(ok ? 'open' : 'closed');
@@ -440,18 +443,10 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       )}
 
       {/* Solid Black/Dark "LOADING..." Screen matching IMG_6270 with zero flicker */}
-      {exteriorWorkshopPhase === 'loading' && (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-label="Loading exterior workshop"
-          className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center bg-[#161616] text-white"
-        >
-          <span className="font-display text-lg sm:text-xl font-extrabold uppercase tracking-[0.14em] text-white">
-            LOADING...
-          </span>
-        </div>
-      )}
+      <ReusableLoadingOverlay
+        visible={exteriorWorkshopPhase === 'loading'}
+        label="Loading exterior workshop"
+      />
 
       {/* CPM-Style Two-Step Start Flow: Select Game Mode -> Select Spawn Point */}
       {startFlowOpen && (

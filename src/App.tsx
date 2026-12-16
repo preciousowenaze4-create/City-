@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
+import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
 import { TouchDriveHud } from './components/TouchDriveHud';
 import { WorldMapHud } from './components/WorldMapHud';
 import {
@@ -59,7 +60,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [inGarageLobby, setInGarageLobby] = useState(true);
   const [spawnLoadingVisible, setSpawnLoadingVisible] = useState(false);
-  const [spawnReady, setSpawnReady] = useState(false);
+  const [cityTravelLoading, setCityTravelLoading] = useState(false);
   const [gameSettings, setGameSettings] = useState<GameSettings>(() => getGameSettings());
 
   useEffect(() => {
@@ -90,6 +91,12 @@ export default function App() {
       onContextLost: setContextLost,
       onError: setErrorMessage,
     });
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+    ) {
+      engine.setOverlayVisible(false);
+    }
     if (typeof window !== 'undefined') {
       (window as unknown as { __engine?: unknown }).__engine = engine;
     }
@@ -102,57 +109,78 @@ export default function App() {
   }, []);
 
   const handleSelectZone = useCallback((zone: WorldZoneId) => {
+    engineRef.current?.ensureWorkshopHidden();
     engineRef.current?.flyToZone(zone);
   }, []);
 
   const handleSelectCoordinates = useCallback((x: number, z: number) => {
+    engineRef.current?.ensureWorkshopHidden();
     engineRef.current?.flyToCoordinates(x, z);
   }, []);
 
-  const handleSelectWorldCity = useCallback((city: OpenGeoWorldCityEntry) => {
-    return engineRef.current?.travelToOpenGeoWorldCity(city) ?? Promise.resolve(null);
+  const handleSelectWorldCity = useCallback(async (city: OpenGeoWorldCityEntry) => {
+    const engine = engineRef.current;
+    if (!engine) return null;
+    setCityTravelLoading(true);
+    try {
+      engine.ensureWorkshopHidden();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const res = await engine.travelToOpenGeoWorldCity(city);
+      engine.renderImmediateFrame();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return res;
+    } finally {
+      setCityTravelLoading(false);
+    }
   }, []);
 
   const handleStartExplore = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
+    engineRef.current?.ensureWorkshopHidden();
     engineRef.current?.setGarageLocked(false);
+    engineRef.current?.renderImmediateFrame();
     setInGarageLobby(false);
   }, []);
 
   const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
     const engine = engineRef.current;
-    setSpawnReady(false);
     setSpawnLoadingVisible(true);
     engine?.unlockAudioOnGesture();
+    engine?.ensureWorkshopHidden();
 
-    // Allow the normal first loading screen to fade in cleanly before moving camera/world
-    await new Promise((resolve) => window.setTimeout(resolve, 360));
+    try {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
 
-    engine?.clearShowroomCar();
-    engine?.setGarageLocked(false);
-    setInGarageLobby(false);
+      engine?.clearShowroomCar();
+      engine?.setGarageLocked(false);
+      setInGarageLobby(false);
 
-    if (engine) {
-      if (dest.kind === 'zone') {
-        engine.flyToZone(dest.zoneId);
-      } else if (dest.kind === 'coords') {
-        engine.flyToCoordinates(dest.x, dest.z);
+      if (engine) {
+        if (dest.kind === 'zone') {
+          engine.flyToZone(dest.zoneId);
+        } else if (dest.kind === 'coords') {
+          engine.flyToCoordinates(dest.x, dest.z);
+        }
+        engine.renderImmediateFrame();
       }
-    }
 
-    await new Promise((resolve) => window.setTimeout(resolve, 580));
-    setSpawnReady(true);
-  }, []);
-
-  const handleSpawnFadeDone = useCallback(() => {
-    window.setTimeout(() => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    } finally {
       setSpawnLoadingVisible(false);
-      setSpawnReady(false);
-    }, 520);
+    }
   }, []);
 
   const handleReturnToGarage = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
+    engineRef.current?.ensureWorkshopHidden();
     engineRef.current?.setGarageLocked(true);
     setInGarageLobby(true);
   }, []);
@@ -185,7 +213,17 @@ export default function App() {
     engineRef.current?.toggleFreeCam();
   }, []);
 
-  const [loadingDismissed, setLoadingDismissed] = useState(false);
+  const [loadingDismissed, setLoadingDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('autostart') === '1';
+  });
+
+  useEffect(() => {
+    if (loadingDismissed && engineRef.current) {
+      engineRef.current.setOverlayVisible(false);
+    }
+  }, [loadingDismissed]);
+
   const handleLoadingTap = useCallback(() => {
     engineRef.current?.handleLoadingTap();
   }, []);
@@ -249,16 +287,11 @@ export default function App() {
         />
       )}
 
-      {/* Normal First Loading Screen fading smoothly when entering offline / single-player spawn */}
-      {spawnLoadingVisible && !errorMessage && (
-        <LoadingScreen
-          stats={stats}
-          mode="spawn"
-          spawnReady={spawnReady}
-          onEnter={handleSpawnFadeDone}
-          onUserTap={handleLoadingTap}
-        />
-      )}
+      {/* Solid Dark "LOADING..." Screen shared across City spawn and World City travel */}
+      <ReusableLoadingOverlay
+        visible={(spawnLoadingVisible || cityTravelLoading) && !errorMessage}
+        label="Loading city world"
+      />
 
       {contextLost && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center">

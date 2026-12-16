@@ -10,6 +10,7 @@ export type VehicleBodyType = 'SEDAN' | 'SPORT' | 'OFFROAD';
 export type TyreCompound = 'TOURING' | 'SPORT' | 'SEMI-SLICK';
 
 export type VinylPlacementSide = 'side_both' | 'top' | 'front' | 'rear';
+export type DecalFontFamily = 'Arial' | 'Impact' | 'Oswald' | 'Racing' | 'Monospace';
 
 export interface VehicleVinylLayer {
   id: string;
@@ -18,10 +19,16 @@ export interface VehicleVinylLayer {
   x: number;
   y: number;
   scale: number;
+  scaleX?: number;
+  scaleY?: number;
   rotationDeg: number;
   colorHex: string;
   opacity: number;
   locked?: boolean;
+  text?: string;
+  fontFamily?: DecalFontFamily;
+  bold?: boolean;
+  italic?: boolean;
 }
 
 export interface VehicleUpgradeConfig {
@@ -47,6 +54,14 @@ export interface VehicleUpgradeConfig {
   tyreCompound: TyreCompound;
   exteriorFinish: string;
   exteriorPaintHex: string;
+  windowPaintHex: string;
+  wheelStyleId: string;
+  wheelSizeFront: number;
+  wheelSizeRear: number;
+  rimSizeFront: number;
+  rimSizeRear: number;
+  wheelWidthFront: number;
+  wheelWidthRear: number;
   wheelPaintHex: string;
   caliperPaintHex: string;
   vinyls: VehicleVinylLayer[];
@@ -536,6 +551,14 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     tyreCompound: car.tyreType ?? 'SPORT',
     exteriorFinish: 'Original',
     exteriorPaintHex: '',
+    windowPaintHex: '',
+    wheelStyleId: 'stock',
+    wheelSizeFront: 1,
+    wheelSizeRear: 1,
+    rimSizeFront: 1,
+    rimSizeRear: 1,
+    wheelWidthFront: 1,
+    wheelWidthRear: 1,
     wheelPaintHex: '',
     caliperPaintHex: '',
     vinyls: [],
@@ -554,12 +577,25 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
         .filter((v): v is VehicleVinylLayer => Boolean(v && typeof v.id === 'string' && typeof v.shapeId === 'string'))
         .slice(0, 10)
     : defaults.vinyls;
+  const safeNum = (v: unknown, fallback: number, lo: number, hi: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? clampNum(v, lo, hi) : fallback;
   return {
     ...defaults,
     ...saved,
     gearRatios: savedRatios,
     vinyls: savedVinyls,
     exteriorPaintHex: typeof saved.exteriorPaintHex === 'string' ? saved.exteriorPaintHex : '',
+    windowPaintHex: typeof saved.windowPaintHex === 'string' ? saved.windowPaintHex : '',
+    wheelStyleId:
+      typeof saved.wheelStyleId === 'string' && saved.wheelStyleId.trim()
+        ? saved.wheelStyleId
+        : 'stock',
+    wheelSizeFront: safeNum(saved.wheelSizeFront, 1, 0.74, 1.30),
+    wheelSizeRear: safeNum(saved.wheelSizeRear, 1, 0.74, 1.30),
+    rimSizeFront: safeNum(saved.rimSizeFront, 1, 0.72, 1.28),
+    rimSizeRear: safeNum(saved.rimSizeRear, 1, 0.72, 1.28),
+    wheelWidthFront: safeNum(saved.wheelWidthFront, 1, 0.70, 1.50),
+    wheelWidthRear: safeNum(saved.wheelWidthRear, 1, 0.70, 1.50),
     wheelPaintHex: typeof saved.wheelPaintHex === 'string' ? saved.wheelPaintHex : '',
     caliperPaintHex: typeof saved.caliperPaintHex === 'string' ? saved.caliperPaintHex : '',
     showSuspensionStruts:
@@ -651,7 +687,7 @@ export function updateVehicleUpgrade(
 
 export function resetVehicleUpgradeCategory(
   car: GarageVehicleSpec,
-  category: 'suspension' | 'cog' | 'gearbox' | 'tuning' | 'exterior',
+  category: 'suspension' | 'cog' | 'gearbox' | 'tuning' | 'exterior' | 'wheel_size',
 ): void {
   const d = createDefaultVehicleUpgradeConfig(car);
   if (category === 'suspension') {
@@ -684,10 +720,27 @@ export function resetVehicleUpgradeCategory(
       engineStage: d.engineStage,
       engineHeightMm: d.engineHeightMm,
     });
+  } else if (category === 'wheel_size') {
+    updateVehicleUpgrade(car.id, {
+      wheelSizeFront: 1,
+      wheelSizeRear: 1,
+      rimSizeFront: 1,
+      rimSizeRear: 1,
+      wheelWidthFront: 1,
+      wheelWidthRear: 1,
+    });
   } else if (category === 'exterior') {
     updateVehicleUpgrade(car.id, {
       exteriorFinish: d.exteriorFinish,
       exteriorPaintHex: '',
+      windowPaintHex: '',
+      wheelStyleId: 'stock',
+      wheelSizeFront: 1,
+      wheelSizeRear: 1,
+      rimSizeFront: 1,
+      rimSizeRear: 1,
+      wheelWidthFront: 1,
+      wheelWidthRear: 1,
       wheelPaintHex: '',
       caliperPaintHex: '',
       vinyls: [],
