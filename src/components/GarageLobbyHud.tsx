@@ -186,11 +186,31 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
   const [startFlowOpen, setStartFlowOpen] = useState(false);
   const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars' | 'car_upgrade'>('main');
+  const [exteriorWorkshopPhase, setExteriorWorkshopPhase] = useState<'closed' | 'loading' | 'open'>('closed');
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
 
+  const handleOpenExteriorWorkshop = async () => {
+    if (exteriorWorkshopPhase !== 'closed') return;
+    setActivePanel(null);
+    setExteriorWorkshopPhase('loading');
+    try {
+      const ok = await engineRef.current?.enterExteriorWorkshop();
+      setExteriorWorkshopPhase(ok ? 'open' : 'closed');
+    } catch {
+      setExteriorWorkshopPhase('closed');
+    }
+  };
+
   const handleTopLeftClick = () => {
+    if (exteriorWorkshopPhase === 'loading') return;
+    if (lobbyView === 'car_upgrade' && exteriorWorkshopPhase === 'open') {
+      engineRef.current?.exitExteriorWorkshop(true);
+      setExteriorWorkshopPhase('closed');
+      return;
+    }
     if (lobbyView === 'car_upgrade') {
       engineRef.current?.exitCarUpgradeBay();
+      setExteriorWorkshopPhase('closed');
       setLobbyView('garage');
       return;
     }
@@ -206,21 +226,29 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
     setActivePanel((p) => (p === 'settings' ? null : 'settings'));
   };
 
+  const isWorkshopOpen = lobbyView === 'car_upgrade' && exteriorWorkshopPhase === 'open';
+
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
-      {/* CPM Top White Navigation Bar (preserved across Main, Garage, New Cars, and Car Upgrade) */}
-      {!startFlowOpen && (
-      <header className="pointer-events-auto fixed top-0 inset-x-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
+      {/* CPM Top White Navigation Bar (compact < | Cash | Coins in Exterior Workshop, full bar elsewhere) */}
+      {!startFlowOpen && exteriorWorkshopPhase !== 'loading' && (
+      <header
+        className={`pointer-events-auto fixed top-0 left-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)] ${
+          isWorkshopOpen ? 'w-fit border-r' : 'right-0'
+        }`}
+      >
         {/* Left Blue Square Settings / Back Button */}
         <button
           type="button"
           onClick={handleTopLeftClick}
           aria-label={
-            lobbyView === 'new_cars' || lobbyView === 'car_upgrade'
-              ? 'Back to garage'
-              : lobbyView === 'garage'
-                ? 'Back to lobby'
-                : 'Garage settings'
+            isWorkshopOpen
+              ? 'Exit exterior workshop'
+              : lobbyView === 'new_cars' || lobbyView === 'car_upgrade'
+                ? 'Back to garage'
+                : lobbyView === 'garage'
+                  ? 'Back to lobby'
+                  : 'Garage settings'
           }
           className="flex h-full w-11 sm:w-12 shrink-0 items-center justify-center bg-[#135b8d] text-white transition-colors hover:bg-[#0f4a73] active:brightness-90"
         >
@@ -249,74 +277,80 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             </span>
           </div>
 
-          {/* GET MONEY */}
-          <button
-            type="button"
-            onClick={() => setActivePanel('money')}
-            className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-          >
-            <span className="flex h-4 w-5 items-center justify-center rounded-[2px] border border-[#0f4a73] text-[10px] font-extrabold text-[#0f4a73]">
-              $
-            </span>
-            <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-              GET MONEY
-            </span>
-          </button>
+          {!isWorkshopOpen && (
+            <>
+              {/* GET MONEY */}
+              <button
+                type="button"
+                onClick={() => setActivePanel('money')}
+                className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
+              >
+                <span className="flex h-4 w-5 items-center justify-center rounded-[2px] border border-[#0f4a73] text-[10px] font-extrabold text-[#0f4a73]">
+                  $
+                </span>
+                <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
+                  GET MONEY
+                </span>
+              </button>
 
-          {/* SHOP */}
-          <button
-            type="button"
-            onClick={() => setActivePanel('shop')}
-            className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-          >
-            <ShoppingCart className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
-            <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-              SHOP
-            </span>
-          </button>
+              {/* SHOP */}
+              <button
+                type="button"
+                onClick={() => setActivePanel('shop')}
+                className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
+              >
+                <ShoppingCart className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
+                <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
+                  SHOP
+                </span>
+              </button>
 
-          {/* CLAN (shown in Main, Garage, and Car Upgrade) */}
-          {lobbyView !== 'new_cars' && (
-            <button
-              type="button"
-              onClick={() => setActivePanel('clan')}
-              className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-            >
-              <Shield className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
-              <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-                CLAN
-              </span>
-            </button>
+              {/* CLAN (shown in Main, Garage, and Car Upgrade) */}
+              {lobbyView !== 'new_cars' && (
+                <button
+                  type="button"
+                  onClick={() => setActivePanel('clan')}
+                  className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
+                >
+                  <Shield className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
+                  <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
+                    CLAN
+                  </span>
+                </button>
+              )}
+
+              {/* Flexible gap before BUY PREMIUM */}
+              <div className="min-w-2 flex-1" />
+
+              {/* Slanted Gold BUY PREMIUM CTA */}
+              <button
+                type="button"
+                onClick={() => setActivePanel('premium')}
+                style={{
+                  clipPath: 'polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
+                }}
+                className="mx-1 flex h-8 sm:h-9 shrink-0 items-center gap-1.5 bg-gradient-to-b from-[#ffe23b] to-[#f2b700] px-4 sm:px-6 text-slate-950 shadow-sm transition-transform hover:brightness-105 active:scale-[0.98] whitespace-nowrap"
+              >
+                <Crown className="h-4 w-4 fill-slate-950 text-slate-950" />
+                <span className="font-display text-xs sm:text-[13px] font-extrabold tracking-wide uppercase">
+                  BUY PREMIUM
+                </span>
+              </button>
+            </>
           )}
-
-          {/* Flexible gap before BUY PREMIUM */}
-          <div className="min-w-2 flex-1" />
-
-          {/* Slanted Gold BUY PREMIUM CTA */}
-          <button
-            type="button"
-            onClick={() => setActivePanel('premium')}
-            style={{
-              clipPath: 'polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
-            }}
-            className="mx-1 flex h-8 sm:h-9 shrink-0 items-center gap-1.5 bg-gradient-to-b from-[#ffe23b] to-[#f2b700] px-4 sm:px-6 text-slate-950 shadow-sm transition-transform hover:brightness-105 active:scale-[0.98] whitespace-nowrap"
-          >
-            <Crown className="h-4 w-4 fill-slate-950 text-slate-950" />
-            <span className="font-display text-xs sm:text-[13px] font-extrabold tracking-wide uppercase">
-              BUY PREMIUM
-            </span>
-          </button>
         </div>
 
         {/* Right Hexagon Rank Badge */}
-        <button
-          type="button"
-          onClick={() => setActivePanel('rank')}
-          aria-label="Driver rank status"
-          className="flex h-full shrink-0 items-center justify-center px-1.5 sm:px-2.5 transition-transform hover:scale-105 active:scale-95"
-        >
-          <HexRankBadge className="h-7 w-7 sm:h-8 sm:w-8" />
-        </button>
+        {!isWorkshopOpen && (
+          <button
+            type="button"
+            onClick={() => setActivePanel('rank')}
+            aria-label="Driver rank status"
+            className="flex h-full shrink-0 items-center justify-center px-1.5 sm:px-2.5 transition-transform hover:scale-105 active:scale-95"
+          >
+            <HexRankBadge className="h-7 w-7 sm:h-8 sm:w-8" />
+          </button>
+        )}
       </header>
       )}
 
@@ -377,20 +411,42 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
         <GarageShowroomViews
           mode={lobbyView}
           carUpgradePhase={stats.carUpgradePhase}
+          exteriorWorkshopPhase={exteriorWorkshopPhase}
           engineRef={engineRef}
-          onOpenNewCars={() => setLobbyView('new_cars')}
+          onOpenNewCars={() => {
+            setExteriorWorkshopPhase('closed');
+            setLobbyView('new_cars');
+          }}
           onOpenCarUpgrade={() => {
+            setExteriorWorkshopPhase('closed');
             engineRef.current?.enterCarUpgradeBay();
             setLobbyView('car_upgrade');
           }}
+          onOpenExteriorWorkshop={() => {
+            void handleOpenExteriorWorkshop();
+          }}
           onBackToGarage={() => {
             if (lobbyView === 'car_upgrade') {
+              engineRef.current?.exitExteriorWorkshop(false);
               engineRef.current?.exitCarUpgradeBay();
             }
+            setExteriorWorkshopPhase('closed');
             setLobbyView('garage');
           }}
           onCycleGarageView={onCycleGarageView}
         />
+      )}
+
+      {/* Clean Black Loading Screen while fetching Workshop GLB (IMG_6302) */}
+      {exteriorWorkshopPhase === 'loading' && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Loading exterior workshop"
+          className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center bg-black text-white"
+        >
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
+        </div>
       )}
 
       {/* CPM-Style Two-Step Start Flow: Select Game Mode -> Select Spawn Point */}
@@ -399,6 +455,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           engineRef={engineRef}
           onClose={() => setStartFlowOpen(false)}
           onLaunchSpawn={async (dest) => {
+            setExteriorWorkshopPhase('closed');
             setStartFlowOpen(false);
             await onLaunchSpawn(dest);
           }}

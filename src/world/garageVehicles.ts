@@ -9,6 +9,21 @@ export type VehicleOrigin = 'EUROPE' | 'JAPAN' | 'USA';
 export type VehicleBodyType = 'SEDAN' | 'SPORT' | 'OFFROAD';
 export type TyreCompound = 'TOURING' | 'SPORT' | 'SEMI-SLICK';
 
+export type VinylPlacementSide = 'side_both' | 'top' | 'front' | 'rear';
+
+export interface VehicleVinylLayer {
+  id: string;
+  shapeId: string;
+  side: VinylPlacementSide;
+  x: number;
+  y: number;
+  scale: number;
+  rotationDeg: number;
+  colorHex: string;
+  opacity: number;
+  locked?: boolean;
+}
+
 export interface VehicleUpgradeConfig {
   engineStage: 0 | 1 | 2 | 3;
   engineHeightMm: number;
@@ -31,6 +46,10 @@ export interface VehicleUpgradeConfig {
   cogHeight: number;
   tyreCompound: TyreCompound;
   exteriorFinish: string;
+  exteriorPaintHex: string;
+  wheelPaintHex: string;
+  caliperPaintHex: string;
+  vinyls: VehicleVinylLayer[];
 }
 
 export const DEFAULT_GEAR_RATIOS: readonly number[] = [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.87, 0.72];
@@ -200,6 +219,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
 interface PersistedGarageCarsState {
   ownedIds: string[];
   favoriteIds: string[];
+  favoriteVinylIds: string[];
   selectedOwnedId: string | null;
   customCars: GarageVehicleSpec[];
   upgradeOverrides: Record<string, Partial<VehicleUpgradeConfig>>;
@@ -210,6 +230,7 @@ const STORAGE_KEY = 'city_online_garage_vehicles_v3';
 let state: PersistedGarageCarsState = {
   ownedIds: ['bmw_m2_cs_2026'],
   favoriteIds: [],
+  favoriteVinylIds: [],
   selectedOwnedId: 'bmw_m2_cs_2026',
   customCars: [],
   upgradeOverrides: {},
@@ -269,6 +290,9 @@ function hydrateState(): void {
     const favoriteIds = Array.isArray(parsed.favoriteIds)
       ? parsed.favoriteIds.filter((id) => safeOwned.includes(id))
       : [];
+    const favoriteVinylIds = Array.isArray(parsed.favoriteVinylIds)
+      ? parsed.favoriteVinylIds.filter((id): id is string => typeof id === 'string')
+      : [];
     const selectedOwnedId =
       typeof parsed.selectedOwnedId === 'string' &&
       safeOwned.includes(parsed.selectedOwnedId)
@@ -277,6 +301,7 @@ function hydrateState(): void {
     state = {
       ownedIds: safeOwned,
       favoriteIds,
+      favoriteVinylIds,
       selectedOwnedId,
       customCars,
       upgradeOverrides,
@@ -510,6 +535,10 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     cogHeight: 0.42,
     tyreCompound: car.tyreType ?? 'SPORT',
     exteriorFinish: 'Original',
+    exteriorPaintHex: '',
+    wheelPaintHex: '',
+    caliperPaintHex: '',
+    vinyls: [],
   };
 }
 
@@ -520,10 +549,19 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
   const savedRatios = Array.isArray(saved.gearRatios) && saved.gearRatios.length === 8
     ? saved.gearRatios.map((r, i) => (typeof r === 'number' && Number.isFinite(r) ? r : defaults.gearRatios[i]))
     : defaults.gearRatios;
+  const savedVinyls = Array.isArray(saved.vinyls)
+    ? saved.vinyls
+        .filter((v): v is VehicleVinylLayer => Boolean(v && typeof v.id === 'string' && typeof v.shapeId === 'string'))
+        .slice(0, 10)
+    : defaults.vinyls;
   return {
     ...defaults,
     ...saved,
     gearRatios: savedRatios,
+    vinyls: savedVinyls,
+    exteriorPaintHex: typeof saved.exteriorPaintHex === 'string' ? saved.exteriorPaintHex : '',
+    wheelPaintHex: typeof saved.wheelPaintHex === 'string' ? saved.wheelPaintHex : '',
+    caliperPaintHex: typeof saved.caliperPaintHex === 'string' ? saved.caliperPaintHex : '',
     showSuspensionStruts:
       typeof saved.showSuspensionStruts === 'boolean'
         ? saved.showSuspensionStruts
@@ -649,8 +687,26 @@ export function resetVehicleUpgradeCategory(
   } else if (category === 'exterior') {
     updateVehicleUpgrade(car.id, {
       exteriorFinish: d.exteriorFinish,
+      exteriorPaintHex: '',
+      wheelPaintHex: '',
+      caliperPaintHex: '',
+      vinyls: [],
     });
   }
+}
+
+export function toggleFavoriteVinylShape(shapeId: string): void {
+  hydrateState();
+  const cur = state.favoriteVinylIds || [];
+  const next = cur.includes(shapeId)
+    ? cur.filter((id) => id !== shapeId)
+    : [...cur, shapeId];
+  state = {
+    ...state,
+    favoriteVinylIds: next,
+  };
+  persistState();
+  emit();
 }
 
 export function subscribeGarageVehicles(cb: () => void): () => void {

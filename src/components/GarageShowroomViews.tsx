@@ -39,15 +39,18 @@ import {
   getAllStoredVehicleThumbnails,
   subscribeVehicleThumbnails,
 } from '../world/vehicleThumbnails';
+import { ExteriorWorkshopOverlay } from './ExteriorWorkshopOverlay';
 
 export type GarageSubView = 'garage' | 'new_cars' | 'car_upgrade';
 
 interface GarageShowroomViewsProps {
   mode: GarageSubView;
   carUpgradePhase: CarUpgradePhase;
+  exteriorWorkshopPhase: 'closed' | 'loading' | 'open';
   engineRef: React.RefObject<OpenWorldEngine | null>;
   onOpenNewCars: () => void;
   onOpenCarUpgrade: () => void;
+  onOpenExteriorWorkshop: () => void;
   onBackToGarage: () => void;
   onCycleGarageView: () => void;
 }
@@ -56,7 +59,6 @@ type GarageInlineSheet = 'world_sale' | 'import_link' | null;
 type UpgradeTabId = 'exterior' | 'tuning' | 'gearbox' | 'suspension' | 'cog';
 
 const CLASS_OPTIONS = ['ALL', 'T1', 'T2', 'T3', 'S', 'S+'] as const;
-const EXTERIOR_FINISHES = ['Original', 'Frozen Portimao', 'Carbon Black', 'Signal Yellow', 'Alpine White'] as const;
 
 const RECT_SLIDER_CLS =
   'h-2.5 w-full cursor-pointer appearance-none border border-white/55 bg-slate-950/70 accent-white [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-6 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-[1px] [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_4px_rgba(0,0,0,0.85)] [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-6 [&::-moz-range-thumb]:rounded-[1px] [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white';
@@ -347,9 +349,11 @@ function WheelGripDiagram({
 export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   mode,
   carUpgradePhase,
+  exteriorWorkshopPhase,
   engineRef,
   onOpenNewCars,
   onOpenCarUpgrade,
+  onOpenExteriorWorkshop,
   onBackToGarage,
   onCycleGarageView,
 }) => {
@@ -479,9 +483,11 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     const engine = engineRef.current;
     if (!engine) return;
     engine.setShowroomUpgradeTab(
-      mode === 'car_upgrade' && carUpgradePhase === 'ready' ? activeUpgradeTab : null,
+      mode === 'car_upgrade' && carUpgradePhase === 'ready' && exteriorWorkshopPhase === 'closed'
+        ? activeUpgradeTab
+        : null,
     );
-  }, [mode, carUpgradePhase, activeUpgradeTab, engineRef]);
+  }, [mode, carUpgradePhase, exteriorWorkshopPhase, activeUpgradeTab, engineRef]);
 
   // Ground-snap the focused catalog car automatically once swiping stops
   useEffect(() => {
@@ -1073,6 +1079,23 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     const upg = eff?.upgrade ?? null;
     const upgradeUiReady = carUpgradePhase === 'ready';
 
+    if (exteriorWorkshopPhase === 'open' && selectedOwnedCar && upg) {
+      return (
+        <>
+          <ExteriorWorkshopOverlay
+            car={selectedOwnedCar}
+            upgrade={upg}
+            engineRef={engineRef}
+          />
+          {importLinkModal}
+        </>
+      );
+    }
+
+    if (exteriorWorkshopPhase === 'loading') {
+      return null;
+    }
+
     return (
       <>
         {/* Only fade in Car Upgrade UI AFTER car parks inside middle bay and middle door closes/locks */}
@@ -1183,8 +1206,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
           {/* Interactive Upgrade Panels matching IMG_6298 (COG), IMG_6299 (Suspension), IMG_6300 (Gearbox) */}
           {upgradeUiReady && activeUpgradeTab && selectedOwnedCar && upg && (
             <>
-              {/* EXTERIOR & TUNING: Left-side compact non-obstructive panel */}
-              {(activeUpgradeTab === 'exterior' || activeUpgradeTab === 'tuning') && (
+              {/* TUNING: Left-side compact non-obstructive panel */}
+              {activeUpgradeTab === 'tuning' && (
                 <div className="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 z-30 w-[280px] sm:w-[330px] rounded-sm border border-white/50 bg-slate-950/65 backdrop-blur-sm p-3 text-white shadow-xl">
                   <div className="flex items-center justify-between border-b border-white/20 pb-1.5 mb-2.5">
                     <span className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
@@ -1199,38 +1222,6 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                       <X className="h-4 w-4" />
                     </button>
                   </div>
-
-                  {activeUpgradeTab === 'exterior' && (
-                    <div className="space-y-2.5">
-                      <p className="text-[11px] font-bold uppercase text-white/85">Finish & Model</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {EXTERIOR_FINISHES.map((finish) => (
-                          <button
-                            key={finish}
-                            type="button"
-                            onClick={() => {
-                              updateVehicleUpgrade(selectedOwnedCar.id, { exteriorFinish: finish });
-                              setGarageNotice(`Finish: ${finish}`);
-                            }}
-                            className={`rounded-sm border px-2 py-1 font-display text-[10px] font-bold uppercase ${
-                              upg.exteriorFinish === finish
-                                ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                                : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-                            }`}
-                          >
-                            {finish}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setInlineSheet('import_link')}
-                        className="mt-1 w-full rounded-sm border border-white/40 bg-[#135b8d] py-1.5 font-display text-[11px] font-extrabold uppercase tracking-wider text-white hover:bg-[#1972b0]"
-                      >
-                        + Import Custom .GLB Car Link
-                      </button>
-                    </div>
-                  )}
 
                   {activeUpgradeTab === 'tuning' && (
                     <div className="space-y-3">
@@ -1980,7 +1971,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setActiveUpgradeTab((cur) => (cur === id ? null : id))}
+                    onClick={() => {
+                      if (id === 'exterior') {
+                        setActiveUpgradeTab(null);
+                        onOpenExteriorWorkshop();
+                        return;
+                      }
+                      setActiveUpgradeTab((cur) => (cur === id ? null : id));
+                    }}
                     className={`flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 ${
                       active ? 'scale-105' : ''
                     }`}

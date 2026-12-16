@@ -49,9 +49,9 @@ import {
 } from './openWorldState';
 import {
   cloneVehicleSceneWithUniqueMaterials,
+  collectVehicleExteriorMaterials,
   createVehicleTuningController,
   loadVehicleGltfCached,
-  type ExteriorPaintEntry,
   type VehicleTuningController,
   type WheelRigUnit,
 } from './playerVehicleManager';
@@ -135,6 +135,9 @@ const _camFlyPos = new THREE.Vector3();
 const _camFlyTarget = new THREE.Vector3();
 const _forwardXZ = new THREE.Vector3();
 const _rightXZ = new THREE.Vector3();
+
+export const MODERN_GARAGE_WORKSHOP_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Inside%20garage/modern_garage_workshop.glb';
 
 const LINEAR_TO_SRGB_LUT = (() => {
   const lut = new Uint8Array(256);
@@ -277,6 +280,16 @@ export class OpenWorldEngine {
   private showroomSteerPreviewCurrent = 0;
   private showroomUpgradeTab: string | null = null;
   private showroomRefreshPose: (() => void) | null = null;
+  private showroomSetCustomPose: ((px: number, py: number, pz: number, yaw: number) => void) | null = null;
+
+  private inExteriorWorkshop = false;
+  private workshopScene: THREE.Scene | null = null;
+  private workshopGroup: THREE.Group | null = null;
+  private workshopFloorY = 0.01;
+  private workshopCarPos = new THREE.Vector3(0, 0.01, 4.65);
+  private workshopSavedCamPos = new THREE.Vector3();
+  private workshopSavedCamTarget = new THREE.Vector3();
+  private workshopLoadSeq = 0;
 
   private clock = new THREE.Clock();
   private frameId = 0;
@@ -519,7 +532,18 @@ export class OpenWorldEngine {
   }
 
   private applyCameraControlConstraints(): void {
-    if (this.garageLocked) {
+    if (this.inExteriorWorkshop) {
+      this.controls.enabled = true;
+      this.controls.enablePan = false;
+      this.controls.rotateSpeed = 0.85;
+      this.controls.zoomSpeed = 0.9;
+      this.controls.minDistance = 2.6;
+      this.controls.maxDistance = 6.2;
+      this.controls.minAzimuthAngle = -Infinity;
+      this.controls.maxAzimuthAngle = Infinity;
+      this.controls.minPolarAngle = 0.42;
+      this.controls.maxPolarAngle = 1.51;
+    } else if (this.garageLocked) {
       this.controls.enabled = true;
       this.controls.enablePan = false;
       this.controls.rotateSpeed = 0.9;
@@ -726,11 +750,13 @@ export class OpenWorldEngine {
   }
 
   public resetGarageShowcase(): void {
+    this.exitExteriorWorkshop(false);
     this.exitCarUpgradeBay();
     this.focusGarageView(0);
   }
 
   public enterCarUpgradeBay(): void {
+    this.exitExteriorWorkshop(false);
     this.unlockAudioOnGesture();
     this.garageLocked = true;
     this.isFlying = false;
@@ -768,6 +794,7 @@ export class OpenWorldEngine {
   }
 
   public exitCarUpgradeBay(): void {
+    this.exitExteriorWorkshop(false);
     this.showroomUpgradeTab = null;
     this.showroomHoodState.target = 0;
     this.showroomSteerPreviewTarget = 0;
@@ -788,6 +815,206 @@ export class OpenWorldEngine {
     this.showroomUpgradeTab = tab;
     this.showroomHoodState.target = tab === 'tuning' ? 1 : 0;
     this.syncShowroomTuning();
+  }
+
+  private async ensureWorkshopSceneLoaded(): Promise<void> {
+    if (this.workshopScene && this.workshopGroup) return;
+
+    const gltf = await loadVehicleGltfCached(MODERN_GARAGE_WORKSHOP_URL);
+    if (this.disposed) return;
+
+    const wScene = new THREE.Scene();
+    wScene.background = new THREE.Color(0x1f242c);
+    wScene.environment = this.envRT?.texture ?? null;
+
+    const model = gltf.scene.clone(true);
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = !this.isSoftwareGl;
+      m.receiveShadow = true;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (!std) continue;
+        const mn = (std.name || '').toLowerCase();
+        if (mn.includes('light')) {
+          std.emissive = new THREE.Color(0xf8fbff);
+          std.emissiveIntensity = 1.65;
+          std.toneMapped = false;
+        }
+        if (mn.includes('floor') || mn === 'basic_white') {
+          std.roughness = Math.max(std.roughness ?? 0.45, 0.42);
+        }
+      }
+    });
+    model.updateMatrixWorld(true);
+    wScene.add(model);
+
+    // Measure exact floor Y in the center work bay (x=0, z=4.65)
+    let floorY = 0.01;
+    const rc = new THREE.Raycaster(
+      new THREE.Vector3(0, 2.5, 4.65),
+      new THREE.Vector3(0, -1, 0),
+      0,
+      4.0,
+    );
+    const hits = rc.intersectObject(model, true);
+    if (hits.length > 0) {
+      floorY = hits[0].point.y;
+    }
+    this.workshopFloorY = floorY;
+    this.workshopCarPos.set(0, floorY, 4.65);
+
+    // Studio indoor bay lighting (bright balanced overhead + clean reflections matching IMG_6303)
+    const ambient = new THREE.AmbientLight(0xdce6f5, 0.55);
+    const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x3b4454, 1.05);
+    const key = new THREE.DirectionalLight(0xffffff, 2.05);
+    key.position.set(2.8, 5.2, 1.4);
+    key.target.position.set(0, floorY + 0.5, 4.65);
+    if (!this.isSoftwareGl) {
+      key.castShadow = true;
+      key.shadow.mapSize.set(1024, 1024);
+      key.shadow.camera.near = 0.5;
+      key.shadow.camera.far = 18;
+      key.shadow.camera.left = -4.5;
+      key.shadow.camera.right = 4.5;
+      key.shadow.camera.top = 4.5;
+      key.shadow.camera.bottom = -4.5;
+      key.shadow.bias = -0.0004;
+      key.shadow.normalBias = 0.015;
+    }
+    const fill = new THREE.PointLight(0xdbeafe, 14, 16, 1.4);
+    fill.position.set(3.8, 2.4, 2.2);
+    const rim = new THREE.PointLight(0xfff4e6, 10, 16, 1.4);
+    rim.position.set(-3.6, 2.3, 8.2);
+
+    wScene.add(ambient, hemi, key, key.target, fill, rim);
+
+    this.workshopScene = wScene;
+    this.workshopGroup = model;
+  }
+
+  private applyWorkshopCameraFraming(immediate: boolean, sideTarget?: 'side_both' | 'top' | 'front' | 'rear'): void {
+    const cx = this.workshopCarPos.x;
+    const cy = this.workshopFloorY;
+    const cz = this.workshopCarPos.z;
+    const portrait = this.camera.aspect < 1;
+    const distScale = portrait ? 1.24 : 1.0;
+
+    let pos: THREE.Vector3;
+    let target: THREE.Vector3;
+
+    if (sideTarget === 'top') {
+      pos = new THREE.Vector3(cx + 2.2 * distScale, cy + 4.05 * distScale, cz - 1.15);
+      target = new THREE.Vector3(cx, cy + 0.65, cz);
+    } else if (sideTarget === 'front') {
+      pos = new THREE.Vector3(cx + 1.55 * distScale, cy + 1.18, cz - 3.95 * distScale);
+      target = new THREE.Vector3(cx, cy + 0.52, cz - 0.35);
+    } else if (sideTarget === 'rear') {
+      pos = new THREE.Vector3(cx + 1.75 * distScale, cy + 1.25, cz + 4.15 * distScale);
+      target = new THREE.Vector3(cx, cy + 0.56, cz + 0.25);
+    } else {
+      // Side / three-quarter profile framing matching IMG_6303 (car centered cleanly above bottom vinyl strip)
+      pos = new THREE.Vector3(cx + 4.45 * distScale, cy + 1.26, cz - 1.85 * distScale);
+      target = new THREE.Vector3(cx, cy + 0.44, cz + 0.08);
+    }
+
+    if (immediate) {
+      this.camera.position.copy(pos);
+      this.controls.target.copy(target);
+      this.isFlying = false;
+      this.controls.update();
+    } else {
+      _camFlyPos.copy(pos);
+      _camFlyTarget.copy(target);
+      this.isFlying = true;
+    }
+  }
+
+  public focusWorkshopView(sideTarget: 'side_both' | 'top' | 'front' | 'rear'): void {
+    if (!this.inExteriorWorkshop) return;
+    this.applyWorkshopCameraFraming(false, sideTarget);
+  }
+
+  public async enterExteriorWorkshop(): Promise<boolean> {
+    if (this.disposed) return false;
+    const seq = ++this.workshopLoadSeq;
+    try {
+      const selected = getSelectedVehicleSpec();
+      await Promise.all([
+        this.ensureWorkshopSceneLoaded(),
+        selected?.modelUrl ? this.previewShowroomCar(selected.modelUrl) : Promise.resolve(),
+      ]);
+      if (this.disposed || seq !== this.workshopLoadSeq || !this.workshopScene) {
+        return false;
+      }
+
+      if (!this.inExteriorWorkshop) {
+        this.workshopSavedCamPos.copy(this.camera.position);
+        this.workshopSavedCamTarget.copy(this.controls.target);
+      }
+      this.inExteriorWorkshop = true;
+      this.isFlying = false;
+      this.showroomHoodState.target = 0;
+      this.showroomSteerPreviewTarget = 0;
+
+      if (this.showroomGroup) {
+        this.workshopScene.add(this.showroomGroup);
+        this.showroomSetCustomPose?.(
+          this.workshopCarPos.x,
+          this.workshopFloorY,
+          this.workshopCarPos.z,
+          -0.22,
+        );
+        this.showroomGroup.updateMatrixWorld(true);
+      }
+
+      this.syncShowroomTuning();
+      this.applyCameraControlConstraints();
+      this.applyWorkshopCameraFraming(true);
+
+      if (!this.isSoftwareGl) {
+        await Promise.race([
+          this.renderer.compileAsync(this.workshopScene, this.camera).catch(() => {
+            this.renderer.compile(this.workshopScene!, this.camera);
+          }),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+        ]);
+      }
+      this.emitStats(true);
+      return true;
+    } catch (err) {
+      console.error('[OpenWorldEngine] Failed to enter exterior workshop:', err);
+      this.inExteriorWorkshop = false;
+      return false;
+    }
+  }
+
+  public exitExteriorWorkshop(restoreCamera = true): void {
+    this.workshopLoadSeq += 1;
+    if (!this.inExteriorWorkshop) return;
+    this.inExteriorWorkshop = false;
+    this.isFlying = false;
+
+    if (this.showroomGroup) {
+      this.scene.add(this.showroomGroup);
+      if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
+        this.showroomArrival?.setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
+      } else {
+        const bay = SAVED_GARAGE_CONFIG.bayEntry;
+        this.showroomArrival?.setWorldPose(bay.x, bay.z, -Math.PI * 0.5, 0, 0, 0, false);
+      }
+    }
+
+    this.applyCameraControlConstraints();
+    if (restoreCamera && this.workshopSavedCamPos.lengthSq() > 0) {
+      this.camera.position.copy(this.workshopSavedCamPos);
+      this.controls.target.copy(this.workshopSavedCamTarget);
+      this.controls.update();
+    }
+    this.syncShowroomTuning();
+    this.emitStats(true);
   }
 
   private syncShowroomTuning(): void {
@@ -980,11 +1207,13 @@ export class OpenWorldEngine {
     this.showroomCurrentUrl = null;
     this.showroomArrival = null;
     this.showroomRefreshPose = null;
+    this.showroomSetCustomPose = null;
     this.showroomHoodState = { bone: null, baseQuat: null, target: 0, current: 0 };
     this.showroomTuning?.dispose();
     this.showroomTuning = null;
     if (this.showroomGroup) {
       this.scene.remove(this.showroomGroup);
+      this.workshopScene?.remove(this.showroomGroup);
       this.disposeShowroomClonedMats(this.showroomGroup);
       this.showroomGroup = null;
     }
@@ -1283,10 +1512,9 @@ export class OpenWorldEngine {
         current: 0,
       };
 
-      // Illuminate real front headlights & rear red LED taillights in showroom + capture exterior paint materials
+      // Illuminate real front headlights & rear red LED taillights in showroom + capture exterior paint, wheels & calipers
       const showroomRearGlowUniform = { value: new THREE.Color(1.5, 0.12, 0.12) };
       const showroomBrakeMats: THREE.MeshStandardMaterial[] = [];
-      const exteriorPaintMats: ExteriorPaintEntry[] = [];
 
       model.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
@@ -1299,23 +1527,6 @@ export class OpenWorldEngine {
           const std = mats[idx] as THREE.MeshStandardMaterial;
           if (!std) continue;
           const matName = (std.name || '').toLowerCase();
-          if (
-            'color' in std &&
-            !std.transparent &&
-            /paint|body|exterior|carpaint/.test(matName) &&
-            !exteriorPaintMats.some((e) => e.mat === std)
-          ) {
-            const physMat = std as THREE.MeshPhysicalMaterial;
-            exteriorPaintMats.push({
-              mat: std,
-              baseColor: std.color.clone(),
-              baseRoughness: std.roughness ?? 0.2,
-              baseMetalness: std.metalness ?? 0.5,
-              baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0.85,
-              baseClearcoatRoughness:
-                typeof physMat.clearcoatRoughness === 'number' ? physMat.clearcoatRoughness : 0.12,
-            });
-          }
 
           if (!('emissive' in std)) continue;
           if (matName === 'lighta') {
@@ -1358,13 +1569,18 @@ export class OpenWorldEngine {
         }
       });
 
+      const extMatSet = collectVehicleExteriorMaterials(model);
       this.showroomTuning = createVehicleTuningController({
         root: wrapper,
         chassisGroup,
         model,
         bottomOffsetY: 0,
         wheels: showroomWheels,
-        exteriorPaintMats,
+        exteriorPaintMats: extMatSet.exteriorPaintMats,
+        wheelPaintMats: extMatSet.wheelPaintMats,
+        caliperPaintMats: extMatSet.caliperPaintMats,
+        paintBoundsMin: extMatSet.paintBoundsMin,
+        paintBoundsSize: extMatSet.paintBoundsSize,
       });
       this.showroomTuning.applyUpgrade(getEffectiveVehicleSpecs(getSelectedVehicleSpec()).upgrade);
 
@@ -1398,6 +1614,7 @@ export class OpenWorldEngine {
       const liveShocks: [number, number, number, number] = [0, 0, 0, 0];
 
       let lastPx: number = bay.x;
+      let lastPy: number = bay.y;
       let lastPz: number = bay.z;
       let lastYaw = -Math.PI * 0.5;
       let lastRoll = 0;
@@ -1413,8 +1630,10 @@ export class OpenWorldEngine {
         steerRad: number,
         brakePitch: number,
         braking: boolean,
+        py: number = bay.y,
       ) => {
         lastPx = px;
+        lastPy = py;
         lastPz = pz;
         lastYaw = yaw;
         lastRoll = rollAngle;
@@ -1422,7 +1641,7 @@ export class OpenWorldEngine {
         lastPitch = brakePitch;
         lastBraking = braking;
 
-        wrapper.position.set(px, bay.y, pz);
+        wrapper.position.set(px, py, pz);
         wrapper.rotation.set(0, yaw, 0);
 
         const rideOffset = this.showroomTuning?.getRideHeightOffset() ?? 0;
@@ -1506,7 +1725,10 @@ export class OpenWorldEngine {
       };
 
       this.showroomRefreshPose = () => {
-        setWorldPose(lastPx, lastPz, lastYaw, lastRoll, lastSteer, lastPitch, lastBraking);
+        setWorldPose(lastPx, lastPz, lastYaw, lastRoll, lastSteer, lastPitch, lastBraking, lastPy);
+      };
+      this.showroomSetCustomPose = (px: number, py: number, pz: number, yaw: number) => {
+        setWorldPose(px, pz, yaw, 0, 0, 0, false, py);
       };
 
       const applyArrivalPose = (
@@ -1565,9 +1787,24 @@ export class OpenWorldEngine {
       wrapper.updateMatrixWorld(true);
       updateShowroomSkeletons();
 
-      this.scene.add(wrapper);
-      this.showroomGroup = wrapper;
-      this.maybeBeginShowroomArrival();
+      if (this.inExteriorWorkshop && this.workshopScene) {
+        this.workshopScene.add(wrapper);
+        this.showroomGroup = wrapper;
+        setWorldPose(
+          this.workshopCarPos.x,
+          this.workshopCarPos.z,
+          -0.22,
+          0,
+          0,
+          0,
+          false,
+          this.workshopFloorY,
+        );
+      } else {
+        this.scene.add(wrapper);
+        this.showroomGroup = wrapper;
+        this.maybeBeginShowroomArrival();
+      }
 
       if (this.isLoaded && !this.isSoftwareGl) {
         void this.compileSceneSafe();
@@ -2674,14 +2911,23 @@ export class OpenWorldEngine {
 
       this.controls.update();
 
-      const groundY = Math.max(
-        0,
-        this.openWorldState?.groundAt(this.camera.position.x, this.camera.position.z) ??
-          terrainHeightAt(this.camera.position.x, this.camera.position.z),
-      );
-      const minCamClearance = this.garageLocked ? 0.38 : 1.6;
-      if (this.camera.position.y < groundY + minCamClearance) {
-        this.camera.position.y = groundY + minCamClearance;
+      if (this.inExteriorWorkshop) {
+        const minCamY = this.workshopFloorY + 0.32;
+        if (this.camera.position.y < minCamY) {
+          this.camera.position.y = minCamY;
+        }
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -6.4, 6.4);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -3.2, 13.8);
+      } else {
+        const groundY = Math.max(
+          0,
+          this.openWorldState?.groundAt(this.camera.position.x, this.camera.position.z) ??
+            terrainHeightAt(this.camera.position.x, this.camera.position.z),
+        );
+        const minCamClearance = this.garageLocked ? 0.38 : 1.6;
+        if (this.camera.position.y < groundY + minCamClearance) {
+          this.camera.position.y = groundY + minCamClearance;
+        }
       }
     } else {
       this.customDistricts?.setCameraMoving(true);
@@ -2739,7 +2985,9 @@ export class OpenWorldEngine {
 
       if (!this.overlayVisible) {
         this.stepSimulation(dt, elapsed, Math.min(rawDt, 0.38));
-        this.renderer.render(this.scene, this.camera);
+        const activeScene =
+          this.inExteriorWorkshop && this.workshopScene ? this.workshopScene : this.scene;
+        this.renderer.render(activeScene, this.camera);
       }
 
       if (this.isSoftwareGl) {
@@ -2751,7 +2999,9 @@ export class OpenWorldEngine {
 
     if (this.isSoftwareGl) {
       if (!this.overlayVisible) {
-        this.renderer.render(this.scene, this.camera);
+        const activeScene =
+          this.inExteriorWorkshop && this.workshopScene ? this.workshopScene : this.scene;
+        this.renderer.render(activeScene, this.camera);
       }
       this.afterDraw(tick);
     } else {
@@ -2847,6 +3097,12 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.clearShowroomCar();
+    if (this.workshopScene) {
+      this.disposeShowroomClonedMats(this.workshopScene);
+      this.workshopScene.environment = null;
+      this.workshopScene = null;
+      this.workshopGroup = null;
+    }
 
     this.voices.dispose();
     this.controls.dispose();

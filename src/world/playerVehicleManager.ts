@@ -7,6 +7,7 @@ import {
   type GarageVehicleSpec,
   type VehicleUpgradeConfig,
 } from './garageVehicles';
+import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
 
@@ -383,6 +384,83 @@ export interface ExteriorPaintEntry {
   baseClearcoatRoughness: number;
 }
 
+export interface VehicleExteriorMaterialSet {
+  exteriorPaintMats: ExteriorPaintEntry[];
+  wheelPaintMats: ExteriorPaintEntry[];
+  caliperPaintMats: ExteriorPaintEntry[];
+  paintBoundsMin: THREE.Vector3;
+  paintBoundsSize: THREE.Vector3;
+}
+
+/**
+ * Collects unique body-paint, wheel-rim, and brake-caliper materials plus paint rest-pose bounds
+ * so both Showroom/Workshop and Open-World cars share identical color, finish, and vinyl decals.
+ */
+export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleExteriorMaterialSet {
+  const exteriorPaintMats: ExteriorPaintEntry[] = [];
+  const wheelPaintMats: ExteriorPaintEntry[] = [];
+  const caliperPaintMats: ExteriorPaintEntry[] = [];
+  const paintBox = new THREE.Box3();
+
+  const pushEntry = (list: ExteriorPaintEntry[], std: THREE.MeshStandardMaterial) => {
+    if (list.some((e) => e.mat === std)) return;
+    const physMat = std as THREE.MeshPhysicalMaterial;
+    list.push({
+      mat: std,
+      baseColor: std.color.clone(),
+      baseRoughness: std.roughness ?? 0.2,
+      baseMetalness: std.metalness ?? 0.5,
+      baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0.85,
+      baseClearcoatRoughness:
+        typeof physMat.clearcoatRoughness === 'number' ? physMat.clearcoatRoughness : 0.12,
+    });
+  };
+
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (!std || !('color' in std) || std.transparent) continue;
+      const mn = (std.name || '').toLowerCase();
+      if (/caliper|calliper/.test(mn) && /paint|zone|body/.test(mn)) {
+        pushEntry(caliperPaintMats, std);
+      } else if (/caliperpaint/.test(mn)) {
+        pushEntry(caliperPaintMats, std);
+      } else if (/paint|body|exterior|carpaint/.test(mn)) {
+        pushEntry(exteriorPaintMats, std);
+        if (m.geometry) {
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+          if (m.geometry.boundingBox && !m.geometry.boundingBox.isEmpty()) {
+            paintBox.union(m.geometry.boundingBox);
+          }
+        }
+      } else if (/wheel1a|^rim|wheel_paint|alloy/.test(mn)) {
+        pushEntry(wheelPaintMats, std);
+      }
+    }
+  });
+
+  if (paintBox.isEmpty()) {
+    paintBox.min.set(-0.95, 0.12, -2.35);
+    paintBox.max.set(0.95, 1.40, 2.25);
+  }
+  const paintBoundsMin = paintBox.min.clone();
+  const paintBoundsSize = paintBox.getSize(new THREE.Vector3());
+  paintBoundsSize.x = Math.max(0.4, paintBoundsSize.x);
+  paintBoundsSize.y = Math.max(0.4, paintBoundsSize.y);
+  paintBoundsSize.z = Math.max(1.0, paintBoundsSize.z);
+
+  return {
+    exteriorPaintMats,
+    wheelPaintMats,
+    caliperPaintMats,
+    paintBoundsMin,
+    paintBoundsSize,
+  };
+}
+
 export interface VehicleTuningController {
   applyUpgrade: (upgrade: VehicleUpgradeConfig) => void;
   updateStruts: (shockOffsets?: readonly number[]) => void;
@@ -391,7 +469,7 @@ export interface VehicleTuningController {
   getCornerTuning: (
     label: 'fl' | 'fr' | 'rl' | 'rr',
   ) => { camberDeg: number; offsetM: number; travelM: number; stiffness: number };
-  applyFinish: (finish: string, charFactor?: number) => void;
+  applyFinish: (finish: string, charFactor?: number, customHex?: string) => void;
   dispose: () => void;
 }
 
@@ -400,6 +478,12 @@ const EXTERIOR_FINISH_PRESETS: Record<
   { hex?: number; roughness?: number; metalness?: number; clearcoat?: number; clearcoatRoughness?: number }
 > = {
   Original: {},
+  Main: { roughness: 0.14, metalness: 0.25, clearcoat: 0.95, clearcoatRoughness: 0.07 },
+  Gloss: { roughness: 0.12, metalness: 0.22, clearcoat: 0.98, clearcoatRoughness: 0.06 },
+  Metallic: { roughness: 0.20, metalness: 0.72, clearcoat: 0.92, clearcoatRoughness: 0.10 },
+  Matte: { roughness: 0.64, metalness: 0.18, clearcoat: 0.08, clearcoatRoughness: 0.55 },
+  Satin: { roughness: 0.36, metalness: 0.42, clearcoat: 0.38, clearcoatRoughness: 0.34 },
+  Chrome: { roughness: 0.06, metalness: 0.96, clearcoat: 1.0, clearcoatRoughness: 0.04 },
   'Frozen Portimao': { hex: 0x1e4d8c, roughness: 0.36, metalness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.38 },
   'Carbon Black': { hex: 0x131720, roughness: 0.16, metalness: 0.55, clearcoat: 0.94, clearcoatRoughness: 0.08 },
   'Signal Yellow': { hex: 0xeab308, roughness: 0.16, metalness: 0.25, clearcoat: 0.92, clearcoatRoughness: 0.1 },
@@ -422,10 +506,10 @@ function createHelicalSpringGeometry(): THREE.TubeGeometry {
 
 /**
  * Shared real-time 3D M2 CS tuning rig used by both the drivable world car and
- * the garage / middle upgrade bay car:
+ * the garage / middle upgrade bay / workshop car:
  * - Procedural 3D coilover struts (compress/stiffen, track offset, toggle visibility)
  * - Live S58 EngineA vertex-shader lift for skinned engine geometry
- * - Real-time suspension travel ride-height & rake + exterior finish overrides
+ * - Real-time suspension travel ride-height & rake + exterior paint, wheels, calipers & tri-planar vinyl decals
  */
 export function createVehicleTuningController(params: {
   root: THREE.Object3D;
@@ -439,8 +523,23 @@ export function createVehicleTuningController(params: {
     rr: WheelRigUnit | null;
   };
   exteriorPaintMats: ExteriorPaintEntry[];
+  wheelPaintMats?: ExteriorPaintEntry[];
+  caliperPaintMats?: ExteriorPaintEntry[];
+  paintBoundsMin?: THREE.Vector3;
+  paintBoundsSize?: THREE.Vector3;
 }): VehicleTuningController {
-  const { root, chassisGroup, model, bottomOffsetY, wheels, exteriorPaintMats } = params;
+  const {
+    root,
+    chassisGroup,
+    model,
+    bottomOffsetY,
+    wheels,
+    exteriorPaintMats,
+    wheelPaintMats = [],
+    caliperPaintMats = [],
+    paintBoundsMin = new THREE.Vector3(-0.95, 0.12, -2.35),
+    paintBoundsSize = new THREE.Vector3(1.90, 1.28, 4.60),
+  } = params;
   root.updateMatrixWorld(true);
 
   // 1. Live EngineA lift via vertex shader (works identically on SkinnedMesh bones)
@@ -592,12 +691,127 @@ export function createVehicleTuningController(params: {
     });
   }
 
+  // 2B. Real-time tri-planar vinyl decal projection on exterior body Paint + selective rim tinting on Wheel1A
+  const vinylCanvas =
+    typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (vinylCanvas) {
+    vinylCanvas.width = 1024;
+    vinylCanvas.height = 1024;
+  }
+  const vinylTexture = vinylCanvas ? new THREE.CanvasTexture(vinylCanvas) : null;
+  if (vinylTexture) {
+    vinylTexture.colorSpace = THREE.SRGBColorSpace;
+    vinylTexture.minFilter = THREE.LinearFilter;
+    vinylTexture.magFilter = THREE.LinearFilter;
+    vinylTexture.generateMipmaps = false;
+    vinylTexture.needsUpdate = true;
+  }
+  const vinylEnabledUniform = { value: 0 };
+  const decalMinUniform = { value: paintBoundsMin.clone() };
+  const decalSizeUniform = { value: paintBoundsSize.clone() };
+
+  if (vinylTexture) {
+    for (let i = 0; i < exteriorPaintMats.length; i++) {
+      const mat = exteriorPaintMats[i].mat;
+      const prevCompile = mat.onBeforeCompile;
+      mat.onBeforeCompile = (shader, renderer) => {
+        if (prevCompile) prevCompile.call(mat, shader, renderer);
+        shader.uniforms.uVinylAtlas = { value: vinylTexture };
+        shader.uniforms.uVinylEnabled = vinylEnabledUniform;
+        shader.uniforms.uDecalMin = decalMinUniform;
+        shader.uniforms.uDecalSize = decalSizeUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            '#include <common>\nvarying vec3 vDecalPos;\nvarying vec3 vDecalNormal;',
+          )
+          .replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvDecalPos = position;\nvDecalNormal = normal;',
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vDecalPos;
+            varying vec3 vDecalNormal;
+            uniform sampler2D uVinylAtlas;
+            uniform float uVinylEnabled;
+            uniform vec3 uDecalMin;
+            uniform vec3 uDecalSize;`,
+          )
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+            if (uVinylEnabled > 0.5) {
+              vec3 pNorm = clamp((vDecalPos - uDecalMin) / max(uDecalSize, vec3(0.01)), 0.0, 1.0);
+              vec3 nDir = normalize(vDecalNormal);
+              vec3 nAbs = abs(nDir);
+
+              float sideU = nDir.x >= 0.0 ? (1.0 - pNorm.z) : pNorm.z;
+              vec2 uvSide = vec2(clamp(sideU, 0.01, 0.99) * 0.5, 0.5 + clamp(pNorm.y, 0.01, 0.99) * 0.5);
+              vec4 colSide = texture2D(uVinylAtlas, uvSide);
+              float wSide = smoothstep(0.32, 0.68, nAbs.x) * (1.0 - smoothstep(0.55, 0.85, nAbs.y));
+              diffuseColor.rgb = mix(diffuseColor.rgb, colSide.rgb, colSide.a * wSide);
+
+              vec2 uvTop = vec2(0.5 + clamp(1.0 - pNorm.x, 0.01, 0.99) * 0.5, 0.5 + clamp(pNorm.z, 0.01, 0.99) * 0.5);
+              vec4 colTop = texture2D(uVinylAtlas, uvTop);
+              float wTop = smoothstep(0.38, 0.72, nDir.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb, colTop.rgb, colTop.a * wTop);
+
+              vec2 uvFront = vec2(clamp(1.0 - pNorm.x, 0.01, 0.99) * 0.5, clamp(pNorm.y, 0.01, 0.99) * 0.5);
+              vec4 colFront = texture2D(uVinylAtlas, uvFront);
+              float wFront = smoothstep(0.38, 0.72, nDir.z);
+              diffuseColor.rgb = mix(diffuseColor.rgb, colFront.rgb, colFront.a * wFront);
+
+              vec2 uvRear = vec2(0.5 + clamp(pNorm.x, 0.01, 0.99) * 0.5, clamp(pNorm.y, 0.01, 0.99) * 0.5);
+              vec4 colRear = texture2D(uVinylAtlas, uvRear);
+              float wRear = smoothstep(0.38, 0.72, -nDir.z);
+              diffuseColor.rgb = mix(diffuseColor.rgb, colRear.rgb, colRear.a * wRear);
+            }`,
+          );
+      };
+      mat.customProgramCacheKey = () => `car_paint_vinyl_v1_${i}`;
+      mat.needsUpdate = true;
+    }
+  }
+
+  const wheelTintUniform = { value: new THREE.Vector4(1, 1, 1, 0) };
+  for (let i = 0; i < wheelPaintMats.length; i++) {
+    const mat = wheelPaintMats[i].mat;
+    if (mat.map) {
+      const prevCompile = mat.onBeforeCompile;
+      mat.onBeforeCompile = (shader, renderer) => {
+        if (prevCompile) prevCompile.call(mat, shader, renderer);
+        shader.uniforms.uWheelTint = wheelTintUniform;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform vec4 uWheelTint;')
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+            if (uWheelTint.a > 0.5) {
+              float maxCh = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+              float minCh = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+              // Paint metallic alloy spokes cleanly while preserving black rubber tire tread & sidewall
+              float isSpoke = smoothstep(0.11, 0.24, maxCh) * (1.0 - smoothstep(0.06, 0.14, minCh * (1.0 - maxCh)));
+              float lum = max(0.32, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.35);
+              diffuseColor.rgb = mix(diffuseColor.rgb, uWheelTint.rgb * lum, isSpoke);
+            }`,
+          );
+      };
+      mat.customProgramCacheKey = () => `wheel_spoke_tint_v1_${i}`;
+      mat.needsUpdate = true;
+    }
+  }
+
   let currentUpgrade: VehicleUpgradeConfig | null = null;
-  let lastFinishApplied = '';
+  let lastFinishKey = '';
+  let lastVinylSignature = '';
   let lastCharApplied = 1;
   const _softCol = new THREE.Color(0x06b6d4);
   const _midCol = new THREE.Color(0x2563eb);
   const _stiffCol = new THREE.Color(0xf59e0b);
+  const _tmpCol = new THREE.Color();
 
   const applyStiffnessColor = (mat: THREE.MeshStandardMaterial, stiffness: number) => {
     const t = Math.max(0, Math.min(1, (stiffness - 15000) / (80000 - 15000)));
@@ -608,12 +822,14 @@ export function createVehicleTuningController(params: {
     }
   };
 
-  const applyFinish = (finish: string, charFactor = 1) => {
-    lastFinishApplied = finish;
+  const applyFinish = (finish: string, charFactor = 1, customHex = '') => {
     lastCharApplied = charFactor;
     const preset = EXTERIOR_FINISH_PRESETS[finish] ?? EXTERIOR_FINISH_PRESETS.Original;
+    const hasHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
     for (const entry of exteriorPaintMats) {
-      if (typeof preset.hex === 'number') {
+      if (hasHex) {
+        entry.mat.color.set(customHex).multiplyScalar(charFactor);
+      } else if (typeof preset.hex === 'number') {
         entry.mat.color.setHex(preset.hex).multiplyScalar(charFactor);
       } else {
         entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
@@ -683,8 +899,51 @@ export function createVehicleTuningController(params: {
       entry.uniform.value.copy(entry.localUpPerMeter).multiplyScalar(engineMeters);
     }
 
-    if (upgrade.exteriorFinish !== lastFinishApplied) {
-      applyFinish(upgrade.exteriorFinish, lastCharApplied);
+    const paintHex = upgrade.exteriorPaintHex || '';
+    const wheelHex = upgrade.wheelPaintHex || '';
+    const caliperHex = upgrade.caliperPaintHex || '';
+    const finishKey = `${upgrade.exteriorFinish}|${paintHex}|${wheelHex}|${caliperHex}`;
+
+    if (finishKey !== lastFinishKey) {
+      lastFinishKey = finishKey;
+      applyFinish(upgrade.exteriorFinish, lastCharApplied, paintHex);
+
+      // Calipers
+      const hasCaliperHex = /^#[0-9a-fA-F]{6}$/.test(caliperHex);
+      for (const cEntry of caliperPaintMats) {
+        if (hasCaliperHex) {
+          cEntry.mat.color.set(caliperHex);
+        } else {
+          cEntry.mat.color.copy(cEntry.baseColor);
+        }
+      }
+
+      // Wheels / Rims
+      const hasWheelHex = /^#[0-9a-fA-F]{6}$/.test(wheelHex);
+      if (hasWheelHex) {
+        _tmpCol.set(wheelHex);
+        wheelTintUniform.value.set(_tmpCol.r, _tmpCol.g, _tmpCol.b, 1);
+      } else {
+        wheelTintUniform.value.set(1, 1, 1, 0);
+      }
+      for (const wEntry of wheelPaintMats) {
+        if (!wEntry.mat.map) {
+          if (hasWheelHex) wEntry.mat.color.set(wheelHex);
+          else wEntry.mat.color.copy(wEntry.baseColor);
+        }
+      }
+    }
+
+    // Vinyl decal compositor update
+    const vinyls = upgrade.vinyls || [];
+    const vinylSig = JSON.stringify(vinyls);
+    if (vinylSig !== lastVinylSignature) {
+      lastVinylSignature = vinylSig;
+      vinylEnabledUniform.value = vinyls.length > 0 ? 1 : 0;
+      if (vinylCanvas && vinylTexture) {
+        renderVinylAtlasCanvas(vinylCanvas, vinyls);
+        vinylTexture.needsUpdate = true;
+      }
     }
 
     updateStruts();
@@ -736,6 +995,7 @@ export function createVehicleTuningController(params: {
       strutChromeMat.dispose();
       strutSpringFrontMat.dispose();
       strutSpringRearMat.dispose();
+      vinylTexture?.dispose();
       for (const e of engineEntries) {
         e.mat.dispose();
       }
@@ -1585,30 +1845,7 @@ export async function createPlayerVehicleInstance(
   const _axisY = new THREE.Vector3(0, 1, 0);
   const _axisZ = new THREE.Vector3(0, 0, 1);
 
-  // Capture base exterior material colors/finish so paints & damage repair cleanly
-  const exteriorPaintMats: ExteriorPaintEntry[] = [];
-  model.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (!m.isMesh) return;
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    for (const mat of mats) {
-      const std = mat as THREE.MeshStandardMaterial;
-      if (!std || !('color' in std) || std.transparent) continue;
-      const mn = (std.name || '').toLowerCase();
-      if (/paint|body|exterior|carpaint/.test(mn) && !exteriorPaintMats.some((e) => e.mat === std)) {
-        const physMat = std as THREE.MeshPhysicalMaterial;
-        exteriorPaintMats.push({
-          mat: std,
-          baseColor: std.color.clone(),
-          baseRoughness: std.roughness ?? 0.2,
-          baseMetalness: std.metalness ?? 0.5,
-          baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0.85,
-          baseClearcoatRoughness:
-            typeof physMat.clearcoatRoughness === 'number' ? physMat.clearcoatRoughness : 0.12,
-        });
-      }
-    }
-  });
+  const extMatSet = collectVehicleExteriorMaterials(model);
 
   const tuningController = createVehicleTuningController({
     root,
@@ -1616,7 +1853,11 @@ export async function createPlayerVehicleInstance(
     model,
     bottomOffsetY,
     wheels,
-    exteriorPaintMats,
+    exteriorPaintMats: extMatSet.exteriorPaintMats,
+    wheelPaintMats: extMatSet.wheelPaintMats,
+    caliperPaintMats: extMatSet.caliperPaintMats,
+    paintBoundsMin: extMatSet.paintBoundsMin,
+    paintBoundsSize: extMatSet.paintBoundsSize,
   });
 
   let lastAppliedUpgrade: VehicleUpgradeConfig | null = null;
@@ -1756,6 +1997,7 @@ export async function createPlayerVehicleInstance(
       tuningController.applyFinish(
         lastAppliedUpgrade?.exteriorFinish ?? 'Original',
         lastCharFactor,
+        lastAppliedUpgrade?.exteriorPaintHex ?? '',
       );
     },
     applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => {
