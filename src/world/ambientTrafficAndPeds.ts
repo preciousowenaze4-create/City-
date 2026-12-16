@@ -7,6 +7,8 @@ const MAX_PEDS = 24;
 
 interface TrafficUnit {
   group: THREE.Group;
+  detailMeshes: THREE.Object3D[];
+  aoShadow: THREE.Mesh;
   x: number;
   y: number;
   z: number;
@@ -43,6 +45,8 @@ export interface AmbientTrafficAndPedsHandle {
     pedDensityPct: number,
     trafficDensityPct: number,
     propsDistance: number,
+    carDetailsDistance: number,
+    ambientOcclusion: boolean,
     pairAnimations: boolean,
   ) => void;
   getTrafficDots: () => readonly TrafficDotInfo[];
@@ -111,6 +115,15 @@ export function createAmbientTrafficAndPeds(
       }),
   );
 
+  const aoGeo = new THREE.PlaneGeometry(2.35, 4.95);
+  aoGeo.rotateX(-Math.PI * 0.5);
+  const aoMat = new THREE.MeshBasicMaterial({
+    color: 0x050810,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+
   disposables.push(
     bodyGeo,
     cabinGeo,
@@ -118,11 +131,13 @@ export function createAmbientTrafficAndPeds(
     headLampGeo,
     tailLampGeo,
     lightbarGeo,
+    aoGeo,
     glassMat,
     tireMat,
     headMat,
     tailMat,
     policeBarMat,
+    aoMat,
     ...carBodyMats,
   );
 
@@ -130,20 +145,28 @@ export function createAmbientTrafficAndPeds(
   for (let i = 0; i < MAX_TRAFFIC; i++) {
     const isPolice = i === 0 || i === 7;
     const g = new THREE.Group();
+    const detailMeshes: THREE.Object3D[] = [];
     const mat = isPolice ? carBodyMats[1] : carBodyMats[i % carBodyMats.length];
 
     const body = new THREE.Mesh(bodyGeo, mat);
     body.position.y = 0.62;
     g.add(body);
 
+    const aoShadow = new THREE.Mesh(aoGeo, aoMat);
+    aoShadow.position.y = 0.04;
+    aoShadow.visible = false;
+    g.add(aoShadow);
+
     const cabin = new THREE.Mesh(cabinGeo, glassMat);
     cabin.position.set(0, 1.24, -0.1);
     g.add(cabin);
+    detailMeshes.push(cabin);
 
     if (isPolice) {
       const bar = new THREE.Mesh(lightbarGeo, policeBarMat);
       bar.position.set(0, 1.58, -0.1);
       g.add(bar);
+      detailMeshes.push(bar);
     }
 
     const wheelOffsets: Array<[number, number]> = [
@@ -156,15 +179,18 @@ export function createAmbientTrafficAndPeds(
       const w = new THREE.Mesh(wheelGeo, tireMat);
       w.position.set(wx, 0.34, wz);
       g.add(w);
+      detailMeshes.push(w);
     }
 
     for (const sx of [-0.62, 0.62]) {
       const hl = new THREE.Mesh(headLampGeo, headMat);
       hl.position.set(sx, 0.65, -2.18);
       g.add(hl);
+      detailMeshes.push(hl);
       const tl = new THREE.Mesh(tailLampGeo, tailMat);
       tl.position.set(sx, 0.68, 2.18);
       g.add(tl);
+      detailMeshes.push(tl);
     }
 
     g.visible = false;
@@ -172,6 +198,8 @@ export function createAmbientTrafficAndPeds(
 
     trafficPool.push({
       group: g,
+      detailMeshes,
+      aoShadow,
       x: 0,
       y: 0,
       z: 0,
@@ -265,6 +293,7 @@ export function createAmbientTrafficAndPeds(
 
   const trafficDots: TrafficDotInfo[] = [];
   let activePedCount = 0;
+  let frameCounter = 0;
 
   return {
     root,
@@ -275,10 +304,15 @@ export function createAmbientTrafficAndPeds(
       pedDensityPct,
       trafficDensityPct,
       propsDistance,
+      carDetailsDistance,
+      ambientOcclusion,
       pairAnimations,
     ) => {
+      frameCounter = (frameCounter + 1) & 1023;
       const safeDt = Math.min(dt, 0.05);
-      const maxRange = Math.max(95, Math.min(340, propsDistance * 1.35));
+      const maxRange = Math.max(48, Math.min(360, propsDistance * 1.25));
+      const detailSq = Math.max(10, carDetailsDistance) ** 2;
+      const nearPhysicsSq = 48 * 48;
       const targetTraffic = Math.round((Math.max(0, Math.min(100, trafficDensityPct)) / 100) * MAX_TRAFFIC);
       const targetPeds = Math.round((Math.max(0, Math.min(100, pedDensityPct)) / 100) * MAX_PEDS);
 
@@ -290,9 +324,11 @@ export function createAmbientTrafficAndPeds(
           u.group.visible = false;
           continue;
         }
-        const distSq = (u.x - playerX) ** 2 + (u.z - playerZ) ** 2;
+        const dxP = u.x - playerX;
+        const dzP = u.z - playerZ;
+        const distSq = dxP * dxP + dzP * dzP;
         if (!u.active || distSq > maxRange * maxRange) {
-          const [rx, ry, rz] = respawnAroundPlayer(i, playerX, playerZ, 38, maxRange * 0.85, 2.4);
+          const [rx, ry, rz] = respawnAroundPlayer(i, playerX, playerZ, Math.min(28, maxRange * 0.35), maxRange * 0.85, 2.4);
           u.x = rx;
           u.y = ry;
           u.z = rz;
@@ -303,19 +339,28 @@ export function createAmbientTrafficAndPeds(
         const fwdZ = -Math.cos(u.yaw);
         const nx = u.x + fwdX * u.speed * safeDt;
         const nz = u.z + fwdZ * u.speed * safeDt;
-        const [rx, rz] = worldState.resolveCircle(nx, nz, 1.5);
-        const hitDist = Math.hypot(rx - nx, rz - nz);
-        if (hitDist > 0.12) {
-          // Smoothly steer away from building/wall obstacle
-          u.yaw += (i % 2 === 0 ? 1 : -1) * Math.PI * 0.5;
+
+        // Stagger heavy spatial queries for distant traffic cars to eliminate frame spikes
+        const runHeavyQuery = distSq <= nearPhysicsSq || ((i + frameCounter) & 1) === 0;
+        if (runHeavyQuery) {
+          const [rx, rz] = worldState.resolveCircle(nx, nz, 1.5);
+          const hitDist = Math.hypot(rx - nx, rz - nz);
+          if (hitDist > 0.12) {
+            u.yaw += (i % 2 === 0 ? 1 : -1) * Math.PI * 0.5;
+          } else {
+            u.x = rx;
+            u.z = rz;
+          }
+          u.y = worldState.groundAt(u.x, u.z, u.y);
         } else {
-          u.x = rx;
-          u.z = rz;
+          u.x = nx;
+          u.z = nz;
         }
-        // Keep brief distance from player vehicle
+
         const pdx = u.x - playerX;
         const pdz = u.z - playerZ;
-        if (pdx * pdx + pdz * pdz < 20) {
+        const curDistSq = pdx * pdx + pdz * pdz;
+        if (curDistSq < 20) {
           u.yaw += 0.04;
         }
 
@@ -326,7 +371,16 @@ export function createAmbientTrafficAndPeds(
             u.yaw += (Math.random() < 0.5 ? 1 : -1) * (Math.PI * 0.5);
           }
         }
-        u.y = worldState.groundAt(u.x, u.z, u.y);
+
+        // Real-time Car Details Distance LOD & Ambient Occlusion ground shadow
+        const showDetails = curDistSq <= detailSq;
+        for (let m = 0; m < u.detailMeshes.length; m++) {
+          if (u.detailMeshes[m].visible !== showDetails) {
+            u.detailMeshes[m].visible = showDetails;
+          }
+        }
+        u.aoShadow.visible = ambientOcclusion && curDistSq <= detailSq * 1.44;
+
         u.group.position.set(u.x, u.y, u.z);
         u.group.rotation.y = u.yaw;
         u.group.visible = true;
@@ -340,6 +394,8 @@ export function createAmbientTrafficAndPeds(
       }
 
       activePedCount = 0;
+      const pedRange = Math.max(24, Math.min(maxRange * 0.72, 165));
+      const pedRangeSq = pedRange * pedRange;
       for (let i = 0; i < MAX_PEDS; i++) {
         const p = pedPool[i];
         if (i >= targetPeds) {
@@ -347,10 +403,11 @@ export function createAmbientTrafficAndPeds(
           p.group.visible = false;
           continue;
         }
-        const pedRange = Math.min(maxRange * 0.72, 165);
-        const distSq = (p.x - playerX) ** 2 + (p.z - playerZ) ** 2;
-        if (!p.active || distSq > pedRange * pedRange) {
-          const [rx, ry, rz] = respawnAroundPlayer(i + 37, playerX, playerZ, 18, pedRange * 0.85, 0.7);
+        const dxP = p.x - playerX;
+        const dzP = p.z - playerZ;
+        const distSq = dxP * dxP + dzP * dzP;
+        if (!p.active || distSq > pedRangeSq) {
+          const [rx, ry, rz] = respawnAroundPlayer(i + 37, playerX, playerZ, Math.min(14, pedRange * 0.3), pedRange * 0.85, 0.7);
           p.x = rx;
           p.y = ry;
           p.z = rz;
@@ -362,12 +419,20 @@ export function createAmbientTrafficAndPeds(
         const fwdZ = -Math.cos(p.yaw);
         const nx = p.x + fwdX * p.speed * safeDt;
         const nz = p.z + fwdZ * p.speed * safeDt;
-        const [rx, rz] = worldState.resolveCircle(nx, nz, 0.55);
-        if (Math.hypot(rx - nx, rz - nz) > 0.06) {
-          p.yaw += Math.PI * 0.65;
+
+        const runHeavyQuery = distSq <= nearPhysicsSq || ((i + frameCounter) & 1) === 0;
+        if (runHeavyQuery) {
+          const [rx, rz] = worldState.resolveCircle(nx, nz, 0.55);
+          if (Math.hypot(rx - nx, rz - nz) > 0.06) {
+            p.yaw += Math.PI * 0.65;
+          } else {
+            p.x = rx;
+            p.z = rz;
+          }
+          p.y = worldState.groundAt(p.x, p.z, p.y);
         } else {
-          p.x = rx;
-          p.z = rz;
+          p.x = nx;
+          p.z = nz;
         }
 
         p.turnTimer -= safeDt;
@@ -375,18 +440,17 @@ export function createAmbientTrafficAndPeds(
           p.turnTimer = 4 + Math.random() * 6;
           p.yaw += (Math.random() - 0.5) * 1.6;
         }
-        p.y = worldState.groundAt(p.x, p.z, p.y);
         p.group.position.set(p.x, p.y, p.z);
         p.group.rotation.y = p.yaw;
 
-        if (pairAnimations) {
+        if (pairAnimations && distSq <= 75 * 75) {
           p.walkPhase += safeDt * p.speed * 4.4;
           const swing = Math.sin(p.walkPhase) * 0.45;
           p.leftLeg.rotation.x = swing;
           p.rightLeg.rotation.x = -swing;
           p.leftArm.rotation.x = -swing * 0.7;
           p.rightArm.rotation.x = swing * 0.7;
-        } else {
+        } else if (!pairAnimations) {
           p.leftLeg.rotation.x = 0;
           p.rightLeg.rotation.x = 0;
           p.leftArm.rotation.x = 0;

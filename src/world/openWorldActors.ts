@@ -144,6 +144,7 @@ export async function createOpenWorldActors(options: {
 
   const outsidePt = SAVED_GARAGE_CONFIG.spawnOutside;
   let activeSpec: GarageVehicleSpec = getSelectedVehicleSpec();
+  let cachedEffSpecs = getEffectiveVehicleSpecs(activeSpec);
   let activeVehicle: PlayerVehicleInstance | null = null;
   let vehicleLoadSeq = 0;
 
@@ -470,7 +471,8 @@ export async function createOpenWorldActors(options: {
       activeVehicle = instance;
       activeVehicle.root.visible = currentMode !== 'garage';
       activeVehicle.setDamageVisual(0);
-      activeVehicle.applyTuningVisuals(getEffectiveVehicleSpecs(spec).upgrade);
+      cachedEffSpecs = getEffectiveVehicleSpecs(spec);
+      activeVehicle.applyTuningVisuals(cachedEffSpecs.upgrade);
       applyVehicleGeometryMetrics(instance);
       const mountGroundY = worldState.groundAt(carState.x, carState.z);
       carState.y = mountGroundY;
@@ -717,7 +719,7 @@ export async function createOpenWorldActors(options: {
     const settings = getGameSettings();
     lastGearModeSeen = touch.gear;
     const phys = activeSpec.physics;
-    const eff = getEffectiveVehicleSpecs(activeSpec);
+    const eff = cachedEffSpecs;
     const upg = eff.upgrade;
     const mass = phys.weightKg || 1700;
     const maxSteerDegLive = clamp(upg.steeringMaxAngle || phys.maxSteerDeg || 33, 20, 58);
@@ -748,10 +750,11 @@ export async function createOpenWorldActors(options: {
     const speedSteerLimit = settings.car.speedAdaptiveSteering
       ? clamp(1.0 - absSpeed / 120, 0.32, 1.0)
       : 1.0;
+    const steerDampRate = 10 + (settings.interface.steeringSensitivity / 100) * 14;
     carState.wheelSteerRad = damp(
       carState.wheelSteerRad,
       rawSteerInput * maxSteerRad * speedSteerLimit,
-      16,
+      steerDampRate,
       dt,
     );
 
@@ -1521,7 +1524,6 @@ export async function createOpenWorldActors(options: {
     if (activeVehicle) {
       activeVehicle.root.position.set(carState.x, avgGroundY, carState.z);
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
-      activeVehicle.applyTuningVisuals(upg);
 
       const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
       activeVehicle.applyDynamics({
@@ -1535,7 +1537,11 @@ export async function createOpenWorldActors(options: {
         shockOffsets: carState.wheelShocks,
       });
 
-      activeVehicle.setExhaustFx(carState.exhaustTemp, carState.exhaustFlame, elapsed);
+      activeVehicle.setExhaustFx(
+        settings.graphics.vfx ? carState.exhaustTemp : 0,
+        settings.graphics.vfx ? carState.exhaustFlame : 0,
+        elapsed,
+      );
 
       const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
       const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;
@@ -1594,9 +1600,19 @@ export async function createOpenWorldActors(options: {
     }
 
     // Authentic dense billowing ground tire smoke, grass turf mist, and gravel/stone spray (even when engine is OFF if rolling/sliding!)
-    smokeSpawnAccum += dt;
-    if (!settings.graphics.hideSmoke && smokeSpawnAccum >= 0.022) {
-      smokeSpawnAccum = 0;
+    const smokeDisabled = settings.graphics.hideSmoke || !settings.graphics.vfx;
+    if (smokeDisabled) {
+      for (let i = 0; i < MAX_PARTICLES; i++) {
+        const p = fxPool[i];
+        if (p.active) {
+          p.active = false;
+          p.sprite.visible = false;
+        }
+      }
+    } else {
+      smokeSpawnAccum += dt;
+      if (smokeSpawnAccum >= 0.022) {
+        smokeSpawnAccum = 0;
       const smokeWheels = handbrakeInput || driftRwdMode
         ? [2, 3]
         : isFwdOnly
@@ -1688,6 +1704,7 @@ export async function createOpenWorldActors(options: {
           endScale: 2.3,
           opacity: carState.health <= 0 ? 0.62 : 0.34,
         });
+      }
       }
     }
 
@@ -1937,9 +1954,24 @@ export async function createOpenWorldActors(options: {
         settings.other.pedestrianDensity,
         settings.other.trafficCarDensity,
         settings.graphics.propsDistance,
+        settings.graphics.carDetailsDistance,
+        settings.graphics.ambientOcclusion,
         settings.other.pairAnimations,
       );
       actorsHandle.peopleCount = ambientManager.getActivePedCount();
+
+      if (activeVehicle) {
+        const camDistToCar = Math.hypot(
+          camera.position.x - carState.x,
+          camera.position.z - carState.z,
+        );
+        activeVehicle.setRenderOptions({
+          ambientOcclusion: settings.graphics.ambientOcclusion,
+          showFineDetails: camDistToCar <= settings.graphics.carDetailsDistance,
+          showHeadlightBeams: camDistToCar <= Math.max(40, settings.graphics.carDetailsDistance),
+          allowVfx: settings.graphics.vfx,
+        });
+      }
 
       if (mode !== 'play') {
         carAudioEngine.update({
@@ -1969,7 +2001,8 @@ export async function createOpenWorldActors(options: {
     setActiveVehicle: mountVehicleSpec,
     whenVehicleReady: () => initialMountPromise,
     refreshTuning: () => {
-      activeVehicle?.applyTuningVisuals(getEffectiveVehicleSpecs(activeSpec).upgrade);
+      cachedEffSpecs = getEffectiveVehicleSpecs(activeSpec);
+      activeVehicle?.applyTuningVisuals(cachedEffSpecs.upgrade);
     },
     toggleIgnition,
     setIgnitionOff,

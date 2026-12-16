@@ -170,6 +170,12 @@ export interface PlayerVehicleInstance {
     rightSignalBlink?: boolean,
   ) => void;
   setExhaustFx: (heat01: number, flame01: number, elapsed: number) => void;
+  setRenderOptions: (opts: {
+    ambientOcclusion: boolean;
+    showFineDetails: boolean;
+    showHeadlightBeams: boolean;
+    allowVfx: boolean;
+  }) => void;
   setDoorsOpen: (open: boolean) => void;
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
@@ -2029,14 +2035,90 @@ export async function createPlayerVehicleInstance(
   exhaustFlameLight.position.set(avgTipX, avgTipY + 0.06, avgTipZ + 0.35);
   chassisGroup.add(exhaustFlameLight);
 
+  // Soft underbody contact AO shadow plane controlled by AMBIENT OCCLUSION setting
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = 128;
+  aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  if (aoCtx) {
+    aoCtx.clearRect(0, 0, 128, 128);
+    const g = aoCtx.createRadialGradient(64, 64, 14, 64, 64, 62);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+    g.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    aoCtx.fillStyle = g;
+    aoCtx.fillRect(0, 0, 128, 128);
+  }
+  const aoTex = new THREE.CanvasTexture(aoCanvas);
+  aoTex.colorSpace = THREE.SRGBColorSpace;
+  const aoGeo = new THREE.PlaneGeometry(
+    Math.max(2.2, trackWidth * 1.48),
+    Math.max(4.4, wheelbase * 1.68),
+  );
+  aoGeo.rotateX(-Math.PI * 0.5);
+  const aoMat = new THREE.MeshBasicMaterial({
+    map: aoTex,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const aoShadowMesh = new THREE.Mesh(aoGeo, aoMat);
+  aoShadowMesh.position.set(0, 0.025, 0);
+  aoShadowMesh.renderOrder = 1;
+  root.add(aoShadowMesh);
+
+  // Collect fine detail meshes (badges, calipers, mirrors, vents, exhaust tips) for CAR DETAILS DISTANCE LOD
+  const fineDetailMeshes: THREE.Object3D[] = [];
+  model.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const n = (obj.name || '').toLowerCase();
+    if (/caliper|badge|logo|emblem|exhaust|muffler|antenna|mirror|wiper|grille/.test(n)) {
+      fineDetailMeshes.push(obj);
+    }
+  });
+
+  let allowVfxState = true;
+  let showHeadlightBeamsState = true;
+  let showFineDetailsState = true;
+
+  const setRenderOptions = (opts: {
+    ambientOcclusion: boolean;
+    showFineDetails: boolean;
+    showHeadlightBeams: boolean;
+    allowVfx: boolean;
+  }) => {
+    aoShadowMesh.visible = opts.ambientOcclusion;
+    allowVfxState = opts.allowVfx;
+    showHeadlightBeamsState = opts.showHeadlightBeams;
+    if (!opts.allowVfx) {
+      for (let i = 0; i < exhaustMeshes.length; i++) {
+        exhaustMeshes[i].visible = false;
+      }
+      exhaustFlameLight.intensity = 0;
+    }
+    if (!opts.showHeadlightBeams) {
+      headlightLeft.intensity = 0;
+      headlightRight.intensity = 0;
+    }
+    if (showFineDetailsState !== opts.showFineDetails) {
+      showFineDetailsState = opts.showFineDetails;
+      for (let i = 0; i < fineDetailMeshes.length; i++) {
+        fineDetailMeshes[i].visible = opts.showFineDetails;
+      }
+    }
+  };
+
   const setExhaustFx = (heat01: number, flame01: number, elapsed: number) => {
-    const h = Math.min(1, Math.max(0, heat01));
-    const f = Math.min(1, Math.max(0, flame01));
+    const h = allowVfxState ? Math.min(1, Math.max(0, heat01)) : 0;
+    const f = allowVfxState ? Math.min(1, Math.max(0, flame01)) : 0;
     flameUniforms.uTime.value = elapsed;
     flameUniforms.uHeat.value = h;
     flameUniforms.uFlame.value = f;
 
-    const showFlame = f > 0.025;
+    const showFlame = allowVfxState && f > 0.025;
     for (let i = 0; i < exhaustMeshes.length; i++) {
       exhaustMeshes[i].visible = showFlame;
     }
@@ -2059,7 +2141,7 @@ export async function createPlayerVehicleInstance(
     rightSignalBlink = false,
   ) => {
     const headlightsOn = lowBeam || highBeam;
-    const beamIntensity = highBeam ? 125 : lowBeam ? 60 : 0;
+    const beamIntensity = showHeadlightBeamsState ? (highBeam ? 125 : lowBeam ? 60 : 0) : 0;
     const beamDistance = highBeam ? 85 : 52;
     const beamAngle = highBeam ? Math.PI * 0.28 : Math.PI * 0.23;
 
@@ -2256,6 +2338,7 @@ export async function createPlayerVehicleInstance(
     headlightTargetR,
     setLights,
     setExhaustFx,
+    setRenderOptions,
     setDoorsOpen: (open: boolean) => {
       doorsTarget = open ? 1 : 0;
     },
@@ -2310,6 +2393,9 @@ export async function createPlayerVehicleInstance(
     dispose: () => {
       mixer.stopAllAction();
       tuningController.dispose();
+      aoGeo.dispose();
+      aoMat.dispose();
+      aoTex.dispose();
       for (const geo of exhaustGeos) {
         geo.dispose();
       }

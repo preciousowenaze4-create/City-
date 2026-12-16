@@ -231,7 +231,7 @@ export const InGameSettingsModal: React.FC<InGameSettingsModalProps> = ({
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/55 p-2 sm:p-4 backdrop-blur-[2px]"
+      className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/65 p-2 sm:p-4"
       onClick={onResume}
     >
       <div

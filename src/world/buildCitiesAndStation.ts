@@ -13,7 +13,14 @@ export interface CitiesAndNatureHandle {
   windowGlowMaterial: THREE.MeshStandardMaterial;
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
-  updateDynamic: (dt: number, elapsed: number, camX: number, camZ: number) => void;
+  updateDynamic: (
+    dt: number,
+    elapsed: number,
+    camX: number,
+    camZ: number,
+    renderDistance?: number,
+    propsDistance?: number,
+  ) => void;
   updateSunLighting: (
     sunDir: THREE.Vector3,
     sunColor: THREE.Color,
@@ -82,8 +89,15 @@ export function buildCitiesAndStation(
     windowGlowMaterial,
     groundAt: metropolis.groundAt,
     resolveCircle: metropolis.resolveCircle,
-    updateDynamic: (_dt: number, elapsed: number, camX: number, camZ: number) => {
-      metropolis.updateDynamic(elapsed, camX, camZ);
+    updateDynamic: (
+      _dt: number,
+      elapsed: number,
+      camX: number,
+      camZ: number,
+      renderDistance?: number,
+      propsDistance?: number,
+    ) => {
+      metropolis.updateDynamic(elapsed, camX, camZ, renderDistance, propsDistance);
     },
     updateSunLighting: metropolis.updateSunLighting,
     dispose: () => {

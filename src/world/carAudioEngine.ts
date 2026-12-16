@@ -550,6 +550,15 @@ export class CarAudioEngine {
   private gravelFilter: BiquadFilterNode | null = null;
   private gravelGain: GainNode | null = null;
 
+  // Ambient city/wind bed + gentle cruise synth pad
+  private ambienceSrc: AudioBufferSourceNode | null = null;
+  private ambienceFilter: BiquadFilterNode | null = null;
+  private ambienceGain: GainNode | null = null;
+  private musicOsc1: OscillatorNode | null = null;
+  private musicOsc2: OscillatorNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
+  private musicGain: GainNode | null = null;
+
   private profile: EngineSoundProfile = 'bmw_m2_cs_s58_i6';
   private clips: VehicleAudioClips = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips;
   private idleRpm = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.idleRpm;
@@ -581,6 +590,8 @@ export class CarAudioEngine {
   private carVolScale = 0.85;
   private sfxVolScale = 0.85;
   private tiresVolScale = 0.85;
+  private ambienceVolScale = 0.7;
+  private musicVolScale = 0.65;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -773,7 +784,45 @@ export class CarAudioEngine {
     startGain.connect(engineOutGain);
 
     const eventsBus = ctx.createGain();
-    eventsBus.gain.value = 0.95;
+    eventsBus.gain.value = 0.95 * this.sfxVolScale;
+
+    // Lightweight procedural city/wind ambience bed
+    const ambLen = ctx.sampleRate * 2;
+    const ambBuf = ctx.createBuffer(1, ambLen, ctx.sampleRate);
+    const ambData = ambBuf.getChannelData(0);
+    let pink = 0;
+    for (let i = 0; i < ambLen; i++) {
+      pink = pink * 0.96 + (Math.random() * 2 - 1) * 0.04;
+      ambData[i] = pink * 2.2;
+    }
+    const ambienceSrc = ctx.createBufferSource();
+    ambienceSrc.buffer = ambBuf;
+    ambienceSrc.loop = true;
+    const ambienceFilter = ctx.createBiquadFilter();
+    ambienceFilter.type = 'lowpass';
+    ambienceFilter.frequency.value = 340;
+    const ambienceGain = ctx.createGain();
+    ambienceGain.gain.value = this.ambienceVolScale * 0.06;
+    ambienceSrc.connect(ambienceFilter).connect(ambienceGain);
+    ambienceSrc.start();
+
+    // Subtle warm ambient cruise pad scaled by musicVolScale
+    const musicOsc1 = ctx.createOscillator();
+    musicOsc1.type = 'sine';
+    musicOsc1.frequency.value = 110;
+    const musicOsc2 = ctx.createOscillator();
+    musicOsc2.type = 'triangle';
+    musicOsc2.frequency.value = 164.81;
+    const musicFilter = ctx.createBiquadFilter();
+    musicFilter.type = 'lowpass';
+    musicFilter.frequency.value = 260;
+    const musicGain = ctx.createGain();
+    musicGain.gain.value = this.musicVolScale * 0.025;
+    musicOsc1.connect(musicFilter);
+    musicOsc2.connect(musicFilter);
+    musicFilter.connect(musicGain);
+    musicOsc1.start();
+    musicOsc2.start();
 
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -4;
@@ -798,6 +847,8 @@ export class CarAudioEngine {
 
     engineOutGain.connect(comp);
     eventsBus.connect(comp);
+    ambienceGain.connect(comp);
+    musicGain.connect(comp);
     comp.connect(lim).connect(ceiling).connect(masterVolume).connect(ctx.destination);
 
     this.engineBus = engineBus;
@@ -807,6 +858,13 @@ export class CarAudioEngine {
     this.engineOutGain = engineOutGain;
     this.startGain = startGain;
     this.eventsBus = eventsBus;
+    this.ambienceSrc = ambienceSrc;
+    this.ambienceFilter = ambienceFilter;
+    this.ambienceGain = ambienceGain;
+    this.musicOsc1 = musicOsc1;
+    this.musicOsc2 = musicOsc2;
+    this.musicFilter = musicFilter;
+    this.musicGain = musicGain;
     this.masterVolume = masterVolume;
 
     this.mixerNodes = [
@@ -817,6 +875,10 @@ export class CarAudioEngine {
       engineOutGain,
       startGain,
       eventsBus,
+      ambienceFilter,
+      ambienceGain,
+      musicFilter,
+      musicGain,
       comp,
       lim,
       ceiling,
@@ -1216,6 +1278,8 @@ export class CarAudioEngine {
     car?: number;
     sfx?: number;
     tires?: number;
+    ambience?: number;
+    music?: number;
   }): void {
     if (typeof levels.master === 'number') {
       this.masterVolScale = clamp(levels.master, 0, 1);
@@ -1229,6 +1293,12 @@ export class CarAudioEngine {
     if (typeof levels.tires === 'number') {
       this.tiresVolScale = clamp(levels.tires, 0, 1);
     }
+    if (typeof levels.ambience === 'number') {
+      this.ambienceVolScale = clamp(levels.ambience, 0, 1);
+    }
+    if (typeof levels.music === 'number') {
+      this.musicVolScale = clamp(levels.music, 0, 1);
+    }
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.masterVolume) {
@@ -1240,6 +1310,15 @@ export class CarAudioEngine {
     }
     if (this.engineOutGain) {
       this.engineOutGain.gain.setTargetAtTime(clamp(this.carVolScale * 1.25, 0, 1.35), now, 0.025);
+    }
+    if (this.eventsBus) {
+      this.eventsBus.gain.setTargetAtTime(0.95 * this.sfxVolScale, now, 0.025);
+    }
+    if (this.ambienceGain) {
+      this.ambienceGain.gain.setTargetAtTime(this.ambienceVolScale * 0.08, now, 0.04);
+    }
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(this.musicVolScale * 0.032, now, 0.05);
     }
   }
 
@@ -1471,6 +1550,15 @@ export class CarAudioEngine {
     // Ground rolling, grass rustle, tire screech, and stone/gravel crunch always run in real time,
     // even when engine ignition is OFF and the car coasts or slides!
     this.updateSurfaceAndTireAudio(now, speedKmh, slip, surface, brake);
+    if (this.ambienceGain && this.ambienceFilter) {
+      const speedAir = clamp(Math.abs(speedKmh) / 160, 0, 1);
+      this.ambienceGain.gain.setTargetAtTime(
+        (0.055 + speedAir * 0.14) * this.ambienceVolScale,
+        now,
+        0.08,
+      );
+      this.ambienceFilter.frequency.setTargetAtTime(320 + speedAir * 760, now, 0.08);
+    }
 
     if (ignition === 'off') {
       if (this.prevIgnition !== 'off') {
@@ -1879,6 +1967,16 @@ export class CarAudioEngine {
     } catch {
       // Ignore
     }
+    try {
+      this.ambienceSrc?.stop();
+      this.ambienceSrc?.disconnect();
+      this.musicOsc1?.stop();
+      this.musicOsc1?.disconnect();
+      this.musicOsc2?.stop();
+      this.musicOsc2?.disconnect();
+    } catch {
+      // Ignore
+    }
     this.tireSrc = null;
     this.tireScrubFilter = null;
     this.tireScrubGain = null;
@@ -1891,6 +1989,13 @@ export class CarAudioEngine {
     this.gravelSrc = null;
     this.gravelFilter = null;
     this.gravelGain = null;
+    this.ambienceSrc = null;
+    this.ambienceFilter = null;
+    this.ambienceGain = null;
+    this.musicOsc1 = null;
+    this.musicOsc2 = null;
+    this.musicFilter = null;
+    this.musicGain = null;
 
     for (const n of this.mixerNodes) {
       try {

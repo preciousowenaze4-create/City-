@@ -192,11 +192,16 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     origY: number;
   } | null>(null);
 
-  // Direct DOM refs for 60fps gauge updates
+  // Direct DOM refs for 60fps gauge & motion-blur updates (zero React re-renders)
   const needleRef = useRef<SVGGElement | null>(null);
   const speedTextRef = useRef<SVGTextElement | null>(null);
   const gearTextRef = useRef<SVGTextElement | null>(null);
   const centerGearBadgeRef = useRef<SVGTextElement | null>(null);
+  const motionBlurOverlayRef = useRef<HTMLDivElement | null>(null);
+  const motionBlurEnabledRef = useRef(settings.graphics.motionBlur);
+  motionBlurEnabledRef.current = settings.graphics.motionBlur;
+  const steerSensRef = useRef(settings.interface.steeringSensitivity);
+  steerSensRef.current = settings.interface.steeringSensitivity;
   const centerGearTextRef = useRef<string>(settings.car.automatic ? 'D' : 'N');
   const keySteerRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
 
@@ -376,7 +381,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       setTiltSupported(true);
       const clampedDeg = Math.max(-35, Math.min(35, rawDeg));
       setTiltAngleDeg(clampedDeg);
-      const normalized = Math.abs(clampedDeg) < 2.2 ? 0 : clampedDeg / 32;
+      const sensScale = 0.45 + (steerSensRef.current / 100) * 1.1;
+      const normalized = Math.abs(clampedDeg) < 2.2 ? 0 : (clampedDeg / 32) * sensScale;
       const steerVal = Math.max(-1, Math.min(1, normalized));
       steerValueRef.current = steerVal;
       onTouchChange({ steer: steerVal });
@@ -448,6 +454,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         if (centerGearBadgeRef.current) {
           centerGearBadgeRef.current.textContent = centerGearTextRef.current;
         }
+        if (motionBlurOverlayRef.current) {
+          const mbOpacity =
+            motionBlurEnabledRef.current && telemetry.speedKmh > 55
+              ? Math.min(0.68, (telemetry.speedKmh - 55) / 145)
+              : 0;
+          motionBlurOverlayRef.current.style.opacity = mbOpacity > 0.02 ? mbOpacity.toFixed(2) : '0';
+        }
       }
 
       rafId = requestAnimationFrame(step);
@@ -491,6 +504,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     const moveX = e.clientX - steerPrevXRef.current;
     steerPrevXRef.current = e.clientX;
 
+    const wheelSensScale = 0.55 + (steerSensRef.current / 100) * 0.9;
     if (dist >= radius * 0.16) {
       const angle = Math.atan2(dy, dx);
       if (steerPrevAngleRef.current !== null) {
@@ -502,7 +516,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         const maxWheelRad = (MAX_STEER_WHEEL_DEG * Math.PI) / 180;
         const next = Math.max(
           -1,
-          Math.min(1, steerValueRef.current + deltaRad / maxWheelRad),
+          Math.min(1, steerValueRef.current + (deltaRad * wheelSensScale) / maxWheelRad),
         );
         steerValueRef.current = next;
         onTouchChange({ steer: next });
@@ -513,7 +527,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       steerPrevAngleRef.current = null;
       const next = Math.max(
         -1,
-        Math.min(1, steerValueRef.current + moveX / Math.max(45, radius * 1.15)),
+        Math.min(
+          1,
+          steerValueRef.current + (moveX * wheelSensScale) / Math.max(45, radius * 1.15),
+        ),
       );
       steerValueRef.current = next;
       onTouchChange({ steer: next });
@@ -785,10 +802,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const darkButtons = settings.interface.darkButtons;
   const circleFillClass = darkButtons ? 'bg-black/55' : 'bg-transparent';
   const iconBtnShadow = 'drop-shadow-[0_1px_4px_rgba(0,0,0,0.88)]';
-  const motionBlurOpacity =
-    settings.graphics.motionBlur && stats.speedKmh > 55
-      ? Math.min(0.65, (stats.speedKmh - 55) / 145)
-      : 0;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden font-sans">
@@ -814,23 +827,20 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         />
       )}
 
-      {/* Graphics: High-Speed Peripheral Motion Blur */}
-      {motionBlurOpacity > 0.02 && (
-        <div
-          className="pointer-events-none fixed inset-0 z-0 backdrop-blur-[2px]"
-          style={{
-            opacity: motionBlurOpacity,
-            WebkitMaskImage:
-              'radial-gradient(circle at center, transparent 48%, black 100%)',
-            maskImage:
-              'radial-gradient(circle at center, transparent 48%, black 100%)',
-          }}
-        />
-      )}
+      {/* Graphics: High-Speed Peripheral Motion Blur (GPU-free gradient updated via DOM ref) */}
+      <div
+        ref={motionBlurOverlayRef}
+        className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-75"
+        style={{
+          opacity: 0,
+          background:
+            'radial-gradient(ellipse at center, transparent 48%, rgba(226,232,240,0.08) 78%, rgba(15,23,42,0.44) 100%)',
+        }}
+      />
 
       {/* Graphics: Show Mirrors (Compact Top-Center Rear-View Mirror Strip) */}
       {settings.graphics.showMirrors && !stats.freeCam && (
-        <div className="pointer-events-none fixed top-[max(env(safe-area-inset-top),8px)] left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-xl border-2 border-white/75 bg-slate-950/45 px-4 py-1 text-white shadow-lg backdrop-blur-sm">
+        <div className="pointer-events-none fixed top-[max(env(safe-area-inset-top),8px)] left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-xl border-2 border-white/75 bg-slate-950/75 px-4 py-1 text-white shadow-lg">
           <span className="font-display text-[10px] font-bold uppercase tracking-widest text-sky-300">
             MIRROR
           </span>
@@ -838,11 +848,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           <span className="font-mono text-[11px] font-bold">
             HDG {mirrorHeadingDeg}°
           </span>
-          {parktronicDist && parktronicDist.rear < 4.5 && (
-            <span className="rounded bg-amber-500/30 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
-              REAR {parktronicDist.rear.toFixed(1)}m
-            </span>
-          )}
+          <span className="h-3 w-[1px] bg-white/25" />
+          <span className="font-mono text-[10px] font-bold text-slate-300">
+            {parktronicDist && parktronicDist.rear < 4.5
+              ? `REAR ${parktronicDist.rear.toFixed(1)}m`
+              : 'REAR CLEAR'}
+          </span>
         </div>
       )}
 
@@ -1154,7 +1165,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
       {/* Transient HUD notice pill */}
       {hudNotice && (
-        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 rounded border border-white/25 bg-black/65 px-3 py-1 text-xs font-semibold tracking-wide text-white shadow backdrop-blur-sm">
+        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 rounded border border-white/25 bg-black/75 px-3 py-1 text-xs font-semibold tracking-wide text-white shadow">
           {hudNotice}
         </div>
       )}
@@ -1163,7 +1174,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       {parktronicDist &&
         (parktronicDist.front < 4.5 || parktronicDist.rear < 4.5) &&
         !stats.freeCam && (
-          <div className="pointer-events-none fixed bottom-28 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-xl border border-white/30 bg-black/55 px-3 py-1 text-white backdrop-blur-sm">
+          <div className="pointer-events-none fixed bottom-28 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-xl border border-white/30 bg-black/75 px-3 py-1 text-white">
             {parktronicDist.front < 4.5 && (
               <span
                 className={`font-mono text-[11px] font-extrabold ${

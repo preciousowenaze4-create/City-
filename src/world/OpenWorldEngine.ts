@@ -183,8 +183,8 @@ export class OpenWorldEngine {
     this.isIOS ||
     (typeof navigator !== 'undefined' &&
       /Mobi|Android/i.test(navigator.userAgent));
-  private timeMode: TimeMode = 'auto';
-  private timeOfDay = 9.8;
+  private timeMode: TimeMode = 'day';
+  private timeOfDay = 12.5;
   private weather: WeatherMode = 'clear';
   private activeZone: WorldZoneId;
   private currentArea: string;
@@ -306,6 +306,8 @@ export class OpenWorldEngine {
 
   private currentSettings: GameSettings = getGameSettings();
   private lastAppliedTimePreset: TimeLightingPreset = this.currentSettings.graphics.timePreset;
+  private lastAppliedPixelRatio = -1;
+  private lastStatsSig = '';
   private unsubscribeSettings: (() => void) | null = null;
   private unsubscribeGarage: (() => void) | null = null;
   private measuredFps = 60;
@@ -424,7 +426,9 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const baseDpr = Math.min(dpr, 2);
+    const baseDpr = this.currentSettings.graphics.antiAliasing
+      ? Math.min(dpr, 2)
+      : Math.min(dpr, 1.15);
     const resScale = Math.max(0.2, Math.min(1, this.currentSettings.graphics.resolution / 100));
     return Math.max(0.35, baseDpr * resScale);
   }
@@ -432,25 +436,37 @@ export class OpenWorldEngine {
   private applyGameSettings(settings: GameSettings, initial = false): void {
     this.currentSettings = settings;
 
-    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    const nextPr = this.getTargetPixelRatio();
+    if (Math.abs(nextPr - this.lastAppliedPixelRatio) > 0.01) {
+      this.lastAppliedPixelRatio = nextPr;
+      this.renderer.setPixelRatio(nextPr);
+    }
+
     const wantShadows = !this.isSoftwareGl && settings.graphics.shadows !== 'off';
-    if (this.renderer.shadowMap.enabled !== wantShadows) {
+    const nextShadowType =
+      settings.graphics.shadows === 'low'
+        ? THREE.BasicShadowMap
+        : settings.graphics.shadows === 'medium'
+          ? THREE.PCFShadowMap
+          : THREE.PCFSoftShadowMap;
+    if (
+      this.renderer.shadowMap.enabled !== wantShadows ||
+      this.renderer.shadowMap.type !== nextShadowType
+    ) {
       this.renderer.shadowMap.enabled = wantShadows;
+      this.renderer.shadowMap.type = nextShadowType;
       this.renderer.shadowMap.needsUpdate = true;
     }
-    this.renderer.toneMappingExposure = settings.graphics.bloom ? 1.26 : 1.08;
+
+    this.renderer.toneMappingExposure = settings.graphics.bloom ? 1.24 : 1.08;
 
     this.atmosphere.applyGraphicsSettings({
       shadows: settings.graphics.shadows,
       shadowDistance: settings.graphics.shadowDistance,
+      renderDistance: settings.graphics.renderDistance,
+      ambientOcclusion: settings.graphics.ambientOcclusion,
       vfx: settings.graphics.vfx,
     });
-
-    const targetFar = Math.max(12000, settings.graphics.renderDistance * 18);
-    if (Math.abs(this.camera.far - targetFar) > 10) {
-      this.camera.far = targetFar;
-      this.camera.updateProjectionMatrix();
-    }
 
     if (initial || settings.graphics.timePreset !== this.lastAppliedTimePreset) {
       this.lastAppliedTimePreset = settings.graphics.timePreset;
@@ -473,7 +489,11 @@ export class OpenWorldEngine {
       car: settings.other.carVolume / 100,
       sfx: settings.other.sfxVolume / 100,
       tires: settings.other.tiresVolume / 100,
+      ambience: settings.other.ambienceVolume / 100,
+      music: settings.other.musicVolume / 100,
     });
+
+    this.voices.setEnabled(settings.other.voiceChat && this.voicesDesired);
 
     if (settings.car.drivetrain === 'AWD') {
       this.touchControl.driveTrain = this.touchControl.driveTrain === '4L' ? '4L' : 'AWD';
@@ -3072,7 +3092,15 @@ export class OpenWorldEngine {
       }
     }
 
-    this.openWorldState?.update(dt, elapsed, focusX, focusZ, mode === 'garage');
+    this.openWorldState?.update(
+      dt,
+      elapsed,
+      focusX,
+      focusZ,
+      mode === 'garage',
+      this.currentSettings.graphics.renderDistance,
+      this.currentSettings.graphics.propsDistance,
+    );
     this.openWorldActors?.update(
       dt,
       elapsed,
@@ -3101,7 +3129,14 @@ export class OpenWorldEngine {
     }
 
     if (this.cities) {
-      this.cities.updateDynamic(dt, elapsed, this.camera.position.x, this.camera.position.z);
+      this.cities.updateDynamic(
+        dt,
+        elapsed,
+        this.camera.position.x,
+        this.camera.position.z,
+        this.currentSettings.graphics.renderDistance,
+        this.currentSettings.graphics.propsDistance,
+      );
       this.atmosphere.update(
         this.timeOfDay,
         this.weather,
@@ -3281,9 +3316,9 @@ export class OpenWorldEngine {
 
       if (
         !this.isSoftwareGl &&
-        minIntervalMs > 18 &&
+        minIntervalMs > 0 &&
         this.lastFrameRenderedMs > 0 &&
-        nowMs - this.lastFrameRenderedMs < minIntervalMs - 2.5
+        nowMs - this.lastFrameRenderedMs < minIntervalMs - 1.5
       ) {
         this.frameId = requestAnimationFrame(tick);
         return;
@@ -3353,6 +3388,15 @@ export class OpenWorldEngine {
   private emitStats(force: boolean): void {
     if (!force && this.disposed) return;
     const pStatus = this.openWorldActors?.getPlayerStatus();
+    const gearLbl =
+      pStatus?.gearLabel ?? (this.currentSettings.car.automatic ? 'D' : 'N');
+    const engineState = pStatus?.engineState ?? 'off';
+    const healthRounded = Math.round(pStatus?.vehicleHealth ?? 100);
+    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}`;
+    if (!force && sig === this.lastStatsSig) {
+      return;
+    }
+    this.lastStatsSig = sig;
     this.listeners.onStatsChange({
       loaded: this.isLoaded,
       loadProgress: this.loadProgress,
@@ -3372,11 +3416,11 @@ export class OpenWorldEngine {
       nearVehicle: pStatus?.nearVehicle ?? true,
       vehicleLabel: pStatus?.vehicleLabel ?? 'BMW M2 CS (2026)',
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
-      engineState: pStatus?.engineState ?? 'off',
+      engineState,
       capabilities: pStatus?.capabilities ?? DEFAULT_DRIVE_CAPABILITIES,
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
-      gearLabel: pStatus?.gearLabel ?? (this.currentSettings.car.automatic ? 'D' : 'N'),
+      gearLabel: gearLbl,
       driveTrain: this.touchControl.driveTrain,
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,

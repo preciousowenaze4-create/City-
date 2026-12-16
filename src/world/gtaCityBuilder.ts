@@ -358,7 +358,13 @@ export interface BuiltGtaMetropolis {
   blueprint: GtaCityBlueprint;
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
-  updateDynamic: (elapsed: number, camX?: number, camZ?: number) => void;
+  updateDynamic: (
+    elapsed: number,
+    camX?: number,
+    camZ?: number,
+    renderDistance?: number,
+    propsDistance?: number,
+  ) => void;
   updateSunLighting: (
     sunDir: THREE.Vector3,
     sunColor: THREE.Color,
@@ -1492,6 +1498,8 @@ export function buildGtaMetropolis(options: {
   // ============================================================================
   const dummy = new THREE.Object3D();
 
+  const propGroups: Array<{ obj: THREE.Object3D; minPropsDist: number }> = [];
+
   // 8a. Multi-part Street Lights (plinth + mast + outreach arm + glowing LED head)
   if (streetLampTransforms.length > 0) {
     const count = streetLampTransforms.length;
@@ -1526,6 +1534,7 @@ export function buildGtaMetropolis(options: {
       inst.computeBoundingSphere();
       root.add(inst);
       disposables.push(inst);
+      propGroups.push({ obj: inst, minPropsDist: 25 });
     }
     disposables.push(baseGeo, mastGeo, armGeo, headGeo);
   }
@@ -1666,12 +1675,14 @@ export function buildGtaMetropolis(options: {
     trunkInst.computeBoundingSphere();
     root.add(trunkInst);
     disposables.push(trunkInst, trunkGeo);
+    propGroups.push({ obj: trunkInst, minPropsDist: 45 });
 
     if (crownInst) {
       crownInst.instanceMatrix.needsUpdate = true;
       crownInst.computeBoundingSphere();
       root.add(crownInst);
       disposables.push(crownInst);
+      propGroups.push({ obj: crownInst, minPropsDist: 45 });
     }
   }
 
@@ -1712,6 +1723,7 @@ export function buildGtaMetropolis(options: {
       inst.computeBoundingSphere();
       root.add(inst);
       disposables.push(inst);
+      propGroups.push({ obj: inst, minPropsDist: 35 });
     }
     disposables.push(tTrunkGeo, tCrownGeo);
   }
@@ -1746,6 +1758,7 @@ export function buildGtaMetropolis(options: {
       inst.computeBoundingSphere();
       root.add(inst);
       disposables.push(inst);
+      propGroups.push({ obj: inst, minPropsDist: 65 });
     }
     disposables.push(hullGeo, cabinGeo, glassGeo);
   }
@@ -1774,6 +1787,7 @@ export function buildGtaMetropolis(options: {
     bInst.computeBoundingSphere();
     root.add(bInst);
     disposables.push(bInst, bGeo);
+    propGroups.push({ obj: bInst, minPropsDist: 55 });
   }
 
   // ============================================================================
@@ -1900,23 +1914,41 @@ export function buildGtaMetropolis(options: {
   // Prevent unused import lint warnings if hash01 isn't needed directly here
   void hash01;
 
-  const sectorCullDistSq = (isSoftwareGl ? 3000 : 5600) ** 2;
+  const defaultSectorCullDist = isSoftwareGl ? 3000 : 5600;
+  let lastPropsDistApplied = -1;
 
   return {
     root,
     blueprint,
     groundAt,
     resolveCircle,
-    updateDynamic: (elapsed: number, camX?: number, camZ?: number) => {
+    updateDynamic: (
+      elapsed: number,
+      camX?: number,
+      camZ?: number,
+      renderDistance = 1000,
+      propsDistance = 180,
+    ) => {
       mats.updateTime(elapsed);
       const pulse = 1.1 + Math.sin(elapsed * 3.6) * 1.1;
       beaconMat.emissiveIntensity = Math.max(0.25, pulse);
+
+      if (propsDistance !== lastPropsDistApplied) {
+        lastPropsDistApplied = propsDistance;
+        for (let i = 0; i < propGroups.length; i++) {
+          const pg = propGroups[i];
+          pg.obj.visible = propsDistance >= pg.minPropsDist;
+        }
+      }
+
       if (camX !== undefined && camZ !== undefined) {
+        const effCull = Math.min(defaultSectorCullDist, Math.max(650, renderDistance * 2.8));
+        const effCullSq = effCull * effCull;
         for (let i = 0; i < sectors.length; i++) {
           const s = sectors[i];
           const dx = s.cx - camX;
           const dz = s.cz - camZ;
-          s.group.visible = dx * dx + dz * dz <= sectorCullDistSq;
+          s.group.visible = dx * dx + dz * dz <= effCullSq;
         }
       }
     },

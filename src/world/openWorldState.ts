@@ -180,6 +180,7 @@ interface ActiveChunk {
   centerZ: number;
   rect: Rect2D;
   group: THREE.Group;
+  treeGroup: THREE.Group;
   disposables: THREE.BufferGeometry[];
   colliders: SpatialHash<{ outer: Vec2Tuple[]; holes: Vec2Tuple[][]; bbox: Rect2D }>;
   raised: SpatialHash<{ ax: number; az: number; bx: number; bz: number; hw: number }>;
@@ -216,6 +217,8 @@ export interface OpenWorldStateHandle {
     focusX: number,
     focusZ: number,
     pauseBgStreaming?: boolean,
+    renderDistance?: number,
+    propsDistance?: number,
   ) => void;
   groundAt: (x: number, z: number, hintY?: number) => number;
   surfaceAt: (x: number, z: number, hintY?: number) => GroundSurface;
@@ -1275,6 +1278,10 @@ function buildChunkGeometry(
     tryPlaceTree(sp.x, sp.z, sp.conifer, sp.scale, hash01(i * 91 + 7));
   }
 
+  const treeGroup = new THREE.Group();
+  treeGroup.name = `${group.name}_trees`;
+  group.add(treeGroup);
+
   const addTreeBatch = (
     woodGeo: THREE.BufferGeometry,
     leafGeo: THREE.BufferGeometry,
@@ -1295,7 +1302,7 @@ function buildChunkGeometry(
     leafInst.instanceMatrix.needsUpdate = true;
     woodInst.computeBoundingSphere();
     leafInst.computeBoundingSphere();
-    group.add(woodInst, leafInst);
+    treeGroup.add(woodInst, leafInst);
   };
 
   addTreeBatch(treeAssets.broadWood, treeAssets.broadLeaf, treeAssets.broadMat, broadMatrices);
@@ -1311,6 +1318,7 @@ function buildChunkGeometry(
     centerZ: (rect.minZ + rect.maxZ) * 0.5,
     rect,
     group,
+    treeGroup,
     disposables,
     colliders,
     raised,
@@ -1961,6 +1969,8 @@ export async function createOpenWorldState(options: {
       focusX: number,
       focusZ: number,
       pauseBgStreaming = false,
+      renderDistance = 1000,
+      propsDistance = 180,
     ) => {
       matSet.updateWater(elapsed);
       treeAssets.windTimeUniform.value = elapsed;
@@ -1969,6 +1979,11 @@ export async function createOpenWorldState(options: {
 
       if (elapsed - lastStreamCheck < 0.16) return;
       lastStreamCheck = elapsed;
+
+      const effBuildRadius = clamp(renderDistance * 0.95, 220, buildRadius);
+      const effUnloadRadius = Math.max(effBuildRadius + 320, Math.min(unloadRadius, renderDistance * 1.65));
+      const visRadius = Math.max(340, renderDistance * 1.25);
+      const treeVisRadius = Math.max(120, propsDistance * 2.2);
 
       // Stream adjacent OpenGeoWorld real-world city sectors only on proximity (no idle boot downloads)
       void nextBgSectorIdx;
@@ -1990,21 +2005,25 @@ export async function createOpenWorldState(options: {
         }
       }
 
-      // Unload distant chunks
+      // Unload distant chunks & apply Render/Props distance visibility culling
       for (const [key, ch] of activeChunks.entries()) {
-        if (Math.hypot(ch.centerX - focusX, ch.centerZ - focusZ) > unloadRadius) {
+        const d = Math.hypot(ch.centerX - focusX, ch.centerZ - focusZ);
+        if (d > effUnloadRadius) {
           root.remove(ch.group);
           ch.disposables.forEach((g) => g.dispose());
           activeChunks.delete(key);
+        } else {
+          ch.group.visible = d <= visRadius;
+          ch.treeGroup.visible = propsDistance >= 30 && d <= treeVisRadius;
         }
       }
 
-      // Build nearest missing Davis chunk within buildRadius (max 1 per tick)
+      // Build nearest missing Davis chunk within effBuildRadius (max 1 per tick)
       let bestCandidate: { tx: number; tz: number; cx: number; cz: number; dist: number } | null = null;
-      const minTx = clamp(Math.floor((focusX - buildRadius - baseRect.minX) / tileSpan), GRID_MIN_T, GRID_MAX_T);
-      const maxTx = clamp(Math.floor((focusX + buildRadius - baseRect.minX) / tileSpan), GRID_MIN_T, GRID_MAX_T);
-      const minTz = clamp(Math.floor((focusZ - buildRadius - baseRect.minZ) / tileSpan), GRID_MIN_T, GRID_MAX_T);
-      const maxTz = clamp(Math.floor((focusZ + buildRadius - baseRect.minZ) / tileSpan), GRID_MIN_T, GRID_MAX_T);
+      const minTx = clamp(Math.floor((focusX - effBuildRadius - baseRect.minX) / tileSpan), GRID_MIN_T, GRID_MAX_T);
+      const maxTx = clamp(Math.floor((focusX + effBuildRadius - baseRect.minX) / tileSpan), GRID_MIN_T, GRID_MAX_T);
+      const minTz = clamp(Math.floor((focusZ - effBuildRadius - baseRect.minZ) / tileSpan), GRID_MIN_T, GRID_MAX_T);
+      const maxTz = clamp(Math.floor((focusZ + effBuildRadius - baseRect.minZ) / tileSpan), GRID_MIN_T, GRID_MAX_T);
 
       for (let tx = minTx; tx <= maxTx; tx++) {
         for (let tz = minTz; tz <= maxTz; tz++) {
@@ -2017,7 +2036,7 @@ export async function createOpenWorldState(options: {
               const centerX = tileOx + (cx + 0.5) * chunkSpan;
               const centerZ = tileOz + (cz + 0.5) * chunkSpan;
               const d = Math.hypot(centerX - focusX, centerZ - focusZ);
-              if (d <= buildRadius && (!bestCandidate || d < bestCandidate.dist)) {
+              if (d <= effBuildRadius && (!bestCandidate || d < bestCandidate.dist)) {
                 bestCandidate = { tx, tz, cx, cz, dist: d };
               }
             }

@@ -126,7 +126,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
     shadows: 'medium',
     shadowDistance: 90,
     cameraEffects: 100,
-    timePreset: 'cycle',
+    timePreset: 'day',
     antiAliasing: true,
     ambientOcclusion: false,
     bloom: false,
@@ -179,6 +179,9 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
+const SETTINGS_SCHEMA_VERSION = 2;
+
+type PersistedSettingsPayload = Partial<GameSettings> & { __version?: number };
 
 function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
   if (!raw) return structuredClone(DEFAULT_GAME_SETTINGS);
@@ -215,6 +218,52 @@ function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSetti
 
 let cachedSettings: GameSettings | null = null;
 const listeners = new Set<(settings: GameSettings) => void>();
+let persistTimerId: number | null = null;
+let flushListenersBound = false;
+
+function writeSettingsToStorage(settings: GameSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: PersistedSettingsPayload = {
+      ...settings,
+      __version: SETTINGS_SCHEMA_VERSION,
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function flushGameSettings(): void {
+  if (persistTimerId !== null && typeof window !== 'undefined') {
+    window.clearTimeout(persistTimerId);
+    persistTimerId = null;
+  }
+  if (cachedSettings) {
+    writeSettingsToStorage(cachedSettings);
+  }
+}
+
+function schedulePersistSettings(): void {
+  if (typeof window === 'undefined') return;
+  if (!flushListenersBound) {
+    flushListenersBound = true;
+    window.addEventListener('pagehide', flushGameSettings);
+    window.addEventListener('beforeunload', flushGameSettings);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushGameSettings();
+    });
+  }
+  if (persistTimerId !== null) {
+    window.clearTimeout(persistTimerId);
+  }
+  persistTimerId = window.setTimeout(() => {
+    persistTimerId = null;
+    if (cachedSettings) {
+      writeSettingsToStorage(cachedSettings);
+    }
+  }, 60);
+}
 
 export function getGameSettings(): GameSettings {
   if (cachedSettings) return cachedSettings;
@@ -223,10 +272,24 @@ export function getGameSettings(): GameSettings {
     return cachedSettings;
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    cachedSettings = raw
-      ? mergeSettings(JSON.parse(raw) as Partial<GameSettings>)
-      : structuredClone(DEFAULT_GAME_SETTINGS);
+    const rawStr = window.localStorage.getItem(STORAGE_KEY);
+    if (!rawStr) {
+      cachedSettings = structuredClone(DEFAULT_GAME_SETTINGS);
+      writeSettingsToStorage(cachedSettings);
+      return cachedSettings;
+    }
+    const parsed = JSON.parse(rawStr) as PersistedSettingsPayload;
+    const merged = mergeSettings(parsed);
+    // One-time migration from legacy v1 default ('cycle') to 'day' on initial launch
+    if ((parsed.__version ?? 1) < SETTINGS_SCHEMA_VERSION) {
+      if (merged.graphics.timePreset === 'cycle') {
+        merged.graphics.timePreset = 'day';
+      }
+      cachedSettings = merged;
+      writeSettingsToStorage(merged);
+      return cachedSettings;
+    }
+    cachedSettings = merged;
   } catch {
     cachedSettings = structuredClone(DEFAULT_GAME_SETTINGS);
   }
@@ -238,13 +301,7 @@ export function updateGameSettings(
 ): GameSettings {
   const next = mergeSettings(updater(getGameSettings()));
   cachedSettings = next;
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
+  schedulePersistSettings();
   listeners.forEach((fn) => fn(next));
   return next;
 }

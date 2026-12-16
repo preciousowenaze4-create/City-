@@ -30,6 +30,8 @@ export interface AtmosphereHandle {
   applyGraphicsSettings: (opts: {
     shadows: 'off' | 'low' | 'medium' | 'high';
     shadowDistance: number;
+    renderDistance: number;
+    ambientOcclusion: boolean;
     vfx: boolean;
   }) => void;
   dispose: () => void;
@@ -216,33 +218,79 @@ export function buildAtmosphere(
   scene.fog = new THREE.FogExp2(0xbce0f7, 0.000016);
 
   let vfxEnabled = true;
+  let aoEnabled = false;
+  let currentRenderDist = 1000;
+  let lastAppliedShadowLevel: string = '';
+  let lastAppliedShadowDist = -1;
 
   const applyGraphicsSettings = (opts: {
     shadows: 'off' | 'low' | 'medium' | 'high';
     shadowDistance: number;
+    renderDistance: number;
+    ambientOcclusion: boolean;
     vfx: boolean;
   }) => {
     vfxEnabled = opts.vfx;
+    if (!vfxEnabled) {
+      rainMesh.visible = false;
+    }
+    aoEnabled = opts.ambientOcclusion;
+    currentRenderDist = Math.max(100, Math.min(2000, opts.renderDistance));
+
     const shadowsOn = opts.shadows !== 'off';
     sunLight.castShadow = shadowsOn;
-    if (farSunLight) {
+
+    if (opts.shadows !== lastAppliedShadowLevel) {
+      lastAppliedShadowLevel = opts.shadows;
+      const targetNearSize = isSoftwareGl
+        ? (opts.shadows === 'low' ? 512 : 1024)
+        : opts.shadows === 'low'
+          ? 512
+          : opts.shadows === 'medium'
+            ? (isMobile ? 768 : 1024)
+            : (isMobile ? 1536 : 2048);
+
+      if (sunLight.shadow.mapSize.x !== targetNearSize) {
+        sunLight.shadow.mapSize.set(targetNearSize, targetNearSize);
+        if (sunLight.shadow.map) {
+          sunLight.shadow.map.dispose();
+          sunLight.shadow.map = null;
+        }
+      }
+
+      if (farSunLight) {
+        farSunLight.castShadow = shadowsOn && opts.shadows !== 'low';
+        const targetFarSize = opts.shadows === 'high' && !isMobile ? 1024 : 512;
+        if (farSunLight.shadow.mapSize.x !== targetFarSize) {
+          farSunLight.shadow.mapSize.set(targetFarSize, targetFarSize);
+          if (farSunLight.shadow.map) {
+            farSunLight.shadow.map.dispose();
+            farSunLight.shadow.map = null;
+          }
+        }
+      }
+    } else if (farSunLight) {
       farSunLight.castShadow = shadowsOn && opts.shadows !== 'low';
     }
-    const clampedDist = Math.max(20, Math.min(200, opts.shadowDistance));
-    const nearScale = (clampedDist / 90) * (isSoftwareGl ? 140 : 62);
-    sunLight.shadow.camera.left = -nearScale;
-    sunLight.shadow.camera.right = nearScale;
-    sunLight.shadow.camera.top = nearScale;
-    sunLight.shadow.camera.bottom = -nearScale;
-    sunLight.shadow.camera.updateProjectionMatrix();
 
-    if (farSunLight) {
-      const farScale = (clampedDist / 90) * 320;
-      farSunLight.shadow.camera.left = -farScale;
-      farSunLight.shadow.camera.right = farScale;
-      farSunLight.shadow.camera.top = farScale;
-      farSunLight.shadow.camera.bottom = -farScale;
-      farSunLight.shadow.camera.updateProjectionMatrix();
+    const clampedDist = Math.max(20, Math.min(200, opts.shadowDistance));
+    if (Math.abs(clampedDist - lastAppliedShadowDist) > 0.5) {
+      lastAppliedShadowDist = clampedDist;
+      const nearScale = (clampedDist / 90) * (isSoftwareGl ? 140 : 62);
+      sunLight.shadow.camera.left = -nearScale;
+      sunLight.shadow.camera.right = nearScale;
+      sunLight.shadow.camera.top = nearScale;
+      sunLight.shadow.camera.bottom = -nearScale;
+      sunLight.shadow.camera.updateProjectionMatrix();
+
+      if (farSunLight) {
+        const farScale = (clampedDist / 90) * 320;
+        farSunLight.shadow.camera.left = -farScale;
+        farSunLight.shadow.camera.right = farScale;
+        farSunLight.shadow.camera.top = farScale;
+        farSunLight.shadow.camera.bottom = -farScale;
+        farSunLight.shadow.camera.updateProjectionMatrix();
+      }
     }
   };
 
@@ -329,7 +377,10 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      scene.fog.density = 0.000014 + solar.nightFactor * 0.000012 + storm * 0.000035;
+      // Scale horizon haze smoothly by user's Render Distance setting (100 .. 2000)
+      const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
+      const renderFog = 0.00001 + Math.pow(distNorm, 2.35) * 0.00145;
+      scene.fog.density = renderFog + solar.nightFactor * 0.000014 + storm * 0.000038;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);
@@ -360,15 +411,19 @@ export function buildAtmosphere(
     }
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.48 + solar.daylight * 2.52) * (1 - storm * 0.35);
+    sunLight.intensity = (0.48 + solar.daylight * 2.52) * (1 - storm * 0.35) * (aoEnabled ? 1.08 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
+    if (aoEnabled) {
+      // Deepen underside ground bounce for crisper contact & crevice depth
+      _hemiGround.multiplyScalar(0.72);
+    }
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = 0.42 + solar.daylight * 0.62;
+    hemiLight.intensity = (0.42 + solar.daylight * 0.62) * (aoEnabled ? 0.88 : 1);
 
-    rimLight.intensity = 0.25 + solar.daylight * 0.32;
+    rimLight.intensity = (0.25 + solar.daylight * 0.32) * (aoEnabled ? 0.85 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;

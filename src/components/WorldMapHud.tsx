@@ -272,7 +272,14 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     let rafId = 0;
     const pose: CameraPose = { ...DEFAULT_CAM_POSE };
 
-    const drawRadar = () => {
+    let lastRadarDrawMs = 0;
+
+    const drawRadar = (nowMs: number) => {
+      if (nowMs - lastRadarDrawMs < 33) {
+        rafId = requestAnimationFrame(drawRadar);
+        return;
+      }
+      lastRadarDrawMs = nowMs;
       const canvas = miniCanvasRef.current;
       const mapSheet = bakedMapRef.current;
       if (canvas && mapSheet) {
