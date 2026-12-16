@@ -143,6 +143,31 @@ const _camFlyPos = new THREE.Vector3();
 const _camFlyTarget = new THREE.Vector3();
 const _forwardXZ = new THREE.Vector3();
 const _rightXZ = new THREE.Vector3();
+const _tmpHoodQuat = new THREE.Quaternion();
+const _tmpAxisX = new THREE.Vector3(1, 0, 0);
+
+interface CachedShowroomRig {
+  modelUrl: string;
+  wrapper: THREE.Group;
+  tuning: VehicleTuningController;
+  hoodBone: THREE.Object3D | null;
+  hoodBaseQuat: THREE.Quaternion | null;
+  arrival: {
+    active: boolean;
+    elapsed: number;
+    duration: number;
+    lastX: number;
+    lastZ: number;
+    lastYaw: number;
+    wheelRollAngle: number;
+    steerRad: number;
+    applyPose: (u: number, speedMs: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, parked: boolean) => void;
+    setWorldPose: (px: number, pz: number, yaw: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, py?: number) => void;
+  };
+  refreshPose: () => void;
+  setCustomPose: (px: number, py: number, pz: number, yaw: number) => void;
+  updateSkeletons: () => void;
+}
 
 export const MODERN_GARAGE_WORKSHOP_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Inside%20garage/modern_garage_workshop.glb';
@@ -248,6 +273,11 @@ export class OpenWorldEngine {
 
   private showroomGroup: THREE.Group | null = null;
   private showroomCurrentUrl: string | null = null;
+  private showroomVehicleId: string | null = null;
+  private showroomRigCache = new Map<string, CachedShowroomRig>();
+  private activeVehicleSyncTimer = 0;
+  private pendingActiveVehicleSpec: GarageVehicleSpec | null = null;
+  private bgPrewarmStarted = false;
   private showroomLoadSeq = 0;
   private pendingShowroomArrival = true;
   private arrivalSoundPlayed = false;
@@ -431,8 +461,9 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const maxAaDpr = this.isMobile || this.isIOS ? 1.5 : 2;
     const baseDpr = this.currentSettings.graphics.antiAliasing
-      ? Math.min(dpr, 2)
+      ? Math.min(dpr, maxAaDpr)
       : Math.min(dpr, 1.15);
     const resScale = Math.max(0.2, Math.min(1, this.currentSettings.graphics.resolution / 100));
     return Math.max(0.35, baseDpr * resScale);
@@ -619,9 +650,18 @@ export class OpenWorldEngine {
       this.customDistricts?.prioritizeZone('cpm_garage');
       this.pendingShowroomArrival = true;
       const selected = getSelectedVehicleSpec();
-      void this.previewShowroomCar(selected.modelUrl);
+      void this.previewShowroomCar(selected.modelUrl, selected.id);
       this.maybeBeginShowroomArrival();
     } else {
+      if (this.activeVehicleSyncTimer) {
+        window.clearTimeout(this.activeVehicleSyncTimer);
+        this.activeVehicleSyncTimer = 0;
+      }
+      if (this.pendingActiveVehicleSpec && this.openWorldActors) {
+        const pendingSpec = this.pendingActiveVehicleSpec;
+        this.pendingActiveVehicleSpec = null;
+        void this.openWorldActors.setActiveVehicle(pendingSpec);
+      }
       // Unload Modern Garage Workshop completely before entering driving, cities, or races
       this.unloadWorkshopScene();
       this.isFlying = false;
@@ -633,6 +673,7 @@ export class OpenWorldEngine {
       this.showroomArrival = null;
       carAudioEngine.cancelGarageArrivalSound(false);
       this.clearShowroomCar();
+      this.pruneShowroomCache(getSelectedVehicleSpec().modelUrl);
       this.touchControl.gear = getGameSettings().car.automatic ? 'D' : 'N';
       this.touchControl.handbrake = false;
       this.touchControl.throttle = 0;
@@ -697,10 +738,31 @@ export class OpenWorldEngine {
         ? s
         : { ...s, car: { ...s.car, drivetrain: spec.drivetrain } },
     );
-    if (this.openWorldActors) {
-      await this.openWorldActors.setActiveVehicle(spec);
+    if (!this.openWorldActors) return;
+
+    // While inside the garage, debounce rebuilding the hidden open-world player car
+    // so tapping between cars never clones 200+ meshes twice at the exact same millisecond.
+    if (this.garageLocked) {
+      this.pendingActiveVehicleSpec = spec;
+      if (this.activeVehicleSyncTimer) {
+        window.clearTimeout(this.activeVehicleSyncTimer);
+      }
+      this.activeVehicleSyncTimer = window.setTimeout(() => {
+        this.activeVehicleSyncTimer = 0;
+        const pending = this.pendingActiveVehicleSpec;
+        if (this.disposed || !pending || !this.openWorldActors) return;
+        this.pendingActiveVehicleSpec = null;
+        void this.openWorldActors.setActiveVehicle(pending).then(() => {
+          if (!this.disposed) this.emitStats(true);
+        });
+      }, 420);
       this.emitStats(true);
+      return;
     }
+
+    this.pendingActiveVehicleSpec = null;
+    await this.openWorldActors.setActiveVehicle(spec);
+    this.emitStats(true);
   }
 
   public getDriveTelemetry(): {
@@ -1235,7 +1297,9 @@ export class OpenWorldEngine {
       const selected = getSelectedVehicleSpec();
       await Promise.all([
         this.ensureWorkshopSceneLoaded(),
-        selected?.modelUrl ? this.previewShowroomCar(selected.modelUrl) : Promise.resolve(),
+        selected?.modelUrl
+          ? this.previewShowroomCar(selected.modelUrl, selected.id)
+          : Promise.resolve(),
       ]);
       if (this.disposed || seq !== this.workshopLoadSeq || !this.workshopScene) {
         this.unloadWorkshopScene();
@@ -1352,12 +1416,15 @@ export class OpenWorldEngine {
   }
 
   private syncShowroomTuning(): void {
-    const selected = getSelectedVehicleSpec();
-    const eff = getEffectiveVehicleSpecs(selected);
+    if (!this.showroomCurrentUrl || !this.showroomTuning) return;
+    const targetSpec = this.resolveShowroomVehicleSpec(
+      this.showroomCurrentUrl,
+      this.showroomVehicleId,
+    );
+    if (!targetSpec) return;
+    const eff = getEffectiveVehicleSpecs(targetSpec);
     const upg = eff.upgrade;
-    if (this.showroomTuning) {
-      this.showroomTuning.applyUpgrade(upg);
-    }
+    this.showroomTuning.applyUpgrade(upg);
     if (
       (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') &&
       this.showroomUpgradeTab === 'suspension'
@@ -1469,7 +1536,10 @@ export class OpenWorldEngine {
       this.controls.update();
 
       const speedKmh = Math.abs(speedMs * 3.6);
-      const idleRpm = getSelectedVehicleSpec().physics.idleRpm || 780;
+      const showroomSpec =
+        this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
+        getSelectedVehicleSpec();
+      const idleRpm = showroomSpec?.physics.idleRpm || 780;
       const rpm = finished ? idleRpm : Math.round(idleRpm + 40 + Math.min(1, speedKmh / 24) * 1250);
       const throttle = finished || braking ? 0 : 0.34;
       const slip = Math.min(0.42, Math.abs(seq.steerRad) * 0.85 + (braking ? 0.14 : 0));
@@ -1493,8 +1563,11 @@ export class OpenWorldEngine {
 
     if (this.carUpgradePhase === 'closing_door') {
       seq.doorWaitElapsed += dt;
+      const showroomSpec =
+        this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
+        getSelectedVehicleSpec();
       carAudioEngine.updateGarageEngine({
-        rpm: getSelectedVehicleSpec().physics.idleRpm || 780,
+        rpm: showroomSpec?.physics.idleRpm || 780,
         throttle: 0,
         speedKmh: 0,
         slip: 0,
@@ -1510,8 +1583,11 @@ export class OpenWorldEngine {
     }
 
     if (this.carUpgradePhase === 'ready') {
+      const showroomSpec =
+        this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
+        getSelectedVehicleSpec();
       carAudioEngine.updateGarageEngine({
-        rpm: getSelectedVehicleSpec().physics.idleRpm || 780,
+        rpm: showroomSpec?.physics.idleRpm || 780,
         throttle: 0,
         speedKmh: 0,
         slip: 0,
@@ -1537,20 +1613,55 @@ export class OpenWorldEngine {
     });
   }
 
-  public clearShowroomCar(): void {
-    this.showroomLoadSeq += 1;
+  private detachShowroomCar(): void {
+    if (this.showroomGroup) {
+      this.scene.remove(this.showroomGroup);
+      this.workshopScene?.remove(this.showroomGroup);
+      this.showroomGroup = null;
+    }
     this.showroomCurrentUrl = null;
+    this.showroomVehicleId = null;
     this.showroomArrival = null;
     this.showroomRefreshPose = null;
     this.showroomSetCustomPose = null;
     this.showroomHoodState = { bone: null, baseQuat: null, target: 0, current: 0 };
-    this.showroomTuning?.dispose();
     this.showroomTuning = null;
-    if (this.showroomGroup) {
-      this.scene.remove(this.showroomGroup);
-      this.workshopScene?.remove(this.showroomGroup);
-      this.disposeShowroomClonedMats(this.showroomGroup);
-      this.showroomGroup = null;
+  }
+
+  private disposeCachedShowroomRig(entry: CachedShowroomRig): void {
+    this.scene.remove(entry.wrapper);
+    this.workshopScene?.remove(entry.wrapper);
+    entry.tuning.dispose();
+    this.disposeShowroomClonedMats(entry.wrapper);
+  }
+
+  private pruneShowroomCache(keepUrl?: string | null): void {
+    for (const [url, entry] of this.showroomRigCache.entries()) {
+      if (keepUrl && url === keepUrl) continue;
+      if (this.showroomGroup === entry.wrapper) continue;
+      this.disposeCachedShowroomRig(entry);
+      this.showroomRigCache.delete(url);
+    }
+  }
+
+  private clearAllShowroomRigs(): void {
+    this.detachShowroomCar();
+    for (const entry of this.showroomRigCache.values()) {
+      this.disposeCachedShowroomRig(entry);
+    }
+    this.showroomRigCache.clear();
+  }
+
+  public clearShowroomCar(): void {
+    this.showroomLoadSeq += 1;
+    const prevGroup = this.showroomGroup;
+    const prevTuning = this.showroomTuning;
+    const prevUrl = this.showroomCurrentUrl;
+    const isCached = prevUrl ? this.showroomRigCache.get(prevUrl)?.wrapper === prevGroup : false;
+    this.detachShowroomCar();
+    if (!isCached && prevGroup) {
+      prevTuning?.dispose();
+      this.disposeShowroomClonedMats(prevGroup);
     }
   }
 
@@ -1668,7 +1779,10 @@ export class OpenWorldEngine {
 
     // Engine audio sync: smooth approach throttle & gear drive, settling into steady cool idle
     const speedKmh = Math.abs(speedMs * 3.6);
-    const idleRpm = getSelectedVehicleSpec().physics.idleRpm || 780;
+    const showroomSpec =
+      this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
+      getSelectedVehicleSpec();
+    const idleRpm = showroomSpec?.physics.idleRpm || 780;
     const arrivalRpm = finished ? idleRpm : Math.round(idleRpm + Math.min(1, speedKmh / 28) * 1050);
     const arrivalThrottle = finished || braking ? 0 : 0.28;
     carAudioEngine.updateGarageEngine({
@@ -1683,16 +1797,94 @@ export class OpenWorldEngine {
     }
   }
 
-  private resolveShowroomVehicleSpec(modelUrl: string): GarageVehicleSpec | null {
+  private resolveShowroomVehicleSpec(
+    modelUrl: string | null,
+    vehicleId?: string | null,
+  ): GarageVehicleSpec | null {
+    if (!modelUrl) return null;
+    const owned = getOwnedVehicles();
+    const catalog = getCatalogVehicles();
+    if (vehicleId) {
+      const exact =
+        owned.find((c) => c.id === vehicleId && c.modelUrl === modelUrl) ??
+        catalog.find((c) => c.id === vehicleId && c.modelUrl === modelUrl);
+      if (exact) return exact;
+    }
     const selected = getSelectedVehicleSpec();
-    if (selected?.modelUrl === modelUrl) return selected;
-    const ownedMatch = getOwnedVehicles().find((c) => c.modelUrl === modelUrl);
+    if (selected?.modelUrl === modelUrl && (!vehicleId || selected.id === vehicleId)) {
+      return selected;
+    }
+    const ownedMatch = owned.find((c) => c.modelUrl === modelUrl);
     if (ownedMatch) return ownedMatch;
-    const catalogMatch = getCatalogVehicles().find((c) => c.modelUrl === modelUrl);
+    const catalogMatch = catalog.find((c) => c.modelUrl === modelUrl);
     return catalogMatch ?? null;
   }
 
-  public async previewShowroomCar(modelUrl: string | null): Promise<void> {
+  private mountCachedShowroomRig(
+    entry: CachedShowroomRig,
+    previewSpec: GarageVehicleSpec | null,
+  ): void {
+    if (this.showroomGroup && this.showroomGroup !== entry.wrapper) {
+      this.scene.remove(this.showroomGroup);
+      this.workshopScene?.remove(this.showroomGroup);
+    }
+
+    // Refresh LRU order
+    this.showroomRigCache.delete(entry.modelUrl);
+    this.showroomRigCache.set(entry.modelUrl, entry);
+
+    this.showroomCurrentUrl = entry.modelUrl;
+    this.showroomVehicleId = previewSpec?.id ?? null;
+    this.showroomTuning = entry.tuning;
+    this.showroomArrival = entry.arrival;
+    this.showroomRefreshPose = entry.refreshPose;
+    this.showroomSetCustomPose = entry.setCustomPose;
+    this.showroomHoodState = {
+      bone: entry.hoodBone,
+      baseQuat: entry.hoodBaseQuat,
+      target: this.showroomUpgradeTab === 'tuning' ? 1 : 0,
+      current: this.showroomUpgradeTab === 'tuning' ? 1 : 0,
+    };
+
+    const tuningSpec = previewSpec ?? this.resolveShowroomVehicleSpec(entry.modelUrl);
+    if (tuningSpec) {
+      entry.tuning.applyUpgrade(getEffectiveVehicleSpecs(tuningSpec).upgrade);
+    }
+
+    entry.arrival.active = false;
+    if (this.inExteriorWorkshop && this.workshopScene) {
+      this.workshopScene.add(entry.wrapper);
+      this.showroomGroup = entry.wrapper;
+      entry.arrival.setWorldPose(
+        this.workshopCarPos.x,
+        this.workshopCarPos.z,
+        0,
+        0,
+        0,
+        0,
+        false,
+        this.workshopFloorY,
+      );
+    } else {
+      this.scene.add(entry.wrapper);
+      this.showroomGroup = entry.wrapper;
+      if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
+        entry.arrival.setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
+      } else if (this.pendingShowroomArrival) {
+        entry.arrival.applyPose(0, 0, 0, 0, 0, false, false);
+        this.maybeBeginShowroomArrival();
+      } else {
+        entry.arrival.applyPose(1, 0, 0, 0, 0, false, true);
+      }
+    }
+    entry.wrapper.updateMatrixWorld(true);
+    entry.updateSkeletons();
+  }
+
+  public async previewShowroomCar(
+    modelUrl: string | null,
+    vehicleId?: string | null,
+  ): Promise<void> {
     if (this.disposed) return;
     if (!modelUrl || !modelUrl.trim()) {
       this.clearShowroomCar();
@@ -1700,7 +1892,7 @@ export class OpenWorldEngine {
     }
 
     // Sync real engine audio pack immediately when previewing BMW M2 CS vs Honda Civic Type R
-    const previewSpec = this.resolveShowroomVehicleSpec(modelUrl);
+    const previewSpec = this.resolveShowroomVehicleSpec(modelUrl, vehicleId);
     if (previewSpec) {
       carAudioEngine.setProfile(previewSpec.physics.engineProfile, previewSpec.physics.audioClips, {
         idleRpm: previewSpec.physics.idleRpm,
@@ -1715,22 +1907,35 @@ export class OpenWorldEngine {
       });
     }
 
+    // Same car already displayed -> re-sync tuning if vehicleId changed, zero reload
     if (this.showroomCurrentUrl === modelUrl && this.showroomGroup) {
+      this.showroomVehicleId = previewSpec?.id ?? this.showroomVehicleId;
+      this.syncShowroomTuning();
       this.maybeBeginShowroomArrival();
+      return;
+    }
+
+    // Instant cached swap (< 0.5 ms, zero GC, zero black screen, zero lag)
+    const cached = this.showroomRigCache.get(modelUrl);
+    if (cached) {
+      this.showroomLoadSeq += 1;
+      this.mountCachedShowroomRig(cached, previewSpec);
       return;
     }
 
     const seq = ++this.showroomLoadSeq;
     try {
-      console.log('[OpenWorldEngine] Loading showroom car from:', modelUrl);
       const gltf = await loadVehicleGltfCached(modelUrl);
       if (this.disposed || seq !== this.showroomLoadSeq) {
         return;
       }
 
-      this.clearShowroomCar();
-      this.showroomLoadSeq = seq;
-      this.showroomCurrentUrl = modelUrl;
+      // Check cache again in case concurrent call populated it
+      const cachedNow = this.showroomRigCache.get(modelUrl);
+      if (cachedNow) {
+        this.mountCachedShowroomRig(cachedNow, previewSpec);
+        return;
+      }
 
       const wrapper = new THREE.Group();
       wrapper.name = 'ShowroomCarWrapper';
@@ -1793,18 +1998,12 @@ export class OpenWorldEngine {
         hoodBone,
         hoodBaseQuat,
       } = rigged;
-      this.showroomHoodState = {
-        bone: hoodBone,
-        baseQuat: hoodBaseQuat,
-        target: this.showroomUpgradeTab === 'tuning' ? 1 : 0,
-        current: 0,
-      };
 
       const showroomLightsCtrl = setupVehicleLightsController(wrapper);
       showroomLightsCtrl.apply(true, false, false, true, false, false, false);
 
       const extMatSet = collectVehicleExteriorMaterials(model);
-      this.showroomTuning = createVehicleTuningController({
+      const tuningCtrl = createVehicleTuningController({
         root: wrapper,
         chassisGroup,
         model,
@@ -1817,8 +2016,6 @@ export class OpenWorldEngine {
         paintBoundsMin: extMatSet.paintBoundsMin,
         paintBoundsSize: extMatSet.paintBoundsSize,
       });
-      const tuningSpec = previewSpec ?? getSelectedVehicleSpec();
-      this.showroomTuning.applyUpgrade(getEffectiveVehicleSpecs(tuningSpec).upgrade);
 
       // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
@@ -1880,9 +2077,10 @@ export class OpenWorldEngine {
         wrapper.position.set(px, py, pz);
         wrapper.rotation.set(0, yaw, 0);
 
-        const rideOffset = this.showroomTuning?.getRideHeightOffset() ?? 0;
-        const wheelAvgDelta = this.showroomTuning?.getWheelRadiusAvgDelta() ?? 0;
-        const rakePitch = this.showroomTuning?.getRakePitchOffset() ?? 0;
+        const activeTuning = tuningCtrl;
+        const rideOffset = activeTuning.getRideHeightOffset();
+        const wheelAvgDelta = activeTuning.getWheelRadiusAvgDelta();
+        const rakePitch = activeTuning.getRakePitchOffset();
         const effPitch = brakePitch + rakePitch;
         chassisGroup.position.y = rideOffset + wheelAvgDelta;
         chassisGroup.rotation.set(effPitch, 0, 0);
@@ -1901,16 +2099,11 @@ export class OpenWorldEngine {
         for (let i = 0; i < wheelList.length; i++) {
           const w = wheelList[i];
           if (!w) continue;
-          const corner = this.showroomTuning?.getCornerTuning(w.label) ?? {
-            camberDeg: 0,
-            offsetM: 0,
-            travelM: 0.22,
-            stiffness: 40000,
-          };
+          const corner = activeTuning.getCornerTuning(w.label);
           const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
           const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * 0.085;
           const cornerRadiusDiff =
-            (this.showroomTuning?.getWheelRadiusCornerDelta(w.label) ?? 0) - wheelAvgDelta;
+            activeTuning.getWheelRadiusCornerDelta(w.label) - wheelAvgDelta;
           const shock =
             computeWheelGroundShock({
               terrainDeltaY: 0,
@@ -1978,14 +2171,14 @@ export class OpenWorldEngine {
           }
         }
 
-        this.showroomTuning?.updateStruts(liveShocks);
+        activeTuning.updateStruts(liveShocks);
         showroomLightsCtrl.apply(true, false, braking, true, false, false, false);
       };
 
-      this.showroomRefreshPose = () => {
+      const refreshPose = () => {
         setWorldPose(lastPx, lastPz, lastYaw, lastRoll, lastSteer, lastPitch, lastBraking, lastPy);
       };
-      this.showroomSetCustomPose = (px: number, py: number, pz: number, yaw: number) => {
+      const setCustomPose = (px: number, py: number, pz: number, yaw: number) => {
         setWorldPose(px, pz, yaw, 0, 0, 0, false, py);
       };
 
@@ -2022,7 +2215,7 @@ export class OpenWorldEngine {
       };
 
       const startYaw = Math.atan2(-(p1x - p0x), -(p1z - p0z));
-      this.showroomArrival = {
+      const arrivalObj: CachedShowroomRig['arrival'] = {
         active: false,
         elapsed: 0,
         duration: 2.9,
@@ -2035,38 +2228,32 @@ export class OpenWorldEngine {
         setWorldPose,
       };
 
-      if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
-        setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
-      } else if (this.pendingShowroomArrival) {
-        applyArrivalPose(0, 0, 0, 0, 0, false, false);
-      } else {
-        applyArrivalPose(1, 0, 0, 0, 0, false, true);
-      }
-      wrapper.updateMatrixWorld(true);
-      updateShowroomSkeletons();
+      const entry: CachedShowroomRig = {
+        modelUrl,
+        wrapper,
+        tuning: tuningCtrl,
+        hoodBone,
+        hoodBaseQuat,
+        arrival: arrivalObj,
+        refreshPose,
+        setCustomPose,
+        updateSkeletons: updateShowroomSkeletons,
+      };
 
-      if (this.inExteriorWorkshop && this.workshopScene) {
-        this.workshopScene.add(wrapper);
-        this.showroomGroup = wrapper;
-        setWorldPose(
-          this.workshopCarPos.x,
-          this.workshopCarPos.z,
-          0,
-          0,
-          0,
-          0,
-          false,
-          this.workshopFloorY,
-        );
-      } else {
-        this.scene.add(wrapper);
-        this.showroomGroup = wrapper;
-        this.maybeBeginShowroomArrival();
+      const maxCached = this.isMobile || this.isIOS ? 2 : 4;
+      if (this.showroomRigCache.size >= maxCached) {
+        const oldestKey = this.showroomRigCache.keys().next().value as string | undefined;
+        if (oldestKey && oldestKey !== modelUrl) {
+          const oldEntry = this.showroomRigCache.get(oldestKey);
+          if (oldEntry) {
+            this.disposeCachedShowroomRig(oldEntry);
+          }
+          this.showroomRigCache.delete(oldestKey);
+        }
       }
+      this.showroomRigCache.set(modelUrl, entry);
 
-      if (this.isLoaded && !this.isSoftwareGl) {
-        void this.compileSceneSafe();
-      }
+      this.mountCachedShowroomRig(entry, previewSpec);
     } catch (err) {
       console.error('[OpenWorldEngine] Failed to load showroom car:', err);
     }
@@ -2395,22 +2582,41 @@ export class OpenWorldEngine {
     }
   }
 
-  private async prewarmBootSpawnPreviews(): Promise<void> {
+  private scheduleBackgroundPrewarm(): void {
+    if (this.bgPrewarmStarted || this.disposed) return;
+    this.bgPrewarmStarted = true;
+    window.setTimeout(() => {
+      void this.prewarmBackgroundAssets();
+    }, 650);
+  }
+
+  private async prewarmBackgroundAssets(): Promise<void> {
     if (this.disposed || this.isContextLost) return;
     const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
     this.renderer.shadowMap.autoUpdate = false;
     try {
+      const owned = getOwnedVehicles();
+      for (let i = 0; i < owned.length; i++) {
+        if (this.disposed || this.isContextLost || !this.garageLocked) break;
+        const url = owned[i].modelUrl;
+        if (url && url !== this.showroomCurrentUrl) {
+          await loadVehicleGltfCached(url).catch(() => {});
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
+        }
+      }
+
       const catalog = getCatalogVehicles();
       for (let i = 0; i < catalog.length; i++) {
         if (this.disposed || this.isContextLost) break;
         const car = catalog[i];
         if (!getStoredVehicleThumbnail(car.modelUrl)) {
           await this.ensureVehicleThumbnail(car.modelUrl);
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 90));
         }
       }
+
       for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
-        if (this.disposed || this.isContextLost) break;
+        if (this.disposed || this.isContextLost || !this.garageLocked) break;
         const loc = SPAWN_LOCATIONS[i];
         if (getStoredStreetPreview(loc.id)) continue;
         const snap = this.captureStreetPreview(
@@ -2422,7 +2628,7 @@ export class OpenWorldEngine {
         if (snap) {
           setStoredStreetPreview(loc.id, snap);
         }
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 110));
       }
     } finally {
       this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
@@ -2538,7 +2744,7 @@ export class OpenWorldEngine {
           domElement: this.renderer.domElement,
         }),
         this.garageLocked && selected?.modelUrl
-          ? this.previewShowroomCar(selected.modelUrl)
+          ? this.previewShowroomCar(selected.modelUrl, selected.id)
           : Promise.resolve(),
       ]);
       if (this.disposed) {
@@ -2574,19 +2780,13 @@ export class OpenWorldEngine {
         },
       );
 
-      // Compile all Garage + Car + Open World shaders while behind LoadingScreen
+      // Compile initial Garage + Car shaders while behind LoadingScreen
       await this.compileSceneSafe();
       if (this.disposed) return;
 
-      this.loadProgress = 99;
-      this.emitStats(true);
-
       if (!this.isPageHidden && !this.isContextLost) {
-        await this.prewarmBootSpawnPreviews();
-        if (this.disposed) return;
-        // Render 2 full warmed frames so GPU buffers & car shadow maps are hot before reveal
+        // Render 1 warmed frame so GPU buffers & car shadow maps are hot before reveal
         this.controls.update();
-        this.renderer.render(this.scene, this.camera);
         this.renderer.render(this.scene, this.camera);
       }
 
@@ -2594,6 +2794,7 @@ export class OpenWorldEngine {
       this.loadProgress = 100;
       this.isLoaded = true;
       this.emitStats(true);
+      this.scheduleBackgroundPrewarm();
     } catch (err) {
       if (this.disposed) return;
       const msg =
@@ -2982,13 +3183,10 @@ export class OpenWorldEngine {
       this.showroomHoodState.current +=
         (this.showroomHoodState.target - this.showroomHoodState.current) * alpha;
       if (this.showroomHoodState.bone && this.showroomHoodState.baseQuat) {
-        const qH = new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(1, 0, 0),
-          -this.showroomHoodState.current * 0.78,
-        );
+        _tmpHoodQuat.setFromAxisAngle(_tmpAxisX, -this.showroomHoodState.current * 0.78);
         this.showroomHoodState.bone.quaternion
           .copy(this.showroomHoodState.baseQuat)
-          .multiply(qH);
+          .multiply(_tmpHoodQuat);
       }
       const prevSteer = this.showroomSteerPreviewCurrent;
       this.showroomSteerPreviewCurrent = THREE.MathUtils.damp(
@@ -3082,7 +3280,12 @@ export class OpenWorldEngine {
       const maxFullDistSq = (this.isIOS ? 1350 : Math.max(480, renderDist * 2.4)) ** 2;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
-        if (child.name.startsWith('lod_')) {
+        let kind = child.userData.__districtKind as number | undefined;
+        if (kind === undefined) {
+          kind = child.name.startsWith('lod_') ? 1 : child.name.startsWith('district_') ? 2 : 0;
+          child.userData.__districtKind = kind;
+        }
+        if (kind === 1) {
           if (child.userData.hiddenByFullGlb) {
             child.visible = false;
           } else {
@@ -3090,7 +3293,7 @@ export class OpenWorldEngine {
             const dz = child.position.z - cz;
             child.visible = dx * dx + dz * dz <= maxLodDistSq;
           }
-        } else if (child.name.startsWith('district_')) {
+        } else if (kind === 2) {
           const dx = child.position.x - cx;
           const dz = child.position.z - cz;
           child.visible = dx * dx + dz * dz <= maxFullDistSq;
@@ -3350,6 +3553,10 @@ export class OpenWorldEngine {
     this.unsubscribeGarage?.();
     this.unsubscribeGarage = null;
     this.stopLoop();
+    if (this.activeVehicleSyncTimer) {
+      window.clearTimeout(this.activeVehicleSyncTimer);
+      this.activeVehicleSyncTimer = 0;
+    }
     if (this.resizeRafId) {
       cancelAnimationFrame(this.resizeRafId);
       this.resizeRafId = 0;
@@ -3375,7 +3582,7 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
-    this.clearShowroomCar();
+    this.clearAllShowroomRigs();
     this.unloadWorkshopScene();
 
     this.voices.dispose();

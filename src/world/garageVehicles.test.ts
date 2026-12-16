@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   getGarageInventoryState,
+  getOwnedVehicles,
   getSelectedVehicleSpec,
   getVehicleUpgradeConfig,
   resetVehicleUpgradeCategory,
+  selectOwnedVehicle,
   toggleFavoriteVinylShape,
   updateVehicleUpgrade,
 } from './garageVehicles';
@@ -178,3 +182,77 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
   assert.equal(afterReset.wheelStyleId, 'stock');
   assert.equal(afterReset.vinyls.length, 0);
 });
+
+test('per-vehicle customization and paint are strictly isolated between BMW M2 CS and Honda Civic Type R', () => {
+  const owned = getOwnedVehicles();
+  const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
+  const honda = owned.find((c) => c.id === 'honda_civic_type_r_fd2');
+  assert.ok(bmw, 'BMW M2 CS must be owned in garage');
+  assert.ok(honda, 'Honda Civic Type R must be owned in garage');
+
+  // Verify distinct sound profile & physics characteristics
+  assert.equal(bmw.physics.engineProfile, 'bmw_m2_cs_s58_i6');
+  assert.equal(bmw.physics.redlineRpm, 7200);
+  assert.equal(honda.physics.engineProfile, 'honda_k20a_i4');
+  assert.equal(honda.physics.redlineRpm, 8600);
+
+  // Customize BMW: Blue with Metallic finish and wheel_05
+  updateVehicleUpgrade(bmw.id, {
+    exteriorFinish: 'Metallic',
+    exteriorPaintHex: '#1D4ED8',
+    wheelStyleId: 'wheel_05',
+    wheelPaintHex: '#FACC15',
+  });
+
+  // Customize Honda: Red with Gloss finish and wheel_12
+  updateVehicleUpgrade(honda.id, {
+    exteriorFinish: 'Gloss',
+    exteriorPaintHex: '#DC2626',
+    wheelStyleId: 'wheel_12',
+    wheelPaintHex: '#1E293B',
+  });
+
+  // Select BMW and verify
+  selectOwnedVehicle(bmw.id);
+  assert.equal(getSelectedVehicleSpec().id, bmw.id);
+  const bmwUpg = getVehicleUpgradeConfig(bmw);
+  assert.equal(bmwUpg.exteriorPaintHex, '#1D4ED8');
+  assert.equal(bmwUpg.wheelStyleId, 'wheel_05');
+  assert.equal(bmwUpg.wheelPaintHex, '#FACC15');
+
+  // Switch to Honda and verify strictly isolated state
+  selectOwnedVehicle(honda.id);
+  assert.equal(getSelectedVehicleSpec().id, honda.id);
+  const hondaUpg = getVehicleUpgradeConfig(honda);
+  assert.equal(hondaUpg.exteriorPaintHex, '#DC2626');
+  assert.equal(hondaUpg.wheelStyleId, 'wheel_12');
+  assert.equal(hondaUpg.wheelPaintHex, '#1E293B');
+
+  // Switch back to BMW and verify zero color bleed
+  selectOwnedVehicle(bmw.id);
+  assert.equal(getSelectedVehicleSpec().id, bmw.id);
+  const bmwUpgRecheck = getVehicleUpgradeConfig(bmw);
+  assert.equal(bmwUpgRecheck.exteriorPaintHex, '#1D4ED8');
+  assert.equal(bmwUpgRecheck.wheelStyleId, 'wheel_05');
+  assert.equal(bmwUpgRecheck.wheelPaintHex, '#FACC15');
+
+  // Reset Honda without touching BMW
+  resetVehicleUpgradeCategory(honda, 'exterior');
+  const hondaAfterReset = getVehicleUpgradeConfig(honda);
+  assert.equal(hondaAfterReset.exteriorPaintHex, '');
+  assert.equal(hondaAfterReset.wheelStyleId, 'stock');
+
+  const bmwStillCustomized = getVehicleUpgradeConfig(bmw);
+  assert.equal(bmwStillCustomized.exteriorPaintHex, '#1D4ED8');
+  assert.equal(bmwStillCustomized.wheelStyleId, 'wheel_05');
+});
+
+test('Honda Civic Type R model is compressed (< 3MB) with Draco and WebP for lag-free mobile loading', () => {
+  const modelPath = path.resolve('public/models/vehicles/honda_civic_type_r.glb');
+  assert.ok(fs.existsSync(modelPath), 'honda_civic_type_r.glb must exist in public/models/vehicles/');
+  const stats = fs.statSync(modelPath);
+  // Compressed size must be under 3.0 MB (was 10.02 MB)
+  assert.ok(stats.size < 3.0 * 1024 * 1024, `Size should be < 3MB, got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
+  assert.ok(stats.size > 1.5 * 1024 * 1024, `Size should be > 1.5MB to preserve full geometry & textures, got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
+});
+

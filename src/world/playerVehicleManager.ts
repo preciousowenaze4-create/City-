@@ -275,6 +275,44 @@ export async function loadWorkshopGlbFast(url: string): Promise<GLTF> {
  * Strips heavy GPU passes (KHR_materials_transmission double world pass, redundant clearcoat,
  * and interior micro-mesh shadow casters) so uploaded vehicles run at solid 60fps.
  */
+const processedVehicleTextures = new WeakSet<THREE.Texture>();
+
+function downscaleVehicleTextureIfOversized(tex: THREE.Texture, maxDim: number): void {
+  if (processedVehicleTextures.has(tex)) return;
+  processedVehicleTextures.add(tex);
+  if (typeof document === 'undefined') return;
+  const img = tex.image as
+    | { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number }
+    | null
+    | undefined;
+  if (!img || typeof img !== 'object') return;
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  const peak = Math.max(w, h);
+  if (w <= 0 || h <= 0 || peak <= maxDim) return;
+
+  const scale = maxDim / peak;
+  const targetW = Math.max(1, Math.round(w * scale));
+  const targetH = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  try {
+    ctx.drawImage(tex.image as CanvasImageSource, 0, 0, targetW, targetH);
+    const prevImg = tex.image as { close?: () => void } | null;
+    if (prevImg && typeof ImageBitmap !== 'undefined' && prevImg instanceof ImageBitmap) {
+      prevImg.close();
+    }
+    tex.image = canvas;
+    tex.needsUpdate = true;
+  } catch {
+    // Keep original image if offscreen draw fails
+  }
+}
+
 export function sanitizeVehicleMaterial(
   mat: THREE.Material,
   maxAnisotropy = 4,
@@ -323,11 +361,13 @@ export function sanitizeVehicleMaterial(
       : Math.max(Math.min(std.envMapIntensity || 1.2, 1.55), 1.35);
   }
   const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
+  const maxTexDim = isMobile ? 512 : 1024;
   const texList = [std.map, std.emissiveMap, std.normalMap, std.roughnessMap];
   for (let i = 0; i < texList.length; i++) {
     const tex = texList[i];
     if (tex) {
       tex.anisotropy = texAniso;
+      downscaleVehicleTextureIfOversized(tex, maxTexDim);
     }
   }
 }
@@ -1352,18 +1392,48 @@ const EXTERIOR_FINISH_PRESETS: Record<
   'Alpine White': { hex: 0xf1f5f9, roughness: 0.16, metalness: 0.15, clearcoat: 0.92, clearcoatRoughness: 0.1 },
 };
 
-function createHelicalSpringGeometry(): THREE.TubeGeometry {
-  const pts: THREE.Vector3[] = [];
-  const turns = 6.5;
-  const steps = 84;
-  const radius = 0.044;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const ang = t * turns * Math.PI * 2;
-    pts.push(new THREE.Vector3(Math.cos(ang) * radius, t, Math.sin(ang) * radius));
+interface SharedCoiloverGeometries {
+  springGeo: THREE.TubeGeometry;
+  topCapGeo: THREE.CylinderGeometry;
+  damperTubeGeo: THREE.CylinderGeometry;
+  pistonRodGeo: THREE.CylinderGeometry;
+  clevisGeo: THREE.CylinderGeometry;
+}
+
+let sharedCoiloverGeos: SharedCoiloverGeometries | null = null;
+let sharedEmptyVinylTex: THREE.DataTexture | null = null;
+
+function getSharedCoiloverGeometries(): SharedCoiloverGeometries {
+  if (!sharedCoiloverGeos) {
+    const pts: THREE.Vector3[] = [];
+    const turns = 6.5;
+    const steps = 64;
+    const radius = 0.044;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const ang = t * turns * Math.PI * 2;
+      pts.push(new THREE.Vector3(Math.cos(ang) * radius, t, Math.sin(ang) * radius));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    sharedCoiloverGeos = {
+      springGeo: new THREE.TubeGeometry(curve, 64, 0.0085, 7, false),
+      topCapGeo: new THREE.CylinderGeometry(0.062, 0.068, 0.024, 12),
+      damperTubeGeo: new THREE.CylinderGeometry(0.024, 0.024, 0.22, 10),
+      pistonRodGeo: new THREE.CylinderGeometry(0.013, 0.013, 0.22, 8),
+      clevisGeo: new THREE.CylinderGeometry(0.030, 0.034, 0.036, 10),
+    };
   }
-  const curve = new THREE.CatmullRomCurve3(pts);
-  return new THREE.TubeGeometry(curve, 84, 0.0085, 8, false);
+  return sharedCoiloverGeos;
+}
+
+function getEmptyVinylAtlasTexture(): THREE.DataTexture {
+  if (!sharedEmptyVinylTex) {
+    const data = new Uint8Array([0, 0, 0, 0]);
+    sharedEmptyVinylTex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    sharedEmptyVinylTex.colorSpace = THREE.SRGBColorSpace;
+    sharedEmptyVinylTex.needsUpdate = true;
+  }
+  return sharedEmptyVinylTex;
 }
 
 /**
@@ -1460,12 +1530,9 @@ export function createVehicleTuningController(params: {
     }
   });
 
-  // 2. Procedural 4-corner 3D coilover strut assemblies inside chassisGroup wheel arches
-  const springGeo = createHelicalSpringGeometry();
-  const topCapGeo = new THREE.CylinderGeometry(0.062, 0.068, 0.024, 14);
-  const damperTubeGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.22, 12);
-  const pistonRodGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.22, 10);
-  const clevisGeo = new THREE.CylinderGeometry(0.030, 0.034, 0.036, 12);
+  // 2. Procedural 4-corner 3D coilover strut assemblies inside chassisGroup wheel arches (shared geometry)
+  const { springGeo, topCapGeo, damperTubeGeo, pistonRodGeo, clevisGeo } =
+    getSharedCoiloverGeometries();
 
   const strutCapMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -1555,58 +1622,66 @@ export function createVehicleTuningController(params: {
     });
   }
 
-  // 2B. Real-time tri-planar vinyl decal projection on exterior body Paint + selective rim tinting on Wheel1A
-  const vinylCanvas =
-    typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  if (vinylCanvas) {
-    vinylCanvas.width = 1024;
-    vinylCanvas.height = 1024;
-  }
-  const vinylTexture = vinylCanvas ? new THREE.CanvasTexture(vinylCanvas) : null;
-  if (vinylTexture) {
+  // 2B. Real-time tri-planar vinyl decal projection (lazy 2D atlas allocated only when vinyls > 0)
+  const isMobileEnv =
+    typeof navigator !== 'undefined' &&
+    (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  let vinylCanvas: HTMLCanvasElement | null = null;
+  let vinylTexture: THREE.CanvasTexture | null = null;
+  const vinylAtlasUniform: { value: THREE.Texture } = {
+    value: getEmptyVinylAtlasTexture(),
+  };
+  const ensureVinylTexture = () => {
+    if (vinylCanvas && vinylTexture) return;
+    if (typeof document === 'undefined') return;
+    const dim = isMobileEnv ? 512 : 1024;
+    vinylCanvas = document.createElement('canvas');
+    vinylCanvas.width = dim;
+    vinylCanvas.height = dim;
+    vinylTexture = new THREE.CanvasTexture(vinylCanvas);
     vinylTexture.colorSpace = THREE.SRGBColorSpace;
     vinylTexture.minFilter = THREE.LinearFilter;
     vinylTexture.magFilter = THREE.LinearFilter;
     vinylTexture.generateMipmaps = false;
-    vinylTexture.needsUpdate = true;
-  }
+    vinylAtlasUniform.value = vinylTexture;
+  };
   const vinylEnabledUniform = { value: 0 };
   const decalMinUniform = { value: paintBoundsMin.clone() };
   const decalSizeUniform = { value: paintBoundsSize.clone() };
 
-  if (vinylTexture) {
-    for (let i = 0; i < exteriorPaintMats.length; i++) {
-      const mat = exteriorPaintMats[i].mat;
-      const prevCompile = mat.onBeforeCompile;
-      mat.onBeforeCompile = (shader, renderer) => {
-        if (prevCompile) prevCompile.call(mat, shader, renderer);
-        shader.uniforms.uVinylAtlas = { value: vinylTexture };
-        shader.uniforms.uVinylEnabled = vinylEnabledUniform;
-        shader.uniforms.uDecalMin = decalMinUniform;
-        shader.uniforms.uDecalSize = decalSizeUniform;
-        shader.vertexShader = shader.vertexShader
-          .replace(
-            '#include <common>',
-            '#include <common>\nvarying vec3 vDecalPos;\nvarying vec3 vDecalNormal;',
-          )
-          .replace(
-            '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDecalPos = position;\nvDecalNormal = normal;',
-          );
-        shader.fragmentShader = shader.fragmentShader
-          .replace(
-            '#include <common>',
-            `#include <common>
+  for (let i = 0; i < exteriorPaintMats.length; i++) {
+    const mat = exteriorPaintMats[i].mat;
+    const prevCompile = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, renderer) => {
+      if (prevCompile) prevCompile.call(mat, shader, renderer);
+      shader.uniforms.uVinylAtlas = vinylAtlasUniform;
+      shader.uniforms.uVinylEnabled = vinylEnabledUniform;
+      shader.uniforms.uDecalMin = decalMinUniform;
+      shader.uniforms.uDecalSize = decalSizeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vDecalPos;\nvarying vec3 vDecalNormal;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvDecalPos = position;\nvDecalNormal = normal;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
             varying vec3 vDecalPos;
             varying vec3 vDecalNormal;
             uniform sampler2D uVinylAtlas;
             uniform float uVinylEnabled;
             uniform vec3 uDecalMin;
             uniform vec3 uDecalSize;`,
-          )
-          .replace(
-            '#include <map_fragment>',
-            `#include <map_fragment>
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
             if (uVinylEnabled > 0.5) {
               vec3 pNorm = clamp((vDecalPos - uDecalMin) / max(uDecalSize, vec3(0.01)), 0.0, 1.0);
               vec3 nDir = normalize(vDecalNormal);
@@ -1633,11 +1708,10 @@ export function createVehicleTuningController(params: {
               float wRear = smoothstep(0.38, 0.72, -nDir.z);
               diffuseColor.rgb = mix(diffuseColor.rgb, colRear.rgb, colRear.a * wRear);
             }`,
-          );
-      };
-      mat.customProgramCacheKey = () => `car_paint_vinyl_v1_${i}`;
-      mat.needsUpdate = true;
-    }
+        );
+    };
+    mat.customProgramCacheKey = () => `car_paint_vinyl_v1_${i}`;
+    mat.needsUpdate = true;
   }
 
   const wheelTintUniform = { value: new THREE.Vector4(1, 1, 1, 0) };
@@ -1973,12 +2047,15 @@ export function createVehicleTuningController(params: {
       }
     }
 
-    // Vinyl decal compositor update
+    // Vinyl decal compositor update (lazy canvas allocation only when vinyls are present)
     const vinyls = upgrade.vinyls || [];
-    const vinylSig = JSON.stringify(vinyls);
+    const vinylSig = vinyls.length === 0 ? 'empty' : JSON.stringify(vinyls);
     if (vinylSig !== lastVinylSignature) {
       lastVinylSignature = vinylSig;
       vinylEnabledUniform.value = vinyls.length > 0 ? 1 : 0;
+      if (vinyls.length > 0) {
+        ensureVinylTexture();
+      }
       if (vinylCanvas && vinylTexture) {
         renderVinylAtlasCanvas(vinylCanvas, vinyls);
         vinylTexture.needsUpdate = true;
@@ -2058,11 +2135,6 @@ export function createVehicleTuningController(params: {
         }
         cm.unit.spinPivot.remove(cm.mountGroup);
       }
-      springGeo.dispose();
-      topCapGeo.dispose();
-      damperTubeGeo.dispose();
-      pistonRodGeo.dispose();
-      clevisGeo.dispose();
       strutCapMat.dispose();
       strutChromeMat.dispose();
       strutSpringFrontMat.dispose();
@@ -2074,6 +2146,14 @@ export function createVehicleTuningController(params: {
     },
   };
 }
+
+interface CachedChassisExhaustMetrics {
+  chassisMinZ: number;
+  chassisRearZ: number;
+  exhaustTips: ExhaustPipeTip[];
+}
+
+const cachedChassisMetricsByUrl = new Map<string, CachedChassisExhaustMetrics>();
 
 export async function createPlayerVehicleInstance(
   spec: GarageVehicleSpec,
@@ -2215,118 +2295,132 @@ export async function createPlayerVehicleInstance(
     }
   });
 
-  // Real Exhaust Pipe Geometry Scanner: finds exact inner tailpipe barrels inside rear diffuser (1, 2 or 4 pipes)
-  const chassisLocalBox = new THREE.Box3();
-  const _scanV = new THREE.Vector3();
-  model.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (!m.isMesh || !m.geometry?.attributes?.position) return;
-    const posAttr = m.geometry.attributes.position;
-    const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
-    const step = posAttr.count > 6000 ? 4 : 1;
-    for (let i = 0; i < posAttr.count; i += step) {
-      if (isSkinned) {
-        (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
-      } else {
-        _scanV.fromBufferAttribute(posAttr, i);
+  // Real Exhaust Pipe Geometry Scanner (cached by modelUrl to avoid re-scanning 200k+ vertices on car switch)
+  let cachedMetrics = cachedChassisMetricsByUrl.get(spec.modelUrl);
+  if (!cachedMetrics) {
+    const chassisLocalBox = new THREE.Box3();
+    const _scanV = new THREE.Vector3();
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      const posAttr = m.geometry.attributes.position;
+      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+      const step = posAttr.count > 6000 ? 4 : 1;
+      for (let i = 0; i < posAttr.count; i += step) {
+        if (isSkinned) {
+          (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
+        } else {
+          _scanV.fromBufferAttribute(posAttr, i);
+        }
+        _scanV.applyMatrix4(m.matrixWorld);
+        chassisGroup.worldToLocal(_scanV);
+        chassisLocalBox.expandByPoint(_scanV);
       }
-      _scanV.applyMatrix4(m.matrixWorld);
-      chassisGroup.worldToLocal(_scanV);
-      chassisLocalBox.expandByPoint(_scanV);
+    });
+    const chassisRearZ = Number.isFinite(chassisLocalBox.max.z) ? chassisLocalBox.max.z : 2.86;
+    const chassisMinZ = Number.isFinite(chassisLocalBox.min.z) ? chassisLocalBox.min.z : -2.6;
+
+    const detectedNamedTips: ExhaustPipeTip[] = [];
+    const detectedGeoTips: ExhaustPipeTip[] = [];
+    const maxPipeOffsetX = Math.min(0.72, Math.max(0.45, trackWidth * 0.44));
+
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      const matNames = (Array.isArray(m.material) ? m.material : [m.material])
+        .map((mm) => (mm?.name || '').toLowerCase())
+        .join(' ');
+      const parentName = (m.parent?.name || '').toLowerCase();
+      const grandParentName = (m.parent?.parent?.name || '').toLowerCase();
+      const fullLabel = `${(m.name || '').toLowerCase()} ${parentName} ${grandParentName} ${matNames}`;
+      const isExplicitExhaust = /exhaust|muffler|tailpipe|pipe_end/.test(fullLabel);
+      const isExcludedMesh =
+        !isExplicitExhaust &&
+        /glass|window|light|lamp|emiss|wheel|tire|tyre|rim|brake|caliper|paint|carpaint|carbon|mirror|seat|interior|steering|badge|trigger_/.test(
+          fullLabel,
+        );
+      if (isExcludedMesh) return;
+
+      const posAttr = m.geometry.attributes.position;
+      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+      const pts: Array<{ x: number; y: number; z: number }> = [];
+      for (let i = 0; i < posAttr.count; i++) {
+        if (isSkinned) {
+          (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
+        } else {
+          _scanV.fromBufferAttribute(posAttr, i);
+        }
+        _scanV.applyMatrix4(m.matrixWorld);
+        chassisGroup.worldToLocal(_scanV);
+        if (
+          _scanV.z >= chassisRearZ - 0.34 &&
+          _scanV.z <= chassisRearZ + 0.02 &&
+          _scanV.y >= 0.14 &&
+          _scanV.y <= 0.56 &&
+          Math.abs(_scanV.x) >= 0.06 &&
+          Math.abs(_scanV.x) <= maxPipeOffsetX
+        ) {
+          pts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
+        }
+      }
+
+      const clusters = clusterExhaustBins(pts, 0.014).filter(
+        (c) => c.zRim >= chassisRearZ - 0.24,
+      );
+      if (clusters.length > 0) {
+        if (isExplicitExhaust) {
+          detectedNamedTips.push(...clusters);
+        } else {
+          detectedGeoTips.push(...clusters);
+        }
+      }
+    });
+
+    let scannedTips: ExhaustPipeTip[] =
+      detectedNamedTips.length > 0 ? detectedNamedTips : detectedGeoTips;
+    if (scannedTips.length > 4) {
+      scannedTips = scannedTips
+        .slice()
+        .sort((a, b) => b.zRim - a.zRim)
+        .slice(0, 4);
     }
-  });
-  const chassisRearZ = Number.isFinite(chassisLocalBox.max.z) ? chassisLocalBox.max.z : 2.86;
-  if (Number.isFinite(chassisLocalBox.min.z)) {
-    const frontBumpZ = chassisLocalBox.min.z + 0.14;
+    scannedTips.sort((a, b) => a.x - b.x);
+
+    if (scannedTips.length === 0) {
+      const fallbackX = Math.min(0.42, Math.max(0.28, trackWidth * 0.23));
+      scannedTips = [
+        {
+          x: -fallbackX,
+          y: 0.35,
+          zInner: chassisRearZ - 0.12,
+          zRim: chassisRearZ - 0.03,
+          radius: 0.055,
+        },
+        {
+          x: fallbackX,
+          y: 0.35,
+          zInner: chassisRearZ - 0.12,
+          zRim: chassisRearZ - 0.03,
+          radius: 0.055,
+        },
+      ];
+    }
+
+    cachedMetrics = {
+      chassisMinZ,
+      chassisRearZ,
+      exhaustTips: scannedTips,
+    };
+    cachedChassisMetricsByUrl.set(spec.modelUrl, cachedMetrics);
+  }
+
+  const chassisRearZ = cachedMetrics.chassisRearZ;
+  const exhaustTips = cachedMetrics.exhaustTips;
+  if (Number.isFinite(cachedMetrics.chassisMinZ)) {
+    const frontBumpZ = cachedMetrics.chassisMinZ + 0.14;
     const beamX = Math.min(0.68 * s, Math.max(0.54, trackWidth * 0.38));
     headlightLeft.position.set(-beamX, 0.72 * s, frontBumpZ);
     headlightRight.position.set(beamX, 0.72 * s, frontBumpZ);
-  }
-
-  const detectedNamedTips: ExhaustPipeTip[] = [];
-  const detectedGeoTips: ExhaustPipeTip[] = [];
-  const maxPipeOffsetX = Math.min(0.72, Math.max(0.45, trackWidth * 0.44));
-
-  model.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (!m.isMesh || !m.geometry?.attributes?.position) return;
-    const matNames = (Array.isArray(m.material) ? m.material : [m.material])
-      .map((mm) => (mm?.name || '').toLowerCase())
-      .join(' ');
-    const parentName = (m.parent?.name || '').toLowerCase();
-    const grandParentName = (m.parent?.parent?.name || '').toLowerCase();
-    const fullLabel = `${(m.name || '').toLowerCase()} ${parentName} ${grandParentName} ${matNames}`;
-    const isExplicitExhaust = /exhaust|muffler|tailpipe|pipe_end/.test(fullLabel);
-    const isExcludedMesh =
-      !isExplicitExhaust &&
-      /glass|window|light|lamp|emiss|wheel|tire|tyre|rim|brake|caliper|paint|carpaint|carbon|mirror|seat|interior|steering|badge|trigger_/.test(
-        fullLabel,
-      );
-    if (isExcludedMesh) return;
-
-    const posAttr = m.geometry.attributes.position;
-    const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
-    const pts: Array<{ x: number; y: number; z: number }> = [];
-    for (let i = 0; i < posAttr.count; i++) {
-      if (isSkinned) {
-        (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
-      } else {
-        _scanV.fromBufferAttribute(posAttr, i);
-      }
-      _scanV.applyMatrix4(m.matrixWorld);
-      chassisGroup.worldToLocal(_scanV);
-      if (
-        _scanV.z >= chassisRearZ - 0.34 &&
-        _scanV.z <= chassisRearZ + 0.02 &&
-        _scanV.y >= 0.14 &&
-        _scanV.y <= 0.56 &&
-        Math.abs(_scanV.x) >= 0.06 &&
-        Math.abs(_scanV.x) <= maxPipeOffsetX
-      ) {
-        pts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
-      }
-    }
-
-    const clusters = clusterExhaustBins(pts, 0.014).filter(
-      (c) => c.zRim >= chassisRearZ - 0.24,
-    );
-    if (clusters.length > 0) {
-      if (isExplicitExhaust) {
-        detectedNamedTips.push(...clusters);
-      } else {
-        detectedGeoTips.push(...clusters);
-      }
-    }
-  });
-
-  let exhaustTips: ExhaustPipeTip[] =
-    detectedNamedTips.length > 0 ? detectedNamedTips : detectedGeoTips;
-  if (exhaustTips.length > 4) {
-    exhaustTips = exhaustTips
-      .slice()
-      .sort((a, b) => b.zRim - a.zRim)
-      .slice(0, 4);
-  }
-  exhaustTips.sort((a, b) => a.x - b.x);
-
-  if (exhaustTips.length === 0) {
-    const fallbackX = Math.min(0.42, Math.max(0.28, trackWidth * 0.23));
-    exhaustTips = [
-      {
-        x: -fallbackX,
-        y: 0.35,
-        zInner: chassisRearZ - 0.12,
-        zRim: chassisRearZ - 0.03,
-        radius: 0.055,
-      },
-      {
-        x: fallbackX,
-        y: 0.35,
-        zInner: chassisRearZ - 0.12,
-        zRim: chassisRearZ - 0.03,
-        radius: 0.055,
-      },
-    ];
   }
 
   // Build 3-axis crossed wavy flame-ribbon geometry originating cleanly inside the pipe barrel

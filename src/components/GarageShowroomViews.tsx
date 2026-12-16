@@ -395,6 +395,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     });
   }, []);
 
+  const requestedThumbsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -402,7 +404,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     for (const c of catalogCars) urls.add(c.modelUrl);
     for (const c of ownedCars) urls.add(c.modelUrl);
     urls.forEach((url) => {
-      if (url && !vehicleThumbs[url]) {
+      if (url && !vehicleThumbs[url] && !requestedThumbsRef.current.has(url)) {
+        requestedThumbsRef.current.add(url);
         void engine.ensureVehicleThumbnail(url);
       }
     });
@@ -455,7 +458,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     if (mode === 'car_upgrade') {
       // Do NOT snap camera back outside; stepCarUpgradeSequence smoothly drives car + camera inside the middle bay
       if (selectedOwnedCar?.modelUrl) {
-        void engine.previewShowroomCar(selectedOwnedCar.modelUrl);
+        void engine.previewShowroomCar(selectedOwnedCar.modelUrl, selectedOwnedCar.id);
       }
       return;
     }
@@ -466,7 +469,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     if (mode === 'garage') {
       engine.focusGarageView(0);
       if (selectedOwnedCar?.modelUrl) {
-        void engine.previewShowroomCar(selectedOwnedCar.modelUrl);
+        void engine.previewShowroomCar(selectedOwnedCar.modelUrl, selectedOwnedCar.id);
       } else {
         engine.clearShowroomCar();
       }
@@ -478,7 +481,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     if (filteredCatalogCars.length === 0) {
       engine.clearShowroomCar();
     }
-  }, [mode, engineRef, filteredCatalogCars.length, selectedOwnedCar?.modelUrl]);
+  }, [mode, engineRef, filteredCatalogCars.length, selectedOwnedCar?.modelUrl, selectedOwnedCar?.id]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -503,7 +506,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       return;
     }
 
-    void engine.previewShowroomCar(activeCatalogCar.modelUrl);
+    void engine.previewShowroomCar(activeCatalogCar.modelUrl, activeCatalogCar.id);
   }, [mode, activeCatalogCar, isSwiping, engineRef]);
 
   // Clear temporary notice cleanly
@@ -609,7 +612,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     if (mode === 'new_cars') {
       onBackToGarage();
     }
-    void engineRef.current?.previewShowroomCar(created.modelUrl);
+    void engineRef.current?.previewShowroomCar(created.modelUrl, created.id);
     void engineRef.current?.setActiveGarageVehicle(created);
     const packLabel = ENGINE_SOUND_PACKS[created.physics.engineProfile]?.label ?? 'Authentic Engine Audio';
     setGarageNotice(`${created.name} added to Garage (${packLabel})`);
@@ -2103,7 +2106,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   type="button"
                   onClick={() => {
                     selectOwnedVehicle(car.id);
-                    void engineRef.current?.previewShowroomCar(car.modelUrl);
+                    void engineRef.current?.previewShowroomCar(car.modelUrl, car.id);
                     void engineRef.current?.setActiveGarageVehicle(car);
                   }}
                   className={`flex w-full flex-col gap-1 rounded-sm bg-transparent px-2.5 py-2 text-left transition-all ${

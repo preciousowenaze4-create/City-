@@ -763,21 +763,40 @@ export class CarAudioEngine {
     const keySnapshot = this.activeClipKey;
     const urls = this.getActiveClipUrls();
 
-    // Decode start + idle first so ignition is instant even on slow connections
+    // Decode start + idle first so ignition and garage idle sound are instant
     await Promise.all([
       this.fetchAndDecode(clipsSnapshot.start),
       this.fetchAndDecode(clipsSnapshot.idle),
     ]);
 
+    if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
+      return;
+    }
+
     if (
-      seq === this.profileLoadSeq &&
       this.pendingStartPlay &&
       (this.prevIgnition !== 'off' || this.garageEngineActive)
     ) {
       this.tryTriggerPendingStart();
     }
 
-    await Promise.all(urls.map((u) => this.fetchAndDecode(u)));
+    if (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive) {
+      this.mountLoopVoices();
+    }
+
+    // Stagger remaining RPM stems in small batches to avoid freezing mobile WebAudio/main thread
+    const remaining = urls.filter((u) => u !== clipsSnapshot.start && u !== clipsSnapshot.idle && !this.bufferCache.has(u));
+    const batchSize = 3;
+    for (let i = 0; i < remaining.length; i += batchSize) {
+      if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
+        return;
+      }
+      const batch = remaining.slice(i, i + batchSize);
+      await Promise.all(batch.map((u) => this.fetchAndDecode(u)));
+      if (i + batchSize < remaining.length) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 12));
+      }
+    }
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
       return;

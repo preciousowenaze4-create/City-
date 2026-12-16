@@ -223,7 +223,12 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     setScrollLeftPx(0);
   }, [trayMode, vinylTab, stickerCategory]);
 
-  // Keep HSV handle synced when switching paint target (never touches camera)
+  // Reset layer selection when switching cars
+  useEffect(() => {
+    setSelectedLayerId(upgrade.vinyls[upgrade.vinyls.length - 1]?.id ?? null);
+  }, [car.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep HSV handle synced when switching paint target or vehicle (never touches camera)
   useEffect(() => {
     let targetHex = '';
     if (paintTarget === 'CAR') targetHex = upgrade.exteriorPaintHex || '#1E4D8C';
@@ -239,7 +244,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       setVal(parsed.v);
       setHexDraft(targetHex.toUpperCase());
     }
-  }, [paintTarget, activeLayer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [car.id, paintTarget, activeLayer?.id, upgrade.exteriorPaintHex, upgrade.windowPaintHex, upgrade.wheelPaintHex, upgrade.caliperPaintHex]);
 
   useEffect(() => {
     if (!notice) return;

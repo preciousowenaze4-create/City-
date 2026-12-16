@@ -175,7 +175,7 @@ export function buildAtmosphere(
   const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.95);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = true;
-  const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1536 : 2048;
+  const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1024 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 12;
   sunLight.shadow.camera.far = 760;
