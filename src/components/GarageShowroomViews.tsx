@@ -11,7 +11,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { CategoryDrawing, type GarageCategory } from './GarageHudOverlay';
+import { AxleDiagramDrawing, CategoryDrawing, type GarageCategory } from './GarageHudOverlay';
 import { carAudioEngine } from '../world/carAudioEngine';
 import type { CarUpgradePhase, OpenWorldEngine } from '../world/OpenWorldEngine';
 import {
@@ -1037,15 +1037,15 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                     </div>
                   </dl>
 
-                  <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-0.5 text-[8.5px] sm:text-[9.5px] font-bold leading-none tabular-nums">
+                  <div className="mt-2 pt-1.5 border-t border-white/10 space-y-1 text-[9px] sm:text-[10px] font-bold leading-none tabular-nums">
                     <div className="flex items-center justify-between text-white">
                       <span>{eff.frontGrip}%</span>
-                      <span className="text-slate-300 tracking-widest">H━H</span>
+                      <AxleDiagramDrawing variant="top" />
                       <span>{eff.frontGrip}%</span>
                     </div>
-                    <div className="flex items-center justify-between text-white">
+                    <div className="flex items-center justify-between text-emerald-400">
                       <span>{eff.rearGrip}%</span>
-                      <span className="text-emerald-400 tracking-widest">H━H</span>
+                      <AxleDiagramDrawing variant="bottom" />
                       <span>{eff.rearGrip}%</span>
                     </div>
                   </div>
