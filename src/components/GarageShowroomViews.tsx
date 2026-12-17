@@ -408,15 +408,38 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    const urls = new Set<string>();
-    for (const c of catalogCars) urls.add(c.modelUrl);
-    for (const c of ownedCars) urls.add(c.modelUrl);
-    urls.forEach((url) => {
-      if (url && !vehicleThumbs[url] && !requestedThumbsRef.current.has(url)) {
-        requestedThumbsRef.current.add(url);
-        void engine.ensureVehicleThumbnail(url);
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    for (const c of ownedCars) {
+      if (c.modelUrl && !vehicleThumbs[c.modelUrl] && !requestedThumbsRef.current.has(c.modelUrl) && !seen.has(c.modelUrl)) {
+        seen.add(c.modelUrl);
+        urls.push(c.modelUrl);
       }
-    });
+    }
+    for (const c of catalogCars) {
+      if (c.modelUrl && !vehicleThumbs[c.modelUrl] && !requestedThumbsRef.current.has(c.modelUrl) && !seen.has(c.modelUrl)) {
+        seen.add(c.modelUrl);
+        urls.push(c.modelUrl);
+      }
+    }
+    if (urls.length === 0) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      for (const url of urls) {
+        if (cancelled) break;
+        if (requestedThumbsRef.current.has(url)) continue;
+        requestedThumbsRef.current.add(url);
+        await engine.ensureVehicleThumbnail(url);
+        if (cancelled) break;
+        await new Promise<void>((r) => window.setTimeout(r, 240));
+      }
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [engineRef, catalogCars, ownedCars, vehicleThumbs]);
 
   const selectedOwnedCar = useMemo<GarageVehicleSpec | null>(() => {
@@ -458,38 +481,38 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   const activeCatalogCar =
     filteredCatalogCars.length > 0 ? filteredCatalogCars[clampedSwipeIdx] : null;
 
-  // Focus appropriate camera angle and sync 3D showroom car when view changes
+  // Focus appropriate camera angle when switching top-level showroom mode
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-
-    if (mode === 'car_upgrade') {
-      // Do NOT snap camera back outside; stepCarUpgradeSequence smoothly drives car + camera inside the middle bay
-      if (selectedOwnedCar?.modelUrl) {
-        void engine.previewShowroomCar(selectedOwnedCar.modelUrl, selectedOwnedCar.id);
-      }
-      return;
-    }
+    if (mode === 'car_upgrade') return;
 
     setActiveUpgradeTab(null);
     engine.setShowroomUpgradeTab(null);
 
     if (mode === 'garage') {
       engine.focusGarageView(0);
-      if (selectedOwnedCar?.modelUrl) {
-        void engine.previewShowroomCar(selectedOwnedCar.modelUrl, selectedOwnedCar.id);
-      } else {
-        engine.clearShowroomCar();
-      }
       return;
     }
 
-    // New Cars mode: open showroom view in garage courtyard
     engine.focusGarageView(1);
     if (filteredCatalogCars.length === 0) {
       engine.clearShowroomCar();
     }
-  }, [mode, engineRef, filteredCatalogCars.length, selectedOwnedCar?.modelUrl, selectedOwnedCar?.id]);
+  }, [mode, engineRef, filteredCatalogCars.length]);
+
+  // Sync 3D showroom car when active car changes in garage / car_upgrade
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (mode !== 'garage' && mode !== 'car_upgrade') return;
+
+    if (selectedOwnedCar?.modelUrl) {
+      void engine.previewShowroomCar(selectedOwnedCar.modelUrl, selectedOwnedCar.id);
+    } else if (mode === 'garage') {
+      engine.clearShowroomCar();
+    }
+  }, [mode, engineRef, selectedOwnedCar?.modelUrl, selectedOwnedCar?.id]);
 
   const isTuningOverlayVisible =
     mode === 'car_upgrade' &&

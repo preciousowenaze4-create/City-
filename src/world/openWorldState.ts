@@ -1346,11 +1346,23 @@ export async function createOpenWorldState(options: {
   const chunkGridN = 4;
   const chunkSpan = tileSpan / chunkGridN;
 
-  const res = await fetch(`/openworld/data/detail/${DATA_ZOOM}/${DAVIS_TILE_X}/${DAVIS_TILE_Y}.json`);
-  if (!res.ok) {
-    throw new Error(`Failed to load open-world state data (${res.status})`);
+  let raw: RawJsonData = {
+    extent: TILE_EXTENT,
+    buildings: [],
+    roads: [],
+    areas: [],
+    trees: [],
+  };
+  try {
+    const res = await fetch(
+      `/openworld/data/detail/${DATA_ZOOM}/${DAVIS_TILE_X}/${DAVIS_TILE_Y}.json`,
+    );
+    if (res.ok) {
+      raw = (await res.json()) as RawJsonData;
+    }
+  } catch {
+    // Graceful offline fallback when Davis detail tile is not yet cached
   }
-  const raw = (await res.json()) as RawJsonData;
   const proj = frame.tileProjector(
     DATA_ZOOM,
     DAVIS_TILE_X,

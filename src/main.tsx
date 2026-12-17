@@ -13,7 +13,11 @@ if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' 
     });
     void navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
-      .then((reg) => reg.update().catch(() => {}))
+      .then((reg) => {
+        if (navigator.onLine !== false) {
+          return reg.update().catch(() => {});
+        }
+      })
       .catch(() => {});
   });
 }

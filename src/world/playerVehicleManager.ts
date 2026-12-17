@@ -9,7 +9,7 @@ import {
   type TyreCompound,
   type VehicleUpgradeConfig,
 } from './garageVehicles';
-import { fetchGlbWithProgress } from './glbCache';
+import { fetchGlbWithProgress, getCachedGlb } from './glbCache';
 import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import {
   buildCustom3DWheelGroup,
@@ -240,12 +240,26 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
         : HONDA_CIVIC_TYPE_R_LOCAL_URL
       : null;
 
+  const isOffline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
+
   const promise = (async () => {
     try {
       return await loader.loadAsync(url);
     } catch (primaryErr) {
-      if (fallbackUrl) {
-        return await loader.loadAsync(fallbackUrl);
+      const cached = await getCachedGlb(url).catch(() => null);
+      if (cached) {
+        return await loader.parseAsync(cached, '');
+      }
+      if (fallbackUrl && (!isOffline || fallbackUrl.startsWith('/'))) {
+        try {
+          return await loader.loadAsync(fallbackUrl);
+        } catch {
+          const fallbackCached = await getCachedGlb(fallbackUrl).catch(() => null);
+          if (fallbackCached) {
+            return await loader.parseAsync(fallbackCached, '');
+          }
+        }
       }
       throw primaryErr;
     }
@@ -1865,7 +1879,12 @@ export function createVehicleTuningController(params: {
   }
   engineBayGroup.add(turboGroup);
 
+  let lastEngineBayKey = '';
   const syncEngineBayVisuals = (engineId: EngineSwapId, turboTier: number, liftMeters: number) => {
+    const key = `${engineId}|${turboTier}|${liftMeters.toFixed(4)}`;
+    if (key === lastEngineBayKey) return;
+    lastEngineBayKey = key;
+
     const swapped = engineId !== 'stock';
     for (const m of engineOnlyMeshes) {
       m.visible = !swapped;
