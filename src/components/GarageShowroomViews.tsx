@@ -4,16 +4,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   ChevronsLeft,
   ChevronsRight,
   Crown,
   Globe,
   Star,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
+import { CategoryDrawing, type GarageCategory } from './GarageHudOverlay';
 import { carAudioEngine } from '../world/carAudioEngine';
 import type { CarUpgradePhase, OpenWorldEngine } from '../world/OpenWorldEngine';
 import {
@@ -131,228 +129,6 @@ function CarUpgradeOutlineIcon({ className = 'h-8 w-8 sm:h-10 sm:w-10' }: { clas
   );
 }
 
-function ExteriorSprayIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 48 48"
-      fill="none"
-      className={`${className} drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]`}
-      aria-hidden="true"
-    >
-      {/* Fine-line spray can body */}
-      <rect x="9.5" y="18.5" width="10.5" height="20" rx="1.2" stroke="#ffffff" strokeWidth="1.5" />
-      <path d="M9.5 18.5L12 14.5H17.5L20 18.5" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-      {/* Nozzle */}
-      <rect x="13" y="11" width="3.5" height="3.5" rx="0.5" stroke="#ffffff" strokeWidth="1.5" />
-      <path d="M14.75 12.6H16.5" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-      {/* Subtle vertical label arc inside can */}
-      <path d="M17.5 23.5C14.2 25.5 14.2 31.5 17.5 33.5" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" />
-      <path d="M12 22.5V34.5" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" opacity="0.7" />
-      {/* Delicate spray mist cloud billowing top-right */}
-      <path
-        d="M21 12.8C23.2 10.6 26.8 10.2 29.8 11.2C31.6 9.8 34.8 9.8 36.8 11.2C39 12.8 39 16.2 36.5 17.8C34.4 19.1 31.2 18.7 29.4 17.4C27.2 18.3 24.4 17.2 23.4 15.2C22.2 15 21.4 14 21 12.8Z"
-        stroke="#ffffff"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M18 12.4L20.5 11.6M18 13.3L20.8 14.2" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function EngineTuningIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 48 48"
-      fill="none"
-      className={`${className} drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]`}
-      aria-hidden="true"
-    >
-      {/* Top intake plenum / oil cap */}
-      <path d="M21 9H27V11H21V9Z" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M18.5 11H29.5V15.5H18.5V11Z" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M21.2 11V15.5M24 11V15.5M26.8 11V15.5" stroke="#ffffff" strokeWidth="1.25" />
-      {/* Left & right angled cylinder heads */}
-      <path d="M12.5 17L16.5 14.5L19.5 19.5L15.8 22.5L12.5 17Z" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M35.5 17L31.5 14.5L28.5 19.5L32.2 22.5L35.5 17Z" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-      {/* Angled head bolts / spark tips */}
-      <path d="M11 15L13.5 16.5M37 15L34.5 16.5" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-      {/* Main engine timing cover block */}
-      <path
-        d="M16 22.5L14.5 27.5L17.8 34.5H30.2L33.5 27.5L32 22.5"
-        stroke="#ffffff"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Pulleys & timing belt loop */}
-      <circle cx="26.2" cy="21" r="2.8" stroke="#ffffff" strokeWidth="1.5" />
-      <circle cx="26.2" cy="21" r="0.9" stroke="#ffffff" strokeWidth="1.2" />
-      <circle cx="21.5" cy="29.5" r="3.2" stroke="#ffffff" strokeWidth="1.5" />
-      <circle cx="21.5" cy="29.5" r="1.1" stroke="#ffffff" strokeWidth="1.2" />
-      <circle cx="28.8" cy="29" r="1.8" stroke="#ffffff" strokeWidth="1.4" />
-      <path
-        d="M23.6 19.8L18.5 28.4M28.8 22.2L30.4 28.4M22.2 32.6L28.8 30.8"
-        stroke="#ffffff"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-      />
-      {/* Oil pan / sump */}
-      <path d="M19.5 34.5H28.5V37.2H26.5V39H21.5V37.2H19.5V34.5Z" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function GearboxDualIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 48 48"
-      fill="none"
-      className={`${className} drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]`}
-      aria-hidden="true"
-    >
-      {/* Lower-left precision spur gear (10 teeth) */}
-      <path
-        d="M17.3 18.7H20.3L20.9 20.8C21.5 21 22.1 21.2 22.7 21.6L24.5 20.4L26.6 22.5L25.4 24.3C25.8 24.9 26 25.5 26.2 26.1L28.3 26.7V29.7L26.2 30.3C26 30.9 25.8 31.5 25.4 32.1L26.6 33.9L24.5 36L22.7 34.8C22.1 35.2 21.5 35.4 20.9 35.6L20.3 37.7H17.3L16.7 35.6C16.1 35.4 15.5 35.2 14.9 34.8L13.1 36L11 33.9L12.2 32.1C11.8 31.5 11.6 30.9 11.4 30.3L9.3 29.7V26.7L11.4 26.1C11.6 25.5 11.8 24.9 12.2 24.3L11 22.5L13.1 20.4L14.9 21.6C15.5 21.2 16.1 21 16.7 20.8L17.3 18.7Z"
-        stroke="#ffffff"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <circle cx="18.8" cy="28.2" r="4.1" stroke="#ffffff" strokeWidth="1.4" />
-      <circle cx="18.8" cy="28.2" r="1.8" stroke="#ffffff" strokeWidth="1.4" />
-
-      {/* Upper-right precision spur gear (8 teeth) */}
-      <path
-        d="M28.3 9.2H30.9L31.4 11C31.9 11.2 32.4 11.4 32.9 11.7L34.4 10.6L36.2 12.4L35.1 13.9C35.4 14.4 35.6 14.9 35.8 15.4L37.6 15.9V18.5L35.8 19C35.6 19.5 35.4 20 35.1 20.5L36.2 22L34.4 23.8L32.9 22.7C32.4 23 31.9 23.2 31.4 23.4L30.9 25.2H28.3L27.8 23.4C27.3 23.2 26.8 23 26.3 22.7L24.8 23.8L23 22L24.1 20.5C23.8 20 23.6 19.5 23.4 19L21.6 18.5V15.9L23.4 15.4C23.6 14.9 23.8 14.4 24.1 13.9L23 12.4L24.8 10.6L26.3 11.7C26.8 11.4 27.3 11.2 27.8 11L28.3 9.2Z"
-        stroke="#ffffff"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <circle cx="29.6" cy="17.2" r="3.1" stroke="#ffffff" strokeWidth="1.4" />
-      <circle cx="29.6" cy="17.2" r="1.3" stroke="#ffffff" strokeWidth="1.3" />
-    </svg>
-  );
-}
-
-function SuspensionCoilIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 48 48"
-      fill="none"
-      className={`${className} drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]`}
-      aria-hidden="true"
-    >
-      {/* Top mounting eyelet */}
-      <circle cx="24" cy="8.2" r="2.1" stroke="#ffffff" strokeWidth="1.5" />
-      {/* Top hat & upper spring perch */}
-      <rect x="20" y="10.8" width="8" height="2.2" rx="0.6" stroke="#ffffff" strokeWidth="1.5" />
-      <rect x="17.5" y="13" width="13" height="2.2" rx="0.6" stroke="#ffffff" strokeWidth="1.5" />
-      {/* Central threaded damper shaft & body */}
-      <path d="M22.3 15.2V34.6M25.7 15.2V34.6" stroke="#ffffff" strokeWidth="1.4" />
-      {/* Helical coil spring wraps */}
-      <path
-        d="M19 16.8L29.5 19.4M29.5 19.4L18.5 22M18.5 22L29.5 24.6M29.5 24.6L18.5 27.2M18.5 27.2L29.5 29.8M29.5 29.8L19 32.4"
-        stroke="#ffffff"
-        strokeWidth="1.55"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Lower collar perch & bottom mounting eyelet */}
-      <rect x="19.5" y="34.6" width="9" height="2.2" rx="0.6" stroke="#ffffff" strokeWidth="1.5" />
-      <path d="M24 36.8V38.6" stroke="#ffffff" strokeWidth="1.5" />
-      <circle cx="24" cy="40.7" r="2.1" stroke="#ffffff" strokeWidth="1.5" />
-    </svg>
-  );
-}
-
-function CogBalanceIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 48 48"
-      fill="none"
-      className={`${className} drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]`}
-      aria-hidden="true"
-    >
-      {/* Front-view car silhouette outline */}
-      <path
-        d="M9.5 21.5L12 15.2H26L28.5 21.5"
-        stroke="#ffffff"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M11.4 20.6L13.2 16.5H24.8L26.6 20.6H11.4Z"
-        stroke="#ffffff"
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-      />
-      {/* Hood, grille, headlights & bumper */}
-      <rect x="7.5" y="21.5" width="23" height="7.5" rx="1.2" stroke="#ffffff" strokeWidth="1.5" />
-      <rect x="9" y="23.3" width="3.8" height="2.2" rx="0.4" stroke="#ffffff" strokeWidth="1.35" />
-      <rect x="25.2" y="23.3" width="3.8" height="2.2" rx="0.4" stroke="#ffffff" strokeWidth="1.35" />
-      <rect x="14.5" y="23.3" width="9" height="3.2" rx="0.5" stroke="#ffffff" strokeWidth="1.35" />
-      <path d="M7.5 27.2H29.5" stroke="#ffffff" strokeWidth="1.25" opacity="0.85" />
-      {/* Side mirrors */}
-      <path d="M9.5 20.2H7.2M28.5 20.2H30.8" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-      {/* Front wheels */}
-      <path d="M8.8 29V32.4H13V29M25 29V32.4H29.2V29" stroke="#ffffff" strokeWidth="1.5" strokeLinejoin="round" />
-
-      {/* Clean vertical double-headed height / COG arrow beside car */}
-      <path
-        d="M36.5 14.5V32.5M33.5 18L36.5 14.5L39.5 18M33.5 29L36.5 32.5L39.5 29"
-        stroke="#ffffff"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function WheelGripDiagram({
-  frontGrip,
-  rearGrip,
-}: {
-  frontGrip: number;
-  rearGrip: number;
-}) {
-  return (
-    <div className="mt-2 flex flex-col items-end gap-1 select-none">
-      {/* Front Axle */}
-      <div className="flex items-center gap-1.5">
-        <span className="font-display text-[11px] sm:text-xs font-extrabold tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)]">
-          {frontGrip}%
-        </span>
-        <svg viewBox="0 0 44 20" fill="none" className="h-5 w-11 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]" aria-hidden="true">
-          <rect x="3" y="2" width="7" height="16" rx="1.5" stroke="#ffffff" strokeWidth="2" />
-          <rect x="34" y="2" width="7" height="16" rx="1.5" stroke="#ffffff" strokeWidth="2" />
-          <path d="M10 10H34M22 10V19" stroke="#ffffff" strokeWidth="2" />
-          <circle cx="22" cy="10" r="2.6" fill="#ffffff" />
-        </svg>
-        <span className="font-display text-[11px] sm:text-xs font-extrabold tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)]">
-          {frontGrip}%
-        </span>
-      </div>
-      {/* Rear Axle */}
-      <div className="flex items-center gap-1.5">
-        <span className="font-display text-[11px] sm:text-xs font-extrabold tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)]">
-          {rearGrip}%
-        </span>
-        <svg viewBox="0 0 44 22" fill="none" className="h-5 w-11 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]" aria-hidden="true">
-          <rect x="3" y="3" width="7" height="16" rx="1.5" stroke="#ffffff" strokeWidth="2" />
-          <rect x="34" y="3" width="7" height="16" rx="1.5" stroke="#ffffff" strokeWidth="2" />
-          <path d="M10 11H34M22 2V11" stroke="#ffffff" strokeWidth="2" />
-          <circle cx="22" cy="11" r="2.6" fill="#ffffff" />
-        </svg>
-        <span className="font-display text-[11px] sm:text-xs font-extrabold tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)]">
-          {rearGrip}%
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   mode,
   carUpgradePhase,
@@ -386,6 +162,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
 
   // Car Upgrade screen state
   const [activeUpgradeTab, setActiveUpgradeTab] = useState<UpgradeTabId | null>(null);
+  const [highlightedCategory, setHighlightedCategory] = useState<GarageCategory>('TUNING');
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
 
   const catalogCars = getCatalogVehicles();
@@ -1153,16 +930,18 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               : 'pointer-events-none opacity-0 duration-150'
           }`}
         >
-          {/* Mid-Left Gear/Stage Circle & Exhaust Speaker Toggle (hidden while full-screen tuning cards are open) */}
+          {/* Mid-Left Floating Circular Indicator & Audio Toggle (hidden while full-screen tuning cards are open) */}
           {activeUpgradeTab !== 'tuning' && (
             <div
               className={`${
                 upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-              } fixed left-4 sm:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-3`}
+              } fixed left-4 sm:left-6 top-1/2 -translate-y-1/2 z-20 flex items-center gap-3`}
             >
-              <div className="flex flex-col items-center gap-0.5">
-                <ChevronUp className="h-4 w-4 text-white stroke-[2.6] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]" />
-                <div className="flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border-[1.75px] border-white bg-transparent font-display text-lg font-bold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
+              <div className="flex flex-col items-center gap-1">
+                <span className="text-white/90 text-xs font-bold leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                  ^
+                </span>
+                <div className="w-11 h-11 rounded-full border-2 border-white/85 flex items-center justify-center text-white font-bold text-lg bg-black/20 backdrop-blur-[2px]">
                   {(upg?.engineStage ?? 0) + 1}
                 </div>
               </div>
@@ -1171,83 +950,108 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 type="button"
                 onClick={handleToggleUpgradeAudio}
                 aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
-                className="relative flex h-11 w-11 items-center justify-center text-white transition-transform hover:scale-110 active:scale-95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                className="p-2 text-white hover:text-emerald-400 transition-colors drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
               >
                 {!engineMuted ? (
                   <>
-                    <Volume2 className="h-8 w-8 stroke-[1.9]" />
-                    <Check className="absolute -bottom-0.5 -right-0.5 h-4 w-4 text-emerald-400 stroke-[3]" />
+                    <svg viewBox="0 0 24 24" className="w-7 h-7" fill="currentColor" aria-hidden="true">
+                      <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
+                    </svg>
+                    <span className="block w-2 h-2 rounded-full bg-emerald-400 mx-auto -mt-1 shadow-[0_0_8px_#34d399]" />
                   </>
                 ) : (
-                  <VolumeX className="h-8 w-8 stroke-[1.9] text-white/75" />
+                  <svg viewBox="0 0 24 24" className="w-7 h-7 text-white/65" fill="currentColor" aria-hidden="true">
+                    <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
+                  </svg>
                 )}
               </button>
             </div>
           )}
 
-          {/* Top-Right Crisp White Spec Readouts directly over the garage scene (hidden when tuning specs panel is active) */}
+          {/* Right-Side Sleek Translucent VEHICLE SPECIFICATIONS Panel (hidden when tuning specs panel is active) */}
           {activeUpgradeTab !== 'tuning' && (
             <aside
-              aria-label="Vehicle upgrade specifications"
-              className="pointer-events-none fixed top-12 sm:top-14 right-3 sm:right-5 z-20 text-right [text-shadow:0_1px_3px_rgba(0,0,0,0.98),0_0_6px_rgba(0,0,0,0.8)]"
+              aria-label="Vehicle specifications"
+              className={`${
+                upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
+              } fixed top-12 sm:top-14 right-3 sm:right-5 z-20 w-56 sm:w-64 rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/15 p-3.5 text-white shadow-2xl [@media(max-height:540px)]:scale-90 origin-top-right`}
             >
+              <h2 className="text-[11px] font-extrabold tracking-wider uppercase text-white border-b border-white/15 pb-1.5 mb-2 text-center">
+                VEHICLE SPECIFICATIONS
+              </h2>
+
               {eff ? (
                 <>
-                  <dl className="space-y-0.5 font-display text-[11px] sm:text-xs font-bold uppercase tracking-wider tabular-nums leading-tight text-white">
-                    <div>
-                      <span className="text-white/90">HP: </span>
-                      <span className="font-extrabold text-white">{eff.horsepower}HP ({eff.maxRpm})</span>
+                  <dl className="space-y-1 text-[11px] font-bold uppercase tracking-wide text-right tabular-nums">
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">HP:</dt>
+                      <dd className="text-amber-300">
+                        {eff.horsepower}HP ({eff.maxRpm})
+                      </dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">TORQUE: </span>
-                      <span className="font-extrabold text-white">{eff.torqueNm}NM (2650-5500)</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">TORQUE:</dt>
+                      <dd className="text-amber-300">
+                        {eff.torqueNm}NM (2650-5500)
+                      </dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">MAX RPM: </span>
-                      <span className="font-extrabold text-white">{eff.maxRpm}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">MAX RPM:</dt>
+                      <dd className="text-white">{eff.maxRpm}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">TYRE: </span>
-                      <span className="font-extrabold text-white">{eff.tyreType}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">TYRE:</dt>
+                      <dd className="text-white">{eff.tyreType}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">GEARS: </span>
-                      <span className="font-extrabold text-white">{eff.gears}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">GEARS:</dt>
+                      <dd className="text-white">{eff.gears}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">DC: </span>
-                      <span className="font-extrabold text-white">{eff.dragCoeff}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">DC:</dt>
+                      <dd className="text-white">{eff.dragCoeff}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">DRIVING WHEEL: </span>
-                      <span className="font-extrabold text-white">{eff.drivetrain}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">DRIVING WHEEL:</dt>
+                      <dd className="text-white">{eff.drivetrain}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">BRAKE: </span>
-                      <span className="font-extrabold text-white">{eff.brakeForce}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">BRAKE:</dt>
+                      <dd className="text-white">{eff.brakeForce}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">SHIFT TIME: </span>
-                      <span className="font-extrabold text-white">{eff.shiftTimeSec.toFixed(2)}S</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">SHIFT TIME:</dt>
+                      <dd className="text-white">{eff.shiftTimeSec.toFixed(2)}S</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">ASPIRATION: </span>
-                      <span className="font-extrabold text-white">{eff.aspiration}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">ASPIRATION:</dt>
+                      <dd className="text-white">{eff.aspiration}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">CLASS: </span>
-                      <span className="font-extrabold text-white">{eff.vehicleClass}</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">CLASS:</dt>
+                      <dd className="text-white">{eff.vehicleClass}</dd>
                     </div>
-                    <div>
-                      <span className="text-white/90">MILEAGE: </span>
-                      <span className="font-extrabold text-white">{eff.mileageKm.toFixed(1)} KM</span>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-300">MILEAGE:</dt>
+                      <dd className="text-white">{eff.mileageKm.toFixed(1)} KM</dd>
                     </div>
                   </dl>
 
-                  <WheelGripDiagram frontGrip={eff.frontGrip} rearGrip={eff.rearGrip} />
+                  <div className="mt-2.5 pt-2 border-t border-white/10 space-y-1.5 text-[10px] font-bold tabular-nums">
+                    <div className="flex items-center justify-between text-white">
+                      <span>{eff.frontGrip}%</span>
+                      <span className="text-slate-300 tracking-widest">H━H</span>
+                      <span>{eff.frontGrip}%</span>
+                    </div>
+                    <div className="flex items-center justify-between text-white">
+                      <span>{eff.rearGrip}%</span>
+                      <span className="text-emerald-400 tracking-widest">H━H</span>
+                      <span>{eff.rearGrip}%</span>
+                    </div>
+                  </div>
                 </>
               ) : (
-                <p className="font-display text-xs font-bold uppercase text-white">
+                <p className="text-center text-xs font-bold uppercase text-white/80">
                   No vehicle selected
                 </p>
               )}
@@ -1918,9 +1722,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </>
           )}
 
-          {/* Bottom 5 Thin-Line Upgrade Category Icons directly over the garage floor matching reference */}
+          {/* Bottom 5 Floating Thin-Line Upgrade Category Buttons directly over the open garage floor (NO black dashboard box) */}
           {activeUpgradeTab !== 'tuning' ? (
-            <div className="pointer-events-none fixed inset-x-0 bottom-2.5 sm:bottom-4 z-20 flex flex-col items-center">
+            <div className="pointer-events-none fixed inset-x-0 bottom-3 sm:bottom-5 z-20 flex flex-col items-center px-4 sm:px-6">
               {garageNotice && (
                 <div className="mb-2 rounded-sm border border-white/40 bg-slate-950/60 px-3 py-1 text-[11px] font-semibold text-white shadow">
                   {garageNotice}
@@ -1931,23 +1735,26 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 aria-label="Car upgrade categories"
                 className={`${
                   upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-                } flex w-full max-w-3xl items-center justify-around px-3 sm:px-8`}
+                } w-full max-w-4xl mx-auto flex items-end justify-around`}
               >
                 {(
                   [
-                    { id: 'exterior', label: 'EXTERIOR', icon: ExteriorSprayIcon },
-                    { id: 'tuning', label: 'TUNING', icon: EngineTuningIcon },
-                    { id: 'gearbox', label: 'GEARBOX', icon: GearboxDualIcon },
-                    { id: 'suspension', label: 'SUSPENSION', icon: SuspensionCoilIcon },
-                    { id: 'cog', label: 'COG', icon: CogBalanceIcon },
+                    { id: 'exterior', category: 'EXTERIOR' },
+                    { id: 'tuning', category: 'TUNING' },
+                    { id: 'gearbox', category: 'GEARBOX' },
+                    { id: 'suspension', category: 'SUSPENSION' },
+                    { id: 'cog', category: 'COG' },
                   ] as const
-                ).map(({ id, label, icon: Icon }) => {
-                  const active = activeUpgradeTab === id;
+                ).map(({ id, category }) => {
+                  const isActive = activeUpgradeTab
+                    ? activeUpgradeTab === id
+                    : highlightedCategory === category;
                   return (
                     <button
-                      key={id}
+                      key={category}
                       type="button"
                       onClick={() => {
+                        setHighlightedCategory(category);
                         if (id === 'exterior') {
                           setActiveUpgradeTab(null);
                           onOpenExteriorWorkshop();
@@ -1955,17 +1762,18 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                         }
                         setActiveUpgradeTab((cur) => (cur === id ? null : id));
                       }}
-                      className={`flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 ${
-                        active ? 'scale-105' : ''
-                      }`}
+                      className="group relative flex flex-col items-center gap-1.5 px-2 py-1 bg-transparent border-0 outline-none cursor-pointer transition-transform active:scale-95"
                     >
-                      <Icon className="h-9 w-9 sm:h-11 sm:w-11" />
-                      <span
-                        className={`font-display text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.98)] ${
-                          active ? 'underline underline-offset-4 decoration-2' : ''
-                        }`}
-                      >
-                        {label}
+                      {isActive && (
+                        <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-20 h-3 rounded-full bg-emerald-400/45 blur-md pointer-events-none" />
+                      )}
+
+                      <span className="relative z-10 text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] group-hover:text-emerald-300 transition-colors">
+                        <CategoryDrawing category={category} />
+                      </span>
+
+                      <span className="relative z-10 text-[10px] sm:text-xs font-extrabold tracking-widest uppercase text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                        {category}
                       </span>
                     </button>
                   );
