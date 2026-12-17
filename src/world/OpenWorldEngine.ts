@@ -19,6 +19,7 @@ import {
   computeTargetCameraFov,
   computeWorkshopSideCameraDistance,
   getGarageShowcaseView,
+  getUpgradeBayCameraPreset,
   shouldReapplyGarageFraming,
 } from './cameraFraming';
 import { carAudioEngine } from './carAudioEngine';
@@ -155,6 +156,8 @@ interface CachedShowroomRig {
   exhaustRig: ExhaustFlameRig;
   hoodBone: THREE.Object3D | null;
   hoodBaseQuat: THREE.Quaternion | null;
+  hoodLocalAxis: THREE.Vector3;
+  hoodAngleSign: number;
   arrival: {
     active: boolean;
     elapsed: number;
@@ -322,9 +325,18 @@ export class OpenWorldEngine {
   private showroomHoodState: {
     bone: THREE.Object3D | null;
     baseQuat: THREE.Quaternion | null;
+    localAxis: THREE.Vector3;
+    angleSign: number;
     target: number;
     current: number;
-  } = { bone: null, baseQuat: null, target: 0, current: 0 };
+  } = {
+    bone: null,
+    baseQuat: null,
+    localAxis: new THREE.Vector3(1, 0, 0),
+    angleSign: -1,
+    target: 0,
+    current: 0,
+  };
   private showroomSteerPreviewTarget = 0;
   private showroomSteerPreviewCurrent = 0;
   private showroomUpgradeTab: string | null = null;
@@ -1038,6 +1050,12 @@ export class OpenWorldEngine {
       this.showroomRevFlameHold = 0;
       this.showroomExhaustRig?.setExhaustFx(0, 0, 0, 1, false);
     }
+    if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
+      const preset = getUpgradeBayCameraPreset(tab, this.camera.aspect);
+      _camFlyPos.set(preset.position.x, preset.position.y, preset.position.z);
+      _camFlyTarget.set(preset.target.x, preset.target.y, preset.target.z);
+      this.isFlying = true;
+    }
     this.syncShowroomTuning();
   }
 
@@ -1681,27 +1699,23 @@ export class OpenWorldEngine {
         braking,
       );
 
-      // Smoothly follow the car from outside into the middle bay (framing both the parked car and closing Door2 behind it)
-      const landscape = this.camera.aspect >= 1;
-      const finalCamX = landscape ? -173.4 : -172.0;
-      const finalCamY = landscape ? 1.56 : 1.72;
-      const finalCamZ = landscape ? 204.2 : 205.6;
-      const finalLookX = -180.0;
-      const finalLookY = landscape ? 0.92 : 0.96;
-      const finalLookZ = 197.2;
-
+      // Smoothly follow the car from outside around the left front aisle into the Front-3/4 (+Z) Upgrade Bay view
+      const preset = getUpgradeBayCameraPreset(
+        this.showroomUpgradeTab ?? 'tuning_engine',
+        this.camera.aspect,
+      );
       const followBlend = THREE.MathUtils.smoothstep(rawS, 0.0, 0.96);
-      const arcOffsetX = Math.sin(followBlend * Math.PI) * 1.4;
-      const arcOffsetZ = Math.sin(followBlend * Math.PI) * -2.0;
+      const arcOffsetX = Math.sin(followBlend * Math.PI) * -1.4;
+      const arcOffsetZ = 0;
       this.camera.position.set(
-        THREE.MathUtils.lerp(seq.startCamPos.x, finalCamX, followBlend) + arcOffsetX,
-        THREE.MathUtils.lerp(seq.startCamPos.y, finalCamY, followBlend),
-        THREE.MathUtils.lerp(seq.startCamPos.z, finalCamZ, followBlend) + arcOffsetZ,
+        THREE.MathUtils.lerp(seq.startCamPos.x, preset.position.x, followBlend) + arcOffsetX,
+        THREE.MathUtils.lerp(seq.startCamPos.y, preset.position.y, followBlend),
+        THREE.MathUtils.lerp(seq.startCamPos.z, preset.position.z, followBlend) + arcOffsetZ,
       );
       this.controls.target.set(
-        THREE.MathUtils.lerp(seq.startCamTarget.x, finalLookX, followBlend),
-        THREE.MathUtils.lerp(seq.startCamTarget.y, finalLookY, followBlend),
-        THREE.MathUtils.lerp(seq.startCamTarget.z, finalLookZ, followBlend),
+        THREE.MathUtils.lerp(seq.startCamTarget.x, preset.target.x, followBlend),
+        THREE.MathUtils.lerp(seq.startCamTarget.y, preset.target.y, followBlend),
+        THREE.MathUtils.lerp(seq.startCamTarget.z, preset.target.z, followBlend),
       );
       this.controls.update();
 
@@ -1868,7 +1882,14 @@ export class OpenWorldEngine {
     this.showroomRevHeld = false;
     this.showroomRevFlame = 0;
     this.showroomRevFlameHold = 0;
-    this.showroomHoodState = { bone: null, baseQuat: null, target: 0, current: 0 };
+    this.showroomHoodState = {
+      bone: null,
+      baseQuat: null,
+      localAxis: new THREE.Vector3(1, 0, 0),
+      angleSign: -1,
+      target: 0,
+      current: 0,
+    };
     this.showroomTuning = null;
   }
 
@@ -2090,6 +2111,8 @@ export class OpenWorldEngine {
     this.showroomHoodState = {
       bone: entry.hoodBone,
       baseQuat: entry.hoodBaseQuat,
+      localAxis: entry.hoodLocalAxis,
+      angleSign: entry.hoodAngleSign,
       target: hoodOpenNow ? 1 : 0,
       current: hoodOpenNow ? 1 : 0,
     };
@@ -2272,6 +2295,8 @@ export class OpenWorldEngine {
         steeringWheelAxis,
         hoodBone,
         hoodBaseQuat,
+        hoodLocalAxis,
+        hoodAngleSign,
       } = rigged;
 
       const showroomLightsCtrl = setupVehicleLightsController(wrapper);
@@ -2293,6 +2318,7 @@ export class OpenWorldEngine {
         wheelPaintMats: extMatSet.wheelPaintMats,
         caliperPaintMats: extMatSet.caliperPaintMats,
         windowGlassMats: extMatSet.windowGlassMats,
+        tireRubberMats: extMatSet.tireRubberMats,
         paintBoundsMin: extMatSet.paintBoundsMin,
         paintBoundsSize: extMatSet.paintBoundsSize,
       });
@@ -2515,6 +2541,8 @@ export class OpenWorldEngine {
         exhaustRig,
         hoodBone,
         hoodBaseQuat,
+        hoodLocalAxis,
+        hoodAngleSign,
         arrival: arrivalObj,
         refreshPose,
         setCustomPose,
@@ -3186,6 +3214,16 @@ export class OpenWorldEngine {
     ) {
       this.applyWorkshopCameraFraming(true);
     } else if (
+      this.carUpgradePhase !== 'idle' &&
+      !this.isUserInteracting &&
+      (majorAspectShift || forceGarageSnap)
+    ) {
+      const preset = getUpgradeBayCameraPreset(this.showroomUpgradeTab, nextAspect);
+      this.camera.position.set(preset.position.x, preset.position.y, preset.position.z);
+      this.controls.target.set(preset.target.x, preset.target.y, preset.target.z);
+      this.isFlying = false;
+      this.controls.update();
+    } else if (
       this.garageLocked &&
       !this.isUserInteracting &&
       (majorAspectShift || forceGarageSnap)
@@ -3198,6 +3236,12 @@ export class OpenWorldEngine {
       majorAspectShift
     ) {
       this.openWorldActors.resetDriveCamera(this.camera);
+    }
+
+    if (!this.isContextLost && !this.overlayVisible && this.isLoaded) {
+      const activeScene =
+        this.inExteriorWorkshop && this.workshopScene ? this.workshopScene : this.scene;
+      this.renderer.render(activeScene, this.camera);
     }
   }
 
@@ -3480,11 +3524,20 @@ export class OpenWorldEngine {
     }
 
     if (mode === 'garage' && this.showroomGroup) {
-      const alpha = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
-      this.showroomHoodState.current +=
-        (this.showroomHoodState.target - this.showroomHoodState.current) * alpha;
+      this.showroomHoodState.current = THREE.MathUtils.damp(
+        this.showroomHoodState.current,
+        this.showroomHoodState.target,
+        10.0,
+        arrivalDt,
+      );
+      if (Math.abs(this.showroomHoodState.current - this.showroomHoodState.target) < 0.002) {
+        this.showroomHoodState.current = this.showroomHoodState.target;
+      }
       if (this.showroomHoodState.bone && this.showroomHoodState.baseQuat) {
-        _tmpHoodQuat.setFromAxisAngle(_tmpAxisX, -this.showroomHoodState.current * 0.78);
+        _tmpHoodQuat.setFromAxisAngle(
+          this.showroomHoodState.localAxis,
+          this.showroomHoodState.angleSign * this.showroomHoodState.current * 0.84,
+        );
         this.showroomHoodState.bone.quaternion
           .copy(this.showroomHoodState.baseQuat)
           .multiply(_tmpHoodQuat);

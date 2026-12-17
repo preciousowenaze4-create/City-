@@ -13,7 +13,11 @@ import {
   type OtherTuningItemId,
   type VehicleUpgradeConfig,
 } from '../world/garageVehicles';
-import { getTuningPartArtworkUrl } from '../world/tuningPartArtwork';
+import {
+  getTuningPartArtworkUrl,
+  preloadAllTuningPartArtwork,
+  subscribeTuningArtworkReady,
+} from '../world/tuningPartArtwork';
 
 interface PerformanceTuningOverlayProps {
   car: GarageVehicleSpec;
@@ -122,6 +126,14 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
   );
   const [selectedOtherId, setSelectedOtherId] = useState<OtherTuningItemId>('sport' === upgrade.tyreCompound.toLowerCase() ? 'tyre_sport' : 'tyre_sport');
   const [revHeld, setRevHeld] = useState(false);
+  const [, setArtRev] = useState(0);
+
+  useEffect(() => {
+    void preloadAllTuningPartArtwork();
+    return subscribeTuningArtworkReady(() => {
+      setArtRev((n) => n + 1);
+    });
+  }, []);
 
   const stripRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -314,27 +326,27 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between">
       {/* Top Row: Compact Sound/Rev Controls (left) + Centered ENGINE | OTHER Toggle */}
-      <div className="relative flex w-full items-start justify-center px-3 pt-12 sm:pt-14">
-        <div className="pointer-events-auto absolute left-3 sm:left-5 top-12 sm:top-14 flex items-center gap-1.5">
+      <div className="relative flex w-full items-start justify-center px-3 pt-12 sm:pt-14 [@media(max-height:480px)]:pt-11">
+        <div className="pointer-events-auto absolute left-3 sm:left-5 top-12 sm:top-14 [@media(max-height:480px)]:top-11 flex items-center gap-1.5">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close tuning menu"
-            className="flex h-9 w-9 items-center justify-center rounded-[7px] border border-white/25 bg-[#10151c]/80 text-white backdrop-blur-md transition hover:bg-white/15 active:scale-95"
+            className="flex h-9 w-9 [@media(max-height:480px)]:h-7 [@media(max-height:480px)]:w-7 items-center justify-center rounded-[7px] border border-white/25 bg-[#10151c]/88 text-white transition hover:bg-white/15 active:scale-95"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4 [@media(max-height:480px)]:h-3.5 [@media(max-height:480px)]:w-3.5" />
           </button>
 
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
-            className="flex h-9 w-9 items-center justify-center rounded-[7px] border border-white/25 bg-[#10151c]/80 text-white backdrop-blur-md transition hover:bg-white/15 active:scale-95"
+            className="flex h-9 w-9 [@media(max-height:480px)]:h-7 [@media(max-height:480px)]:w-7 items-center justify-center rounded-[7px] border border-white/25 bg-[#10151c]/88 text-white transition hover:bg-white/15 active:scale-95"
           >
             {engineMuted ? (
-              <VolumeX className="h-4 w-4 text-white/70" />
+              <VolumeX className="h-4 w-4 [@media(max-height:480px)]:h-3.5 [@media(max-height:480px)]:w-3.5 text-white/70" />
             ) : (
-              <Volume2 className="h-4 w-4 text-[#4ade80]" />
+              <Volume2 className="h-4 w-4 [@media(max-height:480px)]:h-3.5 [@media(max-height:480px)]:w-3.5 text-[#4ade80]" />
             )}
           </button>
 
@@ -344,10 +356,10 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             onPointerUp={stopRev}
             onPointerLeave={stopRev}
             onPointerCancel={stopRev}
-            className={`flex h-9 items-center gap-1.5 rounded-[7px] border px-3 font-display text-[11px] font-extrabold uppercase tracking-wider backdrop-blur-md transition select-none ${
+            className={`flex h-9 [@media(max-height:480px)]:h-7 items-center gap-1.5 rounded-[7px] border px-3 [@media(max-height:480px)]:px-2 font-display text-[11px] [@media(max-height:480px)]:text-[10px] font-extrabold uppercase tracking-wider transition select-none ${
               revHeld
                 ? 'border-[#4ade80] bg-[#4ade80] text-[#051b0e] shadow-[0_0_16px_rgba(74,222,128,0.55)]'
-                : 'border-white/25 bg-[#10151c]/80 text-white hover:border-[#4ade80]/60'
+                : 'border-white/25 bg-[#10151c]/88 text-white hover:border-[#4ade80]/60'
             }`}
           >
             <Flame className={`h-3.5 w-3.5 ${revHeld ? 'text-[#051b0e]' : 'text-[#f97316]'}`} />
@@ -359,14 +371,14 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
         <div
           role="tablist"
           aria-label="Tuning category"
-          className="pointer-events-auto inline-flex items-center rounded-[9px] border border-white/25 bg-[#10151c]/75 p-1 backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.45)]"
+          className="pointer-events-auto inline-flex items-center rounded-[9px] border border-white/25 bg-[#10151c]/88 p-1 [@media(max-height:480px)]:p-0.5 shadow-[0_6px_24px_rgba(0,0,0,0.45)]"
         >
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'engine'}
             onClick={() => setSubTab('engine')}
-            className={`min-w-[104px] sm:min-w-[144px] h-8 sm:h-9 rounded-[6px] px-4 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider transition-all whitespace-nowrap ${
+            className={`min-w-[104px] sm:min-w-[144px] [@media(max-height:480px)]:min-w-[96px] h-8 sm:h-9 [@media(max-height:480px)]:h-7 rounded-[6px] px-4 [@media(max-height:480px)]:px-3 font-display text-xs sm:text-sm [@media(max-height:480px)]:text-[11px] font-extrabold uppercase tracking-wider transition-all whitespace-nowrap ${
               subTab === 'engine'
                 ? 'bg-[#4ade80] text-[#051b0e] shadow-[0_0_18px_rgba(74,222,128,0.48)]'
                 : 'bg-transparent text-white hover:bg-white/10'
@@ -379,7 +391,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             role="tab"
             aria-selected={subTab === 'other'}
             onClick={() => setSubTab('other')}
-            className={`min-w-[104px] sm:min-w-[144px] h-8 sm:h-9 rounded-[6px] px-4 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider transition-all whitespace-nowrap ${
+            className={`min-w-[104px] sm:min-w-[144px] [@media(max-height:480px)]:min-w-[96px] h-8 sm:h-9 [@media(max-height:480px)]:h-7 rounded-[6px] px-4 [@media(max-height:480px)]:px-3 font-display text-xs sm:text-sm [@media(max-height:480px)]:text-[11px] font-extrabold uppercase tracking-wider transition-all whitespace-nowrap ${
               subTab === 'other'
                 ? 'bg-[#4ade80] text-[#051b0e] shadow-[0_0_18px_rgba(74,222,128,0.48)]'
                 : 'bg-transparent text-white hover:bg-white/10'
@@ -391,14 +403,14 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
       </div>
 
       {/* Bottom Half: Horizontal Card Carousel + Right Specifications Panel + RESET / BUY / EQUIP */}
-      <div className="flex w-full flex-col items-center px-2 sm:px-5 pb-2.5 sm:pb-4">
-        <div className="flex w-full max-w-[1320px] items-end justify-center gap-2 sm:gap-3.5">
+      <div className="flex w-full flex-col items-center px-2 sm:px-5 pb-2.5 sm:pb-4 [@media(max-height:480px)]:pb-1.5">
+        <div className="flex w-full max-w-[1320px] items-end justify-center gap-2 sm:gap-3.5 [@media(max-height:480px)]:gap-2">
           {/* Left/Center Column: Portrait Cards + Synced Scrollbar Track */}
           <div className="min-w-0 flex-1 flex flex-col items-center">
             <div
               ref={stripRef}
               onScroll={updateScrollThumb}
-              className="pointer-events-auto flex w-full items-stretch gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar px-1 py-1"
+              className="pointer-events-auto flex w-full items-stretch gap-2 sm:gap-2.5 [@media(max-height:480px)]:gap-1.5 overflow-x-auto no-scrollbar px-1 py-1 [@media(max-height:480px)]:py-0.5"
             >
               {subTab === 'engine'
                 ? ENGINE_SWAP_CATALOG.map((item) => {
@@ -410,36 +422,38 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedEngineId(item.id)}
-                        className={`relative flex h-[142px] sm:h-[168px] w-[96px] sm:w-[114px] shrink-0 flex-col justify-between overflow-hidden rounded-[8px] bg-[#10151c]/80 backdrop-blur-md transition-all select-none ${
+                        className={`relative flex h-[142px] sm:h-[168px] [@media(max-height:480px)]:h-[96px] w-[96px] sm:w-[114px] [@media(max-height:480px)]:w-[78px] shrink-0 flex-col justify-between overflow-hidden rounded-[8px] bg-[#10151c]/86 transition-all select-none ${
                           selected
                             ? 'border-[2px] border-[#4ade80] shadow-[0_0_18px_rgba(74,222,128,0.45)]'
                             : 'border border-white/25 hover:border-white/50'
                         }`}
                       >
-                        <div className="flex min-h-[34px] sm:min-h-[38px] w-full flex-col items-center justify-center px-1.5 pt-1.5 text-center">
-                          <span className="block font-display text-[11px] sm:text-[12px] font-extrabold uppercase leading-tight tracking-wide text-white whitespace-nowrap">
+                        <div className="flex min-h-[34px] sm:min-h-[38px] [@media(max-height:480px)]:min-h-[24px] w-full flex-col items-center justify-center px-1.5 pt-1.5 [@media(max-height:480px)]:pt-1 text-center">
+                          <span className="block font-display text-[11px] sm:text-[12px] [@media(max-height:480px)]:text-[9.5px] font-extrabold uppercase leading-tight tracking-wide text-white whitespace-nowrap">
                             {item.titleTop}
                           </span>
-                          <span className="block font-display text-[9px] sm:text-[10px] font-bold uppercase leading-tight tracking-wider text-white/85 whitespace-nowrap">
+                          <span className="block font-display text-[9px] sm:text-[10px] [@media(max-height:480px)]:text-[8px] font-bold uppercase leading-tight tracking-wider text-white/85 whitespace-nowrap">
                             {item.titleBottom}
                           </span>
                         </div>
 
-                        <div className="flex min-h-0 flex-1 items-center justify-center px-1.5 py-0.5">
-                          <img
-                            src={artUrl}
-                            alt={`${item.titleTop} ${item.titleBottom}`}
-                            draggable={false}
-                            className="max-h-full max-w-full object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
-                          />
+                        <div className="flex min-h-0 flex-1 items-center justify-center px-1.5 py-0.5 [@media(max-height:480px)]:px-1">
+                          {artUrl && (
+                            <img
+                              src={artUrl}
+                              alt={`${item.titleTop} ${item.titleBottom}`}
+                              draggable={false}
+                              className="max-h-full max-w-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.72)]"
+                            />
+                          )}
                         </div>
 
                         {installed ? (
-                          <div className="flex h-[27px] sm:h-[31px] w-full items-center justify-center border-t border-[#fde047] bg-[#facc15] font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#0f172a]">
+                          <div className="flex h-[27px] sm:h-[31px] [@media(max-height:480px)]:h-[20px] w-full items-center justify-center border-t border-[#fde047] bg-[#facc15] font-display text-[10px] sm:text-[11px] [@media(max-height:480px)]:text-[9px] font-extrabold uppercase tracking-wider text-[#0f172a]">
                             INSTALLED
                           </div>
                         ) : (
-                          <div className="flex h-[27px] sm:h-[31px] w-full items-center justify-center border-t border-white/15 bg-[#0b0f14]/88">
+                          <div className="flex h-[27px] sm:h-[31px] [@media(max-height:480px)]:h-[20px] w-full items-center justify-center border-t border-white/15 bg-[#0b0f14]/92">
                             <NairaZeroBadge />
                           </div>
                         )}
@@ -455,38 +469,40 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedOtherId(item.id)}
-                        className={`relative flex h-[142px] sm:h-[168px] w-[96px] sm:w-[114px] shrink-0 flex-col justify-between overflow-hidden rounded-[8px] bg-[#10151c]/80 backdrop-blur-md transition-all select-none ${
+                        className={`relative flex h-[142px] sm:h-[168px] [@media(max-height:480px)]:h-[96px] w-[96px] sm:w-[114px] [@media(max-height:480px)]:w-[78px] shrink-0 flex-col justify-between overflow-hidden rounded-[8px] bg-[#10151c]/86 transition-all select-none ${
                           selected
                             ? 'border-[2px] border-[#4ade80] shadow-[0_0_18px_rgba(74,222,128,0.45)]'
                             : 'border border-white/25 hover:border-white/50'
                         }`}
                       >
-                        <div className="flex min-h-[34px] sm:min-h-[38px] w-full flex-col items-center justify-center px-1.5 pt-1.5 text-center">
-                          <span className="block font-display text-[11px] sm:text-[12px] font-extrabold uppercase leading-tight tracking-wide text-white whitespace-nowrap">
+                        <div className="flex min-h-[34px] sm:min-h-[38px] [@media(max-height:480px)]:min-h-[24px] w-full flex-col items-center justify-center px-1.5 pt-1.5 [@media(max-height:480px)]:pt-1 text-center">
+                          <span className="block font-display text-[11px] sm:text-[12px] [@media(max-height:480px)]:text-[9.5px] font-extrabold uppercase leading-tight tracking-wide text-white whitespace-nowrap">
                             {item.titleTop}
                           </span>
                           {item.titleBottom && (
-                            <span className="block font-display text-[9px] sm:text-[10px] font-bold uppercase leading-tight tracking-wider text-white/85 whitespace-nowrap">
+                            <span className="block font-display text-[9px] sm:text-[10px] [@media(max-height:480px)]:text-[8px] font-bold uppercase leading-tight tracking-wider text-white/85 whitespace-nowrap">
                               {item.titleBottom}
                             </span>
                           )}
                         </div>
 
-                        <div className="flex min-h-0 flex-1 items-center justify-center px-1.5 py-0.5">
-                          <img
-                            src={artUrl}
-                            alt={`${item.titleTop} ${item.titleBottom}`.trim()}
-                            draggable={false}
-                            className="max-h-full max-w-full object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
-                          />
+                        <div className="flex min-h-0 flex-1 items-center justify-center px-1.5 py-0.5 [@media(max-height:480px)]:px-1">
+                          {artUrl && (
+                            <img
+                              src={artUrl}
+                              alt={`${item.titleTop} ${item.titleBottom}`.trim()}
+                              draggable={false}
+                              className="max-h-full max-w-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.72)]"
+                            />
+                          )}
                         </div>
 
                         {installed ? (
-                          <div className="flex h-[27px] sm:h-[31px] w-full items-center justify-center border-t border-[#fde047] bg-[#facc15] font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#0f172a]">
+                          <div className="flex h-[27px] sm:h-[31px] [@media(max-height:480px)]:h-[20px] w-full items-center justify-center border-t border-[#fde047] bg-[#facc15] font-display text-[10px] sm:text-[11px] [@media(max-height:480px)]:text-[9px] font-extrabold uppercase tracking-wider text-[#0f172a]">
                             INSTALLED
                           </div>
                         ) : (
-                          <div className="flex h-[27px] sm:h-[31px] w-full items-center justify-center border-t border-white/15 bg-[#0b0f14]/88">
+                          <div className="flex h-[27px] sm:h-[31px] [@media(max-height:480px)]:h-[20px] w-full items-center justify-center border-t border-white/15 bg-[#0b0f14]/92">
                             <NairaZeroBadge />
                           </div>
                         )}
@@ -496,14 +512,14 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             </div>
 
             {/* Horizontal Slider Bar Track beneath the cards */}
-            <div className="pointer-events-auto mt-1.5 w-full px-1">
+            <div className="pointer-events-auto mt-1.5 [@media(max-height:480px)]:mt-1 w-full px-1">
               <div
                 ref={trackRef}
                 onPointerDown={(e) => {
                   draggingTrackRef.current = true;
                   scrollStripFromTrackPointer(e.clientX);
                 }}
-                className="relative h-[7px] w-full cursor-pointer rounded-full border border-white/20 bg-[#0d1117]/80"
+                className="relative h-[7px] [@media(max-height:480px)]:h-[5px] w-full cursor-pointer rounded-full border border-white/20 bg-[#0d1117]/88"
               >
                 <div
                   className="absolute top-[1px] bottom-[1px] rounded-full bg-white/80 shadow-sm transition-[left,width] duration-75"
@@ -519,20 +535,20 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
           {/* Right Specifications Panel matching Reference Images 1 & 2 */}
           <aside
             aria-label={subTab === 'engine' ? 'Engine specifications' : 'Performance specifications'}
-            className="pointer-events-auto w-[198px] sm:w-[244px] shrink-0 rounded-[8px] border border-white/25 bg-[#10151c]/84 p-2 sm:p-2.5 text-white backdrop-blur-md shadow-2xl"
+            className="pointer-events-auto w-[198px] sm:w-[244px] [@media(max-height:480px)]:w-[168px] shrink-0 rounded-[8px] border border-white/25 bg-[#10151c]/88 p-2 sm:p-2.5 [@media(max-height:480px)]:p-1.5 text-white shadow-2xl"
           >
-            <h3 className="border-b border-white/15 pb-1 mb-1.5 font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-white whitespace-nowrap">
+            <h3 className="border-b border-white/15 pb-1 [@media(max-height:480px)]:pb-0.5 mb-1.5 [@media(max-height:480px)]:mb-1 font-display text-[10px] sm:text-[11px] [@media(max-height:480px)]:text-[9px] font-extrabold uppercase tracking-wider text-white whitespace-nowrap">
               {subTab === 'engine' ? 'ENGINE SPECIFICATIONS' : 'PERFORMANCE SPECIFICATIONS'}
             </h3>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 [@media(max-height:480px)]:space-y-0.5">
               {specRows.map((row) => (
                 <div key={row.label}>
-                  <div className="truncate font-display text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-white tabular-nums">
+                  <div className="truncate font-display text-[9px] sm:text-[10px] [@media(max-height:480px)]:text-[8px] font-bold uppercase tracking-wide text-white tabular-nums">
                     <span className="text-white/75">{row.label}: </span>
                     <span>{row.value}</span>
                   </div>
-                  <div className="mt-0.5 h-[3px] w-full overflow-hidden rounded-full bg-white/15">
+                  <div className="mt-0.5 [@media(max-height:480px)]:mt-[1px] h-[3px] [@media(max-height:480px)]:h-[2px] w-full overflow-hidden rounded-full bg-white/15">
                     <div
                       className="h-full rounded-full bg-[#4ade80] transition-all duration-200"
                       style={{ width: `${Math.round(row.pct * 100)}%` }}
@@ -543,11 +559,13 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             </div>
 
             {subTab === 'engine' && (
-              <div className="mt-2 flex items-center gap-2 border-t border-white/15 pt-1.5">
-                <ExhaustMufflerIcon className="h-6 w-6 shrink-0 text-white/85" />
-                <div className="min-w-0 font-display text-[9px] font-bold uppercase leading-tight tracking-wide">
+              <div className="mt-2 [@media(max-height:480px)]:mt-1 flex items-center gap-2 [@media(max-height:480px)]:gap-1.5 border-t border-white/15 pt-1.5 [@media(max-height:480px)]:pt-1">
+                <ExhaustMufflerIcon className="h-6 w-6 [@media(max-height:480px)]:h-4 [@media(max-height:480px)]:w-4 shrink-0 text-white/85" />
+                <div className="min-w-0 font-display text-[9px] [@media(max-height:480px)]:text-[7.5px] font-bold uppercase leading-tight tracking-wide">
                   <span className="block text-white/65 whitespace-nowrap">DYNAMIC EXHAUST:</span>
-                  <span className="block truncate text-white">{previewEff.dynamicExhaustDesc}</span>
+                  <span className="block line-clamp-2 whitespace-normal text-white">
+                    {previewEff.dynamicExhaustDesc}
+                  </span>
                 </div>
               </div>
             )}
@@ -555,11 +573,11 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
         </div>
 
         {/* Bottom Action Buttons: RESET + BUY / EQUIP */}
-        <div className="pointer-events-auto mt-2 sm:mt-2.5 flex items-center justify-center gap-3 sm:gap-4">
+        <div className="pointer-events-auto mt-2 sm:mt-2.5 [@media(max-height:480px)]:mt-1 flex items-center justify-center gap-3 sm:gap-4">
           <button
             type="button"
             onClick={handleResetTab}
-            className="flex h-9 sm:h-10 min-w-[116px] sm:min-w-[144px] items-center justify-center gap-1.5 rounded-[7px] border border-white/30 bg-[#1e242d]/85 px-5 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white backdrop-blur-md transition hover:bg-[#2a323e] active:scale-95"
+            className="flex h-9 sm:h-10 [@media(max-height:480px)]:h-7 min-w-[116px] sm:min-w-[144px] [@media(max-height:480px)]:min-w-[100px] items-center justify-center gap-1.5 rounded-[7px] border border-white/30 bg-[#1e242d]/90 px-5 [@media(max-height:480px)]:px-3.5 font-display text-xs sm:text-sm [@media(max-height:480px)]:text-[11px] font-extrabold uppercase tracking-wider text-white transition hover:bg-[#2a323e] active:scale-95"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>RESET</span>
@@ -568,7 +586,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
           <button
             type="button"
             onClick={handleEquipSelected}
-            className="flex h-9 sm:h-10 min-w-[136px] sm:min-w-[168px] items-center justify-center rounded-[7px] bg-[#4ade80] px-6 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#051b0e] shadow-[0_0_20px_rgba(74,222,128,0.45)] transition hover:brightness-105 active:scale-95"
+            className="flex h-9 sm:h-10 [@media(max-height:480px)]:h-7 min-w-[136px] sm:min-w-[168px] [@media(max-height:480px)]:min-w-[116px] items-center justify-center rounded-[7px] bg-[#4ade80] px-6 [@media(max-height:480px)]:px-4 font-display text-xs sm:text-sm [@media(max-height:480px)]:text-[11px] font-extrabold uppercase tracking-wider text-[#051b0e] shadow-[0_0_20px_rgba(74,222,128,0.45)] transition hover:brightness-105 active:scale-95"
           >
             {isSelectedInstalled ? 'INSTALLED' : 'BUY / EQUIP'}
           </button>

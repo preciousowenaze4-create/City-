@@ -6,6 +6,7 @@ import {
   DEFAULT_CHASE_PITCH_RAD,
   getDefaultChaseDistance,
   getGarageShowcaseView,
+  getUpgradeBayCameraPreset,
   isLandscapeAspect,
   shouldReapplyGarageFraming,
 } from './cameraFraming';
@@ -53,6 +54,21 @@ test('shouldReapplyGarageFraming detects portrait <-> landscape switches cleanly
   assert.equal(shouldReapplyGarageFraming(390 / 844, 844 / 390), true);
   assert.equal(shouldReapplyGarageFraming(844 / 390, 390 / 844), true);
   assert.equal(shouldReapplyGarageFraming(16 / 9, 16 / 10), false);
+});
+
+test('upgrade bay camera frames front-3/4 (+Z) open hood & car cleanly above bottom tuning cards', () => {
+  const engineCam = getUpgradeBayCameraPreset('tuning_engine', 1280 / 800);
+  assert.ok(engineCam.position.z > 202.0, 'engine bay camera sits on front +Z side of car');
+  assert.ok(engineCam.position.y >= 1.9, 'engine bay camera is elevated above open hood');
+  assert.ok(engineCam.target.y <= 0.55, 'low target.y keeps car positioned above bottom cards');
+  assert.ok(engineCam.target.z > 199.6, 'engine bay target shifts forward into open engine bay');
+
+  const otherCam = getUpgradeBayCameraPreset('tuning_other', 844 / 390);
+  assert.ok(otherCam.position.z > 202.0, 'other tuning camera sits on front +Z side of car');
+  assert.ok(otherCam.target.y <= 0.50, 'low target.y keeps car clear of compact mobile landscape cards');
+
+  const portraitCam = getUpgradeBayCameraPreset('tuning_engine', 390 / 844);
+  assert.ok(portraitCam.position.z > engineCam.position.z, 'portrait steps back to fit car width');
 });
 
 test('play chase camera clears entire rear of car and asphalt ground in portrait & landscape', () => {
@@ -150,4 +166,5 @@ test('clusterExhaustBins extracts real exhaust pipe barrel tips from vertex clus
     assert.ok(c.zInner < c.zRim, 'zInner is anchored inside the tailpipe barrel');
   }
 });
+
 

@@ -277,58 +277,194 @@ export function getWheelThumbnailUrl(spec: WheelSpec): string {
 // REAL 3D WHEEL / RIM / TIRE GEOMETRY BUILDER
 // ============================================================================
 
-let sharedTireTexture: THREE.CanvasTexture | null = null;
-let sharedTireBumpTexture: THREE.CanvasTexture | null = null;
+export type WheelTyreCompound = 'OFFROAD' | 'TOURING' | 'SPORT' | 'SEMI-SLICK';
+
+const compoundTireTexCache = new Map<
+  WheelTyreCompound,
+  { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }
+>();
 let sharedTireLatheGeo: THREE.LatheGeometry | null = null;
+let sharedOffroadLugGeo: THREE.BufferGeometry | null = null;
 
-function getSharedTireTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null {
+export function getCompoundTireTextures(
+  compound: WheelTyreCompound,
+): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null {
   if (typeof document === 'undefined') return null;
-  if (!sharedTireTexture || !sharedTireBumpTexture) {
-    const w = 256;
-    const h = 128;
-    const colorCanvas = document.createElement('canvas');
-    colorCanvas.width = w;
-    colorCanvas.height = h;
-    const cCtx = colorCanvas.getContext('2d');
+  const cached = compoundTireTexCache.get(compound);
+  if (cached) return cached;
 
-    const bumpCanvas = document.createElement('canvas');
-    bumpCanvas.width = w;
-    bumpCanvas.height = h;
-    const bCtx = bumpCanvas.getContext('2d');
+  const w = 256;
+  const h = 128;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = w;
+  colorCanvas.height = h;
+  const cCtx = colorCanvas.getContext('2d');
 
-    if (cCtx && bCtx) {
-      cCtx.fillStyle = '#181a1f';
-      cCtx.fillRect(0, 0, w, h);
-      bCtx.fillStyle = '#909090';
-      bCtx.fillRect(0, 0, w, h);
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = w;
+  bumpCanvas.height = h;
+  const bCtx = bumpCanvas.getContext('2d');
+  if (!cCtx || !bCtx) return null;
 
-      // Circumferential tread grooves + chevron blocks across middle band (v: 0.2..0.8)
-      cCtx.fillStyle = '#0c0e12';
-      bCtx.fillStyle = '#202020';
-      for (const y of [44, 60, 76]) {
-        cCtx.fillRect(0, y, w, 4);
-        bCtx.fillRect(0, y, w, 4);
-      }
-      for (let x = 0; x < w; x += 16) {
-        cCtx.fillRect(x, 22, 4, 84);
-        bCtx.fillRect(x, 22, 4, 84);
-      }
+  cCtx.fillStyle = compound === 'OFFROAD' ? '#2c323c' : compound === 'SEMI-SLICK' ? '#171a20' : '#22262e';
+  cCtx.fillRect(0, 0, w, h);
+  bCtx.fillStyle = compound === 'SEMI-SLICK' ? '#c2c2c2' : '#ababab';
+  bCtx.fillRect(0, 0, w, h);
 
-      sharedTireTexture = new THREE.CanvasTexture(colorCanvas);
-      sharedTireTexture.colorSpace = THREE.SRGBColorSpace;
-      sharedTireTexture.wrapS = THREE.RepeatWrapping;
-      sharedTireTexture.wrapT = THREE.ClampToEdgeWrapping;
-      sharedTireTexture.repeat.set(8, 1);
+  cCtx.fillStyle = '#07090d';
+  bCtx.fillStyle = '#121212';
 
-      sharedTireBumpTexture = new THREE.CanvasTexture(bumpCanvas);
-      sharedTireBumpTexture.wrapS = THREE.RepeatWrapping;
-      sharedTireBumpTexture.wrapT = THREE.ClampToEdgeWrapping;
-      sharedTireBumpTexture.repeat.set(8, 1);
+  if (compound === 'OFFROAD') {
+    for (let x = 0; x < w; x += 24) {
+      cCtx.fillRect(x, 10, 9, 44);
+      bCtx.fillRect(x, 10, 9, 44);
+      cCtx.fillRect((x + 12) % w, 74, 9, 44);
+      bCtx.fillRect((x + 12) % w, 74, 9, 44);
+      cCtx.fillRect((x + 6) % w, 50, 7, 28);
+      bCtx.fillRect((x + 6) % w, 50, 7, 28);
+    }
+  } else if (compound === 'SEMI-SLICK') {
+    for (const y of [44, 82]) {
+      cCtx.fillRect(0, y, w, 4);
+      bCtx.fillRect(0, y, w, 4);
+    }
+    for (let x = 0; x < w; x += 48) {
+      cCtx.fillRect(x, 22, 3, 24);
+      bCtx.fillRect(x, 22, 3, 24);
+      cCtx.fillRect((x + 24) % w, 82, 3, 24);
+      bCtx.fillRect((x + 24) % w, 82, 3, 24);
+    }
+  } else if (compound === 'SPORT') {
+    for (const y of [48, 76]) {
+      cCtx.fillRect(0, y, w, 4);
+      bCtx.fillRect(0, y, w, 4);
+    }
+    cCtx.lineWidth = 4;
+    cCtx.strokeStyle = '#090b0f';
+    bCtx.lineWidth = 4;
+    bCtx.strokeStyle = '#181818';
+    for (let x = 0; x < w; x += 22) {
+      cCtx.beginPath();
+      cCtx.moveTo(x, 18);
+      cCtx.lineTo(x + 12, 64);
+      cCtx.lineTo(x, 110);
+      cCtx.stroke();
+      bCtx.beginPath();
+      bCtx.moveTo(x, 18);
+      bCtx.lineTo(x + 12, 64);
+      bCtx.lineTo(x, 110);
+      bCtx.stroke();
+    }
+  } else {
+    // TOURING multi-rib channels
+    for (const y of [42, 60, 78]) {
+      cCtx.fillRect(0, y, w, 4);
+      bCtx.fillRect(0, y, w, 4);
+    }
+    for (let x = 0; x < w; x += 16) {
+      cCtx.fillRect(x, 22, 4, 84);
+      bCtx.fillRect(x, 22, 4, 84);
     }
   }
-  return sharedTireTexture && sharedTireBumpTexture
-    ? { map: sharedTireTexture, bumpMap: sharedTireBumpTexture }
-    : null;
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.repeat.set(compound === 'OFFROAD' ? 7 : 8, 1);
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.ClampToEdgeWrapping;
+  bumpMap.repeat.set(compound === 'OFFROAD' ? 7 : 8, 1);
+
+  const pair = { map, bumpMap };
+  compoundTireTexCache.set(compound, pair);
+  return pair;
+}
+
+/**
+ * Shared 26-tooth sculpted 3D mud-terrain block ring around unit radius (r = 0.996, spin axis +Z)
+ * so OFFROAD TYRE shows chunky 3D rubber teeth protruding cleanly across both front & rear wheels.
+ */
+export function getSharedOffroadLugGeometry(): THREE.BufferGeometry {
+  if (sharedOffroadLugGeo) return sharedOffroadLugGeo;
+
+  const teethCount = 26;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+
+  const pushBox = (
+    cx: number,
+    cy: number,
+    cz: number,
+    ang: number,
+    radH: number,
+    tangW: number,
+    axialLen: number,
+  ) => {
+    const hw = tangW * 0.5;
+    const hh = radH * 0.5;
+    const hd = axialLen * 0.5;
+
+    const unitVerts = [
+      [-hw, -hh, -hd],
+      [hw, -hh, -hd],
+      [hw, hh, -hd],
+      [-hw, hh, -hd],
+      [-hw, -hh, hd],
+      [hw, -hh, hd],
+      [hw, hh, hd],
+      [-hw, hh, hd],
+    ];
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+
+    const worldVerts = unitVerts.map(([lx, ly, lz]) => [
+      cx + lx * cosA - ly * sinA,
+      cy + lx * sinA + ly * cosA,
+      cz + lz,
+    ]);
+
+    const faces: Array<{ idx: [number, number, number, number]; n: [number, number, number] }> = [
+      { idx: [0, 3, 2, 1], n: [0, 0, -1] },
+      { idx: [4, 5, 6, 7], n: [0, 0, 1] },
+      { idx: [0, 1, 5, 4], n: [sinA, -cosA, 0] },
+      { idx: [3, 7, 6, 2], n: [-sinA, cosA, 0] },
+      { idx: [1, 2, 6, 5], n: [cosA, sinA, 0] },
+      { idx: [0, 4, 7, 3], n: [-cosA, -sinA, 0] },
+    ];
+
+    for (const f of faces) {
+      const baseV = positions.length / 3;
+      for (const vi of f.idx) {
+        const v = worldVerts[vi];
+        positions.push(v[0], v[1], v[2]);
+        normals.push(f.n[0], f.n[1], f.n[2]);
+      }
+      indices.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
+    }
+  };
+
+  for (let i = 0; i < teethCount; i++) {
+    const ang = (i / teethCount) * Math.PI * 2;
+    const alt = i % 2 === 0 ? 1 : -1;
+    const rCenter = 1.015;
+    const cx = Math.cos(ang) * rCenter;
+    const cy = Math.sin(ang) * rCenter;
+    // Prominent outer shoulder mud-terrain cleat + staggered center lug
+    pushBox(cx, cy, alt * 0.27, ang - Math.PI * 0.5, 0.078, 0.145, 0.34);
+    pushBox(cx, cy, -alt * 0.07, ang - Math.PI * 0.5, 0.068, 0.125, 0.26);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  sharedOffroadLugGeo = geo;
+  return geo;
 }
 
 function getSharedTireGeometry(): THREE.LatheGeometry {
@@ -360,6 +496,7 @@ export interface Custom3DWheelHandle {
   group: THREE.Group;
   applyScale: (wheelSize: number, rimSize: number, widthScale: number) => void;
   applyTint: (hex: string) => void;
+  applyTyreCompound: (compound: WheelTyreCompound) => void;
   dispose: () => void;
 }
 
@@ -371,6 +508,7 @@ export function buildCustom3DWheelGroup(
   spec: WheelSpec,
   baseTireRadius: number,
   baseTireWidth: number,
+  initialCompound: WheelTyreCompound = 'TOURING',
 ): Custom3DWheelHandle {
   const group = new THREE.Group();
   group.name = `CustomWheel3D_${spec.id}`;
@@ -378,15 +516,18 @@ export function buildCustom3DWheelGroup(
   const geosToDispose: THREE.BufferGeometry[] = [];
   const matsToDispose: THREE.Material[] = [];
 
-  // 1. Rubber Tire Mesh
-  const tireMaps = getSharedTireTextures();
+  // 1. Rubber Tire Mesh + Sculpted 3D Offroad Lug Ring
+  const resolveCompound = (c: WheelTyreCompound): WheelTyreCompound =>
+    spec.tread === 'offroad' ? 'OFFROAD' : c;
+  const effInitCompound = resolveCompound(initialCompound);
+  const tireMaps = getCompoundTireTextures(effInitCompound);
   const tireMat = new THREE.MeshStandardMaterial({
-    color: spec.tread === 'offroad' ? 0x1d2026 : 0x181a1f,
-    roughness: spec.tread === 'semi_slick' ? 0.68 : 0.84,
+    color: effInitCompound === 'OFFROAD' ? 0x1e2228 : 0x181a1f,
+    roughness: effInitCompound === 'SEMI-SLICK' ? 0.58 : effInitCompound === 'OFFROAD' ? 0.90 : 0.80,
     metalness: 0.04,
     map: tireMaps?.map ?? null,
     bumpMap: tireMaps?.bumpMap ?? null,
-    bumpScale: spec.tread === 'offroad' ? 0.025 : 0.012,
+    bumpScale: effInitCompound === 'OFFROAD' ? 0.042 : effInitCompound === 'SEMI-SLICK' ? 0.008 : 0.016,
   });
   matsToDispose.push(tireMat);
 
@@ -394,6 +535,16 @@ export function buildCustom3DWheelGroup(
   tireMesh.castShadow = true;
   tireMesh.receiveShadow = true;
   group.add(tireMesh);
+
+  const lugMat = new THREE.MeshStandardMaterial({
+    color: 0x171a20,
+    roughness: 0.92,
+    metalness: 0.03,
+  });
+  matsToDispose.push(lugMat);
+  const offroadLugMesh = new THREE.Mesh(getSharedOffroadLugGeometry(), lugMat);
+  offroadLugMesh.visible = effInitCompound === 'OFFROAD';
+  group.add(offroadLugMesh);
 
   // 2. Rim Group (scales independently with RIM SIZE!)
   const rimGroup = new THREE.Group();
@@ -572,6 +723,7 @@ export function buildCustom3DWheelGroup(
     const effWidth = baseTireWidth * clampedWidth;
 
     tireMesh.scale.set(effRadius, effRadius, effWidth);
+    offroadLugMesh.scale.set(effRadius * 0.99, effRadius * 0.99, effWidth * 0.95);
 
     const effRimRatio = Math.max(
       0.52,
@@ -591,15 +743,29 @@ export function buildCustom3DWheelGroup(
     }
   };
 
+  const applyTyreCompound = (compound: WheelTyreCompound) => {
+    const eff = resolveCompound(compound);
+    const nextMaps = getCompoundTireTextures(eff);
+    tireMat.color.setHex(eff === 'OFFROAD' ? 0x1e2228 : eff === 'SEMI-SLICK' ? 0x121419 : 0x181a1f);
+    tireMat.roughness = eff === 'SEMI-SLICK' ? 0.58 : eff === 'OFFROAD' ? 0.90 : 0.80;
+    tireMat.map = nextMaps?.map ?? null;
+    tireMat.bumpMap = nextMaps?.bumpMap ?? null;
+    tireMat.bumpScale = eff === 'OFFROAD' ? 0.042 : eff === 'SEMI-SLICK' ? 0.008 : 0.016;
+    tireMat.needsUpdate = true;
+    offroadLugMesh.visible = eff === 'OFFROAD';
+  };
+
   applyScale(1, 1, 1);
 
   return {
     group,
     applyScale,
     applyTint,
+    applyTyreCompound,
     dispose: () => {
       for (const g of geosToDispose) g.dispose();
       for (const m of matsToDispose) m.dispose();
     },
   };
 }
+

@@ -188,3 +188,77 @@ export function computeWorkshopSideCameraDistance(
   return Math.max(4.75, Math.min(7.8, Math.max(distForWidth, distForHeight)));
 }
 
+export type UpgradeBayCameraTab =
+  | 'tuning_engine'
+  | 'tuning_other'
+  | 'suspension'
+  | 'gearing'
+  | 'overview';
+
+/**
+ * Computes Front-3/4 (+Z side) Middle Upgrade Bay camera framing for the parked car at (-180, 199.6)
+ * facing +Z (`yaw = Math.PI`). Uses a low target.y bias so the open hood, swapped 3D engine,
+ * wheels, and full body sit cleanly above the bottom card carousel on both Desktop & Mobile Landscape.
+ */
+export function getUpgradeBayCameraPreset(
+  tab: string | null | undefined,
+  aspect: number,
+): CameraPresetCoords {
+  const portrait = !isLandscapeAspect(aspect);
+  const normTab = tab === 'tuning' ? 'tuning_engine' : (tab ?? 'overview');
+
+  if (normTab === 'tuning_engine') {
+    return portrait
+      ? {
+          label: 'Engine Bay',
+          position: { x: -183.6, y: 2.15, z: 205.5 },
+          target: { x: -180.0, y: 0.44, z: 200.4 },
+        }
+      : {
+          label: 'Engine Bay',
+          position: { x: -182.9, y: 1.98, z: 204.2 },
+          target: { x: -180.0, y: 0.48, z: 200.4 },
+        };
+  }
+
+  if (normTab === 'tuning_other') {
+    return portrait
+      ? {
+          label: 'Performance Parts',
+          position: { x: -184.2, y: 1.68, z: 205.7 },
+          target: { x: -180.0, y: 0.42, z: 199.7 },
+        }
+      : {
+          label: 'Performance Parts',
+          position: { x: -183.4, y: 1.52, z: 204.4 },
+          target: { x: -180.0, y: 0.44, z: 199.7 },
+        };
+  }
+
+  if (normTab === 'suspension') {
+    return portrait
+      ? {
+          label: 'Suspension Stance',
+          position: { x: -184.9, y: 1.58, z: 204.8 },
+          target: { x: -180.0, y: 0.44, z: 199.6 },
+        }
+      : {
+          label: 'Suspension Stance',
+          position: { x: -184.2, y: 1.38, z: 203.8 },
+          target: { x: -180.0, y: 0.45, z: 199.6 },
+        };
+  }
+
+  return portrait
+    ? {
+        label: 'Upgrade Bay',
+        position: { x: -184.5, y: 1.74, z: 205.6 },
+        target: { x: -180.0, y: 0.48, z: 199.8 },
+      }
+    : {
+        label: 'Upgrade Bay',
+        position: { x: -183.8, y: 1.56, z: 204.4 },
+        target: { x: -180.0, y: 0.50, z: 199.8 },
+      };
+}
+

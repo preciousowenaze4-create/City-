@@ -4,13 +4,17 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   DEFAULT_TRAVEL_M,
+  type EngineSwapId,
   type GarageVehicleSpec,
+  type TyreCompound,
   type VehicleUpgradeConfig,
 } from './garageVehicles';
 import { fetchGlbWithProgress } from './glbCache';
 import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import {
   buildCustom3DWheelGroup,
+  getCompoundTireTextures,
+  getSharedOffroadLugGeometry,
   getWheelSpecById,
   type Custom3DWheelHandle,
 } from './wheelCatalog';
@@ -527,6 +531,8 @@ export interface RiggedVehicleParts {
   extraDoors: ArticulatedDoorUnit[];
   hoodBone: THREE.Object3D | null;
   hoodBaseQuat: THREE.Quaternion | null;
+  hoodLocalAxis: THREE.Vector3;
+  hoodAngleSign: number;
   trunkBone: THREE.Object3D | null;
   trunkBaseQuat: THREE.Quaternion | null;
 }
@@ -941,8 +947,44 @@ export function rigVehicleWheelsAndParts(
     }
   }
 
-  const hoodBone = findNodeMatching(model, /^Animate_Hood_1_/i);
-  const hoodBaseQuat = hoodBone?.quaternion.clone() ?? null;
+  let hoodBone = findNodeMatching(model, /^Animate_Hood_1_/i);
+  let hoodBaseQuat: THREE.Quaternion | null = hoodBone?.quaternion.clone() ?? null;
+  const hoodLocalAxis = new THREE.Vector3(1, 0, 0);
+  let hoodAngleSign = -1;
+
+  if (!hoodBone) {
+    const bonnetNode = findNodeMatching(model, /^bonnet/i);
+    if (bonnetNode && bonnetNode.parent) {
+      root.updateMatrixWorld(true);
+      const bBox = new THREE.Box3().setFromObject(bonnetNode);
+      if (!bBox.isEmpty()) {
+        const centerW = bBox.getCenter(new THREE.Vector3());
+        // Rear windshield edge (+Z in root space) acts as hinge so the front nose (-Z) pivots upward (+Y)
+        const hingeW = new THREE.Vector3(centerW.x, bBox.max.y - 0.015, bBox.max.z);
+        const parentNode = bonnetNode.parent;
+        const hingeLocal = parentNode.worldToLocal(hingeW.clone());
+        const hingeGroup = new THREE.Group();
+        hingeGroup.name = 'ProceduralHoodHinge';
+        hingeGroup.position.copy(hingeLocal);
+        parentNode.add(hingeGroup);
+        root.updateMatrixWorld(true);
+        hingeGroup.attach(bonnetNode);
+        root.updateMatrixWorld(true);
+
+        const hingeInv = hingeGroup.matrixWorld.clone().invert();
+        const oLoc = new THREE.Vector3(0, 0, 0).applyMatrix4(root.matrixWorld).applyMatrix4(hingeInv);
+        const rLoc = new THREE.Vector3(1, 0, 0).applyMatrix4(root.matrixWorld).applyMatrix4(hingeInv);
+        const rightAxis = rLoc.sub(oLoc);
+        if (rightAxis.lengthSq() > 1e-6) {
+          hoodLocalAxis.copy(rightAxis.normalize());
+        }
+        hoodAngleSign = 1;
+        hoodBone = hingeGroup;
+        hoodBaseQuat = hingeGroup.quaternion.clone();
+      }
+    }
+  }
+
   const trunkBone = findNodeMatching(model, /^Animate_Trunk_Hinge_1/i);
   const trunkBaseQuat = trunkBone?.quaternion.clone() ?? null;
 
@@ -964,6 +1006,8 @@ export function rigVehicleWheelsAndParts(
     extraDoors,
     hoodBone,
     hoodBaseQuat,
+    hoodLocalAxis,
+    hoodAngleSign,
     trunkBone,
     trunkBaseQuat,
   };
@@ -1262,12 +1306,13 @@ export interface VehicleExteriorMaterialSet {
   wheelPaintMats: ExteriorPaintEntry[];
   caliperPaintMats: ExteriorPaintEntry[];
   windowGlassMats: WindowGlassEntry[];
+  tireRubberMats: THREE.MeshStandardMaterial[];
   paintBoundsMin: THREE.Vector3;
   paintBoundsSize: THREE.Vector3;
 }
 
 /**
- * Collects unique body-paint, wheel-rim, brake-caliper, and window-glass materials plus
+ * Collects unique body-paint, wheel-rim, brake-caliper, tire-rubber, and window-glass materials plus
  * paint rest-pose bounds so both Showroom/Workshop and Open-World cars share identical customization.
  */
 export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleExteriorMaterialSet {
@@ -1275,6 +1320,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
   const wheelPaintMats: ExteriorPaintEntry[] = [];
   const caliperPaintMats: ExteriorPaintEntry[] = [];
   const windowGlassMats: WindowGlassEntry[] = [];
+  const tireRubberMats: THREE.MeshStandardMaterial[] = [];
   const paintBox = new THREE.Box3();
 
   const pushEntry = (list: ExteriorPaintEntry[], std: THREE.MeshStandardMaterial) => {
@@ -1339,6 +1385,13 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
           }
         }
       } else if (
+        (/tire|tyre|opona|rubber/i.test(mn) || hasAncestorNamed(m, /^(tire_|tyre_)/i, 2)) &&
+        !/^rim|chrome_rim|alloy|disc|rotor|caliper|interior/i.test(mn)
+      ) {
+        if (!tireRubberMats.includes(std)) {
+          tireRubberMats.push(std);
+        }
+      } else if (
         /wheel1a|^rim|chrome_rim|wheel_paint|alloy/i.test(mn) ||
         (hasAncestorNamed(m, /^(rim_|vol_te37_wheel)/i, 3) &&
           !/wheel_emblem|opona|tire|tyre|disc|rotor|ext_disc/.test(mn))
@@ -1363,6 +1416,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
     wheelPaintMats,
     caliperPaintMats,
     windowGlassMats,
+    tireRubberMats,
     paintBoundsMin,
     paintBoundsSize,
   };
@@ -1467,6 +1521,7 @@ export function createVehicleTuningController(params: {
   windowGlassMats?: WindowGlassEntry[];
   paintBoundsMin?: THREE.Vector3;
   paintBoundsSize?: THREE.Vector3;
+  tireRubberMats?: THREE.MeshStandardMaterial[];
 }): VehicleTuningController {
   const {
     root,
@@ -1480,15 +1535,18 @@ export function createVehicleTuningController(params: {
     windowGlassMats = [],
     paintBoundsMin = new THREE.Vector3(-0.95, 0.12, -2.35),
     paintBoundsSize = new THREE.Vector3(1.90, 1.28, 4.60),
+    tireRubberMats = [],
   } = params;
   root.updateMatrixWorld(true);
 
-  // 1. Live EngineA lift via vertex shader (works identically on SkinnedMesh bones)
+  // 1. Live EngineA lift/hide via vertex shader + visibility toggle for standalone engine meshes
   const engineEntries: Array<{
     uniform: { value: THREE.Vector3 };
+    hideUniform: { value: number };
     localUpPerMeter: THREE.Vector3;
     mat: THREE.Material;
   }> = [];
+  const engineOnlyMeshes = new Set<THREE.Mesh>();
 
   const originChassisW = new THREE.Vector3(0, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
   const upChassisW = new THREE.Vector3(0, 1, 0).applyMatrix4(chassisGroup.matrixWorld);
@@ -1501,6 +1559,10 @@ export function createVehicleTuningController(params: {
     if (!mesh.isMesh) return;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const nodeMatch = /engine/i.test(mesh.name || '');
+    const allEngineMats = mats.every((mm) => /engine/i.test(mm?.name || ''));
+    if ((nodeMatch || allEngineMats) && !/chassis|body|paint|exterior/i.test(mesh.name || '')) {
+      engineOnlyMeshes.add(mesh);
+    }
 
     for (let idx = 0; idx < mats.length; idx++) {
       const m = mats[idx];
@@ -1515,27 +1577,284 @@ export function createVehicleTuningController(params: {
       const localUpPerMeter = vU.sub(vO).clone();
 
       const liftUniform = { value: new THREE.Vector3(0, 0, 0) };
+      const hideUniform = { value: 0 };
       const prevCompile = cloned.onBeforeCompile;
       cloned.onBeforeCompile = (shader, renderer) => {
         if (prevCompile) prevCompile.call(cloned, shader, renderer);
         shader.uniforms.uEngineLiftLocal = liftUniform;
+        shader.uniforms.uEngineSwapHide = hideUniform;
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform vec3 uEngineLiftLocal;')
+          .replace(
+            '#include <common>',
+            '#include <common>\nuniform vec3 uEngineLiftLocal;\nuniform float uEngineSwapHide;',
+          )
           .replace(
             '#include <project_vertex>',
-            'transformed += uEngineLiftLocal;\n#include <project_vertex>',
+            'transformed += uEngineLiftLocal;\ntransformed *= (1.0 - uEngineSwapHide * 0.999);\n#include <project_vertex>',
           );
       };
       cloned.customProgramCacheKey = () => `bmw_engine_lift_${engineEntries.length}`;
+      cloned.needsUpdate = true;
 
       if (Array.isArray(mesh.material)) {
         mesh.material[idx] = cloned;
       } else {
         mesh.material = cloned;
       }
-      engineEntries.push({ uniform: liftUniform, localUpPerMeter, mat: cloned });
+      engineEntries.push({ uniform: liftUniform, hideUniform, localUpPerMeter, mat: cloned });
     }
   });
+
+  // 1B. Detailed 3D Swapped Under-Hood Engine Bay Rig (revealed under open hood whenever engineId !== 'stock')
+  const frontR = wheels.fl?.radius ?? wheels.fr?.radius ?? 0.36;
+  const frontAxleLocalY = (wheels.fl?.basePos.y ?? 0.36) - bottomOffsetY;
+  const engineBayBaseY = frontAxleLocalY + frontR * 0.44;
+  const frontBayZ = wheels.fl?.basePos.z ?? -1.42;
+  const engineScale = THREE.MathUtils.clamp(frontR / 0.36, 0.76, 1.12);
+
+  const bayGeos: THREE.BufferGeometry[] = [];
+  const bayMats: THREE.Material[] = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    bayGeos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    bayMats.push(m);
+    return m;
+  };
+
+  const alloyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xaab4c2, roughness: 0.26, metalness: 0.84 }));
+  const darkIronMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.58, metalness: 0.62 }));
+  const chromeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.16, metalness: 0.92 }));
+  const headCoverMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb8380b, roughness: 0.26, metalness: 0.72 }));
+  const carbonCoverMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.36, metalness: 0.42 }));
+  const stripeAccentMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd94e14, roughness: 0.28, metalness: 0.64 }));
+  const headerPipeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb8c4d4, roughness: 0.24, metalness: 0.86 }));
+  const butterflyRedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.26, metalness: 0.52 }));
+  const filterRedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72, metalness: 0.14 }));
+
+  const engineBayGroup = new THREE.Group();
+  engineBayGroup.name = 'UnderHoodEngineBayRig';
+  engineBayGroup.position.set(0, engineBayBaseY, frontBayZ - 0.02);
+  engineBayGroup.scale.setScalar(engineScale);
+  engineBayGroup.visible = false;
+  chassisGroup.add(engineBayGroup);
+
+  // Dark bay sump, engine tray, front radiator shroud & brushed strut tower brace
+  const lowerBlock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.18, 0.52)), darkIronMat);
+  lowerBlock.position.set(0, 0.05, 0);
+  const valleyPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.04, 0.46)), alloyMat);
+  valleyPlate.position.set(0, 0.15, 0);
+  const strutBar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.86, 10)), alloyMat);
+  strutBar.rotation.z = Math.PI * 0.5;
+  strutBar.position.set(0, 0.24, 0.16);
+  engineBayGroup.add(lowerBlock, valleyPlate, strutBar);
+
+  for (const sgn of [-1, 1]) {
+    const towerCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.055, 0.025, 12)), darkIronMat);
+    towerCap.position.set(sgn * 0.42, 0.23, 0.16);
+    // Angled cold-air intake tube + pleated red cone filter
+    const intakePipe = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.22, 10)), chromeMat);
+    intakePipe.rotation.set(0.45, 0, sgn * 0.42);
+    intakePipe.position.set(sgn * 0.22, 0.19, -0.22);
+    const coneFilter = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.046, 0.10, 14)), filterRedMat);
+    coneFilter.rotation.x = Math.PI * 0.5;
+    coneFilter.position.set(sgn * 0.28, 0.16, -0.32);
+    engineBayGroup.add(towerCap, intakePipe, coneFilter);
+  }
+
+  // Serpentine belt & multi-pulley front accessory assembly
+  const crankPulley = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.032, 16)), darkIronMat);
+  crankPulley.rotation.x = Math.PI * 0.5;
+  crankPulley.position.set(0, 0.05, -0.28);
+  const altPulley = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 14)), butterflyRedMat);
+  altPulley.rotation.x = Math.PI * 0.5;
+  altPulley.position.set(0.09, 0.14, -0.28);
+  const waterPulley = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 14)), alloyMat);
+  waterPulley.rotation.x = Math.PI * 0.5;
+  waterPulley.position.set(-0.08, 0.15, -0.28);
+  engineBayGroup.add(crankPulley, altPulley, waterPulley);
+
+  // V-Bank sculpted cylinder heads with machined cooling fins, coil rails & headers
+  const vBankGroup = new THREE.Group();
+  for (const sgn of [-1, 1]) {
+    const headBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.085, 0.50)), alloyMat);
+    headBase.position.set(sgn * 0.17, 0.13, 0.02);
+    headBase.rotation.z = -sgn * 0.55;
+    const valveCover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.055, 0.48)), headCoverMat);
+    valveCover.position.set(sgn * 0.19, 0.18, 0.02);
+    valveCover.rotation.z = -sgn * 0.55;
+    const coilRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.035, 0.022, 0.44)), darkIronMat);
+    coilRail.position.set(sgn * 0.21, 0.215, 0.02);
+    coilRail.rotation.z = -sgn * 0.55;
+    vBankGroup.add(headBase, valveCover, coilRail);
+
+    for (let fin = -2; fin <= 2; fin++) {
+      const rib = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.145, 0.010, 0.018)), chromeMat);
+      rib.position.set(sgn * 0.195, 0.205, 0.02 + fin * 0.09);
+      rib.rotation.z = -sgn * 0.55;
+      vBankGroup.add(rib);
+    }
+
+    for (let p = 0; p < 4; p++) {
+      const pipe = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 8)), headerPipeMat);
+      pipe.position.set(sgn * 0.28, 0.09, -0.15 + p * 0.105);
+      pipe.rotation.z = sgn * 0.72;
+      vBankGroup.add(pipe);
+    }
+  }
+  engineBayGroup.add(vBankGroup);
+
+  // Sculpted Inline-4 / Inline-6 DOHC valve cover + ribbed cam gear cover + long-runner manifold
+  const inlineGroup = new THREE.Group();
+  const inlineHead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.20, 0.09, 0.56)), alloyMat);
+  inlineHead.position.set(0, 0.14, 0);
+  const inlineCover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.17, 0.065, 0.54)), headCoverMat);
+  inlineCover.position.set(0, 0.21, 0);
+  const camGearCover = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.04, 14)), darkIronMat);
+  camGearCover.rotation.x = Math.PI * 0.5;
+  camGearCover.position.set(0, 0.20, -0.27);
+  inlineGroup.add(inlineHead, inlineCover, camGearCover);
+  for (let p = 0; p < 4; p++) {
+    const pipe = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.019, 0.019, 0.22, 8)), headerPipeMat);
+    pipe.position.set(0.16, 0.13, -0.15 + p * 0.105);
+    pipe.rotation.z = 0.75;
+    inlineGroup.add(pipe);
+  }
+  engineBayGroup.add(inlineGroup);
+
+  // Induction 1: Compact ribbed HEMI Roots blower + pulley snout + rounded 3-barrel shotgun scoop
+  const hemiBlowerGroup = new THREE.Group();
+  const blowerBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.21, 0.095, 0.36)), alloyMat);
+  blowerBody.position.set(0, 0.215, 0.01);
+  const blowerSnout = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.13, 12)), chromeMat);
+  blowerSnout.rotation.x = Math.PI * 0.5;
+  blowerSnout.position.set(0, 0.215, -0.23);
+  const blowerPulley = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.052, 0.025, 16)), darkIronMat);
+  blowerPulley.rotation.x = Math.PI * 0.5;
+  blowerPulley.position.set(0, 0.215, -0.29);
+  const scoopHousing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.072, 0.078, 0.22, 14)), chromeMat);
+  scoopHousing.rotation.x = Math.PI * 0.5;
+  scoopHousing.scale.set(1.25, 1, 0.72);
+  scoopHousing.position.set(0, 0.29, -0.01);
+  const scoopCavity = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.15, 0.055, 0.02)), darkIronMat);
+  scoopCavity.position.set(0, 0.29, -0.115);
+  hemiBlowerGroup.add(blowerBody, blowerSnout, blowerPulley, scoopHousing, scoopCavity);
+  for (let rib = -3; rib <= 3; rib++) {
+    const fin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.012, 0.016)), chromeMat);
+    fin.position.set(0, 0.22, 0.01 + rib * 0.046);
+    hemiBlowerGroup.add(fin);
+  }
+  for (const bx of [-0.044, 0, 0.044]) {
+    const butterfly = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.018, 12)), butterflyRedMat);
+    butterfly.rotation.x = Math.PI * 0.5;
+    butterfly.position.set(bx, 0.29, -0.125);
+    hemiBlowerGroup.add(butterfly);
+  }
+  engineBayGroup.add(hemiBlowerGroup);
+
+  // Induction 2: Silver ribbed Roots supercharger
+  const superchargerGroup = new THREE.Group();
+  const scHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.23, 0.105, 0.42)), alloyMat);
+  scHousing.position.set(0, 0.22, 0);
+  const scSnout = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.13, 12)), chromeMat);
+  scSnout.rotation.x = Math.PI * 0.5;
+  scSnout.position.set(0, 0.22, -0.25);
+  superchargerGroup.add(scHousing, scSnout);
+  for (let rib = -3; rib <= 3; rib++) {
+    const fin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.014, 0.016)), chromeMat);
+    fin.position.set(0, 0.275, rib * 0.052);
+    superchargerGroup.add(fin);
+  }
+  engineBayGroup.add(superchargerGroup);
+
+  // Induction 3: Modern carbon-fiber Bi-Turbo / V12 twin-plenum cover
+  const modernPlenumGroup = new THREE.Group();
+  const carbonCover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.075, 0.46)), carbonCoverMat);
+  carbonCover.position.set(0, 0.215, 0.02);
+  modernPlenumGroup.add(carbonCover);
+  for (const sgn of [-1, 1]) {
+    const stripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.038, 0.016, 0.38)), stripeAccentMat);
+    stripe.position.set(sgn * 0.09, 0.255, 0.02);
+    modernPlenumGroup.add(stripe);
+  }
+  engineBayGroup.add(modernPlenumGroup);
+
+  // Induction 4: V10 10-trumpet Individual Throttle Bodies
+  const itbGroup = new THREE.Group();
+  const trumpetGeo = trackGeo(new THREE.CylinderGeometry(0.026, 0.016, 0.10, 12));
+  for (let row = 0; row < 5; row++) {
+    for (const sgn of [-1, 1]) {
+      const trumpet = new THREE.Mesh(trumpetGeo, chromeMat);
+      trumpet.position.set(sgn * 0.065, 0.235, -0.17 + row * 0.085);
+      trumpet.rotation.z = -sgn * 0.22;
+      itbGroup.add(trumpet);
+    }
+  }
+  engineBayGroup.add(itbGroup);
+
+  // Twin front-mounted silver Turbo Snails + charge pipes
+  const turboGroup = new THREE.Group();
+  const snailGeo = trackGeo(new THREE.TorusGeometry(0.062, 0.028, 10, 18));
+  const throatGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.042, 14));
+  throatGeo.rotateX(Math.PI * 0.5);
+  for (const sgn of [-1, 1]) {
+    const snail = new THREE.Mesh(snailGeo, chromeMat);
+    snail.position.set(sgn * 0.21, 0.14, -0.30);
+    const throat = new THREE.Mesh(throatGeo, darkIronMat);
+    throat.position.set(sgn * 0.21, 0.14, -0.32);
+    turboGroup.add(snail, throat);
+  }
+  engineBayGroup.add(turboGroup);
+
+  const syncEngineBayVisuals = (engineId: EngineSwapId, turboTier: number, liftMeters: number) => {
+    const swapped = engineId !== 'stock';
+    for (const m of engineOnlyMeshes) {
+      m.visible = !swapped;
+    }
+    for (let i = 0; i < engineEntries.length; i++) {
+      engineEntries[i].hideUniform.value = swapped ? 1 : 0;
+    }
+    engineBayGroup.visible = swapped;
+    if (!swapped) return;
+
+    engineBayGroup.position.y = engineBayBaseY + liftMeters * 0.5;
+    const isInline = engineId === 'i4_20_turbo' || engineId === 'i6_25_twincam';
+    vBankGroup.visible = !isInline;
+    inlineGroup.visible = isInline;
+
+    hemiBlowerGroup.visible = engineId === 'v8_50_hemi';
+    superchargerGroup.visible = engineId === 'v6_38_supercharged';
+    itbGroup.visible = engineId === 'v10_50_racing';
+    modernPlenumGroup.visible =
+      engineId === 'v8_40_biturbo' ||
+      engineId === 'v6_30_twinturbo' ||
+      engineId === 'v10_52_exotic' ||
+      engineId === 'v12_60_twinturbo';
+    turboGroup.visible =
+      turboTier >= 1 ||
+      engineId === 'i4_20_turbo' ||
+      engineId === 'v6_30_twinturbo' ||
+      engineId === 'v8_40_biturbo' ||
+      engineId === 'v12_60_twinturbo';
+
+    if (engineId === 'v8_50_hemi') {
+      headCoverMat.color.setHex(0xb8380b);
+      stripeAccentMat.color.setHex(0xb91c1c);
+    } else if (engineId === 'v6_30_twinturbo' || engineId === 'i4_20_turbo') {
+      headCoverMat.color.setHex(0x991b1b);
+      stripeAccentMat.color.setHex(0xdc2626);
+    } else if (engineId === 'v10_52_exotic' || engineId === 'v12_60_twinturbo') {
+      headCoverMat.color.setHex(0xb48212);
+      stripeAccentMat.color.setHex(0xeab308);
+    } else if (engineId === 'v8_40_biturbo') {
+      headCoverMat.color.setHex(0x28303d);
+      stripeAccentMat.color.setHex(0xd94e14);
+    } else {
+      headCoverMat.color.setHex(0x7c8798);
+      stripeAccentMat.color.setHex(0xcbd5e1);
+    }
+  };
 
   // 2. Procedural 4-corner 3D coilover strut assemblies inside chassisGroup wheel arches (shared geometry)
   const { springGeo, topCapGeo, damperTubeGeo, pistonRodGeo, clevisGeo } =
@@ -1749,12 +2068,51 @@ export function createVehicleTuningController(params: {
     }
   }
 
-  // 2C. Original Wheel Mesh Detection & Real-Time Custom 3D Wheel Mounts
+  // 2C. Original Wheel Mesh Detection & Real-Time Custom 3D Wheel + Tyre Compound Mounts
+  const stockLugMat = new THREE.MeshStandardMaterial({
+    color: 0x262b33,
+    roughness: 0.78,
+    metalness: 0.06,
+  });
+  const stockTreadBandGeo = new THREE.CylinderGeometry(1.006, 1.006, 0.78, 40, 1, true);
+  stockTreadBandGeo.rotateX(Math.PI * 0.5);
+  const stockTreadMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.84,
+    metalness: 0.04,
+    transparent: false,
+  });
+
+  const tyreCompoundUniform = { value: 0 };
+  for (let i = 0; i < tireRubberMats.length; i++) {
+    const tMat = tireRubberMats[i];
+    const prevCompile = tMat.onBeforeCompile;
+    tMat.onBeforeCompile = (shader, renderer) => {
+      if (prevCompile) prevCompile.call(tMat, shader, renderer);
+      shader.uniforms.uTyreCompound = tyreCompoundUniform;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uTyreCompound;')
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          if (uTyreCompound > 2.5) {
+            roughnessFactor = clamp(roughnessFactor * 0.68, 0.42, 0.65);
+          } else if (uTyreCompound > 0.5 && uTyreCompound < 1.5) {
+            roughnessFactor = clamp(roughnessFactor * 1.15, 0.75, 0.96);
+          }`,
+        );
+    };
+    tMat.customProgramCacheKey = () => `tire_compound_v1_${i}`;
+    tMat.needsUpdate = true;
+  }
+
   interface CornerWheelMount {
     label: 'fl' | 'fr' | 'rl' | 'rr';
     unit: WheelRigUnit;
     mountGroup: THREE.Group;
     originalMeshes: THREE.Mesh[];
+    stockOffroadLugMesh: THREE.Mesh;
+    stockTreadBandMesh: THREE.Mesh;
     baseRadius: number;
     baseWidth: number;
     handle: Custom3DWheelHandle | null;
@@ -1838,11 +2196,21 @@ export function createVehicleTuningController(params: {
     mountGroup.scale.setScalar(localScalePerWorldMeter);
     unit.spinPivot.add(mountGroup);
 
+    const stockOffroadLugMesh = new THREE.Mesh(getSharedOffroadLugGeometry(), stockLugMat);
+    stockOffroadLugMesh.visible = false;
+    mountGroup.add(stockOffroadLugMesh);
+
+    const stockTreadBandMesh = new THREE.Mesh(stockTreadBandGeo, stockTreadMat);
+    stockTreadBandMesh.visible = false;
+    mountGroup.add(stockTreadBandMesh);
+
     cornerMounts.push({
       label: key,
       unit,
       mountGroup,
       originalMeshes: matchedMeshes,
+      stockOffroadLugMesh,
+      stockTreadBandMesh,
       baseRadius,
       baseWidth,
       handle: null,
@@ -1853,6 +2221,7 @@ export function createVehicleTuningController(params: {
   let lastFinishKey = '';
   let lastWheelStyleId = 'stock';
   let lastWheelSizeKey = '';
+  let lastTyreCompound: TyreCompound | '' = '';
   let lastVinylSignature = '';
   let lastCharApplied = 1;
   const _softCol = new THREE.Color(0x06b6d4);
@@ -1947,18 +2316,20 @@ export function createVehicleTuningController(params: {
   const applyUpgrade = (upgrade: VehicleUpgradeConfig) => {
     currentUpgrade = upgrade;
 
-    // Update S58 engine height inside engine bay in real time
+    // Update Engine lift height & swap 3D engine bay inside engine bay in real time
     const engineMeters = Math.max(-0.04, Math.min(0.08, (upgrade.engineHeightMm || 0) * 0.001));
     for (let i = 0; i < engineEntries.length; i++) {
       const entry = engineEntries[i];
       entry.uniform.value.copy(entry.localUpPerMeter).multiplyScalar(engineMeters);
     }
+    syncEngineBayVisuals(upgrade.engineId || 'stock', upgrade.turboTier || 0, engineMeters);
 
     const paintHex = upgrade.exteriorPaintHex || '';
     const windowHex = upgrade.windowPaintHex || '';
     const wheelHex = upgrade.wheelPaintHex || '';
     const caliperHex = upgrade.caliperPaintHex || '';
     const wheelStyleId = upgrade.wheelStyleId || 'stock';
+    const tyreCompound = upgrade.tyreCompound || 'TOURING';
     const finishKey = `${upgrade.exteriorFinish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${wheelStyleId}`;
 
     // Real-time 3D Wheel / Rim swap across all 4 hubs
@@ -1977,16 +2348,46 @@ export function createVehicleTuningController(params: {
           orig.visible = !useCustom;
         }
         if (useCustom && spec) {
-          const handle = buildCustom3DWheelGroup(spec, cm.baseRadius, cm.baseWidth);
+          const handle = buildCustom3DWheelGroup(
+            spec,
+            cm.baseRadius,
+            cm.baseWidth,
+            tyreCompound,
+          );
           cm.mountGroup.add(handle.group);
           cm.handle = handle;
         }
       }
       lastWheelSizeKey = '';
+      lastTyreCompound = '';
+    }
+
+    // Real-time Tyre Compound tread & 3D offroad teeth sync
+    if (tyreCompound !== lastTyreCompound) {
+      lastTyreCompound = tyreCompound;
+      tyreCompoundUniform.value =
+        tyreCompound === 'OFFROAD' ? 1 : tyreCompound === 'SPORT' ? 2 : tyreCompound === 'SEMI-SLICK' ? 3 : 0;
+      const maps = getCompoundTireTextures(tyreCompound);
+      stockTreadMat.map = maps?.map ?? null;
+      stockTreadMat.bumpMap = maps?.bumpMap ?? null;
+      stockTreadMat.bumpScale = tyreCompound === 'OFFROAD' ? 0.042 : tyreCompound === 'SEMI-SLICK' ? 0.008 : 0.016;
+      stockTreadMat.roughness = tyreCompound === 'SEMI-SLICK' ? 0.58 : tyreCompound === 'OFFROAD' ? 0.90 : 0.82;
+      stockTreadMat.needsUpdate = true;
+
+      for (const cm of cornerMounts) {
+        if (cm.handle) {
+          cm.handle.applyTyreCompound(tyreCompound);
+          cm.stockOffroadLugMesh.visible = false;
+          cm.stockTreadBandMesh.visible = false;
+        } else {
+          cm.stockOffroadLugMesh.visible = tyreCompound === 'OFFROAD';
+          cm.stockTreadBandMesh.visible = tyreCompound === 'OFFROAD' || tyreCompound === 'SEMI-SLICK' || tyreCompound === 'SPORT';
+        }
+      }
     }
 
     // Real-time Wheel Size / Rim Size / Width updates (0ms scale update, no rebuild)
-    const wheelSizeKey = `${wheelStyleId}|${upgrade.wheelSizeFront}|${upgrade.wheelSizeRear}|${upgrade.rimSizeFront}|${upgrade.rimSizeRear}|${upgrade.wheelWidthFront}|${upgrade.wheelWidthRear}|${wheelHex}`;
+    const wheelSizeKey = `${wheelStyleId}|${tyreCompound}|${upgrade.wheelSizeFront}|${upgrade.wheelSizeRear}|${upgrade.rimSizeFront}|${upgrade.rimSizeRear}|${upgrade.wheelWidthFront}|${upgrade.wheelWidthRear}|${wheelHex}`;
     if (wheelSizeKey !== lastWheelSizeKey) {
       lastWheelSizeKey = wheelSizeKey;
       for (const cm of cornerMounts) {
@@ -2000,8 +2401,12 @@ export function createVehicleTuningController(params: {
           cm.handle.applyScale(wSize, rSize, wWidth);
           cm.handle.applyTint(wheelHex);
         } else {
-          // Stock SkinnedMesh wheel scales cleanly around bone pivot
+          // Stock SkinnedMesh wheel scales cleanly around bone pivot; tread/lug overlay matches exact radius & width
           cm.unit.spinPivot.scale.set(wSize, wSize, wSize);
+          const effR = cm.baseRadius * 1.005;
+          const effW = (cm.baseWidth * wWidth) / Math.max(wSize, 0.5);
+          cm.stockOffroadLugMesh.scale.set(effR, effR, effW * 0.98);
+          cm.stockTreadBandMesh.scale.set(effR, effR, effW * 0.98);
         }
       }
     }
@@ -2162,7 +2567,12 @@ export function createVehicleTuningController(params: {
       strutChromeMat.dispose();
       strutSpringFrontMat.dispose();
       strutSpringRearMat.dispose();
+      stockLugMat.dispose();
+      stockTreadMat.dispose();
+      stockTreadBandGeo.dispose();
       vinylTexture?.dispose();
+      for (const g of bayGeos) g.dispose();
+      for (const m of bayMats) m.dispose();
       for (const e of engineEntries) {
         e.mat.dispose();
       }
@@ -2615,6 +3025,8 @@ export async function createPlayerVehicleInstance(
     extraDoors,
     hoodBone,
     hoodBaseQuat,
+    hoodLocalAxis,
+    hoodAngleSign,
     trunkBone,
     trunkBaseQuat,
   } = rigged;
@@ -2829,6 +3241,7 @@ export async function createPlayerVehicleInstance(
     wheelPaintMats: extMatSet.wheelPaintMats,
     caliperPaintMats: extMatSet.caliperPaintMats,
     windowGlassMats: extMatSet.windowGlassMats,
+    tireRubberMats: extMatSet.tireRubberMats,
     paintBoundsMin: extMatSet.paintBoundsMin,
     paintBoundsSize: extMatSet.paintBoundsSize,
   });
@@ -2981,7 +3394,7 @@ export async function createPlayerVehicleInstance(
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
       if (hoodBone && hoodBaseQuat) {
-        _qDelta.setFromAxisAngle(_axisX, -d * (d >= 0.99 ? 0.24 : 0.08));
+        _qDelta.setFromAxisAngle(hoodLocalAxis, d * hoodAngleSign * (d >= 0.99 ? 0.24 : 0.08));
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
       lastCharFactor = d >= 0.99 ? 0.38 : 1 - d * 0.22;
@@ -3017,7 +3430,7 @@ export async function createPlayerVehicleInstance(
         ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
       }
       if (hoodBone && hoodBaseQuat && hoodCurrent > 0.002) {
-        _qDelta.setFromAxisAngle(_axisX, -hoodCurrent * 0.78);
+        _qDelta.setFromAxisAngle(hoodLocalAxis, hoodAngleSign * hoodCurrent * 0.78);
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
       if (trunkBone && trunkBaseQuat) {
