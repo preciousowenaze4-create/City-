@@ -239,28 +239,17 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     });
   }, []);
 
-  // Measure live FPS smoothly for the top-right green-dot FPS readout
+  // Sample live engine FPS cleanly on a 500ms interval without a competing rAF loop
   useEffect(() => {
-    let rafId = 0;
-    let frames = 0;
-    let lastSample = performance.now();
-    const tick = (now: number) => {
-      frames += 1;
-      const elapsed = now - lastSample;
-      if (elapsed >= 500) {
-        const engineFps = engineRef.current?.getFps();
-        const measured =
-          engineFps && engineFps > 5
-            ? Math.round(engineFps)
-            : Math.min(120, Math.max(24, Math.round((frames * 1000) / elapsed)));
-        setFps(measured);
-        frames = 0;
-        lastSample = now;
+    const readFps = () => {
+      const engineFps = engineRef.current?.getFps();
+      if (engineFps && engineFps > 5) {
+        setFps(Math.min(120, Math.round(engineFps)));
       }
-      rafId = window.requestAnimationFrame(tick);
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    readFps();
+    const id = window.setInterval(readFps, 500);
+    return () => window.clearInterval(id);
   }, [engineRef]);
 
   const stripRef = useRef<HTMLDivElement>(null);
@@ -372,14 +361,18 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     if (subTab === 'engine') {
       updateVehicleUpgrade(car.id, { engineId: selectedEngineItem.id });
       onNotice(`${selectedEngineItem.titleTop} ${selectedEngineItem.titleBottom} EQUIPPED (₦0)`);
+      engineRef.current?.triggerShowroomEquipRev({ engineSwapped: true });
     } else {
       updateVehicleUpgrade(car.id, selectedOtherItem.patch);
       const label = [selectedOtherItem.titleTop, selectedOtherItem.titleBottom]
         .filter(Boolean)
         .join(' ');
       onNotice(`${label} EQUIPPED (₦0)`);
+      engineRef.current?.triggerShowroomEquipRev({
+        engineSwapped: false,
+        exhaustUpgraded: selectedOtherItem.id.startsWith('exhaust'),
+      });
     }
-    engineRef.current?.triggerShowroomPopBurst();
   };
 
   const handleResetTab = () => {
@@ -461,7 +454,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between select-none">
       {/* Top Section: Exact Dark Translucent Status Bar + Centered ENGINE | OTHER Switcher */}
       <div className="flex w-full flex-col items-center">
-        <header className="pointer-events-auto flex h-10 sm:h-11 [@media(max-height:480px)]:h-9 w-full items-center border-b border-white/15 bg-[#0c141d]/84 text-white backdrop-blur-md shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
+        <header className="pointer-events-auto flex h-10 sm:h-11 [@media(max-height:480px)]:h-9 w-full items-center border-b border-white/15 bg-[#0c141d]/94 text-white shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
           {/* Far-Left Teal/Blue Square Back Button */}
           <button
             type="button"
@@ -560,7 +553,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
           <div
             role="tablist"
             aria-label="Tuning category"
-            className="pointer-events-auto inline-flex items-center rounded-[10px] border border-white/25 bg-[#121923]/76 p-1 [@media(max-height:480px)]:p-0.5 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.48)]"
+            className="pointer-events-auto inline-flex items-center rounded-[10px] border border-white/25 bg-[#121923]/92 p-1 [@media(max-height:480px)]:p-0.5 shadow-[0_8px_24px_rgba(0,0,0,0.48)]"
           >
             <button
               type="button"
@@ -612,10 +605,10 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedEngineId(item.id)}
-                        className={`relative flex h-[150px] sm:h-[178px] [@media(max-height:480px)]:h-[100px] w-[96px] sm:w-[114px] [@media(max-height:480px)]:w-[78px] shrink-0 flex-col justify-between overflow-hidden rounded-[9px] backdrop-blur-md transition-all select-none ${
+                        className={`relative flex h-[150px] sm:h-[178px] [@media(max-height:480px)]:h-[100px] w-[96px] sm:w-[114px] [@media(max-height:480px)]:w-[78px] shrink-0 flex-col justify-between overflow-hidden rounded-[9px] transition-colors select-none ${
                           selected
-                            ? 'border-[2px] border-[#4ade80] bg-gradient-to-b from-[#1a2e26]/90 via-[#101c18]/92 to-[#0b1310]/95 shadow-[0_0_22px_rgba(74,222,128,0.58),inset_0_0_16px_rgba(74,222,128,0.16)]'
-                            : 'border border-white/25 bg-gradient-to-b from-[#171f2b]/84 via-[#10161f]/88 to-[#0b0f15]/92 hover:border-white/50'
+                            ? 'border-[2px] border-[#4ade80] bg-gradient-to-b from-[#1a2e26]/95 via-[#101c18]/95 to-[#0b1310]/98 shadow-[0_0_22px_rgba(74,222,128,0.58),inset_0_0_16px_rgba(74,222,128,0.16)]'
+                            : 'border border-white/25 bg-gradient-to-b from-[#171f2b]/92 via-[#10161f]/94 to-[#0b0f15]/96 hover:border-white/50'
                         }`}
                       >
                         <div className="flex min-h-[34px] sm:min-h-[38px] [@media(max-height:480px)]:min-h-[24px] w-full flex-col items-center justify-center px-1.5 pt-1.5 [@media(max-height:480px)]:pt-1 text-center">
@@ -660,10 +653,10 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedOtherId(item.id)}
-                        className={`relative flex h-[150px] sm:h-[178px] [@media(max-height:480px)]:h-[100px] w-[96px] sm:w-[114px] [@media(max-height:480px)]:w-[78px] shrink-0 flex-col justify-between overflow-hidden rounded-[9px] backdrop-blur-md transition-all select-none ${
+                        className={`relative flex h-[150px] sm:h-[178px] [@media(max-height:480px)]:h-[100px] w-[96px] sm:w-[114px] [@media(max-height:480px)]:w-[78px] shrink-0 flex-col justify-between overflow-hidden rounded-[9px] transition-colors select-none ${
                           selected
-                            ? 'border-[2px] border-[#4ade80] bg-gradient-to-b from-[#1a2e26]/90 via-[#101c18]/92 to-[#0b1310]/95 shadow-[0_0_22px_rgba(74,222,128,0.58),inset_0_0_16px_rgba(74,222,128,0.16)]'
-                            : 'border border-white/25 bg-gradient-to-b from-[#171f2b]/84 via-[#10161f]/88 to-[#0b0f15]/92 hover:border-white/50'
+                            ? 'border-[2px] border-[#4ade80] bg-gradient-to-b from-[#1a2e26]/95 via-[#101c18]/95 to-[#0b1310]/98 shadow-[0_0_22px_rgba(74,222,128,0.58),inset_0_0_16px_rgba(74,222,128,0.16)]'
+                            : 'border border-white/25 bg-gradient-to-b from-[#171f2b]/92 via-[#10161f]/94 to-[#0b0f15]/96 hover:border-white/50'
                         }`}
                       >
                         <div className="flex min-h-[34px] sm:min-h-[38px] [@media(max-height:480px)]:min-h-[24px] w-full flex-col items-center justify-center px-1.5 pt-1.5 [@media(max-height:480px)]:pt-1 text-center">
@@ -711,7 +704,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                   draggingTrackRef.current = true;
                   scrollStripFromTrackPointer(e.clientX);
                 }}
-                className="relative h-[7px] [@media(max-height:480px)]:h-[5px] w-full cursor-pointer rounded-full border border-white/22 bg-[#0c121a]/82 backdrop-blur-sm"
+                className="relative h-[7px] [@media(max-height:480px)]:h-[5px] w-full cursor-pointer rounded-full border border-white/22 bg-[#0c121a]/92"
               >
                 <div
                   className="absolute top-[1px] bottom-[1px] rounded-full bg-gradient-to-b from-white to-slate-300 shadow-[0_0_8px_rgba(255,255,255,0.35)] transition-[left,width] duration-75"
@@ -727,7 +720,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
           {/* Right Specifications Panel matching Reference Images 1 & 2 */}
           <aside
             aria-label={subTab === 'engine' ? 'Engine specifications' : 'Performance specifications'}
-            className="pointer-events-auto w-[206px] sm:w-[254px] [@media(max-height:480px)]:w-[174px] shrink-0 rounded-[9px] border border-white/25 bg-[#0e151f]/84 p-2.5 sm:p-3 [@media(max-height:480px)]:p-1.5 text-white backdrop-blur-md shadow-2xl"
+            className="pointer-events-auto w-[206px] sm:w-[254px] [@media(max-height:480px)]:w-[174px] shrink-0 rounded-[9px] border border-white/25 bg-[#0e151f]/94 p-2.5 sm:p-3 [@media(max-height:480px)]:p-1.5 text-white shadow-2xl"
           >
             <h3 className="border-b border-white/15 pb-1 [@media(max-height:480px)]:pb-0.5 mb-1.5 [@media(max-height:480px)]:mb-1 font-display text-[10px] sm:text-[11px] [@media(max-height:480px)]:text-[9px] font-extrabold uppercase tracking-wider text-white whitespace-nowrap">
               {subTab === 'engine' ? 'ENGINE SPECIFICATIONS' : 'PERFORMANCE SPECIFICATIONS'}
@@ -770,7 +763,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
               type="button"
               onClick={onToggleMute}
               aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
-              className="flex h-8 sm:h-9 [@media(max-height:480px)]:h-7 w-8 sm:w-9 [@media(max-height:480px)]:w-7 items-center justify-center rounded-[7px] border border-white/25 bg-[#121923]/85 text-white backdrop-blur-md transition hover:bg-white/15 active:scale-95"
+              className="flex h-8 sm:h-9 [@media(max-height:480px)]:h-7 w-8 sm:w-9 [@media(max-height:480px)]:w-7 items-center justify-center rounded-[7px] border border-white/25 bg-[#121923]/92 text-white transition hover:bg-white/15 active:scale-95"
             >
               {engineMuted ? (
                 <VolumeX className="h-4 w-4 [@media(max-height:480px)]:h-3.5 [@media(max-height:480px)]:w-3.5 text-white/70" />
@@ -785,10 +778,10 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
               onPointerUp={stopRev}
               onPointerLeave={stopRev}
               onPointerCancel={stopRev}
-              className={`flex h-8 sm:h-9 [@media(max-height:480px)]:h-7 items-center gap-1 rounded-[7px] border px-2.5 [@media(max-height:480px)]:px-2 font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider backdrop-blur-md transition ${
+              className={`flex h-8 sm:h-9 [@media(max-height:480px)]:h-7 items-center gap-1 rounded-[7px] border px-2.5 [@media(max-height:480px)]:px-2 font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider transition ${
                 revHeld
                   ? 'border-[#4ade80] bg-[#4ade80] text-[#052411] shadow-[0_0_16px_rgba(74,222,128,0.6)]'
-                  : 'border-white/25 bg-[#121923]/85 text-white hover:border-[#4ade80]/60'
+                  : 'border-white/25 bg-[#121923]/92 text-white hover:border-[#4ade80]/60'
               }`}
             >
               <Flame className={`h-3.5 w-3.5 ${revHeld ? 'text-[#052411]' : 'text-[#f97316]'}`} />
@@ -800,7 +793,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             <button
               type="button"
               onClick={handleResetTab}
-              className="flex h-9 sm:h-10 [@media(max-height:480px)]:h-7 min-w-[116px] sm:min-w-[144px] [@media(max-height:480px)]:min-w-[100px] items-center justify-center gap-1.5 rounded-[7px] border border-white/30 bg-[#1a222d]/88 px-5 [@media(max-height:480px)]:px-3.5 font-display text-xs sm:text-sm [@media(max-height:480px)]:text-[11px] font-extrabold uppercase tracking-wider text-white backdrop-blur-md transition hover:bg-[#26303f] active:scale-95"
+              className="flex h-9 sm:h-10 [@media(max-height:480px)]:h-7 min-w-[116px] sm:min-w-[144px] [@media(max-height:480px)]:min-w-[100px] items-center justify-center gap-1.5 rounded-[7px] border border-white/30 bg-[#1a222d]/94 px-5 [@media(max-height:480px)]:px-3.5 font-display text-xs sm:text-sm [@media(max-height:480px)]:text-[11px] font-extrabold uppercase tracking-wider text-white transition hover:bg-[#26303f] active:scale-95"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>RESET</span>

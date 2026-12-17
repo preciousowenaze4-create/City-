@@ -165,7 +165,7 @@ interface ExteriorWorkshopOverlayProps {
 export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = ({
   car,
   upgrade,
-  engineRef: _engineRef,
+  engineRef,
 }) => {
   const [paintTarget, setPaintTarget] = useState<PaintTargetMode>('CAR');
   const [vinylTab, setVinylTab] = useState<'all' | 'favorite'>('all');
@@ -252,24 +252,95 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     return () => window.clearTimeout(t);
   }, [notice]);
 
+  const pendingPaintPatchRef = useRef<{
+    carId: string;
+    patch: Partial<VehicleUpgradeConfig>;
+  } | null>(null);
+  const paintPersistTimerRef = useRef<number>(0);
+
+  const flushPaintPersist = useCallback(() => {
+    if (paintPersistTimerRef.current) {
+      window.clearTimeout(paintPersistTimerRef.current);
+      paintPersistTimerRef.current = 0;
+    }
+    const pending = pendingPaintPatchRef.current;
+    if (pending) {
+      pendingPaintPatchRef.current = null;
+      updateVehicleUpgrade(pending.carId, pending.patch);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPaintPersist();
+    };
+  }, [flushPaintPersist]);
+
+  const schedulePaintPersist = useCallback(
+    (patch: Partial<VehicleUpgradeConfig>) => {
+      pendingPaintPatchRef.current = { carId: car.id, patch };
+      if (paintPersistTimerRef.current) return;
+      paintPersistTimerRef.current = window.setTimeout(() => {
+        paintPersistTimerRef.current = 0;
+        const pending = pendingPaintPatchRef.current;
+        if (pending) {
+          pendingPaintPatchRef.current = null;
+          updateVehicleUpgrade(pending.carId, pending.patch);
+        }
+      }, 90);
+    },
+    [car.id],
+  );
+
   const applyHexToActiveTarget = useCallback(
-    (nextHex: string) => {
+    (nextHex: string, immediateCommit = false) => {
       const clean = nextHex.toUpperCase();
       setHexDraft(clean);
 
       if (paintTarget === 'CAR') {
         const nextFinish =
           upgrade.exteriorFinish === 'Original' ? 'Main' : upgrade.exteriorFinish;
-        updateVehicleUpgrade(car.id, {
+        engineRef.current?.previewShowroomPaintDirect({
           exteriorPaintHex: clean,
           exteriorFinish: nextFinish,
         });
+        const patch = {
+          exteriorPaintHex: clean,
+          exteriorFinish: nextFinish,
+        };
+        if (immediateCommit) {
+          pendingPaintPatchRef.current = { carId: car.id, patch };
+          flushPaintPersist();
+        } else {
+          schedulePaintPersist(patch);
+        }
       } else if (paintTarget === 'WINDOW') {
-        updateVehicleUpgrade(car.id, { windowPaintHex: clean });
+        engineRef.current?.previewShowroomPaintDirect({ windowPaintHex: clean });
+        const patch = { windowPaintHex: clean };
+        if (immediateCommit) {
+          pendingPaintPatchRef.current = { carId: car.id, patch };
+          flushPaintPersist();
+        } else {
+          schedulePaintPersist(patch);
+        }
       } else if (paintTarget === 'WHEELS') {
-        updateVehicleUpgrade(car.id, { wheelPaintHex: clean });
+        engineRef.current?.previewShowroomPaintDirect({ wheelPaintHex: clean });
+        const patch = { wheelPaintHex: clean };
+        if (immediateCommit) {
+          pendingPaintPatchRef.current = { carId: car.id, patch };
+          flushPaintPersist();
+        } else {
+          schedulePaintPersist(patch);
+        }
       } else if (paintTarget === 'CALIPERS') {
-        updateVehicleUpgrade(car.id, { caliperPaintHex: clean });
+        engineRef.current?.previewShowroomPaintDirect({ caliperPaintHex: clean });
+        const patch = { caliperPaintHex: clean };
+        if (immediateCommit) {
+          pendingPaintPatchRef.current = { carId: car.id, patch };
+          flushPaintPersist();
+        } else {
+          schedulePaintPersist(patch);
+        }
       } else if (paintTarget === 'VINYL') {
         if (!activeLayer || activeLayer.locked) return;
         const nextVinyls = upgrade.vinyls.map((v) =>
@@ -278,7 +349,16 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
         updateVehicleUpgrade(car.id, { vinyls: nextVinyls });
       }
     },
-    [car.id, paintTarget, activeLayer, upgrade.exteriorFinish, upgrade.vinyls],
+    [
+      car.id,
+      paintTarget,
+      activeLayer,
+      upgrade.exteriorFinish,
+      upgrade.vinyls,
+      engineRef,
+      flushPaintPersist,
+      schedulePaintPersist,
+    ],
   );
 
   // Render 2D Hue-Saturation spectrum canvas
@@ -327,7 +407,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
       const nextHue = nx * 360;
       const nextSat = ny <= 0.5 ? ny * 2 : 1;
-      const nextVal = ny <= 0.5 ? val : Math.max(0.06, val * (1 - (ny - 0.5) * 1.85));
+      const nextVal = ny <= 0.5 ? val : Math.max(0.22, val * (1 - (ny - 0.5) * 1.56));
       setHue(nextHue);
       setSat(nextSat);
       const hex = hsvToHex(nextHue, nextSat, nextVal);
@@ -887,15 +967,16 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             <input
               type="range"
               aria-label="Color brightness"
-              min={0.08}
+              min={0.22}
               max={1}
               step={0.01}
               value={val}
               onChange={(e) => handleBrightnessChange(Number(e.target.value))}
+              onPointerUp={flushPaintPersist}
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [writing-mode:vertical-lr] [direction:rtl]"
             />
             <div
-              style={{ bottom: `${Math.round(((val - 0.08) / 0.92) * 86 + 6)}%` }}
+              style={{ bottom: `${Math.round(((val - 0.22) / 0.78) * 86 + 6)}%` }}
               className="pointer-events-none absolute left-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-[2px] border border-white bg-[#135b8d] shadow"
             />
           </div>
@@ -943,11 +1024,15 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               }}
               onPointerUp={(e) => {
                 setDraggingSpectrum(false);
+                flushPaintPersist();
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   e.currentTarget.releasePointerCapture(e.pointerId);
                 }
               }}
-              onPointerCancel={() => setDraggingSpectrum(false)}
+              onPointerCancel={() => {
+                setDraggingSpectrum(false);
+                flushPaintPersist();
+              }}
               className="relative h-[70px] [@media(min-height:600px)]:h-[104px] w-full cursor-crosshair touch-none"
             >
               <canvas
@@ -1007,7 +1092,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                     setSat(parsed.s);
                     setVal(parsed.v);
                   }
-                  applyHexToActiveTarget(raw);
+                  applyHexToActiveTarget(raw, true);
                 }
               }}
               placeholder="#COLOR CODE"

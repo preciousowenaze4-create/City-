@@ -268,15 +268,32 @@ export function evictVehicleGltfCache(url: string): void {
  * over CORS and stores the binary in IndexedDB, parsing directly without retaining a permanent
  * Three.js scene copy in memory when unloaded during driving, cities, and races.
  */
-export async function loadWorkshopGlbFast(url: string): Promise<GLTF> {
+export async function loadWorkshopGlbFast(url: string): Promise<GLTF | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const cached = await fetchGlbWithProgress(url, {
+      expectedBytes: 14_800_000,
+      allowOfflineSkip: true,
+    }).catch(() => null);
+    if (!cached) return null;
+    return await getLoader().parseAsync(cached, '');
+  }
   const loader = getLoader();
   try {
     const buffer = await fetchGlbWithProgress(url, {
       expectedBytes: 14_800_000,
+      allowOfflineSkip: true,
     });
+    if (!buffer) return null;
     return await loader.parseAsync(buffer, '');
   } catch {
-    return await loader.loadAsync(url);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return null;
+    }
+    try {
+      return await loader.loadAsync(url);
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -1422,8 +1439,33 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
   };
 }
 
+export interface ExhaustVisualSpec {
+  stage: 0 | 1 | 2;
+  extensionZ: number;
+  radiusScale: number;
+}
+
+export function getExhaustVisualSpec(
+  upgrade: Pick<VehicleUpgradeConfig, 'exhaustTier' | 'exhaustBurble' | 'exhaustShot'>,
+): ExhaustVisualSpec {
+  if ((upgrade.exhaustTier ?? 0) >= 2 || upgrade.exhaustShot) {
+    return { stage: 2, extensionZ: 0.105, radiusScale: 1.28 };
+  }
+  if ((upgrade.exhaustTier ?? 0) >= 1 || upgrade.exhaustBurble) {
+    return { stage: 1, extensionZ: 0.065, radiusScale: 1.12 };
+  }
+  return { stage: 0, extensionZ: 0, radiusScale: 1.0 };
+}
+
 export interface VehicleTuningController {
   applyUpgrade: (upgrade: VehicleUpgradeConfig) => void;
+  applyPaintFast: (opts: {
+    exteriorFinish?: string;
+    exteriorPaintHex?: string;
+    windowPaintHex?: string;
+    wheelPaintHex?: string;
+    caliperPaintHex?: string;
+  }) => void;
   updateStruts: (shockOffsets?: readonly number[]) => void;
   getRideHeightOffset: () => number;
   getWheelRadiusAvgDelta: () => number;
@@ -1463,6 +1505,17 @@ interface SharedCoiloverGeometries {
 
 let sharedCoiloverGeos: SharedCoiloverGeometries | null = null;
 let sharedEmptyVinylTex: THREE.DataTexture | null = null;
+let sharedWhitePaintMap: THREE.DataTexture | null = null;
+
+export function getWhitePaintMap(): THREE.DataTexture {
+  if (!sharedWhitePaintMap) {
+    const data = new Uint8Array([255, 255, 255, 255]);
+    sharedWhitePaintMap = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    sharedWhitePaintMap.colorSpace = THREE.SRGBColorSpace;
+    sharedWhitePaintMap.needsUpdate = true;
+  }
+  return sharedWhitePaintMap;
+}
 
 function getSharedCoiloverGeometries(): SharedCoiloverGeometries {
   if (!sharedCoiloverGeos) {
@@ -1502,6 +1555,7 @@ function getEmptyVinylAtlasTexture(): THREE.DataTexture {
  * the garage / middle upgrade bay / workshop car:
  * - Procedural 3D coilover struts (compress/stiffen, track offset, toggle visibility)
  * - Live S58 EngineA vertex-shader lift for skinned engine geometry
+ * - Real-time 3D aftermarket exhaust tailpipes synced with flame tips
  * - Real-time suspension travel ride-height & rake + exterior paint, wheels, calipers & tri-planar vinyl decals
  */
 export function createVehicleTuningController(params: {
@@ -1522,6 +1576,8 @@ export function createVehicleTuningController(params: {
   paintBoundsMin?: THREE.Vector3;
   paintBoundsSize?: THREE.Vector3;
   tireRubberMats?: THREE.MeshStandardMaterial[];
+  exhaustTips?: ExhaustPipeTip[];
+  onExhaustExtensionChange?: (extensionZ: number) => void;
 }): VehicleTuningController {
   const {
     root,
@@ -1536,6 +1592,8 @@ export function createVehicleTuningController(params: {
     paintBoundsMin = new THREE.Vector3(-0.95, 0.12, -2.35),
     paintBoundsSize = new THREE.Vector3(1.90, 1.28, 4.60),
     tireRubberMats = [],
+    exhaustTips = [],
+    onExhaustExtensionChange,
   } = params;
   root.updateMatrixWorld(true);
 
@@ -1853,6 +1911,121 @@ export function createVehicleTuningController(params: {
     } else {
       headCoverMat.color.setHex(0x7c8798);
       stripeAccentMat.color.setHex(0xcbd5e1);
+    }
+  };
+
+  // 1C. 3D Aftermarket Rear Exhaust Tailpipes (Chrome Sport Tips / Burnt-Titanium Race Cannons)
+  const exhaustPipesGroup = new THREE.Group();
+  exhaustPipesGroup.name = 'AftermarketExhaustPipesRig';
+  exhaustPipesGroup.visible = false;
+  chassisGroup.add(exhaustPipesGroup);
+
+  const exhaustPipeGeos: THREE.BufferGeometry[] = [];
+  const exhaustPipeMats: THREE.Material[] = [];
+  const trackExGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    exhaustPipeGeos.push(g);
+    return g;
+  };
+  const trackExMat = <T extends THREE.Material>(m: T): T => {
+    exhaustPipeMats.push(m);
+    return m;
+  };
+
+  const pipeStainlessMat = trackExMat(
+    new THREE.MeshStandardMaterial({ color: 0xdbe3ee, roughness: 0.14, metalness: 0.94 }),
+  );
+  const pipeTitaniumCollarMat = trackExMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x1d4ed8,
+      emissiveIntensity: 0.28,
+      roughness: 0.16,
+      metalness: 0.92,
+    }),
+  );
+  const pipeBoreDarkMat = trackExMat(
+    new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.85, metalness: 0.2 }),
+  );
+  const mufflerDrumMat = trackExMat(
+    new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.28, metalness: 0.84 }),
+  );
+
+  interface AftermarketTipNode {
+    group: THREE.Group;
+    collar: THREE.Mesh;
+    baseRadius: number;
+    baseZ: number;
+  }
+  const aftermarketTipNodes: AftermarketTipNode[] = [];
+  const effectiveTips: ExhaustPipeTip[] =
+    exhaustTips.length > 0
+      ? exhaustTips
+      : [
+          { x: -0.36, y: 0.34, zInner: 2.38, zRim: 2.46, radius: 0.055 },
+          { x: 0.36, y: 0.34, zInner: 2.38, zRim: 2.46, radius: 0.055 },
+        ];
+
+  const pipeShellGeo = trackExGeo(new THREE.CylinderGeometry(1, 0.96, 1, 18, 1, true));
+  pipeShellGeo.rotateX(Math.PI * 0.5);
+  const pipeCollarGeo = trackExGeo(new THREE.CylinderGeometry(1.03, 1.01, 0.28, 18, 1, true));
+  pipeCollarGeo.rotateX(Math.PI * 0.5);
+  const pipeBoreGeo = trackExGeo(new THREE.CylinderGeometry(0.86, 0.86, 0.96, 14));
+  pipeBoreGeo.rotateX(Math.PI * 0.5);
+  const mufflerCanGeo = trackExGeo(new THREE.CylinderGeometry(1.38, 1.38, 0.92, 16));
+  mufflerCanGeo.rotateX(Math.PI * 0.5);
+
+  for (let i = 0; i < effectiveTips.length; i++) {
+    const tip = effectiveTips[i];
+    const r = Math.max(0.042, tip.radius);
+    const grp = new THREE.Group();
+    grp.position.set(tip.x, tip.y, tip.zRim);
+
+    const outerLen = 0.22;
+    const shell = new THREE.Mesh(pipeShellGeo, pipeStainlessMat);
+    shell.scale.set(r, r, outerLen);
+    shell.position.z = -outerLen * 0.25;
+
+    const collar = new THREE.Mesh(pipeCollarGeo, pipeTitaniumCollarMat);
+    collar.scale.set(r, r, 0.14);
+    collar.position.z = outerLen * 0.18;
+
+    const bore = new THREE.Mesh(pipeBoreGeo, pipeBoreDarkMat);
+    bore.scale.set(r, r, outerLen * 0.96);
+    bore.position.z = -outerLen * 0.26;
+
+    const muffler = new THREE.Mesh(mufflerCanGeo, mufflerDrumMat);
+    muffler.scale.set(r, r, 0.26);
+    muffler.position.z = -outerLen * 0.72;
+
+    grp.add(shell, collar, bore, muffler);
+    exhaustPipesGroup.add(grp);
+    aftermarketTipNodes.push({
+      group: grp,
+      collar,
+      baseRadius: r,
+      baseZ: tip.zRim,
+    });
+  }
+
+  let lastExhaustKey = '';
+  const syncExhaustPipesVisual = (upgrade: VehicleUpgradeConfig) => {
+    const spec = getExhaustVisualSpec(upgrade);
+    const key = `${spec.stage}|${spec.extensionZ}|${spec.radiusScale}`;
+    if (key === lastExhaustKey) return;
+    lastExhaustKey = key;
+
+    exhaustPipesGroup.visible = spec.stage > 0;
+    onExhaustExtensionChange?.(spec.extensionZ);
+    if (spec.stage === 0) return;
+
+    const isTi = spec.stage >= 2;
+    pipeStainlessMat.color.setHex(isTi ? 0xcad6e6 : 0xe4ebf5);
+    pipeStainlessMat.roughness = isTi ? 0.18 : 0.11;
+    for (let i = 0; i < aftermarketTipNodes.length; i++) {
+      const node = aftermarketTipNodes[i];
+      node.collar.visible = isTi;
+      node.group.position.z = node.baseZ + spec.extensionZ * 0.55;
+      node.group.scale.set(spec.radiusScale, spec.radiusScale, isTi ? 1.18 : 1.0);
     }
   };
 
@@ -2242,22 +2415,36 @@ export function createVehicleTuningController(params: {
     lastCharApplied = charFactor;
     const preset = EXTERIOR_FINISH_PRESETS[finish] ?? EXTERIOR_FINISH_PRESETS.Original;
     const hasHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
+    const envIntensity =
+      finish === 'Chrome'
+        ? 2.0
+        : finish === 'Metallic'
+          ? 1.65
+          : finish === 'Gloss' || finish === 'Main'
+            ? 1.45
+            : finish === 'Satin'
+              ? 1.35
+              : finish === 'Matte'
+                ? 1.1
+                : 1.4;
+    const whiteMap = getWhitePaintMap();
+
     for (const entry of exteriorPaintMats) {
-      const prevHasMap = Boolean(entry.mat.map);
       if (hasHex) {
-        // Clear dark baked body textures (e.g. Honda Bodycolor tex_0) so custom hex renders true instead of black
-        entry.mat.map = null;
+        // Swap to cached 1x1 white map instead of null so USE_MAP stays unchanged (zero shader recompile/black flash)
+        entry.mat.map = entry.origMap ? whiteMap : null;
         entry.mat.color.set(customHex).multiplyScalar(charFactor);
       } else if (typeof preset.hex === 'number') {
-        entry.mat.map = null;
+        entry.mat.map = entry.origMap ? whiteMap : null;
         entry.mat.color.setHex(preset.hex).multiplyScalar(charFactor);
+      } else if (finish === 'Chrome') {
+        entry.mat.map = entry.origMap ? whiteMap : null;
+        entry.mat.color.setHex(0xdce4ef).multiplyScalar(charFactor);
       } else {
         entry.mat.map = entry.origMap;
         entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
       }
-      if (prevHasMap !== Boolean(entry.mat.map)) {
-        entry.mat.needsUpdate = true;
-      }
+      entry.mat.envMapIntensity = envIntensity;
       entry.mat.roughness = preset.roughness ?? entry.baseRoughness;
       entry.mat.metalness = preset.metalness ?? entry.baseMetalness;
       const physMat = entry.mat as THREE.MeshPhysicalMaterial;
@@ -2267,6 +2454,88 @@ export function createVehicleTuningController(params: {
           preset.clearcoatRoughness ?? entry.baseClearcoatRoughness;
       }
     }
+  };
+
+  const applyPaintColorsOnly = (
+    finish: string,
+    paintHex: string,
+    windowHex: string,
+    wheelHex: string,
+    caliperHex: string,
+  ) => {
+    applyFinish(finish, lastCharApplied, paintHex);
+
+    // Window / Glass Tint & Color
+    const hasWindowHex = /^#[0-9a-fA-F]{6}$/.test(windowHex);
+    for (const gEntry of windowGlassMats) {
+      const physGlass = gEntry.mat as THREE.MeshPhysicalMaterial;
+      const prevTransparent = gEntry.mat.transparent;
+      const prevHasTransmission =
+        'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
+      if (hasWindowHex) {
+        _tmpCol.set(windowHex);
+        gEntry.mat.transparent = true;
+        gEntry.mat.color.copy(_tmpCol);
+        if ('transmission' in physGlass) physGlass.transmission = 0;
+        gEntry.mat.envMapIntensity = 0.25;
+        const lum = 0.299 * _tmpCol.r + 0.587 * _tmpCol.g + 0.114 * _tmpCol.b;
+        gEntry.mat.opacity = Math.max(0.55, Math.min(0.95, 0.92 - lum * 0.36));
+        gEntry.mat.roughness = 0.10;
+        gEntry.mat.metalness = 0.12;
+      } else {
+        gEntry.mat.transparent = true;
+        gEntry.mat.color.copy(gEntry.baseColor);
+        gEntry.mat.opacity = gEntry.baseOpacity;
+        gEntry.mat.roughness = gEntry.baseRoughness;
+        gEntry.mat.metalness = gEntry.baseMetalness;
+        gEntry.mat.envMapIntensity = gEntry.baseEnvMapIntensity;
+        if ('transmission' in physGlass) physGlass.transmission = gEntry.baseTransmission;
+      }
+      const nextHasTransmission =
+        'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
+      if (prevTransparent !== gEntry.mat.transparent || prevHasTransmission !== nextHasTransmission) {
+        gEntry.mat.needsUpdate = true;
+      }
+    }
+
+    // Calipers
+    const hasCaliperHex = /^#[0-9a-fA-F]{6}$/.test(caliperHex);
+    for (const cEntry of caliperPaintMats) {
+      if (hasCaliperHex) {
+        cEntry.mat.color.set(caliperHex);
+      } else {
+        cEntry.mat.color.copy(cEntry.baseColor);
+      }
+    }
+
+    // Stock Wheels / Rims tint + Custom 3D rims
+    const hasWheelHex = /^#[0-9a-fA-F]{6}$/.test(wheelHex);
+    if (hasWheelHex) {
+      _tmpCol.set(wheelHex);
+      wheelTintUniform.value.set(_tmpCol.r, _tmpCol.g, _tmpCol.b, 1);
+    } else {
+      wheelTintUniform.value.set(1, 1, 1, 0);
+    }
+    for (const wEntry of wheelPaintMats) {
+      if (!wEntry.mat.map) {
+        if (hasWheelHex) wEntry.mat.color.set(wheelHex);
+        else wEntry.mat.color.copy(wEntry.baseColor);
+      }
+    }
+    for (const cm of cornerMounts) {
+      cm.handle?.applyTint(wheelHex);
+    }
+  };
+
+  const applyPaintFast: VehicleTuningController['applyPaintFast'] = (opts) => {
+    const finish = opts.exteriorFinish ?? currentUpgrade?.exteriorFinish ?? 'Original';
+    const paintHex = opts.exteriorPaintHex ?? currentUpgrade?.exteriorPaintHex ?? '';
+    const windowHex = opts.windowPaintHex ?? currentUpgrade?.windowPaintHex ?? '';
+    const wheelHex = opts.wheelPaintHex ?? currentUpgrade?.wheelPaintHex ?? '';
+    const caliperHex = opts.caliperPaintHex ?? currentUpgrade?.caliperPaintHex ?? '';
+    const wheelStyleId = currentUpgrade?.wheelStyleId || 'stock';
+    lastFinishKey = `${finish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${wheelStyleId}`;
+    applyPaintColorsOnly(finish, paintHex, windowHex, wheelHex, caliperHex);
   };
 
   const updateStruts = (shockOffsets?: readonly number[]) => {
@@ -2323,6 +2592,7 @@ export function createVehicleTuningController(params: {
       entry.uniform.value.copy(entry.localUpPerMeter).multiplyScalar(engineMeters);
     }
     syncEngineBayVisuals(upgrade.engineId || 'stock', upgrade.turboTier || 0, engineMeters);
+    syncExhaustPipesVisual(upgrade);
 
     const paintHex = upgrade.exteriorPaintHex || '';
     const windowHex = upgrade.windowPaintHex || '';
@@ -2413,66 +2683,7 @@ export function createVehicleTuningController(params: {
 
     if (finishKey !== lastFinishKey) {
       lastFinishKey = finishKey;
-      applyFinish(upgrade.exteriorFinish, lastCharApplied, paintHex);
-
-      // Window / Glass Tint & Color
-      const hasWindowHex = /^#[0-9a-fA-F]{6}$/.test(windowHex);
-      for (const gEntry of windowGlassMats) {
-        const physGlass = gEntry.mat as THREE.MeshPhysicalMaterial;
-        const prevTransparent = gEntry.mat.transparent;
-        const prevHasTransmission =
-          'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
-        if (hasWindowHex) {
-          _tmpCol.set(windowHex);
-          gEntry.mat.transparent = true;
-          gEntry.mat.color.copy(_tmpCol);
-          if ('transmission' in physGlass) physGlass.transmission = 0;
-          gEntry.mat.envMapIntensity = 0.25;
-          const lum = 0.299 * _tmpCol.r + 0.587 * _tmpCol.g + 0.114 * _tmpCol.b;
-          // Distinct dark/colored tint across windshield & side windows without env-reflection washout
-          gEntry.mat.opacity = Math.max(0.55, Math.min(0.95, 0.92 - lum * 0.36));
-          gEntry.mat.roughness = 0.10;
-          gEntry.mat.metalness = 0.12;
-        } else {
-          gEntry.mat.transparent = true;
-          gEntry.mat.color.copy(gEntry.baseColor);
-          gEntry.mat.opacity = gEntry.baseOpacity;
-          gEntry.mat.roughness = gEntry.baseRoughness;
-          gEntry.mat.metalness = gEntry.baseMetalness;
-          gEntry.mat.envMapIntensity = gEntry.baseEnvMapIntensity;
-          if ('transmission' in physGlass) physGlass.transmission = gEntry.baseTransmission;
-        }
-        const nextHasTransmission =
-          'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
-        if (prevTransparent !== gEntry.mat.transparent || prevHasTransmission !== nextHasTransmission) {
-          gEntry.mat.needsUpdate = true;
-        }
-      }
-
-      // Calipers
-      const hasCaliperHex = /^#[0-9a-fA-F]{6}$/.test(caliperHex);
-      for (const cEntry of caliperPaintMats) {
-        if (hasCaliperHex) {
-          cEntry.mat.color.set(caliperHex);
-        } else {
-          cEntry.mat.color.copy(cEntry.baseColor);
-        }
-      }
-
-      // Stock Wheels / Rims tint
-      const hasWheelHex = /^#[0-9a-fA-F]{6}$/.test(wheelHex);
-      if (hasWheelHex) {
-        _tmpCol.set(wheelHex);
-        wheelTintUniform.value.set(_tmpCol.r, _tmpCol.g, _tmpCol.b, 1);
-      } else {
-        wheelTintUniform.value.set(1, 1, 1, 0);
-      }
-      for (const wEntry of wheelPaintMats) {
-        if (!wEntry.mat.map) {
-          if (hasWheelHex) wEntry.mat.color.set(wheelHex);
-          else wEntry.mat.color.copy(wEntry.baseColor);
-        }
-      }
+      applyPaintColorsOnly(upgrade.exteriorFinish, paintHex, windowHex, wheelHex, caliperHex);
     }
 
     // Vinyl decal compositor update (lazy canvas allocation only when vinyls are present)
@@ -2515,6 +2726,7 @@ export function createVehicleTuningController(params: {
 
   return {
     applyUpgrade,
+    applyPaintFast,
     updateStruts,
     getWheelRadiusAvgDelta,
     getWheelRadiusCornerDelta,
@@ -2563,6 +2775,9 @@ export function createVehicleTuningController(params: {
         }
         cm.unit.spinPivot.remove(cm.mountGroup);
       }
+      chassisGroup.remove(exhaustPipesGroup);
+      for (const g of exhaustPipeGeos) g.dispose();
+      for (const m of exhaustPipeMats) m.dispose();
       strutCapMat.dispose();
       strutChromeMat.dispose();
       strutSpringFrontMat.dispose();
@@ -2592,6 +2807,7 @@ export interface ExhaustFlameRig {
   chassisMinZ: number;
   chassisRearZ: number;
   exhaustTips: ExhaustPipeTip[];
+  setTipExtension: (extensionZ: number) => void;
   setExhaustFx: (
     heat01: number,
     flame01: number,
@@ -2929,6 +3145,12 @@ export function createExhaustFlameRig(
     chassisMinZ: cachedMetrics.chassisMinZ,
     chassisRearZ: cachedMetrics.chassisRearZ,
     exhaustTips,
+    setTipExtension: (extensionZ: number) => {
+      for (let i = 0; i < exhaustMeshes.length; i++) {
+        exhaustMeshes[i].position.z = exhaustTips[i].zInner + extensionZ;
+      }
+      exhaustFlameLight.position.z = avgTipZ + 0.35 + extensionZ;
+    },
     setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
       const f = allowVfx ? Math.min(1.25, Math.max(0, flame01)) : 0;
@@ -3244,6 +3466,8 @@ export async function createPlayerVehicleInstance(
     tireRubberMats: extMatSet.tireRubberMats,
     paintBoundsMin: extMatSet.paintBoundsMin,
     paintBoundsSize: extMatSet.paintBoundsSize,
+    exhaustTips: exhaustRig.exhaustTips,
+    onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
   });
 
   let lastAppliedUpgrade: VehicleUpgradeConfig | null = null;

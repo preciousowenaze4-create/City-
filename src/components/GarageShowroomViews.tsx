@@ -2065,8 +2065,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   key={car.id}
                   type="button"
                   onClick={() => {
-                    selectOwnedVehicle(car.id);
                     void engineRef.current?.previewShowroomCar(car.modelUrl, car.id);
+                    selectOwnedVehicle(car.id);
                     void engineRef.current?.setActiveGarageVehicle(car);
                   }}
                   className={`flex w-full flex-col gap-1 rounded-sm bg-transparent px-2.5 py-2 text-left transition-all ${

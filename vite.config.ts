@@ -54,7 +54,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           navigateFallback: '/index.html',
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,glb,gltf,fbx,jpg,wasm}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,glb,gltf,fbx,jpg,wasm,wav,json}'],
           globIgnores: ['assets/aistudio/**', 'models/districts/**', 'opengeoworld/facades/**'],
           runtimeCaching: [
             {
@@ -86,7 +86,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/(?:models|draco|assets|opengeoworld)\/.*/i,
+              urlPattern: /\/(?:models|draco|assets|opengeoworld|audio|openworld)\/.*/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'local-world-assets-cache',

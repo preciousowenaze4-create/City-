@@ -375,3 +375,36 @@ test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, 
   assert.equal(afterAllReset.tyreType, 'SPORT');
 });
 
+test('3D exhaust hardware stages, 1x1 white paint texture, zero whistle oscillator, and offline city search work cleanly', async () => {
+  const { getExhaustVisualSpec, getWhitePaintMap } = await import('./playerVehicleManager');
+  const { searchOpenGeoWorldCities } = await import('./openGeoWorldTiles');
+
+  const stockEx = getExhaustVisualSpec({ exhaustTier: 0, exhaustBurble: false, exhaustShot: false });
+  assert.equal(stockEx.stage, 0);
+  assert.equal(stockEx.extensionZ, 0);
+
+  const burbleEx = getExhaustVisualSpec({ exhaustTier: 0, exhaustBurble: true, exhaustShot: false });
+  assert.equal(burbleEx.stage, 1);
+  assert.ok(burbleEx.extensionZ > 0 && burbleEx.radiusScale > 1);
+
+  const sportEx = getExhaustVisualSpec({ exhaustTier: 1, exhaustBurble: false, exhaustShot: false });
+  assert.equal(sportEx.stage, 1);
+
+  const shotEx = getExhaustVisualSpec({ exhaustTier: 2, exhaustBurble: true, exhaustShot: true });
+  assert.equal(shotEx.stage, 2);
+  assert.ok(shotEx.extensionZ > sportEx.extensionZ);
+  assert.ok(shotEx.radiusScale > sportEx.radiusScale);
+
+  const whiteTex = getWhitePaintMap();
+  const data = (whiteTex.image as { data?: Uint8Array })?.data;
+  assert.ok(data && data.length === 4);
+  assert.deepEqual(Array.from(data), [255, 255, 255, 255]);
+
+  const audioSrc = fs.readFileSync(path.resolve('src/world/carAudioEngine.ts'), 'utf8');
+  assert.ok(!audioSrc.includes('turboWhineOsc'), 'High-pitched turbo whistle oscillator must stay removed');
+  assert.ok(audioSrc.includes('triggerEquipEngineVoice'), 'Instant equip voice trigger must exist');
+
+  const lagosHits = await searchOpenGeoWorldCities('Lagos');
+  assert.ok(lagosHits.some((c) => c.name.includes('Lagos')));
+});
+

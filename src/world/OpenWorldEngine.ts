@@ -316,6 +316,7 @@ export class OpenWorldEngine {
   private showroomTuning: VehicleTuningController | null = null;
   private showroomExhaustRig: ExhaustFlameRig | null = null;
   private showroomRevHeld = false;
+  private showroomEquipRevRemaining = 0;
   private showroomRevRpm = 780;
   private showroomRevPrevThrottle = 0;
   private showroomRevFlame = 0;
@@ -471,7 +472,9 @@ export class OpenWorldEngine {
     });
     this.unsubscribeGarage = subscribeGarageVehicles(() => {
       this.syncShowroomTuning();
-      this.openWorldActors?.refreshTuning();
+      if (!this.garageLocked) {
+        this.openWorldActors?.refreshTuning();
+      }
     });
     if (typeof window !== 'undefined') {
       (window as unknown as { __engine?: unknown }).__engine = this;
@@ -702,6 +705,8 @@ export class OpenWorldEngine {
         const pendingSpec = this.pendingActiveVehicleSpec;
         this.pendingActiveVehicleSpec = null;
         void this.openWorldActors.setActiveVehicle(pendingSpec);
+      } else {
+        this.openWorldActors?.refreshTuning();
       }
       // Unload Modern Garage Workshop completely before entering driving, cities, or races
       this.unloadWorkshopScene();
@@ -1069,6 +1074,28 @@ export class OpenWorldEngine {
     this.showroomRevHeld = held;
   }
 
+  public previewShowroomPaintDirect(opts: {
+    exteriorFinish?: string;
+    exteriorPaintHex?: string;
+    windowPaintHex?: string;
+    wheelPaintHex?: string;
+    caliperPaintHex?: string;
+  }): void {
+    this.showroomTuning?.applyPaintFast(opts);
+  }
+
+  public triggerShowroomEquipRev(opts?: {
+    engineSwapped?: boolean;
+    exhaustUpgraded?: boolean;
+  }): void {
+    this.unlockAudioOnGesture();
+    carAudioEngine.triggerEquipEngineVoice();
+    this.showroomEquipRevRemaining = opts?.engineSwapped ? 1.15 : 0.85;
+    if (opts?.exhaustUpgraded || !opts?.engineSwapped) {
+      this.triggerShowroomPopBurst();
+    }
+  }
+
   public triggerShowroomPopBurst(): void {
     this.unlockAudioOnGesture();
     carAudioEngine.startGarageEngineOnGesture();
@@ -1146,10 +1173,10 @@ export class OpenWorldEngine {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x9eb2c7);
+    envScene.background = new THREE.Color(0xc2d0df);
 
     const floorGeo = new THREE.PlaneGeometry(24, 24);
-    const floorMat = new THREE.MeshBasicMaterial({ color: 0xb8c5d3 });
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0xc9d4df });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI * 0.5;
     floor.position.y = -2.2;
@@ -1342,57 +1369,60 @@ export class OpenWorldEngine {
     wScene.background = new THREE.Color(0x6c7785);
     wScene.environment = this.workshopEnvRT.texture;
 
-    const model = gltf.scene;
-    model.traverse((obj) => {
-      const objName = (obj.name || '').toLowerCase();
-      if (
-        objName.includes('workshop_interior') ||
-        objName.includes('workshop_props') ||
-        objName.includes('hanging_engine')
-      ) {
-        obj.visible = false;
-      }
-
-      const m = obj as THREE.Mesh;
-      if (m.isMesh) {
-        const mats = Array.isArray(m.material) ? m.material : [m.material];
-        let isLightMesh = false;
-        for (const mat of mats) {
-          const std = mat as THREE.MeshStandardMaterial;
-          if (!std) continue;
-          const mn = (std.name || '').toLowerCase();
-          if (mn.includes('light')) {
-            isLightMesh = true;
-            std.emissive = new THREE.Color(0xf8fbff);
-            std.emissiveIntensity = 1.6;
-            std.toneMapped = false;
-          }
-          if (mn.includes('floor') || mn === 'basic_white') {
-            std.color = new THREE.Color(0x88919c);
-            std.roughness = Math.max(std.roughness ?? 0.5, 0.5);
-          }
-        }
-        m.castShadow = !this.isSoftwareGl && !isLightMesh;
-        m.receiveShadow = true;
-      }
-    });
-    model.updateMatrixWorld(true);
-    model.traverse((obj) => {
-      obj.matrixAutoUpdate = false;
-    });
-    wScene.add(model);
-
-    // Measure exact floor Y in the center work bay (x=0, z=4.65)
     let floorY = 0.01;
-    const rc = new THREE.Raycaster(
-      new THREE.Vector3(0, 2.5, 4.65),
-      new THREE.Vector3(0, -1, 0),
-      0,
-      4.0,
-    );
-    const hits = rc.intersectObject(model, true);
-    if (hits.length > 0) {
-      floorY = hits[0].point.y;
+    let model: THREE.Group | null = null;
+    if (gltf) {
+      model = gltf.scene;
+      model.traverse((obj) => {
+        const objName = (obj.name || '').toLowerCase();
+        if (
+          objName.includes('workshop_interior') ||
+          objName.includes('workshop_props') ||
+          objName.includes('hanging_engine')
+        ) {
+          obj.visible = false;
+        }
+
+        const m = obj as THREE.Mesh;
+        if (m.isMesh) {
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          let isLightMesh = false;
+          for (const mat of mats) {
+            const std = mat as THREE.MeshStandardMaterial;
+            if (!std) continue;
+            const mn = (std.name || '').toLowerCase();
+            if (mn.includes('light')) {
+              isLightMesh = true;
+              std.emissive = new THREE.Color(0xf8fbff);
+              std.emissiveIntensity = 1.6;
+              std.toneMapped = false;
+            }
+            if (mn.includes('floor') || mn === 'basic_white') {
+              std.color = new THREE.Color(0x88919c);
+              std.roughness = Math.max(std.roughness ?? 0.5, 0.5);
+            }
+          }
+          m.castShadow = !this.isSoftwareGl && !isLightMesh;
+          m.receiveShadow = true;
+        }
+      });
+      model.updateMatrixWorld(true);
+      model.traverse((obj) => {
+        obj.matrixAutoUpdate = false;
+      });
+      wScene.add(model);
+
+      // Measure exact floor Y in the center work bay (x=0, z=4.65)
+      const rc = new THREE.Raycaster(
+        new THREE.Vector3(0, 2.5, 4.65),
+        new THREE.Vector3(0, -1, 0),
+        0,
+        4.0,
+      );
+      const hits = rc.intersectObject(model, true);
+      if (hits.length > 0) {
+        floorY = hits[0].point.y;
+      }
     }
     this.workshopFloorY = floorY;
     this.workshopCarPos.set(0, floorY, 4.65);
@@ -1427,7 +1457,7 @@ export class OpenWorldEngine {
     wScene.add(ambient, hemi, key, key.target, fill, rim);
 
     this.workshopScene = wScene;
-    this.workshopGroup = model;
+    this.workshopGroup = model ?? studioBooth;
   }
 
   private applyWorkshopCameraFraming(immediate: boolean, sideTarget?: 'side_both' | 'top' | 'front' | 'rear'): void {
@@ -1789,7 +1819,11 @@ export class OpenWorldEngine {
       const idleRpm = showroomSpec?.physics.idleRpm || 780;
       const redlineRpm = eff.maxRpm || showroomSpec?.physics.redlineRpm || 7200;
       const elapsedNow = this.clock.getElapsedTime();
-      const revThrottle = this.showroomRevHeld ? 1.0 : 0.0;
+      if (this.showroomEquipRevRemaining > 0) {
+        this.showroomEquipRevRemaining = Math.max(0, this.showroomEquipRevRemaining - dt);
+      }
+      const equipThrottle = this.showroomEquipRevRemaining > 0.36 ? 0.96 : 0;
+      const revThrottle = this.showroomRevHeld ? 1.0 : equipThrottle;
       const isTuningTab = Boolean(this.showroomUpgradeTab?.startsWith('tuning'));
 
       if (isTuningTab) {
@@ -2349,6 +2383,8 @@ export class OpenWorldEngine {
         tireRubberMats: extMatSet.tireRubberMats,
         paintBoundsMin: extMatSet.paintBoundsMin,
         paintBoundsSize: extMatSet.paintBoundsSize,
+        exhaustTips: exhaustRig.exhaustTips,
+        onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
       });
 
       // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
@@ -2577,7 +2613,7 @@ export class OpenWorldEngine {
         updateSkeletons: updateShowroomSkeletons,
       };
 
-      const maxCached = this.isMobile || this.isIOS ? 2 : 4;
+      const maxCached = this.isMobile || this.isIOS ? 3 : 4;
       if (this.showroomRigCache.size >= maxCached) {
         const oldestKey = this.showroomRigCache.keys().next().value as string | undefined;
         if (oldestKey && oldestKey !== modelUrl) {
@@ -2928,8 +2964,21 @@ export class OpenWorldEngine {
     }
     const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
     try {
+      const pauseWhileBusy = async () => {
+        while (
+          !this.disposed &&
+          !this.isContextLost &&
+          this.garageLocked &&
+          !this.inExteriorWorkshop &&
+          (this.isUserInteracting || this.carUpgradePhase !== 'idle')
+        ) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 260));
+        }
+      };
+
       const owned = getOwnedVehicles();
       for (let i = 0; i < owned.length; i++) {
+        await pauseWhileBusy();
         if (
           this.disposed ||
           this.isContextLost ||
@@ -2941,12 +2990,13 @@ export class OpenWorldEngine {
         const url = owned[i].modelUrl;
         if (url && url !== this.showroomCurrentUrl) {
           await loadVehicleGltfCached(url).catch(() => {});
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
         }
       }
 
       const catalog = getCatalogVehicles();
       for (let i = 0; i < catalog.length; i++) {
+        await pauseWhileBusy();
         if (
           this.disposed ||
           this.isContextLost ||
@@ -2960,11 +3010,12 @@ export class OpenWorldEngine {
           this.renderer.shadowMap.autoUpdate = false;
           await this.ensureVehicleThumbnail(car.modelUrl);
           this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 90));
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
         }
       }
 
       for (let i = 0; i < SPAWN_LOCATIONS.length; i++) {
+        await pauseWhileBusy();
         if (
           this.disposed ||
           this.isContextLost ||
@@ -2986,7 +3037,7 @@ export class OpenWorldEngine {
         if (snap) {
           setStoredStreetPreview(loc.id, snap);
         }
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 110));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
       }
     } finally {
       this.renderer.shadowMap.autoUpdate = !this.garageLocked ? true : prevAutoUpdate;
@@ -3529,7 +3580,9 @@ export class OpenWorldEngine {
         ? 'freecam'
         : 'play';
 
-    this.roads.updateWater(elapsed);
+    if (!this.inExteriorWorkshop) {
+      this.roads.updateWater(elapsed);
+    }
 
     const playerPt = this.openWorldActors?.getFocusPoint();
     const focusX =
@@ -3586,99 +3639,101 @@ export class OpenWorldEngine {
       }
     }
 
-    this.openWorldState?.update(
-      dt,
-      elapsed,
-      focusX,
-      focusZ,
-      mode === 'garage',
-      this.currentSettings.graphics.renderDistance,
-      this.currentSettings.graphics.propsDistance,
-    );
-    this.openWorldActors?.update(
-      dt,
-      elapsed,
-      mode,
-      this.camera,
-      this.keys,
-      this.touchControl,
-      Boolean(this.showroomGroup),
-    );
-
-    if (elapsed - this.lastEnvCheck > 0.35) {
-      this.lastEnvCheck = elapsed;
-      if (mode !== 'garage') {
-        this.customDistricts?.updateStreaming(focusX, focusZ);
-      }
-      this.voices.updateEnvironment(focusX, focusZ, this.weather);
-      const nextArea =
-        this.openWorldState?.describeLocation(focusX, focusZ) ??
-        describeCameraContext(focusX, focusZ);
-      if (nextArea !== this.currentArea) {
-        this.currentArea = nextArea;
-      }
-      if (mode === 'play') {
-        this.emitStats(false);
-      }
-    }
-
-    if (this.cities) {
-      this.cities.updateDynamic(
+    if (!this.inExteriorWorkshop) {
+      this.openWorldState?.update(
         dt,
         elapsed,
-        this.camera.position.x,
-        this.camera.position.z,
+        focusX,
+        focusZ,
+        mode === 'garage',
         this.currentSettings.graphics.renderDistance,
         this.currentSettings.graphics.propsDistance,
       );
-      this.atmosphere.update(
-        this.timeOfDay,
-        this.weather,
+      this.openWorldActors?.update(
         dt,
-        this.camera.position,
-        {
-          towerMaterial: this.cities.towerMaterial,
-          streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-          stationGlowMaterial: this.cities.stationGlowMaterial,
-          windowGlowMaterial: this.cities.windowGlowMaterial,
-          raceFloodMaterials: this.roads.raceFloodMaterials,
-          onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
-            this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-            this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-          },
-        },
+        elapsed,
+        mode,
+        this.camera,
+        this.keys,
+        this.touchControl,
+        Boolean(this.showroomGroup),
       );
-    }
 
-    this.customDistricts?.updateAnimations(dt);
-    this.peopleCount = this.openWorldActors?.peopleCount ?? this.peopleCount;
-
-    if (this.isLoaded && this.customDistricts) {
-      const cx = this.camera.position.x;
-      const cz = this.camera.position.z;
-      const children = this.customDistricts.root.children;
-      const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
-      const maxLodDistSq = (this.isIOS ? 12000 : Math.max(8000, renderDist * 14)) ** 2;
-      const maxFullDistSq = (this.isIOS ? 1350 : Math.max(480, renderDist * 2.4)) ** 2;
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        let kind = child.userData.__districtKind as number | undefined;
-        if (kind === undefined) {
-          kind = child.name.startsWith('lod_') ? 1 : child.name.startsWith('district_') ? 2 : 0;
-          child.userData.__districtKind = kind;
+      if (elapsed - this.lastEnvCheck > 0.35) {
+        this.lastEnvCheck = elapsed;
+        if (mode !== 'garage') {
+          this.customDistricts?.updateStreaming(focusX, focusZ);
         }
-        if (kind === 1) {
-          if (child.userData.hiddenByFullGlb) {
-            child.visible = false;
-          } else {
+        this.voices.updateEnvironment(focusX, focusZ, this.weather);
+        const nextArea =
+          this.openWorldState?.describeLocation(focusX, focusZ) ??
+          describeCameraContext(focusX, focusZ);
+        if (nextArea !== this.currentArea) {
+          this.currentArea = nextArea;
+        }
+        if (mode === 'play') {
+          this.emitStats(false);
+        }
+      }
+
+      if (this.cities) {
+        this.cities.updateDynamic(
+          dt,
+          elapsed,
+          this.camera.position.x,
+          this.camera.position.z,
+          this.currentSettings.graphics.renderDistance,
+          this.currentSettings.graphics.propsDistance,
+        );
+        this.atmosphere.update(
+          this.timeOfDay,
+          this.weather,
+          dt,
+          this.camera.position,
+          {
+            towerMaterial: this.cities.towerMaterial,
+            streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
+            stationGlowMaterial: this.cities.stationGlowMaterial,
+            windowGlowMaterial: this.cities.windowGlowMaterial,
+            raceFloodMaterials: this.roads.raceFloodMaterials,
+            onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
+              this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+              this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+            },
+          },
+        );
+      }
+
+      this.customDistricts?.updateAnimations(dt);
+      this.peopleCount = this.openWorldActors?.peopleCount ?? this.peopleCount;
+
+      if (this.isLoaded && this.customDistricts) {
+        const cx = this.camera.position.x;
+        const cz = this.camera.position.z;
+        const children = this.customDistricts.root.children;
+        const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
+        const maxLodDistSq = (this.isIOS ? 12000 : Math.max(8000, renderDist * 14)) ** 2;
+        const maxFullDistSq = (this.isIOS ? 1350 : Math.max(480, renderDist * 2.4)) ** 2;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          let kind = child.userData.__districtKind as number | undefined;
+          if (kind === undefined) {
+            kind = child.name.startsWith('lod_') ? 1 : child.name.startsWith('district_') ? 2 : 0;
+            child.userData.__districtKind = kind;
+          }
+          if (kind === 1) {
+            if (child.userData.hiddenByFullGlb) {
+              child.visible = false;
+            } else {
+              const dx = child.position.x - cx;
+              const dz = child.position.z - cz;
+              child.visible = dx * dx + dz * dz <= maxLodDistSq;
+            }
+          } else if (kind === 2) {
             const dx = child.position.x - cx;
             const dz = child.position.z - cz;
-            child.visible = dx * dx + dz * dz <= maxLodDistSq;
+            child.visible = dx * dx + dz * dz <= maxFullDistSq;
           }
-        } else if (kind === 2) {
-          const dx = child.position.x - cx;
-          const dz = child.position.z - cz;
-          child.visible = dx * dx + dz * dz <= maxFullDistSq;
         }
       }
     }

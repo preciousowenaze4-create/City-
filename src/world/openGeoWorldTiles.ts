@@ -311,6 +311,9 @@ let tileTemplatePromise: Promise<string> | null = null;
 const memoryTileCache = new Map<string, ArrayBuffer | null>();
 
 async function resolveTileUrlTemplate(): Promise<string> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return CARTO_TILES;
+  }
   if (!tileTemplatePromise) {
     tileTemplatePromise = fetch(OFM_TILEJSON, { signal: AbortSignal.timeout(3500) })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
@@ -575,6 +578,9 @@ async function fetchMvtFromTemplate(
   y: number,
   timeoutMs: number,
 ): Promise<{ status: number; buf: ArrayBuffer | null }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { status: 0, buf: null };
+  }
   const url = tpl
     .replace('{z}', String(z))
     .replace('{x}', String(x))
@@ -603,6 +609,9 @@ async function fetchTileBytes(z: number, x: number, y: number): Promise<ArrayBuf
   const key = `${z}/${x}/${y}`;
   if (memoryTileCache.has(key)) {
     return memoryTileCache.get(key) ?? null;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return null;
   }
 
   const tpl = await resolveTileUrlTemplate();
@@ -1144,6 +1153,10 @@ export async function searchOpenGeoWorldCities(
       c.country.toLowerCase().includes(qLower) ||
       c.region.toLowerCase().includes(qLower),
   );
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return localMatches;
+  }
 
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=12&q=${encodeURIComponent(trimmed)}`;
