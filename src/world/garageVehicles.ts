@@ -31,6 +31,8 @@ export type OtherTuningItemId =
   | 'tyre_semislick'
   | 'exhaust_1'
   | 'exhaust_2'
+  | 'exhaust_burble'
+  | 'exhaust_shot'
   | 'ecu_1'
   | 'brake_1'
   | 'brake_2'
@@ -254,16 +256,6 @@ export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
     summaryLine: 'HIGH-GRIP SPORT (DRAG COMPOUND)',
   },
   {
-    id: 'tyre_semislick',
-    category: 'tyre',
-    titleTop: 'SEMI-SLICK',
-    titleBottom: 'TYRE',
-    artKey: 'tyre_semislick',
-    priceNaira: 0,
-    patch: { tyreCompound: 'SEMI-SLICK' },
-    summaryLine: 'R-COMPOUND TRACK SLICK (+12% LAUNCH GRIP)',
-  },
-  {
     id: 'exhaust_1',
     category: 'exhaust',
     titleTop: 'NEW',
@@ -272,16 +264,6 @@ export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
     priceNaira: 0,
     patch: { exhaustTier: 1 },
     summaryLine: '+42 HP · DEEP VALVED EXHAUST & FLAME POPS',
-  },
-  {
-    id: 'exhaust_2',
-    category: 'exhaust',
-    titleTop: 'RACE',
-    titleBottom: 'EXHAUST',
-    artKey: 'exhaust_2',
-    priceNaira: 0,
-    patch: { exhaustTier: 2 },
-    summaryLine: '+85 HP · TITANIUM STRAIGHT-PIPE & BIG FLAMES',
   },
   {
     id: 'ecu_1',
@@ -304,14 +286,14 @@ export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
     summaryLine: 'VENTED SPORT ROTORS (2050 FORCE)',
   },
   {
-    id: 'brake_2',
-    category: 'brake',
-    titleTop: 'BREMBO',
-    titleBottom: '6-POT',
-    artKey: 'brake_2',
+    id: 'gearbox_1',
+    category: 'gearbox',
+    titleTop: 'FAST',
+    titleBottom: 'GEARBOX',
+    artKey: 'gearbox_1',
     priceNaira: 0,
-    patch: { brakeTier: 2, brakeForce: 2450 },
-    summaryLine: 'BREMBO CARBON-CERAMIC 6-POT (2450 FORCE)',
+    patch: { gearboxTier: 1, shiftTimeSec: 0.095 },
+    summaryLine: '0.095S SEQUENTIAL RACING SHIFTS',
   },
   {
     id: 'intercooler_1',
@@ -324,14 +306,54 @@ export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
     summaryLine: '+68 HP · FRONT-MOUNT CHARGE COOLER',
   },
   {
-    id: 'gearbox_1',
-    category: 'gearbox',
-    titleTop: 'RACING',
-    titleBottom: 'GEARBOX',
-    artKey: 'gearbox_1',
+    id: 'exhaust_burble',
+    category: 'exhaust',
+    titleTop: 'EXHAUST',
+    titleBottom: 'BURBLE',
+    artKey: 'exhaust_burble',
     priceNaira: 0,
-    patch: { gearboxTier: 1, shiftTimeSec: 0.11 },
-    summaryLine: '0.110S SEQUENTIAL RACING SHIFTS',
+    patch: { exhaustBurble: true, exhaustTier: 1 },
+    summaryLine: '+18 HP · AGGRESSIVE OVERRUN BURBLE & CRACKLE',
+  },
+  {
+    id: 'exhaust_shot',
+    category: 'exhaust',
+    titleTop: 'EXHAUST',
+    titleBottom: 'SHOT',
+    artKey: 'exhaust_shot',
+    priceNaira: 0,
+    patch: { exhaustShot: true, exhaustTier: 2 },
+    summaryLine: '+30 HP · SHOTGUN BACKFIRE & LARGE FLAME BURST',
+  },
+  {
+    id: 'tyre_semislick',
+    category: 'tyre',
+    titleTop: 'SEMI-SLICK',
+    titleBottom: 'TYRE',
+    artKey: 'tyre_semislick',
+    priceNaira: 0,
+    patch: { tyreCompound: 'SEMI-SLICK' },
+    summaryLine: 'R-COMPOUND TRACK SLICK (+12% LAUNCH GRIP)',
+  },
+  {
+    id: 'exhaust_2',
+    category: 'exhaust',
+    titleTop: 'RACE',
+    titleBottom: 'EXHAUST',
+    artKey: 'exhaust_2',
+    priceNaira: 0,
+    patch: { exhaustTier: 2 },
+    summaryLine: '+85 HP · TITANIUM STRAIGHT-PIPE & BIG FLAMES',
+  },
+  {
+    id: 'brake_2',
+    category: 'brake',
+    titleTop: 'BREMBO',
+    titleBottom: '6-POT',
+    artKey: 'brake_2',
+    priceNaira: 0,
+    patch: { brakeTier: 2, brakeForce: 2450 },
+    summaryLine: 'BREMBO CARBON-CERAMIC 6-POT (2450 FORCE)',
   },
 ] as const;
 
@@ -361,6 +383,8 @@ export interface VehicleUpgradeConfig {
   engineId: EngineSwapId;
   turboTier: 0 | 1 | 2 | 3;
   exhaustTier: 0 | 1 | 2;
+  exhaustBurble: boolean;
+  exhaustShot: boolean;
   ecuStage: 0 | 1 | 2;
   brakeTier: 0 | 1 | 2;
   intercoolerTier: 0 | 1;
@@ -1613,6 +1637,8 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     engineId: 'stock',
     turboTier: 0,
     exhaustTier: 0,
+    exhaustBurble: false,
+    exhaustShot: false,
     ecuStage: 0,
     brakeTier: 0,
     intercoolerTier: 0,
@@ -1677,6 +1703,8 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
         : 'stock',
     turboTier: (safeNum(saved.turboTier, defaults.turboTier, 0, 3) as 0 | 1 | 2 | 3),
     exhaustTier: (safeNum(saved.exhaustTier, defaults.exhaustTier, 0, 2) as 0 | 1 | 2),
+    exhaustBurble: typeof saved.exhaustBurble === 'boolean' ? saved.exhaustBurble : defaults.exhaustBurble,
+    exhaustShot: typeof saved.exhaustShot === 'boolean' ? saved.exhaustShot : defaults.exhaustShot,
     ecuStage: (safeNum(saved.ecuStage, defaults.ecuStage, 0, 2) as 0 | 1 | 2),
     brakeTier: (safeNum(saved.brakeTier, defaults.brakeTier, 0, 2) as 0 | 1 | 2),
     intercoolerTier: (safeNum(saved.intercoolerTier, defaults.intercoolerTier, 0, 1) as 0 | 1),
@@ -1726,14 +1754,25 @@ export function getEffectiveVehicleSpecs(
     engineProfile: car.physics.engineProfile,
   });
 
-  const baseHp = swapMeta ? Math.max(swapMeta.baseHp, car.horsepower) : car.horsepower;
-  const baseNm = swapMeta ? Math.max(swapMeta.baseNm, car.torqueNm ?? carReal.torqueNm) : (car.torqueNm ?? carReal.torqueNm);
-  const baseRpm = swapMeta ? swapMeta.redlineRpm : car.physics.redlineRpm;
+  const stockHp = Math.max(car.horsepower, carReal.horsepower);
+  const stockNm = Math.max(car.torqueNm ?? 0, carReal.torqueNm);
+  // Real-world high-tier chassis scaling: keeps BMW M2 CS (523 HP) exact at 850 HP for V8 4.0L Biturbo,
+  // while scaling exotic/muscle flagships (e.g. Dodge Demon 170, AMG GT Black, McLaren 765LT/P1) up cleanly.
+  const chassisScale = stockHp > 560 ? 1 + (stockHp - 523) / 1150 : 1;
+  const baseHp = swapMeta
+    ? Math.max(Math.round(swapMeta.baseHp * chassisScale), stockHp)
+    : stockHp;
+  const baseNm = swapMeta
+    ? Math.max(Math.round(swapMeta.baseNm * chassisScale), stockNm)
+    : stockNm;
+  const baseRpm = swapMeta
+    ? Math.max(swapMeta.redlineRpm, car.physics.redlineRpm >= 8400 ? car.physics.redlineRpm : swapMeta.redlineRpm)
+    : car.physics.redlineRpm;
 
   const turboHp = upg.turboTier === 3 ? 360 : upg.turboTier === 2 ? 215 : upg.turboTier === 1 ? 110 : 0;
   const turboNm = upg.turboTier === 3 ? 410 : upg.turboTier === 2 ? 250 : upg.turboTier === 1 ? 130 : 0;
-  const exhaustHp = upg.exhaustTier === 2 ? 85 : upg.exhaustTier === 1 ? 42 : 0;
-  const exhaustNm = upg.exhaustTier === 2 ? 92 : upg.exhaustTier === 1 ? 48 : 0;
+  const exhaustHp = (upg.exhaustTier === 2 ? 85 : upg.exhaustTier === 1 ? 42 : 0) + (upg.exhaustShot ? 30 : upg.exhaustBurble ? 18 : 0);
+  const exhaustNm = (upg.exhaustTier === 2 ? 92 : upg.exhaustTier === 1 ? 48 : 0) + (upg.exhaustShot ? 38 : upg.exhaustBurble ? 22 : 0);
   const ecuHp = upg.ecuStage >= 2 ? 165 : upg.ecuStage === 1 ? 90 : upg.engineStage * 55;
   const ecuNm = upg.ecuStage >= 2 ? 195 : upg.ecuStage === 1 ? 110 : upg.engineStage * 72;
   const intercoolerHp = upg.intercoolerTier >= 1 ? 68 : 0;
@@ -1746,7 +1785,7 @@ export function getEffectiveVehicleSpecs(
   );
 
   const stockSpeed = car.physics.topSpeedKmh || carReal.topSpeedKmh;
-  const powerRatio = hp / Math.max(120, car.horsepower);
+  const powerRatio = hp / Math.max(120, stockHp);
   const topSpeedKmh = Math.round(
     clampNum(stockSpeed * Math.pow(powerRatio, 0.24) + upg.exhaustTier * 4 + upg.turboTier * 6, 220, 445),
   );
@@ -1788,7 +1827,30 @@ export function getEffectiveVehicleSpecs(
         ? `SPORT VENTED (${brakeForce})`
         : `${brakeForce}`;
 
-  const shiftTimeSec = upg.gearboxTier >= 1 ? Math.min(upg.shiftTimeSec, 0.11) : upg.shiftTimeSec;
+  const swapShiftCap =
+    upg.engineId === 'v12_60_twinturbo'
+      ? 0.085
+      : upg.engineId === 'v10_52_exotic'
+        ? 0.092
+        : upg.engineId === 'v10_50_racing'
+          ? 0.098
+          : upg.engineId === 'v8_40_biturbo'
+            ? 0.11
+            : upg.engineId === 'v8_50_hemi'
+              ? 0.124
+              : upg.engineId === 'v6_38_supercharged'
+                ? 0.131
+                : upg.engineId === 'v6_30_twinturbo'
+                  ? 0.138
+                  : upg.engineId === 'i6_25_twincam'
+                    ? 0.152
+                    : upg.engineId === 'i4_20_turbo'
+                      ? 0.165
+                      : upg.shiftTimeSec;
+  const rawShift = Math.min(upg.shiftTimeSec, swapShiftCap) - (upg.ecuStage >= 2 ? 0.01 : 0);
+  const shiftTimeSec = Number(
+    clampNum(upg.gearboxTier >= 1 ? Math.min(rawShift, 0.095) : rawShift, 0.075, 0.35).toFixed(3),
+  );
   const shiftDesc =
     shiftTimeSec <= 0.12
       ? `${shiftTimeSec.toFixed(3)}S (RACING)`
@@ -1829,20 +1891,29 @@ export function getEffectiveVehicleSpecs(
     : car.physics.engineProfile;
 
   const dynamicExhaustDesc =
-    upg.exhaustTier >= 2
-      ? 'TITANIUM RACE / LARGE FLAME BURST'
-      : upg.exhaustTier === 1
-        ? 'DEEP VALVED ROAR / CRACKLE POP'
-        : swapMeta
-          ? swapMeta.exhaustDesc
-          : upg.ecuStage >= 2
-            ? 'STAGE 3 CRACKLE / FLAME POP MAP'
-            : 'FACTORY SPORT EXHAUST';
+    upg.exhaustShot
+      ? 'SHOTGUN BACKFIRE / LARGE FLAME BURST'
+      : upg.exhaustBurble
+        ? 'AGGRESSIVE OVERRUN BURBLE / CRACKLE'
+        : upg.exhaustTier >= 2
+          ? 'TITANIUM RACE / LARGE FLAME BURST'
+          : upg.exhaustTier === 1
+            ? 'DEEP VALVED ROAR / CRACKLE POP'
+            : swapMeta
+              ? swapMeta.exhaustDesc
+              : upg.ecuStage >= 2
+                ? 'STAGE 3 CRACKLE / FLAME POP MAP'
+                : 'FACTORY SPORT EXHAUST';
 
   const exhaustFlameIntensity = clampNum(
-    1.0 + upg.exhaustTier * 0.35 + upg.turboTier * 0.18 + (upg.ecuStage >= 2 ? 0.35 : 0) + ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
+    1.0 +
+      upg.exhaustTier * 0.35 +
+      (upg.exhaustShot ? 0.5 : upg.exhaustBurble ? 0.25 : 0) +
+      upg.turboTier * 0.18 +
+      (upg.ecuStage >= 2 ? 0.35 : 0) +
+      ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
     1.0,
-    2.4,
+    2.6,
   );
 
   const tyreDesc =
@@ -1955,6 +2026,8 @@ export function resetVehicleUpgradeCategory(
     updateVehicleUpgrade(car.id, {
       turboTier: d.turboTier,
       exhaustTier: d.exhaustTier,
+      exhaustBurble: d.exhaustBurble,
+      exhaustShot: d.exhaustShot,
       ecuStage: d.ecuStage,
       brakeTier: d.brakeTier,
       brakeForce: d.brakeForce,
@@ -1968,6 +2041,8 @@ export function resetVehicleUpgradeCategory(
       engineId: d.engineId,
       turboTier: d.turboTier,
       exhaustTier: d.exhaustTier,
+      exhaustBurble: d.exhaustBurble,
+      exhaustShot: d.exhaustShot,
       ecuStage: d.ecuStage,
       brakeTier: d.brakeTier,
       brakeForce: d.brakeForce,

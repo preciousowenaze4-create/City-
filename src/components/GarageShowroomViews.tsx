@@ -41,7 +41,10 @@ import {
   subscribeVehicleThumbnails,
 } from '../world/vehicleThumbnails';
 import { ExteriorWorkshopOverlay } from './ExteriorWorkshopOverlay';
-import { PerformanceTuningOverlay } from './PerformanceTuningOverlay';
+import {
+  PerformanceTuningOverlay,
+  type TuningTopBarAction,
+} from './PerformanceTuningOverlay';
 
 export type GarageSubView = 'garage' | 'new_cars' | 'car_upgrade';
 
@@ -55,6 +58,8 @@ interface GarageShowroomViewsProps {
   onOpenExteriorWorkshop: () => void;
   onBackToGarage: () => void;
   onCycleGarageView: () => void;
+  onTuningActiveChange?: (active: boolean) => void;
+  onOpenTopAction?: (action: TuningTopBarAction) => void;
 }
 
 type GarageInlineSheet = 'world_sale' | 'import_link' | null;
@@ -358,6 +363,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   onOpenExteriorWorkshop,
   onBackToGarage,
   onCycleGarageView,
+  onTuningActiveChange,
+  onOpenTopAction,
 }) => {
   const [rightTab, setRightTab] = useState<'all' | 'favorite'>('all');
   const [inlineSheet, setInlineSheet] = useState<GarageInlineSheet>(null);
@@ -484,15 +491,21 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     }
   }, [mode, engineRef, filteredCatalogCars.length, selectedOwnedCar?.modelUrl, selectedOwnedCar?.id]);
 
+  const isTuningOverlayVisible =
+    mode === 'car_upgrade' &&
+    carUpgradePhase === 'ready' &&
+    exteriorWorkshopPhase === 'closed' &&
+    activeUpgradeTab === 'tuning';
+
+  useEffect(() => {
+    onTuningActiveChange?.(isTuningOverlayVisible);
+    return () => onTuningActiveChange?.(false);
+  }, [isTuningOverlayVisible, onTuningActiveChange]);
+
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    if (
-      mode === 'car_upgrade' &&
-      carUpgradePhase === 'ready' &&
-      exteriorWorkshopPhase === 'closed' &&
-      activeUpgradeTab === 'tuning'
-    ) {
+    if (isTuningOverlayVisible) {
       // PerformanceTuningOverlay drives 'tuning_engine' vs 'tuning_other' directly
       return;
     }
@@ -501,7 +514,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
         ? activeUpgradeTab
         : null,
     );
-  }, [mode, carUpgradePhase, exteriorWorkshopPhase, activeUpgradeTab, engineRef]);
+  }, [mode, carUpgradePhase, exteriorWorkshopPhase, activeUpgradeTab, isTuningOverlayVisible, engineRef]);
 
   // Ground-snap the focused catalog car automatically once swiping stops
   useEffect(() => {
@@ -1230,6 +1243,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                   onToggleMute={handleToggleUpgradeAudio}
                   onClose={() => setActiveUpgradeTab(null)}
                   onNotice={setGarageNotice}
+                  onOpenTopAction={onOpenTopAction}
                   engineRef={engineRef}
                 />
               )}

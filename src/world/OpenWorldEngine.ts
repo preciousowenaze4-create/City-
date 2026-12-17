@@ -856,6 +856,8 @@ export class OpenWorldEngine {
       exhaustTier: eff.upgrade.exhaustTier,
       turboTier: eff.upgrade.turboTier,
       ecuStage: eff.upgrade.ecuStage,
+      exhaustBurble: eff.upgrade.exhaustBurble,
+      exhaustShot: eff.upgrade.exhaustShot,
     });
     updateGameSettings((s) =>
       s.car.drivetrain === spec.drivetrain
@@ -1070,9 +1072,20 @@ export class OpenWorldEngine {
   public triggerShowroomPopBurst(): void {
     this.unlockAudioOnGesture();
     carAudioEngine.startGarageEngineOnGesture();
+    const spec =
+      this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
+      null;
+    const eff = spec ? getEffectiveVehicleSpecs(spec) : null;
     this.showroomRevFlame = 1.0;
-    this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, 0.28);
-    carAudioEngine.triggerShiftPop(0.95);
+    this.showroomRevFlameHold = Math.max(
+      this.showroomRevFlameHold,
+      eff?.upgrade.exhaustShot ? 0.42 : eff?.upgrade.exhaustBurble ? 0.36 : 0.28,
+    );
+    if (eff?.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
+      carAudioEngine.triggerOverrunBurble(0.95);
+    } else {
+      carAudioEngine.triggerShiftPop(0.98, Boolean(eff?.upgrade.exhaustShot));
+    }
   }
 
   private unloadWorkshopScene(): void {
@@ -1611,6 +1624,8 @@ export class OpenWorldEngine {
       exhaustTier: upg.exhaustTier,
       turboTier: upg.turboTier,
       ecuStage: upg.ecuStage,
+      exhaustBurble: upg.exhaustBurble,
+      exhaustShot: upg.exhaustShot,
     });
 
     if (
@@ -1787,16 +1802,23 @@ export class OpenWorldEngine {
         const rate = targetRpm >= this.showroomRevRpm ? 13.5 : 4.2;
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
 
-        if (atLimiter && elapsedNow - this.showroomRevLastPopAt > 0.19) {
+        if (atLimiter && elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.15 : 0.19)) {
           this.showroomRevLastPopAt = elapsedNow;
-          this.showroomRevFlame = 0.98;
-          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, 0.22);
-          carAudioEngine.triggerShiftPop(0.94);
-        }
-        if (this.showroomRevPrevThrottle > 0.2 && revThrottle <= 0.05 && this.showroomRevRpm > idleRpm + 900) {
           this.showroomRevFlame = 1.0;
-          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, 0.34);
-          carAudioEngine.triggerShiftPop(0.96);
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.30 : 0.22);
+          carAudioEngine.triggerShiftPop(0.96, eff.upgrade.exhaustShot);
+        }
+        if (this.showroomRevPrevThrottle > 0.2 && revThrottle <= 0.05 && this.showroomRevRpm > idleRpm + 820) {
+          this.showroomRevFlame = 1.0;
+          this.showroomRevFlameHold = Math.max(
+            this.showroomRevFlameHold,
+            eff.upgrade.exhaustShot ? 0.44 : eff.upgrade.exhaustBurble ? 0.38 : 0.34,
+          );
+          if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
+            carAudioEngine.triggerOverrunBurble(0.95);
+          } else {
+            carAudioEngine.triggerShiftPop(0.98, eff.upgrade.exhaustShot);
+          }
         }
         this.showroomRevPrevThrottle = revThrottle;
 
@@ -1812,7 +1834,7 @@ export class OpenWorldEngine {
         } else {
           this.showroomRevFlame = THREE.MathUtils.damp(
             this.showroomRevFlame,
-            revThrottle > 0.8 && rpmNorm > 0.82 && eff.upgrade.exhaustTier >= 2 ? 0.72 : 0,
+            revThrottle > 0.8 && rpmNorm > 0.80 && (eff.upgrade.exhaustTier >= 2 || eff.upgrade.exhaustShot) ? 0.78 : 0,
             6.5,
             dt,
           );
@@ -2126,6 +2148,8 @@ export class OpenWorldEngine {
         exhaustTier: eff.upgrade.exhaustTier,
         turboTier: eff.upgrade.turboTier,
         ecuStage: eff.upgrade.ecuStage,
+        exhaustBurble: eff.upgrade.exhaustBurble,
+        exhaustShot: eff.upgrade.exhaustShot,
       });
     }
 
@@ -2189,6 +2213,8 @@ export class OpenWorldEngine {
         exhaustTier: eff.upgrade.exhaustTier,
         turboTier: eff.upgrade.turboTier,
         ecuStage: eff.upgrade.ecuStage,
+        exhaustBurble: eff.upgrade.exhaustBurble,
+        exhaustShot: eff.upgrade.exhaustShot,
       });
     } else {
       const resolvedProfile = resolveEngineProfileForVehicle({ modelUrl });
@@ -2202,6 +2228,8 @@ export class OpenWorldEngine {
         exhaustTier: 0,
         turboTier: 0,
         ecuStage: 0,
+        exhaustBurble: false,
+        exhaustShot: false,
       });
     }
 

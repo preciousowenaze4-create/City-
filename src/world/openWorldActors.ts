@@ -460,6 +460,8 @@ export async function createOpenWorldActors(options: {
       exhaustTier: eff.upgrade.exhaustTier,
       turboTier: eff.upgrade.turboTier,
       ecuStage: eff.upgrade.ecuStage,
+      exhaustBurble: eff.upgrade.exhaustBurble,
+      exhaustShot: eff.upgrade.exhaustShot,
     });
   };
 
@@ -1485,7 +1487,12 @@ export async function createOpenWorldActors(options: {
         0,
         1,
       );
-      const hasAggressiveExhaust = upg.exhaustTier >= 1 || upg.ecuStage >= 2 || upg.engineId !== 'stock';
+      const hasAggressiveExhaust =
+        upg.exhaustTier >= 1 ||
+        upg.exhaustBurble ||
+        upg.exhaustShot ||
+        upg.ecuStage >= 2 ||
+        upg.engineId !== 'stock';
       const heatRate =
         (rpmNorm * 0.62 + throttleInput * 0.45) *
         (throttleInput > 0.45 || touch.boost || driftRwdMode || hasAggressiveExhaust ? 0.36 : 0.12) +
@@ -1496,7 +1503,7 @@ export async function createOpenWorldActors(options: {
       // Immediately shoot real-time waving CPM exhaust fire from engine combustion pushes:
       // 1) Foot lifted off gas pedal (overrun backfire), 2) Hard WOT stomp push at mid/high RPM, 3) Boost surge
       const overrunMinRpm = hasAggressiveExhaust ? 0.09 : 0.12;
-      const overrunCooldown = upg.exhaustTier >= 2 ? 0.13 : 0.16;
+      const overrunCooldown = upg.exhaustShot ? 0.11 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.13 : 0.16;
       if (
         carState.prevThrottleInput > 0.14 &&
         throttleInput <= 0.06 &&
@@ -1504,22 +1511,34 @@ export async function createOpenWorldActors(options: {
         elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
-        const popPower = clamp(0.72 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.76, 1.0);
-        carState.flameHoldTimer = hasAggressiveExhaust ? 0.34 : 0.26;
+        const popPower = upg.exhaustShot
+          ? 1.0
+          : clamp(0.72 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.76, 1.0);
+        carState.flameHoldTimer = upg.exhaustShot
+          ? 0.42
+          : upg.exhaustBurble
+            ? 0.38
+            : hasAggressiveExhaust
+              ? 0.34
+              : 0.26;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
         carState.recentThrottlePeak = 0;
-        carAudioEngine.triggerShiftPop(popPower);
+        if (upg.exhaustBurble && !upg.exhaustShot) {
+          carAudioEngine.triggerOverrunBurble(popPower);
+        } else {
+          carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot);
+        }
       } else if (
         carState.prevThrottleInput < 0.28 &&
         throttleInput >= 0.75 &&
-        rpmNorm > (hasAggressiveExhaust ? 0.38 : 0.44) &&
-        elapsed - carState.lastOverrunPopAt > 0.26
+        rpmNorm > (hasAggressiveExhaust ? 0.36 : 0.44) &&
+        elapsed - carState.lastOverrunPopAt > 0.24
       ) {
         carState.lastOverrunPopAt = elapsed;
-        const pushPower = clamp(0.68 + rpmNorm * 0.26, 0.72, 0.98);
-        carState.flameHoldTimer = hasAggressiveExhaust ? 0.28 : 0.22;
+        const pushPower = upg.exhaustShot ? 1.0 : clamp(0.68 + rpmNorm * 0.26, 0.72, 0.98);
+        carState.flameHoldTimer = upg.exhaustShot ? 0.36 : hasAggressiveExhaust ? 0.28 : 0.22;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, pushPower);
-        carAudioEngine.triggerShiftPop(pushPower);
+        carAudioEngine.triggerShiftPop(pushPower, upg.exhaustShot);
       }
 
       if (carState.flameHoldTimer > 0) {
@@ -1529,8 +1548,8 @@ export async function createOpenWorldActors(options: {
       }
 
       const continuousBoostFlame =
-        (touch.boost || upg.exhaustTier >= 2) && throttleInput > 0.78 && rpmNorm > 0.72
-          ? 0.65 + Math.sin(elapsed * 42) * 0.18
+        (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.78 && rpmNorm > 0.72
+          ? 0.68 + Math.sin(elapsed * 42) * 0.18
           : 0;
       carState.exhaustFlame = Math.max(
         continuousBoostFlame,

@@ -53,6 +53,8 @@ const SPRITE_ATLAS_MAP: Record<string, SpriteCellSpec> = {
 
   // Tuning Hardware (2 rows x 3 cols)
   exhaust_2: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.93 },
+  exhaust_burble: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.93 },
+  exhaust_shot: { sheetUrl: partsTurbosExhaustUrl, cols: 2, rows: 2, col: 1, row: 1, padFracX: 0.025, padFracY: 0.025, scaleBias: 0.95 },
   ecu_1: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 1, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.90 },
   brake_1: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 2, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.91 },
   brake_2: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 1, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.91 },

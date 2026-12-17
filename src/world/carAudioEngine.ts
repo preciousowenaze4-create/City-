@@ -672,6 +672,8 @@ export class CarAudioEngine {
   private tuningExhaustTier = 0;
   private tuningTurboTier = 0;
   private tuningEcuStage = 0;
+  private tuningExhaustBurble = false;
+  private tuningExhaustShot = false;
 
   // Active vehicle loop voices & one-shot start clip
   private voiceSet: ActiveLoopVoiceSet | null = null;
@@ -1044,25 +1046,34 @@ export class CarAudioEngine {
       this.tuningEngineId === 'v10_50_racing' ||
       this.tuningEngineId === 'v10_52_exotic';
 
-    const shelfDb =
-      1.6 +
-      this.tuningExhaustTier * 1.9 +
-      (this.tuningEcuStage >= 1 ? 0.8 : 0) +
-      (isMuscleOrBig ? 1.5 : 0);
-    const barkHz = isMuscleOrBig ? 195 : isExotic ? 360 : 250;
-    const barkDb =
-      this.tuningExhaustTier * 2.2 +
-      (this.tuningEcuStage >= 2 ? 1.1 : 0) +
-      (isMuscleOrBig ? 1.2 : 0);
-    const driveAmt = clamp(
-      this.tuningExhaustTier * 0.22 + (this.tuningEcuStage >= 2 ? 0.14 : 0),
-      0,
-      0.58,
+    const effectiveExh = Math.max(
+      this.tuningExhaustTier,
+      this.tuningExhaustShot ? 2 : this.tuningExhaustBurble ? 1 : 0,
     );
 
-    this.engineLowShelf.gain.setTargetAtTime(clamp(shelfDb, 1.4, 7.2), now, 0.04);
+    const shelfDb =
+      1.6 +
+      effectiveExh * 2.1 +
+      (this.tuningEcuStage >= 1 ? 0.9 : 0) +
+      (this.tuningExhaustShot ? 1.1 : 0) +
+      (isMuscleOrBig ? 1.8 : 0);
+    const barkHz = isMuscleOrBig ? 185 : isExotic ? 350 : 240;
+    const barkDb =
+      effectiveExh * 2.3 +
+      (this.tuningEcuStage >= 2 ? 1.2 : 0) +
+      (this.tuningExhaustBurble ? 0.9 : 0) +
+      (isMuscleOrBig ? 1.3 : 0);
+    const driveAmt = clamp(
+      effectiveExh * 0.23 +
+        (this.tuningEcuStage >= 2 ? 0.14 : 0) +
+        (this.tuningExhaustShot ? 0.12 : 0),
+      0,
+      0.64,
+    );
+
+    this.engineLowShelf.gain.setTargetAtTime(clamp(shelfDb, 1.4, 8.2), now, 0.04);
     this.engineBarkPeak.frequency.setTargetAtTime(barkHz, now, 0.04);
-    this.engineBarkPeak.gain.setTargetAtTime(clamp(barkDb, 0, 6.2), now, 0.04);
+    this.engineBarkPeak.gain.setTargetAtTime(clamp(barkDb, 0, 6.8), now, 0.04);
     this.engineExhDrive.curve = makeWarmDriveCurve(driveAmt);
   }
 
@@ -1071,11 +1082,15 @@ export class CarAudioEngine {
     exhaustTier?: number;
     turboTier?: number;
     ecuStage?: number;
+    exhaustBurble?: boolean;
+    exhaustShot?: boolean;
   }): void {
     if (opts.engineId !== undefined) this.tuningEngineId = opts.engineId;
     if (opts.exhaustTier !== undefined) this.tuningExhaustTier = opts.exhaustTier;
     if (opts.turboTier !== undefined) this.tuningTurboTier = opts.turboTier;
     if (opts.ecuStage !== undefined) this.tuningEcuStage = opts.ecuStage;
+    if (opts.exhaustBurble !== undefined) this.tuningExhaustBurble = opts.exhaustBurble;
+    if (opts.exhaustShot !== undefined) this.tuningExhaustShot = opts.exhaustShot;
     this.applyExhaustToneProfile();
   }
 
@@ -2068,32 +2083,43 @@ export class CarAudioEngine {
   }
 
   /**
-   * Real recorded exhaust shift crack / overrun pop (`pop.wav`) with natural pitch variation
-   * and multi-crack burble when upgraded exhaust or ECU tune is installed.
+   * Real recorded exhaust shift crack / overrun pop (`pop.wav`) with natural pitch variation,
+   * multi-crack burble when `EXHAUST BURBLE` or ECU/exhaust is equipped, and heavy shotgun
+   * backfire chest-thump punch when `EXHAUST SHOT` is equipped.
    */
-  public triggerShiftPop(intensity = 0.85): boolean {
+  public triggerShiftPop(intensity = 0.85, forceShotgun = false): boolean {
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (nowMs - this.lastPopMs < 130) return false;
+    if (nowMs - this.lastPopMs < 115) return false;
     this.lastPopMs = nowMs;
     this.shiftCutUntilMs = nowMs + 64;
 
-    if (this.smoothedLoad > 0.12 || this.prevIgnition === 'running') {
+    if (this.smoothedLoad > 0.10 || this.prevIgnition === 'running' || this.garageEngineActive) {
       const popBuf = this.clips.pop ? this.bufferCache.get(this.clips.pop) : null;
       if (!popBuf) return false;
 
-      const exhaustMul = 1 + this.tuningExhaustTier * 0.18 + (this.tuningEcuStage >= 2 ? 0.12 : 0);
-      const fireSingleCrack = (delaySec: number, gainScale: number) => {
+      const isShotgun = forceShotgun || this.tuningExhaustShot;
+      const isBurble = this.tuningExhaustBurble || this.tuningExhaustTier >= 1 || this.tuningEcuStage >= 2;
+      const exhaustMul =
+        1 +
+        this.tuningExhaustTier * 0.18 +
+        (this.tuningEcuStage >= 2 ? 0.12 : 0) +
+        (isShotgun ? 0.25 : 0);
+
+      const fireSingleCrack = (delaySec: number, gainScale: number, rateBias = 0) => {
         if (!this.ctx || !this.eventsBus) return;
         const t0 = this.ctx.currentTime + delaySec;
         const src = this.ctx.createBufferSource();
         src.buffer = popBuf;
-        src.playbackRate.setValueAtTime(0.88 + Math.random() * 0.22, t0);
+        src.playbackRate.setValueAtTime(
+          clampNumber(0.86 + rateBias + Math.random() * 0.22, 0.72, 1.25),
+          t0,
+        );
 
         const g = this.ctx.createGain();
         g.gain.setValueAtTime(
-          clampNumber(intensity * 0.78 * exhaustMul * gainScale, 0.22, 1.15) * this.sfxVolScale,
+          clampNumber(intensity * 0.82 * exhaustMul * gainScale, 0.22, 1.25) * this.sfxVolScale,
           t0,
         );
 
@@ -2110,16 +2136,95 @@ export class CarAudioEngine {
         src.start(t0);
       };
 
-      fireSingleCrack(0, 1.0);
-      if (this.tuningExhaustTier >= 1 || this.tuningEcuStage >= 2) {
-        fireSingleCrack(0.085 + Math.random() * 0.04, 0.72);
-      }
-      if (this.tuningExhaustTier >= 2) {
-        fireSingleCrack(0.18 + Math.random() * 0.05, 0.56);
+      const fireShotgunThump = (delaySec: number, gainScale: number) => {
+        if (!this.ctx || !this.eventsBus) return;
+        const t0 = this.ctx.currentTime + delaySec;
+        const sub = this.ctx.createOscillator();
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(125, t0);
+        sub.frequency.exponentialRampToValueAtTime(42, t0 + 0.095);
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(
+          clampNumber(intensity * 0.58 * gainScale, 0.15, 0.75) * this.sfxVolScale,
+          t0,
+        );
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.11);
+
+        sub.connect(g);
+        g.connect(this.eventsBus);
+        sub.start(t0);
+        sub.stop(t0 + 0.12);
+        sub.onended = () => {
+          try {
+            sub.disconnect();
+            g.disconnect();
+          } catch {
+            // Ignore
+          }
+        };
+      };
+
+      fireSingleCrack(0, 1.0, isShotgun ? -0.06 : 0);
+      if (isShotgun) {
+        fireShotgunThump(0, 1.0);
+        fireSingleCrack(0.065 + Math.random() * 0.03, 0.88, -0.04);
+        fireShotgunThump(0.075, 0.62);
+        fireSingleCrack(0.16 + Math.random() * 0.04, 0.64, 0.02);
+      } else if (isBurble) {
+        fireSingleCrack(0.075 + Math.random() * 0.035, 0.74, 0.04);
+        if (this.tuningExhaustTier >= 2 || this.tuningExhaustBurble) {
+          fireSingleCrack(0.155 + Math.random() * 0.045, 0.58, 0.06);
+          fireSingleCrack(0.24 + Math.random() * 0.05, 0.44, 0.02);
+        }
       }
       return true;
     }
     return false;
+  }
+
+  public triggerOverrunBurble(intensity = 0.85): boolean {
+    if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
+    if (this.sfxVolScale <= 0.01) return false;
+    if (this.tuningExhaustShot) {
+      return this.triggerShiftPop(Math.min(1, intensity + 0.12), true);
+    }
+    const popBuf = this.clips.pop ? this.bufferCache.get(this.clips.pop) : null;
+    if (!popBuf) return false;
+
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastPopMs < 140) return false;
+    this.lastPopMs = nowMs;
+
+    const cracks = this.tuningExhaustBurble ? 5 : this.tuningExhaustTier >= 2 ? 4 : 2;
+    let cursorSec = 0;
+    for (let i = 0; i < cracks; i++) {
+      const t0 = this.ctx.currentTime + cursorSec;
+      const src = this.ctx.createBufferSource();
+      src.buffer = popBuf;
+      src.playbackRate.setValueAtTime(0.84 + Math.random() * 0.28, t0);
+
+      const g = this.ctx.createGain();
+      const falloff = Math.pow(0.78, i);
+      g.gain.setValueAtTime(
+        clampNumber(intensity * 0.72 * falloff, 0.18, 0.95) * this.sfxVolScale,
+        t0,
+      );
+
+      src.connect(g);
+      g.connect(this.eventsBus);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+      src.start(t0);
+      cursorSec += 0.068 + Math.random() * 0.048;
+    }
+    return true;
   }
 
   public triggerImpact(severity: number): void {

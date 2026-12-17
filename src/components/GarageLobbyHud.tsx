@@ -188,6 +188,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [startFlowOpen, setStartFlowOpen] = useState(false);
   const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars' | 'car_upgrade'>('main');
   const [exteriorWorkshopPhase, setExteriorWorkshopPhase] = useState<'closed' | 'loading' | 'open'>('closed');
+  const [tuningOverlayActive, setTuningOverlayActive] = useState(false);
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
 
   const handleOpenExteriorWorkshop = async () => {
@@ -235,8 +236,8 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
-      {/* CPM Top White Navigation Bar (compact < | Cash | Coins in Exterior Workshop, full bar elsewhere) */}
-      {!startFlowOpen && (
+      {/* CPM Top White Navigation Bar (hidden during Start Flow and full-screen Performance Tuning) */}
+      {!startFlowOpen && !tuningOverlayActive && (
       <header
         className={`pointer-events-auto fixed top-0 left-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)] ${
           isWorkshopOpen ? 'w-fit border-r' : 'right-0'
@@ -439,6 +440,8 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             setLobbyView('garage');
           }}
           onCycleGarageView={onCycleGarageView}
+          onTuningActiveChange={setTuningOverlayActive}
+          onOpenTopAction={(action) => setActivePanel(action)}
         />
       )}
 

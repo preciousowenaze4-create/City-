@@ -269,11 +269,14 @@ test('all engine swaps and performance upgrades cost ₦0 and match catalog stru
     assert.ok(engine.redlineRpm >= 6800);
   }
 
-  assert.equal(OTHER_UPGRADE_CATALOG.length, 14);
+  assert.equal(OTHER_UPGRADE_CATALOG.length, 16);
   for (const part of OTHER_UPGRADE_CATALOG) {
     assert.equal(part.priceNaira, 0);
     assert.ok(part.artKey.length > 0);
   }
+  assert.ok(OTHER_UPGRADE_CATALOG.some((p) => p.id === 'exhaust_burble'));
+  assert.ok(OTHER_UPGRADE_CATALOG.some((p) => p.id === 'exhaust_shot'));
+  assert.ok(OTHER_UPGRADE_CATALOG.some((p) => p.id === 'gearbox_1'));
 });
 
 test('real-world car horsepower and specs scale accurately for Dodge, Mercedes-Benz, McLaren, BMW, and Honda', () => {
@@ -319,17 +322,28 @@ test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, 
   assert.equal(previewV8.engineSoundProfile, 'american_v8_muscle');
   assert.ok(previewV8.exhaustFlameIntensity > stockEff.exhaustFlameIntensity);
 
-  // Equip Engine + Triple Turbo + Race Exhaust + ECU + Brembo 6-Pot + Racing Gearbox + Offroad Tyre
+  // Preview EXHAUST BURBLE & EXHAUST SHOT
+  const burbleEff = getEffectiveVehicleSpecs(bmw, { exhaustBurble: true, exhaustTier: 1 });
+  assert.ok(burbleEff.dynamicExhaustDesc.includes('BURBLE'));
+  const shotEff = getEffectiveVehicleSpecs(bmw, { exhaustShot: true, exhaustTier: 2 });
+  assert.ok(shotEff.dynamicExhaustDesc.includes('SHOTGUN') || shotEff.dynamicExhaustDesc.includes('FLAME'));
+  assert.ok(shotEff.exhaustFlameIntensity >= 2.2);
+
+  const gearboxOnly = getEffectiveVehicleSpecs(bmw, { gearboxTier: 1, shiftTimeSec: 0.095 });
+  assert.equal(gearboxOnly.shiftTimeSec, 0.095);
+
+  // Equip Engine + Triple Turbo + Race Exhaust + ECU + Brembo 6-Pot + Racing Gearbox + Offroad Tyre + Exhaust Shot
   updateVehicleUpgrade(bmw.id, {
     engineId: 'v12_60_twinturbo',
     turboTier: 3,
     exhaustTier: 2,
+    exhaustShot: true,
     ecuStage: 2,
     engineStage: 3,
     brakeTier: 2,
     brakeForce: 2450,
     gearboxTier: 1,
-    shiftTimeSec: 0.11,
+    shiftTimeSec: 0.095,
     tyreCompound: 'OFFROAD',
   });
 
@@ -337,10 +351,10 @@ test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, 
   assert.ok(tunedEff.horsepower > 1600);
   assert.ok(tunedEff.torqueNm > 1800);
   assert.equal(tunedEff.brakeForce, 2450);
-  assert.equal(tunedEff.shiftTimeSec, 0.11);
+  assert.equal(tunedEff.shiftTimeSec, 0.075);
   assert.equal(tunedEff.tyreType, 'OFFROAD');
   assert.equal(tunedEff.engineSoundProfile, 'exotic_v10_supercar');
-  assert.ok(tunedEff.exhaustFlameIntensity >= 2.0);
+  assert.ok(tunedEff.exhaustFlameIntensity >= 2.2);
 
   // Reset engine tab only leaves OTHER upgrades intact
   resetVehicleUpgradeCategory(bmw, 'tuning_engine');
@@ -348,13 +362,16 @@ test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, 
   assert.equal(afterEngineReset.upgrade.engineId, 'stock');
   assert.equal(afterEngineReset.upgrade.turboTier, 3);
   assert.equal(afterEngineReset.upgrade.brakeForce, 2450);
+  assert.equal(afterEngineReset.upgrade.exhaustShot, true);
 
-  // Reset OTHER tab restores brakes, turbo, tyres, and shifts cleanly
+  // Reset OTHER tab restores brakes, turbo, tyres, exhaust flags, and shifts cleanly
   resetVehicleUpgradeCategory(bmw, 'tuning_other');
   const afterAllReset = getEffectiveVehicleSpecs(bmw);
   assert.equal(afterAllReset.horsepower, 523);
   assert.equal(afterAllReset.upgrade.turboTier, 0);
   assert.equal(afterAllReset.upgrade.exhaustTier, 0);
+  assert.equal(afterAllReset.upgrade.exhaustShot, false);
+  assert.equal(afterAllReset.upgrade.exhaustBurble, false);
   assert.equal(afterAllReset.tyreType, 'SPORT');
 });
 
