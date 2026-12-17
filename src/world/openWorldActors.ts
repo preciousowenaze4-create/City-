@@ -446,13 +446,8 @@ export async function createOpenWorldActors(options: {
     spec: GarageVehicleSpec,
     eff: ReturnType<typeof getEffectiveVehicleSpecs>,
   ) => {
-    const useSwapProfile = eff.upgrade.engineId !== 'stock';
-    const profile = useSwapProfile ? eff.engineSoundProfile : spec.physics.engineProfile;
-    const pack = ENGINE_SOUND_PACKS[profile];
-    const clips = useSwapProfile && pack ? pack.clips : spec.physics.audioClips;
-    const idleRpm = useSwapProfile && pack ? pack.idleRpm : spec.physics.idleRpm;
-    carAudioEngine.setProfile(profile, clips, {
-      idleRpm,
+    carAudioEngine.setProfile(spec.physics.engineProfile, spec.physics.audioClips, {
+      idleRpm: spec.physics.idleRpm,
       redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
     });
     carAudioEngine.setTuningCharacteristics({

@@ -847,14 +847,11 @@ export class OpenWorldEngine {
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
     this.touchControl.driveTrain = spec.drivetrain === 'AWD' ? 'AWD' : '2H';
     const eff = getEffectiveVehicleSpecs(spec);
-    const useSwapProfile = eff.upgrade.engineId !== 'stock';
-    const profile = useSwapProfile ? eff.engineSoundProfile : spec.physics.engineProfile;
-    const pack = ENGINE_SOUND_PACKS[profile];
     carAudioEngine.setProfile(
-      profile,
-      useSwapProfile && pack ? pack.clips : spec.physics.audioClips,
+      spec.physics.engineProfile,
+      spec.physics.audioClips,
       {
-        idleRpm: useSwapProfile && pack ? pack.idleRpm : spec.physics.idleRpm,
+        idleRpm: spec.physics.idleRpm,
         redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
       },
     );
@@ -1082,8 +1079,8 @@ export class OpenWorldEngine {
   }): void {
     this.unlockAudioOnGesture();
     carAudioEngine.triggerEquipEngineVoice();
-    this.showroomEquipRevRemaining = opts?.engineSwapped ? 1.15 : 0.85;
-    if (opts?.exhaustUpgraded || !opts?.engineSwapped) {
+    this.showroomEquipRevRemaining = opts?.engineSwapped ? 0.50 : 0.42;
+    if (opts?.exhaustUpgraded) {
       this.triggerShowroomPopBurst();
     }
   }
@@ -1596,14 +1593,11 @@ export class OpenWorldEngine {
     const upg = eff.upgrade;
     this.showroomTuning.applyUpgrade(upg);
 
-    const useSwapProfile = upg.engineId !== 'stock';
-    const profile = useSwapProfile ? eff.engineSoundProfile : targetSpec.physics.engineProfile;
-    const pack = ENGINE_SOUND_PACKS[profile];
     carAudioEngine.setProfile(
-      profile,
-      useSwapProfile && pack ? pack.clips : targetSpec.physics.audioClips,
+      targetSpec.physics.engineProfile,
+      targetSpec.physics.audioClips,
       {
-        idleRpm: useSwapProfile && pack ? pack.idleRpm : targetSpec.physics.idleRpm,
+        idleRpm: targetSpec.physics.idleRpm,
         redlineRpm: eff.maxRpm || targetSpec.physics.redlineRpm,
       },
     );
@@ -1785,7 +1779,7 @@ export class OpenWorldEngine {
       if (this.showroomEquipRevRemaining > 0) {
         this.showroomEquipRevRemaining = Math.max(0, this.showroomEquipRevRemaining - dt);
       }
-      const equipThrottle = this.showroomEquipRevRemaining > 0.36 ? 0.96 : 0;
+      const equipThrottle = this.showroomEquipRevRemaining > 0.16 ? 0.58 : 0;
       const revThrottle = this.showroomRevHeld ? 1.0 : equipThrottle;
       const isTuningTab = Boolean(this.showroomUpgradeTab?.startsWith('tuning'));
 
@@ -2196,14 +2190,11 @@ export class OpenWorldEngine {
     const previewSpec = this.resolveShowroomVehicleSpec(modelUrl, vehicleId);
     if (previewSpec) {
       const eff = getEffectiveVehicleSpecs(previewSpec);
-      const useSwapProfile = eff.upgrade.engineId !== 'stock';
-      const profile = useSwapProfile ? eff.engineSoundProfile : previewSpec.physics.engineProfile;
-      const pack = ENGINE_SOUND_PACKS[profile];
       carAudioEngine.setProfile(
-        profile,
-        useSwapProfile && pack ? pack.clips : previewSpec.physics.audioClips,
+        previewSpec.physics.engineProfile,
+        previewSpec.physics.audioClips,
         {
-          idleRpm: useSwapProfile && pack ? pack.idleRpm : previewSpec.physics.idleRpm,
+          idleRpm: previewSpec.physics.idleRpm,
           redlineRpm: eff.maxRpm || previewSpec.physics.redlineRpm,
         },
       );

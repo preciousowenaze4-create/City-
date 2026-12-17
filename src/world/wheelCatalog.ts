@@ -293,8 +293,8 @@ export function getCompoundTireTextures(
   const cached = compoundTireTexCache.get(compound);
   if (cached) return cached;
 
-  const w = 256;
-  const h = 128;
+  const w = 512;
+  const h = 256;
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = w;
   colorCanvas.height = h;
@@ -306,64 +306,176 @@ export function getCompoundTireTextures(
   const bCtx = bumpCanvas.getContext('2d');
   if (!cCtx || !bCtx) return null;
 
-  cCtx.fillStyle = compound === 'OFFROAD' ? '#2c323c' : compound === 'SEMI-SLICK' ? '#171a20' : '#22262e';
+  // Solid deep rubber base
+  const baseRubber =
+    compound === 'OFFROAD'
+      ? '#262b33'
+      : compound === 'SEMI-SLICK'
+        ? '#14171d'
+        : compound === 'SPORT'
+          ? '#1a1e25'
+          : '#1e222a';
+  cCtx.fillStyle = baseRubber;
   cCtx.fillRect(0, 0, w, h);
-  bCtx.fillStyle = compound === 'SEMI-SLICK' ? '#c2c2c2' : '#ababab';
+
+  bCtx.fillStyle = compound === 'SEMI-SLICK' ? '#dadada' : '#cfcfcf';
   bCtx.fillRect(0, 0, w, h);
 
-  cCtx.fillStyle = '#07090d';
-  bCtx.fillStyle = '#121212';
+  // Micro rubber grain across tread surface
+  cCtx.fillStyle = 'rgba(255,255,255,0.025)';
+  for (let gx = 0; gx < w; gx += 4) {
+    cCtx.fillRect(gx, 0, 1, h);
+  }
 
-  if (compound === 'OFFROAD') {
-    for (let x = 0; x < w; x += 24) {
-      cCtx.fillRect(x, 10, 9, 44);
-      bCtx.fillRect(x, 10, 9, 44);
-      cCtx.fillRect((x + 12) % w, 74, 9, 44);
-      bCtx.fillRect((x + 12) % w, 74, 9, 44);
-      cCtx.fillRect((x + 6) % w, 50, 7, 28);
-      bCtx.fillRect((x + 6) % w, 50, 7, 28);
-    }
-  } else if (compound === 'SEMI-SLICK') {
-    for (const y of [44, 82]) {
-      cCtx.fillRect(0, y, w, 4);
-      bCtx.fillRect(0, y, w, 4);
-    }
-    for (let x = 0; x < w; x += 48) {
-      cCtx.fillRect(x, 22, 3, 24);
-      bCtx.fillRect(x, 22, 3, 24);
-      cCtx.fillRect((x + 24) % w, 82, 3, 24);
-      bCtx.fillRect((x + 24) % w, 82, 3, 24);
-    }
-  } else if (compound === 'SPORT') {
-    for (const y of [48, 76]) {
-      cCtx.fillRect(0, y, w, 4);
-      bCtx.fillRect(0, y, w, 4);
-    }
-    cCtx.lineWidth = 4;
-    cCtx.strokeStyle = '#090b0f';
-    bCtx.lineWidth = 4;
-    bCtx.strokeStyle = '#181818';
-    for (let x = 0; x < w; x += 22) {
+  const grooveDark = '#050608';
+  const grooveBump = '#101010';
+  const midGroove = '#090b0f';
+  const midBump = '#303030';
+
+  const drawGrooveLine = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    lw: number,
+    isMid = false,
+  ) => {
+    for (const shift of [-w, 0, w]) {
+      cCtx.lineCap = 'round';
+      cCtx.lineJoin = 'round';
+      cCtx.lineWidth = lw;
+      cCtx.strokeStyle = isMid ? midGroove : grooveDark;
       cCtx.beginPath();
-      cCtx.moveTo(x, 18);
-      cCtx.lineTo(x + 12, 64);
-      cCtx.lineTo(x, 110);
+      cCtx.moveTo(x1 + shift, y1);
+      cCtx.lineTo(x2 + shift, y2);
       cCtx.stroke();
+
+      bCtx.lineCap = 'round';
+      bCtx.lineJoin = 'round';
+      bCtx.lineWidth = lw;
+      bCtx.strokeStyle = isMid ? midBump : grooveBump;
       bCtx.beginPath();
-      bCtx.moveTo(x, 18);
-      bCtx.lineTo(x + 12, 64);
-      bCtx.lineTo(x, 110);
+      bCtx.moveTo(x1 + shift, y1);
+      bCtx.lineTo(x2 + shift, y2);
       bCtx.stroke();
     }
-  } else {
-    // TOURING multi-rib channels
-    for (const y of [42, 60, 78]) {
-      cCtx.fillRect(0, y, w, 4);
-      bCtx.fillRect(0, y, w, 4);
+  };
+
+  if (compound === 'OFFROAD') {
+    // Bold staggered A/T + M/T mud blocks & alternating shoulder notches matching OFFROAD reference
+    // Carve deep interlocking void channels between raised sculpted lugs
+    cCtx.fillStyle = grooveDark;
+    bCtx.fillStyle = grooveBump;
+    const stepX = 64;
+    for (let x = 0; x < w; x += stepX) {
+      // Shoulder voids (alternating wide/narrow lugs on both edges)
+      for (const shift of [-w, 0, w]) {
+        cCtx.beginPath();
+        cCtx.moveTo(x + shift, 0);
+        cCtx.lineTo(x + 28 + shift, 0);
+        cCtx.lineTo(x + 22 + shift, 66);
+        cCtx.lineTo(x - 6 + shift, 66);
+        cCtx.closePath();
+        cCtx.fill();
+
+        bCtx.beginPath();
+        bCtx.moveTo(x + shift, 0);
+        bCtx.lineTo(x + 28 + shift, 0);
+        bCtx.lineTo(x + 22 + shift, 66);
+        bCtx.lineTo(x - 6 + shift, 66);
+        bCtx.closePath();
+        bCtx.fill();
+
+        const xo = x + 32;
+        cCtx.beginPath();
+        cCtx.moveTo(xo + shift, 256);
+        cCtx.lineTo(xo + 28 + shift, 256);
+        cCtx.lineTo(xo + 22 + shift, 190);
+        cCtx.lineTo(xo - 6 + shift, 190);
+        cCtx.closePath();
+        cCtx.fill();
+
+        bCtx.beginPath();
+        bCtx.moveTo(xo + shift, 256);
+        bCtx.lineTo(xo + 28 + shift, 256);
+        bCtx.lineTo(xo + 22 + shift, 190);
+        bCtx.lineTo(xo - 6 + shift, 190);
+        bCtx.closePath();
+        bCtx.fill();
+      }
+      // Interlocking zig-zag center terrain channels
+      drawGrooveLine(x + 14, 62, x + 46, 128, 12);
+      drawGrooveLine(x + 46, 128, x + 16, 194, 12);
+      drawGrooveLine(x + 36, 46, x + 64, 72, 10);
+      drawGrooveLine(x + 4, 184, x + 32, 210, 10);
+      // Center block sipes
+      drawGrooveLine(x + 24, 96, x + 42, 96, 3, true);
+      drawGrooveLine(x + 54, 160, x + 72, 160, 3, true);
     }
-    for (let x = 0; x < w; x += 16) {
-      cCtx.fillRect(x, 22, 4, 84);
-      bCtx.fillRect(x, 22, 4, 84);
+    // Thin jagged circumferential divider channels
+    for (const cy of [64, 192]) {
+      drawGrooveLine(0, cy, w, cy, 8);
+    }
+  } else if (compound === 'SEMI-SLICK') {
+    // Sleek R-compound track slick: smooth contact crown + 2 deep twin main grooves + curved aero shoulder cuts
+    for (const cy of [88, 168]) {
+      cCtx.fillStyle = grooveDark;
+      bCtx.fillStyle = grooveBump;
+      cCtx.fillRect(0, cy - 4, w, 8);
+      bCtx.fillRect(0, cy - 4, w, 8);
+    }
+    // Subtle center spine channel + curved track evacuation slits
+    cCtx.fillStyle = midGroove;
+    bCtx.fillStyle = midBump;
+    cCtx.fillRect(0, 126, w, 4);
+    bCtx.fillRect(0, 126, w, 4);
+
+    const pitch = 64;
+    for (let x = 0; x < w; x += pitch) {
+      drawGrooveLine(x + 6, 18, x + 34, 82, 5.5);
+      drawGrooveLine(x + 38, 238, x + 66, 174, 5.5);
+      drawGrooveLine(x + 22, 94, x + 38, 118, 3.2, true);
+      drawGrooveLine(x + 54, 162, x + 70, 138, 3.2, true);
+    }
+  } else if (compound === 'SPORT') {
+    // Symmetric directional V-chevron performance grooves + center rib matching SPORT reference
+    for (const cy of [94, 162]) {
+      cCtx.fillStyle = grooveDark;
+      bCtx.fillStyle = grooveBump;
+      cCtx.fillRect(0, cy - 3.5, w, 7);
+      bCtx.fillRect(0, cy - 3.5, w, 7);
+    }
+    cCtx.fillStyle = grooveDark;
+    bCtx.fillStyle = grooveBump;
+    cCtx.fillRect(0, 125.5, w, 5);
+    bCtx.fillRect(0, 125.5, w, 5);
+
+    const pitch = 42.666;
+    for (let i = 0; i < 12; i++) {
+      const x = i * pitch;
+      // Swept directional V grooves from center out to shoulders
+      drawGrooveLine(x + 24, 118, x + 6, 20, 6.2);
+      drawGrooveLine(x + 24, 138, x + 6, 236, 6.2);
+      // Secondary intermediate sipes between main chevrons
+      drawGrooveLine(x + 42, 86, x + 30, 28, 3.2, true);
+      drawGrooveLine(x + 42, 170, x + 30, 228, 3.2, true);
+    }
+  } else {
+    // TOURING multi-rib street channels + fine rain sipes matching TOURING reference
+    for (const cy of [76, 108, 148, 180]) {
+      cCtx.fillStyle = grooveDark;
+      bCtx.fillStyle = grooveBump;
+      cCtx.fillRect(0, cy - 3.5, w, 7);
+      bCtx.fillRect(0, cy - 3.5, w, 7);
+    }
+    const pitch = 32;
+    for (let i = 0; i < 16; i++) {
+      const x = i * pitch;
+      drawGrooveLine(x + 4, 22, x + 14, 72, 4.2);
+      drawGrooveLine(x + 4, 234, x + 14, 184, 4.2);
+      drawGrooveLine(x + 18, 82, x + 26, 104, 2.8, true);
+      drawGrooveLine(x + 18, 174, x + 26, 152, 2.8, true);
+      drawGrooveLine(x + 8, 114, x + 18, 142, 2.6, true);
     }
   }
 
@@ -371,12 +483,18 @@ export function getCompoundTireTextures(
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.ClampToEdgeWrapping;
-  map.repeat.set(compound === 'OFFROAD' ? 7 : 8, 1);
+  map.generateMipmaps = false;
+  map.minFilter = THREE.LinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.repeat.set(compound === 'OFFROAD' ? 5 : 6, 1);
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.ClampToEdgeWrapping;
-  bumpMap.repeat.set(compound === 'OFFROAD' ? 7 : 8, 1);
+  bumpMap.generateMipmaps = false;
+  bumpMap.minFilter = THREE.LinearFilter;
+  bumpMap.magFilter = THREE.LinearFilter;
+  bumpMap.repeat.set(compound === 'OFFROAD' ? 5 : 6, 1);
 
   const pair = { map, bumpMap };
   compoundTireTexCache.set(compound, pair);
@@ -384,13 +502,13 @@ export function getCompoundTireTextures(
 }
 
 /**
- * Shared 26-tooth sculpted 3D mud-terrain block ring around unit radius (r = 0.996, spin axis +Z)
- * so OFFROAD TYRE shows chunky 3D rubber teeth protruding cleanly across both front & rear wheels.
+ * Compact beveled mud-terrain lug ring around unit radius (r = 0.992, spin axis +Z)
+ * reserved strictly for aftermarket custom beadlock/offroad wheel builds.
  */
 export function getSharedOffroadLugGeometry(): THREE.BufferGeometry {
   if (sharedOffroadLugGeo) return sharedOffroadLugGeo;
 
-  const teethCount = 26;
+  const teethCount = 24;
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
@@ -411,13 +529,14 @@ export function getSharedOffroadLugGeometry(): THREE.BufferGeometry {
     const unitVerts = [
       [-hw, -hh, -hd],
       [hw, -hh, -hd],
-      [hw, hh, -hd],
-      [-hw, hh, -hd],
+      [hw * 0.78, hh, -hd * 0.85],
+      [-hw * 0.78, hh, -hd * 0.85],
       [-hw, -hh, hd],
       [hw, -hh, hd],
-      [hw, hh, hd],
-      [-hw, hh, hd],
+      [hw * 0.78, hh, hd * 0.85],
+      [-hw * 0.78, hh, hd * 0.85],
     ];
+
     const cosA = Math.cos(ang);
     const sinA = Math.sin(ang);
 
@@ -450,12 +569,11 @@ export function getSharedOffroadLugGeometry(): THREE.BufferGeometry {
   for (let i = 0; i < teethCount; i++) {
     const ang = (i / teethCount) * Math.PI * 2;
     const alt = i % 2 === 0 ? 1 : -1;
-    const rCenter = 1.015;
+    const rCenter = 0.996;
     const cx = Math.cos(ang) * rCenter;
     const cy = Math.sin(ang) * rCenter;
-    // Prominent outer shoulder mud-terrain cleat + staggered center lug
-    pushBox(cx, cy, alt * 0.27, ang - Math.PI * 0.5, 0.078, 0.145, 0.34);
-    pushBox(cx, cy, -alt * 0.07, ang - Math.PI * 0.5, 0.068, 0.125, 0.26);
+    pushBox(cx, cy, alt * 0.25, ang - Math.PI * 0.5, 0.036, 0.13, 0.30);
+    pushBox(cx, cy, -alt * 0.06, ang - Math.PI * 0.5, 0.032, 0.11, 0.22);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -469,24 +587,40 @@ export function getSharedOffroadLugGeometry(): THREE.BufferGeometry {
 
 function getSharedTireGeometry(): THREE.LatheGeometry {
   if (sharedTireLatheGeo) return sharedTireLatheGeo;
-  // Lathe revolved around Y axis; outer radius = 1.0, width = 1.0 (from y=-0.5 to +0.5)
-  // Inner sidewall bead sits recessed inside z=±0.14..0.30 so it never clips over rim lip or spoke faces at any RIM SIZE
+  // Lathe revolved around Y axis; outer radius = 1.0, width = 0.86 (rounded shoulder profile)
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.50, -0.14),
     new THREE.Vector2(0.74, -0.30),
     new THREE.Vector2(0.88, -0.43),
-    new THREE.Vector2(0.96, -0.43),
-    new THREE.Vector2(1.00, -0.34),
-    new THREE.Vector2(1.00, 0.34),
-    new THREE.Vector2(0.96, 0.43),
+    new THREE.Vector2(0.955, -0.425),
+    new THREE.Vector2(0.992, -0.35),
+    new THREE.Vector2(1.00, -0.26),
+    new THREE.Vector2(1.00, 0.26),
+    new THREE.Vector2(0.992, 0.35),
+    new THREE.Vector2(0.955, 0.425),
     new THREE.Vector2(0.88, 0.43),
     new THREE.Vector2(0.74, 0.30),
     new THREE.Vector2(0.50, 0.14),
     new THREE.Vector2(0.50, -0.14),
   ];
-  const geo = new THREE.LatheGeometry(pts, 36);
+  const geo = new THREE.LatheGeometry(pts, 44);
   // Rotate so spin axis is +Z (outward) and radial plane is XY
   geo.rotateX(Math.PI * 0.5);
+  // Remap UVs so V=[0..1] covers only the tread crown & shoulder bevel while sidewalls stay solid clean rubber
+  const posAttr = geo.attributes.position;
+  const uvAttr = geo.attributes.uv;
+  if (posAttr && uvAttr) {
+    for (let i = 0; i < posAttr.count; i++) {
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      const pz = posAttr.getZ(i);
+      const r = Math.hypot(px, py);
+      const u = Math.atan2(py, px) / (Math.PI * 2) + 0.5;
+      const v = r >= 0.945 ? Math.max(0.02, Math.min(0.98, pz / 0.85 + 0.5)) : 0.01;
+      uvAttr.setXY(i, u, v);
+    }
+    uvAttr.needsUpdate = true;
+  }
   geo.computeVertexNormals();
   sharedTireLatheGeo = geo;
   return geo;

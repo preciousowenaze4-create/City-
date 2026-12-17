@@ -305,7 +305,19 @@ test('real-world car horsepower and specs scale accurately for Dodge, Mercedes-B
   assert.equal(civicFl5.drivetrain, 'FWD');
 });
 
-test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, and exhaust flames and reset cleanly', () => {
+test('live tuning upgrades scale HP, torque, brakes, shift time, aggression tier, and exhaust flames without switching to fake loops', async () => {
+  const { ENGINE_SOUND_PACKS, getEngineAggressionTier } = await import('./garageVehicles');
+  const forbiddenFakeFolders = ['turbo_i4_sport', 'american_v8_muscle', 'exotic_v10_supercar', 'modern_gt_v6'];
+  for (const pack of Object.values(ENGINE_SOUND_PACKS)) {
+    for (const folder of forbiddenFakeFolders) {
+      assert.ok(!pack.clips.idle.includes(`/${folder}/`), `${pack.id} must not point to fake loop folder ${folder}`);
+    }
+  }
+  assert.ok(getEngineAggressionTier('stock') === 0);
+  assert.ok(getEngineAggressionTier('i4_20_turbo') === 1);
+  assert.ok(getEngineAggressionTier('v8_40_biturbo') > getEngineAggressionTier('i4_20_turbo'));
+  assert.ok(getEngineAggressionTier('v12_60_twinturbo') > getEngineAggressionTier('v8_40_biturbo'));
+
   const owned = getOwnedVehicles();
   const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
   assert.ok(bmw);
@@ -315,11 +327,11 @@ test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, 
   assert.equal(stockEff.horsepower, 523);
   assert.equal(stockEff.engineSoundProfile, 'bmw_m2_cs_s58_i6');
 
-  // Preview V8 4.0L Biturbo
+  // Preview V8 4.0L Biturbo keeps car's real recorded sound pack while boosting specs & aggression
   const previewV8 = getEffectiveVehicleSpecs(bmw, { engineId: 'v8_40_biturbo' });
   assert.equal(previewV8.horsepower, 850);
   assert.equal(previewV8.torqueNm, 1050);
-  assert.equal(previewV8.engineSoundProfile, 'american_v8_muscle');
+  assert.equal(previewV8.engineSoundProfile, 'bmw_m2_cs_s58_i6');
   assert.ok(previewV8.exhaustFlameIntensity > stockEff.exhaustFlameIntensity);
 
   // Preview EXHAUST BURBLE & EXHAUST SHOT
@@ -353,7 +365,7 @@ test('live tuning upgrades scale HP, torque, brakes, shift time, sound profile, 
   assert.equal(tunedEff.brakeForce, 2450);
   assert.equal(tunedEff.shiftTimeSec, 0.075);
   assert.equal(tunedEff.tyreType, 'OFFROAD');
-  assert.equal(tunedEff.engineSoundProfile, 'exotic_v10_supercar');
+  assert.equal(tunedEff.engineSoundProfile, 'bmw_m2_cs_s58_i6');
   assert.ok(tunedEff.exhaustFlameIntensity >= 2.2);
 
   // Reset engine tab only leaves OTHER upgrades intact

@@ -14,7 +14,6 @@ import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import {
   buildCustom3DWheelGroup,
   getCompoundTireTextures,
-  getSharedOffroadLugGeometry,
   getWheelSpecById,
   type Custom3DWheelHandle,
 } from './wheelCatalog';
@@ -33,8 +32,18 @@ export function clusterExhaustBins(
   points: Array<{ x: number; y: number; z: number }>,
   binSize = 0.014,
 ): ExhaustPipeTip[] {
-  if (points.length < 12) return [];
-  const buckets = new Map<number, Array<{ x: number; y: number; z: number }>>();
+  if (points.length < 10) return [];
+  interface BinStat {
+    b: number;
+    count: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }
+  const buckets = new Map<number, BinStat>();
   let minBin = Infinity;
   let maxBin = -Infinity;
   for (let i = 0; i < points.length; i++) {
@@ -42,21 +51,32 @@ export function clusterExhaustBins(
     const b = Math.round(p.x / binSize);
     if (b < minBin) minBin = b;
     if (b > maxBin) maxBin = b;
-    let arr = buckets.get(b);
-    if (!arr) {
-      arr = [];
-      buckets.set(b, arr);
+    let stat = buckets.get(b);
+    if (!stat) {
+      stat = {
+        b,
+        count: 0,
+        minX: Infinity,
+        maxX: -Infinity,
+        minY: Infinity,
+        maxY: -Infinity,
+        minZ: Infinity,
+        maxZ: -Infinity,
+      };
+      buckets.set(b, stat);
     }
-    arr.push(p);
+    stat.count++;
+    if (p.x < stat.minX) stat.minX = p.x;
+    if (p.x > stat.maxX) stat.maxX = p.x;
+    if (p.y < stat.minY) stat.minY = p.y;
+    if (p.y > stat.maxY) stat.maxY = p.y;
+    if (p.z < stat.minZ) stat.minZ = p.z;
+    if (p.z > stat.maxZ) stat.maxZ = p.z;
   }
 
   const tips: ExhaustPipeTip[] = [];
-  let b = minBin;
-  while (b <= maxBin) {
-    if (!buckets.has(b)) {
-      b++;
-      continue;
-    }
+  const emitSlice = (slice: BinStat[], allowSplit = true) => {
+    if (slice.length === 0) return;
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -64,42 +84,58 @@ export function clusterExhaustBins(
     let minZ = Infinity;
     let maxZ = -Infinity;
     let count = 0;
-
-    // Merge contiguous occupied bins (allow max 1 empty sub-bin due to vertex tessellation)
-    while (b <= maxBin) {
-      const arr = buckets.get(b);
-      if (arr) {
-        for (let i = 0; i < arr.length; i++) {
-          const p = arr[i];
-          if (p.x < minX) minX = p.x;
-          if (p.x > maxX) maxX = p.x;
-          if (p.y < minY) minY = p.y;
-          if (p.y > maxY) maxY = p.y;
-          if (p.z < minZ) minZ = p.z;
-          if (p.z > maxZ) maxZ = p.z;
-          count++;
-        }
-        b++;
-      } else if (buckets.has(b + 1) && maxX - minX < 0.16) {
-        b++;
-      } else {
-        break;
-      }
+    let maxBinCount = 0;
+    for (let i = 0; i < slice.length; i++) {
+      const s = slice[i];
+      if (s.minX < minX) minX = s.minX;
+      if (s.maxX > maxX) maxX = s.maxX;
+      if (s.minY < minY) minY = s.minY;
+      if (s.maxY > maxY) maxY = s.maxY;
+      if (s.minZ < minZ) minZ = s.minZ;
+      if (s.maxZ > maxZ) maxZ = s.maxZ;
+      count += s.count;
+      if (s.count > maxBinCount) maxBinCount = s.count;
     }
 
     const w = maxX - minX;
     const h = maxY - minY;
     const depth = maxZ - minZ;
+
+    // Split touching dual tailpipes (e.g., BMW quad M-tips: two pipes side-by-side forming a wide cluster with an interior saddle)
+    if (allowSplit && slice.length >= 6 && w > 0.175 && w / Math.max(0.02, h) > 1.42) {
+      let bestSplit = -1;
+      let bestScore = Infinity;
+      for (let i = 2; i <= slice.length - 3; i++) {
+        const prev = slice[i - 1];
+        const cur = slice[i];
+        const next = slice[i + 1];
+        // Penalize missing/narrow height saddle OR vertex density dip between twin pipes
+        const gapFactor = (cur.b - prev.b > 1 || next.b - cur.b > 1) ? 0.55 : 1.0;
+        const yRatio = (cur.maxY - cur.minY) / Math.max(0.02, h);
+        const cRatio = cur.count / Math.max(1, maxBinCount);
+        const score = (yRatio * 0.65 + cRatio * 0.35) * gapFactor;
+        if (score < bestScore) {
+          bestScore = score;
+          bestSplit = i;
+        }
+      }
+      if (bestSplit > 0 && bestScore < 0.66) {
+        emitSlice(slice.slice(0, bestSplit), false);
+        emitSlice(slice.slice(bestSplit + 1), false);
+        return;
+      }
+    }
+
     const aspect = h / Math.max(0.01, w);
     if (
-      count >= 12 &&
-      w >= 0.055 &&
+      count >= 10 &&
+      w >= 0.05 &&
       w <= 0.24 &&
-      h >= 0.045 &&
+      h >= 0.042 &&
       h <= 0.24 &&
-      depth >= 0.025 &&
+      depth >= 0.02 &&
       aspect >= 0.42 &&
-      aspect <= 2.2
+      aspect <= 2.35
     ) {
       const radius = Math.min(0.082, Math.max(0.036, (w + h) * 0.25));
       tips.push({
@@ -110,6 +146,31 @@ export function clusterExhaustBins(
         radius,
       });
     }
+  };
+
+  let b = minBin;
+  while (b <= maxBin) {
+    if (!buckets.has(b)) {
+      b++;
+      continue;
+    }
+    const groupSlice: BinStat[] = [];
+    let groupMinX = Infinity;
+    let groupMaxX = -Infinity;
+    while (b <= maxBin) {
+      const stat = buckets.get(b);
+      if (stat) {
+        groupSlice.push(stat);
+        if (stat.minX < groupMinX) groupMinX = stat.minX;
+        if (stat.maxX > groupMaxX) groupMaxX = stat.maxX;
+        b++;
+      } else if (buckets.has(b + 1) && groupMaxX - groupMinX < 0.22) {
+        b++;
+      } else {
+        break;
+      }
+    }
+    emitSlice(groupSlice, true);
   }
   return tips;
 }
@@ -1933,7 +1994,7 @@ export function createVehicleTuningController(params: {
     }
   };
 
-  // 1C. 3D Aftermarket Rear Exhaust Tailpipes (Chrome Sport Tips / Burnt-Titanium Race Cannons)
+  // 1C. 3D Curved Aggressive Aftermarket Exhaust Tailpipes (Exact tip count per car: 4 on BMW, 1 on Honda, N on custom GLBs)
   const exhaustPipesGroup = new THREE.Group();
   exhaustPipesGroup.name = 'AftermarketExhaustPipesRig';
   exhaustPipesGroup.visible = false;
@@ -1941,6 +2002,7 @@ export function createVehicleTuningController(params: {
 
   const exhaustPipeGeos: THREE.BufferGeometry[] = [];
   const exhaustPipeMats: THREE.Material[] = [];
+  const exhaustPipeTexs: THREE.Texture[] = [];
   const trackExGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     exhaustPipeGeos.push(g);
     return g;
@@ -1950,30 +2012,135 @@ export function createVehicleTuningController(params: {
     return m;
   };
 
-  const pipeStainlessMat = trackExMat(
-    new THREE.MeshStandardMaterial({ color: 0xdbe3ee, roughness: 0.14, metalness: 0.94 }),
-  );
-  const pipeTitaniumCollarMat = trackExMat(
+  // Procedural burnt-titanium & heated stainless gradient texture matching reference exhaust photo
+  const makeExhaustCoatTex = (burntTi: boolean): THREE.CanvasTexture | null => {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const grad = ctx.createLinearGradient(0, 256, 0, 0);
+    if (burntTi) {
+      grad.addColorStop(0.0, '#aeb8c6');
+      grad.addColorStop(0.36, '#cdd6e3');
+      grad.addColorStop(0.54, '#d9b56b');
+      grad.addColorStop(0.68, '#a8559e');
+      grad.addColorStop(0.82, '#3b5bdb');
+      grad.addColorStop(0.94, '#1d8ff2');
+      grad.addColorStop(1.0, '#38bdf8');
+    } else {
+      grad.addColorStop(0.0, '#b9c4d2');
+      grad.addColorStop(0.65, '#e2e8f0');
+      grad.addColorStop(0.86, '#d9be8b');
+      grad.addColorStop(1.0, '#f1f5f9');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, c.width, c.height);
+    // Subtle circumferential brushed metal sheen
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let y = 0; y < 256; y += 6) {
+      ctx.fillRect(0, y, 64, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    exhaustPipeTexs.push(tex);
+    return tex;
+  };
+
+  const sportStainlessTex = makeExhaustCoatTex(false);
+  const burntTitaniumTex = makeExhaustCoatTex(true);
+
+  const pipeOuterMat = trackExMat(
     new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x1d4ed8,
-      emissiveIntensity: 0.28,
-      roughness: 0.16,
-      metalness: 0.92,
+      color: 0xffffff,
+      map: burntTitaniumTex ?? sportStainlessTex,
+      roughness: 0.14,
+      metalness: 0.94,
     }),
   );
   const pipeBoreDarkMat = trackExMat(
-    new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.85, metalness: 0.2 }),
+    new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 0.90, metalness: 0.15 }),
   );
   const mufflerDrumMat = trackExMat(
-    new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.28, metalness: 0.84 }),
+    new THREE.MeshStandardMaterial({ color: 0x9ca7b8, roughness: 0.24, metalness: 0.88 }),
   );
+  const weldRingMat = trackExMat(
+    new THREE.MeshStandardMaterial({ color: 0xd6b47a, roughness: 0.22, metalness: 0.90 }),
+  );
+
+  // Curved upswept double-wall pie-cut performance tailpipe geometry (unit radius=1.0, z=0..1)
+  const buildCurvedTipShellGeo = (): THREE.BufferGeometry => {
+    const radialSegs = 28;
+    const pathSteps = 12;
+    const innerSteps = 4;
+    const totalRings = pathSteps + 1 + innerSteps;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    // Outer curve: gentle upward upsweep + progressive slight bevel/slash cut toward mouth
+    for (let s = 0; s <= totalRings; s++) {
+      let t = 0;
+      let rRing = 1.0;
+      let bevelZ = 0;
+      if (s <= pathSteps) {
+        t = s / pathSteps;
+        // Slight bell flare near exit
+        rRing = 0.96 + 0.08 * Math.pow(t, 1.35);
+        bevelZ = t > 0.72 ? (t - 0.72) / 0.28 : 0;
+      } else {
+        // Rolled double-wall return back inside barrel
+        const back = (s - pathSteps) / innerSteps;
+        t = 1.0 - back * 0.42;
+        rRing = 0.86 + (1.0 - back) * 0.16;
+        bevelZ = 1.0 - back * 0.65;
+      }
+      const cy = Math.pow(t, 1.65) * 0.22;
+      const tiltSlope = 0.22 * 1.65 * Math.pow(t, 0.65); // dy/dz tangent
+      const baseZ = t;
+      for (let i = 0; i <= radialSegs; i++) {
+        const u = i / radialSegs;
+        const ang = u * Math.PI * 2;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const localY = sinA * rRing;
+        // Slash-cut upper lip protrudes slightly less than lower lip (classic sporty JDM/BMW angled tip)
+        const slashOffset = -sinA * 0.14 * bevelZ;
+        const px = cosA * rRing;
+        const py = cy + localY;
+        const pz = baseZ - localY * tiltSlope * 0.28 + slashOffset;
+        positions.push(px, py, pz);
+        uvs.push(u, s <= pathSteps ? t : 0.98 - (s - pathSteps) * 0.08);
+      }
+    }
+
+    const rowStride = radialSegs + 1;
+    for (let s = 0; s < totalRings; s++) {
+      for (let i = 0; i < radialSegs; i++) {
+        const a = s * rowStride + i;
+        const b = a + 1;
+        const c = a + rowStride;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
 
   interface AftermarketTipNode {
     group: THREE.Group;
-    collar: THREE.Mesh;
     baseRadius: number;
     baseZ: number;
+    outwardYaw: number;
   }
   const aftermarketTipNodes: AftermarketTipNode[] = [];
   const effectiveTips: ExhaustPipeTip[] =
@@ -1984,45 +2151,47 @@ export function createVehicleTuningController(params: {
           { x: 0.36, y: 0.34, zInner: 2.38, zRim: 2.46, radius: 0.055 },
         ];
 
-  const pipeShellGeo = trackExGeo(new THREE.CylinderGeometry(1, 0.96, 1, 18, 1, true));
-  pipeShellGeo.rotateX(Math.PI * 0.5);
-  const pipeCollarGeo = trackExGeo(new THREE.CylinderGeometry(1.03, 1.01, 0.28, 18, 1, true));
-  pipeCollarGeo.rotateX(Math.PI * 0.5);
-  const pipeBoreGeo = trackExGeo(new THREE.CylinderGeometry(0.86, 0.86, 0.96, 14));
+  const pipeCurvedShellGeo = trackExGeo(buildCurvedTipShellGeo());
+  const pipeBoreGeo = trackExGeo(new THREE.CylinderGeometry(0.84, 0.86, 0.82, 16));
   pipeBoreGeo.rotateX(Math.PI * 0.5);
-  const mufflerCanGeo = trackExGeo(new THREE.CylinderGeometry(1.38, 1.38, 0.92, 16));
+  const weldCollarGeo = trackExGeo(new THREE.TorusGeometry(0.98, 0.065, 8, 20));
+  const mufflerCanGeo = trackExGeo(new THREE.CylinderGeometry(1.22, 1.30, 0.72, 18));
   mufflerCanGeo.rotateX(Math.PI * 0.5);
 
   for (let i = 0; i < effectiveTips.length; i++) {
     const tip = effectiveTips[i];
-    const r = Math.max(0.042, tip.radius);
+    const r = Math.max(0.044, tip.radius);
     const grp = new THREE.Group();
     grp.position.set(tip.x, tip.y, tip.zRim);
+    // Subtle sporty outward splay matching side of bumper (center pipes stay straight)
+    const outwardYaw = Math.abs(tip.x) < 0.12 ? 0 : Math.sign(tip.x) * 0.055;
+    grp.rotation.y = outwardYaw;
 
-    const outerLen = 0.22;
-    const shell = new THREE.Mesh(pipeShellGeo, pipeStainlessMat);
-    shell.scale.set(r, r, outerLen);
-    shell.position.z = -outerLen * 0.25;
+    const tipLength = 1.95; // normalized units -> ~0.13-0.16m scaled by r
+    const shell = new THREE.Mesh(pipeCurvedShellGeo, pipeOuterMat);
+    shell.scale.set(1, 1, tipLength);
+    shell.position.z = -1.15;
 
-    const collar = new THREE.Mesh(pipeCollarGeo, pipeTitaniumCollarMat);
-    collar.scale.set(r, r, 0.14);
-    collar.position.z = outerLen * 0.18;
+    const weld = new THREE.Mesh(weldCollarGeo, weldRingMat);
+    weld.position.set(0, 0.01, -0.78);
 
     const bore = new THREE.Mesh(pipeBoreGeo, pipeBoreDarkMat);
-    bore.scale.set(r, r, outerLen * 0.96);
-    bore.position.z = -outerLen * 0.26;
+    bore.scale.set(1, 1, tipLength * 0.88);
+    bore.position.set(0, 0.03, -0.45);
+    bore.rotation.x = -0.14;
 
     const muffler = new THREE.Mesh(mufflerCanGeo, mufflerDrumMat);
-    muffler.scale.set(r, r, 0.26);
-    muffler.position.z = -outerLen * 0.72;
+    muffler.scale.set(1, 1, 1.45);
+    muffler.position.set(0, 0.0, -1.65);
 
-    grp.add(shell, collar, bore, muffler);
+    grp.add(shell, weld, bore, muffler);
+    grp.scale.setScalar(r);
     exhaustPipesGroup.add(grp);
     aftermarketTipNodes.push({
       group: grp,
-      collar,
       baseRadius: r,
       baseZ: tip.zRim,
+      outwardYaw,
     });
   }
 
@@ -2038,13 +2207,15 @@ export function createVehicleTuningController(params: {
     if (spec.stage === 0) return;
 
     const isTi = spec.stage >= 2;
-    pipeStainlessMat.color.setHex(isTi ? 0xcad6e6 : 0xe4ebf5);
-    pipeStainlessMat.roughness = isTi ? 0.18 : 0.11;
+    pipeOuterMat.map = isTi ? (burntTitaniumTex ?? sportStainlessTex) : sportStainlessTex;
+    pipeOuterMat.roughness = isTi ? 0.14 : 0.10;
+    pipeOuterMat.metalness = isTi ? 0.94 : 0.96;
+    pipeOuterMat.needsUpdate = true;
     for (let i = 0; i < aftermarketTipNodes.length; i++) {
       const node = aftermarketTipNodes[i];
-      node.collar.visible = isTi;
-      node.group.position.z = node.baseZ + spec.extensionZ * 0.55;
-      node.group.scale.set(spec.radiusScale, spec.radiusScale, isTi ? 1.18 : 1.0);
+      const rScaled = node.baseRadius * spec.radiusScale;
+      node.group.position.z = node.baseZ + spec.extensionZ * 0.52;
+      node.group.scale.set(rScaled, rScaled, rScaled * (isTi ? 1.18 : 1.0));
     }
   };
 
@@ -2233,78 +2404,20 @@ export function createVehicleTuningController(params: {
   }
 
   const wheelTintUniform = { value: new THREE.Vector4(1, 1, 1, 0) };
-  for (let i = 0; i < wheelPaintMats.length; i++) {
-    const mat = wheelPaintMats[i].mat;
-    if (mat.map) {
-      const prevCompile = mat.onBeforeCompile;
-      mat.onBeforeCompile = (shader, renderer) => {
-        if (prevCompile) prevCompile.call(mat, shader, renderer);
-        shader.uniforms.uWheelTint = wheelTintUniform;
-        shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform vec4 uWheelTint;')
-          .replace(
-            '#include <map_fragment>',
-            `#include <map_fragment>
-            if (uWheelTint.a > 0.5) {
-              float maxCh = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-              float minCh = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
-              // Paint metallic alloy spokes cleanly while preserving black rubber tire tread & sidewall
-              float isSpoke = smoothstep(0.11, 0.24, maxCh) * (1.0 - smoothstep(0.06, 0.14, minCh * (1.0 - maxCh)));
-              float lum = max(0.32, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.35);
-              diffuseColor.rgb = mix(diffuseColor.rgb, uWheelTint.rgb * lum, isSpoke);
-            }`,
-          );
-      };
-      mat.customProgramCacheKey = () => `wheel_spoke_tint_v1_${i}`;
-      mat.needsUpdate = true;
-    }
-  }
-
-  // 2C. Original Wheel Mesh Detection & Real-Time Custom 3D Wheel + Tyre Compound Mounts
-  const stockLugMat = new THREE.MeshStandardMaterial({
-    color: 0x262b33,
-    roughness: 0.78,
-    metalness: 0.06,
-  });
-  const stockTreadBandGeo = new THREE.CylinderGeometry(1.006, 1.006, 0.78, 40, 1, true);
-  stockTreadBandGeo.rotateX(Math.PI * 0.5);
-  const stockTreadMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.84,
-    metalness: 0.04,
-    transparent: false,
-  });
-
   const tyreCompoundUniform = { value: 0 };
-  for (let i = 0; i < tireRubberMats.length; i++) {
-    const tMat = tireRubberMats[i];
-    const prevCompile = tMat.onBeforeCompile;
-    tMat.onBeforeCompile = (shader, renderer) => {
-      if (prevCompile) prevCompile.call(tMat, shader, renderer);
-      shader.uniforms.uTyreCompound = tyreCompoundUniform;
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uTyreCompound;')
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-          if (uTyreCompound > 2.5) {
-            roughnessFactor = clamp(roughnessFactor * 0.68, 0.42, 0.65);
-          } else if (uTyreCompound > 0.5 && uTyreCompound < 1.5) {
-            roughnessFactor = clamp(roughnessFactor * 1.15, 0.75, 0.96);
-          }`,
-        );
-    };
-    tMat.customProgramCacheKey = () => `tire_compound_v1_${i}`;
-    tMat.needsUpdate = true;
-  }
+  const tyreRepeatUniform = { value: 6.0 };
+  const tyreTreadMapUniform: { value: THREE.Texture } = {
+    value: getCompoundTireTextures('TOURING')?.map ?? getWhitePaintMap(),
+  };
+  const tyreBumpMapUniform: { value: THREE.Texture } = {
+    value: getCompoundTireTextures('TOURING')?.bumpMap ?? getWhitePaintMap(),
+  };
 
   interface CornerWheelMount {
     label: 'fl' | 'fr' | 'rl' | 'rr';
     unit: WheelRigUnit;
     mountGroup: THREE.Group;
     originalMeshes: THREE.Mesh[];
-    stockOffroadLugMesh: THREE.Mesh;
-    stockTreadBandMesh: THREE.Mesh;
     baseRadius: number;
     baseWidth: number;
     handle: Custom3DWheelHandle | null;
@@ -2316,6 +2429,7 @@ export function createVehicleTuningController(params: {
     radius: number;
     width: number;
   }> = [];
+  const detectedWheelMeshSet = new Set<THREE.Mesh>();
   const tmpWheelBox = new THREE.Box3();
   const tmpWheelSize = new THREE.Vector3();
   model.traverse((obj) => {
@@ -2341,8 +2455,203 @@ export function createVehicleTuningController(params: {
         radius,
         width,
       });
+      detectedWheelMeshSet.add(m);
     }
   });
+
+  // Stamp rest-pose cylindrical tire coordinates onto each original wheel mesh's exact geometry
+  // so compound tread lines hug the car's exact original tire shape, width & curved shoulder with zero fake band.
+  const stampedTireGeos = new Set<THREE.BufferGeometry>();
+  const _tBox = new THREE.Box3();
+  const _tCenter = new THREE.Vector3();
+  const _tSize = new THREE.Vector3();
+  const _tAxis = new THREE.Vector3();
+  const _tRef = new THREE.Vector3();
+  const _tOrtho = new THREE.Vector3();
+  const _tVert = new THREE.Vector3();
+  const _tRel = new THREE.Vector3();
+
+  for (const dw of detectedWheelMeshes) {
+    const mesh = dw.mesh;
+    let geo = mesh.geometry;
+    if (!geo?.attributes?.position) continue;
+    if (stampedTireGeos.has(geo)) {
+      // Check if an already-stamped shared geometry matches; if distinct per-corner vertices, no conflict;
+      // if already stamped cleanly, skip recomputing identical rest-pose bounds.
+      continue;
+    }
+
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    _tBox.copy(geo.boundingBox!);
+    _tBox.getCenter(_tCenter);
+    _tBox.getSize(_tSize);
+
+    // Wheel spin axis in geometry local space is always the thinnest dimension of the tire bounding box
+    if (_tSize.x <= _tSize.y && _tSize.x <= _tSize.z) {
+      _tAxis.set(1, 0, 0);
+      _tRef.set(0, 1, 0);
+    } else if (_tSize.y <= _tSize.x && _tSize.y <= _tSize.z) {
+      _tAxis.set(0, 1, 0);
+      _tRef.set(1, 0, 0);
+    } else {
+      _tAxis.set(0, 0, 1);
+      _tRef.set(1, 0, 0);
+    }
+    _tOrtho.crossVectors(_tAxis, _tRef).normalize();
+
+    const halfW = Math.max(0.04, (_tSize.x * _tAxis.x + _tSize.y * _tAxis.y + _tSize.z * _tAxis.z) * 0.5);
+    const outerR = Math.max(
+      0.12,
+      Math.max(
+        _tAxis.x > 0.5 ? 0 : _tSize.x,
+        _tAxis.y > 0.5 ? 0 : _tSize.y,
+        _tAxis.z > 0.5 ? 0 : _tSize.z,
+      ) * 0.5,
+    );
+
+    const posAttr = geo.attributes.position;
+    const polarArr = new Float32Array(posAttr.count * 4);
+    for (let i = 0; i < posAttr.count; i++) {
+      _tVert.fromBufferAttribute(posAttr, i);
+      _tRel.subVectors(_tVert, _tCenter);
+      const axial = _tRel.dot(_tAxis);
+      const uRad = _tRel.dot(_tRef);
+      const vRad = _tRel.dot(_tOrtho);
+      const rLen = Math.hypot(uRad, vRad);
+      const idx = i * 4;
+      polarArr[idx] = uRad / outerR;
+      polarArr[idx + 1] = vRad / outerR;
+      polarArr[idx + 2] = axial / halfW;
+      polarArr[idx + 3] = rLen / outerR;
+    }
+    geo.setAttribute('aTirePolar', new THREE.BufferAttribute(polarArr, 4));
+    stampedTireGeos.add(geo);
+  }
+
+  // Ensure any fallback wheel-mesh material (including uploaded GLBs with generic tire material names) gets hooked
+  const tireMatSet = new Set<THREE.MeshStandardMaterial>(tireRubberMats);
+  const wheelMatSet = new Set<THREE.MeshStandardMaterial>(wheelPaintMats.map((e) => e.mat));
+  for (const dw of detectedWheelMeshes) {
+    const mats = Array.isArray(dw.mesh.material) ? dw.mesh.material : [dw.mesh.material];
+    for (const m of mats) {
+      const std = m as THREE.MeshStandardMaterial;
+      if (!std || !('color' in std)) continue;
+      if (!tireMatSet.has(std) && !wheelMatSet.has(std)) {
+        tireMatSet.add(std);
+      }
+    }
+  }
+
+  // Ensure any non-wheel mesh sharing a hooked material gets a safe zeroed aTirePolar attribute
+  const allHookedMats = new Set<THREE.Material>([...wheelMatSet, ...tireMatSet]);
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || !m.geometry?.attributes?.position) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    if (!mats.some((mat) => allHookedMats.has(mat))) return;
+    if (!m.geometry.attributes.aTirePolar) {
+      const zeroArr = new Float32Array(m.geometry.attributes.position.count * 4);
+      m.geometry.setAttribute('aTirePolar', new THREE.BufferAttribute(zeroArr, 4));
+    }
+  });
+
+  const injectTireTreadShader = (
+    mat: THREE.MeshStandardMaterial,
+    includeWheelTint: boolean,
+    isWheelCombinedMat: boolean,
+    idx: number,
+  ) => {
+    const prevCompile = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, renderer) => {
+      if (prevCompile) prevCompile.call(mat, shader, renderer);
+      if (includeWheelTint) {
+        shader.uniforms.uWheelTint = wheelTintUniform;
+      }
+      shader.uniforms.uTyreCompound = tyreCompoundUniform;
+      shader.uniforms.uTyreRepeat = tyreRepeatUniform;
+      shader.uniforms.uTyreTreadMap = tyreTreadMapUniform;
+      shader.uniforms.uTyreBumpMap = tyreBumpMapUniform;
+
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec4 aTirePolar;\nvarying vec4 vTirePolar;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTirePolar = aTirePolar;');
+
+      const tintFrag = includeWheelTint
+        ? `
+          if (uWheelTint.a > 0.5) {
+            float maxChTint = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+            float minChTint = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+            float isSpokeTint = smoothstep(0.11, 0.24, maxChTint) * (1.0 - smoothstep(0.06, 0.14, minChTint * (1.0 - maxChTint)));
+            float lumTint = max(0.32, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.35);
+            diffuseColor.rgb = mix(diffuseColor.rgb, uWheelTint.rgb * lumTint, isSpokeTint);
+          }`
+        : '';
+
+      const rubberMaskExpr = isWheelCombinedMat
+        ? 'float maxChRub = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)); float isRub = 1.0 - smoothstep(0.15, 0.28, maxChRub);'
+        : 'float isRub = 1.0;';
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec4 vTirePolar;
+          ${includeWheelTint ? 'uniform vec4 uWheelTint;' : ''}
+          uniform float uTyreCompound;
+          uniform float uTyreRepeat;
+          uniform sampler2D uTyreTreadMap;
+          uniform sampler2D uTyreBumpMap;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          ${tintFrag}
+          float treadMaskVal = 0.0;
+          float treadHeightVal = 0.85;
+          if (vTirePolar.w > 0.72) {
+            ${rubberMaskExpr}
+            float crownMask = smoothstep(0.86, 0.945, vTirePolar.w) * (1.0 - smoothstep(0.88, 0.99, abs(vTirePolar.z)));
+            float sideMask = smoothstep(0.72, 0.88, vTirePolar.w) * isRub;
+            treadMaskVal = crownMask * isRub;
+            float uAng = atan(vTirePolar.y, vTirePolar.x) / 6.2831853 + 0.5;
+            vec2 tUv = vec2(fract(uAng * uTyreRepeat), clamp(vTirePolar.z * 0.52 + 0.5, 0.02, 0.98));
+            vec3 tCol = texture2D(uTyreTreadMap, tUv).rgb;
+            treadHeightVal = texture2D(uTyreBumpMap, tUv).r;
+            // Subtle finite-difference bevel highlight along tread groove edges (branch-cut safe)
+            float hU = texture2D(uTyreBumpMap, vec2(fract(tUv.x + 0.008), tUv.y)).r;
+            float hV = texture2D(uTyreBumpMap, vec2(tUv.x, clamp(tUv.y + 0.012, 0.02, 0.98))).r;
+            float grooveEdge = clamp((treadHeightVal - hU) * 0.55 + (treadHeightVal - hV) * 0.45, -0.35, 0.35);
+            vec3 compoundAlbedo = tCol * (1.0 + grooveEdge * 0.42);
+            vec3 sidewallTint = mix(vec3(0.085, 0.095, 0.115), vec3(0.055, 0.062, 0.075), clamp(uTyreCompound / 3.0, 0.0, 1.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, sidewallTint, sideMask * 0.52);
+            diffuseColor.rgb = mix(diffuseColor.rgb, compoundAlbedo, treadMaskVal);
+          }`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          if (vTirePolar.w > 0.72) {
+            if (uTyreCompound > 2.5) {
+              roughnessFactor = clamp(roughnessFactor * 0.68, 0.40, 0.64);
+            } else if (uTyreCompound > 0.5 && uTyreCompound < 1.5) {
+              roughnessFactor = clamp(roughnessFactor * 1.15, 0.74, 0.96);
+            }
+            roughnessFactor = mix(roughnessFactor, mix(0.95, roughnessFactor, smoothstep(0.20, 0.75, treadHeightVal)), treadMaskVal);
+          }`,
+        );
+    };
+    mat.customProgramCacheKey = () =>
+      `${includeWheelTint ? 'wheel_spoke_tint_tread_v2' : isWheelCombinedMat ? 'wheel_combined_tread_v2' : 'tire_compound_tread_v2'}_${idx}`;
+    mat.needsUpdate = true;
+  };
+
+  let matHookIdx = 0;
+  for (const wMat of wheelMatSet) {
+    injectTireTreadShader(wMat, Boolean(wMat.map), true, matHookIdx++);
+  }
+  for (const tMat of tireMatSet) {
+    injectTireTreadShader(tMat, false, false, matHookIdx++);
+  }
 
   const cornerMounts: CornerWheelMount[] = [];
   const rootOriginWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(root.matrixWorld);
@@ -2388,21 +2697,11 @@ export function createVehicleTuningController(params: {
     mountGroup.scale.setScalar(localScalePerWorldMeter);
     unit.spinPivot.add(mountGroup);
 
-    const stockOffroadLugMesh = new THREE.Mesh(getSharedOffroadLugGeometry(), stockLugMat);
-    stockOffroadLugMesh.visible = false;
-    mountGroup.add(stockOffroadLugMesh);
-
-    const stockTreadBandMesh = new THREE.Mesh(stockTreadBandGeo, stockTreadMat);
-    stockTreadBandMesh.visible = false;
-    mountGroup.add(stockTreadBandMesh);
-
     cornerMounts.push({
       label: key,
       unit,
       mountGroup,
       originalMeshes: matchedMeshes,
-      stockOffroadLugMesh,
-      stockTreadBandMesh,
       baseRadius,
       baseWidth,
       handle: null,
@@ -2651,26 +2950,21 @@ export function createVehicleTuningController(params: {
       lastTyreCompound = '';
     }
 
-    // Real-time Tyre Compound tread & 3D offroad teeth sync
+    // Real-time Tyre Compound tread shader & custom wheel texture sync
     if (tyreCompound !== lastTyreCompound) {
       lastTyreCompound = tyreCompound;
       tyreCompoundUniform.value =
         tyreCompound === 'OFFROAD' ? 1 : tyreCompound === 'SPORT' ? 2 : tyreCompound === 'SEMI-SLICK' ? 3 : 0;
+      tyreRepeatUniform.value = tyreCompound === 'OFFROAD' ? 5.0 : 6.0;
       const maps = getCompoundTireTextures(tyreCompound);
-      stockTreadMat.map = maps?.map ?? null;
-      stockTreadMat.bumpMap = maps?.bumpMap ?? null;
-      stockTreadMat.bumpScale = tyreCompound === 'OFFROAD' ? 0.042 : tyreCompound === 'SEMI-SLICK' ? 0.008 : 0.016;
-      stockTreadMat.roughness = tyreCompound === 'SEMI-SLICK' ? 0.58 : tyreCompound === 'OFFROAD' ? 0.90 : 0.82;
-      stockTreadMat.needsUpdate = true;
+      if (maps) {
+        tyreTreadMapUniform.value = maps.map;
+        tyreBumpMapUniform.value = maps.bumpMap;
+      }
 
       for (const cm of cornerMounts) {
         if (cm.handle) {
           cm.handle.applyTyreCompound(tyreCompound);
-          cm.stockOffroadLugMesh.visible = false;
-          cm.stockTreadBandMesh.visible = false;
-        } else {
-          cm.stockOffroadLugMesh.visible = tyreCompound === 'OFFROAD';
-          cm.stockTreadBandMesh.visible = tyreCompound === 'OFFROAD' || tyreCompound === 'SEMI-SLICK' || tyreCompound === 'SPORT';
         }
       }
     }
@@ -2690,12 +2984,8 @@ export function createVehicleTuningController(params: {
           cm.handle.applyScale(wSize, rSize, wWidth);
           cm.handle.applyTint(wheelHex);
         } else {
-          // Stock SkinnedMesh wheel scales cleanly around bone pivot; tread/lug overlay matches exact radius & width
+          // Stock SkinnedMesh wheel scales cleanly around bone pivot while keeping exact original shape
           cm.unit.spinPivot.scale.set(wSize, wSize, wSize);
-          const effR = cm.baseRadius * 1.005;
-          const effW = (cm.baseWidth * wWidth) / Math.max(wSize, 0.5);
-          cm.stockOffroadLugMesh.scale.set(effR, effR, effW * 0.98);
-          cm.stockTreadBandMesh.scale.set(effR, effR, effW * 0.98);
         }
       }
     }
@@ -2797,13 +3087,11 @@ export function createVehicleTuningController(params: {
       chassisGroup.remove(exhaustPipesGroup);
       for (const g of exhaustPipeGeos) g.dispose();
       for (const m of exhaustPipeMats) m.dispose();
+      for (const t of exhaustPipeTexs) t.dispose();
       strutCapMat.dispose();
       strutChromeMat.dispose();
       strutSpringFrontMat.dispose();
       strutSpringRearMat.dispose();
-      stockLugMat.dispose();
-      stockTreadMat.dispose();
-      stockTreadBandGeo.dispose();
       vinylTexture?.dispose();
       for (const g of bayGeos) g.dispose();
       for (const m of bayMats) m.dispose();
@@ -2847,7 +3135,8 @@ export function createExhaustFlameRig(
   modelUrl: string,
   trackWidth: number,
 ): ExhaustFlameRig {
-  let cachedMetrics = cachedChassisMetricsByUrl.get(modelUrl);
+  const cacheKey = `v2:${modelUrl}`;
+  let cachedMetrics = cachedChassisMetricsByUrl.get(cacheKey);
   if (!cachedMetrics) {
     const chassisLocalBox = new THREE.Box3();
     const _scanV = new THREE.Vector3();
@@ -2873,7 +3162,7 @@ export function createExhaustFlameRig(
 
     const detectedNamedTips: ExhaustPipeTip[] = [];
     const detectedGeoTips: ExhaustPipeTip[] = [];
-    const maxPipeOffsetX = Math.min(0.72, Math.max(0.45, trackWidth * 0.44));
+    const maxPipeOffsetX = Math.min(0.76, Math.max(0.45, trackWidth * 0.46));
 
     model.traverse((obj) => {
       const m = obj as THREE.Mesh;
@@ -2894,7 +3183,9 @@ export function createExhaustFlameRig(
 
       const posAttr = m.geometry.attributes.position;
       const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
-      const pts: Array<{ x: number; y: number; z: number }> = [];
+      const rawRearPts: Array<{ x: number; y: number; z: number }> = [];
+      let meshMaxZ = -Infinity;
+
       for (let i = 0; i < posAttr.count; i++) {
         if (isSkinned) {
           (m as THREE.SkinnedMesh).getVertexPosition(i, _scanV);
@@ -2903,21 +3194,31 @@ export function createExhaustFlameRig(
         }
         _scanV.applyMatrix4(m.matrixWorld);
         chassisGroup.worldToLocal(_scanV);
+        const minZBound = isExplicitExhaust ? chassisRearZ - 0.56 : chassisRearZ - 0.22;
         if (
-          _scanV.z >= chassisRearZ - 0.34 &&
-          _scanV.z <= chassisRearZ + 0.02 &&
-          _scanV.y >= 0.14 &&
-          _scanV.y <= 0.56 &&
-          Math.abs(_scanV.x) >= 0.06 &&
+          _scanV.z >= minZBound &&
+          _scanV.z <= chassisRearZ + 0.04 &&
+          _scanV.y >= 0.12 &&
+          _scanV.y <= 0.62 &&
           Math.abs(_scanV.x) <= maxPipeOffsetX
         ) {
-          pts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
+          rawRearPts.push({ x: _scanV.x, y: _scanV.y, z: _scanV.z });
+          if (_scanV.z > meshMaxZ) meshMaxZ = _scanV.z;
         }
       }
 
-      const clusters = clusterExhaustBins(pts, 0.014).filter(
-        (c) => c.zRim >= chassisRearZ - 0.24,
-      );
+      if (rawRearPts.length === 0) return;
+
+      // For explicit exhaust meshes (e.g. Honda Object_107 / Mercedes single pipe), slice strictly to the rear mouth
+      // so the underbody muffler box does not smear the tailpipe cluster width.
+      const slicePts = isExplicitExhaust
+        ? rawRearPts.filter((p) => p.z >= meshMaxZ - 0.14)
+        : rawRearPts.filter(
+            (p) => p.z >= chassisRearZ - 0.19 && Math.abs(p.x) >= 0.06,
+          );
+
+      const minRimZ = isExplicitExhaust ? chassisRearZ - 0.48 : chassisRearZ - 0.20;
+      const clusters = clusterExhaustBins(slicePts, 0.014).filter((c) => c.zRim >= minRimZ);
       if (clusters.length > 0) {
         if (isExplicitExhaust) {
           detectedNamedTips.push(...clusters);
@@ -2927,13 +3228,17 @@ export function createExhaustFlameRig(
       }
     });
 
-    let scannedTips: ExhaustPipeTip[] =
+    const rawTips: ExhaustPipeTip[] =
       detectedNamedTips.length > 0 ? detectedNamedTips : detectedGeoTips;
+    const dedupedTips: ExhaustPipeTip[] = [];
+    for (const cand of rawTips.slice().sort((a, b) => b.zRim - a.zRim)) {
+      if (!dedupedTips.some((e) => Math.hypot(e.x - cand.x, e.y - cand.y) < 0.05)) {
+        dedupedTips.push(cand);
+      }
+    }
+    let scannedTips = dedupedTips;
     if (scannedTips.length > 4) {
-      scannedTips = scannedTips
-        .slice()
-        .sort((a, b) => b.zRim - a.zRim)
-        .slice(0, 4);
+      scannedTips = scannedTips.slice(0, 4);
     }
     scannedTips.sort((a, b) => a.x - b.x);
 
@@ -2962,7 +3267,7 @@ export function createExhaustFlameRig(
       chassisRearZ,
       exhaustTips: scannedTips,
     };
-    cachedChassisMetricsByUrl.set(modelUrl, cachedMetrics);
+    cachedChassisMetricsByUrl.set(cacheKey, cachedMetrics);
   }
 
   const exhaustTips = cachedMetrics.exhaustTips;
@@ -2972,20 +3277,20 @@ export function createExhaustFlameRig(
     length: number,
     seedOffset: number,
   ): THREE.BufferGeometry => {
-    const segW = 8;
-    const segL = 22;
+    const segW = 10;
+    const segL = 28;
     const positions: number[] = [];
     const uvs: number[] = [];
     const seeds: number[] = [];
     const indices: number[] = [];
-    const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+    const angles = [0, Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75];
     let vertOffset = 0;
 
     for (let f = 0; f < angles.length; f++) {
       const ang = angles[f];
       const cosA = Math.cos(ang);
       const sinA = Math.sin(ang);
-      const seed = seedOffset + f * 2.17;
+      const seed = seedOffset + f * 3.13;
       for (let iy = 0; iy <= segL; iy++) {
         const v = iy / segL;
         const z = v * length;
@@ -3046,20 +3351,23 @@ export function createExhaustFlameRig(
         float along = clamp(uv.y, 0.0, 1.0);
         vAlong = along;
 
-        float profileWidth = 0.42 * (1.0 - smoothstep(0.0, 0.25, along)) + sin(pow(along, 0.62) * 3.14159) * 1.18;
-        float widthScale = mix(0.62, 1.18, clamp(uFlame, 0.0, 1.0)) * profileWidth * mix(1.0, uFlameScale, 0.45);
+        // Organic teardrop fire profile: tight inside nozzle, billowy middle combustion, ragged tapered licks
+        float expand = mix(0.42, 1.32, smoothstep(0.0, 0.36, along)) * (1.0 - smoothstep(0.48, 1.0, along) * 0.72);
+        float widthScale = mix(0.70, 1.24, clamp(uFlame, 0.0, 1.0)) * expand * mix(1.0, uFlameScale, 0.48);
         pos.x *= widthScale;
         pos.y *= widthScale;
 
-        float outsideFactor = smoothstep(0.08, 0.35, along);
-        float waveA = sin(uTime * 31.0 - along * 8.2 + aSeed);
-        float waveB = sin(uTime * 49.0 - along * 14.0 + aSeed * 1.9);
-        float waveC = cos(uTime * 24.0 - along * 6.0 + aSeed * 0.7);
-        float swayAmp = (0.055 + 0.075 * uFlame) * outsideFactor * pow(along, 0.9);
-        pos.x += (waveA * 0.70 + waveB * 0.36) * swayAmp;
-        pos.y += (waveC * 0.56 + waveB * 0.26) * swayAmp + (0.15 * along * along) * outsideFactor * (0.55 + 0.45 * uFlame);
+        // Non-straight turbulent flame curl & rising heat buoyancy once gas exits pipe rim
+        float outside = smoothstep(0.06, 0.32, along);
+        float w1 = sin(uTime * 27.0 - along * 7.4 + aSeed);
+        float w2 = sin(uTime * 46.0 - along * 13.8 + aSeed * 2.13);
+        float w3 = cos(uTime * 19.0 - along * 5.2 + aSeed * 0.87);
+        float whipAmp = (0.08 + 0.11 * uFlame) * outside * pow(along, 1.12);
+        pos.x += (w1 * 0.65 + w2 * 0.42) * whipAmp;
+        // Hot combustion naturally curls & licks upward (+Y) instead of sticking straight out
+        pos.y += (w3 * 0.55 + w2 * 0.35) * whipAmp + (0.28 * pow(along, 1.55)) * outside * (0.65 + 0.35 * uFlame);
 
-        float lengthPulse = mix(0.48, 1.16, clamp(uFlame, 0.0, 1.0)) * uFlameScale * (0.88 + 0.16 * sin(uTime * 41.0 + aSeed));
+        float lengthPulse = mix(0.55, 1.22, clamp(uFlame, 0.0, 1.0)) * uFlameScale * (0.85 + 0.18 * sin(uTime * 36.0 + aSeed * 1.4));
         pos.z *= lengthPulse;
 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -3092,60 +3400,67 @@ export function createExhaustFlameRig(
 
       float fbm(vec2 p) {
         float v = 0.0;
-        float a = 0.55;
-        for (int i = 0; i < 3; i++) {
+        float a = 0.54;
+        for (int i = 0; i < 4; i++) {
           v += a * noise2D(p);
-          p = p * 2.08 + vec2(1.7, -3.1);
+          p = p * 2.12 + vec2(2.1, -3.4);
           a *= 0.5;
         }
         return v;
       }
 
       void main() {
-        vec2 flowUv = vec2(vUv.x * 4.2 + vSeed * 0.41, vAlong * 3.9 - uTime * 12.4);
+        vec2 flowUv = vec2(vUv.x * 4.6 + vSeed * 0.53, vAlong * 3.8 - uTime * 11.2);
         float turb = fbm(flowUv);
-        float fineFlicker = noise2D(vec2(vUv.x * 11.5 - uTime * 6.5, vAlong * 9.8 - uTime * 20.5));
+        float fineFlicker = noise2D(vec2(vUv.x * 13.5 - uTime * 5.8, vAlong * 10.2 - uTime * 19.6));
+        float sparkCell = noise2D(vec2(vUv.x * 22.0 + vSeed, vAlong * 18.0 - uTime * 26.0));
 
         float centeredX = (vUv.x - 0.5) * 2.0;
-        float sideWobble = (turb - 0.48) * 0.82 * (0.20 + vAlong * 0.92);
-        float radialDist = abs(centeredX + sideWobble * 0.42);
-        float widthMask = 1.0 - smoothstep(0.16, 0.94, radialDist + vAlong * 0.22);
+        // Domain-warped jagged fire edges so silhouette burns like live gasoline fire
+        float edgeWarp = (turb - 0.46) * 0.95 * (0.18 + vAlong * 0.95);
+        float radialDist = abs(centeredX + edgeWarp * 0.48);
+        float widthMask = 1.0 - smoothstep(0.10, 0.92, radialDist + vAlong * 0.16);
 
-        float startFade = smoothstep(0.0, 0.05, vAlong);
-        float tongueCutoff = 0.92 - (1.0 - turb) * 0.42 - (1.0 - fineFlicker) * 0.16;
-        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.42, tongueCutoff, vAlong);
+        float startFade = smoothstep(0.0, 0.045, vAlong);
+        float tongueCutoff = 0.96 - (1.0 - turb) * 0.48 - (1.0 - fineFlicker) * 0.22;
+        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.36, tongueCutoff, vAlong);
 
-        float fireDensity = widthMask * startFade * tipMask * (0.62 + turb * 0.72);
-        float alpha = clamp(fireDensity * uFlame * 1.48, 0.0, 1.0);
+        float embers = smoothstep(0.84, 0.98, sparkCell) * smoothstep(0.35, 0.85, vAlong) * (1.0 - vAlong * 0.85);
+        float fireDensity = widthMask * startFade * tipMask * (0.58 + turb * 0.82) + embers * 0.72;
+        float alpha = clamp(fireDensity * uFlame * 1.45, 0.0, 1.0);
         if (alpha < 0.02) discard;
 
-        vec3 blueNozzle = vec3(0.45, 0.82, 1.95);
-        vec3 whiteCore = vec3(1.95, 1.68, 0.95);
-        vec3 amberFire = vec3(1.72, 0.54, 0.06);
-        vec3 redTip = vec3(1.12, 0.15, 0.01);
+        vec3 bluePlasma = vec3(0.38, 0.78, 2.05);
+        vec3 whiteCore = vec3(2.05, 1.75, 0.92);
+        vec3 fieryOrange = vec3(1.88, 0.58, 0.04);
+        vec3 deepCrimson = vec3(1.18, 0.12, 0.01);
 
-        float coreHeat = clamp((1.0 - radialDist * 1.32) * (1.0 - vAlong * 0.92) + fineFlicker * 0.2, 0.0, 1.0);
-        vec3 col = mix(amberFire, whiteCore, smoothstep(0.32, 0.84, coreHeat));
-        col = mix(col, blueNozzle, (1.0 - smoothstep(0.04, 0.24, vAlong)) * (0.50 + 0.35 * uFlame));
-        col = mix(col, redTip, smoothstep(0.56, 0.96, vAlong + (1.0 - turb) * 0.15));
-        col *= (0.88 + 0.44 * fineFlicker + uHeat * 0.20);
+        float coreHeat = clamp((1.0 - radialDist * 1.25) * (1.0 - vAlong * 0.88) + fineFlicker * 0.24, 0.0, 1.0);
+        vec3 col = mix(fieryOrange, whiteCore, smoothstep(0.34, 0.82, coreHeat));
+        // Transparent electric-blue rich fuel burn at the pipe mouth
+        col = mix(col, bluePlasma, (1.0 - smoothstep(0.02, 0.22, vAlong)) * (0.58 + 0.30 * uFlame));
+        // Dancing ragged crimson/amber fire licks near outer tip
+        col = mix(col, deepCrimson, smoothstep(0.50, 0.96, vAlong + (1.0 - turb) * 0.18));
+        col += vec3(1.5, 0.65, 0.10) * embers;
+        col *= (0.88 + 0.48 * fineFlicker + uHeat * 0.22);
 
-        gl_FragColor = vec4(col, alpha * 0.94);
+        gl_FragColor = vec4(col, alpha * 0.95);
       }
     `,
   });
 
-  const FLAME_LEN = exhaustTips.length >= 4 ? 0.78 : 0.92;
+  const FLAME_LEN = exhaustTips.length >= 4 ? 0.84 : 0.96;
   const exhaustGeos: THREE.BufferGeometry[] = [];
   const exhaustMeshes: THREE.Mesh[] = [];
   for (let i = 0; i < exhaustTips.length; i++) {
     const tip = exhaustTips[i];
-    const plumeWidth = Math.max(0.14, tip.radius * 3.1);
-    const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 3.71);
+    const plumeWidth = Math.max(0.15, tip.radius * 3.15);
+    const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 4.23);
     exhaustGeos.push(geo);
 
     const flameMesh = new THREE.Mesh(geo, flameShaderMat);
-    flameMesh.position.set(tip.x, tip.y, tip.zInner);
+    flameMesh.position.set(tip.x, tip.y + 0.01, tip.zInner);
+    flameMesh.rotation.set(-0.14, Math.abs(tip.x) < 0.12 ? 0 : Math.sign(tip.x) * 0.055, 0);
     flameMesh.visible = false;
     flameMesh.frustumCulled = false;
 
@@ -3157,7 +3472,7 @@ export function createExhaustFlameRig(
   const avgTipX = exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length;
   const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length;
   const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length;
-  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.06, avgTipZ + 0.35);
+  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.08, avgTipZ + 0.36);
   chassisGroup.add(exhaustFlameLight);
 
   return {
@@ -3168,7 +3483,7 @@ export function createExhaustFlameRig(
       for (let i = 0; i < exhaustMeshes.length; i++) {
         exhaustMeshes[i].position.z = exhaustTips[i].zInner + extensionZ;
       }
-      exhaustFlameLight.position.z = avgTipZ + 0.35 + extensionZ;
+      exhaustFlameLight.position.z = avgTipZ + 0.36 + extensionZ;
     },
     setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;

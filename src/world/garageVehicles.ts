@@ -194,6 +194,24 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
   },
 ] as const;
 
+const ENGINE_AGGRESSION_MAP: Record<EngineSwapId, number> = {
+  stock: 0,
+  i4_20_turbo: 1,
+  i6_25_twincam: 2,
+  v6_30_twinturbo: 3,
+  v6_38_supercharged: 4,
+  v8_50_hemi: 5,
+  v8_40_biturbo: 6,
+  v10_50_racing: 7,
+  v10_52_exotic: 8,
+  v12_60_twinturbo: 9,
+};
+
+export function getEngineAggressionTier(engineId: EngineSwapId | undefined | null): number {
+  if (!engineId) return 0;
+  return ENGINE_AGGRESSION_MAP[engineId] ?? 0;
+}
+
 export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
   {
     id: 'turbo_1',
@@ -530,52 +548,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   },
   turbo_i4_sport: {
     id: 'turbo_i4_sport',
-    label: '2.0T Sport I4 (Modern Turbo)',
-    shortDesc: 'Modern 2020+ Turbocharged 4-Cylinder & Crisp Anti-Lag Pops',
-    idleRpm: 820,
-    redlineRpm: 7200,
+    label: '2.0T Sport I4 (Real Recorded)',
+    shortDesc: 'High-Revving Real Recorded 4-Cylinder & Crisp Turbo Bark',
+    idleRpm: 880,
+    redlineRpm: 8200,
     clips: makeClipSet(
-      'turbo_i4_sport',
+      'honda_civic_type_r',
       {
-        idle: 820,
-        onLow: 2200,
-        onHigh: 5000,
-        offLow: 1800,
-        offHigh: 4800,
-      },
-      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
-      [1800, 2600, 3600, 4800, 6000],
-    ),
-  },
-  american_v8_muscle: {
-    id: 'american_v8_muscle',
-    label: 'Cross-Plane V8 Muscle',
-    shortDesc: 'Deep American V8 Rumble, Supercharged Bite & Shotgun Pops',
-    idleRpm: 680,
-    redlineRpm: 6800,
-    clips: makeClipSet(
-      'american_v8_muscle',
-      {
-        idle: 680,
-        onLow: 2100,
-        onHigh: 4800,
-        offLow: 1600,
-        offHigh: 4600,
-      },
-      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
-      [1600, 2400, 3400, 4600, 5800],
-    ),
-  },
-  exotic_v10_supercar: {
-    id: 'exotic_v10_supercar',
-    label: 'Exotic V10 / V12 Supercar',
-    shortDesc: 'High-Revving Naturally Aspirated Exotic Scream (8,800 RPM)',
-    idleRpm: 920,
-    redlineRpm: 8800,
-    clips: makeClipSet(
-      'exotic_v10_supercar',
-      {
-        idle: 920,
+        idle: 880,
         onLow: 2400,
         onHigh: 5800,
         offLow: 1800,
@@ -585,22 +565,60 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       [1800, 2800, 4000, 5400, 6800],
     ),
   },
-  modern_gt_v6: {
-    id: 'modern_gt_v6',
-    label: 'Twin-Turbo V6 / GT Coupe (2020+)',
-    shortDesc: 'Modern Performance Twin-Turbo V6 & Valved Sports Exhaust',
-    idleRpm: 760,
-    redlineRpm: 7400,
+  american_v8_muscle: {
+    id: 'american_v8_muscle',
+    label: 'Performance V8 (Real Recorded)',
+    shortDesc: 'Deep Real Recorded Muscle Growl & Exhaust Punch',
+    idleRpm: 780,
+    redlineRpm: 7200,
     clips: makeClipSet(
-      'modern_gt_v6',
+      'bmw_m2_cs',
       {
-        idle: 760,
+        idle: 780,
         onLow: 2200,
         onHigh: 5000,
         offLow: 1800,
         offHigh: 4800,
       },
-      [1600, 2200, 3000, 4000, 5000, 6000, 7200],
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
+    ),
+  },
+  exotic_v10_supercar: {
+    id: 'exotic_v10_supercar',
+    label: 'Exotic V10 / V12 (Real Recorded)',
+    shortDesc: 'High-Output Real Recorded Exotic Voice & Exhaust Scream',
+    idleRpm: 780,
+    redlineRpm: 8600,
+    clips: makeClipSet(
+      'bmw_m2_cs',
+      {
+        idle: 780,
+        onLow: 2200,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
+      },
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
+    ),
+  },
+  modern_gt_v6: {
+    id: 'modern_gt_v6',
+    label: 'Twin-Turbo GT (Real Recorded)',
+    shortDesc: 'Real Recorded Twin-Turbo Coupe & Valved Sports Exhaust',
+    idleRpm: 780,
+    redlineRpm: 7400,
+    clips: makeClipSet(
+      'bmw_m2_cs',
+      {
+        idle: 780,
+        onLow: 2200,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
+      },
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
       [1800, 2600, 3600, 4800, 6200],
     ),
   },
@@ -1886,9 +1904,7 @@ export function getEffectiveVehicleSpecs(
               ? 'HIGH BOOST TURBO'
               : (car.aspiration ?? carReal.aspiration);
 
-  const engineSoundProfile: EngineSoundProfile = swapMeta
-    ? swapMeta.soundProfile
-    : car.physics.engineProfile;
+  const engineSoundProfile: EngineSoundProfile = car.physics.engineProfile;
 
   const dynamicExhaustDesc =
     upg.exhaustShot
