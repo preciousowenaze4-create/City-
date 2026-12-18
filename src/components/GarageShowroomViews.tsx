@@ -402,8 +402,13 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       setGarageNotice('No owned car selected in the garage');
       return;
     }
+    if (!selectedOwnedCar.isCustomLink) {
+      setGarageNotice(`${selectedOwnedCar.brand} ${selectedOwnedCar.name} cannot be removed`);
+      return;
+    }
+    const removedName = selectedOwnedCar.name;
     removeOwnedVehicle(selectedOwnedCar.id);
-    engineRef.current?.clearShowroomCar();
+    setGarageNotice(`${removedName} removed from Garage`);
   };
 
   const handleGetActiveCatalogCar = () => {
@@ -1981,8 +1986,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
           <button
             type="button"
             onClick={handleRemoveOwned}
-            aria-label="Remove selected car"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95"
+            aria-label={
+              selectedOwnedCar?.isCustomLink
+                ? 'Remove imported car'
+                : 'Built-in garage cars cannot be removed'
+            }
+            className={`flex h-10 w-10 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95 ${
+              selectedOwnedCar?.isCustomLink ? 'opacity-100' : 'opacity-45'
+            }`}
           >
             <X className="h-7 w-7 sm:h-8 sm:w-8 stroke-[3] drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]" />
           </button>

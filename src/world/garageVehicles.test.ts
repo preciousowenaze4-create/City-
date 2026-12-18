@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  addCustomVehicleByUrl,
   ENGINE_SWAP_CATALOG,
+  getCatalogVehicles,
   getEffectiveVehicleSpecs,
   getGarageInventoryState,
   getOwnedVehicles,
   getSelectedVehicleSpec,
   getVehicleUpgradeConfig,
   OTHER_UPGRADE_CATALOG,
+  removeOwnedVehicle,
   resetVehicleUpgradeCategory,
   resolveRealWorldCarSpecs,
   selectOwnedVehicle,
@@ -420,3 +423,24 @@ test('3D exhaust hardware stages, 1x1 white paint texture, zero whistle oscillat
   assert.ok(lagosHits.some((c) => c.name.includes('Lagos')));
 });
 
+test('BMW M2 CS and Honda Civic Type R cannot be deleted from garage while custom cars remain removable', () => {
+  removeOwnedVehicle('bmw_m2_cs_2026');
+  removeOwnedVehicle('honda_civic_type_r_fd2');
+
+  const owned = getOwnedVehicles();
+  const catalog = getCatalogVehicles();
+  assert.ok(owned.some((c) => c.id === 'bmw_m2_cs_2026'), 'BMW M2 CS must remain owned');
+  assert.ok(owned.some((c) => c.id === 'honda_civic_type_r_fd2'), 'Honda Civic Type R must remain owned');
+  assert.ok(catalog.some((c) => c.id === 'bmw_m2_cs_2026'), 'BMW M2 CS must remain in catalog');
+
+  const custom = addCustomVehicleByUrl({
+    modelUrl: 'https://example.com/custom_gt.glb',
+    brand: 'Custom',
+    name: 'Test GT',
+  });
+  assert.ok(getOwnedVehicles().some((c) => c.id === custom.id));
+
+  removeOwnedVehicle(custom.id);
+  assert.ok(!getOwnedVehicles().some((c) => c.id === custom.id));
+  assert.ok(getOwnedVehicles().some((c) => c.id === 'bmw_m2_cs_2026'));
+});

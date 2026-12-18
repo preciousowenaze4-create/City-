@@ -1348,7 +1348,7 @@ function hydrateState(): void {
     const prevSeeded = new Set(
       Array.isArray(parsed.seededBuiltInIds)
         ? parsed.seededBuiltInIds.filter((id): id is string => typeof id === 'string')
-        : ['bmw_m2_cs_2026'],
+        : UPLOADED_GARAGE_CARS.map((c) => c.id),
     );
     const mergedOwned = [...ownedIds];
     let seededUpdated = !Array.isArray(parsed.seededBuiltInIds);
@@ -1356,9 +1356,14 @@ function hydrateState(): void {
       if (!prevSeeded.has(builtIn.id)) {
         prevSeeded.add(builtIn.id);
         seededUpdated = true;
-        if (!mergedOwned.includes(builtIn.id)) {
+      }
+      if (!mergedOwned.includes(builtIn.id)) {
+        if (builtIn.id === 'bmw_m2_cs_2026') {
+          mergedOwned.unshift(builtIn.id);
+        } else {
           mergedOwned.push(builtIn.id);
         }
+        seededUpdated = true;
       }
     }
     const safeOwned =
@@ -1631,22 +1636,23 @@ export function toggleFavoriteVehicle(id: string): void {
 
 export function removeOwnedVehicle(id: string): void {
   hydrateState();
+  if (UPLOADED_GARAGE_CARS.some((c) => c.id === id)) return;
   if (!state.ownedIds.includes(id)) return;
   const nextOwned = state.ownedIds.filter((o) => o !== id);
   const nextFav = state.favoriteIds.filter((f) => f !== id);
   const nextCustom = state.customCars.filter((c) => c.id !== id);
   const nextSel =
     state.selectedOwnedId === id
-      ? (nextOwned[0] ?? null)
+      ? (nextOwned[0] ?? UPLOADED_GARAGE_CARS[0].id)
       : state.selectedOwnedId;
   state = {
     ...state,
-    ownedIds: nextOwned,
+    ownedIds: nextOwned.length > 0 ? nextOwned : [UPLOADED_GARAGE_CARS[0].id],
     favoriteIds: nextFav,
     customCars: nextCustom,
     selectedOwnedId: nextSel,
   };
-  persistState();
+  persistState(true);
   emit();
 }
 
