@@ -33,7 +33,8 @@ export interface WorldMapLocation {
   targetZoom?: number;
 }
 
-export const MAP_CANVAS_SIZE = 2048;
+// 1024x1024 uses 4 MB RAM (down from 32 MB across two 2048x2048 canvases)
+export const MAP_CANVAS_SIZE = 1024;
 
 export function worldToMapPx(worldCoord: number): number {
   return ((worldCoord + WORLD_HALF_EXTENT) / (WORLD_HALF_EXTENT * 2)) * MAP_CANVAS_SIZE;
@@ -59,28 +60,26 @@ export function ensureSfMapBaseLoaded(_onLoaded?: () => void): void {
   // Clean round landmass + unified city vector geometry baked directly on canvas
 }
 
-let cachedBaseCanvas: HTMLCanvasElement | null = null;
 let cachedJoinedCanvas: HTMLCanvasElement | null = null;
 let cachedSnapshotRef: AllWorldMinimapSnapshot | null | undefined = undefined;
 
-function buildStaticWorldBaseCanvas(): HTMLCanvasElement {
-  if (cachedBaseCanvas) {
-    return cachedBaseCanvas;
+export function clearWorldMapCache(): void {
+  if (cachedJoinedCanvas) {
+    cachedJoinedCanvas.width = 0;
+    cachedJoinedCanvas.height = 0;
+    cachedJoinedCanvas = null;
   }
+  cachedSnapshotRef = undefined;
+}
 
-  const canvas = document.createElement('canvas');
-  canvas.width = MAP_CANVAS_SIZE;
-  canvas.height = MAP_CANVAS_SIZE;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
+function paintStaticWorldBase(ctx: CanvasRenderingContext2D): void {
   // Surrounding Atlantic / Bay ocean backdrop
   ctx.fillStyle = '#0c4a6e';
   ctx.fillRect(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
 
   // Round island landmass perimeter
   ctx.beginPath();
-  const coastSteps = 220;
+  const coastSteps = 180;
   for (let i = 0; i <= coastSteps; i++) {
     const a = (i / coastSteps) * Math.PI * 2;
     const ux = Math.cos(a);
@@ -98,12 +97,9 @@ function buildStaticWorldBaseCanvas(): HTMLCanvasElement {
   ctx.closePath();
   ctx.fillStyle = '#3b4e38';
   ctx.fill();
-  ctx.lineWidth = Math.max(1.5, worldDistToMapPx(65));
+  ctx.lineWidth = Math.max(1.2, worldDistToMapPx(65));
   ctx.strokeStyle = 'rgba(134, 173, 114, 0.72)';
   ctx.stroke();
-
-  cachedBaseCanvas = canvas;
-  return canvas;
 }
 
 function drawPolygonRing(
@@ -122,11 +118,14 @@ function drawAllWorldLayers(
   ctx: CanvasRenderingContext2D,
   aw: AllWorldMinimapSnapshot,
 ): void {
-  // 1. Carve Biscayne Bay + East River / Hudson water channel across city footprint
-  const bayMinX = Math.min(-1400, aw.bounds.minX - 180);
-  const bayMaxX = Math.max(4600, aw.bounds.maxX + 260);
-  const bayMinZ = Math.min(-2400, aw.bounds.minZ - 180);
-  const bayMaxZ = Math.max(2400, aw.bounds.maxZ + 180);
+  const showGarage = aw.cityId === 'garage' || aw.cityId === 'nyc' || !aw.cityId;
+  const showOceanDrive = aw.cityId === 'ocean-drive' || (!aw.cityId && Number.isFinite(aw.oceanDriveOffsetX));
+
+  // 1. Water channel across active city footprint
+  const bayMinX = aw.bounds.minX - 240;
+  const bayMaxX = aw.bounds.maxX + 320;
+  const bayMinZ = aw.bounds.minZ - 240;
+  const bayMaxZ = aw.bounds.maxZ + 240;
   const bx1 = worldToMapPx(bayMinX);
   const by1 = worldToMapPx(bayMinZ);
   const bx2 = worldToMapPx(bayMaxX);
@@ -134,7 +133,7 @@ function drawAllWorldLayers(
   ctx.fillStyle = '#0e4f73';
   ctx.fillRect(bx1, by1, bx2 - bx1, by2 - by1);
 
-  // 2. City land blocks (Midtown NYC + Miami Beach islands)
+  // 2. City land blocks
   if (aw.land.length > 0) {
     ctx.fillStyle = '#252c37';
     ctx.beginPath();
@@ -145,29 +144,33 @@ function drawAllWorldLayers(
   }
 
   // 3. Ocean Drive barrier strip + Atlantic sandy beach
-  const odRoadMinX = worldToMapPx(aw.oceanDriveOffsetX - 36);
-  const odRoadW = Math.max(2, worldDistToMapPx(56));
-  const odRoadTop = worldToMapPx(-440);
-  const odRoadH = worldDistToMapPx(880);
-  ctx.fillStyle = '#252c37';
-  ctx.fillRect(odRoadMinX, odRoadTop, odRoadW, odRoadH);
+  if (showOceanDrive && Number.isFinite(aw.oceanDriveOffsetX)) {
+    const odRoadMinX = worldToMapPx(aw.oceanDriveOffsetX - 36);
+    const odRoadW = Math.max(2, worldDistToMapPx(56));
+    const odRoadTop = worldToMapPx(-440);
+    const odRoadH = worldDistToMapPx(880);
+    ctx.fillStyle = '#252c37';
+    ctx.fillRect(odRoadMinX, odRoadTop, odRoadW, odRoadH);
 
-  const odBeachX = worldToMapPx(aw.oceanDriveOffsetX + 20);
-  const odBeachW = Math.max(2, worldDistToMapPx(140));
-  ctx.fillStyle = '#d4c49e';
-  ctx.fillRect(odBeachX, odRoadTop, odBeachW, odRoadH);
+    const odBeachX = worldToMapPx(aw.oceanDriveOffsetX + 20);
+    const odBeachW = Math.max(2, worldDistToMapPx(140));
+    ctx.fillStyle = '#d4c49e';
+    ctx.fillRect(odBeachX, odRoadTop, odBeachW, odRoadH);
+  }
 
-  // 4. Garage pad highlight
-  const gb = SAVED_GARAGE_CONFIG.clearBounds;
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(
-    worldToMapPx(gb.minX),
-    worldToMapPx(gb.minZ),
-    worldDistToMapPx(gb.maxX - gb.minX),
-    worldDistToMapPx(gb.maxZ - gb.minZ),
-  );
+  // 4. Garage pad highlight (only in NYC/Garage city)
+  if (showGarage) {
+    const gb = SAVED_GARAGE_CONFIG.clearBounds;
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(
+      worldToMapPx(gb.minX),
+      worldToMapPx(gb.minZ),
+      worldDistToMapPx(gb.maxX - gb.minX),
+      worldDistToMapPx(gb.maxZ - gb.minZ),
+    );
+  }
 
-  // 5. Urban parks & Bryant Park green blocks
+  // 5. Urban parks
   if (aw.parks.length > 0) {
     ctx.fillStyle = '#1f5136';
     ctx.beginPath();
@@ -177,7 +180,7 @@ function drawAllWorldLayers(
     ctx.fill();
   }
 
-  // 6. All building footprints
+  // 6. Building footprints
   if (aw.buildings.length > 0) {
     ctx.fillStyle = 'rgba(218, 228, 240, 0.34)';
     ctx.beginPath();
@@ -190,7 +193,7 @@ function drawAllWorldLayers(
   // 7. Street casing + bright arterial / local road strokes
   const strokeRoadSet = (majorOnly: boolean, widthM: number, color: string) => {
     ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(majorOnly ? 1.15 : 0.6, worldDistToMapPx(widthM));
+    ctx.lineWidth = Math.max(majorOnly ? 1.0 : 0.5, worldDistToMapPx(widthM));
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -215,7 +218,6 @@ function drawAllWorldLayers(
 }
 
 export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTMLCanvasElement {
-  const baseCanvas = buildStaticWorldBaseCanvas();
   const nextSnapshot = openWorldData?.allWorldMap ?? null;
 
   if (cachedJoinedCanvas && cachedSnapshotRef === nextSnapshot) {
@@ -231,7 +233,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
 
   const ctx = cachedJoinedCanvas.getContext('2d');
   if (ctx) {
-    ctx.drawImage(baseCanvas, 0, 0);
+    paintStaticWorldBase(ctx);
     if (nextSnapshot) {
       drawAllWorldLayers(ctx, nextSnapshot);
     }

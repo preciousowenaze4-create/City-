@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
+  getGaragePadFloorY,
   mountAllWorld,
   type AllWorldHandle,
   type AllWorldMinimapSnapshot,
+  type CityId,
 } from '../all_world/mountAllWorld';
 import {
   DAVIS_ORIGIN_LAT,
@@ -100,9 +102,11 @@ export interface OpenWorldMapData {
 }
 
 export interface OpenWorldStateHandle {
+  cityId: CityId;
   root: THREE.Group;
   tileSpan: number;
   baseRect: Rect2D;
+  getSpawnPoint: () => { x: number; z: number; yaw: number };
   update: (
     dt: number,
     elapsed: number,
@@ -140,11 +144,14 @@ export async function createOpenWorldState(options: {
   isMobile: boolean;
   isSoftwareGl: boolean;
   initialTimeOfDay?: number;
+  cityId?: CityId;
   onProgress?: (fraction: number, label?: string) => void;
   onMapDataUpdated?: () => void;
 }): Promise<OpenWorldStateHandle> {
   const root = new THREE.Group();
   root.name = 'AllWorldOpenStateRoot';
+  const cityId: CityId = options.cityId ?? 'garage';
+  const hasGarage = cityId === 'garage' || cityId === 'nyc';
 
   const frame = new GeoFrame(DAVIS_ORIGIN_LAT, DAVIS_ORIGIN_LON);
   const baseRect = frame.tileRect(DATA_ZOOM, DAVIS_TILE_X, DAVIS_TILE_Y);
@@ -162,16 +169,18 @@ export async function createOpenWorldState(options: {
     isMobile: options.isMobile,
     isSoftwareGl: options.isSoftwareGl,
     initialTimeOfDay: options.initialTimeOfDay ?? 12.5,
+    cityId,
     onProgress: options.onProgress,
   });
 
-  // All open world environment meshes and houses from All-.git remain fully visible
+  // All open world environment meshes and houses remain visible for the active city
   root.visible = true;
   allWorld.setVisible(true);
 
   options.onMapDataUpdated?.();
 
   const isInsideCpmGarageBay = (x: number, z: number, margin = 0): boolean => {
+    if (!hasGarage) return false;
     const b = SAVED_GARAGE_CONFIG.clearBounds;
     return (
       x >= b.minX - margin &&
@@ -182,12 +191,15 @@ export async function createOpenWorldState(options: {
   };
 
   const groundAt = (x: number, z: number, hintY?: number): number => {
+    if (hasGarage) {
+      const garageY = getGaragePadFloorY(x, z, 2);
+      if (garageY !== null) {
+        return garageY;
+      }
+    }
     const extraH = extraTerrain?.groundAt(x, z, hintY);
     if (extraH !== null && extraH !== undefined) {
       return extraH;
-    }
-    if (isInsideCpmGarageBay(x, z, 2)) {
-      return SAVED_GARAGE_CONFIG.center.y;
     }
     const worldH = allWorld.groundAt(x, z, hintY);
     if (worldH !== null && worldH !== undefined) {
@@ -259,9 +271,11 @@ export async function createOpenWorldState(options: {
   };
 
   return {
+    cityId,
     root,
     tileSpan,
     baseRect,
+    getSpawnPoint: () => allWorld.getSpawnPoint(),
     update: (
       dt: number,
       elapsed: number,

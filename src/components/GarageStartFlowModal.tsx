@@ -85,26 +85,8 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
   const [onlineNoticeOpen, setOnlineNoticeOpen] = useState(false);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
 
-  const cityLocations = useMemo<SpawnLocationSpec[]>(() => {
-    const vantages = engineRef.current?.getOpenWorldMapData()?.allWorldMap?.districtVantages;
-    if (!vantages || vantages.length === 0) {
-      return [...SPAWN_LOCATIONS];
-    }
-    return SPAWN_LOCATIONS.map((loc) => {
-      const match = vantages.find((v) => v.id === loc.id);
-      if (!match || loc.destination.kind !== 'coords') return loc;
-      return {
-        ...loc,
-        title: match.label || loc.title,
-        destination: {
-          ...loc.destination,
-          x: match.x,
-          z: match.z,
-          areaLabel: match.label || loc.destination.areaLabel,
-        },
-      };
-    });
-  }, [engineRef]);
+  const cityLocations = SPAWN_LOCATIONS;
+  void engineRef;
 
   const storedPreviews = useMemo(() => getAllStoredStreetPreviews(), []);
 

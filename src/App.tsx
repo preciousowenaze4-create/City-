@@ -17,6 +17,7 @@ import {
 } from './world/OpenWorldEngine';
 import type { TouchControlInput } from './world/openWorldActors';
 import type { OpenGeoWorldCityEntry } from './world/openGeoWorldTiles';
+import type { CityId } from './all_world/mountAllWorld';
 import type { SpawnDestination } from './world/spawnCatalog';
 import { DEFAULT_DRIVE_CAPABILITIES } from './world/vehicleCapabilities';
 import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
@@ -165,8 +166,8 @@ export default function App() {
       if (engine) {
         await engine.prepareWorldSpawn(
           dest.kind === 'zone'
-            ? { kind: 'zone', zoneId: dest.zoneId }
-            : { kind: 'coords', x: dest.x, z: dest.z },
+            ? { kind: 'zone', zoneId: dest.zoneId, cityId: dest.cityId }
+            : { kind: 'coords', x: dest.x, z: dest.z, cityId: dest.cityId },
         );
       }
       setInGarageLobby(false);
@@ -175,11 +176,33 @@ export default function App() {
     }
   }, []);
 
-  const handleReturnToGarage = useCallback(() => {
-    engineRef.current?.unlockAudioOnGesture();
-    engineRef.current?.ensureWorkshopHidden();
-    engineRef.current?.setGarageLocked(true);
-    setInGarageLobby(true);
+  const handleSelectCity = useCallback(
+    async (cityId: CityId) => {
+      await handleLaunchSpawn({
+        kind: 'coords',
+        x: 0,
+        z: 0,
+        areaLabel: cityId,
+        cityId,
+      });
+    },
+    [handleLaunchSpawn],
+  );
+
+  const handleReturnToGarage = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) {
+      setInGarageLobby(true);
+      return;
+    }
+    engine.unlockAudioOnGesture();
+    setSpawnLoadingVisible(true);
+    try {
+      await engine.returnToGarage();
+      setInGarageLobby(true);
+    } finally {
+      setSpawnLoadingVisible(false);
+    }
   }, []);
 
   const handleCycleGarageView = useCallback(() => {
@@ -259,6 +282,7 @@ export default function App() {
             onSelectZone={handleSelectZone}
             onSelectCoordinates={handleSelectCoordinates}
             onSelectWorldCity={handleSelectWorldCity}
+            onSelectCity={handleSelectCity}
           />
           <TouchDriveHud
             engineRef={engineRef}

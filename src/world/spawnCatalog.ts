@@ -1,10 +1,11 @@
+import type { CityId } from '../all_world/mountAllWorld';
 import { SAVED_GARAGE_CONFIG, type WorldZoneId } from './worldLayout';
 
 export type GameModeId = 'levels' | 'single' | 'online';
 
 export type SpawnDestination =
-  | { kind: 'zone'; zoneId: WorldZoneId }
-  | { kind: 'coords'; x: number; z: number; areaLabel: string };
+  | { kind: 'zone'; zoneId: WorldZoneId; cityId?: CityId }
+  | { kind: 'coords'; x: number; z: number; areaLabel: string; cityId?: CityId };
 
 export interface SpawnLocationSpec {
   id: string;
@@ -34,6 +35,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
       x: SAVED_GARAGE_CONFIG.spawnOutside.x,
       z: SAVED_GARAGE_CONFIG.spawnOutside.z,
       areaLabel: 'Garage',
+      cityId: 'garage',
     },
     previewCam: {
       x: -178,
@@ -54,6 +56,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
       x: 0,
       z: 0,
       areaLabel: 'Midtown NYC',
+      cityId: 'nyc',
     },
     previewCam: {
       x: -60,
@@ -71,15 +74,16 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     category: 'both',
     destination: {
       kind: 'coords',
-      x: 2050,
+      x: 0,
       z: 0,
       areaLabel: 'Miami Beach',
+      cityId: 'miami',
     },
     previewCam: {
-      x: 1990,
+      x: -60,
       y: 34,
       z: 95,
-      tx: 2050,
+      tx: 0,
       ty: 10,
       tz: 0,
     },
@@ -91,15 +95,16 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     category: 'both',
     destination: {
       kind: 'coords',
-      x: 3794,
+      x: -18,
       z: 24,
       areaLabel: 'Ocean Drive',
+      cityId: 'ocean-drive',
     },
     previewCam: {
-      x: 3820,
+      x: 20,
       y: 18,
       z: 70,
-      tx: 3782,
+      tx: -18,
       ty: 6,
       tz: -10,
     },

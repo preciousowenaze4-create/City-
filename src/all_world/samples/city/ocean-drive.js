@@ -81,11 +81,20 @@ function extractHotelLandmarks(offsetX) {
   return out;
 }
 
-export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgress, carsPreload: extCarsPreload } = {}) {
+/**
+ * @param {object} [opts]
+ * @param {THREE.Scene} [opts.scene]
+ * @param {THREE.WebGLRenderer|null} [opts.renderer]
+ * @param {number} [opts.offsetX]
+ * @param {(fraction: number) => void} [opts.onProgress]
+ * @param {Promise<unknown[]>} [opts.carsPreload]
+ * @param {boolean} [opts.skipCars]
+ */
+export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgress, carsPreload: extCarsPreload, skipCars = false } = {}) {
   setOdOrigin(offsetX, 0);
   resetLod();
 
-  const carsPreload = extCarsPreload || preloadCars();
+  const carsPreload = skipCars ? Promise.resolve([]) : (extCarsPreload || preloadCars());
   const root = new THREE.Group();
   root.name = 'ocean-drive-district';
   root.position.set(offsetX, 0, 0);
@@ -118,13 +127,17 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
   const birds = createBirds(root, { beach, surf, shot: false });
   await tick();
 
-  P(0.78, 'Loading Ocean Drive vehicles');
-  await carsPreload;
-  const cars = await buildCarsGlb(root, renderer, { worldScene: scene, enableMirror: false });
-  await tick();
+  let cars = { traffic: null, update() {} };
+  let traffic = { update() {} };
+  if (!skipCars) {
+    P(0.78, 'Loading Ocean Drive vehicles');
+    await carsPreload;
+    cars = await buildCarsGlb(root, renderer, { worldScene: scene, enableMirror: false });
+    await tick();
 
-  P(0.92, 'Initializing street traffic');
-  const traffic = buildTraffic(root, { kit: cars.traffic, shot: false });
+    P(0.92, 'Initializing street traffic');
+    traffic = buildTraffic(root, { kit: cars.traffic, shot: false });
+  }
   root.updateMatrixWorld(true);
   P(1, 'Ocean Drive ready');
 

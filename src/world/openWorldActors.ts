@@ -10,10 +10,12 @@ import {
   getSelectedVehicleSpec,
   type GarageVehicleSpec,
 } from './garageVehicles';
+import { getGaragePadFloorY } from '../all_world/mountAllWorld';
 import { angleDelta, clamp, damp } from './openWorldGeo';
 import type { OpenWorldStateHandle } from './openWorldState';
 import {
   createPlayerVehicleInstance,
+  evictVehicleGltfCache,
   type PlayerVehicleInstance,
 } from './playerVehicleManager';
 import type {
@@ -107,7 +109,10 @@ export interface OpenWorldActorsHandle {
     },
     camera: THREE.PerspectiveCamera,
   ) => void;
+  setWorldState: (next: OpenWorldStateHandle | null) => void;
   setActiveVehicle: (spec: GarageVehicleSpec) => Promise<void>;
+  unloadVehicle: (evictGltf?: boolean) => void;
+  hasActiveVehicle: () => boolean;
   whenVehicleReady: () => Promise<void>;
   refreshTuning: () => void;
   toggleIgnition: () => void;
@@ -131,14 +136,36 @@ const AUTO_SHIFT_UP_KMH = [42, 65, 92, 124, 162, 205, 252];
 const BASE_GEAR_SPAN_KMH = [54, 92, 134, 178, 224, 270, 310, 350];
 
 export async function createOpenWorldActors(options: {
-  worldState: OpenWorldStateHandle;
+  worldState: OpenWorldStateHandle | null;
   maxAnisotropy: number;
   isIOS: boolean;
   isMobile: boolean;
   isSoftwareGl: boolean;
   domElement: HTMLElement;
+  deferInitialMount?: boolean;
 }): Promise<OpenWorldActorsHandle> {
-  const { worldState, domElement } = options;
+  const { domElement } = options;
+  let worldState: OpenWorldStateHandle | null = options.worldState;
+  const isLowMemDevice = options.isMobile || options.isIOS;
+
+  const groundAtSafe = (x: number, z: number, hintY?: number): number => {
+    if (worldState) return worldState.groundAt(x, z, hintY);
+    return getGaragePadFloorY(x, z, 2) ?? 0;
+  };
+  const surfaceAtSafe = (x: number, z: number, hintY?: number) => {
+    if (worldState) return worldState.surfaceAt(x, z, hintY);
+    return getGaragePadFloorY(x, z, 12) !== null ? ('road' as const) : ('grass' as const);
+  };
+  const resolveCircleSafe = (
+    x: number,
+    z: number,
+    r: number,
+    ignore?: Parameters<OpenWorldStateHandle['resolveCircle']>[3],
+  ): [number, number] => {
+    if (worldState) return worldState.resolveCircle(x, z, r, ignore);
+    return [x, z];
+  };
+
   const root = new THREE.Group();
   root.name = 'OpenWorldPlayerVehicleController';
 
@@ -152,9 +179,62 @@ export async function createOpenWorldActors(options: {
   let activeWheelbase = 2.79;
   let activeTrackWidth = 1.52;
 
+  const sampleWheelGrounds = (
+    x: number,
+    z: number,
+    yaw: number,
+    hintY?: number,
+  ): {
+    cosY: number;
+    sinY: number;
+    coords: Array<[number, number]>;
+    gH: [number, number, number, number];
+  } => {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const hw = (activeTrackWidth || 1.52) * 0.5;
+    const hb = (activeWheelbase || 2.79) * 0.5;
+    const coords: Array<[number, number]> = [
+      [x - hw * cosY - hb * sinY, z + hw * sinY - hb * cosY], // FL
+      [x + hw * cosY - hb * sinY, z - hw * sinY - hb * cosY], // FR
+      [x - hw * cosY + hb * sinY, z + hw * sinY + hb * cosY], // RL
+      [x + hw * cosY + hb * sinY, z - hw * sinY + hb * cosY], // RR
+    ];
+    const gH: [number, number, number, number] = [
+      groundAtSafe(coords[0][0], coords[0][1], hintY),
+      groundAtSafe(coords[1][0], coords[1][1], hintY),
+      groundAtSafe(coords[2][0], coords[2][1], hintY),
+      groundAtSafe(coords[3][0], coords[3][1], hintY),
+    ];
+    return { cosY, sinY, coords, gH };
+  };
+
+  const computeGroundedPose = (
+    gH: readonly [number, number, number, number],
+    maxUpTravel = 0.22,
+  ) => {
+    const frontY = (gH[0] + gH[1]) * 0.5;
+    const rearY = (gH[2] + gH[3]) * 0.5;
+    const leftY = (gH[0] + gH[2]) * 0.5;
+    const rightY = (gH[1] + gH[3]) * 0.5;
+    const avgY = (gH[0] + gH[1] + gH[2] + gH[3]) * 0.25;
+    const maxH = Math.max(gH[0], gH[1], gH[2], gH[3]);
+    // Lift root when a tire steps onto a curb higher than available compression travel
+    const baseY = maxH - avgY > maxUpTravel ? maxH - maxUpTravel : avgY;
+    const fwdSlope = clamp((frontY - rearY) / Math.max(1.5, activeWheelbase || 2.79), -0.45, 0.45);
+    const sideSlope = clamp((leftY - rightY) / Math.max(1.0, activeTrackWidth || 1.52), -0.45, 0.45);
+    const shocks: [number, number, number, number] = [
+      gH[0] - baseY,
+      gH[1] - baseY,
+      gH[2] - baseY,
+      gH[3] - baseY,
+    ];
+    return { baseY, avgY, fwdSlope, sideSlope, shocks };
+  };
+
   const carState = {
     x: outsidePt.x as number,
-    y: worldState.groundAt(outsidePt.x, outsidePt.z),
+    y: groundAtSafe(outsidePt.x, outsidePt.z),
     z: outsidePt.z as number,
     velX: 0,
     velZ: 0,
@@ -289,7 +369,7 @@ export async function createOpenWorldActors(options: {
   const tireSkidTex = createTireSkidTexture();
 
   // Pooled soft billboard sprite system for tire drift smoke, gravel/grass kick-up, damage smoke & explosion
-  const MAX_PARTICLES = 240;
+  const MAX_PARTICLES = isLowMemDevice ? 80 : 240;
   interface FxParticle {
     sprite: THREE.Sprite;
     mat: THREE.SpriteMaterial;
@@ -336,7 +416,7 @@ export async function createOpenWorldActors(options: {
   }
 
   // Pooled 3D blended rubber tire skidmark ring buffer
-  const MAX_SKIDMARKS = 280;
+  const MAX_SKIDMARKS = isLowMemDevice ? 100 : 280;
   const skidGeo = new THREE.PlaneGeometry(0.32, 1.05);
   skidGeo.rotateX(-Math.PI * 0.5);
   const skidMat = new THREE.MeshBasicMaterial({
@@ -457,15 +537,41 @@ export async function createOpenWorldActors(options: {
     });
   };
 
+  const unloadVehicle = (evictGltf = false) => {
+    vehicleLoadSeq += 1;
+    if (activeVehicle) {
+      const prevUrl = activeVehicle.spec.modelUrl;
+      root.remove(activeVehicle.root);
+      activeVehicle.dispose();
+      activeVehicle = null;
+      if (evictGltf) {
+        evictVehicleGltfCache(prevUrl, true);
+      }
+    }
+    for (const p of fxPool) {
+      p.active = false;
+      p.sprite.visible = false;
+    }
+    currentMountPromise = Promise.resolve();
+  };
+
   const mountVehicleSpec = async (spec: GarageVehicleSpec) => {
     const seq = ++vehicleLoadSeq;
     activeSpec = spec;
     cachedEffSpecs = getEffectiveVehicleSpecs(spec);
     syncActiveVehicleAudio(spec, cachedEffSpecs);
+    // On mobile/iOS, free the previous car & its GLTF before loading a new one so 2 cars never coexist
+    if (isLowMemDevice && activeVehicle && activeVehicle.spec.modelUrl !== spec.modelUrl) {
+      const prevUrl = activeVehicle.spec.modelUrl;
+      root.remove(activeVehicle.root);
+      activeVehicle.dispose();
+      activeVehicle = null;
+      evictVehicleGltfCache(prevUrl, true);
+    }
     try {
       const instance = await createPlayerVehicleInstance(spec, {
         maxAnisotropy: options.maxAnisotropy,
-        isMobile: options.isMobile || options.isIOS,
+        isMobile: isLowMemDevice,
         isSoftwareGl: options.isSoftwareGl,
       });
       if (seq !== vehicleLoadSeq) {
@@ -473,8 +579,12 @@ export async function createOpenWorldActors(options: {
         return;
       }
       if (activeVehicle) {
+        const prevUrl = activeVehicle.spec.modelUrl;
         root.remove(activeVehicle.root);
         activeVehicle.dispose();
+        if (isLowMemDevice && prevUrl !== spec.modelUrl) {
+          evictVehicleGltfCache(prevUrl, true);
+        }
       }
       carState.health = 100;
       carState.wrecked = false;
@@ -488,19 +598,24 @@ export async function createOpenWorldActors(options: {
       cachedEffSpecs = getEffectiveVehicleSpecs(spec);
       activeVehicle.applyTuningVisuals(cachedEffSpecs.upgrade);
       applyVehicleGeometryMetrics(instance);
-      const mountGroundY = worldState.groundAt(carState.x, carState.z);
-      carState.y = mountGroundY;
-      activeVehicle.root.position.set(carState.x, mountGroundY, carState.z);
+      const sample = sampleWheelGrounds(carState.x, carState.z, carState.yaw, carState.y);
+      const pose = computeGroundedPose(sample.gH, 0.24);
+      carState.y = pose.baseY;
+      carState.chassisPitch = clamp(pose.fwdSlope * 0.92, -0.125, 0.125);
+      carState.chassisRoll = clamp(-pose.sideSlope * 0.85, -0.125, 0.125);
+      carState.wheelShocks = [...pose.shocks] as [number, number, number, number];
+      carState.wheelShockVels = [0, 0, 0, 0];
+      activeVehicle.root.position.set(carState.x, carState.y, carState.z);
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
       activeVehicle.applyDynamics({
         steerRad: 0,
         wheelRollAngle: carState.wheelRollAngle,
         rearWheelRollAngle: carState.rearWheelRollAngle,
-        chassisPitch: 0,
-        chassisRoll: 0,
+        chassisPitch: carState.chassisPitch,
+        chassisRoll: carState.chassisRoll,
         chassisBounceY: 0,
         idleVibration: 0,
-        shockOffsets: [0, 0, 0, 0],
+        shockOffsets: carState.wheelShocks,
       });
       root.add(activeVehicle.root);
     } catch (err) {
@@ -519,7 +634,9 @@ export async function createOpenWorldActors(options: {
     currentMountPromise = p;
     return p;
   };
-  const initialMountPromise = mountVehicleSpecTracked(activeSpec);
+  if (!options.deferInitialMount) {
+    void mountVehicleSpecTracked(activeSpec);
+  }
 
   const computePinchDistance = (): number => {
     const pts = Array.from(activePointers.values());
@@ -650,7 +767,7 @@ export async function createOpenWorldActors(options: {
         const offset = hullOffsets[i];
         const px = carState.x + fwdX * offset;
         const pz = carState.z + fwdZ * offset;
-        const [rx, rz] = worldState.resolveCircle(px, pz, hullRadius);
+        const [rx, rz] = resolveCircleSafe(px, pz, hullRadius);
         const dx = rx - px;
         const dz = rz - pz;
         const pushLen = Math.hypot(dx, dz);
@@ -1001,28 +1118,16 @@ export async function createOpenWorldActors(options: {
     }
 
     // 5. Sample Terrain Slope Under Wheel Footprint
-    const cosY = Math.cos(carState.yaw);
-    const sinY = Math.sin(carState.yaw);
-    const wheelWorldCoords: Array<[number, number]> = [
-      [carState.x - halfTrack * cosY - halfWB * sinY, carState.z + halfTrack * sinY - halfWB * cosY], // FL
-      [carState.x + halfTrack * cosY - halfWB * sinY, carState.z - halfTrack * sinY - halfWB * cosY], // FR
-      [carState.x - halfTrack * cosY + halfWB * sinY, carState.z + halfTrack * sinY + halfWB * cosY], // RL
-      [carState.x + halfTrack * cosY + halfWB * sinY, carState.z - halfTrack * sinY + halfWB * cosY], // RR
-    ];
-    const gH = [
-      worldState.groundAt(wheelWorldCoords[0][0], wheelWorldCoords[0][1], carState.y),
-      worldState.groundAt(wheelWorldCoords[1][0], wheelWorldCoords[1][1], carState.y),
-      worldState.groundAt(wheelWorldCoords[2][0], wheelWorldCoords[2][1], carState.y),
-      worldState.groundAt(wheelWorldCoords[3][0], wheelWorldCoords[3][1], carState.y),
-    ];
-    const frontGroundY = (gH[0] + gH[1]) * 0.5;
-    const rearGroundY = (gH[2] + gH[3]) * 0.5;
-    const leftGroundY = (gH[0] + gH[2]) * 0.5;
-    const rightGroundY = (gH[1] + gH[3]) * 0.5;
-    const avgGroundY = (gH[0] + gH[1] + gH[2] + gH[3]) * 0.25;
-
-    const fwdSlope = clamp((frontGroundY - rearGroundY) / Math.max(1.5, activeWheelbase), -0.45, 0.45);
-    const sideSlope = clamp((leftGroundY - rightGroundY) / Math.max(1.0, activeTrackWidth), -0.45, 0.45);
+    let { cosY, sinY, coords: wheelWorldCoords, gH } = sampleWheelGrounds(
+      carState.x,
+      carState.z,
+      carState.yaw,
+      carState.y,
+    );
+    const initialPose = computeGroundedPose(gH, 0.24);
+    let avgGroundY = initialPose.baseY;
+    let fwdSlope = initialPose.fwdSlope;
+    let sideSlope = initialPose.sideSlope;
     const slopeTan = Math.hypot(fwdSlope, sideSlope);
     const horizSpeedNow = Math.hypot(carState.velX, carState.velZ);
 
@@ -1038,7 +1143,7 @@ export async function createOpenWorldActors(options: {
     });
 
     // 6. 240Hz Deterministic 4-Wheel Bicycle + Real Ground Surface Physics + Drivetrain
-    const groundSurface = worldState.surfaceAt(carState.x, carState.z, carState.y);
+    let groundSurface = surfaceAtSafe(carState.x, carState.z, carState.y);
     const frameDt = clamp(dt, 0.001, 0.045);
     const SUBSTEPS = 4;
     const subDt = frameDt / SUBSTEPS;
@@ -1170,6 +1275,21 @@ export async function createOpenWorldActors(options: {
 
       resolveHullCollisions(elapsed);
 
+      // Re-sample wheel contact heights at the final post-step / post-collision pose so tires never lag on curbs or slopes
+      const postSample = sampleWheelGrounds(carState.x, carState.z, carState.yaw, carState.y);
+      cosY = postSample.cosY;
+      sinY = postSample.sinY;
+      wheelWorldCoords = postSample.coords;
+      gH = postSample.gH;
+      const postPose = computeGroundedPose(
+        gH,
+        clamp(Math.max(upg.suspensionTravelFront, upg.suspensionTravelRear) * 0.9, 0.14, 0.30),
+      );
+      fwdSlope = postPose.fwdSlope;
+      sideSlope = postPose.sideSlope;
+      avgGroundY = postPose.baseY;
+      groundSurface = surfaceAtSafe(carState.x, carState.z, carState.y);
+
       const syFinal = Math.sin(carState.yaw);
       const cyFinal = Math.cos(carState.yaw);
       carState.speed = carState.velX * -syFinal + carState.velZ * -cyFinal;
@@ -1247,7 +1367,16 @@ export async function createOpenWorldActors(options: {
       0.20,
     );
 
-    // Per-wheel independent shock travel (respecting front/rear travel & stiffness in real time)
+    // Per-wheel independent shock travel with hard floor non-penetration so tires always rest ON TOP of roads/curbs
+    const maxUpTravel = clamp(
+      Math.max(upg.suspensionTravelFront, upg.suspensionTravelRear) * 0.9,
+      0.14,
+      0.30,
+    );
+    const groundedPose = computeGroundedPose(gH, maxUpTravel);
+    avgGroundY = groundedPose.baseY;
+    carState.y = groundedPose.baseY;
+
     for (let i = 0; i < 4; i++) {
       const isFrontCorner = i < 2;
       const cornerTravel = isFrontCorner ? upg.suspensionTravelFront : upg.suspensionTravelRear;
@@ -1260,21 +1389,23 @@ export async function createOpenWorldActors(options: {
         roughnessScale > 0
           ? Math.sin(carState.wheelRollAngle * 3.4 + i * 2.09) * roughnessScale
           : 0;
-      const maxCornerShock = clamp(cornerTravel * 0.72, 0.06, 0.28);
-      const targetShock = clamp(gH[i] - avgGroundY + wheelBump, -maxCornerShock, maxCornerShock);
+      const contactShock = gH[i] - carState.y;
+      const maxDownShock = clamp(cornerTravel * 0.85, 0.08, 0.30);
+      const maxUpShock = Math.max(clamp(cornerTravel * 0.9, 0.12, 0.32), contactShock);
+      const targetShock = clamp(contactShock + wheelBump, -maxDownShock, maxUpShock);
       const springF =
-        (targetShock - carState.wheelShocks[i]) * (105 * cornerStiffNorm) -
-        carState.wheelShockVels[i] * (13.5 * Math.sqrt(cornerStiffNorm));
+        (targetShock - carState.wheelShocks[i]) * (115 * cornerStiffNorm) -
+        carState.wheelShockVels[i] * (14.5 * Math.sqrt(cornerStiffNorm));
       carState.wheelShockVels[i] += springF * safeDt;
-      carState.wheelShockVels[i] = clamp(carState.wheelShockVels[i], -4, 4);
-      carState.wheelShocks[i] = clamp(
-        carState.wheelShocks[i] + carState.wheelShockVels[i] * safeDt,
-        -maxCornerShock,
-        maxCornerShock,
-      );
+      carState.wheelShockVels[i] = clamp(carState.wheelShockVels[i], -5, 5);
+      let nextShock = carState.wheelShocks[i] + carState.wheelShockVels[i] * safeDt;
+      // Hard unilateral contact constraint: unsprung tire cannot sink below gH[i]
+      if (nextShock < contactShock) {
+        nextShock = contactShock;
+        if (carState.wheelShockVels[i] < 0) carState.wheelShockVels[i] = 0;
+      }
+      carState.wheelShocks[i] = clamp(nextShock, -maxDownShock, maxUpShock);
     }
-
-    carState.y = avgGroundY;
 
     // 8. G-Force Decoupled Chase Camera Follow (zero harsh brake-hooking!)
     const nowSec = performance.now() * 0.001;
@@ -1569,7 +1700,7 @@ export async function createOpenWorldActors(options: {
     carState.rearWheelRollAngle = (carState.rearWheelRollAngle + rearSpinDelta) % (Math.PI * 200);
 
     if (activeVehicle) {
-      activeVehicle.root.position.set(carState.x, avgGroundY, carState.z);
+      activeVehicle.root.position.set(carState.x, carState.y, carState.z);
       activeVehicle.root.rotation.set(0, carState.yaw, 0);
 
       const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
@@ -1814,7 +1945,7 @@ export async function createOpenWorldActors(options: {
       camDist: dynamicDist,
       camMode,
       aspect,
-      groundAt: (x, z) => worldState.groundAt(x, z),
+      groundAt: (x, z) => groundAtSafe(x, z),
     });
 
     // Subtle speed-based FOV kick scaled by CAMERA EFFECTS
@@ -1842,7 +1973,7 @@ export async function createOpenWorldActors(options: {
     for (let d = 0.4; d <= 4.4; d += 0.5) {
       const px = carState.x + fwdX * (bumperStart + d);
       const pz = carState.z + fwdZ * (bumperStart + d);
-      const [rx, rz] = worldState.resolveCircle(px, pz, 0.72);
+      const [rx, rz] = resolveCircleSafe(px, pz, 0.72);
       if (Math.hypot(rx - px, rz - pz) > 0.06) {
         return d;
       }
@@ -1866,17 +1997,11 @@ export async function createOpenWorldActors(options: {
   };
 
   const teleportPlayer = (x: number, z: number, yaw?: number) => {
-    const [rx, rz] = worldState.resolveCircle(x, z, 2.2, null);
+    const [rx, rz] = resolveCircleSafe(x, z, 2.2, null);
     const ny = typeof yaw === 'number' ? yaw : carState.yaw;
-    const cosY = Math.cos(ny);
-    const sinY = Math.sin(ny);
-    const hw = (activeTrackWidth || 1.52) * 0.5;
-    const hb = (activeWheelbase || 2.79) * 0.5;
-    const gy0 = worldState.groundAt(rx - hw * cosY - hb * sinY, rz + hw * sinY - hb * cosY);
-    const gy1 = worldState.groundAt(rx + hw * cosY - hb * sinY, rz - hw * sinY - hb * cosY);
-    const gy2 = worldState.groundAt(rx - hw * cosY + hb * sinY, rz + hw * sinY + hb * cosY);
-    const gy3 = worldState.groundAt(rx + hw * cosY + hb * sinY, rz - hw * sinY + hb * cosY);
-    const ry = (gy0 + gy1 + gy2 + gy3) * 0.25;
+    const sample = sampleWheelGrounds(rx, rz, ny);
+    const pose = computeGroundedPose(sample.gH, 0.24);
+    const ry = pose.baseY;
 
     carState.x = rx;
     carState.y = ry;
@@ -1892,9 +2017,9 @@ export async function createOpenWorldActors(options: {
     carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
     carState.chassisBounceY = 0;
     carState.chassisBounceVel = 0;
-    carState.chassisPitch = 0;
+    carState.chassisPitch = clamp(pose.fwdSlope * 0.92, -0.125, 0.125);
     carState.chassisPitchVel = 0;
-    carState.chassisRoll = 0;
+    carState.chassisRoll = clamp(-pose.sideSlope * 0.85, -0.125, 0.125);
     carState.chassisRollVel = 0;
     carState.brakePressure = 0;
     carState.lonAccelSmoothed = 0;
@@ -1903,7 +2028,7 @@ export async function createOpenWorldActors(options: {
     carState.camLagDistVel = 0;
     carState.camLatLag = 0;
     carState.rearWheelRollAngle = carState.wheelRollAngle;
-    carState.wheelShocks = [0, 0, 0, 0];
+    carState.wheelShocks = [...pose.shocks] as [number, number, number, number];
     carState.wheelShockVels = [0, 0, 0, 0];
     carState.slipRatio = 0;
     carState.exhaustTemp = 0;
@@ -1917,11 +2042,11 @@ export async function createOpenWorldActors(options: {
         steerRad: 0,
         wheelRollAngle: carState.wheelRollAngle,
         rearWheelRollAngle: carState.rearWheelRollAngle,
-        chassisPitch: 0,
-        chassisRoll: 0,
+        chassisPitch: carState.chassisPitch,
+        chassisRoll: carState.chassisRoll,
         chassisBounceY: 0,
         idleVibration: 0,
-        shockOffsets: [0, 0, 0, 0],
+        shockOffsets: carState.wheelShocks,
       });
       activeVehicle.setExhaustFx(0, 0, 0);
     }
@@ -1949,7 +2074,7 @@ export async function createOpenWorldActors(options: {
       camDist: carState.camDist,
       camMode: 0,
       aspect,
-      groundAt: (x, z) => worldState.groundAt(x, z),
+      groundAt: (x, z) => groundAtSafe(x, z),
     });
     _lookVec.set(lookTarget.x, lookTarget.y, lookTarget.z);
     camera.position.set(camPos.x, camPos.y, camPos.z);
@@ -2011,7 +2136,12 @@ export async function createOpenWorldActors(options: {
         out.yaw = carState.camYaw;
       }
     },
+    setWorldState: (next) => {
+      worldState = next;
+    },
     setActiveVehicle: mountVehicleSpecTracked,
+    unloadVehicle,
+    hasActiveVehicle: () => activeVehicle !== null,
     whenVehicleReady: () => currentMountPromise,
     refreshTuning: () => {
       cachedEffSpecs = getEffectiveVehicleSpecs(activeSpec);

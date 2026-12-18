@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, MapPin, Minus, Plus, X } from 'lucide-react';
-import type { AllWorldMinimapSnapshot } from '../all_world/mountAllWorld';
+import type { AllWorldMinimapSnapshot, CityId } from '../all_world/mountAllWorld';
 import type { CameraPose, OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { OpenGeoWorldCityEntry } from '../world/openGeoWorldTiles';
 import { SAVED_GARAGE_CONFIG, WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
@@ -20,6 +20,7 @@ interface WorldMapHudProps {
   onSelectWorldCity: (
     city: OpenGeoWorldCityEntry,
   ) => Promise<{ x: number; z: number; cityName: string } | null>;
+  onSelectCity?: (cityId: CityId) => void;
   onReturnToGarage?: () => void;
 }
 
@@ -47,6 +48,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   engineRef,
   stats,
   onSelectCoordinates,
+  onSelectCity,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
 
@@ -69,7 +71,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   useEffect(() => {
     const data = engineRef.current?.getOpenWorldMapData() ?? null;
     allWorldSnapRef.current = data?.allWorldMap ?? null;
-    bakedMapRef.current = bakeWorldMapCanvas(data);
+    bakedMapRef.current = data ? bakeWorldMapCanvas(data) : null;
     mapDirtyRef.current = true;
   }, [stats.loaded, stats.mapRevision, engineRef]);
 
@@ -343,18 +345,21 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
             ctx.restore();
 
-            // Garage pin
-            const gx = originX + (SAVED_GARAGE_CONFIG.spawnOutside.x - v.centerX) * pxPerMeter;
-            const gz = originY + (SAVED_GARAGE_CONFIG.spawnOutside.z - v.centerZ) * pxPerMeter;
-            drawMapIconBadge(ctx, 'garage', gx, gz, 5.5, '#ef4444', false);
-            if (v.zoom >= 0.45) {
-              ctx.fillStyle = '#f8fafc';
-              ctx.font = '600 10px system-ui, sans-serif';
-              ctx.fillText('Garage', gx + 8, gz + 3.5);
+            // Garage pin (only visible while NYC/Garage city is mounted)
+            const awSnap = allWorldSnapRef.current;
+            const showGaragePin = !awSnap?.cityId || awSnap.cityId === 'garage' || awSnap.cityId === 'nyc';
+            if (showGaragePin) {
+              const gx = originX + (SAVED_GARAGE_CONFIG.spawnOutside.x - v.centerX) * pxPerMeter;
+              const gz = originY + (SAVED_GARAGE_CONFIG.spawnOutside.z - v.centerZ) * pxPerMeter;
+              drawMapIconBadge(ctx, 'garage', gx, gz, 5.5, '#ef4444', false);
+              if (v.zoom >= 0.45) {
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = '600 10px system-ui, sans-serif';
+                ctx.fillText('Garage', gx + 8, gz + 3.5);
+              }
             }
 
-            // Landmarks from unified world
-            const awSnap = allWorldSnapRef.current;
+            // Landmarks from active city
             if (awSnap) {
               for (let i = 0; i < awSnap.landmarks.length; i++) {
                 const lm = awSnap.landmarks[i];
@@ -517,20 +522,33 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       />
 
       <div className="pointer-events-auto fixed bottom-4 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-slate-950/92 p-1.5 shadow-xl pb-safe">
-        {vantages.map((v) => (
-          <button
-            key={v.id}
-            type="button"
-            onClick={() => {
-              onSelectCoordinates(v.x, v.z);
-              setMapOpen(false);
-            }}
-            className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500/30 active:scale-95"
-          >
-            <MapPin className="h-3.5 w-3.5 text-sky-400" />
-            {v.label}
-          </button>
-        ))}
+        {vantages.map((v) => {
+          const activeCity = allWorldSnapRef.current?.cityId;
+          const isNycGroup = (id?: string) => id === 'garage' || id === 'nyc';
+          const needsCitySwap =
+            Boolean(onSelectCity) &&
+            Boolean(activeCity) &&
+            !(isNycGroup(activeCity) && isNycGroup(v.id)) &&
+            activeCity !== v.id;
+          return (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => {
+                setMapOpen(false);
+                if (needsCitySwap && onSelectCity) {
+                  onSelectCity(v.id as CityId);
+                } else {
+                  onSelectCoordinates(v.x, v.z);
+                }
+              }}
+              className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500/30 active:scale-95"
+            >
+              <MapPin className="h-3.5 w-3.5 text-sky-400" />
+              {v.label}
+            </button>
+          );
+        })}
       </div>
 
       <div className="pointer-events-auto fixed top-3 right-3 z-40 flex flex-col items-center gap-2.5 pt-safe sm:top-4 sm:right-4">

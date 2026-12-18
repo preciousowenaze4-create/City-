@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { getGaragePadFloorY, type CityId } from '../all_world/mountAllWorld';
 import { AmbientVoicesEngine, type VoiceCaption } from './ambientVoices';
 import { buildAtmosphere, type AtmosphereHandle, type WeatherMode } from './buildAtmosphere';
 import {
@@ -58,6 +59,7 @@ import {
   collectVehicleExteriorMaterials,
   createExhaustFlameRig,
   createVehicleTuningController,
+  evictVehicleGltfCache,
   loadVehicleGltfCached,
   rigVehicleWheelsAndParts,
   setupVehicleLightsController,
@@ -67,6 +69,7 @@ import {
 import { computeWheelGroundShock } from './vehicleStability';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
+import { clearWorldMapCache } from './worldMapRenderer';
 import {
   getStoredVehicleThumbnail,
   setStoredVehicleThumbnail,
@@ -200,6 +203,8 @@ export class OpenWorldEngine {
   private customDistricts: CustomDistrictsHandle | null = null;
   private openWorldState: OpenWorldStateHandle | null = null;
   private openWorldActors: OpenWorldActorsHandle | null = null;
+  private activeCityId: CityId | null = null;
+  private mountCitySeq = 0;
 
   private isIOS =
     typeof navigator !== 'undefined' &&
@@ -699,11 +704,104 @@ export class OpenWorldEngine {
     this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
   }
 
-  public setGarageLocked(locked: boolean): void {
+  private updateCustomDistrictVisibility(): void {
+    if (!this.customDistricts) return;
+    const showGarage =
+      this.garageLocked ||
+      this.activeCityId === null ||
+      this.activeCityId === 'garage' ||
+      this.activeCityId === 'nyc';
+    this.customDistricts.root.visible = showGarage;
+  }
+
+  public unloadCity(): void {
+    this.mountCitySeq += 1;
+    if (this.openWorldState) {
+      this.scene.remove(this.openWorldState.root);
+      this.openWorldState.dispose();
+      this.openWorldState = null;
+    }
+    this.activeCityId = null;
+    clearWorldMapCache();
+    this.openWorldActors?.setWorldState(null);
+    try {
+      this.renderer.renderLists.dispose();
+    } catch {
+      // Ignore renderList reset errors
+    }
+    this.mapRevision += 1;
+    this.updateCustomDistrictVisibility();
+  }
+
+  public async mountCity(cityId: CityId): Promise<void> {
+    if (this.disposed) return;
+    const isNycGroup = (id: CityId | null) => id === 'garage' || id === 'nyc';
+    if (this.openWorldState && (this.activeCityId === cityId || (isNycGroup(this.activeCityId) && isNycGroup(cityId)))) {
+      this.activeCityId = cityId;
+      this.updateCustomDistrictVisibility();
+      return;
+    }
+
+    this.unloadCity();
+    const seq = ++this.mountCitySeq;
+    // Yield one macrotask so the browser can reclaim the previous city's GPU/JS memory before allocating the next
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    if (this.disposed || seq !== this.mountCitySeq) return;
+
+    const openState = await createOpenWorldState({
+      scene: this.scene,
+      renderer: this.renderer,
+      camera: this.camera,
+      maxAnisotropy: this.maxAnisotropy,
+      isIOS: this.isIOS,
+      isMobile: this.isMobile,
+      isSoftwareGl: this.isSoftwareGl,
+      initialTimeOfDay: this.timeOfDay,
+      cityId,
+      onMapDataUpdated: () => {
+        if (this.disposed) return;
+        this.mapRevision += 1;
+        this.emitStats(true);
+      },
+    });
+    if (this.disposed || seq !== this.mountCitySeq) {
+      openState.dispose();
+      return;
+    }
+
+    const roadsProvider = this.roads;
+    const citiesProvider = this.cities;
+    openState.setExtraTerrainProvider({
+      groundAt: (x, z, hintY) => {
+        const roadH = roadsProvider.groundAt(x, z, hintY);
+        if (roadH !== null) return roadH;
+        return citiesProvider ? citiesProvider.groundAt(x, z, hintY) : null;
+      },
+      resolveCircle: (x, z, r) => {
+        const [rx, rz] = roadsProvider.resolveCircle(x, z, r);
+        return citiesProvider ? citiesProvider.resolveCircle(rx, rz, r) : [rx, rz];
+      },
+    });
+
+    this.openWorldState = openState;
+    this.activeCityId = cityId;
+    openState.setVisible?.(true);
+    this.scene.add(openState.root);
+    this.openWorldActors?.setWorldState(openState);
+    this.updateCustomDistrictVisibility();
+    this.mapRevision += 1;
+    this.emitStats(true);
+  }
+
+  public setGarageLocked(
+    locked: boolean,
+    opts?: { skipVehicleMount?: boolean; skipShowroomMount?: boolean },
+  ): void {
     this.garageLocked = locked;
     this.syncViewportDimensions(false);
     this.updateCameraFov();
     this.applyCameraControlConstraints();
+    this.updateCustomDistrictVisibility();
 
     if (locked) {
       this.freeCam = false;
@@ -716,17 +814,21 @@ export class OpenWorldEngine {
       this.applyGarageViewForCurrentAspect(0, true);
       this.customDistricts?.prioritizeZone('cpm_garage');
       this.pendingShowroomArrival = true;
-      const selected = getSelectedVehicleSpec();
-      void this.previewShowroomCar(selected.modelUrl, selected.id);
+      if (!opts?.skipShowroomMount) {
+        const selected = getSelectedVehicleSpec();
+        void this.previewShowroomCar(selected.modelUrl, selected.id);
+      }
       this.maybeBeginShowroomArrival();
       this.updateGarageShadowMode(true);
     } else {
-      if (this.pendingActiveVehicleSpec && this.openWorldActors) {
-        const pendingSpec = this.pendingActiveVehicleSpec;
-        this.pendingActiveVehicleSpec = null;
-        void this.openWorldActors.setActiveVehicle(pendingSpec);
-      } else {
-        this.openWorldActors?.refreshTuning();
+      if (!opts?.skipVehicleMount) {
+        if (this.pendingActiveVehicleSpec && this.openWorldActors) {
+          const pendingSpec = this.pendingActiveVehicleSpec;
+          this.pendingActiveVehicleSpec = null;
+          void this.openWorldActors.setActiveVehicle(pendingSpec);
+        } else {
+          this.openWorldActors?.refreshTuning();
+        }
       }
       // Unload Workshop completely before entering driving, cities, or races
       this.unloadWorkshopScene();
@@ -739,7 +841,7 @@ export class OpenWorldEngine {
       this.showroomArrival = null;
       carAudioEngine.cancelGarageArrivalSound(false);
       this.clearShowroomCar();
-      this.pruneShowroomCache(getSelectedVehicleSpec().modelUrl);
+      this.pruneShowroomCache(getSelectedVehicleSpec().modelUrl, this.isMobile || this.isIOS);
       this.touchControl.gear = getGameSettings().car.automatic ? 'D' : 'N';
       this.touchControl.handbrake = false;
       this.touchControl.throttle = 0;
@@ -759,7 +861,9 @@ export class OpenWorldEngine {
       this.renderer.shadowMap.needsUpdate = true;
       const focus = this.openWorldActors?.getFocusPoint() ?? SAVED_GARAGE_CONFIG.spawnOutside;
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), focus.x, focus.z);
-      this.customDistricts?.updateStreaming(focus.x, focus.z);
+      if (this.customDistricts?.root.visible) {
+        this.customDistricts.updateStreaming(focus.x, focus.z);
+      }
       this.openWorldActors?.resetDriveCamera(this.camera);
       this.openWorldActors?.update(
         0.016,
@@ -775,32 +879,97 @@ export class OpenWorldEngine {
     this.emitStats(true);
   }
 
+  public async returnToGarage(): Promise<void> {
+    if (this.disposed) return;
+    this.unlockAudioOnGesture();
+    this.ensureWorkshopHidden();
+
+    const selected = getSelectedVehicleSpec();
+    const lowMem = this.isMobile || this.isIOS;
+    // Unload street vehicle first (keep current car's parsed GLTF only if same car so showroom re-mount is fast)
+    this.openWorldActors?.unloadVehicle(false);
+    this.clearAllShowroomRigs(lowMem, selected?.modelUrl ?? null);
+    this.unloadCity();
+    if (this.customDistricts) {
+      this.customDistricts.root.visible = true;
+    }
+
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    if (this.disposed) return;
+
+    this.setGarageLocked(true, { skipShowroomMount: true });
+    if (selected?.modelUrl) {
+      await this.previewShowroomCar(selected.modelUrl, selected.id);
+    }
+    if (this.disposed) return;
+
+    this.maybeBeginShowroomArrival();
+    this.updateGarageShadowMode(true);
+    this.syncAtmosphereImmediate(0.016);
+    this.renderImmediateFrame();
+    this.emitStats(true);
+  }
+
   public async prepareWorldSpawn(
     dest?:
-      | { kind: 'zone'; zoneId: WorldZoneId }
-      | { kind: 'coords'; x: number; z: number },
+      | { kind: 'zone'; zoneId: WorldZoneId; cityId?: CityId }
+      | { kind: 'coords'; x: number; z: number; cityId?: CityId },
   ): Promise<void> {
     if (this.disposed) return;
     this.unlockAudioOnGesture();
     this.ensureWorkshopHidden();
-    this.clearShowroomCar();
 
     const pendingSpec = this.pendingActiveVehicleSpec;
     this.pendingActiveVehicleSpec = null;
+    const targetSpec = pendingSpec ?? getSelectedVehicleSpec();
 
-    this.setGarageLocked(false);
+    if (this.isMobile || this.isIOS) {
+      this.clearAllShowroomRigs(true, targetSpec?.modelUrl ?? null);
+    } else {
+      this.clearShowroomCar();
+    }
 
-    if (pendingSpec && this.openWorldActors) {
-      await this.openWorldActors.setActiveVehicle(pendingSpec);
-    } else if (this.openWorldActors) {
-      await this.openWorldActors.whenVehicleReady();
+    const targetCityId: CityId = dest?.cityId ?? this.activeCityId ?? 'garage';
+    await this.mountCity(targetCityId);
+    if (this.disposed) return;
+
+    this.setGarageLocked(false, { skipVehicleMount: true });
+
+    if (this.openWorldActors) {
+      if (pendingSpec || (!this.openWorldActors.hasActiveVehicle() && targetSpec)) {
+        await this.openWorldActors.setActiveVehicle(targetSpec);
+      } else {
+        await this.openWorldActors.whenVehicleReady();
+      }
     }
     if (this.disposed) return;
 
-    if (dest?.kind === 'zone') {
+    if (dest?.cityId === 'garage') {
+      this.teleportPlayer(
+        SAVED_GARAGE_CONFIG.spawnOutside.x,
+        SAVED_GARAGE_CONFIG.spawnOutside.z,
+        0,
+      );
+    } else if (dest?.cityId) {
+      if (dest.cityId === 'nyc' && this.openWorldState?.cityId === 'garage') {
+        this.teleportPlayer(0, 0, 0);
+      } else {
+        const sp = this.openWorldState?.getSpawnPoint();
+        if (sp) {
+          this.teleportPlayer(sp.x, sp.z, sp.yaw);
+        } else if (dest.kind === 'coords') {
+          this.flyToCoordinates(dest.x, dest.z);
+        }
+      }
+    } else if (dest?.kind === 'zone') {
       this.flyToZone(dest.zoneId);
     } else if (dest?.kind === 'coords') {
       this.flyToCoordinates(dest.x, dest.z);
+    } else {
+      const sp = this.openWorldState?.getSpawnPoint();
+      if (sp) {
+        this.teleportPlayer(sp.x, sp.z, sp.yaw);
+      }
     }
 
     this.renderer.shadowMap.autoUpdate = false;
@@ -1928,21 +2097,31 @@ export class OpenWorldEngine {
     this.disposeShowroomClonedMats(entry.wrapper);
   }
 
-  private pruneShowroomCache(keepUrl?: string | null): void {
+  private pruneShowroomCache(keepUrl?: string | null, evictGltf = false): void {
     for (const [url, entry] of this.showroomRigCache.entries()) {
       if (keepUrl && url === keepUrl) continue;
       if (this.showroomGroup === entry.wrapper) continue;
       this.disposeCachedShowroomRig(entry);
       this.showroomRigCache.delete(url);
+      if (evictGltf) {
+        evictVehicleGltfCache(url, true);
+      }
     }
   }
 
-  private clearAllShowroomRigs(): void {
+  private clearAllShowroomRigs(evictGltf = false, keepGltfUrl?: string | null): void {
+    const prevUrl = this.showroomCurrentUrl;
     this.detachShowroomCar();
-    for (const entry of this.showroomRigCache.values()) {
+    for (const [url, entry] of this.showroomRigCache.entries()) {
       this.disposeCachedShowroomRig(entry);
+      if (evictGltf && url !== keepGltfUrl) {
+        evictVehicleGltfCache(url, true);
+      }
     }
     this.showroomRigCache.clear();
+    if (evictGltf && prevUrl && prevUrl !== keepGltfUrl) {
+      evictVehicleGltfCache(prevUrl, true);
+    }
   }
 
   public clearShowroomCar(): void {
@@ -2254,6 +2433,12 @@ export class OpenWorldEngine {
     }
 
     const seq = ++this.showroomLoadSeq;
+    // On mobile/iOS, free the previous showroom car & its GLTF before loading the new one
+    if (this.isMobile || this.isIOS) {
+      this.clearAllShowroomRigs(true, modelUrl);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      if (this.disposed || seq !== this.showroomLoadSeq) return;
+    }
     try {
       const entry = await this.buildShowroomRigEntry(modelUrl);
       if (this.disposed || seq !== this.showroomLoadSeq) {
@@ -2331,6 +2516,24 @@ export class OpenWorldEngine {
       // Shared real-time wheel, brake rotor/caliper, steering wheel & hood rigging across BMW M2 CS & Honda FD2
       const rigged = rigVehicleWheelsAndParts(wrapper, model);
       const showroomWheels = rigged.wheels;
+      // Align exact lowest tire vertex (NOT whole-body box.min.y) flush to wrapper y = 0
+      const wheelBottomOffset = Number.isFinite(rigged.globalWheelBottomY)
+        ? -rigged.globalWheelBottomY
+        : 0;
+      if (Math.abs(wheelBottomOffset) > 0.0005) {
+        model.position.y += wheelBottomOffset;
+        for (const key of ['fl', 'fr', 'rl', 'rr'] as const) {
+          const w = showroomWheels[key];
+          if (w) {
+            w.basePos.y += wheelBottomOffset;
+            if (!w.isBoneRig) {
+              w.steerPivot.position.y = w.basePos.y;
+            }
+          }
+        }
+        wrapper.updateMatrixWorld(true);
+        updateShowroomSkeletons();
+      }
       const {
         steeringWheelBone,
         steeringWheelBaseQuat,
@@ -2397,7 +2600,7 @@ export class OpenWorldEngine {
       const liveShocks: [number, number, number, number] = [0, 0, 0, 0];
 
       let lastPx: number = bay.x;
-      let lastPy: number = bay.y;
+      let lastPyExplicit: number | undefined = undefined;
       let lastPz: number = bay.z;
       let lastYaw = -Math.PI * 0.5;
       let lastRoll = 0;
@@ -2413,10 +2616,14 @@ export class OpenWorldEngine {
         steerRad: number,
         brakePitch: number,
         braking: boolean,
-        py: number = bay.y,
+        py?: number,
       ) => {
+        const resolvedPy =
+          typeof py === 'number' && Number.isFinite(py)
+            ? py
+            : (getGaragePadFloorY(px, pz, 2) ?? bay.y);
         lastPx = px;
-        lastPy = py;
+        lastPyExplicit = typeof py === 'number' && Number.isFinite(py) ? py : undefined;
         lastPz = pz;
         lastYaw = yaw;
         lastRoll = rollAngle;
@@ -2424,7 +2631,7 @@ export class OpenWorldEngine {
         lastPitch = brakePitch;
         lastBraking = braking;
 
-        wrapper.position.set(px, py, pz);
+        wrapper.position.set(px, resolvedPy, pz);
         wrapper.rotation.set(0, yaw, 0);
 
         const activeTuning = tuningCtrl;
@@ -2451,10 +2658,12 @@ export class OpenWorldEngine {
           if (!w) continue;
           const corner = activeTuning.getCornerTuning(w.label);
           const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
-          const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * 0.085;
-          const cornerRadiusDiff =
-            activeTuning.getWheelRadiusCornerDelta(w.label) - wheelAvgDelta;
-          const shock =
+          const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * (w.halfWidth ?? 0.145);
+          const cornerRadiusDelta = activeTuning.getWheelRadiusCornerDelta(w.label);
+          const cornerRadiusDiff = cornerRadiusDelta - wheelAvgDelta;
+          const restOffset = w.restBottomOffset ?? 0;
+          const cornerChassisY = rideOffset - w.basePos.z * Math.sin(effPitch);
+          const rawShock =
             computeWheelGroundShock({
               terrainDeltaY: 0,
               chassisBounceY: rideOffset,
@@ -2463,10 +2672,15 @@ export class OpenWorldEngine {
               chassisRoll: 0,
               wheelX: w.basePos.x,
               wheelZ: w.basePos.z,
-              maxTravel: Math.max(0.24, corner.travelM * 1.15),
+              maxTravel: Math.max(0.34, corner.travelM * 1.5),
             }) +
             camberGroundLift +
-            cornerRadiusDiff;
+            cornerRadiusDiff +
+            restOffset;
+          const shock = Math.max(
+            rawShock,
+            -cornerChassisY + camberGroundLift + cornerRadiusDiff + restOffset,
+          );
           liveShocks[i] = shock - rideOffset;
 
           const isFront = w.label === 'fl' || w.label === 'fr';
@@ -2509,8 +2723,10 @@ export class OpenWorldEngine {
               }
             }
           } else {
+            // Non-bone wheels sit directly under `wrapper`, NOT `chassisGroup`
             w.steerPivot.position.x = w.basePos.x + lateralShift;
-            w.steerPivot.position.y = w.basePos.y + shock;
+            w.steerPivot.position.y =
+              w.basePos.y + camberGroundLift + cornerRadiusDelta + restOffset;
             w.steerPivot.rotation.set(
               0,
               isFront ? -appliedSteer : 0,
@@ -2526,7 +2742,7 @@ export class OpenWorldEngine {
       };
 
       const refreshPose = () => {
-        setWorldPose(lastPx, lastPz, lastYaw, lastRoll, lastSteer, lastPitch, lastBraking, lastPy);
+        setWorldPose(lastPx, lastPz, lastYaw, lastRoll, lastSteer, lastPitch, lastBraking, lastPyExplicit);
       };
       const setCustomPose = (px: number, py: number, pz: number, yaw: number) => {
         setWorldPose(px, pz, yaw, 0, 0, 0, false, py);
@@ -2593,17 +2809,23 @@ export class OpenWorldEngine {
         updateSkeletons: updateShowroomSkeletons,
       };
 
-      const maxCached = this.isMobile || this.isIOS ? 2 : 3;
-      if (this.showroomRigCache.size >= maxCached) {
+      const maxCached = this.isMobile || this.isIOS ? 1 : 2;
+      while (this.showroomRigCache.size >= maxCached) {
+        let removed = false;
         for (const oldKey of this.showroomRigCache.keys()) {
           if (oldKey === modelUrl) continue;
           const oldEntry = this.showroomRigCache.get(oldKey);
           if (oldEntry && this.showroomGroup !== oldEntry.wrapper) {
             this.disposeCachedShowroomRig(oldEntry);
             this.showroomRigCache.delete(oldKey);
+            if (this.isMobile || this.isIOS) {
+              evictVehicleGltfCache(oldKey, true);
+            }
+            removed = true;
             break;
           }
         }
+        if (!removed) break;
       }
       this.showroomRigCache.set(modelUrl, entry);
       return entry;
@@ -2987,14 +3209,18 @@ export class OpenWorldEngine {
         }
       }, 100);
 
-      // 1. Stream all user Supabase district GLBs (with cpm_garage prioritized first)
+      // 1. Stream lightweight cpm_garage building (no cities loaded during Garage boot!)
       this.customDistricts = streamCustomDistricts({
         initialFocusX: this.controls.target.x,
         initialFocusZ: this.controls.target.z,
         maxAnisotropy: this.maxAnisotropy,
         isSoftwareGl: this.isSoftwareGl,
         textures: this.textures,
-        onDistrictReady: () => {},
+        onDistrictReady: (id) => {
+          if (!id || id === 'cpm_garage') {
+            this.showroomRefreshPose?.();
+          }
+        },
         onProgress: (loadedCount) => {
           if (this.disposed) return;
           this.districtsLoaded = loadedCount;
@@ -3018,76 +3244,29 @@ export class OpenWorldEngine {
       this.cities.root.visible = true;
       this.scene.add(this.cities.root);
 
-      // 2. Load unified All-.git open-world cities (Midtown NYC + Miami Beach + Ocean Drive)
-      const statePromise = createOpenWorldState({
-        scene: this.scene,
-        renderer: this.renderer,
-        camera: this.camera,
-        maxAnisotropy: this.maxAnisotropy,
-        isIOS: this.isIOS,
-        isMobile: this.isMobile,
-        isSoftwareGl: this.isSoftwareGl,
-        initialTimeOfDay: this.timeOfDay,
-        onProgress: (fraction) => {
-          if (this.disposed) return;
-          stateRatio = Math.max(stateRatio, Math.min(1, fraction));
-          updateCombinedProgress();
-        },
-        onMapDataUpdated: () => {
-          if (this.disposed) return;
-          this.mapRevision += 1;
-          this.emitStats(true);
-        },
-      }).then((state) => {
-        stateRatio = 1;
-        updateCombinedProgress();
-        return state;
-      });
+      // 2. Keep openWorldState deferred (null) until the player picks a city from START -> Single Player
+      stateRatio = 1;
+      updateCombinedProgress();
 
-      const [openState] = await Promise.all([
-        statePromise,
-        Promise.race([
-          this.customDistricts.waitUntilReady,
-          new Promise<void>((resolve) => window.setTimeout(resolve, 6000)),
-        ]),
-      ]);
-      if (this.disposed) {
-        openState.dispose();
-        return;
-      }
-
-      this.openWorldState = openState;
-      openState.setVisible?.(true);
-      const roadsProvider = this.roads;
-      const citiesProvider = this.cities;
-      openState.setExtraTerrainProvider({
-        groundAt: (x, z, hintY) => {
-          const roadH = roadsProvider.groundAt(x, z, hintY);
-          if (roadH !== null) return roadH;
-          return citiesProvider.groundAt(x, z, hintY);
-        },
-        resolveCircle: (x, z, r) => {
-          const [rx, rz] = roadsProvider.resolveCircle(x, z, r);
-          return citiesProvider.resolveCircle(rx, rz, r);
-        },
-      });
-      this.scene.add(openState.root);
-
-      // 3. Load player drivable vehicle & mount garage showroom car BEFORE reaching 100%
       const selected = getSelectedVehicleSpec();
       const [actors] = await Promise.all([
         createOpenWorldActors({
-          worldState: openState,
+          worldState: null,
           maxAnisotropy: this.maxAnisotropy,
           isIOS: this.isIOS,
           isMobile: this.isMobile,
           isSoftwareGl: this.isSoftwareGl,
           domElement: this.renderer.domElement,
+          deferInitialMount: true,
         }),
+        Promise.race([
+          this.customDistricts.waitUntilReady,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 6000)),
+        ]),
         this.garageLocked && selected?.modelUrl
           ? Promise.race([
               this.previewShowroomCar(selected.modelUrl, selected.id),
-              new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
             ])
           : Promise.resolve(),
       ]);
@@ -3098,12 +3277,6 @@ export class OpenWorldEngine {
 
       this.openWorldActors = actors;
       actors.root.visible = true;
-      await Promise.race([
-        actors.whenVehicleReady(),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
-      ]);
-      if (this.disposed) return;
-
       this.scene.add(actors.root);
       this.peopleCount = actors.peopleCount;
       actorsRatio = 1;
@@ -3116,12 +3289,13 @@ export class OpenWorldEngine {
 
       this.syncAtmosphereImmediate(0.016);
 
-      // Compile initial Garage + Car shaders while behind LoadingScreen
-      await this.compileSceneSafe();
+      // Compile initial Garage + Car shaders only on desktop WebGL (mobile compiles lazily to avoid VRAM spikes)
+      if (!this.isMobile && !this.isIOS && !this.isSoftwareGl) {
+        await this.compileSceneSafe();
+      }
       if (this.disposed) return;
 
       if (!this.isPageHidden && !this.isContextLost) {
-        // Render 1 warmed frame so GPU buffers & car shadow maps are hot before reveal
         this.controls.update();
         this.renderer.render(this.scene, this.camera);
       }
@@ -3353,8 +3527,10 @@ export class OpenWorldEngine {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), safeX, safeZ);
       this.openWorldActors.teleportPlayer(safeX, safeZ);
       this.openWorldActors.resetDriveCamera(this.camera);
-      this.customDistricts?.prioritizeZone(zoneId);
-      this.customDistricts?.updateStreaming(safeX, safeZ);
+      if (this.customDistricts?.root.visible) {
+        this.customDistricts.prioritizeZone(zoneId);
+        this.customDistricts.updateStreaming(safeX, safeZ);
+      }
       this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();
       this.emitStats(true);
@@ -3401,7 +3577,9 @@ export class OpenWorldEngine {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       this.openWorldActors.teleportPlayer(x, z, yaw);
       this.openWorldActors.resetDriveCamera(this.camera);
-      this.customDistricts?.updateStreaming(x, z);
+      if (this.customDistricts?.root.visible) {
+        this.customDistricts.updateStreaming(x, z);
+      }
       this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
       this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();
@@ -3426,7 +3604,9 @@ export class OpenWorldEngine {
     _camFlyTarget.set(x, groundY + 4, z);
     _camFlyPos.set(x - distOffset * 0.55, groundY + heightOffset, z + distOffset * 0.85);
     this.isFlying = true;
-    this.customDistricts?.updateStreaming(x, z);
+    if (this.customDistricts?.root.visible) {
+      this.customDistricts.updateStreaming(x, z);
+    }
     this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
     this.syncAtmosphereImmediate(0.016);
     this.renderImmediateFrame();
@@ -3609,7 +3789,9 @@ export class OpenWorldEngine {
       if (elapsed - this.lastEnvCheck > 0.35) {
         this.lastEnvCheck = elapsed;
         if (mode !== 'garage') {
-          this.customDistricts?.updateStreaming(focusX, focusZ);
+          if (this.customDistricts?.root.visible) {
+            this.customDistricts.updateStreaming(focusX, focusZ);
+          }
           this.voices.updateEnvironment(focusX, focusZ, this.weather);
         }
         const nextArea =
@@ -3981,7 +4163,8 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
-    this.clearAllShowroomRigs();
+    this.clearAllShowroomRigs(true);
+    clearWorldMapCache();
     this.unloadWorkshopScene();
 
     this.voices.dispose();

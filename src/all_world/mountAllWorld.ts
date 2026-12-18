@@ -8,6 +8,8 @@ import { preloadCars } from './samples/ocean-drive/world/cars-glb.js';
 import { streetPlan } from './samples/ocean-drive/world/hotels.js';
 import { SAVED_GARAGE_CONFIG } from '../world/worldLayout';
 
+export type CityId = 'garage' | 'nyc' | 'miami' | 'ocean-drive';
+
 export interface AllWorldLandmark {
   name: string;
   x: number;
@@ -19,6 +21,7 @@ export interface AllWorldLandmark {
 }
 
 export interface AllWorldMinimapSnapshot {
+  cityId: CityId;
   roads: Array<Array<[number, number]>>;
   roadClasses: string[];
   buildings: Array<Array<[number, number]>>;
@@ -34,6 +37,8 @@ export interface AllWorldMinimapSnapshot {
 export type AllWorldSurfaceTag = 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 
 export interface AllWorldHandle {
+  cityId: CityId;
+  getSpawnPoint: () => { x: number; z: number; yaw: number };
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   surfaceAt: (x: number, z: number, hintY?: number) => AllWorldSurfaceTag | null;
   resolveCircle: (x: number, z: number, r: number) => [number, number];
@@ -46,10 +51,10 @@ export interface AllWorldHandle {
   dispose: () => void;
 }
 
-// Bounding rectangle enclosing the entire All-.git unified multi-city world
+// Bounding rectangle enclosing a single loaded standalone city world
 export const ALL_WORLD_FOOTPRINT = {
-  minX: -1600,
-  maxX: 6800,
+  minX: -2600,
+  maxX: 3600,
   minZ: -2800,
   maxZ: 2800,
 } as const;
@@ -63,41 +68,42 @@ export function isInsideAllWorldFootprint(x: number, z: number): boolean {
   );
 }
 
-function appendOceanDriveBridge(
-  map: { roads: Array<{ p?: Array<[number, number]>; c?: string; l?: number; n?: string; _district?: string }> },
-  nycCenter: { x: number; z: number },
-  miamiDistrict: { id: string } | undefined,
-  odOffsetX: number,
-): void {
-  if (!miamiDistrict) return;
-  const odMapX = odOffsetX + nycCenter.x;
-  const miamiRoadsList = map.roads.filter((r) => r._district === 'miami' && r.p && r.p.length >= 2);
-  let miamiEastPt: [number, number] | null = null;
-  let bestScore = Infinity;
-  for (const r of miamiRoadsList) {
-    if (/^(footway|path|steps|cycleway|service)$/.test(r.c || '')) continue;
-    for (const p of r.p!) {
-      const score = Math.abs(p[1] - nycCenter.z) - p[0] * 0.25;
-      if (score < bestScore) {
-        bestScore = score;
-        miamiEastPt = p;
-      }
-    }
+/**
+ * Exact analytic floor height of cpm_garage_v2.glb transformed by SAVED_GARAGE_CONFIG
+ * (center: (-180, 0.24, 189), rotY: PI, scale: 1.15):
+ * - interior `floor` and exterior apron `pad` top sit at local y = 0.0142 -> world y = 0.25633
+ * - outer `asphalt` parking lot sits at local y = 0.0 -> world y = 0.24
+ * Returns null outside the garage pad footprint.
+ */
+export function getGaragePadFloorY(x: number, z: number, pad = 0): number | null {
+  const c = SAVED_GARAGE_CONFIG.center;
+  const s = SAVED_GARAGE_CONFIG.scale;
+  // rotY = Math.PI => localX = -(x - c.x) / s, localZ = -(z - c.z) / s
+  const lx = -(x - c.x) / s;
+  const lz = -(z - c.z) / s;
+
+  // Interior floor: x in [-23.088, 23.088], z in [-31.744, -0.496]
+  if (lx >= -23.15 && lx <= 23.15 && lz >= -31.8 && lz <= 0.1) {
+    return c.y + 0.0142 * s;
   }
-  if (!miamiEastPt) return;
-  const linkEnd: [number, number] = [odMapX - 395, nycCenter.z];
-  map.roads.push({
-    p: [
-      [miamiEastPt[0], miamiEastPt[1]],
-      [(miamiEastPt[0] + linkEnd[0]) * 0.5, (miamiEastPt[1] + linkEnd[1]) * 0.5],
-      linkEnd,
-    ],
-    c: 'primary',
-    l: 4,
-    n: 'Miami Beach – Ocean Drive Bridge',
-    _district: 'miami',
-  });
+  // Exterior concrete apron pad: x in [-38.48, 38.48], z in [-0.62, 18.6]
+  if (lx >= -38.55 && lx <= 38.55 && lz >= -0.7 && lz <= 18.65) {
+    return c.y + 0.0142 * s;
+  }
+  // Outer asphalt parking lot: x in [-58, 58], z in [0, 66]
+  const g = SAVED_GARAGE_CONFIG.clearBounds;
+  if (x >= g.minX - pad && x <= g.maxX + pad && z >= g.minZ - pad && z <= g.maxZ + pad) {
+    return c.y;
+  }
+  return null;
 }
+
+const STANDALONE_VANTAGES = [
+  { id: 'garage', label: 'Garage', x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z },
+  { id: 'nyc', label: 'Midtown NYC', x: 0, z: 0 },
+  { id: 'miami', label: 'Miami Beach', x: 0, z: 0 },
+  { id: 'ocean-drive', label: 'Ocean Drive', x: -18, z: 24 },
+];
 
 function polyOverlapsWorldBox(
   pts: Array<[number, number]> | undefined,
@@ -150,7 +156,6 @@ function clearAndConnectGarageZone(
   const g = SAVED_GARAGE_CONFIG.clearBounds;
   const so = SAVED_GARAGE_CONFIG.spawnOutside;
 
-  // Clear buildings across both the cpm_garage pad (including bay approach path) and spawnOutside driveway
   const buildingClearBox = {
     minX: g.minX - 10,
     maxX: g.maxX + 8,
@@ -159,7 +164,6 @@ function clearAndConnectGarageZone(
   };
   map.buildings = map.buildings.filter((b) => !polyOverlapsWorldBox(b?.p, sx, sz, buildingClearBox));
 
-  // Keep green/water/piers off the garage interior & immediate driveway
   const surfaceClearBox = {
     minX: g.minX - 4,
     maxX: g.maxX + 4,
@@ -172,7 +176,6 @@ function clearAndConnectGarageZone(
   map.parking = map.parking.filter((p) => !polyOverlapsWorldBox(p?.p, sx, sz, surfaceClearBox));
   map.plazas = map.plazas.filter((p) => !polyOverlapsWorldBox(p?.p, sx, sz, surfaceClearBox));
 
-  // Keep trees/poles/signals out of the garage building footprint and the car spawn driveway
   const isPropBlocked = (pt: [number, number]): boolean => {
     const wx = pt[0] - sx;
     const wz = pt[1] - sz;
@@ -184,7 +187,6 @@ function clearAndConnectGarageZone(
   map.signals = map.signals.filter((s) => !isPropBlocked(s));
   map.lamps = map.lamps.filter((l) => !isPropBlocked(l));
 
-  // Prevent street asphalt from clipping through the raised cpm_garage floor
   map.roads = map.roads.filter((r) => {
     if (!r?.p || r.p.length < 2) return false;
     let allInside = true;
@@ -199,7 +201,6 @@ function clearAndConnectGarageZone(
     return !allInside;
   });
 
-  // Connect spawnOutside (-179, 62) to the nearest Midtown NYC avenue outside the garage pad
   let nearestPt: [number, number] | null = null;
   let bestDist = Infinity;
   for (const r of map.roads) {
@@ -228,9 +229,8 @@ function clearAndConnectGarageZone(
 }
 
 /**
- * Eliminates floating "standing in the sky" building segments caused by OSM min_height (mh > 0)
- * upper tower parts separating from lower podiums across tile streaming boundaries, and drops
- * unsupported thin floating roof slabs (t === 'roof').
+ * Eliminates floating building segments caused by OSM min_height (mh > 0)
+ * separating from podiums across tile boundaries, and drops thin floating roof slabs.
  */
 function groundFloatingBuildingParts(map: {
   buildings: Array<{ p?: Array<[number, number]>; h?: number; mh?: number; t?: string }>;
@@ -243,11 +243,9 @@ function groundFloatingBuildingParts(map: {
     const h = Number(b.h) || 0;
     const mh = Number(b.mh) || 0;
     if (mh > 0.5) {
-      // Remove thin floating roof slabs/plates without supporting columns
       if (b.t === 'roof' && h - mh <= 3.0) {
         continue;
       }
-      // Ground elevated upper parts down to y = 0 so no building can ever float when tiles stream
       b.mh = 0;
     }
     kept.push(b);
@@ -281,16 +279,92 @@ function buildOceanDriveHotelColliders(odOffsetX: number): Array<{
   return boxes;
 }
 
-function disposeDetachedGroup(group: THREE.Object3D | null | undefined, scene: THREE.Scene): void {
+const MATERIAL_TEX_KEYS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'bumpMap',
+  'alphaMap',
+  'lightMap',
+  'displacementMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'clearcoatNormalMap',
+  'specularMap',
+  'specularColorMap',
+  'transmissionMap',
+  'thicknessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'gradientMap',
+] as const;
+
+function disposeTextureSafe(
+  tex: unknown,
+  disposedTex: Set<THREE.Texture>,
+  sharedEnv: THREE.Texture | null,
+): void {
+  if (!tex || !(tex instanceof THREE.Texture)) return;
+  if (tex === sharedEnv || disposedTex.has(tex)) return;
+  disposedTex.add(tex);
+  try {
+    const img = tex.image as { close?: () => void } | undefined;
+    tex.dispose();
+    if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+      img.close();
+    }
+  } catch {
+    // Ignore already-closed textures
+  }
+}
+
+function disposeMaterialTree(
+  mat: unknown,
+  disposedMat: Set<THREE.Material>,
+  disposedTex: Set<THREE.Texture>,
+  sharedEnv: THREE.Texture | null,
+): void {
+  if (!mat || !(mat instanceof THREE.Material) || disposedMat.has(mat)) return;
+  disposedMat.add(mat);
+  const rec = mat as unknown as Record<string, unknown>;
+  for (const key of MATERIAL_TEX_KEYS) {
+    disposeTextureSafe(rec[key], disposedTex, sharedEnv);
+  }
+  const uniforms = rec.uniforms as Record<string, { value?: unknown }> | undefined;
+  if (uniforms && typeof uniforms === 'object') {
+    for (const u of Object.values(uniforms)) {
+      if (u && u.value) disposeTextureSafe(u.value, disposedTex, sharedEnv);
+    }
+  }
+  try {
+    mat.dispose();
+  } catch {
+    // Ignore
+  }
+}
+
+function disposeDetachedGroup(
+  group: THREE.Object3D | null | undefined,
+  parent: THREE.Object3D,
+  sharedEnv: THREE.Texture | null,
+  disposedTex: Set<THREE.Texture>,
+  disposedMat: Set<THREE.Material>,
+): void {
   if (!group) return;
-  scene.remove(group);
+  parent.remove(group);
   const disposedGeo = new Set<THREE.BufferGeometry>();
-  const disposedMat = new Set<THREE.Material>();
   group.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry && !disposedGeo.has(mesh.geometry)) {
       disposedGeo.add(mesh.geometry);
-      mesh.geometry.dispose();
+      try {
+        mesh.geometry.dispose();
+      } catch {
+        // Ignore
+      }
     }
     const mats = mesh.material
       ? Array.isArray(mesh.material)
@@ -298,12 +372,61 @@ function disposeDetachedGroup(group: THREE.Object3D | null | undefined, scene: T
         : [mesh.material]
       : [];
     for (const m of mats) {
-      if (m && !disposedMat.has(m)) {
-        disposedMat.add(m);
-        m.dispose();
-      }
+      disposeMaterialTree(m, disposedMat, disposedTex, sharedEnv);
     }
   });
+}
+
+function disposeNestedTextures(
+  obj: unknown,
+  disposedTex: Set<THREE.Texture>,
+  sharedEnv: THREE.Texture | null,
+  visited: Set<unknown>,
+  depth = 0,
+): void {
+  if (!obj || typeof obj !== 'object' || depth > 4 || visited.has(obj)) return;
+  visited.add(obj);
+  if (obj instanceof THREE.Texture) {
+    disposeTextureSafe(obj, disposedTex, sharedEnv);
+    return;
+  }
+  if (Array.isArray(obj)) {
+    for (const item of obj) disposeNestedTextures(item, disposedTex, sharedEnv, visited, depth + 1);
+    return;
+  }
+  for (const val of Object.values(obj as Record<string, unknown>)) {
+    disposeNestedTextures(val, disposedTex, sharedEnv, visited, depth + 1);
+  }
+}
+
+function pushCircleOutAabb(
+  cx: number,
+  cz: number,
+  r: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): [number, number] {
+  const qx = Math.max(minX, Math.min(maxX, cx));
+  const qz = Math.max(minZ, Math.min(maxZ, cz));
+  const dx = cx - qx;
+  const dz = cz - qz;
+  const dSq = dx * dx + dz * dz;
+  if (dSq >= r * r) return [cx, cz];
+  if (dSq > 1e-6) {
+    const d = Math.sqrt(dSq);
+    return [qx + (dx / d) * r, qz + (dz / d) * r];
+  }
+  const penL = cx - minX;
+  const penR = maxX - cx;
+  const penT = cz - minZ;
+  const penB = maxZ - cz;
+  const m = Math.min(penL, penR, penT, penB);
+  if (m === penL) return [minX - r, cz];
+  if (m === penR) return [maxX + r, cz];
+  if (m === penT) return [cx, minZ - r];
+  return [cx, maxZ + r];
 }
 
 export async function mountAllWorld(options: {
@@ -315,6 +438,7 @@ export async function mountAllWorld(options: {
   isMobile: boolean;
   isSoftwareGl: boolean;
   initialTimeOfDay: number;
+  cityId?: CityId;
   onProgress?: (fraction: number, label?: string) => void;
 }): Promise<AllWorldHandle> {
   const {
@@ -326,77 +450,170 @@ export async function mountAllWorld(options: {
     isMobile,
     isSoftwareGl,
     initialTimeOfDay,
+    cityId = 'garage',
     onProgress,
   } = options;
   const desk = !isMobile && !isIOS && !isSoftwareGl;
 
-  // Preserve OpenWorldEngine's authoritative fog, environment, and lights before MapWorld builds
+  // Preserve OpenWorldEngine's authoritative fog and environment
   const prevFog = scene.fog;
   const prevEnv = scene.environment;
   const prevEnvIntensity = scene.environmentIntensity;
 
+  const worldContainer = new THREE.Group();
+  worldContainer.name = `AllWorldContainer_${cityId}`;
+  scene.add(worldContainer);
+
+  // =========================================================================
+  // 1. Standalone Ocean Drive (zero MapWorld, zero NYC/Miami)
+  // =========================================================================
+  if (cityId === 'ocean-drive') {
+    const odOffsetX = 0;
+    const carsPreload = desk
+      ? Promise.race([
+          preloadCars(),
+          new Promise<unknown[]>((resolve) => setTimeout(() => resolve([]), 1800)),
+        ])
+      : Promise.resolve([]);
+
+    const oceanDrive = await loadOceanDriveDistrict({
+      scene,
+      renderer,
+      offsetX: odOffsetX,
+      carsPreload,
+      skipCars: !desk,
+      onProgress: (f: number) => onProgress?.(0.05 + f * 0.9, 'Building Ocean Drive'),
+    });
+
+    scene.fog = prevFog;
+    scene.environment = prevEnv;
+    scene.environmentIntensity = prevEnvIntensity;
+
+    if (oceanDrive.root) worldContainer.add(oceanDrive.root);
+    worldContainer.visible = true;
+    oceanDrive.update(0.016, 0, camera);
+    onProgress?.(1, 'Ocean Drive ready');
+
+    const odHotelBoxes = buildOceanDriveHotelColliders(odOffsetX);
+
+    const groundAt = (x: number, z: number): number | null => {
+      if (!isInsideAllWorldFootprint(x, z)) return null;
+      const h = oceanDrive.getMinHeightAt(x, z);
+      return Number.isFinite(h) && h > -50 ? h : 0;
+    };
+
+    const surfaceAt = (x: number, z: number): AllWorldSurfaceTag | null => {
+      if (!isInsideAllWorldFootprint(x, z)) return null;
+      const h = oceanDrive.getMinHeightAt(x, z);
+      if (Number.isFinite(h) && h < -0.55) return 'water';
+      if (x > 12) return 'gravel';
+      return 'road';
+    };
+
+    const resolveCircle = (x: number, z: number, r: number): [number, number] => {
+      let cx = x;
+      let cz = z;
+      for (let iter = 0; iter < 2; iter++) {
+        for (let i = 0; i < odHotelBoxes.length; i++) {
+          const hb = odHotelBoxes[i];
+          if (cx + r < hb.minX || cx - r > hb.maxX || cz + r < hb.minZ || cz - r > hb.maxZ) {
+            continue;
+          }
+          [cx, cz] = pushCircleOutAabb(cx, cz, r, hb.minX, hb.maxX, hb.minZ, hb.maxZ);
+        }
+      }
+      return [cx, cz];
+    };
+
+    return {
+      cityId,
+      getSpawnPoint: () => ({ x: -18, z: 24, yaw: 0 }),
+      groundAt,
+      surfaceAt,
+      resolveCircle,
+      describeLocation: () => 'Ocean Drive',
+      syncTimeOfDay: () => {},
+      setSize: () => {},
+      setVisible: (visible: boolean) => {
+        worldContainer.visible = visible;
+      },
+      update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
+        oceanDrive.update(dt, elapsed, cam);
+      },
+      getMinimapSnapshot: () => ({
+        cityId,
+        roads: (oceanDrive.roads || []) as [number, number][][],
+        roadClasses: oceanDrive.roadClasses || [],
+        buildings: [],
+        land: [],
+        parks: [],
+        bounds: { ...oceanDrive.bounds },
+        landmarks: oceanDrive.landmarks || [],
+        oceanDriveOffsetX: odOffsetX,
+        miamiStartX: Infinity,
+        districtVantages: STANDALONE_VANTAGES,
+      }),
+      dispose: () => {
+        const disposedTex = new Set<THREE.Texture>();
+        const disposedMat = new Set<THREE.Material>();
+        const sharedEnv = scene.environment ?? prevEnv;
+        disposeDetachedGroup(oceanDrive.root, worldContainer, sharedEnv, disposedTex, disposedMat);
+        scene.remove(worldContainer);
+      },
+    };
+  }
+
+  // =========================================================================
+  // 2. Standalone MapWorld city: NYC (+ Garage) OR Miami Beach
+  // =========================================================================
+  const hasGarage = cityId === 'garage' || cityId === 'nyc';
   const base = (import.meta.env?.BASE_URL || '/').replace(/\/?$/, '/');
   TextureSets.configure({
     base: `${base}nyc/textures-512/`,
     manifestIds: true,
     basisPath: `${base}miami/basis/`,
     proceduralWorkers: false,
-    ...(desk ? { maxAnisotropy: Math.min(8, maxAnisotropy) } : {}),
+    ...(desk ? { maxAnisotropy: Math.min(8, maxAnisotropy) } : { maxAnisotropy: 1 }),
   });
 
-  const carsPreload = Promise.race([
-    preloadCars(),
-    new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 1800)),
-  ]);
+  const cityEntry =
+    cityId === 'miami'
+      ? { id: 'miami', name: 'Miami Beach', url: `${base}miami/map/city.json`, prepare: prepareMiamiData }
+      : { id: 'nyc', name: 'Midtown NYC', url: `${base}nyc/map/city.json` };
 
-  const mergedRaw = await loadAndMergeCities(
-    [
-      { id: 'nyc', name: 'Midtown NYC', url: `${base}nyc/map/city.json` },
-      { id: 'miami', name: 'Miami Beach', url: `${base}miami/map/city.json`, prepare: prepareMiamiData },
-    ],
-    (f: number) => onProgress?.(f * 0.18, 'Loading city maps'),
+  const mergedRaw = await loadAndMergeCities([cityEntry], (f: number) =>
+    onProgress?.(f * 0.22, `Loading ${cityEntry.name}`),
   );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const map = mergedRaw.map as any;
   const districts = mergedRaw.districts;
   const landmarks = mergedRaw.landmarks;
 
-  const nycDistrict = districts.find((d: { id: string }) => d.id === 'nyc') || districts[0];
-  const miamiDistrict = districts.find((d: { id: string }) => d.id === 'miami');
-  const nycCenter = nycDistrict ? nycDistrict.center : { x: 0, z: 0 };
-  const miamiWorldMaxX = miamiDistrict
-    ? miamiDistrict.bounds.maxX - nycCenter.x
-    : map.bounds.maxX - nycCenter.x;
-  const odOffsetX = Math.round(miamiWorldMaxX + 460);
+  const activeDistrict = districts[0];
+  const districtCenter = activeDistrict ? activeDistrict.center : { x: 0, z: 0 };
 
-  clearAndConnectGarageZone(map, nycCenter);
+  if (hasGarage) {
+    clearAndConnectGarageZone(map, districtCenter);
+  }
   groundFloatingBuildingParts(map);
-  appendOceanDriveBridge(map, nycCenter, miamiDistrict, odOffsetX);
 
-  const miamiRoads = new Set<string>(
-    (map.roads as Array<{ _district?: string; n?: string }>)
-      .filter((r) => r._district === 'miami' && r.n)
-      .map((r) => r.n as string),
-  );
+  const miamiRoads =
+    cityId === 'miami'
+      ? new Set<string>(
+          (map.roads as Array<{ n?: string }>).filter((r) => r.n).map((r) => r.n as string),
+        )
+      : new Set<string>();
 
-  // Use single-cascade PCF in MapWorld's internal Atmosphere so OpenWorldEngine's shaders/cascades remain untouched,
-  // and immediately detach MapWorld's own sky/sun/hemi after load.
   const world = new MapWorld({
     scene,
     renderer,
     data: { map, farlandUrl: false },
     terrain: false,
     filler: false,
+    skipAtmosphere: true,
     timeOfDay: initialTimeOfDay,
-    atmosphere: {
-      camera,
-      shadows: { cascades: 1, kernel: 'pcf', singleMapSize: 512 },
-      maxCasterHeight: 420,
-      flare: false,
-    },
-    spawn: nycDistrict
-      ? { at: { x: nycDistrict.center.x, z: nycDistrict.center.z, heading: 0 } }
-      : undefined,
+    atmosphere: { camera },
+    spawn: { at: { x: districtCenter.x, z: districtCenter.z, heading: 0 } },
     buildings: {
       style: {
         oldProb: () => 0.35,
@@ -426,123 +643,57 @@ export async function mountAllWorld(options: {
       : undefined,
     traffic: false,
     streaming: {
-      radius: desk ? 620 : 380,
-      spawnRadius: desk ? 260 : 160,
+      radius: desk ? 600 : 340,
+      spawnRadius: desk ? 240 : 150,
       fillerRadius: 0,
-      keep: desk ? 220 : 140,
-      maxReach: desk ? 300 : 160,
-      openRadius: desk ? 260 : 140,
+      keep: desk ? 200 : 120,
+      maxReach: desk ? 280 : 140,
+      openRadius: desk ? 240 : 120,
       altitudeScale: 3,
-      detailMargin: desk ? 48 : 24,
-      detailKeep: desk ? 36 : 20,
+      detailMargin: desk ? 44 : 20,
+      detailKeep: desk ? 32 : 16,
       budgetMs: 1.5,
       maxConcurrent: 1,
-      uploadBytesPerFrame: 2.5e6,
+      uploadBytesPerFrame: 2.0e6,
     },
     lights: { clustered: false },
     physics: false,
     pbrSize: desk ? 256 : 128,
   });
 
-  await world.load((f: number) => onProgress?.(0.18 + f * 0.48, 'Building Open World cities'));
+  await world.load((f: number) => onProgress?.(0.22 + f * 0.72, `Building ${cityEntry.name}`));
 
-  // Detach MapWorld's internal sky dome, lights, and PMREM so OpenWorldEngine remains sole atmosphere authority
-  const stripMapWorldAtmosphere = () => {
-    const atmo = world.atmo as {
-      sky?: THREE.Object3D;
-      hemi?: THREE.Object3D;
-      sun?: THREE.Object3D & { target?: THREE.Object3D };
-      cascadeLights?: Array<THREE.Object3D & { target?: THREE.Object3D }>;
-      pmrem?: { dispose?: () => void } | null;
-      envRT?: { dispose?: () => void } | null;
-      skyCubeRT?: { dispose?: () => void } | null;
-      cloudAtlas?: { texture?: THREE.Texture } | null;
-      camera?: THREE.Camera | null;
-    } | null;
-    if (atmo) {
-      if (atmo.sky) scene.remove(atmo.sky);
-      if (atmo.hemi) scene.remove(atmo.hemi);
-      if (atmo.sun) {
-        scene.remove(atmo.sun);
-        if (atmo.sun.target) scene.remove(atmo.sun.target);
-      }
-      if (Array.isArray(atmo.cascadeLights)) {
-        for (const cl of atmo.cascadeLights) {
-          scene.remove(cl);
-          if (cl.target) scene.remove(cl.target);
-        }
-      }
-      atmo.envRT?.dispose?.();
-      atmo.envRT = null;
-      atmo.skyCubeRT?.dispose?.();
-      atmo.skyCubeRT = null;
-      atmo.pmrem?.dispose?.();
-      atmo.pmrem = null;
-      atmo.camera = camera;
-    }
-    scene.fog = prevFog;
-    scene.environment = prevEnv;
-    scene.environmentIntensity = prevEnvIntensity;
-  };
-  stripMapWorldAtmosphere();
+  scene.fog = prevFog;
+  scene.environment = prevEnv;
+  scene.environmentIntensity = prevEnvIntensity;
 
   if (typeof world.trimMemory === 'function') {
     world.trimMemory(renderer);
   }
 
-  // Clip MapWorld bay water east of Biscayne Bay so Ocean Drive's Atlantic sea and white sand beach render cleanly
-  if (world.mat?.water) {
-    const prevCompile = world.mat.water.onBeforeCompile;
-    const prevKey = world.mat.water.customProgramCacheKey;
-    const uOdCutX = { value: odOffsetX - 404 };
-    world.mat.water.onBeforeCompile = (sh: THREE.WebGLProgramParametersWithUniforms, r: THREE.WebGLRenderer) => {
-      prevCompile?.(sh, r);
-      sh.uniforms.uOdCutX = uOdCutX;
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uOdCutX;')
-        .replace(
-          '#include <clipping_planes_fragment>',
-          '#include <clipping_planes_fragment>\nif (vWPos.x > uOdCutX && abs(vWPos.z) < 2800.0) discard;',
-        );
-    };
-    world.mat.water.customProgramCacheKey = () => `${prevKey ? prevKey() : 'bay'}-odcut`;
-    world.mat.water.needsUpdate = true;
-  }
-
-  const oceanDrive = await loadOceanDriveDistrict({
-    scene,
-    renderer,
-    offsetX: odOffsetX,
-    carsPreload,
-    onProgress: (f: number) => onProgress?.(0.66 + f * 0.28, 'Building Ocean Drive district'),
-  });
-
-  // Ensure scene fog & env remain clean after Ocean Drive build
-  stripMapWorldAtmosphere();
-
   const worldOffsetX = world.offset?.x ?? 0;
   const worldOffsetZ = world.offset?.z ?? 0;
 
-  const worldContainer = new THREE.Group();
-  worldContainer.name = 'AllWorldContainer';
-  scene.add(worldContainer);
-
   if (world.group) worldContainer.add(world.group);
-  if (oceanDrive.root) worldContainer.add(oceanDrive.root);
-
-  // Fully visible environment and houses from All-.git
   worldContainer.visible = true;
 
-  // Initial warm tick centered at garage/Midtown NYC
-  world.update(0.016, new THREE.Vector3(-180, 12, 120));
-  oceanDrive.update(0.016, 0, camera);
-  onProgress?.(1, 'World ready');
+  const mapSpawn = typeof world.getSpawn === 'function' ? world.getSpawn() : null;
+  const spawnPoint =
+    cityId === 'garage'
+      ? { x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 }
+      : {
+          x: mapSpawn?.position?.x ?? 0,
+          z: mapSpawn?.position?.z ?? 0,
+          yaw: mapSpawn && Number.isFinite(mapSpawn.headingRad) ? mapSpawn.headingRad : 0,
+        };
 
-  const odHotelBoxes = buildOceanDriveHotelColliders(odOffsetX);
-  const miamiWorldMinX = miamiDistrict ? miamiDistrict.bounds.minX - worldOffsetX : 800;
-  const odWorldMinX = odOffsetX - 420;
+  // Warm tick at the actual spawn point so nearby buildings/roads stream immediately
+  world.update(0.016, new THREE.Vector3(spawnPoint.x, 12, spawnPoint.z));
+  onProgress?.(1, `${cityEntry.name} ready`);
+
   const gBounds = SAVED_GARAGE_CONFIG.clearBounds;
   const isInsideCpmPad = (x: number, z: number, pad = 2) =>
+    hasGarage &&
     x >= gBounds.minX - pad &&
     x <= gBounds.maxX + pad &&
     z >= gBounds.minZ - pad &&
@@ -562,29 +713,18 @@ export async function mountAllWorld(options: {
 
   const groundAt = (x: number, z: number, hintY?: number): number | null => {
     if (!isInsideAllWorldFootprint(x, z)) return null;
-    if (isInsideCpmPad(x, z, 2)) {
-      return SAVED_GARAGE_CONFIG.center.y;
+    if (hasGarage) {
+      const garageY = getGaragePadFloorY(x, z, 2);
+      if (garageY !== null) return garageY;
     }
-    const odMinH = oceanDrive.getMinHeightAt(x, z);
-    if (x >= odWorldMinX && Number.isFinite(odMinH) && odMinH > -50) {
-      return odMinH;
-    }
-    const mwH = world.getGroundHeight(x, z, hintY);
-    if (Number.isFinite(odMinH) && odMinH > mwH) {
-      return odMinH;
-    }
+    // Pass step = 0.45 so overhead bridges/ramps do not yank cars upward
+    const mwH = world.getGroundHeight(x, z, hintY, 0.45);
     return Number.isFinite(mwH) ? mwH : 0;
   };
 
   const surfaceAt = (x: number, z: number, hintY?: number): AllWorldSurfaceTag | null => {
     if (!isInsideAllWorldFootprint(x, z)) return null;
     if (isInsideCpmPad(x, z, 14)) return 'road';
-    const odH = oceanDrive.getMinHeightAt(x, z);
-    if (x >= odWorldMinX && Number.isFinite(odH) && odH > -50) {
-      if (odH < -0.55) return 'water';
-      if (x - odOffsetX > 12) return 'gravel';
-      return 'road';
-    }
     world.surfaceAt(x, z, scratchSurface);
     const t = scratchSurface.tag;
     if (t === 'asphalt') return 'road';
@@ -596,39 +736,8 @@ export async function mountAllWorld(options: {
     return 'gravel';
   };
 
-  const pushCircleOutAabb = (
-    cx: number,
-    cz: number,
-    r: number,
-    minX: number,
-    maxX: number,
-    minZ: number,
-    maxZ: number,
-  ): [number, number] => {
-    const qx = Math.max(minX, Math.min(maxX, cx));
-    const qz = Math.max(minZ, Math.min(maxZ, cz));
-    const dx = cx - qx;
-    const dz = cz - qz;
-    const dSq = dx * dx + dz * dz;
-    if (dSq >= r * r) return [cx, cz];
-    if (dSq > 1e-6) {
-      const d = Math.sqrt(dSq);
-      return [qx + (dx / d) * r, qz + (dz / d) * r];
-    }
-    // Circle center sits inside the AABB: push toward closest edge
-    const penL = cx - minX;
-    const penR = maxX - cx;
-    const penT = cz - minZ;
-    const penB = maxZ - cz;
-    const m = Math.min(penL, penR, penT, penB);
-    if (m === penL) return [minX - r, cz];
-    if (m === penR) return [maxX + r, cz];
-    if (m === penT) return [cx, minZ - r];
-    return [cx, maxZ + r];
-  };
-
   const resolveCircle = (x: number, z: number, r: number): [number, number] => {
-    if (!isInsideAllWorldFootprint(x, z)) return [x, z];
+    if (!isInsideAllWorldFootprint(x, z) || !world.colliders) return [x, z];
     let cx = x;
     let cz = z;
     if (isInsideCpmPad(cx, cz, 4)) return [cx, cz];
@@ -639,8 +748,8 @@ export async function mountAllWorld(options: {
       for (let i = 0; i < hits.length; i++) {
         const b = hits[i];
         if (!b || b.maxY <= 0.4) continue;
-        // Never collide with anything clipped inside the garage clear pad
         if (
+          hasGarage &&
           b.maxX >= gBounds.minX &&
           b.minX <= gBounds.maxX &&
           b.maxZ >= gBounds.minZ &&
@@ -650,43 +759,20 @@ export async function mountAllWorld(options: {
         }
         [cx, cz] = pushCircleOutAabb(cx, cz, r, b.minX, b.maxX, b.minZ, b.maxZ);
       }
-      if (cx >= odWorldMinX) {
-        for (let i = 0; i < odHotelBoxes.length; i++) {
-          const hb = odHotelBoxes[i];
-          if (
-            cx + r < hb.minX ||
-            cx - r > hb.maxX ||
-            cz + r < hb.minZ ||
-            cz - r > hb.maxZ
-          ) {
-            continue;
-          }
-          [cx, cz] = pushCircleOutAabb(cx, cz, r, hb.minX, hb.maxX, hb.minZ, hb.maxZ);
-        }
-      }
     }
     return [cx, cz];
   };
 
   const describeLocation = (x: number, z: number): string => {
     if (isInsideCpmPad(x, z, 10)) return 'Garage · Midtown NYC';
-    if (x >= odWorldMinX) return 'Ocean Drive';
-    if (x >= miamiWorldMinX) return 'Miami Beach';
+    if (cityId === 'miami') return 'Miami Beach';
     if (isInsideAllWorldFootprint(x, z)) return 'Midtown NYC';
     return 'Open Ocean';
   };
 
   const minimapRaw = world.getMinimapData();
-  const mergedRoads: Array<Array<[number, number]>> = [
-    ...(minimapRaw.roads || []),
-    ...(oceanDrive.roads || []),
-  ];
-  const mergedClasses: string[] = [
-    ...(minimapRaw.roadClasses || []),
-    ...(oceanDrive.roadClasses || []),
-  ];
-  const worldLandmarks: AllWorldLandmark[] = [
-    ...landmarks.map((lm: { name: string; x: number; z: number; h?: number; color: string; group: string; district: string }) => ({
+  const worldLandmarks: AllWorldLandmark[] = landmarks.map(
+    (lm: { name: string; x: number; z: number; h?: number; color: string; group: string; district: string }) => ({
       name: lm.name,
       x: lm.x - worldOffsetX,
       z: lm.z - worldOffsetZ,
@@ -694,27 +780,12 @@ export async function mountAllWorld(options: {
       color: lm.color,
       group: lm.group,
       district: lm.district,
-    })),
-    ...(oceanDrive.landmarks || []),
-  ];
-
-  const miamiCx = miamiDistrict ? miamiDistrict.center.x - worldOffsetX : 2050;
-  const miamiCz = miamiDistrict ? miamiDistrict.center.z - worldOffsetZ : 0;
-  const districtVantages = [
-    { id: 'garage', label: 'Garage', x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z },
-    { id: 'nyc', label: 'Midtown NYC', x: 0, z: 0 },
-    { id: 'miami', label: 'Miami Beach', x: miamiCx, z: miamiCz },
-    { id: 'ocean-drive', label: 'Ocean Drive', x: odOffsetX - 6, z: 24 },
-  ];
-
-  const combinedBounds = {
-    minX: Math.min(minimapRaw.bounds.minX, oceanDrive.bounds.minX),
-    maxX: Math.max(minimapRaw.bounds.maxX, oceanDrive.bounds.maxX),
-    minZ: Math.min(minimapRaw.bounds.minZ, oceanDrive.bounds.minZ),
-    maxZ: Math.max(minimapRaw.bounds.maxZ, oceanDrive.bounds.maxZ),
-  };
+    }),
+  );
 
   return {
+    cityId,
+    getSpawnPoint: () => ({ ...spawnPoint }),
     groundAt,
     surfaceAt,
     resolveCircle,
@@ -724,13 +795,7 @@ export async function mountAllWorld(options: {
       const diff = Math.abs(normalized - lastSyncedTime);
       if (diff < 0.25 || diff > 23.75) return;
       lastSyncedTime = normalized;
-      const liveFog = scene.fog;
-      const liveEnv = scene.environment;
-      const liveEnvIntensity = scene.environmentIntensity;
       world.setTimeOfDay(normalized);
-      scene.fog = liveFog;
-      scene.environment = liveEnv;
-      scene.environmentIntensity = liveEnvIntensity;
     },
     setSize: (width: number, height: number, pixelRatio: number) => {
       world.setSize(width, height, pixelRatio);
@@ -738,33 +803,38 @@ export async function mountAllWorld(options: {
     setVisible: (visible: boolean) => {
       worldContainer.visible = visible;
     },
-    update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
+    update: (dt: number, _elapsed: number, cam: THREE.Camera | null) => {
       const camPos = cam ? cam.position : null;
-      const liveFog = scene.fog;
       world.update(dt, camPos);
-      if (camPos && camPos.x >= odOffsetX - 2000) {
-        oceanDrive.update(dt, elapsed, cam);
-      }
-      scene.fog = liveFog;
     },
     getMinimapSnapshot: () => ({
-      roads: mergedRoads,
-      roadClasses: mergedClasses,
+      cityId,
+      roads: minimapRaw.roads || [],
+      roadClasses: minimapRaw.roadClasses || [],
       buildings: minimapRaw.buildings || [],
       land: minimapRaw.land || [],
       parks: minimapRaw.parks || [],
-      bounds: combinedBounds,
+      bounds: { ...minimapRaw.bounds },
       landmarks: worldLandmarks,
-      oceanDriveOffsetX: odOffsetX,
-      miamiStartX: miamiWorldMinX,
-      districtVantages,
+      oceanDriveOffsetX: NaN,
+      miamiStartX: cityId === 'miami' ? -Infinity : Infinity,
+      districtVantages: STANDALONE_VANTAGES,
     }),
     dispose: () => {
+      const disposedTex = new Set<THREE.Texture>();
+      const disposedMat = new Set<THREE.Material>();
+      const sharedEnv = scene.environment ?? prevEnv;
+      disposeDetachedGroup(world.group, worldContainer, sharedEnv, disposedTex, disposedMat);
       scene.remove(worldContainer);
-      disposeDetachedGroup(world.group, worldContainer as unknown as THREE.Scene);
-      disposeDetachedGroup(oceanDrive.root, worldContainer as unknown as THREE.Scene);
-      world.tex?.facade?.albedo?.dispose?.();
-      world.tex?.facade?.data?.dispose?.();
+      if (world.mat && typeof world.mat === 'object') {
+        for (const m of Object.values(world.mat)) {
+          disposeMaterialTree(m, disposedMat, disposedTex, sharedEnv);
+        }
+      }
+      disposeNestedTextures(world.tex, disposedTex, sharedEnv, new Set());
+      if (typeof world.dispose === 'function') {
+        world.dispose();
+      }
     },
   };
 }

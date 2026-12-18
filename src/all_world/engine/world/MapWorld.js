@@ -128,6 +128,7 @@ export class MapWorld {
    * @param {boolean} [o.terrain=true]  false = flat ground
    * @param {object} [o.procedural]  generateProceduralCity names ({ waterfrontName, center })
    * @param {object} [o.atmosphere]  render/Atmosphere.js options (sun model, looks, shadows, ...)
+   * @param {boolean} [o.skipAtmosphere=false]  skip Atmosphere sky/shadow/PMREM creation and use a lightweight stub
    * @param {number|string} [o.timeOfDay='golden']  hours 0..24 or a TIME_PRESETS name
    * @param {number} [o.waterLevel=-0.6]  flat water plane height (m); land never dips below 0
    * @param {number} [o.pbrSize=1024]  PBR texture-set resolution
@@ -238,8 +239,41 @@ export class MapWorld {
     await tick();
 
     P(0.06, 'Sky and lighting');
-    this.atmo = new Atmosphere({ ...(o.atmosphere || {}), scene: this.scene, renderer: this.renderer, timeOfDay: o.timeOfDay ?? (o.atmosphere && o.atmosphere.timeOfDay) ?? 'golden', build: false });
-    this.atmo.build();
+    if (o.skipAtmosphere) {
+      const initT = o.timeOfDay ?? (o.atmosphere && o.atmosphere.timeOfDay) ?? 'golden';
+      const resolveH = (v) => (typeof v === 'number' ? v : (TIME_PRESETS[v] ?? 12.5));
+      const stub = {
+        hours: 12.5,
+        darkness: 0,
+        windowGlow: 0,
+        version: 1,
+        maxBuildingHeight: 200,
+        sunDir: new THREE.Vector3(0.45, 0.82, 0.35).normalize(),
+        sunColor: new THREE.Color(0xfff4e0),
+        camera: (o.atmosphere && o.atmosphere.camera) || null,
+        fog: this.scene.fog || null,
+        timePresets: TIME_PRESETS,
+        setTime(h) {
+          const hr = ((resolveH(h) % 24) + 24) % 24;
+          this.hours = hr;
+          const elev = Math.sin(((hr - 6) / 12) * Math.PI);
+          this.darkness = clamp(1 - Math.max(0, elev) * 1.4, 0, 1);
+          this.windowGlow = clamp((this.darkness - 0.15) * 1.35, 0, 1);
+          const az = ((hr - 12) / 12) * Math.PI * 0.85;
+          const ey = clamp(elev, 0.08, 0.96);
+          const er = Math.sqrt(Math.max(0.01, 1 - ey * ey));
+          this.sunDir.set(Math.sin(az) * er, ey, Math.cos(az) * er).normalize();
+          this.version++;
+        },
+        update() {},
+        dispose() {},
+      };
+      stub.setTime(initT);
+      this.atmo = stub;
+    } else {
+      this.atmo = new Atmosphere({ ...(o.atmosphere || {}), scene: this.scene, renderer: this.renderer, timeOfDay: o.timeOfDay ?? (o.atmosphere && o.atmosphere.timeOfDay) ?? 'golden', build: false });
+      this.atmo.build();
+    }
     await tick();
 
     P(0.12, 'Textures');
@@ -1324,5 +1358,35 @@ diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix
   get sunDirection() {
     if (!this.atmo) return this._sunOut.set(0, 1, 0);
     return this._sunOut.copy(this.atmo.sunDir);
+  }
+
+  dispose() {
+    this.loaded = false;
+    try {
+      if (this.streamer && Array.isArray(this.streamer.tiles)) {
+        for (const t of this.streamer.tiles) {
+          if (t.task && typeof this.streamer._cancel === 'function') this.streamer._cancel(t);
+          if (t.level > 0 && typeof t.dispose === 'function') t.dispose();
+          t.level = 0;
+          t.bytes = 0;
+        }
+        this.streamer.tiles.length = 0;
+        if (Array.isArray(this.streamer.layers)) this.streamer.layers.length = 0;
+      }
+      this.streamer?.dispose?.();
+      this.streamer?.clear?.();
+    } catch { /* ignore */ }
+    try { releaseTileBuffers(); } catch { /* ignore */ }
+    try { this.atmo?.dispose?.(); } catch { /* ignore */ }
+    try { this.traffic?.dispose?.(); } catch { /* ignore */ }
+    try { this.clustered?.dispose?.(); } catch { /* ignore */ }
+    this.streamer = null;
+    this.data = null;
+    this.raster = null;
+    this.net = null;
+    this.colliders = null;
+    this.deckHash = null;
+    this.surface = null;
+    this.terrain = null;
   }
 }

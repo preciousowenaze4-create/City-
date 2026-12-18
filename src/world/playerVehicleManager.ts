@@ -201,6 +201,8 @@ export interface WheelRigUnit {
   localFwdAxis?: THREE.Vector3;
   localSpinAxis?: THREE.Vector3;
   extraSpinTargets?: ExtraSpinTarget[];
+  halfWidth?: number;
+  restBottomOffset?: number;
 }
 
 export interface ChassisDynamicsInput {
@@ -335,8 +337,103 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   return promise;
 }
 
-export function evictVehicleGltfCache(url: string): void {
+const VEHICLE_TEX_SLOTS = [
+  'map',
+  'emissiveMap',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'bumpMap',
+  'alphaMap',
+  'lightMap',
+  'displacementMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'clearcoatNormalMap',
+  'specularMap',
+  'specularColorMap',
+  'transmissionMap',
+  'thicknessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+] as const;
+
+function disposeGltfResources(gltf: GLTF): void {
+  const disposedGeo = new Set<THREE.BufferGeometry>();
+  const disposedMat = new Set<THREE.Material>();
+  const disposedTex = new Set<THREE.Texture>();
+  const roots = gltf.scenes && gltf.scenes.length > 0 ? gltf.scenes : [gltf.scene];
+  for (const r of roots) {
+    if (!r) continue;
+    r.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !disposedGeo.has(mesh.geometry)) {
+        disposedGeo.add(mesh.geometry);
+        try {
+          mesh.geometry.dispose();
+        } catch {
+          // Ignore
+        }
+      }
+      const mats = mesh.material
+        ? Array.isArray(mesh.material)
+          ? mesh.material
+          : [mesh.material]
+        : [];
+      for (const m of mats) {
+        if (!m || disposedMat.has(m)) continue;
+        disposedMat.add(m);
+        const rec = m as unknown as Record<string, unknown>;
+        for (const slot of VEHICLE_TEX_SLOTS) {
+          const tex = rec[slot];
+          if (tex && tex instanceof THREE.Texture && !disposedTex.has(tex)) {
+            disposedTex.add(tex);
+            const img = tex.image as { close?: () => void } | undefined;
+            try {
+              tex.dispose();
+              if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+                img.close();
+              }
+            } catch {
+              // Ignore
+            }
+          }
+        }
+        try {
+          m.dispose();
+        } catch {
+          // Ignore
+        }
+      }
+    });
+  }
+}
+
+export function evictVehicleGltfCache(url: string, disposeResources = true): void {
+  const existing = cachedGltfPromises.get(url);
+  if (!existing) return;
   cachedGltfPromises.delete(url);
+  if (disposeResources) {
+    void existing
+      .then((gltf) => {
+        // Only dispose if the exact same promise was not re-inserted
+        if (cachedGltfPromises.get(url) !== existing) {
+          disposeGltfResources(gltf);
+        }
+      })
+      .catch(() => {
+        // Ignore rejected loads
+      });
+  }
+}
+
+export function clearAllVehicleGltfCache(keepUrl?: string | null): void {
+  const urls = Array.from(cachedGltfPromises.keys());
+  for (const url of urls) {
+    if (keepUrl && url === keepUrl) continue;
+    evictVehicleGltfCache(url, true);
+  }
 }
 
 /**
@@ -464,13 +561,61 @@ export function sanitizeVehicleMaterial(
       : Math.max(Math.min(std.envMapIntensity || 1.2, 1.55), 1.35);
   }
   const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
-  const maxTexDim = isMobile ? 256 : 512;
-  const texList = [std.map, std.emissiveMap, std.normalMap, std.roughnessMap];
-  for (let i = 0; i < texList.length; i++) {
-    const tex = texList[i];
-    if (tex) {
+  const maxColorDim = isMobile ? 256 : 512;
+  const maxSecondaryDim = isMobile ? 128 : 256;
+  const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
+
+  if (isMobile) {
+    const stripSlots = [
+      'normalMap',
+      'bumpMap',
+      'aoMap',
+      'clearcoatMap',
+      'clearcoatRoughnessMap',
+      'clearcoatNormalMap',
+      'specularColorMap',
+      'transmissionMap',
+      'thicknessMap',
+      'sheenColorMap',
+      'sheenRoughnessMap',
+    ] as const;
+    let stripped = false;
+    for (const slot of stripSlots) {
+      if (rec[slot]) {
+        rec[slot] = null;
+        stripped = true;
+      }
+    }
+    if (stripped) {
+      mat.needsUpdate = true;
+    }
+  }
+
+  for (const slot of ['map', 'emissiveMap'] as const) {
+    const tex = rec[slot];
+    if (tex && tex instanceof THREE.Texture) {
       tex.anisotropy = texAniso;
-      downscaleVehicleTextureIfOversized(tex, maxTexDim);
+      downscaleVehicleTextureIfOversized(tex, maxColorDim);
+    }
+  }
+  for (const slot of [
+    'roughnessMap',
+    'metalnessMap',
+    'alphaMap',
+    'specularMap',
+    'normalMap',
+    'bumpMap',
+    'aoMap',
+    'clearcoatMap',
+    'clearcoatRoughnessMap',
+    'clearcoatNormalMap',
+    'specularColorMap',
+    'transmissionMap',
+  ] as const) {
+    const tex = rec[slot];
+    if (tex && tex instanceof THREE.Texture) {
+      tex.anisotropy = texAniso;
+      downscaleVehicleTextureIfOversized(tex, maxSecondaryDim);
     }
   }
 }
@@ -655,23 +800,118 @@ export function rigVehicleWheelsAndParts(
   model: THREE.Object3D,
 ): RiggedVehicleParts {
   root.updateMatrixWorld(true);
+  model.traverse((node) => {
+    const sk = node as THREE.SkinnedMesh;
+    if (sk.isSkinnedMesh && sk.skeleton) {
+      sk.skeleton.update();
+    }
+  });
+
+  const _tmpV = new THREE.Vector3();
+  const _tmpIdx = new THREE.Vector4();
+  const _tmpW = new THREE.Vector4();
+  const _rootInv = root.matrixWorld.clone().invert();
+  const isBrakeOnlyMesh = (m: THREE.Mesh): boolean => {
+    if (hasAncestorNamed(m, /^brake_|caliper|calliper|brakepad|brakedisc|disc|rotor/i, 3)) {
+      return true;
+    }
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    return mats.length > 0 && mats.every((mat) => /caliper|calliper|disc|rotor|ext_disc/i.test(mat?.name || ''));
+  };
+
+  /**
+   * Computes an exact vertex-level bounding box in `root` local space (supporting SkinnedMesh
+   * deformation via getVertexPosition) while excluding brake calipers and rotors.
+   */
+  const computeExactVertexBox = (target: THREE.Object3D): THREE.Box3 => {
+    const box = new THREE.Box3();
+    target.updateMatrixWorld(true);
+    target.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.visible || !m.geometry) return;
+      if (isBrakeOnlyMesh(m)) return;
+      const pos = m.geometry.getAttribute('position');
+      if (!pos || pos.count === 0) return;
+      const sk = m as unknown as THREE.SkinnedMesh;
+      const isSkinned = Boolean(sk.isSkinnedMesh && sk.skeleton);
+      for (let i = 0; i < pos.count; i++) {
+        if (isSkinned) {
+          sk.getVertexPosition(i, _tmpV);
+        } else {
+          _tmpV.fromBufferAttribute(pos, i);
+        }
+        _tmpV.applyMatrix4(m.matrixWorld).applyMatrix4(_rootInv);
+        box.expandByPoint(_tmpV);
+      }
+    });
+    return box;
+  };
+
+  /**
+   * Measures a single BMW M2 CS wheel/tire from shared SkinnedMesh buffers by filtering
+   * vertices whose dominant bone is the wheel or caliper bone (or falling back to a tight XZ radius).
+   */
+  const computeSkinnedBoneWheelBox = (
+    wheelBone: THREE.Object3D,
+    caliperBone: THREE.Object3D,
+    hubRootPos: THREE.Vector3,
+  ): THREE.Box3 | null => {
+    const box = new THREE.Box3();
+    model.traverse((obj) => {
+      const sk = obj as THREE.SkinnedMesh;
+      if (!sk.isSkinnedMesh || !sk.visible || !sk.skeleton || !sk.geometry) return;
+      if (isBrakeOnlyMesh(sk)) return;
+      const mats = Array.isArray(sk.material) ? sk.material : [sk.material];
+      const isWheelMat = mats.some((mat) =>
+        /wheel1a|tire|tyre|wheel|rubber|rim|opona/i.test(mat?.name || ''),
+      );
+      if (!isWheelMat) return;
+      const pos = sk.geometry.getAttribute('position');
+      const skinIndex = sk.geometry.getAttribute('skinIndex');
+      const skinWeight = sk.geometry.getAttribute('skinWeight');
+      if (!pos || pos.count === 0) return;
+
+      const wIdx = sk.skeleton.bones.indexOf(wheelBone as THREE.Bone);
+      const cIdx = sk.skeleton.bones.indexOf(caliperBone as THREE.Bone);
+      const hasBoneIds = wIdx >= 0 || cIdx >= 0;
+
+      for (let i = 0; i < pos.count; i++) {
+        if (hasBoneIds && skinIndex && skinWeight) {
+          _tmpIdx.set(skinIndex.getX(i), skinIndex.getY(i), skinIndex.getZ(i), skinIndex.getW(i));
+          _tmpW.set(skinWeight.getX(i), skinWeight.getY(i), skinWeight.getZ(i), skinWeight.getW(i));
+          let bestB = _tmpIdx.x;
+          let bestW = _tmpW.x;
+          if (_tmpW.y > bestW) { bestB = _tmpIdx.y; bestW = _tmpW.y; }
+          if (_tmpW.z > bestW) { bestB = _tmpIdx.z; bestW = _tmpW.z; }
+          if (_tmpW.w > bestW) { bestB = _tmpIdx.w; bestW = _tmpW.w; }
+          if (bestW < 0.25 || (bestB !== wIdx && bestB !== cIdx)) continue;
+          sk.getVertexPosition(i, _tmpV);
+          _tmpV.applyMatrix4(sk.matrixWorld).applyMatrix4(_rootInv);
+          box.expandByPoint(_tmpV);
+        } else {
+          sk.getVertexPosition(i, _tmpV);
+          _tmpV.applyMatrix4(sk.matrixWorld).applyMatrix4(_rootInv);
+          if (Math.hypot(_tmpV.x - hubRootPos.x, _tmpV.z - hubRootPos.z) <= 0.55) {
+            box.expandByPoint(_tmpV);
+          }
+        }
+      }
+    });
+    return box.isEmpty() ? null : box;
+  };
 
   // Collect all wheel/tire meshes while explicitly excluding brake calipers & discs
   const wheelMeshes: Array<{ mesh: THREE.Mesh; center: THREE.Vector3; box: THREE.Box3 }> = [];
   model.traverse((obj) => {
     const m = obj as THREE.Mesh;
     if (!m.isMesh || !m.visible) return;
-    if (hasAncestorNamed(m, /^brake_|caliper|calliper|brakepad|brakedisc|disc|rotor/i, 3)) return;
+    if (isBrakeOnlyMesh(m)) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
-    const hasNonWheelMat = mats.every((mat) =>
-      /caliper|calliper|disc|rotor|ext_disc/i.test(mat?.name || ''),
-    );
-    if (hasNonWheelMat) return;
     const hasWheelMat =
       mats.some((mat) => /wheel1a|tire|tyre|wheel|rubber|rim|opona/i.test(mat?.name || '')) ||
       hasAncestorNamed(m, /^(wheel_.*_spin|rim_|tire_|vol_te37)/i, 3);
     if (hasWheelMat) {
-      const box = new THREE.Box3().setFromObject(m);
+      const box = computeExactVertexBox(m);
       if (!box.isEmpty()) {
         wheelMeshes.push({ mesh: m, center: box.getCenter(new THREE.Vector3()), box });
       }
@@ -836,6 +1076,12 @@ export function rigVehicleWheelsAndParts(
     ? findNodeMatching(model, hondaWheelDefs[0].spinPattern)
     : null;
 
+  const wheelBottoms: Partial<Record<'fl' | 'fr' | 'rl' | 'rr', number>> = {};
+  const clampHalfWidth = (box: THREE.Box3 | null): number => {
+    if (!box || box.isEmpty()) return 0.145;
+    return Math.max(0.085, Math.min(0.24, (box.max.x - box.min.x) * 0.5));
+  };
+
   if (bmwFlCheck) {
     usesBoneRig = true;
     const worldPos = new THREE.Vector3();
@@ -844,8 +1090,10 @@ export function rigVehicleWheelsAndParts(
       const spinBone = findNodeMatching(model, def.wheelPattern);
       if (!steerBone || !spinBone) continue;
 
-      steerBone.getWorldPosition(worldPos);
-      const matchedBox = matchWheelBox(worldPos, def.meshPattern);
+      steerBone.getWorldPosition(worldPos).applyMatrix4(_rootInv);
+      const matchedBox =
+        computeSkinnedBoneWheelBox(spinBone, steerBone, worldPos) ??
+        matchWheelBox(worldPos, def.meshPattern);
       let radius = Math.max(0.28, worldPos.y);
       let bottomY = 0;
       if (matchedBox && !matchedBox.isEmpty()) {
@@ -854,6 +1102,7 @@ export function rigVehicleWheelsAndParts(
       }
       minWheelRadius = Math.min(minWheelRadius, radius);
       globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
+      wheelBottoms[def.label] = bottomY;
 
       const frames = computeCornerLocalFrames(steerBone, spinBone);
       wheels[def.label] = {
@@ -862,6 +1111,7 @@ export function rigVehicleWheelsAndParts(
         spinPivot: spinBone,
         basePos: worldPos.clone(),
         radius,
+        halfWidth: clampHalfWidth(matchedBox),
         shockOffset: 0,
         shockVel: 0,
         isBoneRig: true,
@@ -889,8 +1139,19 @@ export function rigVehicleWheelsAndParts(
       }
 
       root.updateMatrixWorld(true);
-      spinPivot.getWorldPosition(worldPos);
-      const matchedBox = matchWheelBox(worldPos, def.meshPattern);
+      spinPivot.getWorldPosition(worldPos).applyMatrix4(_rootInv);
+      // Measure spinPivot directly first (Honda names all 4 tires TIRE_LF* so regex misses FR/RL/RR)
+      const directBox = computeExactVertexBox(spinPivot);
+      let matchedBox: THREE.Box3 | null = !directBox.isEmpty() ? directBox : null;
+      const nearbyBox = matchWheelBox(worldPos, def.meshPattern);
+      if (nearbyBox && !nearbyBox.isEmpty()) {
+        const nc = nearbyBox.getCenter(new THREE.Vector3());
+        if (Math.hypot(nc.x - worldPos.x, nc.z - worldPos.z) <= 0.35) {
+          matchedBox = matchedBox ? matchedBox.union(nearbyBox) : nearbyBox;
+        } else if (!matchedBox) {
+          matchedBox = nearbyBox;
+        }
+      }
       let radius = Math.max(0.26, worldPos.y);
       let bottomY = 0;
       if (matchedBox && !matchedBox.isEmpty()) {
@@ -899,6 +1160,7 @@ export function rigVehicleWheelsAndParts(
       }
       minWheelRadius = Math.min(minWheelRadius, radius);
       globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
+      wheelBottoms[def.label] = bottomY;
 
       const frames = computeCornerLocalFrames(steerPivot, spinPivot);
       const extraSpinTargets: ExtraSpinTarget[] = [];
@@ -918,6 +1180,7 @@ export function rigVehicleWheelsAndParts(
         spinPivot,
         basePos: worldPos.clone(),
         radius,
+        halfWidth: clampHalfWidth(matchedBox),
         shockOffset: 0,
         shockVel: 0,
         isBoneRig: true,
@@ -968,11 +1231,12 @@ export function rigVehicleWheelsAndParts(
         wheelObj.parent.attach(caliperObj);
       }
 
-      const wBox = new THREE.Box3().setFromObject(wheelObj);
+      const wBox = computeExactVertexBox(wheelObj);
       const wCenter = wBox.getCenter(new THREE.Vector3());
       const radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
       minWheelRadius = Math.min(minWheelRadius, radius);
       globalWheelBottomY = Math.min(globalWheelBottomY, wBox.min.y);
+      wheelBottoms[def.label] = wBox.min.y;
 
       const steerPivot = new THREE.Group();
       steerPivot.name = `WheelSteerPivot_${def.label}`;
@@ -996,10 +1260,22 @@ export function rigVehicleWheelsAndParts(
         spinPivot,
         basePos: wCenter.clone(),
         radius,
+        halfWidth: clampHalfWidth(wBox),
         shockOffset: 0,
         shockVel: 0,
         isBoneRig: false,
       };
+    }
+  }
+
+  // Level minor per-wheel GLB export height discrepancies so all 4 tires touch y = 0 evenly
+  if (Number.isFinite(globalWheelBottomY)) {
+    for (const key of ['fl', 'fr', 'rl', 'rr'] as const) {
+      const unit = wheels[key];
+      const by = wheelBottoms[key];
+      if (unit && typeof by === 'number' && Number.isFinite(by)) {
+        unit.restBottomOffset = Math.max(-0.04, Math.min(0.04, globalWheelBottomY - by));
+      }
     }
   }
 
@@ -3771,7 +4047,7 @@ export async function createPlayerVehicleInstance(
     polygonOffsetFactor: -1,
   });
   const aoShadowMesh = new THREE.Mesh(aoGeo, aoMat);
-  aoShadowMesh.position.set(0, 0.025, 0);
+  aoShadowMesh.position.set(0, 0.012, 0);
   aoShadowMesh.renderOrder = 1;
   root.add(aoShadowMesh);
 
@@ -3925,22 +4201,34 @@ export async function createPlayerVehicleInstance(
       if (!unit) continue;
       const corner = tuningController.getCornerTuning(unit.label);
       const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
-      const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * 0.085;
-      const cornerRadiusDiff =
-        tuningController.getWheelRadiusCornerDelta(unit.label) - wheelAvgDelta;
-      const shock =
+      const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * (unit.halfWidth ?? 0.145);
+      const cornerRadiusDelta = tuningController.getWheelRadiusCornerDelta(unit.label);
+      const cornerRadiusDiff = cornerRadiusDelta - wheelAvgDelta;
+      const restOffset = unit.restBottomOffset ?? 0;
+      const terrainDeltaY = shockOffsets[i] || 0;
+      const cornerChassisY =
+        effBounceY +
+        idleVibration -
+        unit.basePos.z * Math.sin(effPitch) +
+        unit.basePos.x * Math.sin(chassisRoll);
+      const rawBoneShock =
         computeWheelGroundShock({
-          terrainDeltaY: shockOffsets[i] || 0,
+          terrainDeltaY,
           chassisBounceY: effBounceY,
           idleVibration,
           chassisPitch: effPitch,
           chassisRoll,
           wheelX: unit.basePos.x,
           wheelZ: unit.basePos.z,
-          maxTravel: Math.max(0.24, corner.travelM * 1.15),
+          maxTravel: Math.max(0.34, corner.travelM * 1.5),
         }) +
         camberGroundLift +
-        cornerRadiusDiff;
+        cornerRadiusDiff +
+        restOffset;
+      // Never let travel clamping push a bone-rigged tire below the contact surface
+      const minContactBoneShock =
+        terrainDeltaY - cornerChassisY + camberGroundLift + cornerRadiusDiff + restOffset;
+      const shock = Math.max(rawBoneShock, minContactBoneShock);
       liveShockOffsets[i] = shock - rideOffset;
 
       const isFront = unit.label === 'fl' || unit.label === 'fr';
@@ -3984,8 +4272,11 @@ export async function createPlayerVehicleInstance(
           }
         }
       } else {
+        // Non-bone wheels are parented directly to `root` (NOT `chassisGroup`), so they must NOT
+        // subtract chassis pitch/roll/bounce — only follow terrain, camber, wheel radius, and rest offset.
         unit.steerPivot.position.x = unit.basePos.x + lateralShift;
-        unit.steerPivot.position.y = unit.basePos.y + shock;
+        unit.steerPivot.position.y =
+          unit.basePos.y + terrainDeltaY + camberGroundLift + cornerRadiusDelta + restOffset;
         unit.steerPivot.rotation.set(
           0,
           isFront ? -steerRad : 0,
