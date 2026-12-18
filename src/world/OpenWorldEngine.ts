@@ -456,6 +456,7 @@ export class OpenWorldEngine {
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
     this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl, this.maxAnisotropy);
+    this.roads.root.visible = !this.garageLocked;
     this.scene.add(this.roads.root);
 
     this.bindEvents();
@@ -693,6 +694,11 @@ export class OpenWorldEngine {
     this.applyCameraControlConstraints();
 
     if (locked) {
+      this.openWorldState?.setVisible?.(false);
+      if (this.cities?.root) this.cities.root.visible = false;
+      if (this.roads?.root) this.roads.root.visible = false;
+      if (this.openWorldActors?.root) this.openWorldActors.root.visible = false;
+
       this.freeCam = false;
       this.carUpgradePhase = 'idle';
       this.upgradeSeq = null;
@@ -708,6 +714,11 @@ export class OpenWorldEngine {
       this.maybeBeginShowroomArrival();
       this.updateGarageShadowMode(true);
     } else {
+      this.openWorldState?.setVisible?.(true);
+      if (this.cities?.root) this.cities.root.visible = true;
+      if (this.roads?.root) this.roads.root.visible = true;
+      if (this.openWorldActors?.root) this.openWorldActors.root.visible = true;
+
       if (this.pendingActiveVehicleSpec && this.openWorldActors) {
         const pendingSpec = this.pendingActiveVehicleSpec;
         this.pendingActiveVehicleSpec = null;
@@ -3001,15 +3012,18 @@ export class OpenWorldEngine {
 
   private async compileSceneSafe(): Promise<void> {
     if (this.isSoftwareGl) return;
-    await Promise.race([
-      this.renderer.compileAsync(this.scene, this.camera).catch(() => {
-        this.renderer.compile(this.scene, this.camera);
-      }),
-      new Promise<void>((resolve) => window.setTimeout(resolve, 2000)),
-    ]);
+    try {
+      await Promise.race([
+        this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
+    } catch {
+      // Non-blocking compilation
+    }
   }
 
   private async initAsyncAssets(): Promise<void> {
+    let progressTimer: number | null = null;
     try {
       let stateRatio = 0;
       let actorsRatio = 0;
@@ -3018,13 +3032,31 @@ export class OpenWorldEngine {
         if (this.disposed || this.isLoaded) return;
         const pct = Math.min(
           96,
-          2 + Math.round(stateRatio * 20 + actorsRatio * 18 + districtByteRatio * 56),
+          Math.max(
+            this.loadProgress,
+            2 + Math.round(stateRatio * 20 + actorsRatio * 18 + districtByteRatio * 56),
+          ),
         );
         if (pct > this.loadProgress) {
           this.loadProgress = pct;
           this.emitStats(true);
         }
       };
+
+      // Ticker to guarantee smooth numeric progress 1 -> 94% without freezing
+      progressTimer = window.setInterval(() => {
+        if (this.disposed || this.isLoaded) {
+          if (progressTimer !== null) {
+            window.clearInterval(progressTimer);
+            progressTimer = null;
+          }
+          return;
+        }
+        if (this.loadProgress < 94) {
+          this.loadProgress += Math.max(1, Math.round((94 - this.loadProgress) * 0.08));
+          this.emitStats(true);
+        }
+      }, 100);
 
       // 1. Stream all user Supabase district GLBs (with cpm_garage prioritized first)
       this.customDistricts = streamCustomDistricts({
@@ -3054,6 +3086,7 @@ export class OpenWorldEngine {
         this.isSoftwareGl,
         this.maxAnisotropy,
       );
+      this.cities.root.visible = !this.garageLocked;
       this.scene.add(this.cities.root);
 
       // 2. Load unified All-.git open-world cities (Midtown NYC + Miami Beach + Ocean Drive)
@@ -3082,13 +3115,20 @@ export class OpenWorldEngine {
         return state;
       });
 
-      const [openState] = await Promise.all([statePromise, this.customDistricts.waitUntilReady]);
+      const [openState] = await Promise.all([
+        statePromise,
+        Promise.race([
+          this.customDistricts.waitUntilReady,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 6000)),
+        ]),
+      ]);
       if (this.disposed) {
         openState.dispose();
         return;
       }
 
       this.openWorldState = openState;
+      openState.setVisible?.(!this.garageLocked);
       const roadsProvider = this.roads;
       const citiesProvider = this.cities;
       openState.setExtraTerrainProvider({
@@ -3116,7 +3156,10 @@ export class OpenWorldEngine {
           domElement: this.renderer.domElement,
         }),
         this.garageLocked && selected?.modelUrl
-          ? this.previewShowroomCar(selected.modelUrl, selected.id)
+          ? Promise.race([
+              this.previewShowroomCar(selected.modelUrl, selected.id),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+            ])
           : Promise.resolve(),
       ]);
       if (this.disposed) {
@@ -3125,13 +3168,21 @@ export class OpenWorldEngine {
       }
 
       this.openWorldActors = actors;
-      await actors.whenVehicleReady();
+      actors.root.visible = !this.garageLocked;
+      await Promise.race([
+        actors.whenVehicleReady(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+      ]);
       if (this.disposed) return;
 
       this.scene.add(actors.root);
       this.peopleCount = actors.peopleCount;
       actorsRatio = 1;
-      this.loadProgress = 97;
+      if (progressTimer !== null) {
+        window.clearInterval(progressTimer);
+        progressTimer = null;
+      }
+      this.loadProgress = 98;
       this.emitStats(true);
 
       this.syncAtmosphereImmediate(0.016);
@@ -3153,6 +3204,10 @@ export class OpenWorldEngine {
       this.emitStats(true);
       this.scheduleBackgroundPrewarm();
     } catch (err) {
+      if (progressTimer !== null) {
+        window.clearInterval(progressTimer);
+        progressTimer = null;
+      }
       if (this.disposed) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to load open-world state assets.';

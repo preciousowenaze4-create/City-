@@ -44,6 +44,7 @@ export interface AllWorldHandle {
   setSize: (width: number, height: number, pixelRatio: number) => void;
   update: (dt: number, elapsed: number, camera: THREE.Camera | null) => void;
   getMinimapSnapshot: () => AllWorldMinimapSnapshot;
+  setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -313,10 +314,14 @@ export async function mountAllWorld(options: {
     base: `${base}nyc/textures-512/`,
     manifestIds: true,
     basisPath: `${base}miami/basis/`,
+    proceduralWorkers: false,
     ...(desk ? { maxAnisotropy: Math.min(8, maxAnisotropy) } : {}),
   });
 
-  const carsPreload = preloadCars();
+  const carsPreload = Promise.race([
+    preloadCars(),
+    new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 3500)),
+  ]);
 
   const mergedRaw = await loadAndMergeCities(
     [
@@ -394,17 +399,17 @@ export async function mountAllWorld(options: {
       : undefined,
     traffic: false,
     streaming: {
-      radius: desk ? 1150 : 600,
-      spawnRadius: desk ? 360 : 220,
+      radius: desk ? 950 : 500,
+      spawnRadius: desk ? 300 : 180,
       fillerRadius: 0,
-      keep: desk ? 750 : 340,
-      detailMargin: desk ? 90 : 50,
-      budgetMs: desk ? 4 : 2,
+      keep: desk ? 600 : 280,
+      detailMargin: desk ? 80 : 40,
+      budgetMs: desk ? 3 : 2,
       maxConcurrent: 2,
     },
     lights: { clustered: false },
     physics: false,
-    pbrSize: desk ? 512 : 256,
+    pbrSize: 256,
   });
 
   await world.load((f: number) => onProgress?.(0.18 + f * 0.48, 'Building Open World cities'));
@@ -514,6 +519,18 @@ export async function mountAllWorld(options: {
   } catch {
     // Rooftop crowns optional on constrained GPUs
   }
+
+  const worldContainer = new THREE.Group();
+  worldContainer.name = 'AllWorldContainer';
+  scene.add(worldContainer);
+
+  if (world.group) worldContainer.add(world.group);
+  if (oceanDrive.root) worldContainer.add(oceanDrive.root);
+  if (crownsGroup) worldContainer.add(crownsGroup);
+  if (rooftopsGroup) worldContainer.add(rooftopsGroup);
+
+  // Hidden by default while user is inside the Garage Lobby
+  worldContainer.visible = false;
 
   // Initial warm tick centered at garage/Midtown NYC
   world.update(0.016, new THREE.Vector3(-180, 12, 120));
@@ -717,7 +734,11 @@ export async function mountAllWorld(options: {
     setSize: (width: number, height: number, pixelRatio: number) => {
       world.setSize(width, height, pixelRatio);
     },
+    setVisible: (visible: boolean) => {
+      worldContainer.visible = visible;
+    },
     update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
+      if (!worldContainer.visible) return;
       const camPos = cam ? cam.position : null;
       const liveFog = scene.fog;
       world.update(dt, camPos);
@@ -737,10 +758,11 @@ export async function mountAllWorld(options: {
       districtVantages,
     }),
     dispose: () => {
-      disposeDetachedGroup(world.group, scene);
-      disposeDetachedGroup(oceanDrive.root, scene);
-      disposeDetachedGroup(crownsGroup, scene);
-      disposeDetachedGroup(rooftopsGroup, scene);
+      scene.remove(worldContainer);
+      disposeDetachedGroup(world.group, worldContainer as unknown as THREE.Scene);
+      disposeDetachedGroup(oceanDrive.root, worldContainer as unknown as THREE.Scene);
+      disposeDetachedGroup(crownsGroup, worldContainer as unknown as THREE.Scene);
+      disposeDetachedGroup(rooftopsGroup, worldContainer as unknown as THREE.Scene);
       world.tex?.facade?.albedo?.dispose?.();
       world.tex?.facade?.data?.dispose?.();
     },

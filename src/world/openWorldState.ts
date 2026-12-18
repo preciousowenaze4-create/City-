@@ -126,6 +126,7 @@ export interface OpenWorldStateHandle {
   setExtraTerrainProvider: (provider: ExtraTerrainProvider | null) => void;
   syncTimeOfDay?: (hours: number) => void;
   setSize?: (width: number, height: number, pixelRatio: number) => void;
+  setVisible?: (visible: boolean) => void;
   getMapRenderData: () => OpenWorldMapData;
   dispose: () => void;
 }
@@ -163,6 +164,10 @@ export async function createOpenWorldState(options: {
     initialTimeOfDay: options.initialTimeOfDay ?? 12.5,
     onProgress: options.onProgress,
   });
+
+  // Keep exterior world meshes hidden until the user enters Open World from the garage
+  root.visible = false;
+  allWorld.setVisible(false);
 
   options.onMapDataUpdated?.();
 
@@ -314,6 +319,10 @@ export async function createOpenWorldState(options: {
     },
     setSize: (width: number, height: number, pixelRatio: number) => {
       allWorld.setSize(width, height, pixelRatio);
+    },
+    setVisible: (visible: boolean) => {
+      root.visible = visible;
+      allWorld.setVisible(visible);
     },
     getMapRenderData: () => ({
       tileSpan,

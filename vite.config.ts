@@ -12,15 +12,15 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        selfDestroying: true,
+        injectRegister: null,
         includeManifestIcons: false,
         includeAssets: ['assets/aistudio/IMG_6001_062a0fc4.jpeg'],
         manifest: {
           id: '/',
-          name: 'City Online',
-          short_name: 'City Online',
-          description:
-            'City Online open-world 3D map with expansive cities, mountain highways, forested valleys, and walking citizens.',
+          name: 'Garage',
+          short_name: 'Garage',
+          description: '3D car garage and workshop.',
           theme_color: '#0b101b',
           background_color: '#0b101b',
           display: 'standalone',
@@ -48,89 +48,6 @@ export default defineConfig(() => {
             },
           ],
         },
-        workbox: {
-          cleanupOutdatedCaches: true,
-          skipWaiting: true,
-          clientsClaim: true,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
-          ignoreURLParametersMatching: [/.*/],
-          maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
-          globPatterns: [
-            'assets/*.{js,css,woff,woff2,svg,png,jpg,jpeg,webp,wasm}',
-            'index.html',
-            'manifest.webmanifest',
-            'icon.svg',
-            'pwa-*.png',
-            'apple-touch-icon.png',
-            'draco/*',
-            'hud/*',
-            'models/vehicles/*.glb',
-            'models/districts/cpm_garage_v2.glb',
-            'openworld/data/detail/index.json',
-            'openworld/nature/*',
-            'audio/engine-worklet.js',
-            'audio/vehicles/**/*.wav',
-          ],
-          globIgnores: [
-            'assets/aistudio/**',
-            'sfmap/**',
-            'opengeoworld/**',
-            'nyc/**',
-            'miami/**',
-            'ocean-drive/**',
-            'luts/**',
-            'models/*.{glb,fbx,png,jpg}',
-            'models/textures/**',
-            'openworld/characters/**',
-            'openworld/textures/**',
-            'openworld/vehicles/**',
-          ],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 12,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 12,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /\/(?:models|draco|assets|opengeoworld|audio|openworld|sfmap|hud|nyc|miami|ocean-drive|luts)\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'local-world-assets-cache',
-                expiration: {
-                  maxEntries: 320,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
-        },
         devOptions: {
           enabled: false,
         },
@@ -145,8 +62,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(process.cwd(), 'dist');
+          const srcAssets = path.resolve(process.cwd(), 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });

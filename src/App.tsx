@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PWAOverlay } from './components/PWAOverlay';
@@ -86,26 +87,32 @@ export default function App() {
     const container = mountRef.current;
     if (!container) return;
 
-    const engine = new OpenWorldEngine(container, {
-      onStatsChange: setStats,
-      onContextLost: setContextLost,
-      onError: setErrorMessage,
-    });
-    if (
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('autostart') === '1'
-    ) {
-      engine.setOverlayVisible(false);
-    }
-    if (typeof window !== 'undefined') {
-      (window as unknown as { __engine?: unknown }).__engine = engine;
-    }
-    engineRef.current = engine;
+    try {
+      const engine = new OpenWorldEngine(container, {
+        onStatsChange: setStats,
+        onContextLost: setContextLost,
+        onError: setErrorMessage,
+      });
+      if (
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('autostart') === '1'
+      ) {
+        engine.setOverlayVisible(false);
+      }
+      if (typeof window !== 'undefined') {
+        (window as unknown as { __engine?: unknown }).__engine = engine;
+      }
+      engineRef.current = engine;
 
-    return () => {
-      engine.dispose();
-      engineRef.current = null;
-    };
+      return () => {
+        engine.dispose();
+        engineRef.current = null;
+      };
+    } catch (err) {
+      console.error('[App] Failed to initialize 3D engine:', err);
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to initialize 3D graphics');
+      return undefined;
+    }
   }, []);
 
   const handleSelectZone = useCallback((zone: WorldZoneId) => {
@@ -284,21 +291,48 @@ export default function App() {
       />
 
       {contextLost && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center">
-          <div className="max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-6">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center select-none">
+          <div className="max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-6 shadow-2xl">
             <h2 className="font-display text-2xl font-bold text-white">
               3D Graphics Paused
             </h2>
             <p className="mt-2 text-sm text-slate-300">
-              WebGL context was paused by the device. Reload the page to resume exploring the world.
+              Graphics were paused by the system.
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                setContextLost(false);
+                engineRef.current?.renderImmediateFrame();
+              }}
+              className="mt-4 rounded-lg bg-red-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-red-500"
+            >
+              Resume Exploring
+            </button>
           </div>
         </div>
       )}
 
       {errorMessage && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/90 p-6 text-center text-sm text-red-300">
-          {errorMessage}
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center select-none">
+          <div className="max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-6 shadow-2xl">
+            <h2 className="font-display text-xl font-bold text-white uppercase tracking-wide">
+              Notice
+            </h2>
+            <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+              {errorMessage}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage(null);
+                setInGarageLobby(true);
+              }}
+              className="mt-4 rounded-lg bg-red-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-red-500"
+            >
+              Enter Garage Dashboard
+            </button>
+          </div>
         </div>
       )}
     </div>

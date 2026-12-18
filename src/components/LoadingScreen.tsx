@@ -383,6 +383,30 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     }
   }, [isReadyToReveal, displayProgress, onEnter]);
 
+  // Auto-enter watchdog: once engine finishes loading, guarantee transition into dashboard
+  useEffect(() => {
+    if (!isReadyToReveal || enteredRef.current) return;
+    const watchdog = window.setTimeout(() => {
+      if (!enteredRef.current) {
+        setDisplayProgress(100);
+        enteredRef.current = true;
+        setFadingOut(true);
+        onEnter();
+      }
+    }, 600);
+    return () => window.clearTimeout(watchdog);
+  }, [isReadyToReveal, onEnter]);
+
+  const handlePointerDown = () => {
+    onUserTap?.();
+    if (isReadyToReveal && !enteredRef.current) {
+      setDisplayProgress(100);
+      enteredRef.current = true;
+      setFadingOut(true);
+      onEnter();
+    }
+  };
+
   const opacityClass =
     fadingOut || !fadedIn
       ? 'opacity-0 pointer-events-none'
@@ -390,7 +414,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
   return (
     <div
-      onPointerDown={onUserTap}
+      onPointerDown={handlePointerDown}
       className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-500 ease-out ${opacityClass}`}
     >
       {/* 1. BMW Workshop Background Image */}
