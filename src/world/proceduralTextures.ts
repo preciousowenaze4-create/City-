@@ -278,17 +278,17 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
   const cobblestoneYard = finalizeTexture(cbCanvas, anisotropy, 8, 8);
   all.push(cobblestoneYard);
 
-  // 6. Deep Forest Pine Needle & Rocky Moss Soil (Zero polka dots! Sharp 24m tiling!)
+  // 6. Clean Spotless Green Ground Turf (zero dirt or dust specks)
   const grCanvas = document.createElement('canvas');
   grCanvas.width = 512;
   grCanvas.height = 512;
   const grCtx = grCanvas.getContext('2d')!;
-  grCtx.fillStyle = '#333d28';
+  grCtx.fillStyle = '#4c6b3b';
   grCtx.fillRect(0, 0, 512, 512);
-  const forestSpecks = ['#3b472d', '#293121', '#455034', '#4d4434', '#2f3728'];
-  for (let i = 0; i < 48000; i++) {
-    grCtx.fillStyle = forestSpecks[i % forestSpecks.length];
-    grCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 2, 3);
+  const cleanTurfTones = ['#517240', '#486638', '#4f6e3e'];
+  for (let i = 0; i < 12000; i++) {
+    grCtx.fillStyle = cleanTurfTones[i % cleanTurfTones.length];
+    grCtx.fillRect((i * 7919) % 512, (i * 104729) % 512, 3, 3);
   }
   const grassTerrain = finalizeTexture(grCanvas, anisotropy, 1100, 1100);
   all.push(grassTerrain);

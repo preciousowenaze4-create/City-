@@ -33,7 +33,7 @@ const INITIAL_STATS: WorldStats = {
   voicesEnabled: false,
   voicesDesired: false,
   caption: null,
-  currentArea: 'CPM Tuning Garage',
+  currentArea: 'Garage',
   activeZone: 'cpm_garage',
   inVehicle: true,
   nearVehicle: true,
@@ -280,7 +280,7 @@ export default function App() {
       {/* Solid Dark "LOADING..." Screen shared across City spawn and World City travel */}
       <ReusableLoadingOverlay
         visible={(spawnLoadingVisible || cityTravelLoading) && !errorMessage}
-        label="Loading city world"
+        label="Loading..."
       />
 
       {contextLost && (

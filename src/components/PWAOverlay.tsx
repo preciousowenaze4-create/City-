@@ -51,7 +51,7 @@ export const PWAOverlay: React.FC = () => {
               </button>
             </div>
             <p className="mt-2.5 text-sm leading-relaxed text-slate-300">
-              Install <strong className="text-white">City Online</strong> as a full-screen mobile app on your iPhone or iPad:
+              Install this app as a full-screen mobile app on your iPhone or iPad:
             </p>
             <ol className="mt-3 space-y-2 text-sm text-slate-300">
               <li>1. Tap the <strong className="text-white">Share</strong> icon in Safari&apos;s toolbar.</li>

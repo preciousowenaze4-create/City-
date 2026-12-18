@@ -1,7 +1,5 @@
 import * as THREE from 'three';
-import { buildGtaMetropolis, type BuiltGtaMetropolis } from './gtaCityBuilder';
 import type { GtaCityBlueprint } from './gtaCityLayout';
-import { createGtaCityMaterials } from './gtaCityTextures';
 import type { WorldTextureSet } from './proceduralTextures';
 
 export interface CitiesAndNatureHandle {
@@ -32,11 +30,11 @@ export interface CitiesAndNatureHandle {
 
 export function buildCitiesAndStation(
   textures: WorldTextureSet,
-  isSoftwareGl: boolean,
-  maxAnisotropy = 4,
+  _isSoftwareGl: boolean,
+  _maxAnisotropy = 4,
 ): CitiesAndNatureHandle {
   const root = new THREE.Group();
-  root.name = 'GtaCitiesAndNatureRoot';
+  root.name = 'CleanGroundRoot';
 
   const towerMaterial = new THREE.MeshStandardMaterial({
     map: textures.towerFacadeMap,
@@ -70,39 +68,32 @@ export function buildCitiesAndStation(
     metalness: 0.25,
   });
 
-  const gtaMats = createGtaCityMaterials(maxAnisotropy, isSoftwareGl);
-  const metropolis: BuiltGtaMetropolis = buildGtaMetropolis({
-    mats: gtaMats,
-    streetLampGlowMaterial,
-    windowGlowMaterial,
-    stationGlowMaterial,
-    isSoftwareGl,
-  });
-  root.add(metropolis.root);
+  const emptyBlueprint: GtaCityBlueprint = {
+    roads: [],
+    intersections: [],
+    waterBasins: [],
+    bridges: [],
+    piers: [],
+    viaducts: [],
+    ramps: [],
+    skyscrapers: [],
+    houses: [],
+    hotels: [],
+    commercials: [],
+  };
 
   return {
     root,
-    blueprint: metropolis.blueprint,
+    blueprint: emptyBlueprint,
     towerMaterial,
     streetLampGlowMaterial,
     stationGlowMaterial,
     windowGlowMaterial,
-    groundAt: metropolis.groundAt,
-    resolveCircle: metropolis.resolveCircle,
-    updateDynamic: (
-      _dt: number,
-      elapsed: number,
-      camX: number,
-      camZ: number,
-      renderDistance?: number,
-      propsDistance?: number,
-    ) => {
-      metropolis.updateDynamic(elapsed, camX, camZ, renderDistance, propsDistance);
-    },
-    updateSunLighting: metropolis.updateSunLighting,
+    groundAt: () => null,
+    resolveCircle: (x: number, z: number) => [x, z],
+    updateDynamic: () => {},
+    updateSunLighting: () => {},
     dispose: () => {
-      metropolis.dispose();
-      gtaMats.dispose();
       towerMaterial.dispose();
       streetLampGlowMaterial.dispose();
       stationGlowMaterial.dispose();

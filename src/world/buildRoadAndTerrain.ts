@@ -1,14 +1,9 @@
 import * as THREE from 'three';
 import type { WorldTextureSet } from './proceduralTextures';
 import {
-  buildRaceTracksAndWalls,
-  type RaceTracksAndWallsHandle,
-} from './raceTracksAndWalls';
-import {
   EMERALD_ISLAND_CENTER,
   EMERALD_ISLAND_RADIUS,
   SF_WORLD_BOUNDS,
-  STREET_WIDTH,
   terrainHeightAt,
   WORLD_HALF_EXTENT,
 } from './worldLayout';
@@ -31,12 +26,12 @@ export interface RoadAndTerrainHandle {
 export function buildRoadAndTerrain(
   textures: WorldTextureSet,
   isSoftwareGl: boolean,
-  maxAnisotropy = 4,
+  _maxAnisotropy = 4,
 ): RoadAndTerrainHandle {
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Clean Sunlit Green Turf Terrain (no desert sand or dirt textures)
+  // 1. Clean Spotless Green Turf Terrain
   const terrainSegs = isSoftwareGl ? 160 : 220;
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
@@ -81,75 +76,7 @@ export function buildRoadAndTerrain(
   root.add(terrain);
   disposables.push(terrainGeo, terrainMat, terrainGrassTex);
 
-  // 2. Clean GTA Boulevard Connectors linking Davis City, Districts, and OpenGeoWorld Hubs
-  const roadNormalLoader = new THREE.TextureLoader();
-  const roadNorTex = roadNormalLoader.load('/models/textures/asphalt_pit_lane_nor_gl_1k.jpg');
-  roadNorTex.wrapS = THREE.RepeatWrapping;
-  roadNorTex.wrapT = THREE.RepeatWrapping;
-  roadNorTex.repeat.set(160, 2);
-  roadNorTex.anisotropy = maxAnisotropy;
-
-  const streetMat = new THREE.MeshStandardMaterial({
-    map: textures.streetAsphalt,
-    normalMap: roadNorTex,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    roughness: 0.8,
-    metalness: 0.05,
-    envMapIntensity: 0.25,
-  });
-  disposables.push(roadNorTex, streetMat);
-
-  const addConnectorRoad = (
-    cx: number,
-    cz: number,
-    len: number,
-    width: number,
-    orientation: 'ew' | 'ns',
-  ) => {
-    const geo = new THREE.PlaneGeometry(
-      orientation === 'ew' ? len : width,
-      orientation === 'ew' ? width : len,
-    );
-    geo.rotateX(-Math.PI / 2);
-    const uvAttr = geo.attributes.uv;
-    const uvRepeat = Math.max(0.25, len / 320);
-    for (let i = 0; i < uvAttr.count; i++) {
-      const u = uvAttr.getX(i);
-      const v = uvAttr.getY(i);
-      if (orientation === 'ew') uvAttr.setXY(i, u * uvRepeat, v);
-      else uvAttr.setXY(i, v * uvRepeat, u);
-    }
-    const mesh = new THREE.Mesh(geo, streetMat);
-    mesh.position.set(cx, -0.02, cz);
-    mesh.receiveShadow = true;
-    root.add(mesh);
-    disposables.push(geo);
-  };
-
-  addConnectorRoad(-2815, -40, 4270, STREET_WIDTH, 'ew');
-  addConnectorRoad(2385, -40, 1930, STREET_WIDTH, 'ew');
-  addConnectorRoad(2800, 720, 1100, STREET_WIDTH, 'ew');
-  addConnectorRoad(275, -1850, 6150, STREET_WIDTH, 'ew');
-  addConnectorRoad(675, 2250, 6150, STREET_WIDTH, 'ew');
-  addConnectorRoad(-1250, 200, 4600, STREET_WIDTH, 'ns');
-  addConnectorRoad(-3650, -1025, 4850, STREET_WIDTH, 'ns');
-  addConnectorRoad(180, -2435, 3830, STREET_WIDTH, 'ns');
-  addConnectorRoad(180, 2935, 2830, STREET_WIDTH, 'ns');
-  addConnectorRoad(2250, 25, 4450, STREET_WIDTH, 'ns');
-  addConnectorRoad(3350, -350, 5200, STREET_WIDTH, 'ns');
-  addConnectorRoad(-2050, 3100, 1700, STREET_WIDTH, 'ns');
-  // Spur linking Metro Grand Prix Speedway (2700, -1700) cleanly onto North Cross-Metro & East N-S Blvd
-  addConnectorRoad(2700, -1200, 1180, STREET_WIDTH, 'ns');
-
-  // 3. GTA/CPM Racing Circuit, Pacific Bay Expressway Bridge & Concrete Walls (zero cars/humans)
-  const raceAndWalls: RaceTracksAndWallsHandle = buildRaceTracksAndWalls(
-    textures,
-    maxAnisotropy,
-    isSoftwareGl,
-  );
-  root.add(raceAndWalls.root);
-
-  // 4. Surrounding Pacific Ocean & Bay Water Shader (Fresnel sky reflections, Gerstner swells, GGX sun sparkle, coastal foam)
+  // 2. Surrounding Ocean Water Shader
   const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.4, WORLD_HALF_EXTENT * 2.4, 96, 96);
   oceanGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.ShaderMaterial({
@@ -170,7 +97,6 @@ export function buildRoadAndTerrain(
       varying vec3 vWorldPos;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        // Raise water level smoothly to Bay sea-level (-0.25m) in San Francisco basin, -3.8m around main continent
         float inSfBand = smoothstep(uSfMaxX + 900.0, uSfMaxX - 200.0, wp.x)
                        * (1.0 - smoothstep(uSfMinX, uSfMinX - 1500.0, wp.x));
         wp.y = mix(-3.8, -0.25, inSfBand);
@@ -215,7 +141,6 @@ export function buildRoadAndTerrain(
         float distCoast = min(distMain, distIsland);
         float shallowMask = 1.0 - smoothstep(-95.0, 260.0, distCoast);
 
-        // Multi-directional Gerstner-style normal waves (ported from web-engine Water.js)
         float ph1 = xz.x * 0.095 + xz.y * 0.045 - uTime * 1.35;
         float ph2 = xz.x * -0.065 + xz.y * 0.12 - uTime * 1.85;
         float ph3 = (xz.x + xz.y) * 0.24 + uTime * 2.4;
@@ -232,7 +157,6 @@ export function buildRoadAndTerrain(
         vec3 R = reflect(-V, n);
         vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(clamp(R.y, 0.0, 1.0), 0.58));
 
-        // Crisp sun specular sparkle
         vec3 H = normalize(uSunDir + V);
         float spec = pow(max(dot(n, H), 0.0), 140.0) * 1.45 + pow(max(dot(n, H), 0.0), 28.0) * 0.18;
 
@@ -257,9 +181,9 @@ export function buildRoadAndTerrain(
 
   return {
     root,
-    raceFloodMaterials: raceAndWalls.raceFloodMaterials,
-    groundAt: raceAndWalls.groundAt,
-    resolveCircle: raceAndWalls.resolveCircle,
+    raceFloodMaterials: [],
+    groundAt: () => null,
+    resolveCircle: (x: number, z: number) => [x, z],
     updateWater: (elapsed: number) => {
       waterMat.uniforms.uTime.value = elapsed;
     },
@@ -270,7 +194,6 @@ export function buildRoadAndTerrain(
       waterMat.uniforms.uSkyZenith.value.copy(skyZenith);
     },
     dispose: () => {
-      raceAndWalls.dispose();
       disposables.forEach((d) => d.dispose());
     },
   };

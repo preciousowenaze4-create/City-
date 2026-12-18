@@ -162,8 +162,8 @@ export function buildAtmosphere(
   });
   const rainMesh = new THREE.LineSegments(rainGeo, rainMat);
   rainMesh.frustumCulled = false;
+  rainMesh.visible = false;
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
-  scene.add(rainMesh);
 
   // 4. Crisp Dynamic Sunlight Rig + Cascaded Cast Shadows
   const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x6d7a55, 1.05);
@@ -215,7 +215,7 @@ export function buildAtmosphere(
   scene.add(rimLight);
 
   scene.background = _cDayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xbce0f7, 0.000016);
+  scene.fog = new THREE.FogExp2(0xbce0f7, 0.000002);
 
   let vfxEnabled = true;
   let aoEnabled = false;
@@ -377,38 +377,17 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      // Scale horizon haze smoothly by user's Render Distance setting (100 .. 2000)
       const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
-      const renderFog = 0.00001 + Math.pow(distNorm, 2.35) * 0.00145;
-      scene.fog.density = renderFog + solar.nightFactor * 0.000014 + storm * 0.000038;
+      scene.fog.density = 0.000002 + Math.pow(distNorm, 2.35) * 0.00012;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);
     stars.visible = starVis > 0.02;
     starMat.opacity = starVis;
 
-    if (weather === 'rainy' && vfxEnabled) {
-      rainMesh.visible = true;
-      rainMesh.position.set(cameraPos.x, 0, cameraPos.z);
-      const posAttr = rainGeo.getAttribute('position') as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      const fall = Math.max(0.01, dt) * 68;
-      for (let i = 0; i < rainCount; i++) {
-        let ry = arr[i * 6 + 1] - fall;
-        if (ry < 0) ry = 82 + (ry % 12);
-        const rx = rainSeeds[i * 3];
-        const rz = rainSeeds[i * 3 + 2];
-        arr[i * 6] = rx;
-        arr[i * 6 + 1] = ry;
-        arr[i * 6 + 2] = rz;
-        arr[i * 6 + 3] = rx - 0.35;
-        arr[i * 6 + 4] = ry - 2.8;
-        arr[i * 6 + 5] = rz - 0.15;
-      }
-      posAttr.needsUpdate = true;
-    } else {
-      rainMesh.visible = false;
-    }
+    void dt;
+    void vfxEnabled;
+    rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
     sunLight.intensity = (0.48 + solar.daylight * 2.52) * (1 - storm * 0.35) * (aoEnabled ? 1.08 : 1);

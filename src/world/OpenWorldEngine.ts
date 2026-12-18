@@ -698,7 +698,7 @@ export class OpenWorldEngine {
       if (this.upgradeBayLight) this.upgradeBayLight.intensity = 0;
       this.customDistricts?.setMiddleGarageDoorClosed(false, true);
       this.activeZone = 'cpm_garage';
-      this.currentArea = 'CPM Tuning Garage';
+      this.currentArea = 'Garage';
       this.applyGarageViewForCurrentAspect(0, true);
       this.customDistricts?.prioritizeZone('cpm_garage');
       this.pendingShowroomArrival = true;

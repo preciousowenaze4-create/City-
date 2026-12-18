@@ -27,7 +27,6 @@ import {
   DEFAULT_CHASE_PITCH_RAD,
   getDefaultChaseDistance,
 } from './cameraFraming';
-import { createAmbientTrafficAndPeds } from './ambientTrafficAndPeds';
 import { getGameSettings } from './gameSettings';
 import { shouldHoldVehicleStandstill, stepBicycleSubstep } from './vehicleStability';
 import { parktronicAudio } from './vehicleCapabilities';
@@ -335,8 +334,6 @@ export async function createOpenWorldActors(options: {
       startOpacity: 0.45,
     });
   }
-  const ambientManager = createAmbientTrafficAndPeds(worldState);
-  root.add(ambientManager.root);
 
   // Pooled 3D blended rubber tire skidmark ring buffer
   const MAX_SKIDMARKS = 280;
@@ -1671,18 +1668,15 @@ export async function createOpenWorldActors(options: {
           : isAllWheel
             ? [0, 1, 2, 3]
             : [2, 3];
-      const offRoadDust =
-        (groundSurface === 'grass' || groundSurface === 'gravel') && liveSpeedKmh > 12;
       const tireSmoking =
-        (carState.slipRatio > 0.18 && (liveSpeedKmh > 4 || carState.rearWheelSpinSlip > 0.25)) ||
-        offRoadDust;
+        groundSurface === 'road' &&
+        carState.slipRatio > 0.18 &&
+        (liveSpeedKmh > 4 || carState.rearWheelSpinSlip > 0.25);
 
       if (tireSmoking) {
-        const isGrass = groundSurface === 'grass';
-        const isGravel = groundSurface === 'gravel';
-        const smokeCol = isGravel ? 0xc2b29b : isGrass ? 0x8b7d62 : 0xf1f5f9;
+        const smokeCol = 0xf1f5f9;
         const smokeAmt = clamp(
-          Math.max(carState.slipRatio, carState.rearWheelSpinSlip, offRoadDust ? liveSpeedKmh / 90 : 0),
+          Math.max(carState.slipRatio, carState.rearWheelSpinSlip),
           0.22,
           1,
         );
@@ -1695,7 +1689,6 @@ export async function createOpenWorldActors(options: {
           const sideSign = idx === 0 || idx === 2 ? -1 : 1;
           const rightDirX = cosY * sideSign;
           const rightDirZ = -sinY * sideSign;
-          // Emit 2 overlapping ground-scrubbed puffs per spinning/sliding tire for rich volumetric CPM plumes
           for (let puff = 0; puff < 2; puff++) {
             spawnFxParticle({
               x: wx + (Math.random() - 0.5) * 0.26,
@@ -1710,30 +1703,12 @@ export async function createOpenWorldActors(options: {
                 -fwdDirZ * ejectSpeed * (0.6 + Math.random() * 0.5) +
                 rightDirZ * (0.5 + Math.random() * 0.8) -
                 carState.velZ * 0.10,
-              gravity: isGravel || isGrass ? 0.35 : -0.36,
+              gravity: -0.36,
               color: smokeCol,
-              life: isGravel || isGrass ? 0.62 + Math.random() * 0.28 : 1.08 + Math.random() * 0.48,
+              life: 1.08 + Math.random() * 0.48,
               startScale: 0.48 + smokeAmt * 0.22,
-              endScale: (isGravel || isGrass ? 2.1 : 3.2) + smokeAmt * 1.15,
-              opacity: clamp(smokeAmt * (isGravel ? 0.48 : isGrass ? 0.38 : 0.74), 0.18, 0.82),
-            });
-          }
-
-          // Kick up real loose stones/turf flecks from rear/driven tires on gravel or grass
-          if ((isGravel || isGrass) && Math.random() < 0.78) {
-            spawnFxParticle({
-              x: wx + (Math.random() - 0.5) * 0.18,
-              y: gH[idx] + 0.08,
-              z: wz + (Math.random() - 0.5) * 0.18,
-              vx: -carState.velX * 0.35 + (Math.random() - 0.5) * 2.2,
-              vy: 1.4 + Math.random() * 1.9 + smokeAmt * 1.1,
-              vz: -carState.velZ * 0.35 + (Math.random() - 0.5) * 2.2,
-              gravity: 11.2,
-              color: isGravel ? 0x6b7280 : 0x4d7c0f,
-              life: 0.34 + Math.random() * 0.18,
-              startScale: 0.11,
-              endScale: 0.16,
-              opacity: 0.82,
+              endScale: 3.2 + smokeAmt * 1.15,
+              opacity: clamp(smokeAmt * 0.74, 0.18, 0.82),
             });
           }
         }
@@ -1992,24 +1967,11 @@ export async function createOpenWorldActors(options: {
       }
 
       if (mode === 'garage') {
-        ambientManager.root.visible = false;
         return;
       }
 
-      ambientManager.root.visible = true;
       const settings = getGameSettings();
-      ambientManager.update(
-        dt,
-        carState.x,
-        carState.z,
-        settings.other.pedestrianDensity,
-        settings.other.trafficCarDensity,
-        settings.graphics.propsDistance,
-        settings.graphics.carDetailsDistance,
-        settings.graphics.ambientOcclusion,
-        settings.other.pairAnimations,
-      );
-      actorsHandle.peopleCount = ambientManager.getActivePedCount();
+      actorsHandle.peopleCount = 0;
 
       if (activeVehicle) {
         const camDistToCar = Math.hypot(
@@ -2104,7 +2066,7 @@ export async function createOpenWorldActors(options: {
       z: carState.z,
       yaw: carState.yaw,
     }),
-    getTrafficPositions: () => ambientManager.getTrafficDots(),
+    getTrafficPositions: () => [],
     getParktronicDistances,
     getFocusPoint: () => ({ x: carState.x, z: carState.z }),
     dispose: () => {
@@ -2120,7 +2082,6 @@ export async function createOpenWorldActors(options: {
       tireSkidTex.dispose();
       skidGeo.dispose();
       skidMat.dispose();
-      ambientManager.dispose();
       activeVehicle?.dispose();
       carAudioEngine.dispose();
     },

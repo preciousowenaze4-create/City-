@@ -1,8 +1,4 @@
-import {
-  METRO_GP_CIRCUIT,
-  SAVED_GARAGE_CONFIG,
-  type WorldZoneId,
-} from './worldLayout';
+import { SAVED_GARAGE_CONFIG, type WorldZoneId } from './worldLayout';
 
 export type GameModeId = 'levels' | 'single' | 'online';
 
@@ -27,131 +23,30 @@ export interface SpawnLocationSpec {
   };
 }
 
-// Strictly capped at 6 iconic interconnected locations with real 3D WebGL geometry ready at boot
 export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   {
-    id: 'davis_city',
-    title: 'CITY',
-    subtitle: 'Davis Downtown & Skyline',
+    id: 'garage_exit',
+    title: 'START',
+    subtitle: '',
     category: 'single',
     destination: {
       kind: 'coords',
       x: SAVED_GARAGE_CONFIG.spawnOutside.x,
       z: SAVED_GARAGE_CONFIG.spawnOutside.z,
-      areaLabel: 'Davis City · Garage Blvd',
+      areaLabel: '',
     },
     previewCam: {
       x: -178,
       y: 9.5,
       z: 66,
-      tx: -120,
-      ty: 28.0,
-      tz: -680,
-    },
-  },
-  {
-    id: 'city_2_commercial',
-    title: 'MARINA HOTEL',
-    subtitle: 'Grand Metro Hotel & Harbor',
-    category: 'single',
-    destination: {
-      kind: 'coords',
-      x: -2380,
-      z: 120,
-      areaLabel: 'Grand Metro Hotel & Marina',
-    },
-    previewCam: {
-      x: -2340,
-      y: 18.0,
-      z: 108,
-      tx: -2380,
-      ty: 38.0,
-      tz: 300,
-    },
-  },
-  {
-    id: 'old_highway_cpm',
-    title: 'HIGHWAY',
-    subtitle: 'Vinewood & Metro Expressway',
-    category: 'both',
-    destination: {
-      kind: 'coords',
-      x: -2815,
-      z: -40,
-      areaLabel: 'Cross-Metro Expressway',
-    },
-    previewCam: {
-      x: -2720,
-      y: 16.5,
-      z: -90,
-      tx: -2380,
-      ty: 18.0,
-      tz: -40,
-    },
-  },
-  {
-    id: 'emerald_palms_island',
-    title: 'ISLAND',
-    subtitle: 'Emerald Palms Bridge & Coast',
-    category: 'both',
-    destination: {
-      kind: 'coords',
-      x: 5310,
-      z: -40,
-      areaLabel: 'Emerald Palms Island',
-    },
-    previewCam: {
-      x: 4920,
-      y: 26.0,
-      z: -70,
-      tx: 5580,
-      ty: 10.0,
-      tz: 160,
-    },
-  },
-  {
-    id: 'metro_gp_speedway',
-    title: 'RACING GP',
-    subtitle: 'Metro GP Speedway',
-    category: 'both',
-    destination: {
-      kind: 'coords',
-      x: METRO_GP_CIRCUIT.centerX,
-      z: METRO_GP_CIRCUIT.centerZ + 120,
-      areaLabel: 'Metro Grand Prix Speedway',
-    },
-    previewCam: {
-      x: METRO_GP_CIRCUIT.centerX - 115,
-      y: 15.0,
-      z: METRO_GP_CIRCUIT.centerZ + 215,
-      tx: METRO_GP_CIRCUIT.centerX + 35,
-      ty: 4.0,
-      tz: METRO_GP_CIRCUIT.centerZ - 40,
-    },
-  },
-  {
-    id: 'pacific_bay_bridge',
-    title: 'BAY BRIDGE',
-    subtitle: 'Pacific Expressway to SF',
-    category: 'single',
-    destination: {
-      kind: 'coords',
-      x: -7550,
-      z: -40,
-      areaLabel: 'Pacific Bay Expressway Bridge',
-    },
-    previewCam: {
-      x: -7295,
-      y: 22.0,
-      z: -14,
-      tx: -7620,
-      ty: 12.0,
-      tz: -40,
+      tx: -180,
+      ty: 2.0,
+      tz: 180,
     },
   },
 ];
 
-const PREVIEW_STORAGE_KEY = 'city_online_real_previews_v6';
+const PREVIEW_STORAGE_KEY = 'garage_drive_previews_v1';
 const previewMap = new Map<string, string>();
 const listeners = new Set<() => void>();
 let hydrated = false;

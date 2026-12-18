@@ -396,23 +396,9 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       {/* 1. BMW Workshop Background Image */}
       <img
         src={LOADING_BG_URL}
-        alt="City Online"
+        alt="Garage"
         className="absolute inset-0 h-full w-full object-cover object-center"
       />
-
-      {/* 2. Top-Left Soft Dark Mask & Compact App Name */}
-      <div
-        className="pointer-events-none absolute top-0 left-0 z-10 h-[28%] w-[46%] max-w-[520px] min-w-[260px]"
-        style={{
-          background:
-            'radial-gradient(ellipse at top left, rgba(5, 7, 12, 0.995) 0%, rgba(5, 7, 12, 0.97) 58%, rgba(5, 7, 12, 0.78) 76%, rgba(5, 7, 12, 0) 96%)',
-        }}
-      />
-      <div className="pointer-events-none absolute top-0 left-0 z-20 p-4 pt-safe sm:p-6">
-        <h1 className="font-display text-base sm:text-xl font-bold italic tracking-[0.18em] text-white uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
-          CITY ONLINE
-        </h1>
-      </div>
 
       {/* 3. Subtle Bottom Floor Fade covering only the lower floor edge below the car */}
       <div
