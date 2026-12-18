@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isInsideAllWorldFootprint } from '../all_world/mountAllWorld';
 import type { WorldTextureSet } from './proceduralTextures';
 import {
   EMERALD_ISLAND_CENTER,
@@ -31,7 +32,7 @@ export function buildRoadAndTerrain(
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Clean Spotless Green Turf Terrain
+  // 1. Clean Spotless Green Turf Terrain (depressed beneath All-.git unified multi-city world)
   const terrainSegs = isSoftwareGl ? 160 : 220;
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
@@ -48,7 +49,7 @@ export function buildRoadAndTerrain(
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
-    const y = terrainHeightAt(x, z);
+    const y = isInsideAllWorldFootprint(x, z) ? -14.0 : terrainHeightAt(x, z);
     posAttr.setY(i, y >= 0 ? -0.06 : y);
 
     colorArray[i * 3] = cBase.r;
@@ -131,6 +132,9 @@ export function buildRoadAndTerrain(
 
       void main() {
         vec2 xz = vWorldPos.xz;
+        if (xz.x > -1600.0 && xz.x < 6800.0 && abs(xz.y) < 2800.0) {
+          discard;
+        }
         float coastR = sanAndreasRadius(xz);
         float distMainOuter = length(xz) - coastR;
         float zFade = 1.0 - clamp((abs(xz.y) - 2900.0) / 1300.0, 0.0, 1.0);

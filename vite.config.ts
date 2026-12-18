@@ -76,6 +76,10 @@ export default defineConfig(() => {
             'assets/aistudio/**',
             'sfmap/**',
             'opengeoworld/**',
+            'nyc/**',
+            'miami/**',
+            'ocean-drive/**',
+            'luts/**',
             'models/*.{glb,fbx,png,jpg}',
             'models/textures/**',
             'openworld/characters/**',
@@ -112,7 +116,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/(?:models|draco|assets|opengeoworld|audio|openworld|sfmap|hud)\/.*/i,
+              urlPattern: /\/(?:models|draco|assets|opengeoworld|audio|openworld|sfmap|hud|nyc|miami|ocean-drive|luts)\/.*/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'local-world-assets-cache',
@@ -153,6 +157,7 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        '@vibe/engine': path.resolve(__dirname, 'src/all_world/engine'),
       },
     },
     server: {

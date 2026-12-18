@@ -652,8 +652,8 @@ export function resolveEngineProfileForVehicle(input?: {
     return 'exotic_v10_supercar';
   }
 
-  // American V8 muscle cars, trucks & Mercedes-AMG V8s
-  if (/mustang|camaro|corvette|challenger|charger|hellcat|demon|redeye|scat[\s_-]*pack|zl1|gt350|gt500|shelby|chevy|chevrolet|dodge|ram[\s_-]|ford[\s_-]*f|pickup|ls3|hemi|viper|cts-?v|trackhawk|amg|mercedes|benz|c63|e63|g63|gt63|black[\s_-]*series|\bv8\b/.test(haystack)) {
+  // American V8 muscle cars, trucks & Mercedes-AMG V8s (including Corsa Vela & Ocean Drive Convertible)
+  if (/mustang|camaro|corvette|challenger|charger|hellcat|demon|redeye|scat[\s_-]*pack|zl1|gt350|gt500|shelby|chevy|chevrolet|dodge|ram[\s_-]|ford[\s_-]*f|pickup|ls3|hemi|viper|cts-?v|trackhawk|amg|mercedes|benz|c63|e63|g63|gt63|black[\s_-]*series|corsa[\s_-]*vela|car-concept|coastal[\s_-]*convertible|ocean[\s_-]*drive|\bv8\b/.test(haystack)) {
     return 'american_v8_muscle';
   }
 
@@ -1082,6 +1082,30 @@ export function resolveRealWorldCarSpecs(input: {
     aspiration = 'QUAD-TURBO W16';
     vehicleClass = 'S+';
     gears = 7;
+  } else if (/corsa[\s_-]*vela|car-concept/.test(haystack)) {
+    brand = brand || 'Corsa Motors';
+    horsepower ||= 340;
+    torqueNm = 450;
+    redlineRpm = 7200;
+    topSpeedKmh = 268;
+    zeroToHundredSec = 4.9;
+    weightKg ||= 1380;
+    drivetrain ||= 'RWD';
+    aspiration = 'NA 5.0L V8';
+    vehicleClass = 'S';
+    gears = 6;
+  } else if (/coastal[\s_-]*convertible|ocean[\s_-]*drive[\s_-]*convertible|\/convertible\.glb/.test(haystack)) {
+    brand = brand || 'Ocean Drive';
+    horsepower ||= 245;
+    torqueNm = 445;
+    redlineRpm = 5800;
+    topSpeedKmh = 205;
+    zeroToHundredSec = 7.4;
+    weightKg ||= 1620;
+    drivetrain ||= 'RWD';
+    aspiration = 'NA CRUISER V8';
+    vehicleClass = 'T2';
+    gears = 4;
   }
 
   const engineProfile = resolveEngineProfileForVehicle({
@@ -1261,6 +1285,118 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasCruiseControl: true,
       hasTractionControl: true,
       hasOpeningDoors: true,
+      hasOpeningHood: false,
+      hasOpeningTrunk: false,
+    },
+  },
+  {
+    id: 'corsa_vela_1992',
+    name: 'Corsa Vela (1992)',
+    brand: 'Corsa Motors',
+    modelUrl: '/miami/models/car-concept.glb',
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 340,
+    weightKg: 1380,
+    drivetrain: 'RWD',
+    origin: 'USA',
+    bodyType: 'SPORT',
+    vehicleClass: 'S',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 450,
+    dragCoeff: 0.31,
+    aspiration: 'NA 5.0L V8',
+    brakeForce: 1450,
+    shiftTimeSec: 0.17,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    physics: {
+      engineProfile: 'american_v8_muscle',
+      audioClips: ENGINE_SOUND_PACKS.american_v8_muscle.clips,
+      horsepower: 340,
+      weightKg: 1380,
+      topSpeedKmh: 268,
+      zeroToHundredSec: 4.9,
+      redlineRpm: 7200,
+      idleRpm: 760,
+      drivetrain: 'RWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 6,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: false,
+      hasOpeningHood: false,
+      hasOpeningTrunk: false,
+    },
+  },
+  {
+    id: 'ocean_drive_convertible_1957',
+    name: 'Coastal Convertible (1957)',
+    brand: 'Ocean Drive',
+    modelUrl: '/ocean-drive/models/convertible.glb',
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 245,
+    weightKg: 1620,
+    drivetrain: 'RWD',
+    origin: 'USA',
+    bodyType: 'SPORT',
+    vehicleClass: 'T2',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 445,
+    dragCoeff: 0.41,
+    aspiration: 'NA CRUISER V8',
+    brakeForce: 1250,
+    shiftTimeSec: 0.24,
+    tyreType: 'TOURING',
+    mileageKm: 0.0,
+    physics: {
+      engineProfile: 'american_v8_muscle',
+      audioClips: ENGINE_SOUND_PACKS.american_v8_muscle.clips,
+      horsepower: 245,
+      weightKg: 1620,
+      topSpeedKmh: 205,
+      zeroToHundredSec: 7.4,
+      redlineRpm: 5800,
+      idleRpm: 680,
+      drivetrain: 'RWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 4,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: false,
       hasOpeningHood: false,
       hasOpeningTrunk: false,
     },

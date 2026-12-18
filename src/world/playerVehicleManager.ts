@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   DEFAULT_TRAVEL_M,
@@ -274,6 +275,7 @@ function getLoader(): GLTFLoader {
     sharedDraco.setDecoderPath('/draco/');
   }
   loader.setDRACOLoader(sharedDraco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
   return loader;
 }
 
@@ -497,6 +499,19 @@ export function cloneVehicleSceneWithUniqueMaterials(
 ): THREE.Group {
   const cloned = SkeletonUtils.clone(src) as THREE.Group;
   cloned.visible = true;
+  // Strip duplicate _L1 LOD hierarchies (e.g. convertible_L1, wheel_*_L1) so LOD0 alone renders cleanly
+  const lodRemovals: THREE.Object3D[] = [];
+  cloned.traverse((node) => {
+    if (node.name && /_L1$/i.test(node.name)) {
+      lodRemovals.push(node);
+    } else if (node.name && /^Wheel(Front|Rear)(L|R)$/i.test(node.name)) {
+      // Clear baked showcase steer/roll pose so runtime driving & showroom steering start aligned
+      node.quaternion.identity();
+    }
+  });
+  for (const rem of lodRemovals) {
+    rem.parent?.remove(rem);
+  }
   cloned.updateMatrixWorld(true);
   const updatedSkeletons = new Set<THREE.Skeleton>();
   const clonedMats = new Map<THREE.Material, THREE.Material>();
@@ -645,8 +660,8 @@ export function rigVehicleWheelsAndParts(
   const wheelMeshes: Array<{ mesh: THREE.Mesh; center: THREE.Vector3; box: THREE.Box3 }> = [];
   model.traverse((obj) => {
     const m = obj as THREE.Mesh;
-    if (!m.isMesh) return;
-    if (hasAncestorNamed(m, /^brake_|caliper|calliper|disc|rotor/i, 3)) return;
+    if (!m.isMesh || !m.visible) return;
+    if (hasAncestorNamed(m, /^brake_|caliper|calliper|brakepad|brakedisc|disc|rotor/i, 3)) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     const hasNonWheelMat = mats.every((mat) =>
       /caliper|calliper|disc|rotor|ext_disc/i.test(mat?.name || ''),
@@ -923,23 +938,23 @@ export function rigVehicleWheelsAndParts(
     }> = [
       {
         label: 'fl',
-        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel)$/i,
-        caliperPattern: /brake_caliper_front_left/i,
+        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel|WheelFrontL)$/i,
+        caliperPattern: /^(brake_caliper_front_left|WheelFrontLBrakePad)$/i,
       },
       {
         label: 'fr',
-        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel)$/i,
-        caliperPattern: /brake_caliper_front_right/i,
+        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel|WheelFrontR)$/i,
+        caliperPattern: /^(brake_caliper_front_right|WheelFrontRBrakePad)$/i,
       },
       {
         label: 'rl',
-        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel)$/i,
-        caliperPattern: /brake_caliper_rear_left/i,
+        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel|WheelRearL)$/i,
+        caliperPattern: /^(brake_caliper_rear_left|WheelRearLBrakePad)$/i,
       },
       {
         label: 'rr',
-        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel)$/i,
-        caliperPattern: /brake_caliper_rear_right/i,
+        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel|WheelRearR)$/i,
+        caliperPattern: /^(brake_caliper_rear_right|WheelRearRBrakePad)$/i,
       },
     ];
 
@@ -947,6 +962,11 @@ export function rigVehicleWheelsAndParts(
       const wheelObj = findNodeMatching(model, def.wheelPattern);
       if (!wheelObj) continue;
       const caliperObj = findNodeMatching(model, def.caliperPattern);
+      // Detach caliper before computing tire/wheel center & attaching wheelObj to spinPivot
+      if (caliperObj && isDescendantOf(caliperObj, wheelObj) && wheelObj.parent) {
+        root.updateMatrixWorld(true);
+        wheelObj.parent.attach(caliperObj);
+      }
 
       const wBox = new THREE.Box3().setFromObject(wheelObj);
       const wCenter = wBox.getCenter(new THREE.Vector3());
@@ -986,7 +1006,7 @@ export function rigVehicleWheelsAndParts(
   root.updateMatrixWorld(true);
   const steeringWheelBone = findNodeMatching(
     model,
-    /^(Animate_Steering_Wheel|SteeringWheel_Spin)/i,
+    /^(Animate_Steering_Wheel|SteeringWheel_Spin|steering_wheel)$/i,
   );
   const steeringWheelBaseQuat = steeringWheelBone?.quaternion.clone() ?? null;
   const steeringWheelAxis = new THREE.Vector3(0, 0, 1);
@@ -1173,10 +1193,11 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
     if (isHondaTurnRightNode) hondaRightTurnNodes.push(obj);
 
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || !mesh.visible) return;
     const box = new THREE.Box3().setFromObject(mesh);
     const centerX = box.isEmpty() ? 0 : (box.min.x + box.max.x) * 0.5;
     const centerZ = box.isEmpty() ? 0 : (box.min.z + box.max.z) * 0.5;
+    const spanX = box.isEmpty() ? 0 : box.max.x - box.min.x;
     const spanZ = box.isEmpty() ? 0 : box.max.z - box.min.z;
 
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -1200,6 +1221,57 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
       if (isHondaTurnLeftNode || isHondaTurnRightNode || matName === 'light_turn_on') {
         pushUniqueMat(hondaTurnMats, std, true);
+        continue;
+      }
+
+      if (matName === 'signallight' || matName === 'amber') {
+        if (spanX > 0.6) {
+          const splitSigMat = std.clone();
+          if (splitSigMat.map && !splitSigMat.emissiveMap) {
+            splitSigMat.emissiveMap = splitSigMat.map;
+          }
+          splitSigMat.emissive.setHex(0xffffff);
+          splitSigMat.emissiveIntensity = 1.0;
+          splitSigMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uLeftTurn = leftTurnUniform;
+            shader.uniforms.uRightTurn = rightTurnUniform;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nvarying float vSigCarX;',
+              )
+              .replace(
+                '#include <begin_vertex>',
+                '#include <begin_vertex>\nvSigCarX = position.x;',
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nvarying float vSigCarX;\nuniform float uLeftTurn;\nuniform float uRightTurn;',
+              )
+              .replace(
+                '#include <emissivemap_fragment>',
+                `#ifdef USE_EMISSIVEMAP
+                  vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+                  totalEmissiveRadiance *= emissiveColor.rgb;
+                #endif
+                float sigActive = vSigCarX > 0.2 ? uLeftTurn : (vSigCarX < -0.2 ? uRightTurn : 0.0);
+                totalEmissiveRadiance = vec3(3.8, 1.75, 0.08) * sigActive;`,
+              );
+          };
+          splitSigMat.customProgramCacheKey = () => 'car_signal_split_x_v1';
+          if (Array.isArray(mesh.material)) {
+            mesh.material[idx] = splitSigMat;
+          } else {
+            mesh.material = splitSigMat;
+          }
+        } else {
+          if (centerX < 0) {
+            pushUniqueMat(leftTurnMats, std);
+          } else {
+            pushUniqueMat(rightTurnMats, std);
+          }
+        }
         continue;
       }
 
@@ -1269,11 +1341,13 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       } else if (
         matName.includes('material_23') ||
         matName === 'light_glass' ||
+        matName === 'headlight' ||
+        matName === 'lens' ||
         nodeName.includes('headlight') ||
         nodeName.includes('chassislight')
       ) {
         pushUniqueMat(frontLightMats, std, true);
-      } else if (matName === 'glassred' || matName.includes('emiss_g')) {
+      } else if (matName === 'glassred' || matName === 'brakelight' || matName === 'tail' || matName.includes('emiss_g')) {
         pushUniqueMat(brakeLightMats, std);
       } else if (matName.includes('light_glass1') || nodeName.includes('taillight')) {
         pushUniqueMat(tailGlassMats, std);
@@ -1463,8 +1537,8 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
 
       if (std.transparent) continue;
       const isBrakeCaliperNode =
-        hasAncestorNamed(m, /^brake_(front|rear)/i, 3) &&
-        !hasAncestorNamed(m, /disc|rotor/i, 2) &&
+        hasAncestorNamed(m, /^(brake_(front|rear)|wheel.*brakepad)/i, 3) &&
+        !hasAncestorNamed(m, /disc|rotor|brakedisc/i, 2) &&
         !/disc|rotor|ext_disc/.test(mn);
       if ((/caliper|calliper/.test(mn) && /paint|zone|body/.test(mn)) || /caliperpaint/.test(mn) || isBrakeCaliperNode) {
         pushEntry(caliperPaintMats, std);
@@ -1477,7 +1551,9 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
           }
         }
       } else if (
-        (/tire|tyre|opona|rubber/i.test(mn) || hasAncestorNamed(m, /^(tire_|tyre_)/i, 2)) &&
+        (/tire|tyre|opona/i.test(mn) ||
+          (/rubber/i.test(mn) && hasAncestorNamed(m, /^wheel/i, 3)) ||
+          hasAncestorNamed(m, /^(tire_|tyre_)/i, 2)) &&
         !/^rim|chrome_rim|alloy|disc|rotor|caliper|interior/i.test(mn)
       ) {
         if (!tireRubberMats.includes(std)) {
@@ -1485,7 +1561,8 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
         }
       } else if (
         /wheel1a|^rim|chrome_rim|wheel_paint|alloy/i.test(mn) ||
-        (hasAncestorNamed(m, /^(rim_|vol_te37_wheel)/i, 3) &&
+        (/^chrome$/i.test(mn) && hasAncestorNamed(m, /^wheel_/i, 2)) ||
+        (hasAncestorNamed(m, /^(rim_|vol_te37_wheel|wheel.*rim)/i, 3) &&
           !/wheel_emblem|opona|tire|tyre|disc|rotor|ext_disc/.test(mn))
       ) {
         pushEntry(wheelPaintMats, std);

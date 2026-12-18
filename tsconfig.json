@@ -19,6 +19,12 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@vibe/engine": [
+        "./src/all_world/engine/index.js"
+      ],
+      "@vibe/engine/*": [
+        "./src/all_world/engine/*/index.js"
       ]
     },
     "allowImportingTsExtensions": true,

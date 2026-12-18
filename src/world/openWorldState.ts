@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import {
+  mountAllWorld,
+  type AllWorldHandle,
+  type AllWorldMinimapSnapshot,
+} from '../all_world/mountAllWorld';
+import {
   DAVIS_ORIGIN_LAT,
   DAVIS_ORIGIN_LON,
   DAVIS_TILE_X,
@@ -91,6 +96,7 @@ export interface OpenWorldMapData {
   gridMaxT: number;
   ogwSectors: readonly StreamedOpenGeoWorldSector[];
   sfReady: boolean;
+  allWorldMap?: AllWorldMinimapSnapshot | null;
 }
 
 export interface OpenWorldStateHandle {
@@ -118,19 +124,26 @@ export interface OpenWorldStateHandle {
   removeObstacle: (obs: DynamicObstacleProvider) => void;
   loadOpenGeoWorldCity: (city: OpenGeoWorldCityEntry, sectorId?: string) => Promise<StreamedOpenGeoWorldSector>;
   setExtraTerrainProvider: (provider: ExtraTerrainProvider | null) => void;
+  syncTimeOfDay?: (hours: number) => void;
+  setSize?: (width: number, height: number, pixelRatio: number) => void;
   getMapRenderData: () => OpenWorldMapData;
   dispose: () => void;
 }
 
-export async function createOpenWorldState(_options: {
+export async function createOpenWorldState(options: {
+  scene: THREE.Scene;
+  renderer: THREE.WebGLRenderer;
+  camera: THREE.Camera;
   maxAnisotropy: number;
   isIOS: boolean;
   isMobile: boolean;
   isSoftwareGl: boolean;
+  initialTimeOfDay?: number;
+  onProgress?: (fraction: number, label?: string) => void;
   onMapDataUpdated?: () => void;
 }): Promise<OpenWorldStateHandle> {
   const root = new THREE.Group();
-  root.name = 'CleanGroundStateRoot';
+  root.name = 'AllWorldOpenStateRoot';
 
   const frame = new GeoFrame(DAVIS_ORIGIN_LAT, DAVIS_ORIGIN_LON);
   const baseRect = frame.tileRect(DATA_ZOOM, DAVIS_TILE_X, DAVIS_TILE_Y);
@@ -138,6 +151,20 @@ export async function createOpenWorldState(_options: {
 
   let extraTerrain: ExtraTerrainProvider | null = null;
   const obstacles = new Set<DynamicObstacleProvider>();
+
+  const allWorld: AllWorldHandle = await mountAllWorld({
+    scene: options.scene,
+    renderer: options.renderer,
+    camera: options.camera,
+    maxAnisotropy: options.maxAnisotropy,
+    isIOS: options.isIOS,
+    isMobile: options.isMobile,
+    isSoftwareGl: options.isSoftwareGl,
+    initialTimeOfDay: options.initialTimeOfDay ?? 12.5,
+    onProgress: options.onProgress,
+  });
+
+  options.onMapDataUpdated?.();
 
   const isInsideCpmGarageBay = (x: number, z: number, margin = 0): boolean => {
     const b = SAVED_GARAGE_CONFIG.clearBounds;
@@ -157,6 +184,10 @@ export async function createOpenWorldState(_options: {
     if (isInsideCpmGarageBay(x, z, 2)) {
       return SAVED_GARAGE_CONFIG.center.y;
     }
+    const worldH = allWorld.groundAt(x, z, hintY);
+    if (worldH !== null && worldH !== undefined) {
+      return worldH;
+    }
     const th = terrainHeightAt(x, z);
     return th >= 0 ? 0 : th;
   };
@@ -164,7 +195,9 @@ export async function createOpenWorldState(_options: {
   const surfaceAt = (x: number, z: number, hintY?: number): GroundSurface => {
     const extraH = extraTerrain?.groundAt(x, z, hintY);
     if (extraH !== null && extraH !== undefined) return 'road';
-    if (isInsideCpmGarageBay(x, z, 18)) return 'road';
+    if (isInsideCpmGarageBay(x, z, 12)) return 'road';
+    const worldSurface = allWorld.surfaceAt(x, z, hintY);
+    if (worldSurface) return worldSurface;
     const th = terrainHeightAt(x, z);
     if (th < -0.55) return 'water';
     return 'grass';
@@ -199,6 +232,13 @@ export async function createOpenWorldState(_options: {
         }
       }
 
+      const [ax, az] = allWorld.resolveCircle(cx, cz, r);
+      if (ax !== cx || az !== cz) {
+        cx = ax;
+        cz = az;
+        moved = true;
+      }
+
       if (extraTerrain) {
         const [ex, ez] = extraTerrain.resolveCircle(cx, cz, r);
         if (ex !== cx || ez !== cz) {
@@ -217,16 +257,28 @@ export async function createOpenWorldState(_options: {
     root,
     tileSpan,
     baseRect,
-    update: () => {},
+    update: (
+      dt: number,
+      elapsed: number,
+      _focusX: number,
+      _focusZ: number,
+      pauseBgStreaming = false,
+    ) => {
+      if (pauseBgStreaming) return;
+      allWorld.update(dt, elapsed, options.camera);
+    },
     groundAt,
     surfaceAt,
-    onRoad: (x: number, z: number, pad = 0) => isInsideCpmGarageBay(x, z, 18 + pad),
-    onSidewalk: () => false,
+    onRoad: (x: number, z: number, pad = 0) => {
+      if (isInsideCpmGarageBay(x, z, 12 + pad)) return true;
+      return surfaceAt(x, z) === 'road';
+    },
+    onSidewalk: (x: number, z: number) => surfaceAt(x, z) === 'sidewalk',
     resolveCircle,
     nearestRoad: () => null,
     describeLocation: (x: number, z: number) => {
-      if (isInsideCpmGarageBay(x, z, 18)) return 'Garage';
-      return describeCameraContext(x, z);
+      if (isInsideCpmGarageBay(x, z, 12)) return 'Garage';
+      return allWorld.describeLocation(x, z) || describeCameraContext(x, z);
     },
     getCarRoadsNear: () => [],
     addObstacle: (obs: DynamicObstacleProvider) => {
@@ -235,7 +287,7 @@ export async function createOpenWorldState(_options: {
     removeObstacle: (obs: DynamicObstacleProvider) => {
       obstacles.delete(obs);
     },
-    loadOpenGeoWorldCity: async (city: OpenGeoWorldCityEntry, sectorId = 'clean') => ({
+    loadOpenGeoWorldCity: async (city: OpenGeoWorldCityEntry, sectorId = 'allworld') => ({
       sectorId,
       cityId: city.id,
       cityName: city.name,
@@ -257,6 +309,12 @@ export async function createOpenWorldState(_options: {
     setExtraTerrainProvider: (provider: ExtraTerrainProvider | null) => {
       extraTerrain = provider;
     },
+    syncTimeOfDay: (hours: number) => {
+      allWorld.syncTimeOfDay(hours);
+    },
+    setSize: (width: number, height: number, pixelRatio: number) => {
+      allWorld.setSize(width, height, pixelRatio);
+    },
     getMapRenderData: () => ({
       tileSpan,
       tileRect: baseRect,
@@ -266,8 +324,11 @@ export async function createOpenWorldState(_options: {
       gridMinT: 0,
       gridMaxT: 0,
       ogwSectors: [],
-      sfReady: false,
+      sfReady: true,
+      allWorldMap: allWorld.getMinimapSnapshot(),
     }),
-    dispose: () => {},
+    dispose: () => {
+      allWorld.dispose();
+    },
   };
 }

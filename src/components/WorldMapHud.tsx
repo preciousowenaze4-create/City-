@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, Minus, Plus, X } from 'lucide-react';
+import { Crosshair, MapPin, Minus, Plus, X } from 'lucide-react';
+import type { AllWorldMinimapSnapshot } from '../all_world/mountAllWorld';
 import type { CameraPose, OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { OpenGeoWorldCityEntry } from '../world/openGeoWorldTiles';
-import { WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
+import { SAVED_GARAGE_CONFIG, WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
 import {
   bakeWorldMapCanvas,
+  drawMapIconBadge,
   drawPlayerArrow,
   MAP_CANVAS_SIZE,
   worldToMapPx,
@@ -29,15 +31,29 @@ const DEFAULT_CAM_POSE: CameraPose = {
   yaw: Math.atan2(15, -44),
 };
 
+const FALLBACK_VANTAGES = [
+  {
+    id: 'garage',
+    label: 'Garage',
+    x: SAVED_GARAGE_CONFIG.spawnOutside.x,
+    z: SAVED_GARAGE_CONFIG.spawnOutside.z,
+  },
+  { id: 'nyc', label: 'Midtown NYC', x: 0, z: 0 },
+  { id: 'miami', label: 'Miami Beach', x: 2050, z: 0 },
+  { id: 'ocean-drive', label: 'Ocean Drive', x: 3794, z: 24 },
+];
+
 export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   engineRef,
   stats,
+  onSelectCoordinates,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
 
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fullCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bakedMapRef = useRef<HTMLCanvasElement | null>(null);
+  const allWorldSnapRef = useRef<AllWorldMinimapSnapshot | null>(null);
   const mapDirtyRef = useRef(true);
 
   const viewRef = useRef({
@@ -45,13 +61,14 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     centerZ: 0,
     targetCenterX: 0,
     targetCenterZ: 0,
-    zoom: 0.34,
-    targetZoom: 0.34,
+    zoom: 0.42,
+    targetZoom: 0.42,
     dragging: false,
   });
 
   useEffect(() => {
     const data = engineRef.current?.getOpenWorldMapData() ?? null;
+    allWorldSnapRef.current = data?.allWorldMap ?? null;
     bakedMapRef.current = bakeWorldMapCanvas(data);
     mapDirtyRef.current = true;
   }, [stats.loaded, stats.mapRevision, engineRef]);
@@ -97,8 +114,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     v.centerZ = pose.z;
     v.targetCenterX = pose.x;
     v.targetCenterZ = pose.z;
-    v.zoom = 0.34;
-    v.targetZoom = 0.34;
+    v.zoom = 0.52;
+    v.targetZoom = 0.52;
     mapDirtyRef.current = true;
   }, [mapOpen, engineRef]);
 
@@ -187,6 +204,28 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
           ctx.restore();
 
+          // Subtle radar landmark pips clamped inside rim
+          const awSnap = allWorldSnapRef.current;
+          if (awSnap) {
+            const cosR = Math.cos(-pose.yaw);
+            const sinR = Math.sin(-pose.yaw);
+            for (let i = 0; i < awSnap.landmarks.length; i++) {
+              const lm = awSnap.landmarks[i];
+              const dxW = lm.x - pose.x;
+              const dzW = lm.z - pose.z;
+              const rx = (dxW * cosR - dzW * sinR) * pxPerMeter;
+              const ry = (dxW * sinR + dzW * cosR) * pxPerMeter;
+              const d = Math.hypot(rx, ry);
+              const maxR = radius - 3.5;
+              const sx = d > maxR ? cx + (rx / d) * maxR : cx + rx;
+              const sy = d > maxR ? cy + (ry / d) * maxR : cy + ry;
+              ctx.beginPath();
+              ctx.arc(sx, sy, d > maxR ? 1.8 : 2.4, 0, Math.PI * 2);
+              ctx.fillStyle = lm.color || '#facc15';
+              ctx.fill();
+            }
+          }
+
           drawPlayerArrow(ctx, cx, cy, 0, 6.8);
 
           ctx.restore();
@@ -218,7 +257,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [mapOpen, engineRef]);
 
-  // Fullscreen Map loop showing only the clean round map shape & player arrow
+  // Fullscreen Map loop showing round continent shape + NYC/Miami/Ocean Drive streets, buildings & landmarks
   useEffect(() => {
     if (!mapOpen) return;
     let rafId = 0;
@@ -303,6 +342,33 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             ctx.scale(sheetScale, sheetScale);
             ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
             ctx.restore();
+
+            // Garage pin
+            const gx = originX + (SAVED_GARAGE_CONFIG.spawnOutside.x - v.centerX) * pxPerMeter;
+            const gz = originY + (SAVED_GARAGE_CONFIG.spawnOutside.z - v.centerZ) * pxPerMeter;
+            drawMapIconBadge(ctx, 'garage', gx, gz, 5.5, '#ef4444', false);
+            if (v.zoom >= 0.45) {
+              ctx.fillStyle = '#f8fafc';
+              ctx.font = '600 10px system-ui, sans-serif';
+              ctx.fillText('Garage', gx + 8, gz + 3.5);
+            }
+
+            // Landmarks from unified world
+            const awSnap = allWorldSnapRef.current;
+            if (awSnap) {
+              for (let i = 0; i < awSnap.landmarks.length; i++) {
+                const lm = awSnap.landmarks[i];
+                const lx = originX + (lm.x - v.centerX) * pxPerMeter;
+                const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
+                if (lx < -40 || lx > cssW + 40 || ly < -40 || ly > cssH + 40) continue;
+                drawMapIconBadge(ctx, 'city', lx, ly, v.zoom >= 0.9 ? 4.5 : 3.2, lm.color || '#38bdf8', false);
+                if (v.zoom >= 0.85) {
+                  ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
+                  ctx.font = '600 10px system-ui, sans-serif';
+                  ctx.fillText(lm.name, lx + 7, ly + 3.5);
+                }
+              }
+            }
 
             const camScreenX = originX + (pose.x - v.centerX) * pxPerMeter;
             const camScreenY = originY + (pose.z - v.centerZ) * pxPerMeter;
@@ -418,6 +484,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     mapDirtyRef.current = true;
   };
 
+  const vantages = allWorldSnapRef.current?.districtVantages ?? FALLBACK_VANTAGES;
+
   if (!mapOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none">
@@ -447,6 +515,23 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         onWheel={handleCanvasWheel}
         className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
       />
+
+      <div className="pointer-events-auto fixed bottom-4 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-slate-950/80 p-1.5 shadow-xl backdrop-blur-md pb-safe">
+        {vantages.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            onClick={() => {
+              onSelectCoordinates(v.x, v.z);
+              setMapOpen(false);
+            }}
+            className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500/30 active:scale-95"
+          >
+            <MapPin className="h-3.5 w-3.5 text-sky-400" />
+            {v.label}
+          </button>
+        ))}
+      </div>
 
       <div className="pointer-events-auto fixed top-3 right-3 z-40 flex flex-col items-center gap-2.5 pt-safe sm:top-4 sm:right-4">
         <button

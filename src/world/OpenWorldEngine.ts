@@ -683,6 +683,7 @@ export class OpenWorldEngine {
         this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
       },
     });
+    this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
   }
 
   public setGarageLocked(locked: boolean): void {
@@ -3055,12 +3056,21 @@ export class OpenWorldEngine {
       );
       this.scene.add(this.cities.root);
 
-      // 2. Load real Open-World state geometry (Davis OSM city + real-time OpenGeoWorld cities)
+      // 2. Load unified All-.git open-world cities (Midtown NYC + Miami Beach + Ocean Drive)
       const statePromise = createOpenWorldState({
+        scene: this.scene,
+        renderer: this.renderer,
+        camera: this.camera,
         maxAnisotropy: this.maxAnisotropy,
         isIOS: this.isIOS,
         isMobile: this.isMobile,
         isSoftwareGl: this.isSoftwareGl,
+        initialTimeOfDay: this.timeOfDay,
+        onProgress: (fraction) => {
+          if (this.disposed) return;
+          stateRatio = Math.max(stateRatio, Math.min(1, fraction));
+          updateCombinedProgress();
+        },
         onMapDataUpdated: () => {
           if (this.disposed) return;
           this.mapRevision += 1;
@@ -3238,6 +3248,7 @@ export class OpenWorldEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.openWorldState?.setSize?.(w, h, this.getTargetPixelRatio());
     this.lastResizeAspect = nextAspect;
 
     if (
@@ -3595,6 +3606,7 @@ export class OpenWorldEngine {
 
     if (!this.inExteriorWorkshop) {
       if (mode !== 'garage') {
+        this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
         this.openWorldState?.update(
           dt,
           elapsed,
