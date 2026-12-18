@@ -209,15 +209,16 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
         requestedThumbsRef.current.add(url);
         await engine.ensureVehicleThumbnail(url);
         if (cancelled) break;
-        await new Promise<void>((r) => window.setTimeout(r, 240));
+        await new Promise<void>((r) => window.setTimeout(r, 600));
       }
-    }, 900);
+    }, 1500);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [engineRef, catalogCars, ownedCars, vehicleThumbs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineRef, catalogCars.length, ownedCars.length]);
 
   const selectedOwnedCar = useMemo<GarageVehicleSpec | null>(() => {
     if (ownedCars.length === 0) return null;

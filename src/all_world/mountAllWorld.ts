@@ -399,13 +399,18 @@ export async function mountAllWorld(options: {
       : undefined,
     traffic: false,
     streaming: {
-      radius: desk ? 1100 : 600,
-      spawnRadius: desk ? 360 : 200,
+      radius: desk ? 620 : 380,
+      spawnRadius: desk ? 260 : 160,
       fillerRadius: 0,
-      keep: desk ? 700 : 320,
-      detailMargin: desk ? 90 : 50,
-      budgetMs: 2,
-      maxConcurrent: 2,
+      keep: desk ? 220 : 140,
+      maxReach: desk ? 300 : 160,
+      openRadius: desk ? 260 : 140,
+      altitudeScale: 3,
+      detailMargin: desk ? 48 : 24,
+      detailKeep: desk ? 36 : 20,
+      budgetMs: 1.5,
+      maxConcurrent: 1,
+      uploadBytesPerFrame: 2.5e6,
     },
     lights: { clustered: false },
     physics: false,
@@ -741,7 +746,9 @@ export async function mountAllWorld(options: {
       const camPos = cam ? cam.position : null;
       const liveFog = scene.fog;
       world.update(dt, camPos);
-      oceanDrive.update(dt, elapsed, cam);
+      if (camPos && camPos.x >= odOffsetX - 2000) {
+        oceanDrive.update(dt, elapsed, cam);
+      }
       scene.fog = liveFog;
     },
     getMinimapSnapshot: () => ({

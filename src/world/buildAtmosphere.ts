@@ -175,7 +175,7 @@ export function buildAtmosphere(
   const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.95);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = true;
-  const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1024 : 2048;
+  const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 1024;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 12;
   sunLight.shadow.camera.far = 760;
@@ -189,14 +189,13 @@ export function buildAtmosphere(
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Far Cascade Shadow Light (black intensity 0, matched direction -> blended automatically by shadowCascade.ts)
+  // Far Cascade Shadow Light (desktop only on high quality to prevent mobile VRAM crashes & lag)
   let farSunLight: THREE.DirectionalLight | null = null;
-  if (!isSoftwareGl) {
+  if (!isSoftwareGl && !isMobile) {
     farSunLight = new THREE.DirectionalLight(0x000000, 0);
     farSunLight.position.set(140, 210, 95);
-    farSunLight.castShadow = true;
-    const farSize = isMobile ? 512 : 1024;
-    farSunLight.shadow.mapSize.set(farSize, farSize);
+    farSunLight.castShadow = false;
+    farSunLight.shadow.mapSize.set(512, 512);
     farSunLight.shadow.camera.near = 20;
     farSunLight.shadow.camera.far = 960;
     const farBox = 320;
@@ -243,12 +242,12 @@ export function buildAtmosphere(
     if (opts.shadows !== lastAppliedShadowLevel) {
       lastAppliedShadowLevel = opts.shadows;
       const targetNearSize = isSoftwareGl
-        ? (opts.shadows === 'low' ? 512 : 1024)
+        ? 512
         : opts.shadows === 'low'
           ? 512
           : opts.shadows === 'medium'
-            ? (isMobile ? 768 : 1024)
-            : (isMobile ? 1536 : 2048);
+            ? (isMobile ? 512 : 1024)
+            : (isMobile ? 1024 : 1536);
 
       if (sunLight.shadow.mapSize.x !== targetNearSize) {
         sunLight.shadow.mapSize.set(targetNearSize, targetNearSize);
@@ -259,8 +258,8 @@ export function buildAtmosphere(
       }
 
       if (farSunLight) {
-        farSunLight.castShadow = shadowsOn && opts.shadows !== 'low';
-        const targetFarSize = opts.shadows === 'high' && !isMobile ? 1024 : 512;
+        farSunLight.castShadow = shadowsOn && opts.shadows === 'high';
+        const targetFarSize = opts.shadows === 'high' ? 1024 : 512;
         if (farSunLight.shadow.mapSize.x !== targetFarSize) {
           farSunLight.shadow.mapSize.set(targetFarSize, targetFarSize);
           if (farSunLight.shadow.map) {
@@ -270,7 +269,7 @@ export function buildAtmosphere(
         }
       }
     } else if (farSunLight) {
-      farSunLight.castShadow = shadowsOn && opts.shadows !== 'low';
+      farSunLight.castShadow = shadowsOn && opts.shadows === 'high';
     }
 
     const clampedDist = Math.max(20, Math.min(200, opts.shadowDistance));
