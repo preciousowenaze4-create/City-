@@ -25,15 +25,15 @@ export interface SpawnLocationSpec {
 
 export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
   {
-    id: 'garage_exit',
-    title: 'START',
-    subtitle: '',
-    category: 'single',
+    id: 'garage',
+    title: 'Garage',
+    subtitle: 'Workshop & Driveway',
+    category: 'both',
     destination: {
       kind: 'coords',
       x: SAVED_GARAGE_CONFIG.spawnOutside.x,
       z: SAVED_GARAGE_CONFIG.spawnOutside.z,
-      areaLabel: '',
+      areaLabel: 'Garage',
     },
     previewCam: {
       x: -178,
@@ -42,6 +42,66 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
       tx: -180,
       ty: 2.0,
       tz: 180,
+    },
+  },
+  {
+    id: 'nyc',
+    title: 'Midtown NYC',
+    subtitle: 'Manhattan Avenues',
+    category: 'both',
+    destination: {
+      kind: 'coords',
+      x: 0,
+      z: 0,
+      areaLabel: 'Midtown NYC',
+    },
+    previewCam: {
+      x: -60,
+      y: 42,
+      z: 110,
+      tx: 0,
+      ty: 18,
+      tz: 0,
+    },
+  },
+  {
+    id: 'miami',
+    title: 'Miami Beach',
+    subtitle: 'Coastal Streets & Palms',
+    category: 'both',
+    destination: {
+      kind: 'coords',
+      x: 2050,
+      z: 0,
+      areaLabel: 'Miami Beach',
+    },
+    previewCam: {
+      x: 1990,
+      y: 34,
+      z: 95,
+      tx: 2050,
+      ty: 10,
+      tz: 0,
+    },
+  },
+  {
+    id: 'ocean-drive',
+    title: 'Ocean Drive',
+    subtitle: 'Art Deco Promenade & Beach',
+    category: 'both',
+    destination: {
+      kind: 'coords',
+      x: 3794,
+      z: 24,
+      areaLabel: 'Ocean Drive',
+    },
+    previewCam: {
+      x: 3820,
+      y: 18,
+      z: 70,
+      tx: 3782,
+      ty: 6,
+      tz: -10,
     },
   },
 ];

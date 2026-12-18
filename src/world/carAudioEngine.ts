@@ -734,7 +734,6 @@ export class CarAudioEngine {
   constructor() {
     if (typeof window !== 'undefined') {
       this.bindFirstGesturePreload();
-      this.prefetchRawStemsForActiveProfile();
     }
   }
 
@@ -886,18 +885,19 @@ export class CarAudioEngine {
       this.mountLoopVoices();
     }
 
-    // Phase 2: Decode all RPM / overrun / pop / limiter stems in parallel immediately (zero artificial delay)
+    // Phase 2: Decode remaining RPM stems sequentially with micro-yields so tapping buttons never freezes or spikes RAM
     const remaining = urls.filter((u) => !bootUrls.has(u) && !this.bufferCache.has(u));
-    if (remaining.length > 0) {
-      await Promise.all(remaining.map((u) => this.fetchAndDecode(u)));
-    }
-
-    if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
-      return;
-    }
-
-    if (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive) {
-      this.mountLoopVoices();
+    for (let i = 0; i < remaining.length; i++) {
+      if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
+        return;
+      }
+      await this.fetchAndDecode(remaining[i]);
+      if (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive) {
+        this.mountLoopVoices();
+      }
+      if (typeof window !== 'undefined') {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 24));
+      }
     }
   }
 

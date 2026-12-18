@@ -516,7 +516,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      <div className="pointer-events-auto fixed bottom-4 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-slate-950/80 p-1.5 shadow-xl backdrop-blur-md pb-safe">
+      <div className="pointer-events-auto fixed bottom-4 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-slate-950/92 p-1.5 shadow-xl pb-safe">
         {vantages.map((v) => (
           <button
             key={v.id}

@@ -33,7 +33,7 @@ export function buildRoadAndTerrain(
   const disposables: Array<{ dispose: () => void }> = [];
 
   // 1. Clean Spotless Green Turf Terrain (depressed beneath All-.git unified multi-city world)
-  const terrainSegs = isSoftwareGl ? 160 : 220;
+  const terrainSegs = isSoftwareGl ? 64 : 96;
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
     WORLD_HALF_EXTENT * 2,
@@ -78,7 +78,7 @@ export function buildRoadAndTerrain(
   disposables.push(terrainGeo, terrainMat, terrainGrassTex);
 
   // 2. Surrounding Ocean Water Shader
-  const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.4, WORLD_HALF_EXTENT * 2.4, 96, 96);
+  const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.4, WORLD_HALF_EXTENT * 2.4, 48, 48);
   oceanGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.ShaderMaterial({
     uniforms: {

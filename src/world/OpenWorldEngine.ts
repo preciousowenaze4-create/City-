@@ -816,10 +816,10 @@ export class OpenWorldEngine {
     );
     this.syncAtmosphereImmediate(0.016);
 
-    if (!this.isSoftwareGl && !this.isContextLost) {
+    if (!this.isSoftwareGl && !this.isMobile && !this.isIOS && !this.isContextLost) {
       await Promise.race([
         this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 750)),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
       ]);
     }
     if (!this.disposed) {
@@ -2593,7 +2593,7 @@ export class OpenWorldEngine {
         updateSkeletons: updateShowroomSkeletons,
       };
 
-      const maxCached = this.isMobile || this.isIOS ? 6 : 8;
+      const maxCached = this.isMobile || this.isIOS ? 2 : 3;
       if (this.showroomRigCache.size >= maxCached) {
         for (const oldKey of this.showroomRigCache.keys()) {
           if (oldKey === modelUrl) continue;

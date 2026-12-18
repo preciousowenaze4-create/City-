@@ -36,7 +36,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
       return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1220] p-6 text-slate-100 select-none">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900/95 p-6 text-center shadow-2xl backdrop-blur-md">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900 p-6 text-center shadow-2xl">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-red-500/10 text-red-400 border border-red-500/20">
               <svg
                 viewBox="0 0 24 24"

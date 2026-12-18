@@ -464,7 +464,7 @@ export function sanitizeVehicleMaterial(
       : Math.max(Math.min(std.envMapIntensity || 1.2, 1.55), 1.35);
   }
   const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
-  const maxTexDim = isMobile ? 512 : 1024;
+  const maxTexDim = isMobile ? 256 : 512;
   const texList = [std.map, std.emissiveMap, std.normalMap, std.roughnessMap];
   for (let i = 0; i < texList.length; i++) {
     const tex = texList[i];

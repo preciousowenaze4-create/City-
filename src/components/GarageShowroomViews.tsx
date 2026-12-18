@@ -180,45 +180,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     });
   }, []);
 
-  const requestedThumbsRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    const urls: string[] = [];
-    const seen = new Set<string>();
-    for (const c of ownedCars) {
-      if (c.modelUrl && !vehicleThumbs[c.modelUrl] && !requestedThumbsRef.current.has(c.modelUrl) && !seen.has(c.modelUrl)) {
-        seen.add(c.modelUrl);
-        urls.push(c.modelUrl);
-      }
-    }
-    for (const c of catalogCars) {
-      if (c.modelUrl && !vehicleThumbs[c.modelUrl] && !requestedThumbsRef.current.has(c.modelUrl) && !seen.has(c.modelUrl)) {
-        seen.add(c.modelUrl);
-        urls.push(c.modelUrl);
-      }
-    }
-    if (urls.length === 0) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      for (const url of urls) {
-        if (cancelled) break;
-        if (requestedThumbsRef.current.has(url)) continue;
-        requestedThumbsRef.current.add(url);
-        await engine.ensureVehicleThumbnail(url);
-        if (cancelled) break;
-        await new Promise<void>((r) => window.setTimeout(r, 600));
-      }
-    }, 1500);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engineRef, catalogCars.length, ownedCars.length]);
+  // Eager GPU thumbnail readbacks (readRenderTargetPixels) are disabled to prevent
+  // lag spikes, VRAM exhaustion, and mobile tab reloads when opening the garage or switching cars.
+  // Cached thumbnails from storage render immediately; uncached cars show their crisp silhouette icon.
 
   const selectedOwnedCar = useMemo<GarageVehicleSpec | null>(() => {
     if (ownedCars.length === 0) return null;
@@ -947,7 +911,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 <span className="text-white/90 text-[10px] font-bold leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
                   ^
                 </span>
-                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full border-2 border-white/85 flex items-center justify-center text-white font-bold text-sm sm:text-lg bg-black/20 backdrop-blur-[2px]">
+                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full border-2 border-white/85 flex items-center justify-center text-white font-bold text-sm sm:text-lg bg-slate-950/70">
                   {(upg?.engineStage ?? 0) + 1}
                 </div>
               </div>
@@ -980,7 +944,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               aria-label="Vehicle specifications"
               className={`${
                 upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-              } absolute top-12 sm:top-16 [@media(max-height:520px)]:top-12 right-2.5 sm:right-5 w-[188px] sm:w-[228px] max-h-[calc(100vh-140px)] overflow-y-auto no-scrollbar rounded-lg bg-slate-950/75 backdrop-blur-md border border-white/15 px-2.5 py-2 sm:px-3 sm:py-2.5 text-white shadow-2xl`}
+              } absolute top-12 sm:top-16 [@media(max-height:520px)]:top-12 right-2.5 sm:right-5 w-[188px] sm:w-[228px] max-h-[calc(100vh-140px)] overflow-y-auto no-scrollbar rounded-lg bg-slate-950/88 border border-white/15 px-2.5 py-2 sm:px-3 sm:py-2.5 text-white shadow-2xl`}
             >
               <h2 className="text-[9.5px] sm:text-[10.5px] font-extrabold tracking-wider uppercase text-white border-b border-white/15 pb-1 mb-1.5 text-center leading-none">
                 VEHICLE SPECIFICATIONS

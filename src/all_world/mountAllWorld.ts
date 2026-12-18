@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { TextureSets } from '@vibe/engine/render';
 import { MapWorld } from '@vibe/engine/world';
 import { prepareMiamiData } from './samples/miami-drive/world.js';
-import { buildCrowns } from './samples/nyc-night/crowns.js';
-import { buildRooftops } from './samples/nyc-night/rooftops.js';
 import { loadAndMergeCities } from './samples/city/merge.js';
 import { loadOceanDriveDistrict } from './samples/city/ocean-drive.js';
 import { preloadCars } from './samples/ocean-drive/world/cars-glb.js';
@@ -229,6 +227,34 @@ function clearAndConnectGarageZone(
   }
 }
 
+/**
+ * Eliminates floating "standing in the sky" building segments caused by OSM min_height (mh > 0)
+ * upper tower parts separating from lower podiums across tile streaming boundaries, and drops
+ * unsupported thin floating roof slabs (t === 'roof').
+ */
+function groundFloatingBuildingParts(map: {
+  buildings: Array<{ p?: Array<[number, number]>; h?: number; mh?: number; t?: string }>;
+}): void {
+  if (!Array.isArray(map.buildings)) return;
+  const kept: Array<{ p?: Array<[number, number]>; h?: number; mh?: number; t?: string }> = [];
+  for (let i = 0; i < map.buildings.length; i++) {
+    const b = map.buildings[i];
+    if (!b) continue;
+    const h = Number(b.h) || 0;
+    const mh = Number(b.mh) || 0;
+    if (mh > 0.5) {
+      // Remove thin floating roof slabs/plates without supporting columns
+      if (b.t === 'roof' && h - mh <= 3.0) {
+        continue;
+      }
+      // Ground elevated upper parts down to y = 0 so no building can ever float when tiles stream
+      b.mh = 0;
+    }
+    kept.push(b);
+  }
+  map.buildings = kept;
+}
+
 function buildOceanDriveHotelColliders(odOffsetX: number): Array<{
   minX: number;
   maxX: number;
@@ -320,7 +346,7 @@ export async function mountAllWorld(options: {
 
   const carsPreload = Promise.race([
     preloadCars(),
-    new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 3500)),
+    new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 1800)),
   ]);
 
   const mergedRaw = await loadAndMergeCities(
@@ -344,6 +370,7 @@ export async function mountAllWorld(options: {
   const odOffsetX = Math.round(miamiWorldMaxX + 460);
 
   clearAndConnectGarageZone(map, nycCenter);
+  groundFloatingBuildingParts(map);
   appendOceanDriveBridge(map, nycCenter, miamiDistrict, odOffsetX);
 
   const miamiRoads = new Set<string>(
@@ -414,7 +441,7 @@ export async function mountAllWorld(options: {
     },
     lights: { clustered: false },
     physics: false,
-    pbrSize: 256,
+    pbrSize: desk ? 256 : 128,
   });
 
   await world.load((f: number) => onProgress?.(0.18 + f * 0.48, 'Building Open World cities'));
@@ -496,43 +523,12 @@ export async function mountAllWorld(options: {
   const worldOffsetX = world.offset?.x ?? 0;
   const worldOffsetZ = world.offset?.z ?? 0;
 
-  let crownsGroup: THREE.Object3D | null = null;
-  let rooftopsGroup: THREE.Object3D | null = null;
-  try {
-    const localNycCenter = {
-      x: nycCenter.x - worldOffsetX,
-      z: nycCenter.z - worldOffsetZ,
-    };
-    const crowns = buildCrowns({
-      world,
-      scene,
-      center: localNycCenter,
-      radius: desk ? 900 : 550,
-      max: desk ? 110 : 50,
-    });
-    crownsGroup = crowns?.group ?? null;
-    const rooftops = buildRooftops({
-      world,
-      scene,
-      center: localNycCenter,
-      skip: crowns?.crowned,
-      radius: desk ? 650 : 400,
-      max: desk ? 140 : 60,
-      ac: 0,
-    });
-    rooftopsGroup = rooftops?.group ?? null;
-  } catch {
-    // Rooftop crowns optional on constrained GPUs
-  }
-
   const worldContainer = new THREE.Group();
   worldContainer.name = 'AllWorldContainer';
   scene.add(worldContainer);
 
   if (world.group) worldContainer.add(world.group);
   if (oceanDrive.root) worldContainer.add(oceanDrive.root);
-  if (crownsGroup) worldContainer.add(crownsGroup);
-  if (rooftopsGroup) worldContainer.add(rooftopsGroup);
 
   // Fully visible environment and houses from All-.git
   worldContainer.visible = true;
@@ -767,8 +763,6 @@ export async function mountAllWorld(options: {
       scene.remove(worldContainer);
       disposeDetachedGroup(world.group, worldContainer as unknown as THREE.Scene);
       disposeDetachedGroup(oceanDrive.root, worldContainer as unknown as THREE.Scene);
-      disposeDetachedGroup(crownsGroup, worldContainer as unknown as THREE.Scene);
-      disposeDetachedGroup(rooftopsGroup, worldContainer as unknown as THREE.Scene);
       world.tex?.facade?.albedo?.dispose?.();
       world.tex?.facade?.data?.dispose?.();
     },

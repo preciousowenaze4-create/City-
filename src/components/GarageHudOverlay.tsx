@@ -193,7 +193,7 @@ export const GarageHudOverlay: React.FC<GarageHudOverlayProps> = ({
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
       {/* Right-Side Horsepower & Vehicle Specifications Card */}
-      <aside className="absolute top-12 sm:top-14 right-2.5 sm:right-5 w-[198px] sm:w-[236px] max-h-[calc(100vh-145px)] overflow-y-auto rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/15 px-3 py-2.5 text-white shadow-2xl pointer-events-auto">
+      <aside className="absolute top-12 sm:top-14 right-2.5 sm:right-5 w-[198px] sm:w-[236px] max-h-[calc(100vh-145px)] overflow-y-auto rounded-xl bg-slate-950/88 border border-white/15 px-3 py-2.5 text-white shadow-2xl pointer-events-auto">
         <h2 className="text-[10px] sm:text-[11px] font-extrabold tracking-wider uppercase text-center border-b border-white/15 pb-1.5 mb-2">
           VEHICLE SPECIFICATIONS
         </h2>
