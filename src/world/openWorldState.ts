@@ -165,9 +165,9 @@ export async function createOpenWorldState(options: {
     onProgress: options.onProgress,
   });
 
-  // Keep exterior world meshes hidden until the user enters Open World from the garage
-  root.visible = false;
-  allWorld.setVisible(false);
+  // All open world environment meshes and houses from All-.git remain fully visible
+  root.visible = true;
+  allWorld.setVisible(true);
 
   options.onMapDataUpdated?.();
 

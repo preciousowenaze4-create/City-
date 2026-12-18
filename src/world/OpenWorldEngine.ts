@@ -456,7 +456,7 @@ export class OpenWorldEngine {
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
     this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl, this.maxAnisotropy);
-    this.roads.root.visible = !this.garageLocked;
+    this.roads.root.visible = true;
     this.scene.add(this.roads.root);
 
     this.bindEvents();
@@ -489,6 +489,8 @@ export class OpenWorldEngine {
     return Math.max(0.35, baseDpr * resScale);
   }
 
+  private shadowFrameCount = 0;
+
   private updateGarageShadowMode(dirty = false): void {
     if (this.isSoftwareGl || this.currentSettings.graphics.shadows === 'off') {
       this.renderer.shadowMap.autoUpdate = false;
@@ -499,9 +501,18 @@ export class OpenWorldEngine {
       this.garageLocked &&
       (Boolean(this.showroomArrival?.active) || this.carUpgradePhase === 'driving_in');
     const shouldAuto = !this.garageLocked || isMovingInGarage;
-    this.renderer.shadowMap.autoUpdate = shouldAuto;
-    if (dirty || shouldAuto) {
-      this.renderer.shadowMap.needsUpdate = true;
+    if (shouldAuto) {
+      this.shadowFrameCount++;
+      this.renderer.shadowMap.autoUpdate = false;
+      // Stagger shadow passes every 2nd frame to cut shadow pass overhead in half
+      if (this.shadowFrameCount % 2 === 0 || dirty) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    } else {
+      this.renderer.shadowMap.autoUpdate = false;
+      if (dirty) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
   }
 
@@ -694,11 +705,6 @@ export class OpenWorldEngine {
     this.applyCameraControlConstraints();
 
     if (locked) {
-      this.openWorldState?.setVisible?.(false);
-      if (this.cities?.root) this.cities.root.visible = false;
-      if (this.roads?.root) this.roads.root.visible = false;
-      if (this.openWorldActors?.root) this.openWorldActors.root.visible = false;
-
       this.freeCam = false;
       this.carUpgradePhase = 'idle';
       this.upgradeSeq = null;
@@ -714,11 +720,6 @@ export class OpenWorldEngine {
       this.maybeBeginShowroomArrival();
       this.updateGarageShadowMode(true);
     } else {
-      this.openWorldState?.setVisible?.(true);
-      if (this.cities?.root) this.cities.root.visible = true;
-      if (this.roads?.root) this.roads.root.visible = true;
-      if (this.openWorldActors?.root) this.openWorldActors.root.visible = true;
-
       if (this.pendingActiveVehicleSpec && this.openWorldActors) {
         const pendingSpec = this.pendingActiveVehicleSpec;
         this.pendingActiveVehicleSpec = null;
@@ -3086,7 +3087,7 @@ export class OpenWorldEngine {
         this.isSoftwareGl,
         this.maxAnisotropy,
       );
-      this.cities.root.visible = !this.garageLocked;
+      this.cities.root.visible = true;
       this.scene.add(this.cities.root);
 
       // 2. Load unified All-.git open-world cities (Midtown NYC + Miami Beach + Ocean Drive)
@@ -3128,7 +3129,7 @@ export class OpenWorldEngine {
       }
 
       this.openWorldState = openState;
-      openState.setVisible?.(!this.garageLocked);
+      openState.setVisible?.(true);
       const roadsProvider = this.roads;
       const citiesProvider = this.cities;
       openState.setExtraTerrainProvider({
@@ -3168,7 +3169,7 @@ export class OpenWorldEngine {
       }
 
       this.openWorldActors = actors;
-      actors.root.visible = !this.garageLocked;
+      actors.root.visible = true;
       await Promise.race([
         actors.whenVehicleReady(),
         new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
@@ -3659,19 +3660,19 @@ export class OpenWorldEngine {
       }
     }
 
+    this.updateGarageShadowMode(false);
+
     if (!this.inExteriorWorkshop) {
-      if (mode !== 'garage') {
-        this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
-        this.openWorldState?.update(
-          dt,
-          elapsed,
-          focusX,
-          focusZ,
-          false,
-          this.currentSettings.graphics.renderDistance,
-          this.currentSettings.graphics.propsDistance,
-        );
-      }
+      this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
+      this.openWorldState?.update(
+        dt,
+        elapsed,
+        focusX,
+        focusZ,
+        false,
+        this.currentSettings.graphics.renderDistance,
+        this.currentSettings.graphics.propsDistance,
+      );
       this.openWorldActors?.update(
         dt,
         elapsed,

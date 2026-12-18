@@ -399,12 +399,12 @@ export async function mountAllWorld(options: {
       : undefined,
     traffic: false,
     streaming: {
-      radius: desk ? 950 : 500,
-      spawnRadius: desk ? 300 : 180,
+      radius: desk ? 1100 : 600,
+      spawnRadius: desk ? 360 : 200,
       fillerRadius: 0,
-      keep: desk ? 600 : 280,
-      detailMargin: desk ? 80 : 40,
-      budgetMs: desk ? 3 : 2,
+      keep: desk ? 700 : 320,
+      detailMargin: desk ? 90 : 50,
+      budgetMs: 2,
       maxConcurrent: 2,
     },
     lights: { clustered: false },
@@ -529,8 +529,8 @@ export async function mountAllWorld(options: {
   if (crownsGroup) worldContainer.add(crownsGroup);
   if (rooftopsGroup) worldContainer.add(rooftopsGroup);
 
-  // Hidden by default while user is inside the Garage Lobby
-  worldContainer.visible = false;
+  // Fully visible environment and houses from All-.git
+  worldContainer.visible = true;
 
   // Initial warm tick centered at garage/Midtown NYC
   world.update(0.016, new THREE.Vector3(-180, 12, 120));
@@ -738,7 +738,6 @@ export async function mountAllWorld(options: {
       worldContainer.visible = visible;
     },
     update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
-      if (!worldContainer.visible) return;
       const camPos = cam ? cam.position : null;
       const liveFog = scene.fog;
       world.update(dt, camPos);
