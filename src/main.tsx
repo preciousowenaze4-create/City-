@@ -3,31 +3,18 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-// Silently unregister any stale service workers and clear caches in the browser
-// to prevent reload loops and white screens without calling window.location.reload()
+import { registerSW } from 'virtual:pwa-register';
+
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   try {
-    navigator.serviceWorker.getRegistrations().then((registrations) => {
-      for (const reg of registrations) {
-        reg.unregister().catch(() => {});
-      }
-    }).catch(() => {});
+    registerSW({
+      immediate: true,
+      onRegisterError() {
+        // Ignore SW registration failures in restricted embedded previews
+      },
+    });
   } catch {
     // Ignore environments where serviceWorker throws
-  }
-}
-
-if (typeof caches !== 'undefined') {
-  try {
-    caches.keys().then((keys) => {
-      for (const k of keys) {
-        if (k.includes('workbox') || k.includes('local-world') || k.includes('sw-')) {
-          caches.delete(k).catch(() => {});
-        }
-      }
-    }).catch(() => {});
-  } catch {
-    // Ignore restricted caches
   }
 }
 

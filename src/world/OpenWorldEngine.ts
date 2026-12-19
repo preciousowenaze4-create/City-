@@ -412,7 +412,7 @@ export class OpenWorldEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 0.98;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -423,6 +423,7 @@ export class OpenWorldEngine {
     this.lastViewportH = height;
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.style.imageRendering = 'auto';
     container.appendChild(this.renderer.domElement);
 
     const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
@@ -432,9 +433,9 @@ export class OpenWorldEngine {
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     pmremGenerator.compileEquirectangularShader();
     const envScene = new RoomEnvironment();
-    this.envRT = pmremGenerator.fromScene(envScene, 0.035);
+    this.envRT = pmremGenerator.fromScene(envScene, 0.015);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 1.25;
+    this.scene.environmentIntensity = 0.58;
     envScene.dispose();
     pmremGenerator.dispose();
 
@@ -504,16 +505,16 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxAaDpr = this.garageLocked
       ? this.isMobile || this.isIOS
-        ? 2.0
+        ? 2.25
         : 2.5
       : this.isMobile || this.isIOS
-        ? 1.5
+        ? 2.0
         : 2.0;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
-      : Math.min(dpr, 1.0);
-    const resScale = Math.max(0.2, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    return Math.max(0.45, baseDpr * resScale);
+      : Math.min(dpr, 1.25);
+    const resScale = Math.max(0.5, Math.min(1, this.currentSettings.graphics.resolution / 100));
+    return Math.max(0.85, baseDpr * resScale);
   }
 
   private shadowFrameCount = 0;
@@ -565,11 +566,7 @@ export class OpenWorldEngine {
     }
 
     const inUpgradeBay = this.carUpgradePhase !== 'idle';
-    this.renderer.toneMappingExposure = inUpgradeBay
-      ? 0.96
-      : settings.graphics.bloom
-        ? 1.24
-        : 1.15;
+    this.renderer.toneMappingExposure = inUpgradeBay ? 0.92 : 0.98;
 
     this.atmosphere.applyGraphicsSettings({
       shadows: settings.graphics.shadows,
@@ -1293,8 +1290,8 @@ export class OpenWorldEngine {
       this.upgradeBayKeyLight.castShadow =
         !this.isSoftwareGl && this.currentSettings.graphics.shadows !== 'off';
 
-      this.renderer.toneMappingExposure = 0.96;
-      this.scene.environmentIntensity = 0.82;
+      this.renderer.toneMappingExposure = 0.92;
+      this.scene.environmentIntensity = 0.52;
     } else {
       if (this.upgradeBayLight) {
         this.upgradeBayLight.intensity = 0;
@@ -1303,8 +1300,8 @@ export class OpenWorldEngine {
         this.upgradeBayKeyLight.intensity = 0;
         this.upgradeBayKeyLight.castShadow = false;
       }
-      this.renderer.toneMappingExposure = this.currentSettings.graphics.bloom ? 1.24 : 1.15;
-      this.scene.environmentIntensity = 1.25;
+      this.renderer.toneMappingExposure = 0.98;
+      this.scene.environmentIntensity = 0.58;
     }
   }
 
@@ -1662,10 +1659,10 @@ export class OpenWorldEngine {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0xc2d0df);
+    envScene.background = new THREE.Color(0x4b5563);
 
     const floorGeo = new THREE.PlaneGeometry(24, 24);
-    const floorMat = new THREE.MeshBasicMaterial({ color: 0xc9d4df });
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0x2f3640 });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI * 0.5;
     floor.position.y = -2.2;
@@ -1680,16 +1677,16 @@ export class OpenWorldEngine {
       envScene.add(strip);
     }
 
-    // Broad front/camera-side studio softbox panels so metallic & clearcoat car paint reflects bright studio light instead of dark walls
-    const softboxGeo = new THREE.PlaneGeometry(10.0, 4.2);
-    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xf4f8fc, side: THREE.DoubleSide });
+    // Balanced studio softbox panels for crisp clearcoat highlights without milky white wash
+    const softboxGeo = new THREE.PlaneGeometry(9.0, 3.2);
+    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xd8e2ed, side: THREE.DoubleSide });
     const frontPanel = new THREE.Mesh(softboxGeo, softboxMat);
-    frontPanel.position.set(5.4, 2.0, 0);
+    frontPanel.position.set(5.4, 2.1, 0);
     frontPanel.rotation.y = Math.PI * 0.5;
     const endPanelA = new THREE.Mesh(softboxGeo, softboxMat);
-    endPanelA.position.set(0, 2.0, -5.8);
+    endPanelA.position.set(0, 2.1, -5.8);
     const endPanelB = new THREE.Mesh(softboxGeo, softboxMat);
-    endPanelB.position.set(0, 2.0, 5.8);
+    endPanelB.position.set(0, 2.1, 5.8);
     envScene.add(frontPanel, endPanelA, endPanelB);
 
     const ceilGeo = new THREE.BoxGeometry(0.45, 0.08, 12.0);
@@ -1699,7 +1696,7 @@ export class OpenWorldEngine {
     ceilRight.position.set(1.8, 4.8, 0);
     envScene.add(ceilLeft, ceilRight);
 
-    const rt = pmrem.fromScene(envScene, 0.03);
+    const rt = pmrem.fromScene(envScene, 0.015);
     floorGeo.dispose();
     floorMat.dispose();
     barGeo.dispose();
@@ -1856,8 +1853,9 @@ export class OpenWorldEngine {
     }
 
     const wScene = new THREE.Scene();
-    wScene.background = new THREE.Color(0x6c7785);
+    wScene.background = new THREE.Color(0x4a5360);
     wScene.environment = this.workshopEnvRT?.texture ?? this.scene.environment ?? null;
+    wScene.environmentIntensity = 0.65;
 
     const floorY = 0.01;
     this.workshopFloorY = floorY;
@@ -1866,15 +1864,15 @@ export class OpenWorldEngine {
     const studioBooth = this.buildWorkshopSprayBoothBackdrop(floorY);
     wScene.add(studioBooth);
 
-    // Studio spray-booth lighting: balanced overhead + camera-side fill for vibrant, non-black paint colors
-    const ambient = new THREE.AmbientLight(0xeef4fb, 0.9);
-    const hemi = new THREE.HemisphereLight(0xf8fbff, 0x6b7685, 1.3);
-    const key = new THREE.DirectionalLight(0xffffff, 2.35);
+    // Crisp studio spray-booth lighting: rich shadow contrast with clean paint highlights
+    const ambient = new THREE.AmbientLight(0xeef4fb, 0.42);
+    const hemi = new THREE.HemisphereLight(0xeef6ff, 0x3b4450, 0.68);
+    const key = new THREE.DirectionalLight(0xffffff, 2.05);
     key.position.set(3.2, 5.8, 2.4);
     key.target.position.set(0, floorY + 0.5, 4.65);
     if (!this.isSoftwareGl) {
       key.castShadow = true;
-      key.shadow.mapSize.set(this.isMobile ? 512 : 1024, this.isMobile ? 512 : 1024);
+      key.shadow.mapSize.set(this.isMobile ? 1024 : 2048, this.isMobile ? 1024 : 2048);
       key.shadow.camera.near = 0.5;
       key.shadow.camera.far = 18;
       key.shadow.camera.left = -4.5;
@@ -1884,9 +1882,9 @@ export class OpenWorldEngine {
       key.shadow.bias = -0.0004;
       key.shadow.normalBias = 0.015;
     }
-    const fill = new THREE.PointLight(0xebf4ff, 16, 18, 1.35);
+    const fill = new THREE.PointLight(0xeaf3ff, 7.5, 18, 1.45);
     fill.position.set(4.5, 2.2, 4.65);
-    const rim = new THREE.PointLight(0xfff7ed, 12, 18, 1.35);
+    const rim = new THREE.PointLight(0xfff5e8, 6.0, 18, 1.45);
     rim.position.set(-3.4, 2.8, 6.2);
 
     wScene.add(ambient, hemi, key, key.target, fill, rim);
@@ -3543,8 +3541,8 @@ export class OpenWorldEngine {
     try {
       this.scene.background = null;
       this.scene.fog = null;
-      this.scene.environmentIntensity = 1.15;
-      this.renderer.toneMappingExposure = 1.08;
+      this.scene.environmentIntensity = 0.65;
+      this.renderer.toneMappingExposure = 0.96;
       this.renderer.setRenderTarget(rt);
       this.renderer.autoClear = true;
       this.renderer.setClearColor(0x000000, 0);

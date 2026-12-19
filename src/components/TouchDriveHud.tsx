@@ -858,17 +858,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         />
       )}
 
-      {/* Graphics: Subtle Bloom Highlight Glow */}
-      {settings.graphics.bloom && (
-        <div
-          className="pointer-events-none fixed inset-0 z-0 mix-blend-screen"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 28%, rgba(186,230,253,0.16) 0%, transparent 62%)',
-          }}
-        />
-      )}
-
       {/* Graphics: High-Speed Peripheral Motion Blur (GPU-free gradient updated via DOM ref) */}
       <div
         ref={motionBlurOverlayRef}

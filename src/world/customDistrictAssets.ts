@@ -334,25 +334,29 @@ function sanitizeAndCollectMaterial(
     std.roughness = Math.min(std.roughness ?? 0.1, 0.12);
     std.metalness = Math.max(std.metalness ?? 0.1, 0.12);
     std.depthWrite = false;
-    std.envMapIntensity = 0.95;
+    std.envMapIntensity = 0.78;
   } else if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = isHeroGarage ? 0.62 : 0.78;
+    std.envMapIntensity = isHeroGarage ? 0.36 : 0.46;
   }
 
   const maxColorDim = isHeroGarage
     ? isSoftwareGl
-      ? 512
-      : 1024
-    : isSoftwareGl || isIOS || isMobile
+      ? 1024
+      : 2048
+    : isSoftwareGl
       ? 256
-      : 512;
+      : isIOS || isMobile
+        ? 512
+        : 1024;
   const maxDataDim = isHeroGarage
     ? isSoftwareGl
-      ? 256
-      : 512
-    : isSoftwareGl || isIOS || isMobile
+      ? 512
+      : 1024
+    : isSoftwareGl
       ? 128
-      : 256;
+      : isIOS || isMobile
+        ? 256
+        : 512;
 
   // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
@@ -361,10 +365,8 @@ function sanitizeAndCollectMaterial(
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
       tex.anisotropy = isHeroGarage
-        ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : 8)
-        : isIOS
-          ? 1
-          : Math.min(maxAnisotropy, isMobile ? 2 : 8);
+        ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : 16)
+        : Math.min(maxAnisotropy, isSoftwareGl ? 1 : isMobile || isIOS ? 4 : 8);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       if (tex.image) {

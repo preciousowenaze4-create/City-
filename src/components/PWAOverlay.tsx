@@ -1,13 +1,25 @@
 import React, { useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
 
 export const PWAOverlay: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   return (
     <>
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-3 left-1/2 z-40 -translate-x-1/2 flex items-center gap-2 rounded-full border border-amber-400/35 bg-slate-950/90 px-3 py-1 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg"
+        >
+          <span className="h-2 w-2 rounded-full bg-amber-400" />
+          <span>Offline mode</span>
+        </div>
+      )}
+
       {/* Discreet top-right mobile install action (auto-hides once installed) */}
       {!isInstalled && (isInstallable || isIOS) && (
         <div className="pointer-events-auto fixed top-0 right-0 z-20 p-3 pt-safe">

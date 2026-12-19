@@ -296,6 +296,10 @@ export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
 export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/honda_civic_type_r_animated.glb';
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
+export const DODGE_CHALLENGER_SRT_DEMON_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2018_dodge_challenger_srt_demon_animated.glb';
+export const DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL =
+  '/models/vehicles/dodge_challenger_srt_demon.glb';
 
 export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   const existing = cachedGltfPromises.get(url);
@@ -304,6 +308,7 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
 
   const isBmwM2 = url.includes('bmw_m2_cs');
   const isHondaTypeR = url.includes('honda_civic_type_r');
+  const isDodgeDemon = url.includes('dodge_challenger_srt_demon');
   const fallbackUrl = isBmwM2
     ? url === BMW_M2_CS_LOCAL_URL
       ? BMW_M2_CS_REMOTE_URL
@@ -312,7 +317,11 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
       ? url === HONDA_CIVIC_TYPE_R_LOCAL_URL
         ? HONDA_CIVIC_TYPE_R_REMOTE_URL
         : HONDA_CIVIC_TYPE_R_LOCAL_URL
-      : null;
+      : isDodgeDemon
+        ? url === DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL
+          ? DODGE_CHALLENGER_SRT_DEMON_REMOTE_URL
+          : DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL
+        : null;
 
   const isOffline =
     typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -542,21 +551,32 @@ export function sanitizeVehicleMaterial(
     std.metalness = Math.max(std.metalness ?? 0.12, 0.15);
     std.depthWrite = false;
   }
+  const matN = (mat.name || '').toLowerCase();
+  const isTireOrMatte =
+    /tire|tyre|rubber|sidewall|tread|interior|leather|alcantara|carpet|fabric|seat|dash|plastic|matte|grille|mesh|under|chassis|brake_pad|exhaust_in/.test(
+      matN,
+    );
+  const isChromeOrRim =
+    !isTireOrMatte &&
+    /chrome|mirror|silver|alloy|rim|wheel_metal|caliper|badge|logo|emblem/.test(matN);
+  const isBodyPaint =
+    !isTireOrMatte &&
+    !std.transparent &&
+    (/paint|body|carpaint|exterior|hood|bonnet|door|fender|bumper|roof|trunk|spoiler|chassis_ext|primary/.test(
+      matN,
+    ) ||
+      (typeof std.clearcoat === 'number' && std.clearcoat > 0.25));
+
   if (
     !std.transparent &&
     'clearcoat' in std &&
     typeof std.clearcoat === 'number'
   ) {
-    const matN = (mat.name || '').toLowerCase();
-    const isBodyPaint =
-      matN.includes('paint') ||
-      matN.includes('body') ||
-      matN.includes('carpaint') ||
-      matN.includes('exterior') ||
-      std.clearcoat > 0.1;
     if (isBodyPaint) {
-      std.clearcoat = Math.max(std.clearcoat || 0, 0.94);
-      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.08, 0.08);
+      std.clearcoat = Math.max(std.clearcoat || 0, 0.85);
+      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.06, 0.06);
+    } else if (isTireOrMatte) {
+      std.clearcoat = 0;
     } else if (isMobile) {
       std.clearcoat = 0;
     }
@@ -565,13 +585,21 @@ export function sanitizeVehicleMaterial(
     std.sheen = 0;
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = std.transparent
-      ? Math.max(std.envMapIntensity || 1.08, 1.18)
-      : Math.max(Math.min(std.envMapIntensity || 1.18, 1.38), 1.18);
+    if (std.transparent) {
+      std.envMapIntensity = 0.92;
+    } else if (isTireOrMatte) {
+      std.envMapIntensity = 0.28;
+    } else if (isChromeOrRim) {
+      std.envMapIntensity = 0.88;
+    } else if (isBodyPaint) {
+      std.envMapIntensity = 0.82;
+    } else {
+      std.envMapIntensity = 0.48;
+    }
   }
-  const texAniso = isMobile ? Math.min(maxAnisotropy, 8) : Math.min(maxAnisotropy, 16);
-  const maxColorDim = isMobile ? 1024 : 2048;
-  const maxSecondaryDim = isMobile ? 512 : 1024;
+  const texAniso = Math.min(maxAnisotropy, isMobile ? 8 : 16);
+  const maxColorDim = isMobile ? 1536 : 2048;
+  const maxSecondaryDim = 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
   if (isMobile) {
@@ -603,6 +631,8 @@ export function sanitizeVehicleMaterial(
     const tex = rec[slot];
     if (tex && tex instanceof THREE.Texture) {
       tex.anisotropy = texAniso;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
       downscaleVehicleTextureIfOversized(tex, maxColorDim);
     }
   }
@@ -623,6 +653,8 @@ export function sanitizeVehicleMaterial(
     const tex = rec[slot];
     if (tex && tex instanceof THREE.Texture) {
       tex.anisotropy = texAniso;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
       downscaleVehicleTextureIfOversized(tex, maxSecondaryDim);
     }
   }

@@ -45,20 +45,20 @@ const _hemiGround = new THREE.Color();
 const _sunDir = new THREE.Vector3(0.42, 0.86, 0.32).normalize();
 
 const _cNightZenith = new THREE.Color(0x040914);
-const _cDayZenith = new THREE.Color(0x1b64e0);
-const _cTwilightZenith = new THREE.Color(0x264b8a);
+const _cDayZenith = new THREE.Color(0x1656c4);
+const _cTwilightZenith = new THREE.Color(0x22437d);
 const _cStormZenith = new THREE.Color(0x3a4b63);
 const _cNightHorizon = new THREE.Color(0x0d1526);
-const _cDayHorizon = new THREE.Color(0x9ed1ff);
+const _cDayHorizon = new THREE.Color(0x7cb8f2);
 const _cGoldenHorizon = new THREE.Color(0xf6b96d);
 const _cTwilightHorizon = new THREE.Color(0xf47a38);
 const _cStormHorizon = new THREE.Color(0x6d7f96);
 const _cMoonLight = new THREE.Color(0x93c5fd);
-const _cDaySun = new THREE.Color(0xfff5dc);
+const _cDaySun = new THREE.Color(0xfff7e6);
 const _cGoldenSun = new THREE.Color(0xffcf7a);
 const _cSunsetSun = new THREE.Color(0xfb8b38);
-const _cHemiDaySky = new THREE.Color(0x82c0ff);
-const _cHemiDayGround = new THREE.Color(0x414b3c);
+const _cHemiDaySky = new THREE.Color(0x7db7f2);
+const _cHemiDayGround = new THREE.Color(0x353f34);
 const _cHemiNightSky = new THREE.Color(0x1e293b);
 const _cHemiNightGround = new THREE.Color(0x0f172a);
 
@@ -215,7 +215,7 @@ export function buildAtmosphere(
   scene.add(rimLight);
 
   scene.background = _cDayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0x9ed1ff, 0.0000004);
+  scene.fog = new THREE.FogExp2(0x7cb8f2, 0.0000001);
 
   let vfxEnabled = true;
   let aoEnabled = false;
@@ -380,8 +380,8 @@ export function buildAtmosphere(
       const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
       scene.fog.density =
         storm > 0.05
-          ? 0.00018 + Math.pow(distNorm, 2.1) * 0.00022
-          : 0.0000004 + Math.pow(distNorm, 2.6) * 0.000045;
+          ? 0.00012 + Math.pow(distNorm, 2.2) * 0.00016
+          : 0.0000001 + Math.pow(distNorm, 3.0) * 0.000018;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);
@@ -393,19 +393,19 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.48 + solar.daylight * 2.88) * (1 - storm * 0.35) * (aoEnabled ? 1.06 : 1);
+    sunLight.intensity = (0.48 + solar.daylight * 3.0) * (1 - storm * 0.35) * (aoEnabled ? 1.06 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
     if (aoEnabled) {
       // Deepen underside ground bounce for unmistakable dark shadows beneath cars & buildings
-      _hemiGround.multiplyScalar(0.68);
+      _hemiGround.multiplyScalar(0.62);
     }
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = (0.36 + solar.daylight * 0.44) * (aoEnabled ? 0.90 : 1);
+    hemiLight.intensity = (0.30 + solar.daylight * 0.34) * (aoEnabled ? 0.86 : 1);
 
-    rimLight.intensity = (0.20 + solar.daylight * 0.28) * (aoEnabled ? 0.85 : 1);
+    rimLight.intensity = (0.14 + solar.daylight * 0.18) * (aoEnabled ? 0.82 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;

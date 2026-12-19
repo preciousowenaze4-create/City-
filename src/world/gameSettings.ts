@@ -179,7 +179,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 3;
+const SETTINGS_SCHEMA_VERSION = 4;
 
 type PersistedSettingsPayload = Partial<GameSettings> & { __version?: number };
 
@@ -280,18 +280,21 @@ export function getGameSettings(): GameSettings {
     }
     const parsed = JSON.parse(rawStr) as PersistedSettingsPayload;
     const merged = mergeSettings(parsed);
-    // One-time migration from legacy v1/v2 defaults to crisp CPM clarity & real shadows
+    // One-time migration from legacy v1-v3 defaults to crystal-clear CPM sharpness & zero haze
     if ((parsed.__version ?? 1) < SETTINGS_SCHEMA_VERSION) {
       if (merged.graphics.timePreset === 'cycle') {
         merged.graphics.timePreset = 'day';
       }
-      merged.graphics.resolution = Math.max(merged.graphics.resolution, 100);
+      merged.graphics.resolution = 100;
       if (merged.graphics.shadows === 'off' || merged.graphics.shadows === 'low' || merged.graphics.shadows === 'medium') {
         merged.graphics.shadows = 'high';
       }
       merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 78);
       merged.graphics.ambientOcclusion = true;
       merged.graphics.antiAliasing = true;
+      merged.graphics.bloom = false;
+      merged.graphics.vignette = false;
+      merged.graphics.motionBlur = false;
       cachedSettings = merged;
       writeSettingsToStorage(merged);
       return cachedSettings;
@@ -386,7 +389,9 @@ export function applyGraphicsQualityPreset(
         shadowDistance: 140,
         antiAliasing: true,
         ambientOcclusion: true,
-        bloom: true,
+        bloom: false,
+        vignette: false,
+        motionBlur: false,
       };
     case 'ultra':
       return {
@@ -401,7 +406,9 @@ export function applyGraphicsQualityPreset(
         shadowDistance: 200,
         antiAliasing: true,
         ambientOcclusion: true,
-        bloom: true,
+        bloom: false,
+        vignette: false,
+        motionBlur: false,
         showMirrors: true,
       };
   }
