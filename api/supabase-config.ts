@@ -12,7 +12,32 @@ interface VercelLikeResponse {
 
 function cleanEnvValue(raw: string | undefined): string {
   if (typeof raw !== 'string') return '';
-  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  return raw.trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+}
+
+function normalizeSupabaseUrl(raw: string | undefined): string {
+  const cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  const candidate =
+    !/^[a-z]+:\/\//i.test(cleaned) && /^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
+  try {
+    const parsed = new URL(candidate);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function cleanSupabaseKey(raw: string | undefined): string {
+  return cleanEnvValue(raw)
+    .replace(/^bearer\s+/i, '')
+    .replace(/\s+/g, '');
 }
 
 function isSafePublicSupabaseKey(key: string): boolean {
@@ -34,14 +59,6 @@ function isSafePublicSupabaseKey(key: string): boolean {
   return true;
 }
 
-function isValidSupabaseUrl(url: string): boolean {
-  return (
-    url.startsWith('https://') ||
-    url.startsWith('http://localhost') ||
-    url.startsWith('http://127.0.0.1')
-  );
-}
-
 /**
  * Exposes ONLY the two public Supabase browser settings (URL + anon/publishable key)
  * when configured as runtime-only environment variables on Vercel (e.g. SUPABASE_URL
@@ -59,24 +76,26 @@ export default function handler(req: VercelLikeRequest, res: VercelLikeResponse)
 
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
-  const url =
+  const url = normalizeSupabaseUrl(
     cleanEnvValue(env.VITE_SUPABASE_URL) ||
-    cleanEnvValue(env.SUPABASE_URL) ||
-    cleanEnvValue(env.NEXT_PUBLIC_SUPABASE_URL) ||
-    cleanEnvValue(env.PUBLIC_SUPABASE_URL);
+      cleanEnvValue(env.SUPABASE_URL) ||
+      cleanEnvValue(env.NEXT_PUBLIC_SUPABASE_URL) ||
+      cleanEnvValue(env.PUBLIC_SUPABASE_URL),
+  );
 
-  const anonKey =
+  const anonKey = cleanSupabaseKey(
     cleanEnvValue(env.VITE_SUPABASE_ANON_KEY) ||
-    cleanEnvValue(env.SUPABASE_ANON_KEY) ||
-    cleanEnvValue(env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
-    cleanEnvValue(env.PUBLIC_SUPABASE_ANON_KEY) ||
-    cleanEnvValue(env.VITE_SUPABASE_PUBLISHABLE_KEY) ||
-    cleanEnvValue(env.SUPABASE_PUBLISHABLE_KEY) ||
-    cleanEnvValue(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
-    cleanEnvValue(env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY) ||
-    cleanEnvValue(env.SUPABASE_PUBLISHABLE_DEFAULT_KEY);
+      cleanEnvValue(env.SUPABASE_ANON_KEY) ||
+      cleanEnvValue(env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+      cleanEnvValue(env.PUBLIC_SUPABASE_ANON_KEY) ||
+      cleanEnvValue(env.VITE_SUPABASE_PUBLISHABLE_KEY) ||
+      cleanEnvValue(env.SUPABASE_PUBLISHABLE_KEY) ||
+      cleanEnvValue(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
+      cleanEnvValue(env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY) ||
+      cleanEnvValue(env.SUPABASE_PUBLISHABLE_DEFAULT_KEY),
+  );
 
-  if (!isValidSupabaseUrl(url) || !isSafePublicSupabaseKey(anonKey)) {
+  if (!url || !isSafePublicSupabaseKey(anonKey)) {
     res.status(200).json({ url: '', anonKey: '' });
     return;
   }

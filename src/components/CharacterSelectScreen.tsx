@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Eye,
@@ -48,7 +48,7 @@ interface CharacterSelectScreenProps {
 }
 
 function PresetBadgeIcon({ icon }: { icon: DriverAvatarPreset['icon'] }) {
-  const cls = 'h-3 w-3 text-[#18181b]';
+  const cls = 'h-2.5 w-2.5 tall-sm:h-3 tall-sm:w-3 text-[#18181b]';
   switch (icon) {
     case 'shirt':
       return <Shirt className={cls} strokeWidth={2.4} />;
@@ -71,6 +71,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   onAuthSuccess,
 }) => {
   const canvasHostRef = useRef<HTMLDivElement>(null);
+  const authOverlayRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<CharacterRoomHandle | null>(null);
   const dragStateRef = useRef<{ active: boolean; pointerId: number; lastX: number }>({
     active: false,
@@ -144,6 +145,26 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     roomRef.current?.setDimmed(mode === 'auth');
   }, [mode]);
 
+  // Keep the auth overlay sized exactly to the visible viewport above mobile keyboards (especially iOS landscape)
+  useEffect(() => {
+    if (mode !== 'auth') return;
+    const el = authOverlayRef.current;
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!el || !vv) return;
+
+    const syncViewport = () => {
+      el.style.height = `${Math.round(vv.height)}px`;
+      el.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, [mode]);
+
   useEffect(() => {
     if (mode !== 'auth') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -158,6 +179,13 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mode, anyBusy]);
+
+  const handleInputFocus = useCallback((e: React.FocusEvent<HTMLInputElement>) => {
+    const target = e.currentTarget;
+    window.setTimeout(() => {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 180);
+  }, []);
 
   const visiblePresets = useMemo(() => {
     if (genderFilter === 'all') return DRIVER_AVATAR_PRESETS;
@@ -283,7 +311,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           setErrorMsg(res.message);
           return;
         }
-        // Switch user to Sign In with their email pre-filled so they log in with the same credentials
         setAuthTab('signin');
         setPassword('');
         setConfirmPassword('');
@@ -340,8 +367,11 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     onContinue();
   };
 
+  const inputBaseClass =
+    'select-text h-9 short:h-8 tall-sm:h-10 w-full rounded-[3px] border border-white/80 bg-black/60 px-2.5 short:px-2.5 text-[13px] short:text-xs tall-sm:text-sm text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60';
+
   return (
-    <div className="fixed inset-0 z-30 h-dvh w-screen overflow-hidden bg-[#16110d] select-none font-sans">
+    <div className="fixed inset-0 z-30 overflow-hidden bg-[#16110d] font-sans">
       {/* Live 3D loft dressing room (drag horizontally to rotate character) */}
       <div
         ref={canvasHostRef}
@@ -349,8 +379,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`absolute inset-0 h-full w-full touch-none ${
-          mode === 'select' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+        className={`absolute inset-0 h-full w-full select-none ${
+          mode === 'select'
+            ? 'touch-none cursor-grab active:cursor-grabbing'
+            : 'pointer-events-none cursor-default'
         }`}
       />
 
@@ -359,15 +391,15 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           {/* Left vertical PRESETS rail */}
           <aside
             aria-label="Character presets"
-            className="absolute inset-y-0 left-0 z-10 flex w-[112px] sm:w-[132px] flex-col border-r border-white/25 bg-black/52 pl-[max(0.5rem,env(safe-area-inset-left))] pr-2.5 pt-3 pb-3"
+            className="absolute inset-y-0 left-0 z-10 flex w-[96px] short:w-[82px] tall-sm:w-[118px] flex-col border-r border-white/25 bg-black/52 pl-[max(0.4rem,env(safe-area-inset-left))] pr-2 pt-2 short:pt-1.5 pb-2 short:pb-1.5 select-none"
           >
-            <div className="shrink-0 border-b border-white/45 pb-1.5 text-center">
-              <span className="font-display text-[13px] sm:text-sm font-semibold uppercase tracking-[0.14em] text-white/95">
+            <div className="shrink-0 border-b border-white/45 pb-1 text-center">
+              <span className="font-display text-[11px] short:text-[10px] tall-sm:text-xs font-semibold uppercase tracking-[0.14em] text-white/95">
                 PRESETS
               </span>
             </div>
 
-            <div className="mt-2.5 flex-1 overflow-y-auto space-y-2 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="mt-1.5 flex-1 overflow-y-auto overscroll-contain touch-pan-y space-y-1.5 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {visiblePresets.map((preset) => {
                 const active = preset.id === selectedAvatarId;
                 const isLoading = loadingAvatarId === preset.id;
@@ -377,9 +409,9 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                     type="button"
                     onClick={() => handleSelectPreset(preset.id)}
                     aria-pressed={active}
-                    className={`group relative block w-full aspect-[1/0.92] overflow-hidden bg-[#27201a] text-left transition-transform active:scale-[0.97] ${
+                    className={`group relative block w-full aspect-[1/0.88] overflow-hidden bg-[#27201a] text-left transition-transform active:scale-[0.97] ${
                       active
-                        ? 'border-2 border-[#f5d90a] shadow-[0_0_12px_rgba(245,217,10,0.38)]'
+                        ? 'border-2 border-[#f5d90a] shadow-[0_0_10px_rgba(245,217,10,0.38)]'
                         : 'border border-white/45 hover:border-white/85'
                     }`}
                   >
@@ -391,21 +423,19 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                     />
                     {isLoading && (
                       <span className="absolute inset-0 flex items-center justify-center bg-black/55">
-                        <Loader2 className="h-4 w-4 animate-spin text-[#f5d90a]" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f5d90a]" />
                       </span>
                     )}
-                    {/* Crisp top-right white icon badge */}
-                    <span className="absolute top-0 right-0 flex h-[18px] w-[22px] items-center justify-center bg-[#f1f2f4] shadow-sm">
+                    <span className="absolute top-0 right-0 flex h-[15px] w-[18px] tall-sm:h-[18px] tall-sm:w-[22px] items-center justify-center bg-[#f1f2f4] shadow-sm">
                       <PresetBadgeIcon icon={preset.icon} />
                     </span>
-                    {/* Bottom dark label bar */}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/72 to-transparent px-1 pt-3 pb-1 text-center">
-                      <span className="block truncate font-display text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-white">
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/72 to-transparent px-0.5 pt-2.5 pb-0.5 text-center">
+                      <span className="block truncate font-display text-[8px] tall-sm:text-[10px] font-bold uppercase tracking-wider text-white">
                         {preset.label}
                       </span>
                     </div>
                     {active && (
-                      <span className="absolute inset-x-0 bottom-0 h-[4px] bg-[#f5d90a]" />
+                      <span className="absolute inset-x-0 bottom-0 h-[3px] bg-[#f5d90a]" />
                     )}
                   </button>
                 );
@@ -413,25 +443,25 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             </div>
           </aside>
 
-          {/* Top-right account action (no FPS badge) */}
-          <div className="absolute top-3.5 right-[max(1rem,env(safe-area-inset-right))] z-10 flex items-center gap-2">
+          {/* Top-right account action */}
+          <div className="absolute top-2.5 short:top-2 right-[max(0.75rem,env(safe-area-inset-right))] z-10 flex items-center gap-1.5 select-none">
             {authSession.userId ? (
               <>
-                <div className="hidden sm:flex flex-col items-end border border-white/20 bg-black/68 px-3 py-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#f5d90a]">
+                <div className="hidden tall-sm:flex flex-col items-end border border-white/20 bg-black/68 px-2.5 py-0.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#f5d90a]">
                     Signed In
                   </span>
-                  <span className="max-w-[180px] truncate text-xs text-white/95">
+                  <span className="max-w-[160px] truncate text-[11px] text-white/95">
                     {authSession.email ?? profile.displayName}
                   </span>
                 </div>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={anyBusy}
                   onClick={handleSignOut}
-                  className="flex h-10 items-center gap-1.5 bg-[#f5d90a] px-4 font-display text-sm font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-60"
+                  className="flex h-8 short:h-7 tall-sm:h-9 items-center gap-1.5 bg-[#f5d90a] px-3 tall-sm:px-4 font-display text-xs tall-sm:text-sm font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-60"
                 >
-                  <LogOut className="h-4 w-4" strokeWidth={2.5} />
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={2.5} />
                   <span>Log out</span>
                 </button>
               </>
@@ -439,7 +469,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
               <button
                 type="button"
                 onClick={handleOpenAuth}
-                className="flex h-10 sm:h-11 min-w-[108px] sm:min-w-[128px] items-center justify-center bg-[#f5d90a] px-5 font-display text-sm sm:text-base font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98]"
+                className="flex h-8 short:h-7 tall-sm:h-10 min-w-[84px] short:min-w-[74px] tall-sm:min-w-[116px] items-center justify-center bg-[#f5d90a] px-3.5 short:px-3 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98]"
               >
                 Log in
               </button>
@@ -447,10 +477,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           </div>
 
           {/* Bottom-center Customize drawer + button */}
-          <div className="pointer-events-none absolute left-[120px] sm:left-0 right-3 sm:right-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-start sm:items-center">
+          <div className="pointer-events-none absolute left-[104px] short:left-[90px] tall-sm:left-0 right-[112px] short:right-[104px] tall-sm:right-0 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center">
             {customizeOpen && (
-              <div className="pointer-events-auto mb-2.5 w-[232px] sm:w-[290px] border border-white/25 bg-[#12100e]/94 p-3 text-white shadow-2xl">
-                <label className="block text-[10px] font-bold uppercase tracking-[0.14em] text-white/70">
+              <div className="pointer-events-auto mb-2 w-full max-w-[232px] short:max-w-[220px] tall-sm:max-w-[270px] max-h-[65vh] overflow-y-auto border border-white/25 bg-[#12100e]/95 p-2.5 short:p-2 text-white shadow-2xl">
+                <label className="block text-[9px] font-bold uppercase tracking-[0.14em] text-white/70">
                   Driver Name
                 </label>
                 <input
@@ -458,15 +488,16 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   maxLength={28}
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
+                  onFocus={handleInputFocus}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       setCustomizeOpen(false);
                     }
                   }}
                   placeholder="Enter driver name"
-                  className="mt-1 h-9 w-full border border-white/40 bg-black/65 px-2.5 text-sm text-white outline-none focus:border-[#f5d90a]"
+                  className="select-text mt-1 h-8 short:h-7 w-full border border-white/40 bg-black/65 px-2 text-xs text-white outline-none focus:border-[#f5d90a]"
                 />
-                <div className="mt-2.5 flex items-center justify-between gap-1.5">
+                <div className="mt-2 flex items-center justify-between gap-1">
                   {(['all', 'male', 'female'] as const).map((g) => {
                     const selected = genderFilter === g;
                     return (
@@ -477,7 +508,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                           playUiClickSound();
                           setGenderFilter(g);
                         }}
-                        className={`flex-1 h-8 text-[11px] font-bold uppercase tracking-wider transition-colors ${
+                        className={`flex-1 h-7 short:h-6 text-[10px] font-bold uppercase tracking-wider transition-colors ${
                           selected
                             ? 'bg-[#f5d90a] text-[#0c0c0e]'
                             : 'border border-white/25 bg-black/50 text-white/80 hover:text-white'
@@ -494,7 +525,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                     playUiClickSound();
                     setCustomizeOpen(false);
                   }}
-                  className="mt-2.5 h-8 w-full border border-[#f5d90a]/80 bg-[#f5d90a]/15 font-display text-xs font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
+                  className="mt-2 h-7 short:h-6 w-full border border-[#f5d90a]/80 bg-[#f5d90a]/15 font-display text-[11px] font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
                 >
                   Done
                 </button>
@@ -507,41 +538,41 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                 playUiClickSound();
                 setCustomizeOpen((v) => !v);
               }}
-              className="pointer-events-auto flex h-10 sm:h-11 sm:min-w-[172px] items-center justify-center gap-2 bg-black/68 px-3 sm:px-5 font-display text-xs sm:text-base font-semibold text-white transition-colors hover:bg-black/82 active:scale-[0.98]"
+              className="pointer-events-auto flex h-8 short:h-7 tall-sm:h-10 tall-sm:min-w-[152px] items-center justify-center gap-1.5 bg-black/72 px-3 short:px-2.5 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-semibold text-white transition-colors hover:bg-black/86 active:scale-[0.98]"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white" strokeWidth={2.2} />
+              <SlidersHorizontal className="h-3 w-3 tall-sm:h-4 tall-sm:w-4 text-white" strokeWidth={2.2} />
               <span>Customize</span>
             </button>
           </div>
 
-          {/* Bottom-right Continue button */}
-          <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] sm:right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-10">
+          {/* Bottom-right Continue button — always pinned inside safe viewport */}
+          <div className="absolute right-[max(0.65rem,env(safe-area-inset-right))] bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-20 select-none">
             <button
               type="button"
               onClick={handleContinueClick}
-              className="flex h-10 sm:h-11 sm:min-w-[152px] items-center justify-center gap-1.5 sm:gap-2 border-b-[3px] border-[#f5d90a] bg-black/72 px-3.5 sm:px-5 font-display text-xs sm:text-base font-semibold text-white transition-colors hover:bg-black/86 active:scale-[0.98]"
+              className="flex h-8 short:h-7 tall-sm:h-10 tall-sm:min-w-[138px] items-center justify-center gap-1.5 border-b-[3px] border-[#f5d90a] bg-black/76 px-3 short:px-2.5 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-semibold text-white transition-colors hover:bg-black/90 active:scale-[0.98]"
             >
-              <Play className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-white text-white" />
+              <Play className="h-3 w-3 tall-sm:h-3.5 tall-sm:w-3.5 fill-white text-white" />
               <span>Continue</span>
             </button>
           </div>
         </>
       ) : (
-        /* SIGN IN / SIGN UP overlay matching IMG_6419 (no backdrop-blur over WebGL) */
-        <div className="absolute inset-0 z-20 flex flex-col overflow-y-auto bg-black/52">
-          {/* Top-left yellow BACK chevron */}
-          <div className="flex shrink-0 items-center px-5 pt-4 pb-2 pl-[max(1.25rem,env(safe-area-inset-left))]">
+        /* SIGN IN / SIGN UP overlay (compact, landscape-safe, visualViewport keyboard-aware, no backdrop-blur) */
+        <div
+          ref={authOverlayRef}
+          className="fixed inset-x-0 top-0 z-20 flex h-full flex-col overflow-hidden bg-black/58"
+        >
+          {/* Single compact header bar: BACK on left, SIGN IN / SIGN UP tabs centered on short landscape */}
+          <header className="relative flex shrink-0 items-center justify-between px-3 py-2 short:py-1.5 tall-sm:px-5 tall-sm:py-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] select-none">
             <button
               type="button"
               disabled={anyBusy}
               onClick={handleBackFromAuth}
-              className="flex items-center gap-2.5 text-white transition-opacity hover:opacity-85 disabled:opacity-50"
+              className="flex items-center gap-1.5 text-white transition-opacity hover:opacity-85 disabled:opacity-50"
             >
-              <svg viewBox="0 0 26 24" className="h-5 w-5" fill="none" aria-hidden="true">
-                <path
-                  d="M15 2L5 12L15 22L18 19L11 12L18 5L15 2Z"
-                  fill="#f5d90a"
-                />
+              <svg viewBox="0 0 26 24" className="h-4 w-4 tall-sm:h-5 tall-sm:w-5" fill="none" aria-hidden="true">
+                <path d="M15 2L5 12L15 22L18 19L11 12L18 5L15 2Z" fill="#f5d90a" />
                 <rect
                   x="16.5"
                   y="9"
@@ -551,26 +582,20 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   fill="#f5d90a"
                 />
               </svg>
-              <span className="font-display text-sm sm:text-base font-semibold uppercase tracking-wider">
+              <span className="font-display text-xs tall-sm:text-sm font-semibold uppercase tracking-wider">
                 BACK
               </span>
             </button>
-          </div>
 
-          <form
-            onSubmit={handleSubmitAuth}
-            className="flex flex-1 flex-col items-center justify-center py-2 pb-6"
-          >
-            {/* Subtle centered SIGN IN / SIGN UP header bar above top yellow line */}
-            <div className="flex w-full items-center justify-center gap-8 bg-black/45 py-2 mb-3">
+            <div className="hidden short:flex items-center gap-6">
               <button
                 type="button"
                 disabled={anyBusy}
                 onClick={() => handleSwitchTab('signin')}
-                className={`font-display text-sm sm:text-base font-bold uppercase tracking-[0.14em] transition-colors ${
+                className={`font-display text-xs font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
                   authTab === 'signin'
-                    ? 'text-[#f5d90a] border-b-2 border-[#f5d90a] pb-0.5'
-                    : 'text-white/60 hover:text-white/90 pb-0.5'
+                    ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
+                    : 'text-white/65 hover:text-white'
                 }`}
               >
                 SIGN IN
@@ -579,194 +604,253 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                 type="button"
                 disabled={anyBusy}
                 onClick={() => handleSwitchTab('signup')}
-                className={`font-display text-sm sm:text-base font-bold uppercase tracking-[0.14em] transition-colors ${
+                className={`font-display text-xs font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
                   authTab === 'signup'
-                    ? 'text-[#f5d90a] border-b-2 border-[#f5d90a] pb-0.5'
-                    : 'text-white/60 hover:text-white/90 pb-0.5'
+                    ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
+                    : 'text-white/65 hover:text-white'
                 }`}
               >
                 SIGN UP
               </button>
             </div>
 
-            {/* Full-width dark band bounded by crisp thin yellow horizontal lines */}
-            <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/70 px-5 py-5 sm:py-7">
-              <div className="mx-auto w-full max-w-[360px] space-y-3">
-                {authSession.ready && !authSession.configured && (
-                  <div className="border border-amber-400/50 bg-amber-950/60 px-3 py-2 text-xs leading-relaxed text-amber-100">
-                    Cloud sign-in is not connected yet. Save{' '}
-                    <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_URL</span>{' '}
-                    and{' '}
-                    <span className="font-mono font-semibold text-[#f5d90a]">
-                      SUPABASE_ANON_KEY
-                    </span>{' '}
-                    in your Vercel project settings and redeploy, or tap BACK to continue offline.
-                  </div>
-                )}
+            <span className="w-12" aria-hidden="true" />
+          </header>
 
-                <button
-                  type="button"
-                  disabled={anyBusy || !authSession.configured}
-                  onClick={handleGoogleSignIn}
-                  className="flex h-11 w-full items-center justify-center gap-2.5 rounded-[3px] bg-white px-4 text-sm sm:text-[15px] font-bold text-[#111827] shadow-md transition-colors hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-55"
-                >
-                  {googleBusy ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#111827]" />
-                  ) : (
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.65z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3a7.17 7.17 0 0 1-10.69-3.77H1.4v3.09A12 12 0 0 0 12 24z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.39 14.32A7.2 7.2 0 0 1 5 12c0-.81.14-1.6.39-2.32V6.59H1.4A12 12 0 0 0 0 12c0 1.94.46 3.77 1.4 5.41l3.99-3.09z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.59l3.99 3.09A7.16 7.16 0 0 1 12 4.77z"
-                      />
-                    </svg>
-                  )}
-                  <span>Continue with Google</span>
-                </button>
-
-                {googleOAuthUrl && googleOAuthUrl.startsWith('https://') && (
-                  <a
-                    href={googleOAuthUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex h-10 w-full items-center justify-center rounded-[3px] border border-[#f5d90a] bg-[#f5d90a]/15 px-4 font-display text-xs font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
-                  >
-                    Open Google Sign-In
-                  </a>
-                )}
-
-                <div className="flex items-center gap-3 py-0.5">
-                  <span className="h-px flex-1 bg-white/25" />
-                  <span className="font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-white/60">
-                    OR
-                  </span>
-                  <span className="h-px flex-1 bg-white/25" />
-                </div>
-
-                <input
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email"
-                  disabled={anyBusy}
-                  className="h-11 w-full rounded-[3px] border border-white/80 bg-black/55 px-3.5 text-sm sm:text-base text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60"
-                />
-
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password"
-                    disabled={anyBusy}
-                    className="h-11 w-full rounded-[3px] border border-white/80 bg-black/55 pl-3.5 pr-10 text-sm sm:text-base text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60"
-                  />
+          {/* Scrollable content area using my-auto (never justify-center on a scroll container) */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y">
+            <form
+              onSubmit={handleSubmitAuth}
+              className="flex min-h-full w-full flex-col items-center pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            >
+              <div className="my-auto flex w-full flex-col items-center py-1 short:py-0.5">
+                {/* Tab bar above yellow band on portrait/desktop (moved into header on short landscape) */}
+                <div className="flex short:hidden w-full items-center justify-center gap-7 bg-black/45 py-1.5 mb-2 select-none">
                   <button
                     type="button"
-                    tabIndex={-1}
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-white/65 hover:text-white"
+                    disabled={anyBusy}
+                    onClick={() => handleSwitchTab('signin')}
+                    className={`font-display text-xs tall-sm:text-sm font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
+                      authTab === 'signin'
+                        ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
+                        : 'text-white/65 hover:text-white'
+                    }`}
                   >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    SIGN IN
+                  </button>
+                  <button
+                    type="button"
+                    disabled={anyBusy}
+                    onClick={() => handleSwitchTab('signup')}
+                    className={`font-display text-xs tall-sm:text-sm font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
+                      authTab === 'signup'
+                        ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
+                        : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    SIGN UP
                   </button>
                 </div>
 
-                {authTab === 'signup' && (
-                  <div className="relative">
-                    <input
-                      type={showConfirm ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Confirm Password"
-                      disabled={anyBusy}
-                      className="h-11 w-full rounded-[3px] border border-white/80 bg-black/55 pl-3.5 pr-10 text-sm sm:text-base text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60"
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => setShowConfirm((v) => !v)}
-                      aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
-                      className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-white/65 hover:text-white"
-                    >
-                      {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                )}
+                {/* Full-width dark band bounded by crisp thin yellow horizontal lines */}
+                <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/72 px-4 py-3.5 short:py-2 tall-sm:py-5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+                  <div className="mx-auto w-full max-w-[320px] short:max-w-[460px] space-y-2 short:space-y-1.5">
+                    {authSession.ready && !authSession.configured && (
+                      <div className="border border-amber-400/50 bg-amber-950/65 px-2.5 py-1.5 text-[11px] short:text-[10px] leading-snug text-amber-100">
+                        Cloud sign-in is not connected yet. Save{' '}
+                        <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_URL</span>{' '}
+                        and{' '}
+                        <span className="font-mono font-semibold text-[#f5d90a]">
+                          SUPABASE_ANON_KEY
+                        </span>{' '}
+                        in Vercel and redeploy, or tap BACK to play offline.
+                      </div>
+                    )}
 
-                {authTab === 'signin' && (
-                  <div className="pt-1 text-center">
                     <button
                       type="button"
                       disabled={anyBusy || !authSession.configured}
-                      onClick={handleForgotPassword}
-                      className="font-display text-xs font-bold uppercase tracking-[0.12em] text-white/95 hover:text-[#f5d90a] disabled:opacity-45"
+                      onClick={handleGoogleSignIn}
+                      className="flex h-9 short:h-8 tall-sm:h-10 w-full items-center justify-center gap-2 rounded-[3px] bg-white px-3 text-xs tall-sm:text-sm font-bold text-[#111827] shadow-md transition-colors hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-55"
                     >
-                      FORGOT YOUR PASSWORD?
+                      {googleBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#111827]" />
+                      ) : (
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 tall-sm:h-4 tall-sm:w-4 shrink-0" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.65z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3a7.17 7.17 0 0 1-10.69-3.77H1.4v3.09A12 12 0 0 0 12 24z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.39 14.32A7.2 7.2 0 0 1 5 12c0-.81.14-1.6.39-2.32V6.59H1.4A12 12 0 0 0 0 12c0 1.94.46 3.77 1.4 5.41l3.99-3.09z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.59l3.99 3.09A7.16 7.16 0 0 1 12 4.77z"
+                          />
+                        </svg>
+                      )}
+                      <span>Continue with Google</span>
                     </button>
+
+                    {googleOAuthUrl && googleOAuthUrl.startsWith('https://') && (
+                      <a
+                        href={googleOAuthUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex h-8 w-full items-center justify-center rounded-[3px] border border-[#f5d90a] bg-[#f5d90a]/15 px-3 font-display text-[11px] font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
+                      >
+                        Open Google Sign-In
+                      </a>
+                    )}
+
+                    <div className="flex items-center gap-2.5 select-none">
+                      <span className="h-px flex-1 bg-white/25" />
+                      <span className="font-display text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
+                        OR
+                      </span>
+                      <span className="h-px flex-1 bg-white/25" />
+                    </div>
+
+                    {/* Responsive field grid: single column in portrait/desktop, 2-column compact in landscape */}
+                    <div className="grid grid-cols-1 short:grid-cols-2 gap-2 short:gap-1.5">
+                      <input
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        enterKeyHint="next"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        onFocus={handleInputFocus}
+                        placeholder="Email"
+                        disabled={anyBusy}
+                        className={`${inputBaseClass} ${authTab === 'signup' ? 'short:col-span-2' : ''}`}
+                      />
+
+                      <div className="relative">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          enterKeyHint={authTab === 'signup' ? 'next' : 'done'}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          onFocus={handleInputFocus}
+                          placeholder="Password"
+                          disabled={anyBusy}
+                          className={`${inputBaseClass} pr-8`}
+                        />
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-white/65 hover:text-white"
+                        >
+                          {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+
+                      {authTab === 'signup' && (
+                        <div className="relative">
+                          <input
+                            type={showConfirm ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            enterKeyHint="done"
+                            required
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            onFocus={handleInputFocus}
+                            placeholder="Confirm Password"
+                            disabled={anyBusy}
+                            className={`${inputBaseClass} pr-8`}
+                          />
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onClick={() => setShowConfirm((v) => !v)}
+                            aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                            className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-white/65 hover:text-white"
+                          >
+                            {showConfirm ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {authTab === 'signin' && (
+                      <div className="text-center short:text-right">
+                        <button
+                          type="button"
+                          disabled={anyBusy || !authSession.configured}
+                          onClick={handleForgotPassword}
+                          className="font-display text-[10px] font-bold uppercase tracking-[0.12em] text-white/90 hover:text-[#f5d90a] disabled:opacity-45"
+                        >
+                          FORGOT YOUR PASSWORD?
+                        </button>
+                      </div>
+                    )}
+
+                    {errorMsg && (
+                      <p
+                        role="alert"
+                        className="border border-red-400/55 bg-red-950/75 px-2.5 py-1.5 text-center text-[11px] short:text-[10px] font-medium leading-snug text-red-100"
+                      >
+                        {errorMsg}
+                      </p>
+                    )}
+
+                    {infoMsg && (
+                      <p
+                        role="status"
+                        className="border border-emerald-400/55 bg-emerald-950/75 px-2.5 py-1.5 text-center text-[11px] short:text-[10px] font-medium leading-snug text-emerald-100"
+                      >
+                        {infoMsg}
+                      </p>
+                    )}
                   </div>
-                )}
+                </div>
 
-                {errorMsg && (
-                  <p
-                    role="alert"
-                    className="border border-red-400/55 bg-red-950/70 px-3 py-2 text-center text-xs font-medium text-red-100"
+                {/* Primary yellow CTA below bottom yellow line — compact row on landscape */}
+                <div className="mt-3 short:mt-2 flex flex-col short:flex-row items-center justify-center gap-2 short:gap-4 px-4 select-none">
+                  <button
+                    type="submit"
+                    disabled={anyBusy || !authSession.configured}
+                    className="flex h-9 short:h-8 tall-sm:h-10 min-w-[148px] short:min-w-[128px] items-center justify-center gap-1.5 bg-[#f5d90a] px-6 font-display text-xs tall-sm:text-sm font-bold text-[#0c0c0e] shadow-lg transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-55"
                   >
-                    {errorMsg}
-                  </p>
-                )}
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{authTab === 'signup' ? 'Sign up' : 'Log in'}</span>
+                  </button>
 
-                {infoMsg && (
-                  <p
-                    role="status"
-                    className="border border-emerald-400/55 bg-emerald-950/70 px-3 py-2 text-center text-xs font-medium text-emerald-100"
+                  <button
+                    type="button"
+                    disabled={anyBusy}
+                    onClick={() => handleSwitchTab(authTab === 'signin' ? 'signup' : 'signin')}
+                    className="text-[11px] font-medium text-white/85 hover:text-[#f5d90a] disabled:opacity-50"
                   >
-                    {infoMsg}
-                  </p>
-                )}
+                    {authTab === 'signin'
+                      ? "Don't have an account? Sign up"
+                      : 'Already have an account? Sign in'}
+                  </button>
+                </div>
               </div>
-            </div>
-
-            {/* Primary yellow CTA below bottom yellow line */}
-            <div className="mt-5 flex flex-col items-center gap-2.5">
-              <button
-                type="submit"
-                disabled={anyBusy || !authSession.configured}
-                className="flex h-11 min-w-[172px] items-center justify-center gap-2 bg-[#f5d90a] px-8 font-display text-base font-bold text-[#0c0c0e] shadow-lg transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-55"
-              >
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{authTab === 'signup' ? 'Sign up' : 'Log in'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={anyBusy}
-                onClick={() => handleSwitchTab(authTab === 'signin' ? 'signup' : 'signin')}
-                className="text-xs font-medium text-white/80 hover:text-[#f5d90a] disabled:opacity-50"
-              >
-                {authTab === 'signin'
-                  ? "Don't have an account? Sign up"
-                  : 'Already have an account? Sign in'}
-              </button>
-            </div>
-          </form>
+            </form>
+          </div>
         </div>
       )}
     </div>

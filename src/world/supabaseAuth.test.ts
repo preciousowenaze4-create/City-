@@ -9,8 +9,10 @@ import {
   importGarageStateSnapshot,
 } from './garageVehicles';
 import {
+  cleanSupabaseKey,
   isSafePublicSupabaseKey,
   isSupabaseConfigured,
+  normalizeSupabaseUrl,
   signInWithEmail,
   signInWithGoogle,
   signUpWithEmail,
@@ -49,6 +51,39 @@ test('new account starter snapshot grants only the lowest car (Honda Civic Type 
   } finally {
     importGarageStateSnapshot(before);
   }
+});
+
+test('normalizeSupabaseUrl strips /rest/v1, /auth/v1, /auth/v1/callback, quotes, and rejects insecure hosts', () => {
+  assert.equal(
+    normalizeSupabaseUrl('https://demo.supabase.co/'),
+    'https://demo.supabase.co',
+  );
+  assert.equal(
+    normalizeSupabaseUrl('https://demo.supabase.co/rest/v1'),
+    'https://demo.supabase.co',
+  );
+  assert.equal(
+    normalizeSupabaseUrl('https://demo.supabase.co/auth/v1/callback'),
+    'https://demo.supabase.co',
+  );
+  assert.equal(
+    normalizeSupabaseUrl('"https://demo.supabase.co/auth/v1?foo=1"'),
+    'https://demo.supabase.co',
+  );
+  assert.equal(
+    normalizeSupabaseUrl('demo.supabase.co/storage/v1'),
+    'https://demo.supabase.co',
+  );
+  assert.equal(normalizeSupabaseUrl('http://localhost:54321/auth/v1'), 'http://localhost:54321');
+  assert.equal(normalizeSupabaseUrl('http://demo.supabase.co'), '');
+  assert.equal(normalizeSupabaseUrl('javascript:alert(1)'), '');
+});
+
+test('cleanSupabaseKey strips quotes, newlines, spaces, and accidental Bearer prefix', () => {
+  assert.equal(
+    cleanSupabaseKey('  "Bearer sb_publishable_abc\n 1234567890"  '),
+    'sb_publishable_abc1234567890',
+  );
 });
 
 test('isSafePublicSupabaseKey accepts anon/publishable keys and blocks secret/service_role keys', () => {

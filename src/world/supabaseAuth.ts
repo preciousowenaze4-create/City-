@@ -63,15 +63,41 @@ const ACTION_TIMEOUT_MS = 12000;
 
 function cleanValue(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  return raw.trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+}
+
+/**
+ * Strips any accidental trailing path (such as /rest/v1, /auth/v1, /auth/v1/callback,
+ * or /storage/v1), query string, hash, quotes, or whitespace from SUPABASE_URL so the
+ * Supabase client never hits /rest/v1/auth/v1/authorize ("No API key found in request").
+ */
+export function normalizeSupabaseUrl(raw: unknown): string {
+  const cleaned = cleanValue(raw);
+  if (!cleaned) return '';
+  const candidate =
+    !/^[a-z]+:\/\//i.test(cleaned) && /^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
+  try {
+    const parsed = new URL(candidate);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function cleanSupabaseKey(raw: unknown): string {
+  return cleanValue(raw)
+    .replace(/^bearer\s+/i, '')
+    .replace(/\s+/g, '');
 }
 
 export function isValidSupabaseUrl(url: string): boolean {
-  return (
-    url.startsWith('https://') ||
-    url.startsWith('http://localhost') ||
-    url.startsWith('http://127.0.0.1')
-  );
+  return normalizeSupabaseUrl(url).length > 0;
 }
 
 /** Rejects private/service-role keys so a misconfigured secret can never be used in the browser. */
@@ -101,32 +127,38 @@ function readBuildTimeCredentials(): { url: string; anonKey: string } {
   const definedKey =
     typeof __SUPABASE_ANON_KEY__ === 'string' ? cleanValue(__SUPABASE_ANON_KEY__) : '';
 
-  const rawUrl =
+  const url = normalizeSupabaseUrl(
     definedUrl ||
-    cleanValue(env?.VITE_SUPABASE_URL) ||
-    cleanValue(env?.SUPABASE_URL) ||
-    cleanValue(env?.NEXT_PUBLIC_SUPABASE_URL);
+      cleanValue(env?.VITE_SUPABASE_URL) ||
+      cleanValue(env?.SUPABASE_URL) ||
+      cleanValue(env?.NEXT_PUBLIC_SUPABASE_URL),
+  );
 
-  const rawKey =
+  const anonKey = cleanSupabaseKey(
     definedKey ||
-    cleanValue(env?.VITE_SUPABASE_ANON_KEY) ||
-    cleanValue(env?.SUPABASE_ANON_KEY) ||
-    cleanValue(env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
-    cleanValue(env?.VITE_SUPABASE_PUBLISHABLE_KEY) ||
-    cleanValue(env?.SUPABASE_PUBLISHABLE_KEY);
+      cleanValue(env?.VITE_SUPABASE_ANON_KEY) ||
+      cleanValue(env?.SUPABASE_ANON_KEY) ||
+      cleanValue(env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+      cleanValue(env?.VITE_SUPABASE_PUBLISHABLE_KEY) ||
+      cleanValue(env?.SUPABASE_PUBLISHABLE_KEY),
+  );
 
-  if (!isValidSupabaseUrl(rawUrl) || !isSafePublicSupabaseKey(rawKey)) {
+  if (!url || !isSafePublicSupabaseKey(anonKey)) {
     return { url: '', anonKey: '' };
   }
-  return { url: rawUrl, anonKey: rawKey };
+  return { url, anonKey };
 }
 
 let cachedClient: SupabaseClient | null = null;
 let clientCreated = false;
+let activeSupabaseUrl = '';
+let activeSupabaseAnonKey = '';
 let runtimeConfigPromise: Promise<SupabaseClient | null> | null = null;
 
-function createAndCacheClient(url: string, anonKey: string): SupabaseClient | null {
-  if (!isValidSupabaseUrl(url) || !isSafePublicSupabaseKey(anonKey)) {
+function createAndCacheClient(rawUrl: string, rawAnonKey: string): SupabaseClient | null {
+  const url = normalizeSupabaseUrl(rawUrl);
+  const anonKey = cleanSupabaseKey(rawAnonKey);
+  if (!url || !isSafePublicSupabaseKey(anonKey)) {
     return null;
   }
   cachedClient = createClient(url, anonKey, {
@@ -137,6 +169,8 @@ function createAndCacheClient(url: string, anonKey: string): SupabaseClient | nu
       flowType: 'pkce',
     },
   });
+  activeSupabaseUrl = url;
+  activeSupabaseAnonKey = anonKey;
   clientCreated = true;
   return cachedClient;
 }
@@ -695,14 +729,20 @@ export function initSupabaseAuth(): void {
 function mapFriendlyAuthError(rawMsg: string | undefined, fallback: string): string {
   const msg = (rawMsg ?? '').toLowerCase();
   if (!msg) return fallback;
+  if (msg.includes('no api key') || msg.includes('invalid api key') || msg.includes('apikey')) {
+    return 'Supabase rejected the API key. Check SUPABASE_URL (project URL only, no /rest/v1 or /auth/v1) and SUPABASE_ANON_KEY in Vercel, then redeploy.';
+  }
   if (msg.includes('provider is not enabled') || msg.includes('unsupported provider')) {
-    return 'Google sign-in is not turned on yet in your Supabase project. Enable Google under Authentication → Providers in Supabase.';
+    return 'Google login is turned OFF inside your Supabase project. Open Supabase → Authentication → Providers → Google, turn it ON, and click Save.';
   }
   if (msg.includes('access_denied') || msg.includes('cancelled') || msg.includes('canceled')) {
     return 'Google sign-in was cancelled. You can try again anytime.';
   }
   if (msg.includes('redirect_uri_mismatch') || msg.includes('redirect url')) {
     return 'Add your Vercel site URL under Authentication → URL Configuration → Redirect URLs in Supabase.';
+  }
+  if (msg.includes('signups not allowed') || msg.includes('signup is disabled')) {
+    return 'Email sign-up is disabled in your Supabase project settings.';
   }
   if (msg.includes('invalid login credentials') || msg.includes('invalid_credentials')) {
     return 'Incorrect email or password. Please try again.';
@@ -720,7 +760,7 @@ function mapFriendlyAuthError(rawMsg: string | undefined, fallback: string): str
     return 'Too many attempts. Please wait a moment and try again.';
   }
   if (msg.includes('network') || msg.includes('fetch') || msg.includes('timed out')) {
-    return 'Could not reach the server. Check your internet connection or continue offline.';
+    return 'Could not reach Supabase. Check your internet connection or continue offline.';
   }
   return fallback;
 }
@@ -728,13 +768,63 @@ function mapFriendlyAuthError(rawMsg: string | undefined, fallback: string): str
 const NOT_CONNECTED_MSG =
   'Cloud sign-in is not connected yet. Make sure SUPABASE_URL and SUPABASE_ANON_KEY are saved in Vercel and redeploy.';
 
+async function preflightGoogleAuth(): Promise<string | null> {
+  if (!activeSupabaseUrl || !activeSupabaseAnonKey || typeof fetch !== 'function') {
+    return null;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'You appear to be offline. Connect to the internet to sign in with Google, or tap BACK to continue offline.';
+  }
+  try {
+    const res = await withTimeout(
+      fetch(`${activeSupabaseUrl}/auth/v1/settings`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: {
+          apikey: activeSupabaseAnonKey,
+        },
+      }),
+      BG_TIMEOUT_MS,
+      'Supabase auth check',
+    );
+    if (res.status === 401 || res.status === 403) {
+      return 'Supabase rejected your API key. Check that SUPABASE_URL is only your project URL (no /rest/v1 or /auth/v1) and SUPABASE_ANON_KEY is the matching anon/publishable key in Vercel, then redeploy.';
+    }
+    if (!res.ok) {
+      return 'Could not reach Supabase Auth. Verify SUPABASE_URL in Vercel is your exact project URL (https://your-project.supabase.co).';
+    }
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.includes('application/json')) {
+      return 'SUPABASE_URL did not point to a valid Supabase Auth project. Use https://your-project.supabase.co in Vercel.';
+    }
+    const body = (await res.json()) as { external?: { google?: boolean } };
+    if (body?.external?.google === false) {
+      return 'Google login is still turned OFF inside your Supabase project. Open Supabase → Authentication → Providers → Google, switch it ON, paste your Google Client ID & Secret, and click Save.';
+    }
+    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return mapFriendlyAuthError(
+      msg,
+      'Could not reach Supabase right now. Check your internet connection or SUPABASE_URL in Vercel.',
+    );
+  }
+}
+
 export async function signInWithGoogle(): Promise<AuthActionResult> {
   const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
-  if (!client) {
+  if (!client || !activeSupabaseUrl || !activeSupabaseAnonKey) {
     return { ok: false, message: NOT_CONNECTED_MSG };
   }
   if (typeof window === 'undefined') {
     return { ok: false, message: 'Google sign-in is only available in the browser.' };
+  }
+
+  // Verify API key and that Google provider is actually enabled before leaving the app,
+  // so users never get bounced to a blank white Supabase JSON error page.
+  const preflightErr = await preflightGoogleAuth();
+  if (preflightErr) {
+    return { ok: false, message: preflightErr };
   }
 
   const redirectTo = window.location.origin;
@@ -754,27 +844,48 @@ export async function signInWithGoogle(): Promise<AuthActionResult> {
           queryParams: {
             prompt: 'select_account',
           },
-          skipBrowserRedirect: isEmbedded,
+          // Always generate & inspect the URL first before navigating.
+          skipBrowserRedirect: true,
         },
       }),
       ACTION_TIMEOUT_MS,
       'Google sign-in',
     );
-    if (error) {
+    if (error || !data?.url) {
       return {
         ok: false,
-        message: mapFriendlyAuthError(error.message, 'Could not start Google sign-in.'),
+        message: mapFriendlyAuthError(error?.message, 'Could not start Google sign-in.'),
       };
     }
 
-    if (isEmbedded && data?.url && data.url.startsWith('https://')) {
+    let parsedAuthUrl: URL;
+    try {
+      parsedAuthUrl = new URL(data.url);
+    } catch {
+      return { ok: false, message: 'Could not build a valid Google sign-in link.' };
+    }
+    if (
+      parsedAuthUrl.origin !== activeSupabaseUrl ||
+      parsedAuthUrl.pathname !== '/auth/v1/authorize' ||
+      !isValidSupabaseUrl(parsedAuthUrl.origin)
+    ) {
+      return {
+        ok: false,
+        message:
+          'SUPABASE_URL in Vercel should be only your project URL (https://your-project.supabase.co) without /rest/v1 or /auth/v1.',
+      };
+    }
+
+    const safeUrl = parsedAuthUrl.toString();
+    if (isEmbedded && safeUrl.startsWith('https://')) {
       return {
         ok: true,
-        oauthUrl: data.url,
-        message: 'Tap the button below to finish signing in with Google in a new tab.',
+        oauthUrl: safeUrl,
+        message: 'Tap below to finish signing in with Google in a new tab.',
       };
     }
 
+    window.location.assign(safeUrl);
     return {
       ok: true,
       message: 'Redirecting to Google...',

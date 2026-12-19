@@ -8,7 +8,31 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 function cleanEnvValue(raw: string | undefined): string {
   if (typeof raw !== 'string') return '';
-  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  return raw.trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+}
+
+function normalizeSupabaseUrl(raw: string | undefined): string {
+  const cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  const candidate =
+    !/^[a-z]+:\/\//i.test(cleaned) && /^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
+  try {
+    const parsed = new URL(candidate);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function cleanSupabaseKey(raw: string | undefined): string {
+  const cleaned = cleanEnvValue(raw).replace(/^bearer\s+/i, '');
+  return cleaned.replace(/\s+/g, '');
 }
 
 function isSafePublicSupabaseKey(key: string): boolean {
@@ -41,22 +65,26 @@ export default defineConfig(({ mode }) => {
     return '';
   };
 
-  const resolvedSupabaseUrl = pickEnv(
-    'VITE_SUPABASE_URL',
-    'SUPABASE_URL',
-    'NEXT_PUBLIC_SUPABASE_URL',
-    'PUBLIC_SUPABASE_URL',
+  const resolvedSupabaseUrl = normalizeSupabaseUrl(
+    pickEnv(
+      'VITE_SUPABASE_URL',
+      'SUPABASE_URL',
+      'NEXT_PUBLIC_SUPABASE_URL',
+      'PUBLIC_SUPABASE_URL',
+    ),
   );
-  const rawSupabaseAnonKey = pickEnv(
-    'VITE_SUPABASE_ANON_KEY',
-    'SUPABASE_ANON_KEY',
-    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-    'PUBLIC_SUPABASE_ANON_KEY',
-    'VITE_SUPABASE_PUBLISHABLE_KEY',
-    'SUPABASE_PUBLISHABLE_KEY',
-    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
-    'VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY',
-    'SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+  const rawSupabaseAnonKey = cleanSupabaseKey(
+    pickEnv(
+      'VITE_SUPABASE_ANON_KEY',
+      'SUPABASE_ANON_KEY',
+      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+      'PUBLIC_SUPABASE_ANON_KEY',
+      'VITE_SUPABASE_PUBLISHABLE_KEY',
+      'SUPABASE_PUBLISHABLE_KEY',
+      'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+      'VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+      'SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+    ),
   );
   const resolvedSupabaseAnonKey = isSafePublicSupabaseKey(rawSupabaseAnonKey)
     ? rawSupabaseAnonKey
