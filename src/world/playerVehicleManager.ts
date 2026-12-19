@@ -221,7 +221,7 @@ export interface ChassisDynamicsInput {
   isFlipped?: boolean;
 }
 
-export const VEHICLE_WORLD_SCALE = 1.24;
+export const VEHICLE_WORLD_SCALE = 1.42;
 
 export interface PlayerVehicleInstance {
   spec: GarageVehicleSpec;

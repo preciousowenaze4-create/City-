@@ -368,7 +368,7 @@ export async function createOpenWorldActors(options: {
     roofOpen: false,
     camYaw: 0,
     camPitch: DEFAULT_CHASE_PITCH_RAD,
-    camDist: 7.4,
+    camDist: -1,
     camLagDist: 0,
     camLagDistVel: 0,
     camLatLag: 0,
@@ -792,12 +792,14 @@ export async function createOpenWorldActors(options: {
       if (prevPinchDist > 8 && nextDist > 8) {
         const delta = nextDist - prevPinchDist;
         // Pinch out (fingers spread apart) zooms closer to the car; pinch in zooms out
-        carState.camDist = clamp(carState.camDist - delta * 0.024, 3.2, 16.0);
+        const baseFallback = domElement.clientHeight > domElement.clientWidth ? 7.4 : 6.4;
+        const curDist = carState.camDist > 0 ? carState.camDist : baseFallback;
+        carState.camDist = clamp(curDist - delta * 0.022, 3.6, 15.5);
       }
       prevPinchDist = nextDist;
     } else if (activePointers.size === 1) {
       carState.camYaw -= dx * 0.0058;
-      carState.camPitch = clamp(carState.camPitch + dy * 0.0046, 0.12, 0.76);
+      carState.camPitch = clamp(carState.camPitch + dy * 0.0044, 0.10, 0.85);
     }
   };
 
@@ -811,7 +813,9 @@ export async function createOpenWorldActors(options: {
 
   const onWheel = (e: WheelEvent) => {
     if (currentMode !== 'play') return;
-    carState.camDist = clamp(carState.camDist + e.deltaY * 0.006, 3.2, 16.0);
+    const baseFallback = domElement.clientHeight > domElement.clientWidth ? 7.4 : 6.4;
+    const curDist = carState.camDist > 0 ? carState.camDist : baseFallback;
+    carState.camDist = clamp(curDist + e.deltaY * 0.006, 3.6, 15.5);
     carState.lastCameraTouchAt = performance.now() * 0.001;
   };
 
@@ -1148,6 +1152,7 @@ export async function createOpenWorldActors(options: {
   };
 
   let lastGearModeSeen: GearMode = 'P';
+  let prevGearForCam: GearMode = 'P';
 
   const updateCarPhysics = (
     dt: number,
@@ -1156,6 +1161,15 @@ export async function createOpenWorldActors(options: {
     touch: TouchControlInput,
   ) => {
     const settings = getGameSettings();
+    const gearChangedForCam = touch.gear !== prevGearForCam;
+    if (
+      gearChangedForCam &&
+      (touch.gear === 'R' || prevGearForCam === 'R') &&
+      activePointers.size === 0
+    ) {
+      carState.lastCameraTouchAt = -10;
+    }
+    prevGearForCam = touch.gear;
     lastGearModeSeen = touch.gear;
     const phys = activeSpec.physics;
     const eff = cachedEffSpecs;
@@ -2089,33 +2103,40 @@ export async function createOpenWorldActors(options: {
       carState.wheelShockVels[i] = 0;
     }
 
-    // 8. G-Force Decoupled Chase Camera Follow (zero harsh brake-hooking!)
+    // 8. Tight CPM Chase Camera Follow + Auto Front-Looking Reverse (R) View
     const nowSec = performance.now() * 0.001;
+    const isReversingGear = touch.gear === 'R';
     const recentlyTouched =
-      activePointers.size > 0 || nowSec - carState.lastCameraTouchAt < 1.65;
+      activePointers.size > 0 || nowSec - carState.lastCameraTouchAt < 2.8;
     if (!recentlyTouched) {
-      if (Math.abs(carState.speed) > 0.7) {
+      if (isReversingGear) {
+        // In Reverse (R), smoothly place the camera at the front looking back toward where you're reversing
+        const revFollowYaw = carState.yaw + Math.PI;
+        carState.camYaw += angleDelta(carState.camYaw, revFollowYaw) * (1 - Math.exp(-5.5 * dt));
+        carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD + 0.03, 3.2, dt);
+      } else if (Math.abs(carState.speed) > 0.5) {
         const velYaw = Math.atan2(-carState.velX, -carState.velZ);
-        const driftCamBlend = clamp(0.32 + carState.slipRatio * 0.38, 0.32, 0.70);
+        const driftCamBlend = clamp(0.32 + carState.slipRatio * 0.36, 0.32, 0.68);
         const followYaw =
           carState.speed > 1.0
             ? carState.yaw + angleDelta(carState.yaw, velYaw) * driftCamBlend
             : carState.yaw;
-        carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-3.8 * dt));
-      }
-      if (Math.abs(carState.speed) > 1.2) {
-        carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD, 2.0, dt);
+        carState.camYaw += angleDelta(carState.camYaw, followYaw) * (1 - Math.exp(-5.2 * dt));
+        carState.camPitch = damp(carState.camPitch, DEFAULT_CHASE_PITCH_RAD, 2.5, dt);
+      } else {
+        carState.camYaw += angleDelta(carState.camYaw, carState.yaw) * (1 - Math.exp(-2.8 * dt));
       }
     }
     const camFxScale = clamp(settings.graphics.cameraEffects / 100, 0, 1.2);
-    const targetCamLag = clamp(carState.lonAccelSmoothed * 0.032 * camFxScale, -0.32, 0.38);
-    const camLagForce = (targetCamLag - carState.camLagDist) * 18.0 - carState.camLagDistVel * 8.5;
+    // Keep longitudinal acceleration kick small & tightly bounded so the car NEVER pulls far away from camera
+    const targetCamLag = clamp(carState.lonAccelSmoothed * 0.018 * camFxScale, -0.22, 0.32);
+    const camLagForce = (targetCamLag - carState.camLagDist) * 26.0 - carState.camLagDistVel * 10.5;
     carState.camLagDistVel += camLagForce * safeDt;
-    carState.camLagDist = clamp(carState.camLagDist + carState.camLagDistVel * safeDt, -0.36, 0.42);
+    carState.camLagDist = clamp(carState.camLagDist + carState.camLagDistVel * safeDt, -0.25, 0.35);
     carState.camLatLag = damp(
       carState.camLatLag,
-      clamp(carState.lateralSpeed * 0.035 * camFxScale, -0.55, 0.55),
-      4.5,
+      clamp(carState.lateralSpeed * 0.02 * camFxScale, -0.3, 0.3),
+      6.0,
       dt,
     );
 
@@ -2719,9 +2740,9 @@ export async function createOpenWorldActors(options: {
     const aspect = camera.aspect || 16 / 9;
     const baseDist = getDefaultChaseDistance(aspect, camMode === 1);
     const dynamicDist = clamp(
-      (carState.camDist === 7.4 ? baseDist : carState.camDist) + carState.camLagDist,
-      3.0,
-      16.5,
+      (carState.camDist > 0 ? carState.camDist : baseDist) + carState.camLagDist,
+      3.4,
+      16.0,
     );
     const { lookTarget, camPos } = computeChaseCameraFraming({
       carX: carState.x,
@@ -2739,15 +2760,15 @@ export async function createOpenWorldActors(options: {
     const baseFov = aspect >= 1 ? 58 : 64;
     const speedNorm = clamp(Math.abs(carState.speed) / 72, 0, 1);
     const targetFov =
-      baseFov + (speedNorm * 5.2 + clamp(carState.camLagDist * 1.6, -1.2, 1.5)) * camFxScale;
+      baseFov + (speedNorm * 4.5 + clamp(carState.camLagDist * 1.4, -0.8, 1.2)) * camFxScale;
     if (Math.abs(camera.fov - targetFov) > 0.04) {
-      camera.fov = damp(camera.fov, targetFov, 6.5, dt);
+      camera.fov = damp(camera.fov, targetFov, 7.5, dt);
       camera.updateProjectionMatrix();
     }
 
     _lookVec.set(lookTarget.x + shakeX * 0.5, lookTarget.y + shakeY * 0.5, lookTarget.z + shakeZ * 0.5);
-    _camTargetPos.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z + shakeZ);
-    camera.position.lerp(_camTargetPos, 1 - Math.exp(-9.5 * dt));
+    // Lock camera tightly to the car frame (zero world-space lerp runaway at high speed!)
+    camera.position.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z + shakeZ);
     camera.lookAt(_lookVec);
   };
 
@@ -2864,7 +2885,7 @@ export async function createOpenWorldActors(options: {
     const aspect = camera.aspect || 16 / 9;
     carState.camYaw = carState.yaw;
     carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
-    carState.camDist = getDefaultChaseDistance(aspect, false);
+    carState.camDist = -1;
     carState.camLagDist = 0;
     carState.camLagDistVel = 0;
     carState.camLatLag = 0;

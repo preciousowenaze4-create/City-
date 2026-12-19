@@ -628,7 +628,7 @@ export async function mountAllWorld(options: {
     manifestIds: true,
     basisPath: `${base}miami/basis/`,
     proceduralWorkers: false,
-    ...(desk ? { maxAnisotropy: Math.min(8, maxAnisotropy) } : { maxAnisotropy: 1 }),
+    maxAnisotropy: isSoftwareGl ? 1 : Math.min(8, maxAnisotropy),
   });
 
   const cityEntry =
@@ -713,7 +713,7 @@ export async function mountAllWorld(options: {
     },
     lights: { clustered: false },
     physics: false,
-    pbrSize: desk ? 256 : 128,
+    pbrSize: isSoftwareGl ? 256 : 512,
   });
 
   await world.load((f: number) => onProgress?.(0.22 + f * 0.72, `Building ${cityEntry.name}`));

@@ -328,7 +328,7 @@ if (fMode == 0 || fMode == 2) {
     bar = max(step(tv, 0.016), max(step(g.x, 0.11), step(0.89, g.x)));
     dens = fwidth(g.y / 0.3);
   }
-  if (dens > 0.35) bar = step(fHash(gl_FragCoord.xy), 0.4);
+  if (dens > 0.35) bar = step(0.5, fract((g.x + g.y) * 2.0));
   if (bar < 0.5) discard;
   fCol = vTint; fRough = 0.6; fMetal = 0.5; fNStr = 0.0;
 } else if (fMode == 5) {
@@ -391,7 +391,7 @@ if (vWall.z > 0.5) {
   float hs = vWPos.y - vWall.x;                                   // height above the street
   float streak = fHash(vec2(floor(vWuv.x * 2.3), 7.0));
   float gr = 1.0 - smoothstep(0.03, 0.55 + 1.1 * streak, hs);     // splash / dirt band, ragged top
-  gr *= 0.8 + 0.4 * fHash(floor(vWuv * vec2(5.0, 9.0)));
+  gr *= 0.88 + 0.12 * sin(vWuv.x * 1.4);
   float ao = vWall.y > -1e3 ? smoothstep(vWall.y - 1.6, vWall.y, vWPos.y) * (1.0 - smoothstep(vWall.y, vWall.y + 0.08, vWPos.y)) : 0.0;
   if (fGlass < 0.5) {
     fCol *= (1.0 - 0.34 * gr) * mix(vec3(1.0), vec3(0.94, 0.9, 0.84), gr) * (1.0 - 0.36 * ao);
@@ -479,7 +479,7 @@ export function createFacadeMaterials(tex, pbr) {
     uFd: { value: new THREE.Vector4(0, 0, 0, 0) }, uFd2: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   const make = (inst) => {
-    const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 0, ior: 1.5, specularIntensity: 1, envMapIntensity: 1 });
+    const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 0, ior: 1.5, specularIntensity: 1, envMapIntensity: 0.72 });
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       sh.vertexShader = patchVertex(sh.vertexShader, inst);

@@ -563,7 +563,7 @@ vec4 cWall = vec4(0.0);
 if (cFlat < 1.0) cWall = textureGrad(uPA, vec3(cWu, uLayer), cWx, cWy);
 #include <map_fragment>
 diffuseColor.rgb = mix(cWall.rgb * vec3(1.0, 0.99, 0.97) * cWall.a, diffuseColor.rgb, cFlat);
-diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix(1.0, 1.55, cFlat); // light concrete sidewalks`)
+diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix(1.0, 1.16, cFlat); // crisp concrete sidewalks`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.92, roughnessFactor, cFlat);')
         .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * cFlat;');
     };

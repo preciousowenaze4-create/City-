@@ -107,15 +107,15 @@ export function getGarageShowcaseView(
   };
 }
 
-export const DEFAULT_CHASE_PITCH_RAD = 0.28;
+export const DEFAULT_CHASE_PITCH_RAD = 0.24;
 
 
 export function getDefaultChaseDistance(aspect: number, far = false): number {
   const landscape = isLandscapeAspect(aspect);
   if (far) {
-    return landscape ? 9.6 : 10.6;
+    return landscape ? 8.8 : 9.8;
   }
-  return landscape ? 7.4 : 8.4;
+  return landscape ? 6.4 : 7.4;
 }
 
 export function computeChaseCameraFraming(params: {
