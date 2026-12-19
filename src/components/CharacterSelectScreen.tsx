@@ -1,17 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Award,
-  Briefcase,
-  Crown,
+  Compass,
   Eye,
   EyeOff,
-  Laptop,
   Loader2,
   LogOut,
   Play,
   Shirt,
   SlidersHorizontal,
-  Wrench,
+  Sparkles,
+  Star,
+  Sun,
+  Zap,
 } from 'lucide-react';
 import {
   mountCharacterRoomScene,
@@ -26,9 +26,11 @@ import {
 } from '../world/driverAvatars';
 import { playUiClickSound } from '../world/gameSettings';
 import {
+  clearOAuthError,
   getAuthSessionState,
   sendPasswordReset,
   signInWithEmail,
+  signInWithGoogle,
   signOutAccount,
   signUpWithEmail,
   subscribeAuthSession,
@@ -48,18 +50,18 @@ interface CharacterSelectScreenProps {
 function PresetBadgeIcon({ icon }: { icon: DriverAvatarPreset['icon'] }) {
   const cls = 'h-3 w-3 text-[#18181b]';
   switch (icon) {
-    case 'briefcase':
-      return <Briefcase className={cls} strokeWidth={2.4} />;
-    case 'crown':
-      return <Crown className={cls} strokeWidth={2.4} />;
     case 'shirt':
       return <Shirt className={cls} strokeWidth={2.4} />;
-    case 'laptop':
-      return <Laptop className={cls} strokeWidth={2.4} />;
-    case 'wrench':
-      return <Wrench className={cls} strokeWidth={2.4} />;
-    case 'award':
-      return <Award className={cls} strokeWidth={2.4} />;
+    case 'sparkles':
+      return <Sparkles className={cls} strokeWidth={2.4} />;
+    case 'compass':
+      return <Compass className={cls} strokeWidth={2.4} />;
+    case 'sun':
+      return <Sun className={cls} strokeWidth={2.4} />;
+    case 'zap':
+      return <Zap className={cls} strokeWidth={2.4} />;
+    case 'star':
+      return <Star className={cls} strokeWidth={2.4} />;
   }
 }
 
@@ -77,6 +79,8 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   });
 
   const [profile, setProfile] = useState(() => getDriverProfile());
+  const [selectedAvatarId, setSelectedAvatarId] = useState(() => getDriverProfile().avatarId);
+  const [loadingAvatarId, setLoadingAvatarId] = useState<string | null>(null);
   const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
   const [mode, setMode] = useState<CharacterScreenMode>(initialMode);
   const [authTab, setAuthTab] = useState<AuthTab>('signin');
@@ -90,12 +94,21 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleOAuthUrl, setGoogleOAuthUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const anyBusy = busy || googleBusy;
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   useEffect(() => {
     const unsubProfile = subscribeDriverProfile((next) => {
       setProfile(next);
+      setSelectedAvatarId(next.avatarId);
       setNameDraft(next.displayName);
       roomRef.current?.setAvatarId(next.avatarId);
     });
@@ -107,9 +120,19 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!authSession.oauthError) return;
+    setErrorMsg(authSession.oauthError);
+    setInfoMsg(null);
+    setMode('auth');
+    clearOAuthError();
+  }, [authSession.oauthError]);
+
+  useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
-    const handle = mountCharacterRoomScene(host, getDriverProfile().avatarId);
+    const handle = mountCharacterRoomScene(host, getDriverProfile().avatarId, {
+      onLoadingChange: setLoadingAvatarId,
+    });
     roomRef.current = handle;
     return () => {
       handle.dispose();
@@ -124,24 +147,34 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   useEffect(() => {
     if (mode !== 'auth') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) {
+      if (e.key === 'Escape' && !anyBusy) {
         setMode('select');
         setErrorMsg(null);
         setInfoMsg(null);
+        setGoogleOAuthUrl(null);
+        clearOAuthError();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, busy]);
+  }, [mode, anyBusy]);
 
   const visiblePresets = useMemo(() => {
     if (genderFilter === 'all') return DRIVER_AVATAR_PRESETS;
     return DRIVER_AVATAR_PRESETS.filter((p) => p.gender === genderFilter);
   }, [genderFilter]);
 
+  const commitSelection = () => {
+    const trimmed = nameDraft.trim().slice(0, 28);
+    setDriverProfile({
+      avatarId: selectedAvatarId,
+      displayName: trimmed || 'Driver',
+    });
+  };
+
   const handleSelectPreset = (presetId: string) => {
     playUiClickSound();
-    setDriverProfile({ avatarId: presetId });
+    setSelectedAvatarId(presetId);
     roomRef.current?.setAvatarId(presetId);
     roomRef.current?.resetYaw();
   };
@@ -173,44 +206,75 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     }
   };
 
-  const commitDriverName = () => {
-    const trimmed = nameDraft.trim().slice(0, 28);
-    setDriverProfile({ displayName: trimmed || 'Driver' });
-  };
-
   const handleOpenAuth = () => {
     playUiClickSound();
+    commitSelection();
     setCustomizeOpen(false);
     setErrorMsg(null);
     setInfoMsg(null);
+    setGoogleOAuthUrl(null);
+    clearOAuthError();
     setAuthTab('signin');
     setMode('auth');
   };
 
   const handleBackFromAuth = () => {
-    if (busy) return;
+    if (anyBusy) return;
     playUiClickSound();
     setErrorMsg(null);
     setInfoMsg(null);
+    setGoogleOAuthUrl(null);
+    clearOAuthError();
     setMode('select');
   };
 
   const handleSwitchTab = (tab: AuthTab) => {
-    if (busy || tab === authTab) return;
+    if (anyBusy || tab === authTab) return;
     playUiClickSound();
     setAuthTab(tab);
     setErrorMsg(null);
     setInfoMsg(null);
+    setGoogleOAuthUrl(null);
+    clearOAuthError();
     setPassword('');
     setConfirmPassword('');
   };
 
-  const handleSubmitAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
+  const handleGoogleSignIn = async () => {
+    if (anyBusy) return;
     playUiClickSound();
+    commitSelection();
     setErrorMsg(null);
     setInfoMsg(null);
+    setGoogleOAuthUrl(null);
+    clearOAuthError();
+    setGoogleBusy(true);
+    try {
+      const res = await signInWithGoogle();
+      if (!res.ok) {
+        setErrorMsg(res.message);
+        return;
+      }
+      if (res.oauthUrl && res.oauthUrl.startsWith('https://')) {
+        setGoogleOAuthUrl(res.oauthUrl);
+        setInfoMsg(res.message);
+      } else {
+        setInfoMsg(res.message);
+      }
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleSubmitAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (anyBusy) return;
+    playUiClickSound();
+    commitSelection();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setGoogleOAuthUrl(null);
+    clearOAuthError();
     setBusy(true);
     try {
       if (authTab === 'signup') {
@@ -241,10 +305,11 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   };
 
   const handleForgotPassword = async () => {
-    if (busy) return;
+    if (anyBusy) return;
     playUiClickSound();
     setErrorMsg(null);
     setInfoMsg(null);
+    setGoogleOAuthUrl(null);
     setBusy(true);
     try {
       const res = await sendPasswordReset(email);
@@ -259,7 +324,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   };
 
   const handleSignOut = async () => {
-    if (busy) return;
+    if (anyBusy) return;
     playUiClickSound();
     setBusy(true);
     try {
@@ -271,7 +336,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
   const handleContinueClick = () => {
     playUiClickSound();
-    commitDriverName();
+    commitSelection();
     onContinue();
   };
 
@@ -304,7 +369,8 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
             <div className="mt-2.5 flex-1 overflow-y-auto space-y-2 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {visiblePresets.map((preset) => {
-                const active = preset.id === profile.avatarId;
+                const active = preset.id === selectedAvatarId;
+                const isLoading = loadingAvatarId === preset.id;
                 return (
                   <button
                     key={preset.id}
@@ -323,6 +389,11 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                       draggable={false}
                       className="h-full w-full object-cover object-[50%_14%] scale-125"
                     />
+                    {isLoading && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/55">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#f5d90a]" />
+                      </span>
+                    )}
                     {/* Crisp top-right white icon badge */}
                     <span className="absolute top-0 right-0 flex h-[18px] w-[22px] items-center justify-center bg-[#f1f2f4] shadow-sm">
                       <PresetBadgeIcon icon={preset.icon} />
@@ -387,10 +458,8 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   maxLength={28}
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
-                  onBlur={commitDriverName}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      commitDriverName();
                       setCustomizeOpen(false);
                     }
                   }}
@@ -423,7 +492,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   type="button"
                   onClick={() => {
                     playUiClickSound();
-                    commitDriverName();
                     setCustomizeOpen(false);
                   }}
                   className="mt-2.5 h-8 w-full border border-[#f5d90a]/80 bg-[#f5d90a]/15 font-display text-xs font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
@@ -460,12 +528,12 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
         </>
       ) : (
         /* SIGN IN / SIGN UP overlay matching IMG_6419 (no backdrop-blur over WebGL) */
-        <div className="absolute inset-0 z-20 flex flex-col bg-black/48">
+        <div className="absolute inset-0 z-20 flex flex-col overflow-y-auto bg-black/52">
           {/* Top-left yellow BACK chevron */}
           <div className="flex shrink-0 items-center px-5 pt-4 pb-2 pl-[max(1.25rem,env(safe-area-inset-left))]">
             <button
               type="button"
-              disabled={busy}
+              disabled={anyBusy}
               onClick={handleBackFromAuth}
               className="flex items-center gap-2.5 text-white transition-opacity hover:opacity-85 disabled:opacity-50"
             >
@@ -491,13 +559,13 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
           <form
             onSubmit={handleSubmitAuth}
-            className="flex flex-1 flex-col items-center justify-center pb-6"
+            className="flex flex-1 flex-col items-center justify-center py-2 pb-6"
           >
             {/* Subtle centered SIGN IN / SIGN UP header bar above top yellow line */}
             <div className="flex w-full items-center justify-center gap-8 bg-black/45 py-2 mb-3">
               <button
                 type="button"
-                disabled={busy}
+                disabled={anyBusy}
                 onClick={() => handleSwitchTab('signin')}
                 className={`font-display text-sm sm:text-base font-bold uppercase tracking-[0.14em] transition-colors ${
                   authTab === 'signin'
@@ -509,7 +577,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={anyBusy}
                 onClick={() => handleSwitchTab('signup')}
                 className={`font-display text-sm sm:text-base font-bold uppercase tracking-[0.14em] transition-colors ${
                   authTab === 'signup'
@@ -522,19 +590,69 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             </div>
 
             {/* Full-width dark band bounded by crisp thin yellow horizontal lines */}
-            <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/68 px-5 py-7 sm:py-9">
+            <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/70 px-5 py-5 sm:py-7">
               <div className="mx-auto w-full max-w-[360px] space-y-3">
-                {!authSession.configured && (
+                {authSession.ready && !authSession.configured && (
                   <div className="border border-amber-400/50 bg-amber-950/60 px-3 py-2 text-xs leading-relaxed text-amber-100">
-                    Cloud sign-in is not connected yet. Add{' '}
-                    <span className="font-mono font-semibold text-[#f5d90a]">VITE_SUPABASE_URL</span>{' '}
+                    Cloud sign-in is not connected yet. Save{' '}
+                    <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_URL</span>{' '}
                     and{' '}
                     <span className="font-mono font-semibold text-[#f5d90a]">
-                      VITE_SUPABASE_ANON_KEY
+                      SUPABASE_ANON_KEY
                     </span>{' '}
-                    in your Vercel project settings, or tap BACK to continue offline.
+                    in your Vercel project settings and redeploy, or tap BACK to continue offline.
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  disabled={anyBusy || !authSession.configured}
+                  onClick={handleGoogleSignIn}
+                  className="flex h-11 w-full items-center justify-center gap-2.5 rounded-[3px] bg-white px-4 text-sm sm:text-[15px] font-bold text-[#111827] shadow-md transition-colors hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-55"
+                >
+                  {googleBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#111827]" />
+                  ) : (
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.65z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3a7.17 7.17 0 0 1-10.69-3.77H1.4v3.09A12 12 0 0 0 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.39 14.32A7.2 7.2 0 0 1 5 12c0-.81.14-1.6.39-2.32V6.59H1.4A12 12 0 0 0 0 12c0 1.94.46 3.77 1.4 5.41l3.99-3.09z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.59l3.99 3.09A7.16 7.16 0 0 1 12 4.77z"
+                      />
+                    </svg>
+                  )}
+                  <span>Continue with Google</span>
+                </button>
+
+                {googleOAuthUrl && googleOAuthUrl.startsWith('https://') && (
+                  <a
+                    href={googleOAuthUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex h-10 w-full items-center justify-center rounded-[3px] border border-[#f5d90a] bg-[#f5d90a]/15 px-4 font-display text-xs font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
+                  >
+                    Open Google Sign-In
+                  </a>
+                )}
+
+                <div className="flex items-center gap-3 py-0.5">
+                  <span className="h-px flex-1 bg-white/25" />
+                  <span className="font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-white/60">
+                    OR
+                  </span>
+                  <span className="h-px flex-1 bg-white/25" />
+                </div>
 
                 <input
                   type="email"
@@ -543,7 +661,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Email"
-                  disabled={busy}
+                  disabled={anyBusy}
                   className="h-11 w-full rounded-[3px] border border-white/80 bg-black/55 px-3.5 text-sm sm:text-base text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60"
                 />
 
@@ -555,7 +673,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    disabled={busy}
+                    disabled={anyBusy}
                     className="h-11 w-full rounded-[3px] border border-white/80 bg-black/55 pl-3.5 pr-10 text-sm sm:text-base text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60"
                   />
                   <button
@@ -578,7 +696,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Confirm Password"
-                      disabled={busy}
+                      disabled={anyBusy}
                       className="h-11 w-full rounded-[3px] border border-white/80 bg-black/55 pl-3.5 pr-10 text-sm sm:text-base text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60"
                     />
                     <button
@@ -597,7 +715,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   <div className="pt-1 text-center">
                     <button
                       type="button"
-                      disabled={busy || !authSession.configured}
+                      disabled={anyBusy || !authSession.configured}
                       onClick={handleForgotPassword}
                       className="font-display text-xs font-bold uppercase tracking-[0.12em] text-white/95 hover:text-[#f5d90a] disabled:opacity-45"
                     >
@@ -627,10 +745,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             </div>
 
             {/* Primary yellow CTA below bottom yellow line */}
-            <div className="mt-6 flex flex-col items-center gap-3">
+            <div className="mt-5 flex flex-col items-center gap-2.5">
               <button
                 type="submit"
-                disabled={busy || !authSession.configured}
+                disabled={anyBusy || !authSession.configured}
                 className="flex h-11 min-w-[172px] items-center justify-center gap-2 bg-[#f5d90a] px-8 font-display text-base font-bold text-[#0c0c0e] shadow-lg transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-55"
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -639,7 +757,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={anyBusy}
                 onClick={() => handleSwitchTab(authTab === 'signin' ? 'signup' : 'signin')}
                 className="text-xs font-medium text-white/80 hover:text-[#f5d90a] disabled:opacity-50"
               >

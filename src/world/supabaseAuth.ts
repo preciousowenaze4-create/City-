@@ -30,6 +30,8 @@ export interface AuthSessionState {
   userId: string | null;
   email: string | null;
   syncing: boolean;
+  oauthError: string | null;
+  justSignedInViaOAuth: boolean;
 }
 
 export interface AuthActionResult {
@@ -37,6 +39,7 @@ export interface AuthActionResult {
   message: string;
   requiresEmailConfirm?: boolean;
   isNewAccount?: boolean;
+  oauthUrl?: string;
 }
 
 interface PlayerProfileRow {
@@ -55,46 +58,194 @@ interface PlayerProfileRow {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const SYNC_DEBOUNCE_MS = 1800;
 const BG_TIMEOUT_MS = 5000;
+const CONFIG_FETCH_TIMEOUT_MS = 2500;
 const ACTION_TIMEOUT_MS = 12000;
 
-function readEnvCredentials(): { url: string; anonKey: string } {
+function cleanValue(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+export function isValidSupabaseUrl(url: string): boolean {
+  return (
+    url.startsWith('https://') ||
+    url.startsWith('http://localhost') ||
+    url.startsWith('http://127.0.0.1')
+  );
+}
+
+/** Rejects private/service-role keys so a misconfigured secret can never be used in the browser. */
+export function isSafePublicSupabaseKey(key: string): boolean {
+  if (key.length < 16 || key.startsWith('sb_secret_')) return false;
+  const parts = key.split('.');
+  if (parts.length === 3 && typeof atob === 'function') {
+    try {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+      const payload = JSON.parse(atob(padded)) as { role?: unknown };
+      if (payload.role === 'service_role' || payload.role === 'supabase_admin') {
+        return false;
+      }
+    } catch {
+      // Non-JWT or publishable key format
+    }
+  }
+  return true;
+}
+
+function readBuildTimeCredentials(): { url: string; anonKey: string } {
   const env = (typeof import.meta !== 'undefined' ? import.meta.env : undefined) as
     | Record<string, string | boolean | undefined>
     | undefined;
-  const rawUrl = typeof env?.VITE_SUPABASE_URL === 'string' ? env.VITE_SUPABASE_URL.trim() : '';
+  const definedUrl = typeof __SUPABASE_URL__ === 'string' ? cleanValue(__SUPABASE_URL__) : '';
+  const definedKey =
+    typeof __SUPABASE_ANON_KEY__ === 'string' ? cleanValue(__SUPABASE_ANON_KEY__) : '';
+
+  const rawUrl =
+    definedUrl ||
+    cleanValue(env?.VITE_SUPABASE_URL) ||
+    cleanValue(env?.SUPABASE_URL) ||
+    cleanValue(env?.NEXT_PUBLIC_SUPABASE_URL);
+
   const rawKey =
-    typeof env?.VITE_SUPABASE_ANON_KEY === 'string' ? env.VITE_SUPABASE_ANON_KEY.trim() : '';
-  const urlValid =
-    rawUrl.startsWith('https://') ||
-    rawUrl.startsWith('http://localhost') ||
-    rawUrl.startsWith('http://127.0.0.1');
-  if (!urlValid || rawKey.length < 16) {
+    definedKey ||
+    cleanValue(env?.VITE_SUPABASE_ANON_KEY) ||
+    cleanValue(env?.SUPABASE_ANON_KEY) ||
+    cleanValue(env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+    cleanValue(env?.VITE_SUPABASE_PUBLISHABLE_KEY) ||
+    cleanValue(env?.SUPABASE_PUBLISHABLE_KEY);
+
+  if (!isValidSupabaseUrl(rawUrl) || !isSafePublicSupabaseKey(rawKey)) {
     return { url: '', anonKey: '' };
   }
   return { url: rawUrl, anonKey: rawKey };
 }
 
-let cachedClient: SupabaseClient | null | undefined = undefined;
+let cachedClient: SupabaseClient | null = null;
+let clientCreated = false;
+let runtimeConfigPromise: Promise<SupabaseClient | null> | null = null;
 
-function getSupabaseClient(): SupabaseClient | null {
-  if (cachedClient !== undefined) return cachedClient;
-  const { url, anonKey } = readEnvCredentials();
-  if (!url || !anonKey) {
-    cachedClient = null;
+function createAndCacheClient(url: string, anonKey: string): SupabaseClient | null {
+  if (!isValidSupabaseUrl(url) || !isSafePublicSupabaseKey(anonKey)) {
     return null;
   }
   cachedClient = createClient(url, anonKey, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: false,
+      detectSessionInUrl: true,
+      flowType: 'pkce',
     },
   });
+  clientCreated = true;
   return cachedClient;
+}
+
+function getSupabaseClient(): SupabaseClient | null {
+  if (clientCreated) return cachedClient;
+  const { url, anonKey } = readBuildTimeCredentials();
+  if (!url || !anonKey) {
+    return null;
+  }
+  return createAndCacheClient(url, anonKey);
+}
+
+/**
+ * Fallback for Vercel runtime-only `SUPABASE_URL` / `SUPABASE_ANON_KEY` env vars when they
+ * were not present during the Vite build step. Runs at most once and never blocks offline use.
+ */
+async function ensureSupabaseClientAsync(): Promise<SupabaseClient | null> {
+  const existing = getSupabaseClient();
+  if (existing) return existing;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = (async () => {
+      try {
+        const res = await withTimeout(
+          fetch('/api/supabase-config', { cache: 'no-store' }),
+          CONFIG_FETCH_TIMEOUT_MS,
+          'Config lookup',
+        );
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') ?? '';
+        if (!ct.includes('application/json')) return null;
+        const body = (await res.json()) as { url?: unknown; anonKey?: unknown };
+        const url = cleanValue(body?.url);
+        const anonKey = cleanValue(body?.anonKey);
+        const client = createAndCacheClient(url, anonKey);
+        if (client) {
+          attachClientListeners(client);
+          emitSession({ configured: true });
+        }
+        return client;
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return runtimeConfigPromise;
 }
 
 export function isSupabaseConfigured(): boolean {
   return getSupabaseClient() !== null;
+}
+
+export function hasPendingOAuthCallbackInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const search = new URLSearchParams(window.location.search);
+    if (search.has('code')) return true;
+    const hash = window.location.hash || '';
+    return hash.includes('access_token=') || hash.includes('refresh_token=');
+  } catch {
+    return false;
+  }
+}
+
+function consumeOAuthUrlError(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const searchErr = url.searchParams.get('error_description') || url.searchParams.get('error');
+    let hashErr: string | null = null;
+    if (url.hash && url.hash.includes('error')) {
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+      hashErr = hashParams.get('error_description') || hashParams.get('error');
+    }
+    const raw = searchErr || hashErr;
+    if (!raw) return null;
+    url.searchParams.delete('error');
+    url.searchParams.delete('error_code');
+    url.searchParams.delete('error_description');
+    window.history.replaceState({}, document.title, url.pathname + url.search);
+    return mapFriendlyAuthError(raw, 'Google sign-in was cancelled or could not be completed.');
+  } catch {
+    return null;
+  }
+}
+
+function stripOAuthCallbackParams(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of ['code', 'state', 'error', 'error_code', 'error_description']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (url.hash.includes('access_token=') || url.hash.includes('refresh_token=')) {
+      url.hash = '';
+      changed = true;
+    }
+    if (changed) {
+      window.history.replaceState({}, document.title, url.pathname + url.search);
+    }
+  } catch {
+    // Ignore history restrictions
+  }
 }
 
 function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
@@ -121,16 +272,22 @@ let sessionState: AuthSessionState = {
   userId: null,
   email: null,
   syncing: false,
+  oauthError: null,
+  justSignedInViaOAuth: false,
 };
 
 const sessionListeners = new Set<(next: AuthSessionState) => void>();
 let initialized = false;
+let storesSubscribed = false;
+let clientListenerAttached = false;
 let syncTimer: number | null = null;
 let syncInFlight = false;
 let pendingResync = false;
 let suppressAutoSyncDepth = 0;
 let suppressAuthListener = false;
 let lastSyncedFingerprint = '';
+let hydratedProfileForUserId: string | null = null;
+let startedWithOAuthCallback = false;
 
 function emitSession(patch: Partial<AuthSessionState>): void {
   const next: AuthSessionState = { ...sessionState, ...patch };
@@ -139,7 +296,9 @@ function emitSession(patch: Partial<AuthSessionState>): void {
     next.ready === sessionState.ready &&
     next.userId === sessionState.userId &&
     next.email === sessionState.email &&
-    next.syncing === sessionState.syncing
+    next.syncing === sessionState.syncing &&
+    next.oauthError === sessionState.oauthError &&
+    next.justSignedInViaOAuth === sessionState.justSignedInViaOAuth
   ) {
     return;
   }
@@ -156,6 +315,18 @@ export function subscribeAuthSession(cb: (next: AuthSessionState) => void): () =
   return () => {
     sessionListeners.delete(cb);
   };
+}
+
+export function clearOAuthError(): void {
+  if (sessionState.oauthError) {
+    emitSession({ oauthError: null });
+  }
+}
+
+export function consumeJustSignedInViaOAuth(): void {
+  if (sessionState.justSignedInViaOAuth) {
+    emitSession({ justSignedInViaOAuth: false });
+  }
 }
 
 function buildCurrentSyncPayload() {
@@ -261,6 +432,60 @@ async function upsertProfileRow(
   }
 }
 
+/**
+ * Loads the player's cloud save if it exists; otherwise seeds a brand-new account
+ * with only the starter Honda Civic Type R FD2 (and saves it immediately).
+ */
+async function hydrateOrSeedCloudProfile(
+  client: SupabaseClient,
+  user: User,
+  seedIfMissing: boolean,
+): Promise<{ isNewAccount: boolean }> {
+  hydratedProfileForUserId = user.id;
+  let row: PlayerProfileRow | null = null;
+  try {
+    row = await fetchProfileRow(client, user.id, BG_TIMEOUT_MS);
+  } catch {
+    return { isNewAccount: false };
+  }
+
+  if (hasValidCloudGarage(row)) {
+    applyCloudProfileRow(row);
+    return { isNewAccount: false };
+  }
+
+  if (!seedIfMissing) {
+    return { isNewAccount: false };
+  }
+
+  suppressAutoSyncDepth++;
+  try {
+    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const googleName =
+      typeof meta.full_name === 'string'
+        ? meta.full_name.trim()
+        : typeof meta.name === 'string'
+          ? meta.name.trim()
+          : '';
+    if (googleName && getDriverProfile().displayName === 'Driver') {
+      setDriverProfile({ displayName: googleName.slice(0, 28) });
+    }
+    applyNewAccountStarterGarage();
+    setCompletedLevelIds([]);
+  } finally {
+    suppressAutoSyncDepth = Math.max(0, suppressAutoSyncDepth - 1);
+  }
+
+  try {
+    const payload = buildCurrentSyncPayload();
+    await upsertProfileRow(client, user, payload, BG_TIMEOUT_MS);
+    lastSyncedFingerprint = computeFingerprint(payload);
+  } catch {
+    // Retries automatically on next change
+  }
+  return { isNewAccount: true };
+}
+
 export async function syncCloudProfileNow(force = false): Promise<boolean> {
   if (syncTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(syncTimer);
@@ -294,7 +519,6 @@ export async function syncCloudProfileNow(force = false): Promise<boolean> {
     lastSyncedFingerprint = fp;
     return true;
   } catch {
-    // Keep local save intact and avoid disturbing gameplay when offline
     return false;
   } finally {
     syncInFlight = false;
@@ -319,31 +543,33 @@ function scheduleCloudSync(): void {
   }, SYNC_DEBOUNCE_MS);
 }
 
-function applySessionObject(session: Session | null): void {
+function applySessionObject(session: Session | null, fromOAuth = false): void {
   const user = session?.user ?? null;
   if (!user) {
     lastSyncedFingerprint = '';
-    emitSession({ ready: true, userId: null, email: null, syncing: false });
+    hydratedProfileForUserId = null;
+    emitSession({
+      ready: true,
+      userId: null,
+      email: null,
+      syncing: false,
+      justSignedInViaOAuth: false,
+    });
     return;
   }
   emitSession({
+    configured: true,
     ready: true,
     userId: user.id,
     email: user.email ?? null,
+    oauthError: null,
+    ...(fromOAuth ? { justSignedInViaOAuth: true } : {}),
   });
 }
 
-export function initSupabaseAuth(): void {
-  if (initialized) return;
-  initialized = true;
-
-  const client = getSupabaseClient();
-  if (!client) {
-    emitSession({ configured: false, ready: true, userId: null, email: null });
-    return;
-  }
-
-  // Hook lag-free debounced background sync onto all player state stores
+function ensureStoreSubscriptions(): void {
+  if (storesSubscribed) return;
+  storesSubscribed = true;
   subscribeGarageVehicles(() => scheduleCloudSync());
   subscribeDriverProfile(() => scheduleCloudSync());
   subscribeGameSettings(() => scheduleCloudSync());
@@ -360,37 +586,124 @@ export function initSupabaseAuth(): void {
       if (document.visibilityState === 'hidden') flushIfPending();
     });
   }
+}
 
-  client.auth.onAuthStateChange((_event, session) => {
-    if (suppressAuthListener) return;
-    applySessionObject(session);
-  });
+let pendingHydration: { userId: string; promise: Promise<void> } | null = null;
 
-  // Non-blocking session restore on startup (works offline without stalling)
-  void (async () => {
-    try {
-      const { data } = await withTimeout(client.auth.getSession(), BG_TIMEOUT_MS, 'Session check');
-      const session = data.session;
-      applySessionObject(session);
-      if (session?.user && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-        try {
-          const row = await fetchProfileRow(client, session.user.id, BG_TIMEOUT_MS);
-          if (hasValidCloudGarage(row)) {
-            applyCloudProfileRow(row);
-          }
-        } catch {
-          // Offline or schema not yet applied; keep local garage smoothly
-        }
+function ensureProfileHydrated(
+  client: SupabaseClient,
+  user: User,
+  seedIfMissing: boolean,
+): Promise<void> {
+  if (hydratedProfileForUserId === user.id) return Promise.resolve();
+  if (pendingHydration && pendingHydration.userId === user.id) {
+    return pendingHydration.promise;
+  }
+  const promise = hydrateOrSeedCloudProfile(client, user, seedIfMissing)
+    .then(() => undefined)
+    .catch(() => undefined)
+    .finally(() => {
+      if (pendingHydration?.userId === user.id) {
+        pendingHydration = null;
       }
-    } catch {
-      emitSession({ ready: true });
+    });
+  pendingHydration = { userId: user.id, promise };
+  return promise;
+}
+
+function attachClientListeners(client: SupabaseClient): void {
+  ensureStoreSubscriptions();
+  if (clientListenerAttached) return;
+  clientListenerAttached = true;
+
+  client.auth.onAuthStateChange((event, session) => {
+    if (suppressAuthListener) return;
+    const isFreshOAuthSignIn =
+      event === 'SIGNED_IN' &&
+      Boolean(session?.user) &&
+      (startedWithOAuthCallback || hasPendingOAuthCallbackInUrl());
+
+    if (isFreshOAuthSignIn && session?.user) {
+      const user = session.user;
+      startedWithOAuthCallback = false;
+      stripOAuthCallbackParams();
+      applySessionObject(session, false);
+      // Run outside Supabase's auth callback tick to avoid deadlocking its internal init lock,
+      // then announce justSignedInViaOAuth only after the saved/starter garage is loaded.
+      globalThis.setTimeout(() => {
+        void ensureProfileHydrated(client, user, true).then(() => {
+          if (sessionState.userId === user.id) {
+            emitSession({ justSignedInViaOAuth: true, ready: true });
+          }
+        });
+      }, 0);
+      return;
     }
+
+    applySessionObject(session, false);
+  });
+}
+
+export function initSupabaseAuth(): void {
+  if (initialized) return;
+  initialized = true;
+
+  const urlErr = consumeOAuthUrlError();
+  if (urlErr) {
+    emitSession({ oauthError: urlErr });
+  }
+  startedWithOAuthCallback = hasPendingOAuthCallbackInUrl();
+
+  const restoreWithClient = async (client: SupabaseClient) => {
+    attachClientListeners(client);
+    try {
+      const timeoutMs = startedWithOAuthCallback ? ACTION_TIMEOUT_MS : BG_TIMEOUT_MS;
+      const { data } = await withTimeout(client.auth.getSession(), timeoutMs, 'Session check');
+      const session = data.session;
+      const fromOAuth = Boolean(session?.user) && startedWithOAuthCallback;
+      if (session?.user && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        await ensureProfileHydrated(client, session.user, fromOAuth);
+      }
+      if (fromOAuth) {
+        startedWithOAuthCallback = false;
+        stripOAuthCallbackParams();
+      }
+      applySessionObject(session, fromOAuth || sessionState.justSignedInViaOAuth);
+    } catch {
+      emitSession({ configured: true, ready: true });
+    }
+  };
+
+  const immediateClient = getSupabaseClient();
+  if (immediateClient) {
+    emitSession({ configured: true });
+    void restoreWithClient(immediateClient);
+    return;
+  }
+
+  // Non-blocking fallback check for runtime-only Vercel env vars (`SUPABASE_URL` / `SUPABASE_ANON_KEY`)
+  void (async () => {
+    const runtimeClient = await ensureSupabaseClientAsync();
+    if (!runtimeClient) {
+      emitSession({ configured: false, ready: true, userId: null, email: null });
+      return;
+    }
+    await restoreWithClient(runtimeClient);
   })();
 }
 
 function mapFriendlyAuthError(rawMsg: string | undefined, fallback: string): string {
   const msg = (rawMsg ?? '').toLowerCase();
   if (!msg) return fallback;
+  if (msg.includes('provider is not enabled') || msg.includes('unsupported provider')) {
+    return 'Google sign-in is not turned on yet in your Supabase project. Enable Google under Authentication → Providers in Supabase.';
+  }
+  if (msg.includes('access_denied') || msg.includes('cancelled') || msg.includes('canceled')) {
+    return 'Google sign-in was cancelled. You can try again anytime.';
+  }
+  if (msg.includes('redirect_uri_mismatch') || msg.includes('redirect url')) {
+    return 'Add your Vercel site URL under Authentication → URL Configuration → Redirect URLs in Supabase.';
+  }
   if (msg.includes('invalid login credentials') || msg.includes('invalid_credentials')) {
     return 'Incorrect email or password. Please try again.';
   }
@@ -412,17 +725,77 @@ function mapFriendlyAuthError(rawMsg: string | undefined, fallback: string): str
   return fallback;
 }
 
+const NOT_CONNECTED_MSG =
+  'Cloud sign-in is not connected yet. Make sure SUPABASE_URL and SUPABASE_ANON_KEY are saved in Vercel and redeploy.';
+
+export async function signInWithGoogle(): Promise<AuthActionResult> {
+  const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
+  if (!client) {
+    return { ok: false, message: NOT_CONNECTED_MSG };
+  }
+  if (typeof window === 'undefined') {
+    return { ok: false, message: 'Google sign-in is only available in the browser.' };
+  }
+
+  const redirectTo = window.location.origin;
+  let isEmbedded = false;
+  try {
+    isEmbedded = window.self !== window.top;
+  } catch {
+    isEmbedded = true;
+  }
+
+  try {
+    const { data, error } = await withTimeout(
+      client.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          queryParams: {
+            prompt: 'select_account',
+          },
+          skipBrowserRedirect: isEmbedded,
+        },
+      }),
+      ACTION_TIMEOUT_MS,
+      'Google sign-in',
+    );
+    if (error) {
+      return {
+        ok: false,
+        message: mapFriendlyAuthError(error.message, 'Could not start Google sign-in.'),
+      };
+    }
+
+    if (isEmbedded && data?.url && data.url.startsWith('https://')) {
+      return {
+        ok: true,
+        oauthUrl: data.url,
+        message: 'Tap the button below to finish signing in with Google in a new tab.',
+      };
+    }
+
+    return {
+      ok: true,
+      message: 'Redirecting to Google...',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      message: mapFriendlyAuthError(msg, 'Could not start Google sign-in right now.'),
+    };
+  }
+}
+
 export async function signUpWithEmail(input: {
   email: string;
   password: string;
   confirmPassword: string;
 }): Promise<AuthActionResult> {
-  const client = getSupabaseClient();
+  const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
   if (!client) {
-    return {
-      ok: false,
-      message: 'Cloud accounts are not connected yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel.',
-    };
+    return { ok: false, message: NOT_CONNECTED_MSG };
   }
   const email = input.email.trim().toLowerCase();
   const password = input.password;
@@ -462,7 +835,6 @@ export async function signUpWithEmail(input: {
     }
 
     if (data.session && data.user) {
-      // Seed the brand-new account with the starter Honda Civic Type R without wiping local guest state yet
       try {
         const driver = getDriverProfile();
         await upsertProfileRow(
@@ -482,7 +854,6 @@ export async function signUpWithEmail(input: {
       } catch {
         // Starter row will be created on first sign-in if the initial write fails
       }
-      // Require explicit sign-in with the same email & password
       try {
         await withTimeout(client.auth.signOut(), BG_TIMEOUT_MS, 'Sign out');
       } catch {
@@ -516,12 +887,9 @@ export async function signInWithEmail(input: {
   email: string;
   password: string;
 }): Promise<AuthActionResult> {
-  const client = getSupabaseClient();
+  const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
   if (!client) {
-    return {
-      ok: false,
-      message: 'Cloud accounts are not connected yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel.',
-    };
+    return { ok: false, message: NOT_CONNECTED_MSG };
   }
   const email = input.email.trim().toLowerCase();
   const password = input.password;
@@ -547,43 +915,14 @@ export async function signInWithEmail(input: {
       };
     }
 
-    let row: PlayerProfileRow | null = null;
-    try {
-      row = await fetchProfileRow(client, data.user.id, BG_TIMEOUT_MS);
-    } catch {
-      row = null;
-    }
-
-    if (hasValidCloudGarage(row)) {
-      applyCloudProfileRow(row);
-      applySessionObject(data.session);
-      return {
-        ok: true,
-        isNewAccount: false,
-        message: 'Welcome back! Your garage has been restored.',
-      };
-    }
-
-    // Brand-new account: give only the lowest starter car (Honda Civic Type R FD2)
-    suppressAutoSyncDepth++;
-    try {
-      applyNewAccountStarterGarage();
-      setCompletedLevelIds([]);
-    } finally {
-      suppressAutoSyncDepth = Math.max(0, suppressAutoSyncDepth - 1);
-    }
-    applySessionObject(data.session);
-    try {
-      const payload = buildCurrentSyncPayload();
-      await upsertProfileRow(client, data.user, payload, BG_TIMEOUT_MS);
-      lastSyncedFingerprint = computeFingerprint(payload);
-    } catch {
-      // Will retry automatically on next change
-    }
+    const { isNewAccount } = await hydrateOrSeedCloudProfile(client, data.user, true);
+    applySessionObject(data.session, false);
     return {
       ok: true,
-      isNewAccount: true,
-      message: 'Signed in! Your starter Honda Civic Type R is ready.',
+      isNewAccount,
+      message: isNewAccount
+        ? 'Signed in! Your starter Honda Civic Type R is ready.'
+        : 'Welcome back! Your garage has been restored.',
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
@@ -597,12 +936,9 @@ export async function signInWithEmail(input: {
 }
 
 export async function sendPasswordReset(rawEmail: string): Promise<AuthActionResult> {
-  const client = getSupabaseClient();
+  const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
   if (!client) {
-    return {
-      ok: false,
-      message: 'Cloud accounts are not connected yet.',
-    };
+    return { ok: false, message: NOT_CONNECTED_MSG };
   }
   const email = rawEmail.trim().toLowerCase();
   if (!EMAIL_REGEX.test(email)) {
@@ -645,5 +981,12 @@ export async function signOutAccount(): Promise<void> {
     // Clear local session state regardless
   }
   lastSyncedFingerprint = '';
-  emitSession({ ready: true, userId: null, email: null, syncing: false });
+  hydratedProfileForUserId = null;
+  emitSession({
+    ready: true,
+    userId: null,
+    email: null,
+    syncing: false,
+    justSignedInViaOAuth: false,
+  });
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
+  DRIVER_AVATAR_PRESETS,
   createAvatarRigController,
   getAvatarPresetById,
   loadAvatarGltfCached,
@@ -15,6 +16,10 @@ export interface CharacterRoomHandle {
   resetYaw: () => void;
   resize: () => void;
   dispose: () => void;
+}
+
+export interface CharacterRoomOptions {
+  onLoadingChange?: (loadingAvatarId: string | null) => void;
 }
 
 function detectSoftwareGl(): boolean {
@@ -40,22 +45,21 @@ function seededRandom(seed: number): () => number {
 }
 
 function createBrickTexture(): THREE.CanvasTexture {
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const rand = seededRandom(4109);
 
-  // Dark aged mortar base
   ctx.fillStyle = '#241a15';
   ctx.fillRect(0, 0, size, size);
 
-  const rows = 16;
-  const cols = 8;
+  const rows = 12;
+  const cols = 6;
   const brickH = size / rows;
   const brickW = size / cols;
-  const mortar = 3;
+  const mortar = 2;
 
   const palette = [
     [102, 52, 38],
@@ -84,17 +88,10 @@ function createBrickTexture(): THREE.CanvasTexture {
       ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
       ctx.fillRect(x, y, w, h);
 
-      // Subtle brick top highlight & soot bottom edge
       ctx.fillStyle = 'rgba(255,215,180,0.06)';
-      ctx.fillRect(x, y, w, 3);
+      ctx.fillRect(x, y, w, 2);
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      ctx.fillRect(x, y + h - 4, w, 4);
-
-      // Fine surface speckles
-      for (let k = 0; k < 6; k++) {
-        ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(210,160,120,0.06)';
-        ctx.fillRect(x + rand() * w, y + rand() * h, 2 + rand() * 5, 1 + rand() * 3);
-      }
+      ctx.fillRect(x, y + h - 3, w, 3);
     }
   }
 
@@ -114,7 +111,7 @@ function createWoodPlankTexture(opts: {
   repeatX: number;
   repeatY: number;
 }): THREE.CanvasTexture {
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -135,12 +132,11 @@ function createWoodPlankTexture(opts: {
       ctx.fillRect(0, i * plankSpan, size, plankSpan);
     }
 
-    // Fine wood grain streaks
-    for (let s = 0; s < 14; s++) {
-      const alpha = 0.03 + rand() * 0.07;
+    for (let s = 0; s < 8; s++) {
+      const alpha = 0.03 + rand() * 0.06;
       ctx.fillStyle = rand() > 0.45 ? `rgba(28,14,4,${alpha})` : `rgba(255,220,170,${alpha * 0.55})`;
       const pos = i * plankSpan + rand() * plankSpan;
-      const thick = 0.8 + rand() * 2.2;
+      const thick = 0.8 + rand() * 1.8;
       if (opts.vertical) {
         ctx.fillRect(pos, 0, thick, size);
       } else {
@@ -148,31 +144,13 @@ function createWoodPlankTexture(opts: {
       }
     }
 
-    // Subtle knot dots on vertical oak wall planks
-    if (opts.vertical && rand() > 0.45) {
-      ctx.fillStyle = 'rgba(42,22,8,0.22)';
-      ctx.beginPath();
-      ctx.ellipse(
-        i * plankSpan + plankSpan * (0.3 + rand() * 0.4),
-        rand() * size,
-        2.5,
-        6 + rand() * 5,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
-
-    // Plank seam line
     ctx.fillStyle = 'rgba(20,10,4,0.42)';
     if (opts.vertical) {
-      ctx.fillRect(i * plankSpan, 0, 2, size);
+      ctx.fillRect(i * plankSpan, 0, 1.5, size);
     } else {
-      ctx.fillRect(0, i * plankSpan, size, 2);
-      // Staggered cross-joint for hardwood floor
-      const jointX = ((i * 173 + Math.floor(rand() * 90)) % size);
-      ctx.fillRect(jointX, i * plankSpan, 2, plankSpan);
+      ctx.fillRect(0, i * plankSpan, size, 1.5);
+      const jointX = (i * 89 + Math.floor(rand() * 48)) % size;
+      ctx.fillRect(jointX, i * plankSpan, 1.5, plankSpan);
     }
   }
 
@@ -185,8 +163,8 @@ function createWoodPlankTexture(opts: {
 }
 
 function createNebulaArtTexture(): THREE.CanvasTexture {
-  const w = 512;
-  const h = 320;
+  const w = 256;
+  const h = 160;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -200,17 +178,16 @@ function createNebulaArtTexture(): THREE.CanvasTexture {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft swirling main warm nebula cloud
   const clouds: Array<[number, number, number, string]> = [
-    [168, 132, 138, 'rgba(186,88,62,0.55)'],
-    [148, 118, 92, 'rgba(240,152,104,0.55)'],
-    [192, 152, 108, 'rgba(128,74,142,0.48)'],
-    [166, 134, 48, 'rgba(255,214,176,0.68)'],
-    [392, 198, 72, 'rgba(130,118,176,0.42)'],
-    [394, 198, 28, 'rgba(232,206,245,0.62)'],
+    [84, 66, 69, 'rgba(186,88,62,0.55)'],
+    [74, 59, 46, 'rgba(240,152,104,0.55)'],
+    [96, 76, 54, 'rgba(128,74,142,0.48)'],
+    [83, 67, 24, 'rgba(255,214,176,0.68)'],
+    [196, 99, 36, 'rgba(130,118,176,0.42)'],
+    [197, 99, 14, 'rgba(232,206,245,0.62)'],
   ];
   for (const [cx, cy, rad, color] of clouds) {
-    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, rad);
     g.addColorStop(0, color);
     g.addColorStop(0.55, color.replace(/0\.\d+\)$/, '0.18)'));
     g.addColorStop(1, 'rgba(0,0,0,0)');
@@ -220,25 +197,10 @@ function createNebulaArtTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Dark cosmic dust streaks inside main nebula
-  for (let i = 0; i < 18; i++) {
-    ctx.strokeStyle = `rgba(12,8,16,${0.18 + rand() * 0.25})`;
-    ctx.lineWidth = 4 + rand() * 8;
-    ctx.beginPath();
-    const ang = rand() * Math.PI * 2;
-    const dist = 18 + rand() * 64;
-    ctx.arc(168, 134, dist, ang, ang + 0.7 + rand() * 0.9);
-    ctx.stroke();
-  }
-
-  // Crisp pinprick stars
-  for (let i = 0; i < 220; i++) {
-    const sx = rand() * w;
-    const sy = rand() * h;
-    const sr = 0.5 + rand() * 1.4;
+  for (let i = 0; i < 90; i++) {
     ctx.fillStyle = `rgba(255,250,245,${0.35 + rand() * 0.65})`;
     ctx.beginPath();
-    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.arc(rand() * w, rand() * h, 0.4 + rand() * 0.9, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -248,14 +210,14 @@ function createNebulaArtTexture(): THREE.CanvasTexture {
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const g = ctx.createRadialGradient(size / 2, size / 2, 12, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(0,0,0,0.52)');
-  g.addColorStop(0.45, 'rgba(0,0,0,0.26)');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(0,0,0,0.58)');
+  g.addColorStop(0.45, 'rgba(0,0,0,0.28)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
@@ -267,25 +229,30 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 export function mountCharacterRoomScene(
   container: HTMLElement,
   initialAvatarId: string,
+  options?: CharacterRoomOptions,
 ): CharacterRoomHandle {
   const isSoftwareGl = detectSoftwareGl();
-  const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+  const isMobile =
+    typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+  const useShadows = !isSoftwareGl && !isMobile;
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && !isMobile,
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
-  renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = useShadows;
+  if (useShadows) {
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
   container.appendChild(renderer.domElement);
 
-  const maxAniso = isSoftwareGl ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = isSoftwareGl || isMobile ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x16110d);
 
@@ -303,7 +270,7 @@ export function mountCharacterRoomScene(
     return item;
   };
 
-  // Procedural loft materials
+  // Lightweight procedural loft materials (256px textures for fast startup & crisp framing)
   const brickTex = track(createBrickTexture());
   brickTex.anisotropy = maxAniso;
   const oakTex = track(
@@ -311,7 +278,7 @@ export function mountCharacterRoomScene(
       vertical: true,
       seed: 1207,
       baseRgb: [164, 108, 58],
-      planks: 16,
+      planks: 14,
       repeatX: 2.2,
       repeatY: 1.0,
     }),
@@ -333,59 +300,29 @@ export function mountCharacterRoomScene(
   const shadowTex = track(createContactShadowTexture());
 
   const brickMat = track(
-    new THREE.MeshStandardMaterial({
-      map: brickTex,
-      roughness: 0.9,
-      metalness: 0.02,
-      envMapIntensity: 0.25,
-    }),
+    new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.25 }),
   );
   const oakMat = track(
-    new THREE.MeshStandardMaterial({
-      map: oakTex,
-      roughness: 0.72,
-      metalness: 0.02,
-      envMapIntensity: 0.35,
-    }),
+    new THREE.MeshStandardMaterial({ map: oakTex, roughness: 0.72, metalness: 0.02, envMapIntensity: 0.35 }),
   );
   const floorMat = track(
-    new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: 0.56,
-      metalness: 0.04,
-      envMapIntensity: 0.42,
-    }),
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.56, metalness: 0.04, envMapIntensity: 0.42 }),
   );
   const darkWoodMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x3a2314,
-      roughness: 0.74,
-      metalness: 0.04,
-      envMapIntensity: 0.3,
-    }),
+    new THREE.MeshStandardMaterial({ color: 0x3a2314, roughness: 0.74, metalness: 0.04, envMapIntensity: 0.3 }),
   );
   const blackMetalMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0x17181b,
-      roughness: 0.42,
-      metalness: 0.65,
-      envMapIntensity: 0.55,
-    }),
+    new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.42, metalness: 0.65, envMapIntensity: 0.55 }),
   );
-  const ledStripMat = track(
-    new THREE.MeshBasicMaterial({
-      color: 0xfff4d4,
-    }),
-  );
+  const ledStripMat = track(new THREE.MeshBasicMaterial({ color: 0xfff4d4 }));
 
-  // Room architecture (warm loft dressing bay)
   const bayHalfW = 1.68;
   const backZ = -1.72;
   const wallH = 3.5;
 
   const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(11, 10)), floorMat);
   floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = !isSoftwareGl;
+  floor.receiveShadow = useShadows;
   scene.add(floor);
 
   const ceiling = new THREE.Mesh(
@@ -396,34 +333,32 @@ export function mountCharacterRoomScene(
   ceiling.position.y = wallH;
   scene.add(ceiling);
 
-  // Recessed exposed brick back wall
   const backWall = new THREE.Mesh(track(new THREE.PlaneGeometry(bayHalfW * 2 + 0.1, wallH)), brickMat);
   backWall.position.set(0, wallH * 0.5, backZ);
-  backWall.receiveShadow = !isSoftwareGl;
+  backWall.receiveShadow = useShadows;
   scene.add(backWall);
 
-  // Left & right honey-oak vertical wood plank side walls
   const sideWallDepth = 3.6;
-  const leftWoodWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, wallH, sideWallDepth)), oakMat);
+  const sideWallGeo = track(new THREE.BoxGeometry(0.12, wallH, sideWallDepth));
+  const leftWoodWall = new THREE.Mesh(sideWallGeo, oakMat);
   leftWoodWall.position.set(-bayHalfW - 0.04, wallH * 0.5, backZ + sideWallDepth * 0.5);
-  leftWoodWall.receiveShadow = !isSoftwareGl;
+  leftWoodWall.receiveShadow = useShadows;
   scene.add(leftWoodWall);
 
-  const rightWoodWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, wallH, sideWallDepth)), oakMat);
+  const rightWoodWall = new THREE.Mesh(sideWallGeo, oakMat);
   rightWoodWall.position.set(bayHalfW + 0.04, wallH * 0.5, backZ + sideWallDepth * 0.5);
-  rightWoodWall.receiveShadow = !isSoftwareGl;
+  rightWoodWall.receiveShadow = useShadows;
   scene.add(rightWoodWall);
 
-  // Outer dark brick wing walls beyond wood panels (prevents any void on ultrawide screens)
-  const rightOuterBrick = new THREE.Mesh(track(new THREE.PlaneGeometry(3.2, wallH)), brickMat);
+  const outerBrickGeo = track(new THREE.PlaneGeometry(3.2, wallH));
+  const rightOuterBrick = new THREE.Mesh(outerBrickGeo, brickMat);
   rightOuterBrick.position.set(bayHalfW + 1.65, wallH * 0.5, backZ + sideWallDepth - 0.02);
   scene.add(rightOuterBrick);
 
-  const leftOuterBrick = new THREE.Mesh(track(new THREE.PlaneGeometry(3.2, wallH)), brickMat);
+  const leftOuterBrick = new THREE.Mesh(outerBrickGeo, brickMat);
   leftOuterBrick.position.set(-bayHalfW - 1.65, wallH * 0.5, backZ + sideWallDepth - 0.02);
   scene.add(leftOuterBrick);
 
-  // Warm vertical LED corner glow strips tucked at brick-to-wood seams
   const ledGeo = track(new THREE.BoxGeometry(0.032, wallH, 0.032));
   const leftLed = new THREE.Mesh(ledGeo, ledStripMat);
   leftLed.position.set(-bayHalfW + 0.02, wallH * 0.5, backZ + 0.02);
@@ -433,7 +368,6 @@ export function mountCharacterRoomScene(
   rightLed.position.set(bayHalfW - 0.02, wallH * 0.5, backZ + 0.02);
   scene.add(rightLed);
 
-  // Framed nebula galaxy canvas art on back brick wall
   const artFrame = new THREE.Mesh(track(new THREE.BoxGeometry(1.56, 0.96, 0.04)), blackMetalMat);
   artFrame.position.set(-0.22, 2.28, backZ + 0.03);
   scene.add(artFrame);
@@ -445,7 +379,6 @@ export function mountCharacterRoomScene(
   artCanvas.position.set(-0.22, 2.28, backZ + 0.052);
   scene.add(artCanvas);
 
-  // Tall matte white minimalist mirror panel leaning behind character
   const mirrorFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.54, 1.56, 0.04)), blackMetalMat);
   mirrorFrame.position.set(0.24, 0.78, backZ + 0.04);
   scene.add(mirrorFrame);
@@ -463,17 +396,15 @@ export function mountCharacterRoomScene(
   mirrorFace.position.set(0.24, 0.78, backZ + 0.062);
   scene.add(mirrorFace);
 
-  // Left wall: 3 floating dark walnut shelves with stacked books
   const shelfGeo = track(new THREE.BoxGeometry(0.28, 0.045, 2.2));
-  const shelfHeights = [0.68, 1.24, 1.78];
-  for (const sy of shelfHeights) {
+  for (const sy of [0.68, 1.24, 1.78]) {
     const shelf = new THREE.Mesh(shelfGeo, darkWoodMat);
     shelf.position.set(-bayHalfW + 0.16, sy, -0.35);
-    shelf.castShadow = !isSoftwareGl;
-    shelf.receiveShadow = !isSoftwareGl;
     scene.add(shelf);
   }
-  const bookColors = [0x2c423f, 0x3b2f2f, 0x222731, 0x4b3b2c];
+  const bookMats = [0x2c423f, 0x3b2f2f, 0x222731, 0x4b3b2c].map((c) =>
+    track(new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 })),
+  );
   const bookSpecs: Array<[number, number, number, number, number, number]> = [
     [0.72, 0.28, 0.18, 0.04, 0.28, 0],
     [0.76, 0.25, 0.16, 0.036, 0.24, 1],
@@ -482,15 +413,12 @@ export function mountCharacterRoomScene(
     [1.38, 0.49, 0.15, 0.20, 0.045, 0],
   ];
   for (const [by, bz, bw, bh, bd, ci] of bookSpecs) {
-    const book = new THREE.Mesh(
-      track(new THREE.BoxGeometry(bw, bh, bd)),
-      track(new THREE.MeshStandardMaterial({ color: bookColors[ci], roughness: 0.78 })),
-    );
+    const book = new THREE.Mesh(track(new THREE.BoxGeometry(bw, bh, bd)), bookMats[ci]);
     book.position.set(-bayHalfW + 0.16, by, bz);
     scene.add(book);
   }
 
-  // Right wall: black tubular metal clothing rack with garments & stacked boxes
+  // Right wall clothing rack
   const rack = new THREE.Group();
   rack.position.set(bayHalfW - 0.36, 0, -0.38);
   rack.rotation.y = -Math.PI / 2;
@@ -501,7 +429,7 @@ export function mountCharacterRoomScene(
   const cornerR = 0.09;
   const tubeR = 0.022;
 
-  const postGeo = track(new THREE.CylinderGeometry(tubeR, tubeR, rackH - cornerR, 12));
+  const postGeo = track(new THREE.CylinderGeometry(tubeR, tubeR, rackH - cornerR, 8));
   const leftPost = new THREE.Mesh(postGeo, blackMetalMat);
   leftPost.position.set(-rackW * 0.5, (rackH - cornerR) * 0.5 + 0.04, 0);
   rack.add(leftPost);
@@ -510,14 +438,14 @@ export function mountCharacterRoomScene(
   rack.add(rightPost);
 
   const topBar = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(tubeR, tubeR, rackW - cornerR * 2, 12)),
+    track(new THREE.CylinderGeometry(tubeR, tubeR, rackW - cornerR * 2, 8)),
     blackMetalMat,
   );
   topBar.rotation.z = Math.PI / 2;
   topBar.position.set(0, rackH + 0.04, 0);
   rack.add(topBar);
 
-  const elbowGeo = track(new THREE.TorusGeometry(cornerR, tubeR, 10, 14, Math.PI / 2));
+  const elbowGeo = track(new THREE.TorusGeometry(cornerR, tubeR, 8, 10, Math.PI / 2));
   const elbowR = new THREE.Mesh(elbowGeo, blackMetalMat);
   elbowR.position.set(rackW * 0.5 - cornerR, rackH - cornerR + 0.04, 0);
   rack.add(elbowR);
@@ -541,11 +469,9 @@ export function mountCharacterRoomScene(
   footR.position.set(rackW * 0.5 + 0.02, 0.04, 0);
   rack.add(footR);
 
-  // Hangers & tailored hanging garments
-  const hangerPositions = [-0.46, -0.17, 0.16, 0.48];
   const hangerArmGeo = track(new THREE.BoxGeometry(0.22, 0.018, 0.014));
-  const hangerHookGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.06, 8));
-  for (const hx of hangerPositions) {
+  const hangerHookGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.06, 6));
+  for (const hx of [-0.46, -0.17, 0.16, 0.48]) {
     const hook = new THREE.Mesh(hangerHookGeo, blackMetalMat);
     hook.position.set(hx, rackH + 0.01, 0);
     rack.add(hook);
@@ -559,7 +485,6 @@ export function mountCharacterRoomScene(
     rack.add(armR);
   }
 
-  // Folded blue denim / scarf, grey jacket, dark navy blazer
   const garmentSpecs: Array<[number, number, number, number, number, number]> = [
     [-0.46, rackH - 0.34, 0.14, 0.48, 0.08, 0x2f4356],
     [-0.17, rackH - 0.42, 0.25, 0.72, 0.10, 0x555b63],
@@ -571,11 +496,9 @@ export function mountCharacterRoomScene(
     );
     const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(gw, gh, gd)), gMat);
     mesh.position.set(gx, gy, 0);
-    mesh.castShadow = !isSoftwareGl;
     rack.add(mesh);
   }
 
-  // Two stacked matte storage boxes on rack base
   const boxBottom = new THREE.Mesh(
     track(new THREE.BoxGeometry(0.46, 0.12, 0.28)),
     track(new THREE.MeshStandardMaterial({ color: 0x3f4e3d, roughness: 0.82 })),
@@ -591,112 +514,173 @@ export function mountCharacterRoomScene(
   boxTop.rotation.y = 0.06;
   rack.add(boxTop);
 
-  // Soft contact shadow directly under character's feet
+  // Soft contact shadow directly under character's feet (fast & looks clean without mobile shadow maps)
   const contactShadow = new THREE.Mesh(
     track(new THREE.PlaneGeometry(1.18, 1.18)),
-    track(
-      new THREE.MeshBasicMaterial({
-        map: shadowTex,
-        transparent: true,
-        depthWrite: false,
-      }),
-    ),
+    track(new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })),
   );
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.004;
   scene.add(contactShadow);
 
-  // Warm studio-loft lighting matching reference
-  const hemi = new THREE.HemisphereLight(0xffe9cc, 0x3b2c20, 0.78);
+  // Fast 3-light studio rig (keeps mobile GPU load minimal while staying warm & crisp)
+  const hemi = new THREE.HemisphereLight(0xffe9cc, 0x3b2c20, isMobile ? 1.05 : 0.82);
   scene.add(hemi);
 
-  const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.95);
+  const keyLight = new THREE.DirectionalLight(0xfff1dc, isMobile ? 2.15 : 1.95);
   keyLight.position.set(-1.6, 3.0, 2.8);
-  if (!isSoftwareGl) {
+  if (useShadows) {
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(isMobile ? 512 : 1024, isMobile ? 512 : 1024);
+    keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 10;
-    keyLight.shadow.camera.left = -2.2;
-    keyLight.shadow.camera.right = 2.2;
-    keyLight.shadow.camera.top = 2.6;
-    keyLight.shadow.camera.bottom = -0.6;
+    keyLight.shadow.camera.left = -2.0;
+    keyLight.shadow.camera.right = 2.0;
+    keyLight.shadow.camera.top = 2.4;
+    keyLight.shadow.camera.bottom = -0.4;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
   }
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0xcbe0ff, 0.62);
+  const rimLight = new THREE.DirectionalLight(0xcbe0ff, 0.68);
   rimLight.position.set(1.5, 2.4, -1.4);
   scene.add(rimLight);
 
-  const leftGlow = new THREE.PointLight(0xffcf84, 2.6, 4.4, 1.4);
-  leftGlow.position.set(-bayHalfW + 0.35, 1.55, backZ + 0.35);
-  scene.add(leftGlow);
+  if (!isMobile) {
+    const leftGlow = new THREE.PointLight(0xffcf84, 2.2, 4.2, 1.4);
+    leftGlow.position.set(-bayHalfW + 0.35, 1.55, backZ + 0.35);
+    scene.add(leftGlow);
 
-  const rightGlow = new THREE.PointLight(0xffcf84, 2.6, 4.4, 1.4);
-  rightGlow.position.set(bayHalfW - 0.35, 1.55, backZ + 0.35);
-  scene.add(rightGlow);
+    const rightGlow = new THREE.PointLight(0xffcf84, 2.2, 4.2, 1.4);
+    rightGlow.position.set(bayHalfW - 0.35, 1.55, backZ + 0.35);
+    scene.add(rightGlow);
+  }
 
-  // Character pivot
+  // Character pivot with cached mounted clones so switching avatars is instant (0 ms, no re-clone)
   const avatarPivot = new THREE.Group();
   avatarPivot.position.set(-0.04, 0, 0);
   scene.add(avatarPivot);
+
+  interface MountedAvatarEntry {
+    clone: THREE.Object3D;
+    rig: AvatarRigController;
+  }
+  const mountedCache = new Map<string, MountedAvatarEntry>();
 
   const DEFAULT_YAW = 0.16;
   let targetYaw = DEFAULT_YAW;
   let currentYaw = DEFAULT_YAW;
   let dimmedTarget = false;
-  let exposureCurrent = 1.06;
+  let exposureCurrent = 1.08;
 
-  let activeClone: THREE.Object3D | null = null;
+  let activeAvatarId: string | null = null;
   let activeRig: AvatarRigController | null = null;
   let loadSeq = 0;
   let disposed = false;
+  let preloadTimer: number | null = null;
+  let needsDimmedStaticRender = true;
+
+  const showMountedEntry = (presetId: string, entry: MountedAvatarEntry) => {
+    mountedCache.forEach((other, id) => {
+      other.clone.visible = id === presetId;
+    });
+    activeAvatarId = presetId;
+    activeRig = entry.rig;
+    entry.rig.applyStandingIdle(clock.getElapsedTime());
+    needsDimmedStaticRender = true;
+  };
+
+  const ensureMountedEntry = async (presetId: string): Promise<MountedAvatarEntry | null> => {
+    const cached = mountedCache.get(presetId);
+    if (cached) return cached;
+    const gltf = await loadAvatarGltfCached(presetId);
+    if (disposed) return null;
+    const doubleCheck = mountedCache.get(presetId);
+    if (doubleCheck) return doubleCheck;
+    const clone = SkeletonUtils.clone(gltf.scene);
+    clone.visible = false;
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = useShadows;
+        mesh.receiveShadow = useShadows;
+        mesh.frustumCulled = false;
+      }
+    });
+    avatarPivot.add(clone);
+    const rig = createAvatarRigController(clone);
+    rig.applyStandingIdle(0);
+    const entry: MountedAvatarEntry = { clone, rig };
+    mountedCache.set(presetId, entry);
+    return entry;
+  };
 
   const setAvatarId = (avatarId: string) => {
     const preset = getAvatarPresetById(avatarId);
+    if (preset.id === activeAvatarId && mountedCache.has(preset.id)) {
+      options?.onLoadingChange?.(null);
+      return;
+    }
+
+    const cached = mountedCache.get(preset.id);
+    if (cached) {
+      loadSeq++;
+      showMountedEntry(preset.id, cached);
+      options?.onLoadingChange?.(null);
+      return;
+    }
+
     const seq = ++loadSeq;
-    void loadAvatarGltfCached(preset.id)
-      .then((gltf) => {
-        if (disposed || seq !== loadSeq) return;
-        if (activeClone) {
-          avatarPivot.remove(activeClone);
-          activeClone = null;
-          activeRig = null;
-        }
-        const clone = SkeletonUtils.clone(gltf.scene);
-        clone.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (mesh.isMesh) {
-            mesh.castShadow = !isSoftwareGl;
-            mesh.receiveShadow = !isSoftwareGl;
-            mesh.frustumCulled = false;
-          }
-        });
-        avatarPivot.add(clone);
-        activeClone = clone;
-        activeRig = createAvatarRigController(clone);
-        activeRig.applyStandingIdle(0);
+    options?.onLoadingChange?.(preset.id);
+    void ensureMountedEntry(preset.id)
+      .then((entry) => {
+        if (disposed || seq !== loadSeq || !entry) return;
+        showMountedEntry(preset.id, entry);
+        options?.onLoadingChange?.(null);
       })
-      .catch((err) => {
-        console.warn('[CharacterRoomScene] Failed to load avatar:', preset.id, err);
+      .catch(() => {
+        if (!disposed && seq === loadSeq) {
+          options?.onLoadingChange?.(null);
+        }
       });
   };
 
-  setAvatarId(initialAvatarId);
+  // Gently preload remaining avatars one-by-one during idle time so tapping them feels instant
+  const scheduleBackgroundPreload = (startId: string) => {
+    if (isSoftwareGl) return;
+    const queue = DRIVER_AVATAR_PRESETS.map((p) => p.id).filter((id) => id !== startId);
+    let idx = 0;
+    const step = () => {
+      if (disposed || idx >= queue.length) return;
+      const nextId = queue[idx++];
+      if (mountedCache.has(nextId)) {
+        preloadTimer = window.setTimeout(step, 120);
+        return;
+      }
+      // Only fetch/parse the GLB into cache (do not clone/upload on main thread until selected on mobile)
+      void loadAvatarGltfCached(nextId)
+        .then(() => (isMobile ? null : ensureMountedEntry(nextId)))
+        .catch(() => null)
+        .finally(() => {
+          if (!disposed) {
+            preloadTimer = window.setTimeout(step, isMobile ? 900 : 450);
+          }
+        });
+    };
+    preloadTimer = window.setTimeout(step, isMobile ? 1600 : 800);
+  };
 
   const resize = () => {
     if (disposed) return;
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     const aspect = width / height;
-    const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 1.75);
+    const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.5);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
     camera.aspect = aspect;
 
-    // Frame full body cleanly across landscape phones, desktops, and portrait screens
     if (aspect < 1.0) {
       camera.fov = 44;
       const dist = 3.95 / Math.max(0.62, aspect);
@@ -708,16 +692,34 @@ export function mountCharacterRoomScene(
       camera.lookAt(0.06, 0.89, -0.05);
     }
     camera.updateProjectionMatrix();
+    needsDimmedStaticRender = true;
   };
 
+  const clock = new THREE.Clock();
   resize();
+  if (!isSoftwareGl) {
+    renderer.compile(scene, camera);
+  }
+  const initialPreset = getAvatarPresetById(initialAvatarId);
+  setAvatarId(initialPreset.id);
+  scheduleBackgroundPreload(initialPreset.id);
 
   const onWindowResize = () => resize();
   window.addEventListener('resize', onWindowResize);
 
-  const clock = new THREE.Clock();
   let frameId: number | null = null;
   let isTimeout = false;
+
+  const scheduleNext = (delayMs?: number) => {
+    if (disposed) return;
+    if (typeof delayMs === 'number' && delayMs > 0) {
+      isTimeout = true;
+      frameId = window.setTimeout(tick, delayMs);
+    } else {
+      isTimeout = false;
+      frameId = window.requestAnimationFrame(tick);
+    }
+  };
 
   const scheduleAfterDraw = (cb: () => void) => {
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -735,7 +737,7 @@ export function mountCharacterRoomScene(
       } else {
         if (sync) gl.deleteSync(sync);
         isTimeout = true;
-        frameId = window.setTimeout(cb, 70);
+        frameId = window.setTimeout(cb, 80);
       }
     };
     isTimeout = true;
@@ -747,24 +749,39 @@ export function mountCharacterRoomScene(
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.getElapsedTime();
 
+    const prevYaw = currentYaw;
+    const prevExp = exposureCurrent;
     currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 10, dt);
     avatarPivot.rotation.y = currentYaw;
 
-    const targetExp = dimmedTarget ? 0.62 : 1.06;
+    const targetExp = dimmedTarget ? 0.62 : 1.08;
     exposureCurrent = THREE.MathUtils.damp(exposureCurrent, targetExp, 8, dt);
     renderer.toneMappingExposure = exposureCurrent;
 
-    if (activeRig) {
-      activeRig.applyStandingIdle(elapsed);
+    // While the Sign In / Sign Up overlay is open and faded, avoid churning GPU every frame
+    const settledDimmed =
+      dimmedTarget &&
+      !needsDimmedStaticRender &&
+      Math.abs(exposureCurrent - prevExp) < 0.002 &&
+      Math.abs(currentYaw - prevYaw) < 0.001;
+
+    if (!settledDimmed) {
+      if (activeRig && !dimmedTarget) {
+        activeRig.applyStandingIdle(elapsed);
+      }
+      renderer.render(scene, camera);
+      needsDimmedStaticRender = false;
     }
 
-    renderer.render(scene, camera);
-
-    if (isSoftwareGl) {
+    if (settledDimmed) {
+      scheduleNext(180);
+    } else if (isSoftwareGl) {
       scheduleAfterDraw(tick);
+    } else if (isMobile) {
+      // Smooth 30fps cap on mobile dressing room leaves plenty of CPU/GPU headroom for instant taps
+      scheduleNext(30);
     } else {
-      isTimeout = false;
-      frameId = window.requestAnimationFrame(tick);
+      scheduleNext();
     }
   };
 
@@ -773,13 +790,18 @@ export function mountCharacterRoomScene(
   return {
     setAvatarId,
     setDimmed: (dimmed: boolean) => {
-      dimmedTarget = dimmed;
+      if (dimmedTarget !== dimmed) {
+        dimmedTarget = dimmed;
+        needsDimmedStaticRender = true;
+      }
     },
     addDragYaw: (deltaRad: number) => {
       targetYaw += deltaRad;
+      needsDimmedStaticRender = true;
     },
     resetYaw: () => {
       targetYaw = DEFAULT_YAW;
+      needsDimmedStaticRender = true;
     },
     resize,
     dispose: () => {
@@ -787,6 +809,10 @@ export function mountCharacterRoomScene(
       disposed = true;
       loadSeq++;
       window.removeEventListener('resize', onWindowResize);
+      if (preloadTimer !== null) {
+        window.clearTimeout(preloadTimer);
+        preloadTimer = null;
+      }
       if (frameId !== null) {
         if (isTimeout) {
           window.clearTimeout(frameId);
@@ -795,12 +821,13 @@ export function mountCharacterRoomScene(
         }
         frameId = null;
       }
-      // Detach shared cached avatar clone BEFORE disposing room GPU resources
-      if (activeClone) {
-        avatarPivot.remove(activeClone);
-        activeClone = null;
-      }
+      // Detach all shared cached avatar clones BEFORE disposing room GPU resources
+      mountedCache.forEach((entry) => {
+        avatarPivot.remove(entry.clone);
+      });
+      mountedCache.clear();
       activeRig = null;
+      activeAvatarId = null;
       for (const item of disposables) {
         try {
           item.dispose();

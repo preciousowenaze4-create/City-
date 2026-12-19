@@ -17,6 +17,7 @@ import {
 } from './world/gameSettings';
 import { getSelectedVehicleSpec } from './world/garageVehicles';
 import {
+  consumeJustSignedInViaOAuth,
   getAuthSessionState,
   initSupabaseAuth,
   signOutAccount,
@@ -113,12 +114,10 @@ export default function App() {
         onContextLost: setContextLost,
         onError: setErrorMessage,
       });
-      if (
+      const autostartParam =
         typeof window !== 'undefined' &&
-        new URLSearchParams(window.location.search).get('autostart') === '1'
-      ) {
-        engine.setOverlayVisible(false);
-      }
+        new URLSearchParams(window.location.search).get('autostart') === '1';
+      engine.setOverlayVisible(!autostartParam);
       if (typeof window !== 'undefined') {
         (window as unknown as { __engine?: unknown }).__engine = engine;
       }
@@ -306,6 +305,22 @@ export default function App() {
     setCharacterScreenMode(mode);
     setCharacterScreenOpen(true);
   }, []);
+
+  // Automatically enter the garage (with restored/starter car) after returning from Google sign-in,
+  // or open the auth panel to display any OAuth redirect error.
+  useEffect(() => {
+    if (authSession.justSignedInViaOAuth && authSession.userId) {
+      consumeJustSignedInViaOAuth();
+      setLoadingDismissed(true);
+      syncSelectedCarAndEnterGarage();
+      return;
+    }
+    if (authSession.oauthError) {
+      setLoadingDismissed(true);
+      setCharacterScreenMode('auth');
+      setCharacterScreenOpen(true);
+    }
+  }, [authSession.justSignedInViaOAuth, authSession.userId, authSession.oauthError, syncSelectedCarAndEnterGarage]);
 
   const handleSignOut = useCallback(async () => {
     await signOutAccount();

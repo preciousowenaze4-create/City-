@@ -69,7 +69,10 @@ import {
 import { computeWheelGroundShock } from './vehicleStability';
 import {
   computeCabinSeatSpec,
+  computeSteeringWheelSpinRad,
   createSeatedDriverMount,
+  inspectSteeringWheelRig,
+  type DriverDynamicsState,
   type SeatedDriverMount,
 } from './driverAvatars';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
@@ -162,6 +165,7 @@ interface CachedShowroomRig {
   tuning: VehicleTuningController;
   exhaustRig: ExhaustFlameRig;
   driverMount: SeatedDriverMount;
+  updateDriver: (steerRad: number, elapsed: number, dt: number) => void;
   exhaustTipCount: number;
   hoodBone: THREE.Object3D | null;
   hoodBaseQuat: THREE.Quaternion | null;
@@ -329,6 +333,7 @@ export class OpenWorldEngine {
   private showroomTuning: VehicleTuningController | null = null;
   private showroomExhaustRig: ExhaustFlameRig | null = null;
   private showroomDriverMount: SeatedDriverMount | null = null;
+  private showroomDriverTick: ((steerRad: number, elapsed: number, dt: number) => void) | null = null;
   private showroomLastSteerRad = 0;
   private showroomRevHeld = false;
   private showroomEquipRevRemaining = 0;
@@ -2420,6 +2425,7 @@ export class OpenWorldEngine {
     this.showroomSetCustomPose = null;
     this.showroomExhaustRig = null;
     this.showroomDriverMount = null;
+    this.showroomDriverTick = null;
     this.showroomLastSteerRad = 0;
     this.showroomRevHeld = false;
     this.showroomRevFlame = 0;
@@ -2440,6 +2446,7 @@ export class OpenWorldEngine {
     this.workshopScene?.remove(entry.wrapper);
     if (this.showroomDriverMount === entry.driverMount) {
       this.showroomDriverMount = null;
+      this.showroomDriverTick = null;
     }
     entry.driverMount.dispose();
     entry.exhaustRig.dispose();
@@ -2661,6 +2668,7 @@ export class OpenWorldEngine {
     this.showroomTuning = entry.tuning;
     this.showroomExhaustRig = entry.exhaustRig;
     this.showroomDriverMount = entry.driverMount;
+    this.showroomDriverTick = entry.updateDriver;
     this.showroomLastSteerRad = 0;
     this.showroomExhaustTipCount = entry.exhaustTipCount;
     this.showroomArrival = entry.arrival;
@@ -2941,20 +2949,23 @@ export class OpenWorldEngine {
       const showroomChassisBox = new THREE.Box3().setFromObject(model);
       const showroomInvMat = chassisGroup.matrixWorld.clone().invert();
       showroomChassisBox.applyMatrix4(showroomInvMat);
-      let showroomSwLocal: THREE.Vector3 | null = null;
-      if (steeringWheelBone) {
-        steeringWheelBone.updateMatrixWorld(true);
-        showroomSwLocal = steeringWheelBone
-          .getWorldPosition(new THREE.Vector3())
-          .applyMatrix4(showroomInvMat);
-      }
       const showroomUnitScale = showroomScale >= 50 ? showroomScale / 100 : showroomScale;
+      const showroomSwRig = steeringWheelBone
+        ? inspectSteeringWheelRig({
+            steeringWheelBone,
+            steeringWheelAxis,
+            chassisGroup,
+            carUnitScale: showroomUnitScale,
+          })
+        : null;
       const showroomSeatSpec = computeCabinSeatSpec({
         vehicleId: showroomSpecForExhaust?.id ?? modelUrl,
         carUnitScale: showroomUnitScale,
         chassisMin: showroomChassisBox.min,
         chassisMax: showroomChassisBox.max,
-        steeringWheelLocalPos: showroomSwLocal,
+        steeringWheelLocalPos: showroomSwRig?.centerChassis ?? null,
+        wheelRadiusChassis: showroomSwRig?.rimRadiusChassis,
+        steeringWheelTiltRad: showroomSwRig?.tiltRad,
         frontAxleZ: showroomWheels.fl?.basePos.z ?? -1.35 * showroomUnitScale,
         rearAxleZ: showroomWheels.rl?.basePos.z ?? 1.32 * showroomUnitScale,
       });
@@ -2963,6 +2974,16 @@ export class OpenWorldEngine {
         seatSpec: showroomSeatSpec,
         castShadow: !this.isMobile && !this.isIOS && !this.isSoftwareGl,
       });
+      const _swGripL = new THREE.Vector3();
+      const _swGripR = new THREE.Vector3();
+      const showroomDriverDyn: DriverDynamicsState = {
+        steerRad: 0,
+        elapsed: 0,
+        isReversing: false,
+        rimGripLeftChassis: showroomSwRig ? _swGripL : null,
+        rimGripRightChassis: showroomSwRig ? _swGripR : null,
+      };
+      let showroomDriverElapsed = 0;
 
       // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
@@ -3043,14 +3064,34 @@ export class OpenWorldEngine {
         const appliedSteer = Math.abs(steerRad) > 0.0001 ? steerRad : steerPreview;
 
         if (steeringWheelBone && steeringWheelBaseQuat) {
-          _qDelta.setFromAxisAngle(steeringWheelAxis, -appliedSteer * 4.5);
+          _qDelta.setFromAxisAngle(steeringWheelAxis, computeSteeringWheelSpinRad(appliedSteer));
           steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
         }
 
         if (this.showroomDriverMount === driverMount) {
           this.showroomLastSteerRad = appliedSteer;
         }
-        driverMount.update(appliedSteer, this.clock.getElapsedTime(), false);
+        const nowElapsed = this.clock.getElapsedTime();
+        const revRpm01 = Math.max(0, Math.min(1, (this.showroomRevRpm - 780) / 6500));
+        if (showroomSwRig) {
+          chassisGroup.updateMatrixWorld(true);
+          showroomSwRig.anchors.computeChassisGrips(chassisGroup, _swGripL, _swGripR);
+          showroomDriverDyn.rimGripLeftChassis = _swGripL;
+          showroomDriverDyn.rimGripRightChassis = _swGripR;
+        }
+        showroomDriverDyn.steerRad = appliedSteer;
+        showroomDriverDyn.elapsed = nowElapsed;
+        showroomDriverDyn.dt = Math.min(0.05, Math.max(0, nowElapsed - showroomDriverElapsed));
+        showroomDriverElapsed = nowElapsed;
+        showroomDriverDyn.chassisPitch = effPitch;
+        showroomDriverDyn.chassisRoll = 0;
+        showroomDriverDyn.chassisBounceY = rideOffset + wheelAvgDelta;
+        showroomDriverDyn.shockOffsets = liveShocks;
+        showroomDriverDyn.isBraking = braking;
+        showroomDriverDyn.throttle = this.showroomRevHeld || this.showroomEquipRevRemaining > 0 ? 1 : 0;
+        showroomDriverDyn.rpm01 = revRpm01;
+        showroomDriverDyn.idleVibration = 0.0012;
+        driverMount.update(showroomDriverDyn);
 
         for (let i = 0; i < wheelList.length; i++) {
           const w = wheelList[i];
@@ -3146,6 +3187,30 @@ export class OpenWorldEngine {
       const setCustomPose = (px: number, py: number, pz: number, yaw: number) => {
         setWorldPose(px, pz, yaw, 0, 0, 0, false, py);
       };
+      const updateDriver = (steerRad: number, elapsed: number, dt: number) => {
+        const revRpm01 = Math.max(0, Math.min(1, (this.showroomRevRpm - 780) / 6500));
+        if (Math.abs(steerRad - showroomDriverDyn.steerRad) > 0.0005 && steeringWheelBone && steeringWheelBaseQuat) {
+          _qDelta.setFromAxisAngle(steeringWheelAxis, computeSteeringWheelSpinRad(steerRad));
+          steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
+          if (showroomSwRig) {
+            chassisGroup.updateMatrixWorld(true);
+            showroomSwRig.anchors.computeChassisGrips(chassisGroup, _swGripL, _swGripR);
+            showroomDriverDyn.rimGripLeftChassis = _swGripL;
+            showroomDriverDyn.rimGripRightChassis = _swGripR;
+          }
+        }
+        const safeDt = Math.min(0.05, Math.max(0, elapsed > showroomDriverElapsed ? elapsed - showroomDriverElapsed : dt));
+        if (elapsed > showroomDriverElapsed) {
+          showroomDriverElapsed = elapsed;
+        }
+        showroomDriverDyn.steerRad = steerRad;
+        showroomDriverDyn.elapsed = Math.max(elapsed, showroomDriverElapsed);
+        showroomDriverDyn.dt = safeDt;
+        showroomDriverDyn.throttle = this.showroomRevHeld || this.showroomEquipRevRemaining > 0 ? 1 : 0;
+        showroomDriverDyn.rpm01 = revRpm01;
+        showroomDriverDyn.idleVibration = 0.0012;
+        driverMount.update(showroomDriverDyn);
+      };
 
       const applyArrivalPose = (
         u: number,
@@ -3199,6 +3264,7 @@ export class OpenWorldEngine {
         tuning: tuningCtrl,
         exhaustRig,
         driverMount,
+        updateDriver,
         exhaustTipCount: exhaustRig.exhaustTips.length,
         hoodBone,
         hoodBaseQuat,
@@ -3240,10 +3306,16 @@ export class OpenWorldEngine {
 
   public setOverlayVisible(visible: boolean): void {
     this.overlayVisible = visible;
-    if (!visible) {
+    this.renderer.domElement.style.visibility = visible ? 'hidden' : 'visible';
+    if (visible) {
+      this.stopLoop();
+    } else {
       this.syncViewportDimensions(this.garageLocked);
       this.clock.getDelta();
       this.maybeBeginShowroomArrival();
+      if (!this.frameId) {
+        this.startLoop();
+      }
     }
   }
 
@@ -4431,14 +4503,14 @@ export class OpenWorldEngine {
       ) {
         this.showroomRefreshPose?.();
       }
-      if (this.showroomDriverMount) {
+      if (this.showroomDriverTick) {
         const liveSteer =
           this.showroomArrival?.active || this.carUpgradePhase === 'driving_in'
             ? this.showroomLastSteerRad
             : this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door'
               ? this.showroomSteerPreviewCurrent
               : 0;
-        this.showroomDriverMount.update(liveSteer, elapsed, false);
+        this.showroomDriverTick(liveSteer, elapsed, dt);
       }
     }
 
@@ -4685,13 +4757,13 @@ export class OpenWorldEngine {
   }
 
   private startLoop(): void {
-    if (this.disposed || this.isPageHidden || this.isContextLost) return;
+    if (this.disposed || this.isPageHidden || this.isContextLost || this.overlayVisible) return;
     this.lastLoopTickMs = performance.now();
     this.lastFrameRenderedMs = 0;
 
     const tick = () => {
       this.frameId = 0;
-      if (this.disposed || this.isPageHidden || this.isContextLost) return;
+      if (this.disposed || this.isPageHidden || this.isContextLost || this.overlayVisible) return;
 
       const nowMs = performance.now();
       const targetFps = this.currentSettings.graphics.frameRate || 60;

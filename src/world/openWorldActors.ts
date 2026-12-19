@@ -2394,6 +2394,13 @@ export async function createOpenWorldActors(options: {
         airHeightM: Math.max(0, carState.y - avgGroundY),
         isFlipped: carState.isFlipped,
         isReversing: touch.gear === 'R',
+        lonAccel: carState.lonAccelSmoothed,
+        latAccel: carState.latAccelSmoothed,
+        speedMs: carState.speed,
+        throttle: throttleInput,
+        isBraking: brakeInput || handbrakeInput,
+        rpm01: clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1),
+        dt: frameDt,
       });
 
       activeVehicle.setExhaustFx(

@@ -6,7 +6,7 @@ create table if not exists public.player_profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   email text,
   display_name text not null default 'Driver' check (char_length(display_name) <= 40),
-  avatar_id text not null default 'exec_male' check (char_length(avatar_id) <= 40),
+  avatar_id text not null default 'driver_m1' check (char_length(avatar_id) <= 40),
   cash bigint not null default 0 check (cash >= 0),
   coins bigint not null default 0 check (coins >= 0),
   garage_state jsonb not null default '{}'::jsonb,

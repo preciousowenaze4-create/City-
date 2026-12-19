@@ -22,7 +22,14 @@ import {
 } from './wheelCatalog';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
-import { computeCabinSeatSpec, createSeatedDriverMount } from './driverAvatars';
+import {
+  STEERING_WHEEL_BONE_REGEX,
+  computeCabinSeatSpec,
+  computeSteeringWheelSpinRad,
+  createSeatedDriverMount,
+  inspectSteeringWheelRig,
+  type DriverDynamicsState,
+} from './driverAvatars';
 
 export interface ExhaustPipeTip {
   x: number;
@@ -221,6 +228,13 @@ export interface ChassisDynamicsInput {
   airHeightM?: number;
   isFlipped?: boolean;
   isReversing?: boolean;
+  lonAccel?: number;
+  latAccel?: number;
+  speedMs?: number;
+  throttle?: number;
+  isBraking?: boolean;
+  rpm01?: number;
+  dt?: number;
 }
 
 export const VEHICLE_WORLD_SCALE = 1.42;
@@ -1387,10 +1401,7 @@ export function rigVehicleWheelsAndParts(
   }
 
   root.updateMatrixWorld(true);
-  const steeringWheelBone = findNodeMatching(
-    model,
-    /^(Animate_Steering_Wheel|SteeringWheel_Spin|steering_wheel)$/i,
-  );
+  const steeringWheelBone = findNodeMatching(model, STEERING_WHEEL_BONE_REGEX);
   const steeringWheelBaseQuat = steeringWheelBone?.quaternion.clone() ?? null;
   const steeringWheelAxis = new THREE.Vector3(0, 0, 1);
   if (steeringWheelBone) {
@@ -4363,20 +4374,23 @@ export async function createPlayerVehicleInstance(
   const driverChassisBox = new THREE.Box3().setFromObject(model);
   const driverInvMat = chassisGroup.matrixWorld.clone().invert();
   driverChassisBox.applyMatrix4(driverInvMat);
-  let swLocalPos: THREE.Vector3 | null = null;
-  if (steeringWheelBone) {
-    steeringWheelBone.updateMatrixWorld(true);
-    swLocalPos = steeringWheelBone
-      .getWorldPosition(new THREE.Vector3())
-      .applyMatrix4(driverInvMat);
-  }
   const driverCarUnitScale = appliedScale >= 50 ? appliedScale / 100 : appliedScale;
+  const swRigInfo = steeringWheelBone
+    ? inspectSteeringWheelRig({
+        steeringWheelBone,
+        steeringWheelAxis,
+        chassisGroup,
+        carUnitScale: driverCarUnitScale,
+      })
+    : null;
   const driverSeatSpec = computeCabinSeatSpec({
     vehicleId: spec.id,
     carUnitScale: driverCarUnitScale,
     chassisMin: driverChassisBox.min,
     chassisMax: driverChassisBox.max,
-    steeringWheelLocalPos: swLocalPos,
+    steeringWheelLocalPos: swRigInfo?.centerChassis ?? null,
+    wheelRadiusChassis: swRigInfo?.rimRadiusChassis,
+    steeringWheelTiltRad: swRigInfo?.tiltRad,
     frontAxleZ: frontZ,
     rearAxleZ: rearZ,
   });
@@ -4385,9 +4399,17 @@ export async function createPlayerVehicleInstance(
     seatSpec: driverSeatSpec,
     castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
   });
+  const _driverGripL = new THREE.Vector3();
+  const _driverGripR = new THREE.Vector3();
+  const driverDynState: DriverDynamicsState = {
+    steerRad: 0,
+    elapsed: 0,
+    isReversing: false,
+    rimGripLeftChassis: swRigInfo ? _driverGripL : null,
+    rimGripRightChassis: swRigInfo ? _driverGripR : null,
+  };
   let driverElapsed = 0;
-  let driverLastSteerRad = 0;
-  let driverLastReversing = false;
+  let driverUpdatedByDynamics = false;
 
   let doorsTarget = 0;
   let doorsCurrent = 0;
@@ -4836,15 +4858,43 @@ export async function createPlayerVehicleInstance(
       bodyBone.quaternion.copy(bodyBoneBaseQuat);
     }
 
-    // 2. Interior steering wheel bone (-steerRad turns clockwise when steering right)
+    // 2. Interior steering wheel bone (+spin around forward axis turns clockwise when steering right)
     if (steeringWheelBone && steeringWheelBaseQuat) {
-      _qDelta.setFromAxisAngle(steeringWheelAxis, -steerRad * 4.5);
+      _qDelta.setFromAxisAngle(steeringWheelAxis, computeSteeringWheelSpinRad(steerRad));
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    driverLastSteerRad = steerRad;
-    driverLastReversing = Boolean(input.isReversing);
-    driverMount.update(driverLastSteerRad, driverElapsed, driverLastReversing);
+    if (typeof input.dt === 'number' && Number.isFinite(input.dt) && input.dt > 0) {
+      driverElapsed += Math.min(input.dt, 0.05);
+    }
+    if (swRigInfo) {
+      chassisGroup.updateMatrixWorld(true);
+      swRigInfo.anchors.computeChassisGrips(chassisGroup, _driverGripL, _driverGripR);
+      driverDynState.rimGripLeftChassis = _driverGripL;
+      driverDynState.rimGripRightChassis = _driverGripR;
+    } else {
+      driverDynState.rimGripLeftChassis = null;
+      driverDynState.rimGripRightChassis = null;
+    }
+    driverDynState.steerRad = steerRad;
+    driverDynState.elapsed = driverElapsed;
+    driverDynState.dt = input.dt;
+    driverDynState.chassisPitch = effPitch;
+    driverDynState.chassisRoll = chassisRoll;
+    driverDynState.chassisBounceY = effBounceY;
+    driverDynState.shockOffsets = shockOffsets;
+    driverDynState.lonAccel = input.lonAccel;
+    driverDynState.latAccel = input.latAccel;
+    driverDynState.speedMs = input.speedMs;
+    driverDynState.throttle = input.throttle;
+    driverDynState.isBraking = input.isBraking;
+    driverDynState.idleVibration = idleVibration;
+    driverDynState.rpm01 = input.rpm01;
+    driverDynState.airHeightM = airHeightM;
+    driverDynState.isReversing = Boolean(input.isReversing);
+    driverDynState.isFlipped = isFlipped;
+    driverMount.update(driverDynState);
+    driverUpdatedByDynamics = true;
 
     // 3. All 4 wheels: steering, real-time camber/offset, ground-planted shock travel, axle spin & brake discs
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
@@ -5054,8 +5104,14 @@ export async function createPlayerVehicleInstance(
     },
     updateAnimation: (dt: number) => {
       mixer.update(dt);
-      driverElapsed += Math.min(Math.max(dt, 0), 0.05);
-      driverMount.update(driverLastSteerRad, driverElapsed, driverLastReversing);
+      const safeDt = Math.min(Math.max(dt, 0), 0.05);
+      if (!driverUpdatedByDynamics) {
+        driverElapsed += safeDt;
+        driverDynState.elapsed = driverElapsed;
+        driverDynState.dt = safeDt;
+        driverMount.update(driverDynState);
+      }
+      driverUpdatedByDynamics = false;
       const alpha = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
       doorsCurrent += (doorsTarget - doorsCurrent) * alpha;
       hoodCurrent += (hoodTarget - hoodCurrent) * alpha;

@@ -2,12 +2,71 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+function cleanEnvValue(raw: string | undefined): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+function isSafePublicSupabaseKey(key: string): boolean {
+  if (key.length < 16 || key.startsWith('sb_secret_')) return false;
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        role?: unknown;
+      };
+      if (payload.role === 'service_role' || payload.role === 'supabase_admin') {
+        return false;
+      }
+    } catch {
+      // Ignore non-JWT
+    }
+  }
+  return true;
+}
+
+export default defineConfig(({ mode }) => {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const pickEnv = (...names: string[]): string => {
+    for (const name of names) {
+      const fromFile = cleanEnvValue(fileEnv[name]);
+      if (fromFile) return fromFile;
+      const fromProc = cleanEnvValue(process.env[name]);
+      if (fromProc) return fromProc;
+    }
+    return '';
+  };
+
+  const resolvedSupabaseUrl = pickEnv(
+    'VITE_SUPABASE_URL',
+    'SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'PUBLIC_SUPABASE_URL',
+  );
+  const rawSupabaseAnonKey = pickEnv(
+    'VITE_SUPABASE_ANON_KEY',
+    'SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'PUBLIC_SUPABASE_ANON_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'SUPABASE_PUBLISHABLE_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+    'SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+  );
+  const resolvedSupabaseAnonKey = isSafePublicSupabaseKey(rawSupabaseAnonKey)
+    ? rawSupabaseAnonKey
+    : '';
+
   return {
+    define: {
+      __SUPABASE_URL__: JSON.stringify(resolvedSupabaseUrl),
+      __SUPABASE_ANON_KEY__: JSON.stringify(resolvedSupabaseAnonKey),
+    },
     assetsInclude: ['**/*.glb', '**/*.gltf', '**/*.fbx', '**/*.obj'],
     plugins: [
       react(),
@@ -72,7 +131,7 @@ export default defineConfig(() => {
             'models/districts/cpm_garage_v2.glb',
             'models/vehicles/*.glb',
             'models/avatars/*.jpg',
-            'models/avatars/exec_male.glb',
+            'models/avatars/driver_m1.glb',
             'audio/vehicles/bmw_m2_cs/*.wav',
             'audio/vehicles/honda_civic_type_r/*.wav',
             'audio/vehicles/dodge_challenger_srt_demon/*.wav',

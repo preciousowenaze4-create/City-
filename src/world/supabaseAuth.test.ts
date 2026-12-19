@@ -9,10 +9,18 @@ import {
   importGarageStateSnapshot,
 } from './garageVehicles';
 import {
+  isSafePublicSupabaseKey,
   isSupabaseConfigured,
   signInWithEmail,
+  signInWithGoogle,
   signUpWithEmail,
 } from './supabaseAuth';
+
+function makeSyntheticJwt(role: string): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ role, iss: 'supabase-test' })).toString('base64url');
+  return `${header}.${payload}.synthetic_signature`;
+}
 
 test('new account starter snapshot grants only the lowest car (Honda Civic Type R) and does not re-add others on import', () => {
   const before = exportGarageStateSnapshot();
@@ -43,7 +51,16 @@ test('new account starter snapshot grants only the lowest car (Honda Civic Type 
   }
 });
 
-test('Supabase auth fails gracefully with clear message when env credentials are not set', async () => {
+test('isSafePublicSupabaseKey accepts anon/publishable keys and blocks secret/service_role keys', () => {
+  assert.equal(isSafePublicSupabaseKey(makeSyntheticJwt('anon')), true);
+  assert.equal(isSafePublicSupabaseKey('sb_publishable_example_public_key_12345'), true);
+  assert.equal(isSafePublicSupabaseKey('sb_secret_example_private_key_12345'), false);
+  assert.equal(isSafePublicSupabaseKey(makeSyntheticJwt('service_role')), false);
+  assert.equal(isSafePublicSupabaseKey(makeSyntheticJwt('supabase_admin')), false);
+  assert.equal(isSafePublicSupabaseKey('short'), false);
+});
+
+test('Supabase email and Google auth fail gracefully with SUPABASE_URL message when unconfigured', async () => {
   assert.equal(isSupabaseConfigured(), false);
   const up = await signUpWithEmail({
     email: 'driver@example.com',
@@ -51,12 +68,17 @@ test('Supabase auth fails gracefully with clear message when env credentials are
     confirmPassword: 'password123',
   });
   assert.equal(up.ok, false);
-  assert.match(up.message, /VITE_SUPABASE_URL/);
+  assert.match(up.message, /SUPABASE_URL/);
+  assert.match(up.message, /SUPABASE_ANON_KEY/);
 
   const upIn = await signInWithEmail({
     email: 'driver@example.com',
     password: 'password123',
   });
   assert.equal(upIn.ok, false);
-  assert.match(upIn.message, /VITE_SUPABASE_URL/);
+  assert.match(upIn.message, /SUPABASE_URL/);
+
+  const google = await signInWithGoogle();
+  assert.equal(google.ok, false);
+  assert.match(google.message, /SUPABASE_URL/);
 });
