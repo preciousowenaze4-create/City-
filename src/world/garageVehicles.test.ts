@@ -444,3 +444,30 @@ test('BMW M2 CS and Honda Civic Type R cannot be deleted from garage while custo
   assert.ok(!getOwnedVehicles().some((c) => c.id === custom.id));
   assert.ok(getOwnedVehicles().some((c) => c.id === 'bmw_m2_cs_2026'));
 });
+
+test('Polestar 4 (2026) is compressed (< 3MB), protected in garage, and configured with real Dual Motor AWD EV specs & sound', () => {
+  const modelPath = path.resolve('public/models/vehicles/polestar_4_2026.glb');
+  assert.ok(fs.existsSync(modelPath), 'polestar_4_2026.glb must exist in public/models/vehicles/');
+  const stats = fs.statSync(modelPath);
+  assert.ok(stats.size < 3.0 * 1024 * 1024, `Polestar 4 GLB must be < 3MB, got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
+  assert.ok(stats.size > 1.0 * 1024 * 1024, `Polestar 4 GLB must preserve detail (> 1MB), got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
+
+  removeOwnedVehicle('polestar_4_2026');
+  const polestar = getOwnedVehicles().find((c) => c.id === 'polestar_4_2026');
+  assert.ok(polestar, 'Polestar 4 must be owned and protected in garage');
+  assert.equal(polestar.horsepower, 544);
+  assert.equal(polestar.torqueNm, 686);
+  assert.equal(polestar.weightKg, 2355);
+  assert.equal(polestar.drivetrain, 'AWD');
+  assert.equal(polestar.physics.gears, 1);
+  assert.equal(polestar.physics.topSpeedKmh, 200);
+  assert.equal(polestar.physics.zeroToHundredSec, 3.8);
+  assert.equal(polestar.physics.isElectric, true);
+  assert.equal(polestar.physics.engineProfile, 'polestar_4_ev');
+  assert.ok(polestar.capabilities?.hasOpeningDoors);
+  assert.ok(polestar.capabilities?.hasOpeningTrunk);
+  const eff = getEffectiveVehicleSpecs(polestar);
+  assert.equal(eff.exhaustFlameIntensity, 0);
+  assert.ok(eff.dynamicExhaustDesc.includes('EV'));
+});
+

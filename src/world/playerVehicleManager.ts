@@ -292,6 +292,9 @@ export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
 export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/honda_civic_type_r_animated.glb';
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
+export const POLESTAR_4_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/polestar_4_2026.glb';
+export const POLESTAR_4_LOCAL_URL = '/models/vehicles/polestar_4_2026.glb';
 
 export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   const existing = cachedGltfPromises.get(url);
@@ -300,6 +303,7 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
 
   const isBmwM2 = url.includes('bmw_m2_cs');
   const isHondaTypeR = url.includes('honda_civic_type_r');
+  const isPolestar4 = url.includes('polestar_4');
   const fallbackUrl = isBmwM2
     ? url === BMW_M2_CS_LOCAL_URL
       ? BMW_M2_CS_REMOTE_URL
@@ -308,7 +312,11 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
       ? url === HONDA_CIVIC_TYPE_R_LOCAL_URL
         ? HONDA_CIVIC_TYPE_R_REMOTE_URL
         : HONDA_CIVIC_TYPE_R_LOCAL_URL
-      : null;
+      : isPolestar4
+        ? url === POLESTAR_4_LOCAL_URL
+          ? POLESTAR_4_REMOTE_URL
+          : POLESTAR_4_LOCAL_URL
+        : null;
 
   const isOffline =
     typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -1076,10 +1084,26 @@ export function rigVehicleWheelsAndParts(
     return null;
   };
 
+  const polestarWheelDefs: Array<{
+    label: 'fl' | 'fr' | 'rl' | 'rr';
+    anchorPattern: RegExp;
+    isFront: boolean;
+    isRightSide: boolean;
+  }> = [
+    { label: 'fl', anchorPattern: /^ANCHOR_Wheel1_0$/i, isFront: true, isRightSide: false },
+    { label: 'fr', anchorPattern: /^ANCHOR_Wheel3_2$/i, isFront: true, isRightSide: true },
+    { label: 'rl', anchorPattern: /^ANCHOR_Wheel2_1$/i, isFront: false, isRightSide: false },
+    { label: 'rr', anchorPattern: /^ANCHOR_Wheel4_3$/i, isFront: false, isRightSide: true },
+  ];
+
   const bmwFlCheck = findNodeMatching(model, bmwBoneDefs[0].wheelPattern);
   const hondaFlCheck = !bmwFlCheck
     ? findNodeMatching(model, hondaWheelDefs[0].spinPattern)
     : null;
+  const polestarFlCheck =
+    !bmwFlCheck && !hondaFlCheck
+      ? findNodeMatching(model, polestarWheelDefs[0].anchorPattern)
+      : null;
 
   const wheelBottoms: Partial<Record<'fl' | 'fr' | 'rl' | 'rr', number>> = {};
   const clampHalfWidth = (box: THREE.Box3 | null): number => {
@@ -1195,6 +1219,49 @@ export function rigVehicleWheelsAndParts(
         baseLocalPos: steerPivot.position.clone(),
         ...frames,
         extraSpinTargets,
+      };
+    }
+  } else if (polestarFlCheck) {
+    usesBoneRig = false;
+    for (const def of polestarWheelDefs) {
+      const anchor = findNodeMatching(model, def.anchorPattern);
+      if (!anchor) continue;
+      root.updateMatrixWorld(true);
+      const wBox = computeExactVertexBox(anchor);
+      const wCenter = !wBox.isEmpty()
+        ? wBox.getCenter(new THREE.Vector3())
+        : anchor.getWorldPosition(new THREE.Vector3()).applyMatrix4(_rootInv);
+      const radius = !wBox.isEmpty()
+        ? Math.max(0.28, (wBox.max.y - wBox.min.y) * 0.5)
+        : Math.max(0.32, wCenter.y);
+      const bottomY = !wBox.isEmpty() ? wBox.min.y : 0;
+      minWheelRadius = Math.min(minWheelRadius, radius);
+      globalWheelBottomY = Math.min(globalWheelBottomY, bottomY);
+      wheelBottoms[def.label] = bottomY;
+
+      const steerPivot = new THREE.Group();
+      steerPivot.name = `WheelSteerPivot_${def.label}`;
+      steerPivot.position.copy(wCenter);
+
+      const spinPivot = new THREE.Group();
+      spinPivot.name = `WheelSpinPivot_${def.label}`;
+      steerPivot.add(spinPivot);
+
+      root.add(steerPivot);
+      root.updateMatrixWorld(true);
+      spinPivot.attach(anchor);
+
+      wheels[def.label] = {
+        label: def.label,
+        steerPivot,
+        spinPivot,
+        basePos: wCenter.clone(),
+        radius,
+        halfWidth: clampHalfWidth(wBox),
+        shockOffset: 0,
+        shockVel: 0,
+        isBoneRig: false,
+        isRightSide: def.isRightSide,
       };
     }
   } else {
@@ -1445,6 +1512,10 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
   const hondaRightTurnNodes: THREE.Object3D[] = [];
   const hondaTurnMats: THREE.MeshStandardMaterial[] = [];
 
+  const polestarHeadMats: THREE.MeshStandardMaterial[] = [];
+  const polestarRearMats: THREE.MeshStandardMaterial[] = [];
+  const polestarSideLightMats: THREE.MeshStandardMaterial[] = [];
+
   const pushUniqueMat = (
     list: THREE.MeshStandardMaterial[],
     mat: THREE.MeshStandardMaterial,
@@ -1502,6 +1573,33 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
       if (isHondaTurnLeftNode || isHondaTurnRightNode || matName === 'light_turn_on') {
         pushUniqueMat(hondaTurnMats, std, true);
+        continue;
+      }
+
+      // Polestar 4 discrete front lights, rear/brake lightbar & side/door ambient lights
+      const isPolestarDoorLight = /^doorlights\d+/i.test(rawName);
+      const isPolestarHeadGlow =
+        matName === 'whiteglowfx' ||
+        matName === 'whitetaillightglassemissive' ||
+        /^headlightglow/i.test(rawName) ||
+        matName === 'clearglassglowfx_friendly';
+      const isPolestarRearGlow =
+        matName === 'polestar_rendermaterial_redlight' ||
+        matName === 'material_166__tinted' ||
+        matName === 'material_2798__tinted' ||
+        matName === 'redbumpplasticlightcase' ||
+        /^rearlightglows/i.test(rawName) ||
+        /^rearredreflectivebreaklight/i.test(rawName);
+      if (isPolestarDoorLight) {
+        pushUniqueMat(polestarSideLightMats, std);
+        continue;
+      }
+      if (isPolestarHeadGlow) {
+        pushUniqueMat(polestarHeadMats, std);
+        continue;
+      }
+      if (isPolestarRearGlow) {
+        pushUniqueMat(polestarRearMats, std);
         continue;
       }
 
@@ -1724,6 +1822,22 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         mat.emissive.setHex(anyHondaTurn ? 0xff9500 : 0x000000);
         mat.emissiveIntensity = anyHondaTurn ? 4.6 : 0;
       }
+
+      // Polestar 4 front Dual-Blade DRL/headlights, rear full-width lightbar, and side/door lights
+      for (const mat of polestarHeadMats) {
+        mat.emissive.setHex(frontMult > 0 ? 0xf8fbff : 0x000000);
+        mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 3.8 : engineRunning ? 1.8 : 0;
+      }
+      for (const mat of polestarRearMats) {
+        const rearOn = braking || headlightsOn || engineRunning;
+        mat.emissive.setHex(rearOn ? 0xff1616 : 0x1a0000);
+        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.6 : engineRunning ? 1.3 : 0.15;
+      }
+      for (const mat of polestarSideLightMats) {
+        const sideOn = headlightsOn || engineRunning;
+        mat.emissive.setHex(sideOn ? 0xdbeafe : 0x000000);
+        mat.emissiveIntensity = highBeam ? 2.4 : lowBeam ? 1.9 : engineRunning ? 1.15 : 0;
+      }
     },
   };
 }
@@ -1821,9 +1935,9 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
         hasAncestorNamed(m, /^(brake_(front|rear)|wheel.*brakepad)/i, 3) &&
         !hasAncestorNamed(m, /disc|rotor|brakedisc/i, 2) &&
         !/disc|rotor|ext_disc/.test(mn);
-      if ((/caliper|calliper/.test(mn) && /paint|zone|body/.test(mn)) || /caliperpaint/.test(mn) || isBrakeCaliperNode) {
+      if ((/caliper|calliper/.test(mn) && /paint|zone|body|yellow|colour/.test(mn)) || /caliperpaint|brakecaliper_yellow/.test(mn) || isBrakeCaliperNode) {
         pushEntry(caliperPaintMats, std);
-      } else if (/paint|bodycolor|exterior|carpaint|^body$/i.test(mn) || (/body/.test(mn) && !/hotversion_|_body_n|seat|interior|wheel|brake|disc|tire/.test(mn))) {
+      } else if (/paint|bodycolor|exterior|carpaint|^body$|^goldmatte$/i.test(mn) || (/body/.test(mn) && !/hotversion_|_body_n|seat|interior|wheel|brake|disc|tire/.test(mn))) {
         pushEntry(exteriorPaintMats, std);
         if (m.geometry) {
           if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
@@ -1832,7 +1946,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
           }
         }
       } else if (
-        (/tire|tyre|opona/i.test(mn) ||
+        (/tire|tyre|opona|polestartyre/i.test(mn) ||
           (/rubber/i.test(mn) && hasAncestorNamed(m, /^wheel/i, 3)) ||
           hasAncestorNamed(m, /^(tire_|tyre_)/i, 2)) &&
         !/^rim|chrome_rim|alloy|disc|rotor|caliper|interior/i.test(mn)

@@ -550,6 +550,25 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       [1800, 2800, 4000, 5400, 6800],
     ),
   },
+  polestar_4_ev: {
+    id: 'polestar_4_ev',
+    label: 'Polestar 4 (Dual Motor AWD EV)',
+    shortDesc: 'Real Recorded EV Motor Hum & Regenerative Whir',
+    idleRpm: 780,
+    redlineRpm: 7200,
+    clips: makeClipSet(
+      'polestar_4',
+      {
+        idle: 780,
+        onLow: 2200,
+        onHigh: 7000,
+        offLow: 1800,
+        offHigh: 6200,
+      },
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
+    ),
+  },
   turbo_i4_sport: {
     id: 'turbo_i4_sport',
     label: '2.0T Sport I4 (Real Recorded)',
@@ -644,6 +663,11 @@ export function resolveEngineProfileForVehicle(input?: {
     input.engineProfile !== 'bmw_m2_cs_s58_i6'
   ) {
     return input.engineProfile;
+  }
+
+  // Polestar & modern electric performance vehicles use the genuine EV sound pack
+  if (/polestar|\bev\b|taycan|\bmodel[\s_-]+(?:s|3|x|y)\b|\bioniq[\s_-]*(?:5|6)\b|\blucid\b|\brivian\b|\be-?tron\b/.test(haystack)) {
+    return 'polestar_4_ev';
   }
 
   // Only genuine BMW models use the BMW M2 CS S58 inline-6 sound
@@ -1098,6 +1122,18 @@ export function resolveRealWorldCarSpecs(input: {
     aspiration = 'NA 5.0L V8';
     vehicleClass = 'S';
     gears = 6;
+  } else if (/polestar[\s_-]*4|polestar/.test(haystack)) {
+    brand = brand || 'Polestar';
+    horsepower ||= 544;
+    torqueNm = 686;
+    redlineRpm = 7200;
+    topSpeedKmh = 200;
+    zeroToHundredSec = 3.8;
+    weightKg ||= 2355;
+    drivetrain ||= 'AWD';
+    aspiration = 'DUAL MOTOR AWD EV';
+    vehicleClass = 'S';
+    gears = 1;
   } else if (/coastal[\s_-]*convertible|ocean[\s_-]*drive[\s_-]*convertible|\/convertible\.glb/.test(haystack)) {
     brand = brand || 'Ocean Drive';
     horsepower ||= 245;
@@ -1175,6 +1211,11 @@ export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/honda_civic_type_r_animated.glb';
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
 export const HONDA_CIVIC_TYPE_R_MODEL_URL = HONDA_CIVIC_TYPE_R_LOCAL_URL;
+
+export const POLESTAR_4_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/polestar_4_2026.glb';
+export const POLESTAR_4_LOCAL_URL = '/models/vehicles/polestar_4_2026.glb';
+export const POLESTAR_4_MODEL_URL = POLESTAR_4_LOCAL_URL;
 
 /**
  * Built-in uploaded user vehicles catalog.
@@ -1305,6 +1346,70 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningDoors: true,
       hasOpeningHood: false,
       hasOpeningTrunk: false,
+    },
+  },
+  {
+    id: 'polestar_4_2026',
+    name: 'Polestar 4 (2026)',
+    brand: 'Polestar',
+    modelUrl: POLESTAR_4_MODEL_URL,
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 544,
+    weightKg: 2355,
+    drivetrain: 'AWD',
+    origin: 'EUROPE',
+    bodyType: 'SPORT',
+    vehicleClass: 'S',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 686,
+    dragCoeff: 0.26,
+    aspiration: 'DUAL MOTOR AWD EV',
+    brakeForce: 1650,
+    shiftTimeSec: 0.01,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    physics: {
+      engineProfile: 'polestar_4_ev',
+      audioClips: ENGINE_SOUND_PACKS.polestar_4_ev.clips,
+      horsepower: 544,
+      weightKg: 2355,
+      topSpeedKmh: 200,
+      zeroToHundredSec: 3.8,
+      redlineRpm: 7200,
+      idleRpm: 780,
+      drivetrain: 'AWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 1,
+      gearRatios: [1.92, 1.92, 1.92, 1.92, 1.92, 1.92, 1.92, 1.92],
+      finalDrive: 5.10,
+      weightDistributionFront: 0.48,
+      tireRadiusM: 0.376,
+      peakTorqueRpm: 1200,
+      peakPowerRpm: 5800,
+      frontalAreaM2: 2.55,
+      isElectric: true,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: false,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: false,
+      hasOpeningTrunk: true,
     },
   },
 ];
@@ -1987,11 +2092,13 @@ export function getEffectiveVehicleSpecs(
 
   const engineSoundProfile: EngineSoundProfile = car.physics.engineProfile;
 
-  const dynamicExhaustDesc =
-    upg.exhaustShot
-      ? 'SHOTGUN BACKFIRE / LARGE FLAME BURST'
+  const isElectricCar = Boolean(car.physics.isElectric || engineSoundProfile === 'polestar_4_ev');
+  const dynamicExhaustDesc = isElectricCar
+    ? 'ZERO-EMISSION DUAL MOTOR EV'
+    : upg.exhaustShot
+      ? 'OPEN TITANIUM / SHOTGUN FLAME POP'
       : upg.exhaustBurble
-        ? 'AGGRESSIVE OVERRUN BURBLE / CRACKLE'
+        ? 'VALVED SPORT / BURBLE & CRACKLE'
         : upg.exhaustTier >= 2
           ? 'TITANIUM RACE / LARGE FLAME BURST'
           : upg.exhaustTier === 1
@@ -2002,16 +2109,18 @@ export function getEffectiveVehicleSpecs(
                 ? 'STAGE 3 CRACKLE / FLAME POP MAP'
                 : 'FACTORY SPORT EXHAUST';
 
-  const exhaustFlameIntensity = clampNum(
-    1.0 +
-      upg.exhaustTier * 0.35 +
-      (upg.exhaustShot ? 0.5 : upg.exhaustBurble ? 0.25 : 0) +
-      upg.turboTier * 0.18 +
-      (upg.ecuStage >= 2 ? 0.35 : 0) +
-      ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
-    1.0,
-    2.6,
-  );
+  const exhaustFlameIntensity = isElectricCar
+    ? 0
+    : clampNum(
+        1.0 +
+          upg.exhaustTier * 0.35 +
+          (upg.exhaustShot ? 0.5 : upg.exhaustBurble ? 0.25 : 0) +
+          upg.turboTier * 0.18 +
+          (upg.ecuStage >= 2 ? 0.35 : 0) +
+          ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
+        1.0,
+        2.6,
+      );
 
   const tyreDesc =
     upg.tyreCompound === 'SPORT'

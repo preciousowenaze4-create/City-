@@ -8,6 +8,7 @@ export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 export type EngineSoundProfile =
   | 'bmw_m2_cs_s58_i6'
   | 'honda_k20a_i4'
+  | 'polestar_4_ev'
   | 'turbo_i4_sport'
   | 'american_v8_muscle'
   | 'exotic_v10_supercar'
@@ -57,6 +58,7 @@ export interface VehiclePhysicsProfile {
   peakTorqueRpm?: number;
   peakPowerRpm?: number;
   frontalAreaM2?: number;
+  isElectric?: boolean;
 }
 
 export interface VehicleCapabilities {
@@ -130,16 +132,16 @@ export function inspectModelCapabilities(
 
   const allText = [...animLower, ...nodeLower].join(' ');
 
-  if (/door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright/.test(allText)) {
+  if (/door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright|door_open|dummy_front_left/.test(allText)) {
     caps.hasOpeningDoors = true;
   }
   if (/hood_open|animate_hood/.test(allText)) {
     caps.hasOpeningHood = true;
   }
-  if (/boot_open|trunk|tailgate|animate_trunk/.test(allText)) {
+  if (/boot_open|trunk|tailgate|animate_trunk|bootdoor/.test(allText)) {
     caps.hasOpeningTrunk = true;
   }
-  if (/headlight|light_head|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights/.test(allText)) {
+  if (/headlight|light_head|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights|doorlights|rearlightglow/.test(allText)) {
     caps.hasLowBeamLights = true;
     caps.hasHighBeamLights = true;
   }

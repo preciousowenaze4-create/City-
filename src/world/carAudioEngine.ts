@@ -403,6 +403,32 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
   worklet: EngineWorkletConfig;
   mixer: MixerProfileSpec;
 } {
+  if (profile === 'polestar_4_ev') {
+    return {
+      worklet: {
+        ...BASE_WORKLET_TEMPLATE,
+        seed: 0x4026,
+        redlineRpm: 7200,
+        firingOrder: [1, 3, 4, 2],
+        bankBFirstCylinder: 3,
+        turbo: null,
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, level: 0 },
+      },
+      mixer: {
+        exhaust: 0.45,
+        intake: 0.55,
+        mech: 0.92,
+        drive: 0.5,
+        width: 0.72,
+        bodyHz: 260,
+        bodyGainDb: 0,
+        lowShelf: { hz: 140, gainDb: 0 },
+        highShelf: { hz: 4200, gainDb: 1.0 },
+        lowpassHz: 11000,
+        outputGain: 1.0,
+      },
+    };
+  }
   if (profile === 'honda_k20a_i4' || profile === 'turbo_i4_sport') {
     const isTurbo = profile === 'turbo_i4_sport';
     return {
@@ -1969,6 +1995,7 @@ export class CarAudioEngine {
    * recorded crack when `EXHAUST SHOT` is equipped (zero synthetic oscillator thump).
    */
   public triggerShiftPop(intensity = 0.85, forceShotgun = false, cutEngine = true): boolean {
+    if (this.profile === 'polestar_4_ev') return false;
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2036,6 +2063,7 @@ export class CarAudioEngine {
   }
 
   public triggerOverrunBurble(intensity = 0.85): boolean {
+    if (this.profile === 'polestar_4_ev') return false;
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     if (this.tuningExhaustShot) {

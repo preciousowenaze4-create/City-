@@ -1095,7 +1095,12 @@ export async function createOpenWorldActors(options: {
     const mass = phys.weightKg || 1700;
     const maxSteerDegLive = clamp(upg.steeringMaxAngle || phys.maxSteerDeg || 33, 20, 58);
     const maxSteerRad = (maxSteerDegLive * Math.PI) / 180;
-    const liveGears = clamp(upg.gearCount || phys.gears || 8, 5, 8);
+    const isElectric = Boolean(
+      phys.isElectric || phys.engineProfile === 'polestar_4_ev',
+    );
+    const liveGears = isElectric
+      ? 1
+      : clamp(upg.gearCount || phys.gears || 8, 5, 8);
     const factoryFinalDrive = phys.finalDrive || DEFAULT_FINAL_DRIVE;
     const liveFinalDrive = clamp(upg.finalDrive || factoryFinalDrive, 1.8, 6.5);
     const liveTireRadius = clamp(phys.tireRadiusM ?? activeWheelRadius ?? 0.34, 0.25, 0.55);
@@ -1106,11 +1111,12 @@ export async function createOpenWorldActors(options: {
     const isHondaNa =
       activeSpec.id.includes('honda') || phys.engineProfile === 'honda_k20a_i4';
     const hasAggressiveExhaust =
-      upg.exhaustTier >= 1 ||
-      upg.exhaustBurble ||
-      upg.exhaustShot ||
-      upg.ecuStage >= 2 ||
-      upg.engineId !== 'stock';
+      !isElectric &&
+      (upg.exhaustTier >= 1 ||
+        upg.exhaustBurble ||
+        upg.exhaustShot ||
+        upg.ecuStage >= 2 ||
+        upg.engineId !== 'stock');
     const getGearRatio = (idx0: number): number => {
       const factoryArr = phys.gearRatios ?? DEFAULT_GEAR_RATIOS;
       const fallback = factoryArr[idx0] ?? DEFAULT_GEAR_RATIOS[idx0] ?? 0.72;
@@ -1212,7 +1218,11 @@ export async function createOpenWorldActors(options: {
 
     let activeGearNum = 1;
     let targetGearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
-    if (activeGear === 'M') {
+    if (isElectric && (activeGear === 'D' || activeGear === 'M')) {
+      carState.autoGear = 1;
+      activeGearNum = 1;
+      targetGearLabel = 'D';
+    } else if (activeGear === 'M') {
       activeGearNum = clamp(touch.manualGear, 1, liveGears);
       targetGearLabel = String(activeGearNum);
       if (engineRunning && activeGearNum !== carState.prevGearNum) {
@@ -1298,14 +1308,19 @@ export async function createOpenWorldActors(options: {
     const ratioIdx = clamp(activeGearNum - 1, 0, liveGears - 1);
     const activeRatio = getGearRatio(ratioIdx);
     const gearRatio = activeRatio * (liveFinalDrive / DEFAULT_FINAL_DRIVE);
-    const torqueFactor = computeTorqueCurveFactor(
-      Math.max(carState.rpm, phys.idleRpm + throttleInput * 1400),
-      phys.idleRpm,
-      liveRedlineRpm,
-      phys.peakTorqueRpm ?? (isHondaNa ? 6100 : 4250),
-      isHondaNa,
-    );
-    const drivetrainEff = isHondaNa ? 0.90 : 0.88;
+    const evSpeedFrac = clamp(speedKmh / Math.max(120, eff.topSpeedKmh || 200), 0, 1);
+    const torqueFactor = isElectric
+      ? evSpeedFrac < 0.52
+        ? 1.0
+        : Math.max(0.46, 1.0 - (evSpeedFrac - 0.52) * 1.1)
+      : computeTorqueCurveFactor(
+          Math.max(carState.rpm, phys.idleRpm + throttleInput * 1400),
+          phys.idleRpm,
+          liveRedlineRpm,
+          phys.peakTorqueRpm ?? (isHondaNa ? 6100 : 4250),
+          isHondaNa,
+        );
+    const drivetrainEff = isElectric ? 0.94 : isHondaNa ? 0.90 : 0.88;
     const rawWheelForceN =
       (livePeakTorqueNm * torqueFactor * activeRatio * liveFinalDrive * drivetrainEff * sportMul * boostMul * lowRangeMul) /
       liveTireRadius;
@@ -1381,7 +1396,11 @@ export async function createOpenWorldActors(options: {
         liveRedlineRpm,
         liveTireRadius,
       );
-      const effectiveTopMs = activeGear === 'M' ? gearTopMs : Math.min(topForwardSpeedMs, gearTopMs);
+      const effectiveTopMs = isElectric
+        ? topForwardSpeedMs
+        : activeGear === 'M'
+          ? gearTopMs
+          : Math.min(topForwardSpeedMs, gearTopMs);
 
       if (carState.brakePressure > 0.02) {
         carState.cruiseTargetSpeed = 0;
@@ -2020,6 +2039,18 @@ export async function createOpenWorldActors(options: {
         const revCalmTarget =
           throttleInput > 0.03 ? revFrac * 4600 + launchSlip : revFrac * 2600;
         targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
+      } else if (isElectric) {
+        // Authentic single-speed EV motor RPM proportional smoothly to wheel speed
+        const evFrac = clamp(
+          liveSpeedKmh / Math.max(120, eff.topSpeedKmh || 200),
+          0,
+          1,
+        );
+        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
+        targetRpm =
+          phys.idleRpm +
+          evFrac * (liveRedlineRpm - phys.idleRpm) * 0.94 +
+          throttleInput * 260;
       } else {
         // Real wheel-speed coupled RPM from active gear ratio, final drive & tire radius
         const gearTopKmh =
@@ -2147,14 +2178,20 @@ export async function createOpenWorldActors(options: {
         carState.exhaustFlame = Math.max(carState.exhaustFlame, burnPulse);
       }
 
-      const continuousBoostFlame =
-        (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.78 && rpmNorm > 0.72
-          ? 0.68 + Math.sin(elapsed * 42) * 0.18
-          : 0;
-      carState.exhaustFlame = Math.max(
-        continuousBoostFlame,
-        damp(carState.exhaustFlame, 0, 6.2, dt),
-      );
+      if (isElectric) {
+        carState.exhaustTemp = 0;
+        carState.exhaustFlame = 0;
+        carState.flameHoldTimer = 0;
+      } else {
+        const continuousBoostFlame =
+          (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.78 && rpmNorm > 0.72
+            ? 0.68 + Math.sin(elapsed * 42) * 0.18
+            : 0;
+        carState.exhaustFlame = Math.max(
+          continuousBoostFlame,
+          damp(carState.exhaustFlame, 0, 6.2, dt),
+        );
+      }
     }
     carState.prevThrottleInput = throttleInput;
 
@@ -2810,7 +2847,10 @@ export async function createOpenWorldActors(options: {
       speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
       rpm: Math.round(carState.rpm),
       gearLabel: carState.gearLabel,
-      maxGears: clamp(cachedEffSpecs.upgrade.gearCount || activeSpec.physics.gears || 8, 5, 8),
+      maxGears:
+        activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev'
+          ? 1
+          : clamp(cachedEffSpecs.upgrade.gearCount || activeSpec.physics.gears || 8, 5, 8),
       isFlipped: carState.isFlipped,
       wheelSteerRad: carState.wheelSteerRad,
       x: carState.x,

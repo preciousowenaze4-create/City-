@@ -2011,12 +2011,16 @@ export class OpenWorldEngine {
         const rate = targetRpm >= this.showroomRevRpm ? 13.5 : 4.2;
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
 
+        const isElectricCar = Boolean(
+          showroomSpec?.physics.isElectric || showroomSpec?.physics.engineProfile === 'polestar_4_ev',
+        );
         const hasShowroomPopExhaust =
-          eff.upgrade.exhaustTier >= 1 ||
-          eff.upgrade.exhaustBurble ||
-          eff.upgrade.exhaustShot ||
-          eff.upgrade.ecuStage >= 2 ||
-          eff.upgrade.engineId !== 'stock';
+          !isElectricCar &&
+          (eff.upgrade.exhaustTier >= 1 ||
+            eff.upgrade.exhaustBurble ||
+            eff.upgrade.exhaustShot ||
+            eff.upgrade.ecuStage >= 2 ||
+            eff.upgrade.engineId !== 'stock');
         if (
           atLimiter &&
           hasShowroomPopExhaust &&
