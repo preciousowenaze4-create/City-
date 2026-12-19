@@ -1973,18 +1973,30 @@ export async function createOpenWorldActors(options: {
 
     // 7. Subtle Local Squat/Dive/Roll Chassis Offset (terrain slope & tumbles live in bodyPitch/bodyRoll)
     const suspSoftness = clamp(mass / 1650, 0.85, 1.35) / Math.pow(stiffnessScale, 0.55);
+    const cogHeightNorm = clamp(((upg.cogHeight ?? 0.42) - 0.15) / 0.7, 0, 1);
+    const cogHeightPitchMul = 0.75 + cogHeightNorm * 0.85;
+    const cogRearBias = clamp((0.52 - frontStaticFrac) / 0.22, -0.8, 1.0);
+    const cogPitchMul = cogHeightPitchMul * (1 + Math.max(0, cogRearBias) * 0.55);
     const localDynamicsActive = !carState.airborne && !carState.isFlipped;
     const targetLocalPitch = localDynamicsActive
-      ? clamp(carState.lonAccelSmoothed * 0.0042 * suspSoftness, -0.055, 0.055)
+      ? clamp(
+          carState.lonAccelSmoothed * 0.0042 * suspSoftness * cogPitchMul,
+          -0.065,
+          0.085,
+        )
       : 0;
     const targetLocalRoll = localDynamicsActive
-      ? clamp(carState.latAccelSmoothed * 0.0052 * suspSoftness, -0.06, 0.06)
+      ? clamp(
+          carState.latAccelSmoothed * 0.0052 * suspSoftness * cogHeightPitchMul,
+          -0.068,
+          0.068,
+        )
       : 0;
     carState.chassisPitchVel +=
       ((targetLocalPitch - carState.chassisPitch) * (82 * stiffnessScale) -
         carState.chassisPitchVel * (9.5 * Math.sqrt(stiffnessScale))) *
       safeDt;
-    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.06, 0.06);
+    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.075, 0.095);
     carState.chassisRollVel +=
       ((targetLocalRoll - carState.chassisRoll) * (78 * stiffnessScale) -
         carState.chassisRollVel * (9.2 * Math.sqrt(stiffnessScale))) *

@@ -286,6 +286,7 @@ export class OpenWorldEngine {
   private showroomExhaustTipCount: number | null = null;
   private showroomRigCache = new Map<string, CachedShowroomRig>();
   private showroomBuildInFlight = new Map<string, Promise<CachedShowroomRig>>();
+  private sideThumbCache = new Map<string, string>();
   private pendingActiveVehicleSpec: GarageVehicleSpec | null = null;
   private bgPrewarmStarted = false;
   private showroomLoadSeq = 0;
@@ -3285,6 +3286,153 @@ export class OpenWorldEngine {
     });
     this.thumbInFlight.set(modelUrl, task);
     return task;
+  }
+
+  /**
+   * Captures a crisp transparent right-facing side profile of the currently mounted
+   * showroom car (preserving live paint, finish, wheels, tint, and vinyls) for the COG drag pad.
+   * Only runs on demand when opening the COG tab and caches per appearance signature.
+   */
+  public captureShowroomSideProfile(cacheKey: string): string | null {
+    if (this.disposed || this.isContextLost || !this.showroomGroup) return null;
+    const cached = this.sideThumbCache.get(cacheKey);
+    if (cached) return cached;
+
+    const w = 320;
+    const h = 136;
+    const group = this.showroomGroup;
+    group.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(group);
+    if (box.isEmpty()) return null;
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    // Car in upgrade bay faces world +Z (local -Z nose rotated by PI around Y).
+    // Camera on -X looking +X puts world +Z (nose) on the RIGHT and rear on the LEFT.
+    const cam = new THREE.PerspectiveCamera(18, w / h, 0.5, 45);
+    const halfTanY = Math.tan((cam.fov * 0.5 * Math.PI) / 180);
+    const halfTanX = halfTanY * cam.aspect;
+    const spanLen = Math.max(size.z, 3.2) * 1.12;
+    const spanH = Math.max(size.y, 1.15) * 1.28;
+    const dist = Math.max((spanLen * 0.5) / halfTanX, (spanH * 0.5) / halfTanY, 8.5);
+    cam.position.set(center.x - dist, center.y + size.y * 0.04, center.z);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(center.x, center.y - size.y * 0.02, center.z);
+    cam.updateMatrixWorld(true);
+
+    const rt = new THREE.WebGLRenderTarget(w, h, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: true,
+    });
+    const pixels = new Uint8Array(w * h * 4);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = w;
+    outCanvas.height = h;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) {
+      rt.dispose();
+      return null;
+    }
+
+    const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    for (let i = 0; i < this.scene.children.length; i++) {
+      const child = this.scene.children[i];
+      if (child === group) continue;
+      if ((child as THREE.Light).isLight) continue;
+      // Keep directional light target nodes untouched
+      if (child === this.upgradeBayKeyTarget) continue;
+      savedVis.push({ obj: child, vis: child.visible });
+      child.visible = false;
+    }
+
+    const chassisNode =
+      group.getObjectByName('ShowroomSprungChassis') ??
+      group.getObjectByName('VehicleSprungChassis');
+    const prevChassisRotX = chassisNode ? chassisNode.rotation.x : 0;
+    if (chassisNode) {
+      chassisNode.rotation.x = 0;
+      group.updateMatrixWorld(true);
+    }
+
+    const prevBg = this.scene.background;
+    const prevFog = this.scene.fog;
+    const prevEnvInt = this.scene.environmentIntensity;
+    const prevExposure = this.renderer.toneMappingExposure;
+    const prevRT = this.renderer.getRenderTarget();
+    const prevClearColor = new THREE.Color();
+    this.renderer.getClearColor(prevClearColor);
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    const prevAutoClear = this.renderer.autoClear;
+
+    try {
+      this.scene.background = null;
+      this.scene.fog = null;
+      this.scene.environmentIntensity = 1.15;
+      this.renderer.toneMappingExposure = 1.08;
+      this.renderer.setRenderTarget(rt);
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.scene, cam);
+      this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+    } catch {
+      return null;
+    } finally {
+      this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+      this.renderer.autoClear = prevAutoClear;
+      this.renderer.setRenderTarget(prevRT);
+      this.renderer.toneMappingExposure = prevExposure;
+      this.scene.environmentIntensity = prevEnvInt;
+      this.scene.background = prevBg;
+      this.scene.fog = prevFog;
+      if (chassisNode) {
+        chassisNode.rotation.x = prevChassisRotX;
+        group.updateMatrixWorld(true);
+      }
+      for (let i = 0; i < savedVis.length; i++) {
+        savedVis[i].obj.visible = savedVis[i].vis;
+      }
+      rt.dispose();
+    }
+
+    const lut = LINEAR_TO_SRGB_LUT;
+    const imgData = ctx.createImageData(w, h);
+    const dst = imgData.data;
+    const rowBytes = w * 4;
+    for (let y = 0; y < h; y++) {
+      const srcOffset = (h - 1 - y) * rowBytes;
+      const dstOffset = y * rowBytes;
+      for (let i = 0; i < rowBytes; i += 4) {
+        const a = pixels[srcOffset + i + 3];
+        if (a === 0) {
+          dst[dstOffset + i] = 0;
+          dst[dstOffset + i + 1] = 0;
+          dst[dstOffset + i + 2] = 0;
+          dst[dstOffset + i + 3] = 0;
+        } else if (a === 255) {
+          dst[dstOffset + i] = lut[pixels[srcOffset + i]];
+          dst[dstOffset + i + 1] = lut[pixels[srcOffset + i + 1]];
+          dst[dstOffset + i + 2] = lut[pixels[srcOffset + i + 2]];
+          dst[dstOffset + i + 3] = 255;
+        } else {
+          const invA = 255 / a;
+          dst[dstOffset + i] = lut[Math.min(255, Math.round(pixels[srcOffset + i] * invA))];
+          dst[dstOffset + i + 1] = lut[Math.min(255, Math.round(pixels[srcOffset + i + 1] * invA))];
+          dst[dstOffset + i + 2] = lut[Math.min(255, Math.round(pixels[srcOffset + i + 2] * invA))];
+          dst[dstOffset + i + 3] = a;
+        }
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    const dataUrl = outCanvas.toDataURL('image/png');
+    if (this.sideThumbCache.size > 16) {
+      const firstKey = this.sideThumbCache.keys().next().value;
+      if (firstKey) this.sideThumbCache.delete(firstKey);
+    }
+    this.sideThumbCache.set(cacheKey, dataUrl);
+    return dataUrl;
   }
 
   private async captureVehicleThumbnail(modelUrl: string): Promise<string | null> {

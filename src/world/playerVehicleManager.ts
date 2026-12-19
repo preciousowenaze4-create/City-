@@ -2562,57 +2562,20 @@ export function createVehicleTuningController(params: {
   engineBayGroup.add(turboGroup);
 
   let lastEngineBayKey = '';
-  const syncEngineBayVisuals = (engineId: EngineSwapId, turboTier: number, liftMeters: number) => {
-    const key = `${engineId}|${turboTier}|${liftMeters.toFixed(4)}`;
+  const syncEngineBayVisuals = (_engineId: EngineSwapId, _turboTier: number, _liftMeters: number) => {
+    const key = 'stock_bay_only';
     if (key === lastEngineBayKey) return;
     lastEngineBayKey = key;
 
-    const swapped = engineId !== 'stock';
+    // Always keep the vehicle's authentic engine bay visible when the bonnet opens.
+    // Engine upgrades still drive real sound profiles, HP/torque/RPM, turbo, and exhaust tuning.
     for (const m of engineOnlyMeshes) {
-      m.visible = !swapped;
+      m.visible = true;
     }
     for (let i = 0; i < engineEntries.length; i++) {
-      engineEntries[i].hideUniform.value = swapped ? 1 : 0;
+      engineEntries[i].hideUniform.value = 0;
     }
-    engineBayGroup.visible = swapped;
-    if (!swapped) return;
-
-    engineBayGroup.position.y = engineBayBaseY + liftMeters * 0.5;
-    const isInline = engineId === 'i4_20_turbo' || engineId === 'i6_25_twincam';
-    vBankGroup.visible = !isInline;
-    inlineGroup.visible = isInline;
-
-    hemiBlowerGroup.visible = engineId === 'v8_50_hemi';
-    superchargerGroup.visible = engineId === 'v6_38_supercharged';
-    itbGroup.visible = engineId === 'v10_50_racing';
-    modernPlenumGroup.visible =
-      engineId === 'v8_40_biturbo' ||
-      engineId === 'v6_30_twinturbo' ||
-      engineId === 'v10_52_exotic' ||
-      engineId === 'v12_60_twinturbo';
-    turboGroup.visible =
-      turboTier >= 1 ||
-      engineId === 'i4_20_turbo' ||
-      engineId === 'v6_30_twinturbo' ||
-      engineId === 'v8_40_biturbo' ||
-      engineId === 'v12_60_twinturbo';
-
-    if (engineId === 'v8_50_hemi') {
-      headCoverMat.color.setHex(0xb8380b);
-      stripeAccentMat.color.setHex(0xb91c1c);
-    } else if (engineId === 'v6_30_twinturbo' || engineId === 'i4_20_turbo') {
-      headCoverMat.color.setHex(0x991b1b);
-      stripeAccentMat.color.setHex(0xdc2626);
-    } else if (engineId === 'v10_52_exotic' || engineId === 'v12_60_twinturbo') {
-      headCoverMat.color.setHex(0xb48212);
-      stripeAccentMat.color.setHex(0xeab308);
-    } else if (engineId === 'v8_40_biturbo') {
-      headCoverMat.color.setHex(0x28303d);
-      stripeAccentMat.color.setHex(0xd94e14);
-    } else {
-      headCoverMat.color.setHex(0x7c8798);
-      stripeAccentMat.color.setHex(0xcbd5e1);
-    }
+    engineBayGroup.visible = false;
   };
 
   // 1C. 3D Curved Aggressive Aftermarket Exhaust Tailpipes (Exact tip count per car: 4 on BMW, 1 on Honda, N on custom GLBs)
@@ -3684,7 +3647,13 @@ export function createVehicleTuningController(params: {
       );
       const wheelSizeRake =
         ((currentUpgrade.wheelSizeFront || 1) - (currentUpgrade.wheelSizeRear || 1)) * 0.04;
-      return travelRake + wheelSizeRake;
+      // Shifting COG weight rearward (< 0.52) raises the nose (+X rotation lifts -Z front);
+      // shifting COG higher amplifies nose raise/weight bias noticeably.
+      const cogLong = typeof currentUpgrade.cogLongitudinal === 'number' ? currentUpgrade.cogLongitudinal : 0.52;
+      const cogH = typeof currentUpgrade.cogHeight === 'number' ? currentUpgrade.cogHeight : 0.42;
+      const heightBoost = 0.78 + Math.max(0, Math.min(1, (cogH - 0.15) / 0.7)) * 0.75;
+      const cogPitch = Math.max(-0.042, Math.min(0.068, (0.52 - cogLong) * 0.21 * heightBoost));
+      return travelRake + wheelSizeRake + cogPitch;
     },
     getCornerTuning: (label) => {
       const isFront = label === 'fl' || label === 'fr';

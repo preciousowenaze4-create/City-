@@ -249,6 +249,20 @@ export function getUpgradeBayCameraPreset(
         };
   }
 
+  if (normTab === 'cog') {
+    return portrait
+      ? {
+          label: 'Center of Gravity',
+          position: { x: -184.9, y: 1.28, z: 201.1 },
+          target: { x: -180.0, y: 0.52, z: 199.6 },
+        }
+      : {
+          label: 'Center of Gravity',
+          position: { x: -184.9, y: 1.22, z: 200.85 },
+          target: { x: -180.0, y: 0.52, z: 199.85 },
+        };
+  }
+
   return portrait
     ? {
         label: 'Upgrade Bay',

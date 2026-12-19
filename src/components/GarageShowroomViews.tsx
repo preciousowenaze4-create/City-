@@ -195,6 +195,62 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     return ownedCars.find((car) => car.id === inv.selectedOwnedId) ?? ownedCars[0];
   }, [ownedCars, inv.selectedOwnedId]);
 
+  const [cogSideThumb, setCogSideThumb] = useState<{ key: string; url: string } | null>(null);
+  const selectedCogAppearanceKey = useMemo(() => {
+    if (!selectedOwnedCar) return '';
+    const u = getEffectiveVehicleSpecs(selectedOwnedCar).upgrade;
+    return [
+      selectedOwnedCar.id,
+      selectedOwnedCar.modelUrl,
+      u.exteriorPaintHex,
+      u.exteriorFinish,
+      u.windowPaintHex,
+      u.wheelPaintHex,
+      u.wheelStyleId,
+      u.caliperPaintHex,
+      u.vinyls.length,
+    ].join('|');
+  }, [selectedOwnedCar, inv]);
+
+  useEffect(() => {
+    if (
+      mode !== 'car_upgrade' ||
+      carUpgradePhase !== 'ready' ||
+      activeUpgradeTab !== 'cog' ||
+      !selectedOwnedCar ||
+      !selectedCogAppearanceKey
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    let attempts = 0;
+
+    const capture = () => {
+      if (cancelled) return;
+      const engine = engineRef.current;
+      if (!engine) return;
+      const url = engine.captureShowroomSideProfile(selectedCogAppearanceKey);
+      if (url) {
+        setCogSideThumb({ key: selectedCogAppearanceKey, url });
+        return;
+      }
+      if (attempts < 8) {
+        attempts += 1;
+        retryTimer = window.setTimeout(capture, 150);
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(capture);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+    };
+  }, [mode, carUpgradePhase, activeUpgradeTab, selectedOwnedCar, selectedCogAppearanceKey, engineRef]);
+
   const displayedOwnedCars = useMemo(() => {
     if (rightTab === 'favorite') {
       return ownedCars.filter((car) => inv.favoriteIds.includes(car.id));
@@ -432,12 +488,12 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       if (!selectedOwnedCar || !cogBoxRef.current) return;
       const rect = cogBoxRef.current.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const normX = Math.max(0.12, Math.min(0.88, (clientX - rect.left) / rect.width));
-      const normY = Math.max(0.15, Math.min(0.85, (clientY - rect.top) / rect.height));
-      // Silhouette nose faces RIGHT: left drag biases rear (0.30), right drag biases front (0.70)
-      const cogLongitudinal = Number((0.30 + ((normX - 0.12) / 0.76) * 0.40).toFixed(2));
+      const normX = Math.max(0.1, Math.min(0.9, (clientX - rect.left) / rect.width));
+      const normY = Math.max(0.14, Math.min(0.86, (clientY - rect.top) / rect.height));
+      // Real car nose faces RIGHT: left drag pushes weight REAR (0.30, raises nose), right pushes FRONT (0.70)
+      const cogLongitudinal = Number((0.3 + ((normX - 0.1) / 0.8) * 0.4).toFixed(2));
       // Top is higher CG (0.85), bottom is lower CG (0.15)
-      const cogHeight = Number((0.85 - ((normY - 0.15) / 0.70) * 0.70).toFixed(2));
+      const cogHeight = Number((0.85 - ((normY - 0.14) / 0.72) * 0.7).toFixed(2));
       updateVehicleUpgrade(selectedOwnedCar.id, { cogLongitudinal, cogHeight });
     },
     [selectedOwnedCar],
@@ -907,7 +963,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
           }`}
         >
           {/* 1. LEFT CONTROLS — Fixed middle-left, zero overlap */}
-          {activeUpgradeTab !== 'tuning' && (
+          {activeUpgradeTab !== 'tuning' && activeUpgradeTab !== 'cog' && (
             <div
               className={`${
                 upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
@@ -1589,136 +1645,201 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 </div>
               )}
 
-              {/* COG (IMG_6298): CENTER OF GRAVITY (TOUCH&DRAG) + RESET */}
-              {activeUpgradeTab === 'cog' && (
-                <>
-                  <div className="pointer-events-auto fixed right-3 sm:right-6 bottom-24 sm:bottom-28 z-30 w-[236px] sm:w-[272px] rounded-sm border border-white/25 bg-slate-950/85 p-3 text-white shadow-2xl">
-                    <div className="flex items-start justify-between">
-                      <span className="w-4" />
-                      <div className="text-center leading-tight">
-                        <p className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider">
-                          CENTER OF GRAVITY:
-                        </p>
-                        <p className="font-display text-[11px] font-bold uppercase tracking-wider text-white/85">
-                          (TOUCH&amp;DRAG)
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveUpgradeTab(null)}
-                        aria-label="Close center of gravity"
-                        className="text-white/75 hover:text-white"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    {/* Touch & Drag Car Silhouette Area */}
-                    <div
-                      ref={cogBoxRef}
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        setDraggingCog(true);
-                        applyCogFromPointer(e.clientX, e.clientY);
-                      }}
-                      onPointerMove={(e) => {
-                        if (!draggingCog) return;
-                        applyCogFromPointer(e.clientX, e.clientY);
-                      }}
-                      onPointerUp={(e) => {
-                        if (draggingCog) {
-                          setDraggingCog(false);
-                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                            e.currentTarget.releasePointerCapture(e.pointerId);
-                          }
-                        }
-                      }}
-                      onPointerCancel={() => setDraggingCog(false)}
-                      className="relative mt-2 h-[96px] sm:h-[110px] w-full cursor-grab touch-none select-none active:cursor-grabbing"
-                    >
-                      {/* Clean white BMW coupe side silhouette */}
-                      <svg
-                        viewBox="0 0 240 100"
-                        fill="none"
-                        className="h-full w-full pointer-events-none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M22 66L24 52L34 45L60 30C78 21 106 20 132 25L168 38L206 44C215 46 220 53 220 62L216 70H194C194 59 185 51 174 51C163 51 154 59 154 70H86C86 59 77 51 66 51C55 51 46 59 46 70H26L22 66Z"
-                          fill="#ffffff"
-                        />
-                        <path
-                          d="M66 34L86 26H122L148 37H66V34Z"
-                          fill="#1e293b"
-                          opacity="0.35"
-                        />
-                        <circle cx="66" cy="70" r="15" stroke="#ffffff" strokeWidth="3.2" fill="#0f172a" />
-                        <circle cx="66" cy="70" r="7" stroke="#ffffff" strokeWidth="1.8" />
-                        <circle cx="174" cy="70" r="15" stroke="#ffffff" strokeWidth="3.2" fill="#0f172a" />
-                        <circle cx="174" cy="70" r="7" stroke="#ffffff" strokeWidth="1.8" />
-                      </svg>
-
-                      {/* Blue-ringed draggable CG dot */}
-                      {(() => {
-                        const dotLeftPct =
-                          (0.12 + ((upg.cogLongitudinal - 0.3) / 0.4) * 0.76) * 100;
-                        const dotTopPct =
-                          (0.85 - ((upg.cogHeight - 0.15) / 0.7) * 0.7) * 100;
-                        return (
-                          <div
-                            style={{
-                              left: `${Math.max(10, Math.min(90, dotLeftPct))}%`,
-                              top: `${Math.max(12, Math.min(86, dotTopPct))}%`,
-                            }}
-                            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-6 w-6 rounded-full border-[2.5px] border-[#0284c7] bg-slate-500/70 shadow-[0_0_8px_rgba(2,132,199,0.85)]"
-                          />
-                        );
-                      })()}
-                    </div>
-
-                    <div className="mt-1 flex items-center justify-between font-display text-[10px] font-bold uppercase text-white/85 tabular-nums">
-                      <span>
-                        F/R: {Math.round(upg.cogLongitudinal * 100)}% /{' '}
-                        {100 - Math.round(upg.cogLongitudinal * 100)}%
-                      </span>
-                      <span>CGH: {eff?.cgHeightM.toFixed(2)}M</span>
-                    </div>
-
-                    <div className="mt-2 grid grid-cols-3 gap-1">
-                      {(['TOURING', 'SPORT', 'SEMI-SLICK'] as TyreCompound[]).map((compound) => (
+              {/* COG: Compact dark-slate panel on left with real selected car side profile + working draw bars */}
+              {activeUpgradeTab === 'cog' && (() => {
+                const frontPct = Math.round(upg.cogLongitudinal * 100);
+                const rearPct = 100 - frontPct;
+                const heightPct = Math.round(upg.cogHeight * 100);
+                const heightBoost =
+                  0.78 + Math.max(0, Math.min(1, (upg.cogHeight - 0.15) / 0.7)) * 0.75;
+                // Negative CSS rotate raises RIGHT side (front nose) when weight shifts rearward (< 0.52)
+                const noseTiltDeg = Math.max(
+                  -6.5,
+                  Math.min(4.5, (0.52 - upg.cogLongitudinal) * -16 * heightBoost),
+                );
+                const carLiftPx = Math.max(-5, Math.min(3, (0.42 - upg.cogHeight) * 7));
+                const activeSideUrl =
+                  cogSideThumb?.key === selectedCogAppearanceKey ? cogSideThumb.url : null;
+                const dotLeftPct = (0.1 + ((upg.cogLongitudinal - 0.3) / 0.4) * 0.8) * 100;
+                const dotTopPct = (0.86 - ((upg.cogHeight - 0.15) / 0.7) * 0.72) * 100;
+                const stockFrontPct = Math.round(
+                  (selectedOwnedCar.physics.weightDistributionFront ?? 0.52) * 100,
+                );
+                return (
+                  <>
+                    <div className="pointer-events-auto fixed left-2.5 sm:left-4 bottom-[70px] sm:bottom-[84px] z-30 w-[208px] sm:w-[244px] rounded-[6px] border border-white/25 bg-[#141c26]/92 p-2 sm:p-2.5 text-white shadow-[0_12px_30px_rgba(0,0,0,0.72)]">
+                      <div className="flex items-center justify-between border-b border-white/15 pb-1">
+                        <div className="min-w-0 leading-none">
+                          <p className="font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-white">
+                            CENTER OF GRAVITY
+                          </p>
+                          <p className="mt-0.5 truncate font-display text-[8px] font-bold uppercase tracking-[0.08em] text-[#38bdf8]">
+                            {selectedOwnedCar.brand} {selectedOwnedCar.name}
+                          </p>
+                        </div>
                         <button
-                          key={compound}
                           type="button"
-                          onClick={() =>
-                            updateVehicleUpgrade(selectedOwnedCar.id, { tyreCompound: compound })
+                          onClick={() => setActiveUpgradeTab(null)}
+                          aria-label="Close center of gravity"
+                          className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-white/70 hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Real Selected Car Side-Profile Drag Pad */}
+                      <div
+                        ref={cogBoxRef}
+                        onPointerDown={(e) => {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          setDraggingCog(true);
+                          applyCogFromPointer(e.clientX, e.clientY);
+                        }}
+                        onPointerMove={(e) => {
+                          if (!draggingCog) return;
+                          applyCogFromPointer(e.clientX, e.clientY);
+                        }}
+                        onPointerUp={(e) => {
+                          if (draggingCog) {
+                            setDraggingCog(false);
+                            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                              e.currentTarget.releasePointerCapture(e.pointerId);
+                            }
                           }
-                          className={`rounded-sm border py-0.5 font-display text-[9px] font-extrabold uppercase ${
-                            upg.tyreCompound === compound
-                              ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                              : 'border-white/30 bg-white/10 text-white'
+                        }}
+                        onPointerCancel={() => setDraggingCog(false)}
+                        className="relative mt-1.5 h-[72px] sm:h-[84px] w-full cursor-grab overflow-hidden rounded-[4px] border border-white/15 bg-[#0b1017]/90 touch-none select-none active:cursor-grabbing"
+                      >
+                        {/* Subtle balance crosshair */}
+                        <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-white/10" />
+                        <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-white/10" />
+                        <div className="pointer-events-none absolute inset-x-2 bottom-1.5 h-px bg-white/20" />
+                        <span className="pointer-events-none absolute left-1.5 top-1 font-display text-[7px] font-bold uppercase tracking-wider text-white/40">
+                          REAR
+                        </span>
+                        <span className="pointer-events-none absolute right-1.5 top-1 font-display text-[7px] font-bold uppercase tracking-wider text-white/40">
+                          FRONT
+                        </span>
+
+                        {activeSideUrl ? (
+                          <img
+                            src={activeSideUrl}
+                            alt={`${selectedOwnedCar.brand} ${selectedOwnedCar.name} side profile`}
+                            draggable={false}
+                            style={{
+                              transform: `translateY(${carLiftPx}px) rotate(${noseTiltDeg.toFixed(2)}deg)`,
+                            }}
+                            className="pointer-events-none h-full w-full object-contain px-2 py-1 transition-transform duration-75 drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
+                          />
+                        ) : (
+                          <div className="pointer-events-none flex h-full w-full items-center justify-center text-white/35">
+                            <CarSideIcon className="h-7 w-14 opacity-50" />
+                          </div>
+                        )}
+
+                        {/* Draggable glowing CG dot */}
+                        <div
+                          style={{
+                            left: `${Math.max(9, Math.min(91, dotLeftPct))}%`,
+                            top: `${Math.max(13, Math.min(87, dotTopPct))}%`,
+                          }}
+                          className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 flex h-4.5 w-4.5 items-center justify-center rounded-full border-2 border-[#38bdf8] bg-[#0ea5e9]/35 shadow-[0_0_10px_rgba(56,189,248,0.9)] ${
+                            draggingCog ? 'scale-115' : ''
                           }`}
                         >
-                          {compound}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                        </div>
+                      </div>
 
-                  {/* Bottom-center white RESET button matching IMG_6298 */}
-                  <div className="pointer-events-none fixed inset-x-0 bottom-20 sm:bottom-24 z-30 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        resetVehicleUpgradeCategory(selectedOwnedCar, 'cog');
-                        setGarageNotice('Center of gravity reset (52% / 48%)');
-                      }}
-                      className="pointer-events-auto min-w-[132px] rounded-sm border-2 border-[#135b8d] bg-white px-7 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
-                    >
-                      RESET
-                    </button>
-                  </div>
-                </>
-              )}
+                      {/* Working Horizontal & Vertical Draw Bars */}
+                      <div className="mt-2 space-y-1.5">
+                        <div>
+                          <div className="mb-0.5 flex items-center justify-between font-display text-[8.5px] font-bold uppercase tracking-wide text-white/80 tabular-nums">
+                            <span>REAR {rearPct}%</span>
+                            <span className="text-[#38bdf8]">WEIGHT</span>
+                            <span>FRONT {frontPct}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={30}
+                            max={70}
+                            step={1}
+                            value={frontPct}
+                            aria-label="Weight balance rear to front"
+                            onChange={(e) => {
+                              const nextFront = Number(e.target.value) / 100;
+                              updateVehicleUpgrade(selectedOwnedCar.id, {
+                                cogLongitudinal: Number(nextFront.toFixed(2)),
+                              });
+                            }}
+                            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[#38bdf8]"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="mb-0.5 flex items-center justify-between font-display text-[8.5px] font-bold uppercase tracking-wide text-white/80 tabular-nums">
+                            <span>LOW</span>
+                            <span className="text-[#fbbf24]">
+                              CGH {eff?.cgHeightM.toFixed(2)}M
+                            </span>
+                            <span>HIGH</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={15}
+                            max={85}
+                            step={1}
+                            value={heightPct}
+                            aria-label="Center of gravity height low to high"
+                            onChange={(e) => {
+                              const nextHeight = Number(e.target.value) / 100;
+                              updateVehicleUpgrade(selectedOwnedCar.id, {
+                                cogHeight: Number(nextHeight.toFixed(2)),
+                              });
+                            }}
+                            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[#fbbf24]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-2 grid grid-cols-3 gap-1">
+                        {(['TOURING', 'SPORT', 'SEMI-SLICK'] as TyreCompound[]).map((compound) => (
+                          <button
+                            key={compound}
+                            type="button"
+                            onClick={() =>
+                              updateVehicleUpgrade(selectedOwnedCar.id, { tyreCompound: compound })
+                            }
+                            className={`rounded-[3px] border py-0.5 font-display text-[8.5px] font-extrabold uppercase tracking-wide transition-colors ${
+                              upg.tyreCompound === compound
+                                ? 'border-[#38bdf8] bg-[#135b8d] text-white'
+                                : 'border-white/20 bg-white/5 text-white/80 hover:bg-white/10'
+                            }`}
+                          >
+                            {compound}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Compact bottom-center RESET button clear of both side panels */}
+                    <div className="pointer-events-none fixed inset-x-0 bottom-[70px] sm:bottom-[84px] z-30 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetVehicleUpgradeCategory(selectedOwnedCar, 'cog');
+                          setGarageNotice(
+                            `Center of gravity reset (${stockFrontPct}% / ${100 - stockFrontPct}%)`,
+                          );
+                        }}
+                        className="pointer-events-auto min-w-[104px] rounded-[4px] border-2 border-[#135b8d] bg-white px-5 py-1 font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95 active:scale-95"
+                      >
+                        RESET
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
             </>
           )}
 
