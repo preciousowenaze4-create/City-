@@ -1067,8 +1067,8 @@ export class OpenWorldEngine {
       eff.gears || spec.physics.gears || 6,
     );
     carAudioEngine.setProfile(
-      spec.physics.engineProfile,
-      spec.physics.audioClips,
+      eff.swapSoundProfile,
+      eff.swapAudioClips,
       {
         idleRpm: spec.physics.idleRpm,
         redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
@@ -1817,8 +1817,8 @@ export class OpenWorldEngine {
     this.showroomTuning.applyUpgrade(upg);
 
     carAudioEngine.setProfile(
-      targetSpec.physics.engineProfile,
-      targetSpec.physics.audioClips,
+      eff.swapSoundProfile,
+      eff.swapAudioClips,
       {
         idleRpm: targetSpec.physics.idleRpm,
         redlineRpm: eff.maxRpm || targetSpec.physics.redlineRpm,
@@ -2444,8 +2444,8 @@ export class OpenWorldEngine {
     if (previewSpec) {
       const eff = getEffectiveVehicleSpecs(previewSpec);
       carAudioEngine.setProfile(
-        previewSpec.physics.engineProfile,
-        previewSpec.physics.audioClips,
+        eff.swapSoundProfile,
+        eff.swapAudioClips,
         {
           idleRpm: previewSpec.physics.idleRpm,
           redlineRpm: eff.maxRpm || previewSpec.physics.redlineRpm,
@@ -2641,6 +2641,7 @@ export class OpenWorldEngine {
         paintBoundsSize: extMatSet.paintBoundsSize,
         exhaustTips: exhaustRig.exhaustTips,
         onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
+        vehicleSpec: showroomSpecForExhaust ?? null,
       });
 
       // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper

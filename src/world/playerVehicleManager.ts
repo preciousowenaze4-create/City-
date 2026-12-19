@@ -5,6 +5,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   DEFAULT_TRAVEL_M,
+  getEngineUpgradeItemForVehicle,
+  type EngineLayoutShape,
   type EngineSwapId,
   type GarageVehicleSpec,
   type TyreCompound,
@@ -263,6 +265,8 @@ export interface PlayerVehicleInstance {
   setDoorsOpen: (open: boolean) => void;
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
+  setAeroWingDeployed?: (deployed: boolean) => void;
+  setRoofOpen?: (open: boolean) => void;
   setDamageVisual: (damage01: number) => void;
   applyImpactDeformation: (localPoint: THREE.Vector3, localDir: THREE.Vector3, intensity01: number) => void;
   resetDeformation: () => void;
@@ -800,6 +804,11 @@ export interface RiggedVehicleParts {
   hoodAngleSign: number;
   trunkBone: THREE.Object3D | null;
   trunkBaseQuat: THREE.Quaternion | null;
+  wingBone: THREE.Object3D | null;
+  wingBasePos: THREE.Vector3 | null;
+  wingBaseQuat: THREE.Quaternion | null;
+  roofBone: THREE.Object3D | null;
+  roofBaseScale: THREE.Vector3 | null;
 }
 
 /**
@@ -1385,15 +1394,27 @@ export function rigVehicleWheelsAndParts(
 
   const extraDoors: ArticulatedDoorUnit[] = [];
   if (!doorLeftBone && !doorRightBone) {
-    const doorDefs: Array<{ pat: RegExp; openAngle: number }> = [
-      { pat: /^Door_FrontLeft$/i, openAngle: -1.05 },
-      { pat: /^Door_RearLeft$/i, openAngle: -0.96 },
-      { pat: /^Door_FrontRight$/i, openAngle: 1.05 },
-      { pat: /^Door_RearRight$/i, openAngle: 0.96 },
+    const doorDefs: Array<{ pat: RegExp; openAngle: number; sideHint: -1 | 1 }> = [
+      { pat: /^Door_FrontLeft$/i, openAngle: -1.05, sideHint: -1 },
+      { pat: /^Door_RearLeft$/i, openAngle: -0.96, sideHint: -1 },
+      { pat: /^Door_FrontRight$/i, openAngle: 1.05, sideHint: 1 },
+      { pat: /^Door_RearRight$/i, openAngle: 0.96, sideHint: 1 },
+      // Polestar 4 2026 door dummy pivots
+      { pat: /^Dummy_Front_Left/i, openAngle: -0.98, sideHint: -1 },
+      { pat: /^Dummy_Rear_Left/i, openAngle: -0.90, sideHint: -1 },
+      { pat: /^Dummy_Front_Right/i, openAngle: 0.98, sideHint: 1 },
+      { pat: /^Dummy_Rear_Right/i, openAngle: 0.90, sideHint: 1 },
+      // Generic custom uploaded GLBs
+      { pat: /^(door_fl|fl_door|door_front_left|front_left_door|left_door|driver_door)$/i, openAngle: -1.0, sideHint: -1 },
+      { pat: /^(door_fr|fr_door|door_front_right|front_right_door|right_door|passenger_door)$/i, openAngle: 1.0, sideHint: 1 },
+      { pat: /^(door_rl|rl_door|door_rear_left|rear_left_door)$/i, openAngle: -0.92, sideHint: -1 },
+      { pat: /^(door_rr|rr_door|door_rear_right|rear_right_door)$/i, openAngle: 0.92, sideHint: 1 },
     ];
+    const seenDoorObjs = new Set<THREE.Object3D>();
     for (const dd of doorDefs) {
       const doorObj = findNodeMatching(model, dd.pat);
-      if (!doorObj) continue;
+      if (!doorObj || seenDoorObjs.has(doorObj)) continue;
+      seenDoorObjs.add(doorObj);
       const dInv = doorObj.matrixWorld.clone().invert();
       const dO = new THREE.Vector3(0, 0, 0).applyMatrix4(dInv);
       const dU = new THREE.Vector3(0, 1, 0).applyMatrix4(dInv);
@@ -1413,8 +1434,8 @@ export function rigVehicleWheelsAndParts(
   let hoodAngleSign = -1;
 
   if (!hoodBone) {
-    const bonnetNode = findNodeMatching(model, /^bonnet/i);
-    if (bonnetNode && bonnetNode.parent) {
+    const bonnetNode = findNodeMatching(model, /^(bonnet|hood|frunk)(_.*)?$/i);
+    if (bonnetNode && bonnetNode.parent && !/hood_rock|hood_rod|hood_piston/i.test(bonnetNode.name || '')) {
       root.updateMatrixWorld(true);
       const bBox = new THREE.Box3().setFromObject(bonnetNode);
       if (!bBox.isEmpty()) {
@@ -1445,8 +1466,18 @@ export function rigVehicleWheelsAndParts(
     }
   }
 
-  const trunkBone = findNodeMatching(model, /^Animate_Trunk_Hinge_1/i);
+  const trunkBone =
+    findNodeMatching(model, /^Animate_Trunk_Hinge_1/i) ??
+    findNodeMatching(model, /^BootDoor_dummy006/i) ??
+    findNodeMatching(model, /^(trunk|boot|tailgate)(_hinge|_door)?$/i);
   const trunkBaseQuat = trunkBone?.quaternion.clone() ?? null;
+
+  const wingBone = findNodeMatching(model, /(active_spoiler|aero_wing|rear_wing|spoiler_blade)/i);
+  const wingBasePos = wingBone?.position.clone() ?? null;
+  const wingBaseQuat = wingBone?.quaternion.clone() ?? null;
+
+  const roofBone = findNodeMatching(model, /(convertible_roof|soft_top|roof_open|hardtop_roof)/i);
+  const roofBaseScale = roofBone?.scale.clone() ?? null;
 
   return {
     wheels,
@@ -1470,6 +1501,11 @@ export function rigVehicleWheelsAndParts(
     hoodAngleSign,
     trunkBone,
     trunkBaseQuat,
+    wingBone,
+    wingBasePos,
+    wingBaseQuat,
+    roofBone,
+    roofBaseScale,
   };
 }
 
@@ -1490,10 +1526,15 @@ export interface VehicleLightsController {
  * and Honda Civic Type R (FD2) discrete `Light_*` scale-toggled emissive nodes.
  */
 export function setupVehicleLightsController(root: THREE.Object3D): VehicleLightsController {
+  root.updateMatrixWorld(true);
+  const carRootInv = root.matrixWorld.clone().invert();
+  const rootInvUniform = { value: carRootInv };
   const frontLightUniform = { value: new THREE.Color(0x000000) };
   const rearLightUniform = { value: new THREE.Color(0x000000) };
   const leftTurnUniform = { value: 0 };
   const rightTurnUniform = { value: 0 };
+  const polestarHeadUniform = { value: new THREE.Color(0x000000) };
+  const polestarRearUniform = { value: new THREE.Color(0x000000) };
 
   const frontLightMats: THREE.MeshStandardMaterial[] = [];
   const trunkRearMats: THREE.MeshStandardMaterial[] = [];
@@ -1501,6 +1542,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
   const tailGlassMats: THREE.MeshStandardMaterial[] = [];
   const leftTurnMats: THREE.MeshStandardMaterial[] = [];
   const rightTurnMats: THREE.MeshStandardMaterial[] = [];
+  const reverseLightMats: THREE.MeshStandardMaterial[] = [];
 
   const hondaHeadNodes: THREE.Object3D[] = [];
   const hondaHeadMats: THREE.MeshStandardMaterial[] = [];
@@ -1512,9 +1554,10 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
   const hondaRightTurnNodes: THREE.Object3D[] = [];
   const hondaTurnMats: THREE.MeshStandardMaterial[] = [];
 
-  const polestarHeadMats: THREE.MeshStandardMaterial[] = [];
-  const polestarRearMats: THREE.MeshStandardMaterial[] = [];
   const polestarSideLightMats: THREE.MeshStandardMaterial[] = [];
+  const polestarHeadFallbackMats: THREE.MeshStandardMaterial[] = [];
+  const polestarRearFallbackMats: THREE.MeshStandardMaterial[] = [];
+  const polestarSplitMatCache = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
 
   const pushUniqueMat = (
     list: THREE.MeshStandardMaterial[],
@@ -1525,6 +1568,56 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       mat.emissiveMap = mat.map;
     }
     if (!list.includes(mat)) list.push(mat);
+  };
+
+  // Wraps any front or rear light material with root-space X side-splitting so Left/Right/Hazard
+  // blink amber natively inside the car's REAL light assemblies (no fake boxes/spheres).
+  const getSplitRootXLightMat = (
+    std: THREE.MeshStandardMaterial,
+    zone: 'front' | 'rear',
+  ): THREE.MeshStandardMaterial => {
+    const cached = polestarSplitMatCache.get(std);
+    if (cached) return cached;
+    const splitMat = std.clone();
+    splitMat.emissive.setHex(0xffffff);
+    splitMat.emissiveIntensity = 1.0;
+    const isFront = zone === 'front';
+    splitMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCarRootInv = rootInvUniform;
+      shader.uniforms.uZoneGlow = isFront ? polestarHeadUniform : polestarRearUniform;
+      shader.uniforms.uLeftTurn = leftTurnUniform;
+      shader.uniforms.uRightTurn = rightTurnUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform mat4 uCarRootInv;\nvarying float vRootCarX;\nvarying float vRootCarZ;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvec4 _rcp = uCarRootInv * modelMatrix * vec4(transformed, 1.0);\nvRootCarX = _rcp.x;\nvRootCarZ = _rcp.z;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying float vRootCarX;\nvarying float vRootCarZ;\nuniform vec3 uZoneGlow;\nuniform float uLeftTurn;\nuniform float uRightTurn;',
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#ifdef USE_EMISSIVEMAP
+            vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+            totalEmissiveRadiance *= max(emissiveColor.rgb, vec3(0.45));
+          #endif
+          float _outerMask = smoothstep(0.36, 0.56, abs(vRootCarX));
+          float _turnAmt = vRootCarX < -0.32 ? uLeftTurn : (vRootCarX > 0.32 ? uRightTurn : 0.0);
+          float _turnOn = _turnAmt * _outerMask;
+          vec3 _baseCol = uZoneGlow * (1.0 - 0.85 * _turnOn);
+          vec3 _amberCol = vec3(4.2, 1.75, 0.06) * _turnOn;
+          totalEmissiveRadiance = _baseCol + _amberCol;`,
+        );
+    };
+    splitMat.customProgramCacheKey = () => `car_rootx_light_split_${zone}_v1`;
+    polestarSplitMatCache.set(std, splitMat);
+    return splitMat;
   };
 
   root.traverse((obj) => {
@@ -1545,7 +1638,15 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
     if (isHondaTurnRightNode) hondaRightTurnNodes.push(obj);
 
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.visible) return;
+    if (!mesh.isMesh) return;
+    const isAnyHondaLight =
+      isHondaHeadNode ||
+      isHondaBrakeNode ||
+      isHondaReverseNode ||
+      isHondaTurnLeftNode ||
+      isHondaTurnRightNode;
+    if (!mesh.visible && !isAnyHondaLight) return;
+
     const box = new THREE.Box3().setFromObject(mesh);
     const centerX = box.isEmpty() ? 0 : (box.min.x + box.max.x) * 0.5;
     const centerZ = box.isEmpty() ? 0 : (box.min.z + box.max.z) * 0.5;
@@ -1576,13 +1677,13 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         continue;
       }
 
-      // Polestar 4 discrete front lights, rear/brake lightbar & side/door ambient lights
-      const isPolestarDoorLight = /^doorlights\d+/i.test(rawName);
+      // Polestar 4 discrete front Dual-Blade lights, rear full-width lightbar & side/door ambient lights
+      const isPolestarDoorLight = /^doorlights\d+/i.test(rawName) || /mirrorlight|sidelight|doorlight/.test(nodeName);
       const isPolestarHeadGlow =
         matName === 'whiteglowfx' ||
-        matName === 'whitetaillightglassemissive' ||
-        /^headlightglow/i.test(rawName) ||
-        matName === 'clearglassglowfx_friendly';
+        matName === 'clearglassglowfx_friendly' ||
+        /^headlightglow/i.test(rawName);
+      const isPolestarRearWhite = matName === 'whitetaillightglassemissive';
       const isPolestarRearGlow =
         matName === 'polestar_rendermaterial_redlight' ||
         matName === 'material_166__tinted' ||
@@ -1590,20 +1691,47 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName === 'redbumpplasticlightcase' ||
         /^rearlightglows/i.test(rawName) ||
         /^rearredreflectivebreaklight/i.test(rawName);
+
       if (isPolestarDoorLight) {
         pushUniqueMat(polestarSideLightMats, std);
         continue;
       }
       if (isPolestarHeadGlow) {
-        pushUniqueMat(polestarHeadMats, std);
+        const splitMat = getSplitRootXLightMat(std, 'front');
+        if (Array.isArray(mesh.material)) {
+          mesh.material[idx] = splitMat;
+        } else {
+          mesh.material = splitMat;
+        }
+        continue;
+      }
+      if (isPolestarRearWhite) {
+        pushUniqueMat(reverseLightMats, std);
+        pushUniqueMat(polestarHeadFallbackMats, std);
         continue;
       }
       if (isPolestarRearGlow) {
-        pushUniqueMat(polestarRearMats, std);
+        const splitMat = getSplitRootXLightMat(std, 'rear');
+        if (Array.isArray(mesh.material)) {
+          mesh.material[idx] = splitMat;
+        } else {
+          mesh.material = splitMat;
+        }
+        pushUniqueMat(polestarRearFallbackMats, std);
         continue;
       }
 
-      if (matName === 'signallight' || matName === 'amber') {
+      // Generic custom GLB turn signal / blinker / amber materials
+      if (
+        matName === 'signallight' ||
+        matName === 'amber' ||
+        matName.includes('blinker') ||
+        matName.includes('indicator') ||
+        matName.includes('turn_signal') ||
+        nodeName.includes('blinker') ||
+        nodeName.includes('turn_signal') ||
+        nodeName.includes('indicator_')
+      ) {
         if (spanX > 0.6) {
           const splitSigMat = std.clone();
           if (splitSigMat.map && !splitSigMat.emissiveMap) {
@@ -1612,16 +1740,17 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
           splitSigMat.emissive.setHex(0xffffff);
           splitSigMat.emissiveIntensity = 1.0;
           splitSigMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uCarRootInv = rootInvUniform;
             shader.uniforms.uLeftTurn = leftTurnUniform;
             shader.uniforms.uRightTurn = rightTurnUniform;
             shader.vertexShader = shader.vertexShader
               .replace(
                 '#include <common>',
-                '#include <common>\nvarying float vSigCarX;',
+                '#include <common>\nuniform mat4 uCarRootInv;\nvarying float vSigCarX;',
               )
               .replace(
                 '#include <begin_vertex>',
-                '#include <begin_vertex>\nvSigCarX = position.x;',
+                '#include <begin_vertex>\nvec4 _scp = uCarRootInv * modelMatrix * vec4(transformed, 1.0);\nvSigCarX = _scp.x;',
               );
             shader.fragmentShader = shader.fragmentShader
               .replace(
@@ -1632,13 +1761,13 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
                 '#include <emissivemap_fragment>',
                 `#ifdef USE_EMISSIVEMAP
                   vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
-                  totalEmissiveRadiance *= emissiveColor.rgb;
+                  totalEmissiveRadiance *= max(emissiveColor.rgb, vec3(0.45));
                 #endif
-                float sigActive = vSigCarX > 0.2 ? uLeftTurn : (vSigCarX < -0.2 ? uRightTurn : 0.0);
-                totalEmissiveRadiance = vec3(3.8, 1.75, 0.08) * sigActive;`,
+                float sigActive = vSigCarX < -0.2 ? uLeftTurn : (vSigCarX > 0.2 ? uRightTurn : 0.0);
+                totalEmissiveRadiance = vec3(4.2, 1.75, 0.06) * sigActive;`,
               );
           };
-          splitSigMat.customProgramCacheKey = () => 'car_signal_split_x_v1';
+          splitSigMat.customProgramCacheKey = () => 'car_signal_split_rootx_v2';
           if (Array.isArray(mesh.material)) {
             mesh.material[idx] = splitSigMat;
           } else {
@@ -1699,16 +1828,16 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
                 '#include <emissivemap_fragment>',
                 `#ifdef USE_EMISSIVEMAP
                   vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
-                  totalEmissiveRadiance *= emissiveColor.rgb;
+                  totalEmissiveRadiance *= max(emissiveColor.rgb, vec3(0.42));
                 #endif
                 vec3 zoneGlow = vLightCarZ > 0.45 ? uFrontLightGlow : (vLightCarZ < -0.45 ? uRearLightGlow : vec3(0.0));
-                float isOuterEdge = step(0.55, abs(vLightCarX));
-                float turnSide = vLightCarX > 0.55 ? uLeftTurn : (vLightCarX < -0.55 ? uRightTurn : 0.0);
-                vec3 turnGlow = vec3(3.6, 1.55, 0.08) * (turnSide * isOuterEdge);
+                float isOuterEdge = step(0.50, abs(vLightCarX));
+                float turnSide = vLightCarX > 0.50 ? uLeftTurn : (vLightCarX < -0.50 ? uRightTurn : 0.0);
+                vec3 turnGlow = vec3(4.2, 1.75, 0.06) * (turnSide * isOuterEdge);
                 totalEmissiveRadiance = totalEmissiveRadiance * zoneGlow + turnGlow;`,
               );
           };
-          splitMat.customProgramCacheKey = () => 'bmw_lighta_split_v2';
+          splitMat.customProgramCacheKey = () => 'bmw_lighta_split_v3';
           if (Array.isArray(mesh.material)) {
             mesh.material[idx] = splitMat;
           } else {
@@ -1721,14 +1850,26 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName.includes('material_23') ||
         matName === 'light_glass' ||
         matName === 'headlight' ||
+        matName === 'headlamp' ||
+        matName === 'drl' ||
         matName === 'lens' ||
         nodeName.includes('headlight') ||
+        nodeName.includes('headlamp') ||
+        nodeName.includes('drl') ||
         nodeName.includes('chassislight')
       ) {
         pushUniqueMat(frontLightMats, std, true);
-      } else if (matName === 'glassred' || matName === 'brakelight' || matName === 'tail' || matName.includes('emiss_g')) {
+      } else if (matName.includes('reverse') || nodeName.includes('reverse_light')) {
+        pushUniqueMat(reverseLightMats, std, true);
+      } else if (
+        matName === 'glassred' ||
+        matName === 'brakelight' ||
+        matName === 'tail' ||
+        matName === 'taillamp' ||
+        matName.includes('emiss_g')
+      ) {
         pushUniqueMat(brakeLightMats, std);
-      } else if (matName.includes('light_glass1') || nodeName.includes('taillight')) {
+      } else if (matName.includes('light_glass1') || nodeName.includes('taillight') || nodeName.includes('taillamp')) {
         pushUniqueMat(tailGlassMats, std);
       }
     }
@@ -1744,42 +1885,58 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       leftSignalBlink,
       rightSignalBlink,
     ) => {
-      const headlightsOn = lowBeam || highBeam;
-      const frontMult = highBeam ? 6.5 : lowBeam ? 4.0 : engineRunning ? 1.4 : 0;
-      frontLightUniform.value.setHex(frontMult > 0 ? 0xfff8eb : 0x000000).multiplyScalar(frontMult);
+      // Keep root inverse fresh when the car moves/rotates in the world!
+      root.updateMatrixWorld();
+      rootInvUniform.value.copy(root.matrixWorld).invert();
 
-      const rearMult = braking ? 4.8 : reversing ? 3.2 : headlightsOn ? 2.2 : engineRunning ? 1.1 : 0;
+      const headlightsOn = lowBeam || highBeam;
+      const frontMult = highBeam ? 6.8 : lowBeam ? 4.4 : engineRunning ? 1.5 : 0;
+      frontLightUniform.value.setHex(frontMult > 0 ? 0xfff8eb : 0x000000).multiplyScalar(frontMult);
+      polestarHeadUniform.value
+        .setHex(frontMult > 0 ? 0xf8fbff : 0x000000)
+        .multiplyScalar(highBeam ? 6.2 : lowBeam ? 4.2 : engineRunning ? 1.8 : 0);
+
+      const rearMult = braking ? 5.2 : reversing ? 3.4 : headlightsOn ? 2.4 : engineRunning ? 1.15 : 0;
       const rearHex = reversing && !braking ? 0xf8fafc : 0xff1a1a;
       rearLightUniform.value.setHex(rearMult > 0 ? rearHex : 0x000000).multiplyScalar(rearMult);
+
+      const psRearOn = braking || headlightsOn || engineRunning;
+      polestarRearUniform.value
+        .setHex(psRearOn ? 0xff1616 : 0x1a0000)
+        .multiplyScalar(braking ? 5.8 : headlightsOn ? 2.8 : engineRunning ? 1.35 : 0.15);
 
       leftTurnUniform.value = leftSignalBlink ? 1 : 0;
       rightTurnUniform.value = rightSignalBlink ? 1 : 0;
 
       for (const mat of leftTurnMats) {
         mat.emissive.setHex(leftSignalBlink ? 0xff9500 : 0x000000);
-        mat.emissiveIntensity = leftSignalBlink ? 4.2 : 0;
+        mat.emissiveIntensity = leftSignalBlink ? 4.8 : 0;
       }
       for (const mat of rightTurnMats) {
         mat.emissive.setHex(rightSignalBlink ? 0xff9500 : 0x000000);
-        mat.emissiveIntensity = rightSignalBlink ? 4.2 : 0;
+        mat.emissiveIntensity = rightSignalBlink ? 4.8 : 0;
       }
       for (const mat of frontLightMats) {
         mat.emissive.setHex(frontMult > 0 ? 0xfff8eb : 0x000000);
         mat.emissiveIntensity = frontMult;
       }
+      for (const mat of reverseLightMats) {
+        mat.emissive.setHex(reversing ? 0xf8fafc : headlightsOn ? 0xfff1f2 : 0x000000);
+        mat.emissiveIntensity = reversing ? 4.6 : headlightsOn ? 0.55 : 0;
+      }
       for (const mat of trunkRearMats) {
         mat.emissive.setHex(
-          reversing ? 0xf8fafc : headlightsOn || engineRunning ? 0xff1e1e : 0x000000,
+          reversing ? 0xf8fafc : braking ? 0xff1212 : headlightsOn || engineRunning ? 0xff1e1e : 0x000000,
         );
-        mat.emissiveIntensity = reversing ? 3.2 : headlightsOn ? 1.8 : engineRunning ? 0.8 : 0;
+        mat.emissiveIntensity = reversing ? 3.8 : braking ? 4.8 : headlightsOn ? 2.0 : engineRunning ? 0.9 : 0;
       }
       for (const mat of tailGlassMats) {
         mat.emissive.setHex(headlightsOn || braking || engineRunning ? 0xdc2626 : 0x000000);
-        mat.emissiveIntensity = braking ? 3.8 : headlightsOn ? 1.9 : engineRunning ? 0.9 : 0;
+        mat.emissiveIntensity = braking ? 4.2 : headlightsOn ? 2.1 : engineRunning ? 0.95 : 0;
       }
       for (const mat of brakeLightMats) {
         mat.emissive.setHex(braking || headlightsOn || engineRunning ? 0xff1a1a : 0x1a0000);
-        mat.emissiveIntensity = braking ? 5.2 : headlightsOn ? 2.2 : engineRunning ? 1.0 : 0.15;
+        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : engineRunning ? 1.1 : 0.15;
       }
 
       // Honda Civic Type R discrete Light_* meshes
@@ -1790,7 +1947,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
       for (const mat of hondaHeadMats) {
         mat.emissive.setHex(hondaHeadOn ? 0xfff8eb : 0x000000);
-        mat.emissiveIntensity = highBeam ? 5.4 : lowBeam ? 3.6 : engineRunning ? 1.5 : 0;
+        mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 4.0 : engineRunning ? 1.6 : 0;
       }
       const hondaBrakeOn = braking || headlightsOn || engineRunning;
       for (const n of hondaBrakeNodes) {
@@ -1799,7 +1956,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
       for (const mat of hondaBrakeMats) {
         mat.emissive.setHex(hondaBrakeOn ? 0xff1a1a : 0x000000);
-        mat.emissiveIntensity = braking ? 5.2 : headlightsOn ? 2.2 : engineRunning ? 1.1 : 0;
+        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : engineRunning ? 1.15 : 0;
       }
       for (const n of hondaReverseNodes) {
         n.visible = reversing;
@@ -1807,7 +1964,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
       for (const mat of hondaReverseMats) {
         mat.emissive.setHex(reversing ? 0xf8fafc : 0x000000);
-        mat.emissiveIntensity = reversing ? 4.4 : 0;
+        mat.emissiveIntensity = reversing ? 4.8 : 0;
       }
       for (const n of hondaLeftTurnNodes) {
         n.visible = leftSignalBlink;
@@ -1820,23 +1977,24 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       const anyHondaTurn = leftSignalBlink || rightSignalBlink;
       for (const mat of hondaTurnMats) {
         mat.emissive.setHex(anyHondaTurn ? 0xff9500 : 0x000000);
-        mat.emissiveIntensity = anyHondaTurn ? 4.6 : 0;
+        mat.emissiveIntensity = anyHondaTurn ? 5.0 : 0;
       }
 
-      // Polestar 4 front Dual-Blade DRL/headlights, rear full-width lightbar, and side/door lights
-      for (const mat of polestarHeadMats) {
-        mat.emissive.setHex(frontMult > 0 ? 0xf8fbff : 0x000000);
-        mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 3.8 : engineRunning ? 1.8 : 0;
+      // Polestar 4 side/door ambient lights & fallback non-split mats
+      for (const mat of polestarHeadFallbackMats) {
+        if (!reverseLightMats.includes(mat)) {
+          mat.emissive.setHex(frontMult > 0 ? 0xf8fbff : 0x000000);
+          mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 3.8 : engineRunning ? 1.8 : 0;
+        }
       }
-      for (const mat of polestarRearMats) {
-        const rearOn = braking || headlightsOn || engineRunning;
-        mat.emissive.setHex(rearOn ? 0xff1616 : 0x1a0000);
-        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.6 : engineRunning ? 1.3 : 0.15;
+      for (const mat of polestarRearFallbackMats) {
+        mat.emissive.setHex(psRearOn ? 0xff1616 : 0x1a0000);
+        mat.emissiveIntensity = braking ? 5.8 : headlightsOn ? 2.8 : engineRunning ? 1.35 : 0.15;
       }
       for (const mat of polestarSideLightMats) {
         const sideOn = headlightsOn || engineRunning;
         mat.emissive.setHex(sideOn ? 0xdbeafe : 0x000000);
-        mat.emissiveIntensity = highBeam ? 2.4 : lowBeam ? 1.9 : engineRunning ? 1.15 : 0;
+        mat.emissiveIntensity = highBeam ? 2.6 : lowBeam ? 2.0 : engineRunning ? 1.2 : 0;
       }
     },
   };
@@ -2125,6 +2283,7 @@ export function createVehicleTuningController(params: {
   tireRubberMats?: THREE.MeshStandardMaterial[];
   exhaustTips?: ExhaustPipeTip[];
   onExhaustExtensionChange?: (extensionZ: number) => void;
+  vehicleSpec?: GarageVehicleSpec | null;
 }): VehicleTuningController {
   const {
     root,
@@ -2141,6 +2300,7 @@ export function createVehicleTuningController(params: {
     tireRubberMats = [],
     exhaustTips = [],
     onExhaustExtensionChange,
+    vehicleSpec = null,
   } = params;
   root.updateMatrixWorld(true);
 
@@ -2412,9 +2572,55 @@ export function createVehicleTuningController(params: {
   }
   engineBayGroup.add(turboGroup);
 
+  // Sculpted Electric Drive Unit Rig (for EV Dual / Tri / Quad Motor swaps — ZERO fake pistons!)
+  const evDriveGroup = new THREE.Group();
+  const hvOrangeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.34, metalness: 0.35 }));
+  const evBasePlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.05, 0.48)), darkIronMat);
+  evBasePlate.position.set(0, 0.06, 0);
+  const evInverterBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.09, 0.24)), alloyMat);
+  evInverterBox.position.set(0, 0.16, 0.04);
+  evDriveGroup.add(evBasePlate, evInverterBox);
+  const evMotorDrums: THREE.Mesh[] = [];
+  const drumGeo = trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.22, 18));
+  drumGeo.rotateZ(Math.PI * 0.5);
+  const drumPositions: Array<[number, number, number]> = [
+    [-0.17, 0.11, -0.14],
+    [0.17, 0.11, -0.14],
+    [-0.17, 0.11, 0.18],
+    [0.17, 0.11, 0.18],
+  ];
+  for (let di = 0; di < drumPositions.length; di++) {
+    const drum = new THREE.Mesh(drumGeo, carbonCoverMat);
+    drum.position.set(...drumPositions[di]);
+    evDriveGroup.add(drum);
+    evMotorDrums.push(drum);
+  }
+  for (const sgn of [-1, 1]) {
+    const busBar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 8)), hvOrangeMat);
+    busBar.rotation.x = Math.PI * 0.5;
+    busBar.position.set(sgn * 0.11, 0.20, 0.0);
+    evDriveGroup.add(busBar);
+  }
+  engineBayGroup.add(evDriveGroup);
+
   let lastEngineBayKey = '';
   const syncEngineBayVisuals = (engineId: EngineSwapId, turboTier: number, liftMeters: number) => {
-    const key = `${engineId}|${turboTier}|${liftMeters.toFixed(4)}`;
+    const swapMeta = vehicleSpec ? getEngineUpgradeItemForVehicle(vehicleSpec, engineId) : null;
+    const layout: EngineLayoutShape =
+      swapMeta?.layout ??
+      (engineId === 'i4_20_turbo'
+        ? 'I4'
+        : engineId === 'i6_25_twincam'
+          ? 'I6'
+          : engineId === 'v6_30_twinturbo' || engineId === 'v6_38_supercharged'
+            ? 'V6'
+            : engineId === 'v10_50_racing' || engineId === 'v10_52_exotic'
+              ? 'V10'
+              : engineId === 'v12_60_twinturbo'
+                ? 'V12'
+                : 'V8');
+
+    const key = `${engineId}|${layout}|${turboTier}|${liftMeters.toFixed(4)}`;
     if (key === lastEngineBayKey) return;
     lastEngineBayKey = key;
 
@@ -2429,39 +2635,77 @@ export function createVehicleTuningController(params: {
     if (!swapped) return;
 
     engineBayGroup.position.y = engineBayBaseY + liftMeters * 0.5;
-    const isInline = engineId === 'i4_20_turbo' || engineId === 'i6_25_twincam';
-    vBankGroup.visible = !isInline;
-    inlineGroup.visible = isInline;
 
-    hemiBlowerGroup.visible = engineId === 'v8_50_hemi';
-    superchargerGroup.visible = engineId === 'v6_38_supercharged';
-    itbGroup.visible = engineId === 'v10_50_racing';
+    const isEvLayout = layout === 'EV_DUAL' || layout === 'EV_TRI' || layout === 'EV_QUAD';
+    const isInline = layout === 'I4' || layout === 'I6';
+
+    evDriveGroup.visible = isEvLayout;
+    vBankGroup.visible = !isEvLayout && !isInline;
+    inlineGroup.visible = !isEvLayout && isInline;
+    lowerBlock.visible = !isEvLayout;
+    valleyPlate.visible = !isEvLayout;
+    crankPulley.visible = !isEvLayout;
+    altPulley.visible = !isEvLayout;
+    waterPulley.visible = !isEvLayout;
+
+    // Scale block length visibly by exact cylinder count so I4, I6, V6, V8, V10, V12 each have a distinct 3D shape!
+    if (isInline) {
+      inlineGroup.scale.set(1, 1, layout === 'I6' ? 1.24 : 0.78);
+    } else if (!isEvLayout) {
+      const zScale =
+        layout === 'V6' ? 0.74 : layout === 'V8' ? 0.96 : layout === 'V10' ? 1.14 : 1.28;
+      vBankGroup.scale.set(layout === 'V6' ? 0.92 : 1.0, 1, zScale);
+    } else {
+      const motorCount = layout === 'EV_QUAD' ? 4 : layout === 'EV_TRI' ? 3 : 2;
+      for (let di = 0; di < evMotorDrums.length; di++) {
+        evMotorDrums[di].visible = di < motorCount;
+      }
+    }
+
+    hemiBlowerGroup.visible = !isEvLayout && engineId === 'v8_50_hemi' && layout === 'V8';
+    superchargerGroup.visible =
+      !isEvLayout && engineId === 'v6_38_supercharged' && (layout === 'V6' || layout === 'V8');
+    itbGroup.visible =
+      !isEvLayout &&
+      (engineId === 'v10_50_racing' || layout === 'V10');
     modernPlenumGroup.visible =
-      engineId === 'v8_40_biturbo' ||
-      engineId === 'v6_30_twinturbo' ||
-      engineId === 'v10_52_exotic' ||
-      engineId === 'v12_60_twinturbo';
+      !isEvLayout &&
+      !hemiBlowerGroup.visible &&
+      !superchargerGroup.visible &&
+      !itbGroup.visible &&
+      (layout === 'V12' || layout === 'V8' || (layout === 'I6' && engineId !== 'i6_25_twincam'));
     turboGroup.visible =
-      turboTier >= 1 ||
-      engineId === 'i4_20_turbo' ||
-      engineId === 'v6_30_twinturbo' ||
-      engineId === 'v8_40_biturbo' ||
-      engineId === 'v12_60_twinturbo';
+      !isEvLayout &&
+      (turboTier >= 1 ||
+        engineId === 'v8_40_biturbo' ||
+        engineId === 'v12_60_twinturbo' ||
+        /turbo/i.test(swapMeta?.aspiration ?? ''));
 
-    if (engineId === 'v8_50_hemi') {
+    if (swapMeta?.coverHex) {
+      headCoverMat.color.set(swapMeta.coverHex);
+    } else if (engineId === 'v8_50_hemi') {
       headCoverMat.color.setHex(0xb8380b);
-      stripeAccentMat.color.setHex(0xb91c1c);
     } else if (engineId === 'v6_30_twinturbo' || engineId === 'i4_20_turbo') {
       headCoverMat.color.setHex(0x991b1b);
-      stripeAccentMat.color.setHex(0xdc2626);
     } else if (engineId === 'v10_52_exotic' || engineId === 'v12_60_twinturbo') {
       headCoverMat.color.setHex(0xb48212);
-      stripeAccentMat.color.setHex(0xeab308);
     } else if (engineId === 'v8_40_biturbo') {
       headCoverMat.color.setHex(0x28303d);
-      stripeAccentMat.color.setHex(0xd94e14);
     } else {
       headCoverMat.color.setHex(0x7c8798);
+    }
+
+    if (swapMeta?.accentHex) {
+      stripeAccentMat.color.set(swapMeta.accentHex);
+    } else if (engineId === 'v8_50_hemi') {
+      stripeAccentMat.color.setHex(0xb91c1c);
+    } else if (engineId === 'v6_30_twinturbo' || engineId === 'i4_20_turbo') {
+      stripeAccentMat.color.setHex(0xdc2626);
+    } else if (engineId === 'v10_52_exotic' || engineId === 'v12_60_twinturbo') {
+      stripeAccentMat.color.setHex(0xeab308);
+    } else if (engineId === 'v8_40_biturbo') {
+      stripeAccentMat.color.setHex(0xd94e14);
+    } else {
       stripeAccentMat.color.setHex(0xcbd5e1);
     }
   };
@@ -4039,6 +4283,13 @@ export async function createPlayerVehicleInstance(
     model,
     gltf.animations.map((a) => a.name),
     spec.capabilities,
+    {
+      name: spec.name,
+      brand: spec.brand,
+      modelUrl: spec.modelUrl,
+      isElectric: Boolean(spec.physics.isElectric || spec.physics.engineProfile === 'polestar_4_ev'),
+      drivetrain: spec.drivetrain,
+    },
   );
 
   const rigged = rigVehicleWheelsAndParts(root, model);
@@ -4063,6 +4314,11 @@ export async function createPlayerVehicleInstance(
     hoodAngleSign,
     trunkBone,
     trunkBaseQuat,
+    wingBone,
+    wingBasePos,
+    wingBaseQuat,
+    roofBone,
+    roofBaseScale,
   } = rigged;
 
   // Ensure exact flush ground alignment so tires sit right at y = 0 in root local space
@@ -4320,6 +4576,7 @@ export async function createPlayerVehicleInstance(
     paintBoundsSize: extMatSet.paintBoundsSize,
     exhaustTips: exhaustRig.exhaustTips,
     onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
+    vehicleSpec: spec,
   });
 
   let lastAppliedUpgrade: VehicleUpgradeConfig | null = null;
@@ -4650,6 +4907,40 @@ export async function createPlayerVehicleInstance(
 
   const mixer = new THREE.AnimationMixer(model);
 
+  // Auto-discover native GLB open/close animation clips (e.g. Polestar 4 door_open / door_close / trunk_open / trunk_close)
+  const findClip = (pat: RegExp) => gltf.animations.find((a) => pat.test(a.name)) ?? null;
+  const doorOpenClip = findClip(/^(door_open|doors_open_all|open_doors?)$/i);
+  const doorCloseClip = findClip(/^(door_close|doors_close_all|close_doors?)$/i);
+  const trunkOpenClip = findClip(/^(trunk_open|boot_open|tailgate_open)$/i);
+  const trunkCloseClip = findClip(/^(trunk_close|boot_close|tailgate_close)$/i);
+  const hoodOpenClip = findClip(/^(hood_open|bonnet_open)$/i);
+  const hoodCloseClip = findClip(/^(hood_close|bonnet_close)$/i);
+
+  const playOneShot = (
+    openClip: THREE.AnimationClip | null,
+    closeClip: THREE.AnimationClip | null,
+    open: boolean,
+  ): boolean => {
+    const targetClip = open ? openClip : closeClip;
+    if (!targetClip) return false;
+    const otherClip = open ? closeClip : openClip;
+    if (otherClip) mixer.clipAction(otherClip).stop();
+    const action = mixer.clipAction(targetClip);
+    action.reset();
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    return true;
+  };
+  const usesNativeDoorClips = Boolean(doorOpenClip && doorCloseClip);
+  const usesNativeTrunkClips = Boolean(trunkOpenClip && trunkCloseClip);
+  const usesNativeHoodClips = Boolean(hoodOpenClip && hoodCloseClip);
+
+  let wingTarget = 0;
+  let wingCurrent = 0;
+  let roofTarget = 0;
+  let roofCurrent = 0;
+
   return {
     spec,
     capabilities: detectedCaps,
@@ -4668,12 +4959,27 @@ export async function createPlayerVehicleInstance(
     setRenderOptions,
     setDoorsOpen: (open: boolean) => {
       doorsTarget = open ? 1 : 0;
+      if (usesNativeDoorClips) {
+        playOneShot(doorOpenClip, doorCloseClip, open);
+      }
     },
     setHoodOpen: (open: boolean) => {
       hoodTarget = open ? 1 : 0;
+      if (usesNativeHoodClips) {
+        playOneShot(hoodOpenClip, hoodCloseClip, open);
+      }
     },
     setBootOpen: (open: boolean) => {
       bootTarget = open ? 1 : 0;
+      if (usesNativeTrunkClips) {
+        playOneShot(trunkOpenClip, trunkCloseClip, open);
+      }
+    },
+    setAeroWingDeployed: (deployed: boolean) => {
+      wingTarget = deployed ? 1 : 0;
+    },
+    setRoofOpen: (open: boolean) => {
+      roofTarget = open ? 1 : 0;
     },
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
@@ -4704,27 +5010,41 @@ export async function createPlayerVehicleInstance(
       doorsCurrent += (doorsTarget - doorsCurrent) * alpha;
       hoodCurrent += (hoodTarget - hoodCurrent) * alpha;
       bootCurrent += (bootTarget - bootCurrent) * alpha;
+      wingCurrent += (wingTarget - wingCurrent) * alpha;
+      roofCurrent += (roofTarget - roofCurrent) * alpha;
 
-      if (doorLeftBone && doorLeftBaseQuat) {
-        _qDelta.setFromAxisAngle(_axisY, doorsCurrent * 1.02);
-        doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
+      if (!usesNativeDoorClips) {
+        if (doorLeftBone && doorLeftBaseQuat) {
+          _qDelta.setFromAxisAngle(_axisY, doorsCurrent * 1.02);
+          doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
+        }
+        if (doorRightBone && doorRightBaseQuat) {
+          _qDelta.setFromAxisAngle(_axisY, -doorsCurrent * 1.02);
+          doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
+        }
+        for (let i = 0; i < extraDoors.length; i++) {
+          const ed = extraDoors[i];
+          _qDelta.setFromAxisAngle(ed.localAxis, doorsCurrent * ed.angleRad);
+          ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
+        }
       }
-      if (doorRightBone && doorRightBaseQuat) {
-        _qDelta.setFromAxisAngle(_axisY, -doorsCurrent * 1.02);
-        doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
-      }
-      for (let i = 0; i < extraDoors.length; i++) {
-        const ed = extraDoors[i];
-        _qDelta.setFromAxisAngle(ed.localAxis, doorsCurrent * ed.angleRad);
-        ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
-      }
-      if (hoodBone && hoodBaseQuat && hoodCurrent > 0.002) {
+      if (!usesNativeHoodClips && hoodBone && hoodBaseQuat && hoodCurrent > 0.002) {
         _qDelta.setFromAxisAngle(hoodLocalAxis, hoodAngleSign * hoodCurrent * 0.78);
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
-      if (trunkBone && trunkBaseQuat) {
+      if (!usesNativeTrunkClips && trunkBone && trunkBaseQuat) {
         _qDelta.setFromAxisAngle(_axisX, bootCurrent * 0.88);
         trunkBone.quaternion.copy(trunkBaseQuat).multiply(_qDelta);
+      }
+      if (wingBone && wingBasePos && wingBaseQuat) {
+        wingBone.position.y = wingBasePos.y + wingCurrent * 0.14;
+        _qDelta.setFromAxisAngle(_axisX, -wingCurrent * 0.22);
+        wingBone.quaternion.copy(wingBaseQuat).multiply(_qDelta);
+      }
+      if (roofBone && roofBaseScale) {
+        const s = 1 - roofCurrent * 0.999;
+        roofBone.scale.set(roofBaseScale.x, roofBaseScale.y * Math.max(0.001, s), roofBaseScale.z);
+        roofBone.visible = roofCurrent < 0.96;
       }
     },
     dispose: () => {

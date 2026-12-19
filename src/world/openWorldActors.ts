@@ -58,6 +58,14 @@ export interface TouchControlInput {
   doorsOpen: boolean;
   hoodOpen: boolean;
   bootOpen: boolean;
+  bounceMode?: boolean;
+  aeroWingDeployed?: boolean;
+  roofOpen?: boolean;
+  flyMode?: boolean;
+  sirenOn?: boolean;
+  exhaustValveOpen?: boolean;
+  onePedalEv?: boolean;
+  vtecBoost?: boolean;
   sprint: boolean;
   jump: boolean;
 }
@@ -356,6 +364,8 @@ export async function createOpenWorldActors(options: {
     doorsOpen: false,
     hoodOpen: false,
     bootOpen: false,
+    aeroWingDeployed: false,
+    roofOpen: false,
     camYaw: 0,
     camPitch: DEFAULT_CHASE_PITCH_RAD,
     camDist: 7.4,
@@ -616,7 +626,7 @@ export async function createOpenWorldActors(options: {
     spec: GarageVehicleSpec,
     eff: ReturnType<typeof getEffectiveVehicleSpecs>,
   ) => {
-    carAudioEngine.setProfile(spec.physics.engineProfile, spec.physics.audioClips, {
+    carAudioEngine.setProfile(eff.swapSoundProfile, eff.swapAudioClips, {
       idleRpm: spec.physics.idleRpm,
       redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
     });
@@ -1982,19 +1992,68 @@ export async function createOpenWorldActors(options: {
       localDynamicsActive && (groundSurface === 'gravel' || groundSurface === 'grass')
         ? (groundSurface === 'gravel' ? 0.022 : 0.017) * clamp(horizSpeedNow / 14, 0, 1)
         : 0;
+    const bounceActive = Boolean(
+      touch.bounceMode && activeVehicle?.capabilities?.hasBounceSuspension && !carState.isFlipped,
+    );
+    const bounceWave = bounceActive ? Math.sin(elapsed * 7.2) : 0;
+    const bounceWaveOpp = bounceActive ? Math.sin(elapsed * 7.2 + 0.55) : 0;
+
     const targetBounce = localDynamicsActive
-      ? clamp(
-          (-Math.abs(carState.lonAccelSmoothed) * 0.0014) / stiffnessScale +
-            (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.35 : 0),
-          -0.04,
-          0.04,
-        )
+      ? bounceActive
+        ? 0.08 + bounceWave * 0.14
+        : clamp(
+            (-Math.abs(carState.lonAccelSmoothed) * 0.0014) / stiffnessScale +
+              (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.35 : 0),
+            -0.04,
+            0.04,
+          )
       : 0;
     carState.chassisBounceVel +=
-      ((targetBounce - carState.chassisBounceY) * (64 * stiffnessScale) -
-        carState.chassisBounceVel * (9.5 * Math.sqrt(stiffnessScale))) *
+      ((targetBounce - carState.chassisBounceY) * (bounceActive ? 140 : 64 * stiffnessScale) -
+        carState.chassisBounceVel * (bounceActive ? 7.2 : 9.5 * Math.sqrt(stiffnessScale))) *
       safeDt;
-    carState.chassisBounceY = clamp(carState.chassisBounceY + carState.chassisBounceVel * safeDt, -0.08, 0.16);
+    carState.chassisBounceY = clamp(
+      carState.chassisBounceY + carState.chassisBounceVel * safeDt,
+      -0.11,
+      bounceActive ? 0.28 : 0.16,
+    );
+
+    if (bounceActive) {
+      // Iconic GLE E-Active Body Control front-rear sway heave
+      carState.chassisPitch += bounceWave * 0.018 * safeDt * 10;
+      carState.chassisRoll += bounceWaveOpp * 0.012 * safeDt * 10;
+    }
+
+    // Auto-detected Flying / Hover mode (ONLY when the car actually has flying wings/rotors)
+    if (touch.flyMode && activeVehicle?.capabilities?.hasFlyingWings) {
+      const targetHoverY = avgGroundY + 3.2 + (throttleInput > 0.2 ? 1.8 : 0);
+      const liftErr = targetHoverY - carState.y;
+      carState.velY += clamp(liftErr * 4.5, -6, 12) * safeDt;
+      carState.velY *= Math.exp(-2.8 * safeDt);
+      carState.y = Math.max(avgGroundY, carState.y + carState.velY * safeDt);
+      carState.airborne = carState.y > avgGroundY + 0.18;
+      if (throttleInput > 0.05) {
+        const fwdX = -Math.sin(carState.yaw);
+        const fwdZ = -Math.cos(carState.yaw);
+        carState.velX += fwdX * throttleInput * 14 * safeDt;
+        carState.velZ += fwdZ * throttleInput * 14 * safeDt;
+      }
+    }
+
+    // One-Pedal EV regen deceleration when lifting throttle on EVs
+    if (
+      touch.onePedalEv &&
+      isElectric &&
+      !carState.airborne &&
+      throttleInput < 0.04 &&
+      !brakeInput &&
+      Math.abs(carState.speed) > 0.35
+    ) {
+      const regenDrag = Math.exp(-1.9 * safeDt);
+      carState.velX *= regenDrag;
+      carState.velZ *= regenDrag;
+      carState.speed *= regenDrag;
+    }
 
     // Per-wheel independent shock offsets (kisses ground when grounded; droops when airborne)
     _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
@@ -2007,8 +2066,9 @@ export async function createOpenWorldActors(options: {
         roughnessScale > 0 && carState.wheelGrounded[i]
           ? Math.sin(carState.wheelRollAngle * 3.4 + i * 2.09) * roughnessScale
           : 0;
+      const bounceOffset = bounceActive ? -bounceWave * 0.08 : 0;
       const targetShock = carState.wheelGrounded[i]
-        ? clamp(gH[i] - wheelRestY + wheelBump, -maxDroop, maxCompress)
+        ? clamp(gH[i] - wheelRestY + wheelBump + bounceOffset, -maxDroop - (bounceActive ? 0.12 : 0), maxCompress)
         : -maxDroop;
       carState.wheelShocks[i] = damp(carState.wheelShocks[i], targetShock, 22, safeDt);
       carState.wheelShockVels[i] = 0;
@@ -2319,6 +2379,16 @@ export async function createOpenWorldActors(options: {
       if (touch.bootOpen !== carState.bootOpen) {
         carState.bootOpen = touch.bootOpen;
         activeVehicle.setBootOpen(touch.bootOpen);
+      }
+      const nextWing = Boolean(touch.aeroWingDeployed);
+      if (nextWing !== carState.aeroWingDeployed) {
+        carState.aeroWingDeployed = nextWing;
+        activeVehicle.setAeroWingDeployed?.(nextWing);
+      }
+      const nextRoof = Boolean(touch.roofOpen);
+      if (nextRoof !== carState.roofOpen) {
+        carState.roofOpen = nextRoof;
+        activeVehicle.setRoofOpen?.(nextRoof);
       }
       activeVehicle.updateAnimation(dt);
     }
@@ -2896,8 +2966,14 @@ export async function createOpenWorldActors(options: {
         hasOpeningTrunk: true,
         hasSiren: false,
         hasSpoilerWing: false,
+        hasActiveAeroWing: false,
         hasConvertibleRoof: false,
         hasFlyingWings: false,
+        hasBounceSuspension: false,
+        hasValvedExhaust: false,
+        hasOnePedalEv: false,
+        hasVtecBoost: false,
+        hasDriftMode: false,
       },
       speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
       rpm: Math.round(carState.rpm),

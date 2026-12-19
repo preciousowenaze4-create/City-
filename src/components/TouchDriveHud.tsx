@@ -141,6 +141,45 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   // Doors & Lock
   const [doorsLocked, setDoorsLocked] = useState(false);
   const [doorsOpen, setDoorsOpen] = useState(false);
+  // Dynamic auto-detected car features (only rendered when current car actually has them)
+  const [hoodOpen, setHoodOpen] = useState(false);
+  const [bootOpen, setBootOpen] = useState(false);
+  const [bounceMode, setBounceMode] = useState(false);
+  const [aeroWingDeployed, setAeroWingDeployed] = useState(false);
+  const [roofOpen, setRoofOpen] = useState(false);
+  const [flyMode, setFlyMode] = useState(false);
+  const [sirenOn, setSirenOn] = useState(false);
+  const [exhaustValveOpen, setExhaustValveOpen] = useState(false);
+  const [onePedalEv, setOnePedalEv] = useState(false);
+  const [vtecBoost, setVtecBoost] = useState(false);
+
+  // Reset per-car toggles automatically whenever the player switches vehicles
+  useEffect(() => {
+    setDoorsOpen(false);
+    setHoodOpen(false);
+    setBootOpen(false);
+    setBounceMode(false);
+    setAeroWingDeployed(false);
+    setRoofOpen(false);
+    setFlyMode(false);
+    setSirenOn(false);
+    setExhaustValveOpen(false);
+    setOnePedalEv(false);
+    setVtecBoost(false);
+    onTouchChange({
+      doorsOpen: false,
+      hoodOpen: false,
+      bootOpen: false,
+      bounceMode: false,
+      aeroWingDeployed: false,
+      roofOpen: false,
+      flyMode: false,
+      sirenOn: false,
+      exhaustValveOpen: false,
+      onePedalEv: false,
+      vtecBoost: false,
+    });
+  }, [stats.vehicleLabel]);
 
   // Modals, Edit HUD & Interactive Presses
   const [hudModal, setHudModal] = useState<'menu' | 'settings' | 'phone' | null>(null);
@@ -2085,7 +2124,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             onPointerDownCapture={(e) => startHudWidgetDrag('actions', e)}
             onPointerMoveCapture={moveHudWidgetDrag}
             onPointerUpCapture={endHudWidgetDrag}
-            className={`pointer-events-auto flex items-end gap-2 sm:gap-3 pb-1 shrink-0 ${
+            className={`pointer-events-auto relative flex flex-col items-center gap-1.5 pb-1 shrink-0 ${
               editHudMode
                 ? `cursor-move rounded-xl border-2 border-dashed px-2 py-1 ${
                     selectedHudWidget === 'actions' ? 'border-sky-400 bg-sky-500/15' : 'border-white/45'
@@ -2093,13 +2132,232 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 : ''
             }`}
           >
-            {/* Driver / Profile Toggle */}
+            {/* Dynamic Auto-Detected Car Feature Buttons (strictly read from this car's GLB & real specs) */}
+            {stats.capabilities && (
+              stats.capabilities.hasOpeningHood ||
+              stats.capabilities.hasOpeningTrunk ||
+              stats.capabilities.hasBounceSuspension ||
+              stats.capabilities.hasActiveAeroWing ||
+              stats.capabilities.hasConvertibleRoof ||
+              stats.capabilities.hasFlyingWings ||
+              stats.capabilities.hasSiren ||
+              stats.capabilities.hasValvedExhaust ||
+              stats.capabilities.hasOnePedalEv ||
+              stats.capabilities.hasVtecBoost
+            ) && (
+              <div className="flex flex-wrap items-center justify-center gap-1 max-w-[240px]">
+                {stats.capabilities.hasOpeningHood && (
+                  <button
+                    type="button"
+                    aria-label="Toggle hood"
+                    aria-pressed={hoodOpen}
+                    onClick={() => {
+                      const next = !hoodOpen;
+                      setHoodOpen(next);
+                      onTouchChange({ hoodOpen: next });
+                      showNotice(next ? 'Hood Opened' : 'Hood Closed');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      hoodOpen
+                        ? 'border-emerald-300 bg-emerald-500/35 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.7)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    HOOD
+                  </button>
+                )}
+                {stats.capabilities.hasOpeningTrunk && (
+                  <button
+                    type="button"
+                    aria-label="Toggle trunk"
+                    aria-pressed={bootOpen}
+                    onClick={() => {
+                      const next = !bootOpen;
+                      setBootOpen(next);
+                      onTouchChange({ bootOpen: next });
+                      showNotice(next ? 'Trunk Opened' : 'Trunk Closed');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      bootOpen
+                        ? 'border-sky-300 bg-sky-500/35 text-sky-100 shadow-[0_0_10px_rgba(56,189,248,0.7)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    TRUNK
+                  </button>
+                )}
+                {stats.capabilities.hasBounceSuspension && (
+                  <button
+                    type="button"
+                    aria-label="Toggle bounce suspension"
+                    aria-pressed={bounceMode}
+                    onClick={() => {
+                      const next = !bounceMode;
+                      setBounceMode(next);
+                      onTouchChange({ bounceMode: next });
+                      showNotice(next ? 'Bounce Mode ON' : 'Bounce Mode OFF');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      bounceMode
+                        ? 'border-amber-300 bg-amber-500/40 text-amber-100 animate-pulse shadow-[0_0_12px_rgba(251,191,36,0.85)]'
+                        : 'border-amber-300/60 bg-black/45 text-amber-200 hover:border-amber-300'
+                    }`}
+                  >
+                    BOUNCE
+                  </button>
+                )}
+                {stats.capabilities.hasActiveAeroWing && (
+                  <button
+                    type="button"
+                    aria-label="Toggle active rear wing"
+                    aria-pressed={aeroWingDeployed}
+                    onClick={() => {
+                      const next = !aeroWingDeployed;
+                      setAeroWingDeployed(next);
+                      onTouchChange({ aeroWingDeployed: next });
+                      showNotice(next ? 'Aero Wing Deployed' : 'Aero Wing Stowed');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      aeroWingDeployed
+                        ? 'border-cyan-300 bg-cyan-500/35 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.7)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    WING
+                  </button>
+                )}
+                {stats.capabilities.hasConvertibleRoof && (
+                  <button
+                    type="button"
+                    aria-label="Toggle convertible roof"
+                    aria-pressed={roofOpen}
+                    onClick={() => {
+                      const next = !roofOpen;
+                      setRoofOpen(next);
+                      onTouchChange({ roofOpen: next });
+                      showNotice(next ? 'Roof Opened' : 'Roof Closed');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      roofOpen
+                        ? 'border-sky-300 bg-sky-500/35 text-sky-100 shadow-[0_0_10px_rgba(56,189,248,0.7)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    ROOF
+                  </button>
+                )}
+                {stats.capabilities.hasFlyingWings && (
+                  <button
+                    type="button"
+                    aria-label="Toggle fly mode"
+                    aria-pressed={flyMode}
+                    onClick={() => {
+                      const next = !flyMode;
+                      setFlyMode(next);
+                      onTouchChange({ flyMode: next });
+                      showNotice(next ? 'Flight Mode Active' : 'Landing Mode');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      flyMode
+                        ? 'border-indigo-300 bg-indigo-500/45 text-white shadow-[0_0_12px_rgba(129,140,248,0.85)]'
+                        : 'border-indigo-300/60 bg-black/45 text-indigo-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    FLY
+                  </button>
+                )}
+                {stats.capabilities.hasSiren && (
+                  <button
+                    type="button"
+                    aria-label="Toggle siren"
+                    aria-pressed={sirenOn}
+                    onClick={() => {
+                      const next = !sirenOn;
+                      setSirenOn(next);
+                      onTouchChange({ sirenOn: next });
+                      showNotice(next ? 'Siren ON' : 'Siren OFF');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      sirenOn
+                        ? 'border-red-300 bg-red-500/45 text-white animate-pulse shadow-[0_0_12px_rgba(248,113,113,0.9)]'
+                        : 'border-red-300/60 bg-black/45 text-red-200 hover:border-red-300'
+                    }`}
+                  >
+                    SIREN
+                  </button>
+                )}
+                {stats.capabilities.hasValvedExhaust && (
+                  <button
+                    type="button"
+                    aria-label="Toggle valved exhaust"
+                    aria-pressed={exhaustValveOpen}
+                    onClick={() => {
+                      const next = !exhaustValveOpen;
+                      setExhaustValveOpen(next);
+                      onTouchChange({ exhaustValveOpen: next });
+                      showNotice(next ? 'Exhaust Valve Open' : 'Exhaust Valve Quiet');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      exhaustValveOpen
+                        ? 'border-orange-300 bg-orange-500/40 text-orange-100 shadow-[0_0_10px_rgba(251,146,60,0.8)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    VALVE
+                  </button>
+                )}
+                {stats.capabilities.hasOnePedalEv && (
+                  <button
+                    type="button"
+                    aria-label="Toggle one-pedal EV regen"
+                    aria-pressed={onePedalEv}
+                    onClick={() => {
+                      const next = !onePedalEv;
+                      setOnePedalEv(next);
+                      onTouchChange({ onePedalEv: next });
+                      showNotice(next ? 'One-Pedal Regen ON' : 'One-Pedal Regen OFF');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      onePedalEv
+                        ? 'border-emerald-300 bg-emerald-500/40 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.8)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    REGEN
+                  </button>
+                )}
+                {stats.capabilities.hasVtecBoost && (
+                  <button
+                    type="button"
+                    aria-label="Toggle +R VTEC mode"
+                    aria-pressed={vtecBoost}
+                    onClick={() => {
+                      const next = !vtecBoost;
+                      setVtecBoost(next);
+                      onTouchChange({ vtecBoost: next, sportMode: next ? true : sportActive });
+                      showNotice(next ? '+R VTEC Mode ON' : '+R VTEC Mode OFF');
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                      vtecBoost
+                        ? 'border-red-300 bg-red-600/45 text-white shadow-[0_0_10px_rgba(239,68,68,0.85)]'
+                        : 'border-white/45 bg-black/45 text-white/90 hover:border-white'
+                    }`}
+                  >
+                    +R
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2 sm:gap-3">
+            {/* Driver / Door Toggle (Human Icon) */}
             <button
               type="button"
-              aria-label="Driver profile and door toggle"
+              aria-label="Open or close car doors"
+              aria-pressed={doorsOpen}
               onClick={handleToggleDoors}
               className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
-                doorsOpen ? 'text-sky-300' : 'text-white/90 hover:text-white'
+                doorsOpen ? 'text-sky-300 drop-shadow-[0_0_10px_rgba(56,189,248,0.9)]' : 'text-white/90 hover:text-white'
               }`}
             >
               <svg viewBox="0 0 26 28" className="h-5.5 w-5.5 sm:h-6 sm:w-6" fill="none">
@@ -2227,6 +2485,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   <circle cx="12" cy="16.9" r="1.4" fill="currentColor" />
                 </svg>
               </button>
+            </div>
             </div>
           </div>
 

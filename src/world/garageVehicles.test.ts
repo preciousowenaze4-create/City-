@@ -520,3 +520,68 @@ test('upgrade shop reads each car exhaust shape: hides exhausts on 0-pipe EV, si
   removeOwnedVehicle(custom.id);
 });
 
+test('car-specific engine upgrades have distinct names, shapes, and sound profiles; capabilities auto-detect real features', async () => {
+  const { getEngineUpgradeCatalogForVehicle, getEffectiveVehicleSpecs } = await import('./garageVehicles');
+  const { inspectModelCapabilities } = await import('./vehicleCapabilities');
+  const owned = getOwnedVehicles();
+  const polestar = owned.find((c) => c.id === 'polestar_4_2026');
+  const honda = owned.find((c) => c.id === 'honda_civic_type_r_fd2');
+  const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
+  assert.ok(polestar && honda && bmw);
+
+  const bmwEngines = getEngineUpgradeCatalogForVehicle(bmw);
+  const hondaEngines = getEngineUpgradeCatalogForVehicle(honda);
+  const polestarEngines = getEngineUpgradeCatalogForVehicle(polestar);
+
+  // Distinct car-specific names
+  assert.ok(bmwEngines.some((e) => e.titleTop.includes('S58')));
+  assert.ok(bmwEngines.some((e) => e.titleTop.includes('S85')));
+  assert.ok(hondaEngines.some((e) => e.titleTop.includes('K20A')));
+  assert.ok(hondaEngines.some((e) => e.titleTop.includes('J35')));
+  assert.ok(polestarEngines.every((e) => e.layout.startsWith('EV_')));
+  assert.ok(polestarEngines.every((e) => e.soundProfile === 'polestar_4_ev'));
+
+  // Engine swaps switch effective sound profile & shape metadata
+  const bmwV10 = getEffectiveVehicleSpecs(bmw, { engineId: 'v10_50_racing' });
+  assert.equal(bmwV10.effectiveEngineLayout, 'V10');
+  assert.equal(bmwV10.swapSoundProfile, 'exotic_v10_supercar');
+  assert.ok(bmwV10.effectiveEngineName?.includes('S85'));
+
+  const hondaK20 = getEffectiveVehicleSpecs(honda, { engineId: 'i4_20_turbo' });
+  assert.equal(hondaK20.effectiveEngineLayout, 'I4');
+  assert.equal(hondaK20.swapSoundProfile, 'honda_k20a_i4');
+
+  const polestarQuad = getEffectiveVehicleSpecs(polestar, { engineId: 'v10_50_racing' });
+  assert.equal(polestarQuad.effectiveEngineLayout, 'EV_QUAD');
+  assert.equal(polestarQuad.swapSoundProfile, 'polestar_4_ev');
+
+  // Auto-detected special capabilities
+  const gleCaps = inspectModelCapabilities(null, [], {}, { brand: 'Mercedes-AMG', name: 'GLE 63 S' });
+  assert.equal(gleCaps.hasBounceSuspension, true);
+  assert.equal(gleCaps.hasFlyingWings, false);
+
+  const bmwCaps = inspectModelCapabilities(null, ['Animate_Hood_1'], {}, { brand: 'BMW', name: 'M2 CS', drivetrain: 'RWD' });
+  assert.equal(bmwCaps.hasValvedExhaust, true);
+  assert.equal(bmwCaps.hasOnePedalEv, false);
+  assert.equal(bmwCaps.hasBounceSuspension, false);
+
+  const polestarCaps = inspectModelCapabilities(
+    null,
+    ['door_open', 'door_close', 'trunk_open', 'trunk_close'],
+    {},
+    { brand: 'Polestar', name: 'Polestar 4', modelUrl: 'polestar_4_2026.glb', isElectric: true, drivetrain: 'AWD' },
+  );
+  assert.equal(polestarCaps.hasOpeningDoors, true);
+  assert.equal(polestarCaps.hasOpeningTrunk, true);
+  assert.equal(polestarCaps.hasOpeningHood, false);
+  assert.equal(polestarCaps.hasOnePedalEv, true);
+  assert.equal(polestarCaps.hasValvedExhaust, false);
+
+  const gt3Caps = inspectModelCapabilities(null, [], {}, { brand: 'Porsche', name: '911 GT3 RS' });
+  assert.equal(gt3Caps.hasActiveAeroWing, true);
+
+  const flyCaps = inspectModelCapabilities(null, ['rotor_blade_spin'], {}, { brand: 'Aero', name: 'Flying Car eVTOL' });
+  assert.equal(flyCaps.hasFlyingWings, true);
+});
+
+

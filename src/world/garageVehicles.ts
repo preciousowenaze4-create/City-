@@ -39,6 +39,17 @@ export type OtherTuningItemId =
   | 'intercooler_1'
   | 'gearbox_1';
 
+export type EngineLayoutShape =
+  | 'I4'
+  | 'I6'
+  | 'V6'
+  | 'V8'
+  | 'V10'
+  | 'V12'
+  | 'EV_DUAL'
+  | 'EV_TRI'
+  | 'EV_QUAD';
+
 export interface EngineSwapItem {
   id: Exclude<EngineSwapId, 'stock'>;
   titleTop: string;
@@ -52,6 +63,9 @@ export interface EngineSwapItem {
   soundProfile: EngineSoundProfile;
   exhaustDesc: string;
   flameTier: 1 | 2 | 3;
+  layout: EngineLayoutShape;
+  coverHex: string;
+  accentHex: string;
 }
 
 export interface OtherTuningItem {
@@ -79,6 +93,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'turbo_i4_sport',
     exhaustDesc: 'CRISP TURBO BARK / SHARP SHIFT POPS',
     flameTier: 1,
+    layout: 'I4',
+    coverHex: '#b91c1c',
+    accentHex: '#f8fafc',
   },
   {
     id: 'i6_25_twincam',
@@ -93,6 +110,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'bmw_m2_cs_s58_i6',
     exhaustDesc: 'METALLIC I6 HOWL / CRISP OVERRUN CRACKLE',
     flameTier: 1,
+    layout: 'I6',
+    coverHex: '#1d4ed8',
+    accentHex: '#38bdf8',
   },
   {
     id: 'v6_30_twinturbo',
@@ -107,6 +127,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'modern_gt_v6',
     exhaustDesc: 'VALVED V6 GROWL / TWIN FLAME POP',
     flameTier: 2,
+    layout: 'V6',
+    coverHex: '#991b1b',
+    accentHex: '#ef4444',
   },
   {
     id: 'v6_38_supercharged',
@@ -121,6 +144,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'modern_gt_v6',
     exhaustDesc: 'BLOWER WHINE & THROATY EXHAUST BARK',
     flameTier: 2,
+    layout: 'V6',
+    coverHex: '#64748b',
+    accentHex: '#cbd5e1',
   },
   {
     id: 'v8_50_hemi',
@@ -135,6 +161,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'american_v8_muscle',
     exhaustDesc: 'THUNDEROUS MUSCLE RUMBLE / SHOTGUN POPS',
     flameTier: 2,
+    layout: 'V8',
+    coverHex: '#c2410c',
+    accentHex: '#fb923c',
   },
   {
     id: 'v8_40_biturbo',
@@ -149,6 +178,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'american_v8_muscle',
     exhaustDesc: 'DEEP V8 ROAR / LARGE FLAME BURST',
     flameTier: 3,
+    layout: 'V8',
+    coverHex: '#334155',
+    accentHex: '#f97316',
   },
   {
     id: 'v10_50_racing',
@@ -163,6 +195,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'exotic_v10_supercar',
     exhaustDesc: 'F1 V10 SCREAM / TITANIUM FLAME TORCH',
     flameTier: 3,
+    layout: 'V10',
+    coverHex: '#475569',
+    accentHex: '#38bdf8',
   },
   {
     id: 'v10_52_exotic',
@@ -177,6 +212,9 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'exotic_v10_supercar',
     exhaustDesc: 'HIGH-PITCH EXOTIC ROAR / MULTI-CRACK FLAME',
     flameTier: 3,
+    layout: 'V10',
+    coverHex: '#a16207',
+    accentHex: '#facc15',
   },
   {
     id: 'v12_60_twinturbo',
@@ -191,8 +229,340 @@ export const ENGINE_SWAP_CATALOG: readonly EngineSwapItem[] = [
     soundProfile: 'exotic_v10_supercar',
     exhaustDesc: 'HYPER V12 SYMPHONY / AFTERBURNER FLAMES',
     flameTier: 3,
+    layout: 'V12',
+    coverHex: '#b45309',
+    accentHex: '#fde047',
   },
 ] as const;
+
+type EngineOverridePatch = Partial<Omit<EngineSwapItem, 'id' | 'priceNaira'>>;
+
+const BMW_M_ENGINE_OVERRIDES: Record<EngineSwapItem['id'], EngineOverridePatch> = {
+  i4_20_turbo: {
+    titleTop: 'B48 2.0L',
+    titleBottom: 'TWIN-SCROLL',
+    aspiration: 'TURBO I4',
+    soundProfile: 'turbo_i4_sport',
+    exhaustDesc: 'CRISP BMW B48 BARK / SHARP SHIFT POPS',
+    layout: 'I4',
+    coverHex: '#1e293b',
+    accentHex: '#38bdf8',
+  },
+  i6_25_twincam: {
+    titleTop: 'S58 3.0L',
+    titleBottom: 'M TWIN-POWER',
+    aspiration: 'BI-TURBO I6',
+    soundProfile: 'bmw_m2_cs_s58_i6',
+    exhaustDesc: 'AUTHENTIC S58 I6 HOWL / M OVERRUN CRACKLE',
+    layout: 'I6',
+    coverHex: '#0f172a',
+    accentHex: '#0ea5e9',
+  },
+  v6_30_twinturbo: {
+    titleTop: 'S58 3.0L',
+    titleBottom: 'FORGED STG-2',
+    aspiration: 'FORGED TT I6',
+    soundProfile: 'bmw_m2_cs_s58_i6',
+    exhaustDesc: 'HIGH-BOOST S58 I6 / AGGRESSIVE M BURBLE',
+    layout: 'I6',
+    coverHex: '#1e3a8a',
+    accentHex: '#ef4444',
+  },
+  v6_38_supercharged: {
+    titleTop: 'S54 3.2L',
+    titleBottom: 'CSL CARBON I6',
+    aspiration: 'NA ITB I6',
+    soundProfile: 'bmw_m2_cs_s58_i6',
+    exhaustDesc: 'RAW CSL METALLIC RASP / CARBON AIRBOX',
+    layout: 'I6',
+    coverHex: '#334155',
+    accentHex: '#60a5fa',
+  },
+  v8_50_hemi: {
+    titleTop: 'S65 4.0L',
+    titleBottom: 'E92 M3 V8',
+    aspiration: 'NA 8-ITB V8',
+    soundProfile: 'american_v8_muscle',
+    exhaustDesc: 'HIGH-REV M3 V8 ROAR / TITANIUM BARK',
+    layout: 'V8',
+    coverHex: '#1e293b',
+    accentHex: '#ef4444',
+  },
+  v8_40_biturbo: {
+    titleTop: 'S63 4.4L',
+    titleBottom: 'M5 BITURBO V8',
+    aspiration: 'HOT-V TT V8',
+    soundProfile: 'american_v8_muscle',
+    exhaustDesc: 'THUNDEROUS S63 V8 / BIG FLAME BURSTS',
+    layout: 'V8',
+    coverHex: '#1e293b',
+    accentHex: '#3b82f6',
+  },
+  v10_50_racing: {
+    titleTop: 'S85 5.0L',
+    titleBottom: 'M5 F1 V10',
+    aspiration: 'NA 10-ITB V10',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'ICONIC BMW F1 V10 SCREAM / 8800 RPM',
+    layout: 'V10',
+    coverHex: '#334155',
+    accentHex: '#38bdf8',
+  },
+  v10_52_exotic: {
+    titleTop: 'S68 4.4L',
+    titleBottom: 'HYBRID V8 TT',
+    aspiration: 'HYBRID TT V8',
+    soundProfile: 'american_v8_muscle',
+    exhaustDesc: 'BRUTAL S68 V8 TORQUE / MULTI-CRACK FLAMES',
+    layout: 'V8',
+    coverHex: '#0f172a',
+    accentHex: '#f59e0b',
+  },
+  v12_60_twinturbo: {
+    titleTop: 'S70/2 6.1L',
+    titleBottom: 'MCLAREN V12',
+    aspiration: 'RACE V12',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'GOLD-LINED V12 SYMPHONY / AFTERBURNER',
+    layout: 'V12',
+    coverHex: '#a16207',
+    accentHex: '#fde047',
+  },
+};
+
+const HONDA_ENGINE_OVERRIDES: Record<EngineSwapItem['id'], EngineOverridePatch> = {
+  i4_20_turbo: {
+    titleTop: 'K20A 2.0L',
+    titleBottom: 'MUGEN i-VTEC',
+    aspiration: 'NA i-VTEC I4',
+    soundProfile: 'honda_k20a_i4',
+    exhaustDesc: 'PURE 8800 RPM VTEC CROSSOVER SCREAM',
+    layout: 'I4',
+    coverHex: '#dc2626',
+    accentHex: '#f8fafc',
+  },
+  i6_25_twincam: {
+    titleTop: 'K20C1 2.0L',
+    titleBottom: 'FL5 TURBO I4',
+    aspiration: 'TURBO I4',
+    soundProfile: 'turbo_i4_sport',
+    exhaustDesc: 'TYPE R FL5 TURBO SPOOL & POP BARK',
+    layout: 'I4',
+    coverHex: '#b91c1c',
+    accentHex: '#e2e8f0',
+  },
+  v6_30_twinturbo: {
+    titleTop: 'K24A 2.4L',
+    titleBottom: 'SPOON STROKER',
+    aspiration: 'BUILT NA I4',
+    soundProfile: 'honda_k20a_i4',
+    exhaustDesc: 'HIGH-COMP K24 VTEC RASP / SHARP CRACKLE',
+    layout: 'I4',
+    coverHex: '#eab308',
+    accentHex: '#2563eb',
+  },
+  v6_38_supercharged: {
+    titleTop: 'J35Z 3.5L',
+    titleBottom: 'VTEC V6 SC',
+    aspiration: 'BLOWN V6',
+    soundProfile: 'modern_gt_v6',
+    exhaustDesc: 'SUPERCHARGED HONDA V6 WHINE & GROWL',
+    layout: 'V6',
+    coverHex: '#7f1d1d',
+    accentHex: '#cbd5e1',
+  },
+  v8_50_hemi: {
+    titleTop: 'J35Y 3.5L',
+    titleBottom: 'TWIN-TURBO V6',
+    aspiration: 'TT VTEC V6',
+    soundProfile: 'modern_gt_v6',
+    exhaustDesc: 'TWIN-TURBO J-SERIES ROAR / SHOTGUN POPS',
+    layout: 'V6',
+    coverHex: '#991b1b',
+    accentHex: '#f97316',
+  },
+  v8_40_biturbo: {
+    titleTop: 'JNC1 3.5L',
+    titleBottom: 'NSX HYBRID V6',
+    aspiration: 'HYBRID TT V6',
+    soundProfile: 'modern_gt_v6',
+    exhaustDesc: 'NSX TWIN-TURBO V6 HOWL / FLAME BURST',
+    layout: 'V6',
+    coverHex: '#dc2626',
+    accentHex: '#facc15',
+  },
+  v10_50_racing: {
+    titleTop: 'C32B 3.2L',
+    titleBottom: 'NSX-R ITB V6',
+    aspiration: 'NA 6-ITB V6',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'HIGH-REV NSX-R SYMPHONY / TITANIUM TORCH',
+    layout: 'V6',
+    coverHex: '#dc2626',
+    accentHex: '#fef08a',
+  },
+  v10_52_exotic: {
+    titleTop: 'K20 2.0L',
+    titleBottom: 'BILLET DRAG I4',
+    aspiration: 'BIG-TURBO I4',
+    soundProfile: 'turbo_i4_sport',
+    exhaustDesc: '1000HP BILLET K-SERIES SCREAMER PIPE',
+    layout: 'I4',
+    coverHex: '#334155',
+    accentHex: '#ef4444',
+  },
+  v12_60_twinturbo: {
+    titleTop: 'RA100 3.0L',
+    titleBottom: 'HONDA F1 V10',
+    aspiration: 'F1 RACE V10',
+    soundProfile: 'exotic_v10_supercar',
+    exhaustDesc: 'LEGENDARY HONDA F1 V10 SCREAM',
+    layout: 'V10',
+    coverHex: '#f8fafc',
+    accentHex: '#dc2626',
+  },
+};
+
+const POLESTAR_EV_ENGINE_OVERRIDES: Record<EngineSwapItem['id'], EngineOverridePatch> = {
+  i4_20_turbo: {
+    titleTop: 'PM-SYNC',
+    titleBottom: 'SINGLE 300kW',
+    aspiration: 'ELECTRIC RWD',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'SILENT TORQUE / CRISP INVERTER WHINE',
+    layout: 'EV_DUAL',
+    coverHex: '#1e293b',
+    accentHex: '#38bdf8',
+    flameTier: 1,
+  },
+  i6_25_twincam: {
+    titleTop: 'DUAL-MOTOR',
+    titleBottom: 'PERF AWD',
+    aspiration: 'DUAL-MOTOR EV',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'INSTANT AWD TORQUE / 400kW EV HUM',
+    layout: 'EV_DUAL',
+    coverHex: '#0f172a',
+    accentHex: '#eab308',
+    flameTier: 1,
+  },
+  v6_30_twinturbo: {
+    titleTop: '800V SiC',
+    titleBottom: 'INVERTER DUO',
+    aspiration: '800V DUAL EV',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'HIGH-VOLTAGE SiC PULSE / ZERO LAG',
+    layout: 'EV_DUAL',
+    coverHex: '#1e293b',
+    accentHex: '#f97316',
+    flameTier: 1,
+  },
+  v6_38_supercharged: {
+    titleTop: 'CARBON-ROTOR',
+    titleBottom: 'TRACK DUAL',
+    aspiration: 'TRACK EV AWD',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'SLEEVE-ROTOR HIGH-RPM EV WHINE',
+    layout: 'EV_DUAL',
+    coverHex: '#334155',
+    accentHex: '#facc15',
+    flameTier: 1,
+  },
+  v8_50_hemi: {
+    titleTop: 'TRI-MOTOR',
+    titleBottom: 'TORQUE VECTOR',
+    aspiration: 'TRI-MOTOR EV',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: '3-MOTOR HARMONIC WHINE / HARD LAUNCH',
+    layout: 'EV_TRI',
+    coverHex: '#0f172a',
+    accentHex: '#f59e0b',
+    flameTier: 1,
+  },
+  v8_40_biturbo: {
+    titleTop: 'TRI-MOTOR',
+    titleBottom: '800V HYPER',
+    aspiration: 'HYPER TRI EV',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'DUAL-REAR VECTORING / RELENTLESS PULL',
+    layout: 'EV_TRI',
+    coverHex: '#18181b',
+    accentHex: '#fb923c',
+    flameTier: 1,
+  },
+  v10_50_racing: {
+    titleTop: 'QUAD-MOTOR',
+    titleBottom: 'APEX EV',
+    aspiration: 'QUAD-MOTOR EV',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: '4-WHEEL INDEPENDENT TORQUE WHINE',
+    layout: 'EV_QUAD',
+    coverHex: '#0f172a',
+    accentHex: '#facc15',
+    flameTier: 1,
+  },
+  v10_52_exotic: {
+    titleTop: 'QUAD-MOTOR',
+    titleBottom: 'TIME ATTACK',
+    aspiration: '1000kW EV AWD',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'TIME-ATTACK ELECTRIC DRIVE WHINE',
+    layout: 'EV_QUAD',
+    coverHex: '#1e293b',
+    accentHex: '#38bdf8',
+    flameTier: 1,
+  },
+  v12_60_twinturbo: {
+    titleTop: 'POLESTAR R',
+    titleBottom: '1.3MW QUAD',
+    aspiration: 'HYPER QUAD EV',
+    soundProfile: 'polestar_4_ev',
+    exhaustDesc: 'FLAGSHIP 1.3MW QUAD-MOTOR ELECTRIC ROAR',
+    layout: 'EV_QUAD',
+    coverHex: '#090d16',
+    accentHex: '#fde047',
+    flameTier: 1,
+  },
+};
+
+export function getEngineUpgradeCatalogForVehicle(
+  car: GarageVehicleSpec,
+): EngineSwapItem[] {
+  const key = `${car.brand ?? ''} ${car.name ?? ''} ${car.modelUrl ?? ''}`.toLowerCase();
+  const isEv = Boolean(
+    car.physics?.isElectric ||
+      car.physics?.engineProfile === 'polestar_4_ev' ||
+      /polestar|tesla|taycan|rimac|lucid|rivian|ev6|ioniq|etron|e-tron/.test(key),
+  );
+  if (isEv) {
+    return ENGINE_SWAP_CATALOG.map((item) => ({
+      ...item,
+      ...POLESTAR_EV_ENGINE_OVERRIDES[item.id],
+    }));
+  }
+  if (/bmw|m2|m3|m4|m5|m8/.test(key)) {
+    return ENGINE_SWAP_CATALOG.map((item) => ({
+      ...item,
+      ...BMW_M_ENGINE_OVERRIDES[item.id],
+    }));
+  }
+  if (/honda|acura|civic|type\s*r|s2000|nsx|integra/.test(key)) {
+    return ENGINE_SWAP_CATALOG.map((item) => ({
+      ...item,
+      ...HONDA_ENGINE_OVERRIDES[item.id],
+    }));
+  }
+  return ENGINE_SWAP_CATALOG.map((item) => ({ ...item }));
+}
+
+export function getEngineUpgradeItemForVehicle(
+  car: GarageVehicleSpec,
+  engineId: EngineSwapId | undefined | null,
+): EngineSwapItem | null {
+  if (!engineId || engineId === 'stock') return null;
+  const catalog = getEngineUpgradeCatalogForVehicle(car);
+  return catalog.find((e) => e.id === engineId) ?? null;
+}
 
 const ENGINE_AGGRESSION_MAP: Record<EngineSwapId, number> = {
   stock: 0,
@@ -2018,7 +2388,7 @@ export function getEffectiveVehicleSpecs(
 
   const swapMeta =
     upg.engineId !== 'stock'
-      ? ENGINE_SWAP_CATALOG.find((e) => e.id === upg.engineId) ?? null
+      ? getEngineUpgradeItemForVehicle(car, upg.engineId)
       : null;
 
   const carReal = resolveRealWorldCarSpecs({
@@ -2209,6 +2579,19 @@ export function getEffectiveVehicleSpecs(
           ? 'OFFROAD (ALL-TERRAIN)'
           : 'TOURING (STREET)';
 
+  const swapSoundProfile: EngineSoundProfile = swapMeta
+    ? swapMeta.soundProfile
+    : car.physics.engineProfile;
+  const swapAudioClips: VehicleAudioClips = swapMeta
+    ? (ENGINE_SOUND_PACKS[swapMeta.soundProfile]?.clips ?? car.physics.audioClips)
+    : car.physics.audioClips;
+  const effectiveEngineLayout: EngineLayoutShape | null = swapMeta ? swapMeta.layout : null;
+  const effectiveEngineCoverHex: string | null = swapMeta ? swapMeta.coverHex : null;
+  const effectiveEngineAccentHex: string | null = swapMeta ? swapMeta.accentHex : null;
+  const effectiveEngineName: string | null = swapMeta
+    ? `${swapMeta.titleTop} ${swapMeta.titleBottom}`.trim()
+    : null;
+
   return {
     upgrade: upg,
     horsepower: hp,
@@ -2232,6 +2615,12 @@ export function getEffectiveVehicleSpecs(
     rearGrip,
     cgHeightM,
     engineSoundProfile,
+    swapSoundProfile,
+    swapAudioClips,
+    effectiveEngineLayout,
+    effectiveEngineCoverHex,
+    effectiveEngineAccentHex,
+    effectiveEngineName,
     dynamicExhaustDesc,
     exhaustFlameIntensity,
   };

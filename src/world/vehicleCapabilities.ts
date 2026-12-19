@@ -81,11 +81,25 @@ export interface VehicleCapabilities {
   hasOpeningHood: boolean;
   hasOpeningTrunk: boolean;
   exhaustTipCount?: number;
-  // Special car abilities discovered from .glb parts/bones/animations:
+  // Special car abilities discovered from .glb parts/bones/animations & real vehicle specs:
   hasSiren: boolean;
   hasSpoilerWing: boolean;
+  hasActiveAeroWing: boolean;
   hasConvertibleRoof: boolean;
   hasFlyingWings: boolean;
+  hasBounceSuspension: boolean;
+  hasValvedExhaust: boolean;
+  hasOnePedalEv: boolean;
+  hasVtecBoost: boolean;
+  hasDriftMode: boolean;
+}
+
+export interface VehicleInspectMeta {
+  name?: string;
+  brand?: string;
+  modelUrl?: string;
+  isElectric?: boolean;
+  drivetrain?: 'RWD' | 'FWD' | 'AWD';
 }
 
 export const DEFAULT_DRIVE_CAPABILITIES: VehicleCapabilities = {
@@ -109,14 +123,21 @@ export const DEFAULT_DRIVE_CAPABILITIES: VehicleCapabilities = {
   hasOpeningTrunk: false,
   hasSiren: false,
   hasSpoilerWing: false,
+  hasActiveAeroWing: false,
   hasConvertibleRoof: false,
   hasFlyingWings: false,
+  hasBounceSuspension: false,
+  hasValvedExhaust: false,
+  hasOnePedalEv: false,
+  hasVtecBoost: false,
+  hasDriftMode: false,
 };
 
 export function inspectModelCapabilities(
   root: THREE.Object3D | null | undefined,
   animationNames: readonly string[] = [],
   base: Partial<VehicleCapabilities> = {},
+  vehicleMeta?: VehicleInspectMeta,
 ): VehicleCapabilities {
   const caps: VehicleCapabilities = {
     ...DEFAULT_DRIVE_CAPABILITIES,
@@ -132,35 +153,126 @@ export function inspectModelCapabilities(
   }
 
   const allText = [...animLower, ...nodeLower].join(' ');
+  const metaText = [vehicleMeta?.brand ?? '', vehicleMeta?.name ?? '', vehicleMeta?.modelUrl ?? '']
+    .join(' ')
+    .toLowerCase();
+  const isEv =
+    Boolean(vehicleMeta?.isElectric) ||
+    /polestar|tesla|taycan|rimac|lucid|rivian|ev6|ioniq|etron|e-tron|model\s*[s3xy]|cybertruck|\bev\b/.test(
+      metaText,
+    );
 
-  if (/door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright|door_open|dummy_front_left/.test(allText)) {
+  // Doors (covers BMW Animate_Door_*, Honda Door_*, Polestar Dummy_Front_Left*, custom door_fl/fr/rl/rr & door_open anims)
+  if (
+    /door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright|door_open|doors_open|dummy_front_left|dummy_front_right|dummy_rear_left|dummy_rear_right|door_fl|door_fr|fl_door|fr_door|left_door|right_door|driver_door|passenger_door/.test(
+      allText,
+    )
+  ) {
     caps.hasOpeningDoors = true;
   }
-  if (/hood_open|animate_hood/.test(allText)) {
+
+  // Hood / bonnet / frunk
+  if (/hood_open|animate_hood|bonnet|frunk_open|\bhood\b/.test(allText) && !isEv) {
     caps.hasOpeningHood = true;
   }
-  if (/boot_open|trunk|tailgate|animate_trunk|bootdoor/.test(allText)) {
+  if (/hood_open|animate_hood|frunk_open|frunk/.test(allText) && isEv) {
+    caps.hasOpeningHood = true;
+  }
+
+  // Trunk / boot / tailgate
+  if (/boot_open|trunk_open|trunk|tailgate|animate_trunk|bootdoor|hatch/.test(allText)) {
     caps.hasOpeningTrunk = true;
   }
-  if (/headlight|light_head|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights|doorlights|rearlightglow/.test(allText)) {
+
+  // Headlights, DRLs, side lights & turn pointers
+  if (
+    /headlight|light_head|chassislight|trunklight|frontbumper_mm_lights|body_mm_lights|doorlights|rearlightglow|headlightglow|whiteglowfx|lighta|drl|daytime/.test(
+      allText,
+    )
+  ) {
     caps.hasLowBeamLights = true;
     caps.hasHighBeamLights = true;
   }
-  if (/turn_signal|blinker|indicator_left|indicator_right|light_turn/.test(allText)) {
+  if (
+    /turn_signal|blinker|indicator_left|indicator_right|indicator_hazard|light_turn|signallight|amber|lighta|whiteglowfx|rearlightglow|light_head/.test(
+      allText,
+    )
+  ) {
     caps.hasTurnSignals = true;
     caps.hasHazardLights = true;
   }
-  if (/siren|police_light|lightbar|beacon/.test(allText)) {
+
+  // Police / emergency siren & lightbar
+  if (/siren|police_light|lightbar|beacon|emergency/.test(allText) || /police|sheriff|interceptor|ambulance|swat|patrol/.test(metaText)) {
     caps.hasSiren = true;
   }
-  if (/wing_fly|flight_wing|hover_wing|jet_wing/.test(allText)) {
+
+  // Flying / hover / eVTOL capabilities (read from GLB or real vehicle name)
+  if (
+    /wing_fly|flight_wing|hover_wing|jet_wing|rotor_blade|propeller|thruster_fly|evtol/.test(allText) ||
+    /flying|evtol|hovercar|hover_car|aerocar|aircar|drone_car|jetcar|delorean.*fly|spinner/.test(metaText)
+  ) {
     caps.hasFlyingWings = true;
   }
-  if (/active_spoiler|aero_wing/.test(allText)) {
+
+  // Active deployable rear aero wing / spoiler
+  if (
+    /active_spoiler|aero_wing|rear_wing_anim|spoiler_open|wing_open/.test(allText) ||
+    /porsche.*(gt3|gt2|turbo|panamera|taycan)|mclaren|bugatti|pagani|koenigsegg|amg\s*gt\s*black|aventador|huracan|revuelto|sf90|laferrari|ferrari.*(pista|xx)|zenvo|valkyrie|jesko|r8/.test(
+      metaText,
+    )
+  ) {
     caps.hasSpoilerWing = true;
+    caps.hasActiveAeroWing = true;
   }
-  if (/convertible|soft_top|roof_open/.test(allText)) {
+
+  // Convertible / roadster / spyder roof
+  if (
+    /convertible|soft_top|roof_open|hardtop_open|targa_roof/.test(allText) ||
+    /convertible|cabrio|spyder|spider|roadster|drophead|volante|speedster|targa/.test(metaText)
+  ) {
     caps.hasConvertibleRoof = true;
+  }
+
+  // Bouncing hydraulic / E-Active Body Control suspension (e.g. Mercedes GLE/GLS/Maybach/G-Class, lowriders)
+  if (
+    /hydraulic|lowrider|bounce_susp|e_active|eactive|airmatic|air_ride/.test(allText) ||
+    /\b(gle|gls|maybach|g63|g550|g500|g-class|g\s*wagon|lowrider|impala|cadillac.*64|lincoln.*town|hydraulics|bounce)\b/.test(
+      metaText,
+    )
+  ) {
+    caps.hasBounceSuspension = true;
+  }
+
+  // Powertrain / model-authentic driving toggles (never hardcoded across unrelated cars)
+  if (isEv) {
+    caps.hasOnePedalEv = true;
+    caps.hasValvedExhaust = false;
+    caps.hasVtecBoost = false;
+    caps.hasDriftMode =
+      vehicleMeta?.drivetrain === 'AWD' ||
+      /polestar|taycan|model\s*[s3xy]|plaid|ev6|ioniq|etron|rimac/.test(metaText);
+  } else {
+    caps.hasOnePedalEv = false;
+    caps.hasValvedExhaust =
+      /bmw\s*m|m2|m3|m4|m5|m8|amg|porsche|ferrari|lamborghini|mclaren|audi\s*rs|rs6|rs7|rs3|hellcat|demon|mustang|camaro|corvette|gtr|gt-r|supra|aston/.test(
+        metaText,
+      );
+    caps.hasVtecBoost = /honda|acura|civic|type\s*r|s2000|nsx|integra|vtec/.test(metaText);
+    caps.hasDriftMode =
+      /bmw\s*m|m2|m3|m4|m5|m8|amg|mustang|camaro|corvette|hellcat|demon|supra|silvia|skyline|350z|370z|rx-7|rx7|gr86|brz|drift/.test(
+        metaText,
+      );
+  }
+
+  // Polestar 4 has no front ICE engine hood hinge, keep trunk only when GLB says so
+  if (/polestar_4|polestar\s*4/.test(metaText)) {
+    caps.hasOpeningHood = false;
+    caps.hasOpeningTrunk = true;
+    caps.hasOpeningDoors = true;
+    caps.hasValvedExhaust = false;
+    caps.hasOnePedalEv = true;
+    caps.hasDriftMode = true;
   }
 
   return caps;
