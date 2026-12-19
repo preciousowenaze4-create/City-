@@ -502,6 +502,48 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
       },
     };
   }
+  if (profile === 'dodge_demon_hemi_v8') {
+    return {
+      worklet: {
+        ...BASE_WORKLET_TEMPLATE,
+        seed: 0x6262,
+        redlineRpm: 6500,
+        firingOrder: [1, 8, 4, 3, 6, 5, 7, 2],
+        bankBFirstCylinder: 2,
+        bankB: { gain: 0.96, timingDeg: 2.5 },
+        exhaust: {
+          ...BASE_WORKLET_TEMPLATE.exhaust,
+          headerA: { delayS: 0.0033, feedback: 0.25, lpHz: 3400 },
+          headerB: { delayS: 0.0036, feedback: 0.25, lpHz: 3400 },
+          main: { delayS: 0.0082, feedback: 0.24, lpHz: 1850 },
+          flapOpenRpm: [2100, 3900],
+          lowpass: { baseHz: 520, perRpmHz: 0.50, loadMin: 0.52, maxHz: 6200, q: 0.74 },
+        },
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 3400, fullRpm: 6400, level: 0.19 },
+        mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 8, 12, 16] },
+        turbo: null,
+        supercharger: {
+          hzLo: 1150,
+          hzHi: 4200,
+          level: 0.16,
+          loadMin: 0.28,
+        },
+      },
+      mixer: {
+        exhaust: 1.32,
+        intake: 0.84,
+        mech: 0.50,
+        drive: 1.08,
+        width: 0.96,
+        bodyHz: 96,
+        bodyGainDb: 4.8,
+        lowShelf: { hz: 88, gainDb: 3.8 },
+        highShelf: { hz: 3400, gainDb: 0.6 },
+        lowpassHz: 10200,
+        outputGain: 1.12,
+      },
+    };
+  }
   if (profile === 'exotic_v10_supercar') {
     return {
       worklet: {
@@ -1042,6 +1084,7 @@ export class CarAudioEngine {
     const engineAgg = engineTier / 9;
     const isMuscleOrBig =
       this.profile === 'american_v8_muscle' ||
+      this.profile === 'dodge_demon_hemi_v8' ||
       this.tuningEngineId === 'v8_50_hemi' ||
       this.tuningEngineId === 'v8_40_biturbo' ||
       this.tuningEngineId === 'v12_60_twinturbo';

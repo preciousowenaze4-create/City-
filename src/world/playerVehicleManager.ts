@@ -1271,23 +1271,23 @@ export function rigVehicleWheelsAndParts(
     }> = [
       {
         label: 'fl',
-        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel|WheelFrontL)$/i,
-        caliperPattern: /^(brake_caliper_front_left|WheelFrontLBrakePad)$/i,
+        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel|WheelFrontL|spin_FL)$/i,
+        caliperPattern: /^(brake_caliper_front_left|WheelFrontLBrakePad|Calliper Front L.*)$/i,
       },
       {
         label: 'fr',
-        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel|WheelFrontR)$/i,
-        caliperPattern: /^(brake_caliper_front_right|WheelFrontRBrakePad)$/i,
+        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel|WheelFrontR|spin_FR)$/i,
+        caliperPattern: /^(brake_caliper_front_right|WheelFrontRBrakePad|Calliper Front R.*)$/i,
       },
       {
         label: 'rl',
-        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel|WheelRearL)$/i,
-        caliperPattern: /^(brake_caliper_rear_left|WheelRearLBrakePad)$/i,
+        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel|WheelRearL|spin_RL)$/i,
+        caliperPattern: /^(brake_caliper_rear_left|WheelRearLBrakePad|Calliper Rear L.*)$/i,
       },
       {
         label: 'rr',
-        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel|WheelRearR)$/i,
-        caliperPattern: /^(brake_caliper_rear_right|WheelRearRBrakePad)$/i,
+        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel|WheelRearR|spin_RR)$/i,
+        caliperPattern: /^(brake_caliper_rear_right|WheelRearRBrakePad|Calliper Rear R.*)$/i,
       },
     ];
 
@@ -1393,6 +1393,9 @@ export function rigVehicleWheelsAndParts(
       { pat: /^Dummy_Rear_Left/i, openAngle: -0.90, sideHint: -1 },
       { pat: /^Dummy_Front_Right/i, openAngle: 0.98, sideHint: 1 },
       { pat: /^Dummy_Rear_Right/i, openAngle: 0.90, sideHint: 1 },
+      // 2018 Dodge Challenger SRT Demon native door pivots (exact GLB keyframe signs)
+      { pat: /^pivot_doorL$/i, openAngle: 1.12, sideHint: -1 },
+      { pat: /^pivot_doorR$/i, openAngle: -1.12, sideHint: 1 },
       // Generic custom uploaded GLBs
       { pat: /^(door_fl|fl_door|door_front_left|front_left_door|left_door|driver_door)$/i, openAngle: -1.0, sideHint: -1 },
       { pat: /^(door_fr|fr_door|door_front_right|front_right_door|right_door|passenger_door)$/i, openAngle: 1.0, sideHint: 1 },
@@ -1417,14 +1420,16 @@ export function rigVehicleWheelsAndParts(
     }
   }
 
-  let hoodBone = findNodeMatching(model, /^Animate_Hood_1_/i);
+  let hoodBone =
+    findNodeMatching(model, /^Animate_Hood_1_/i) ??
+    findNodeMatching(model, /^pivot_hood$/i);
   let hoodBaseQuat: THREE.Quaternion | null = hoodBone?.quaternion.clone() ?? null;
   const hoodLocalAxis = new THREE.Vector3(1, 0, 0);
   let hoodAngleSign = -1;
 
   if (!hoodBone) {
     const bonnetNode = findNodeMatching(model, /^(bonnet|hood|frunk)(_.*)?$/i);
-    if (bonnetNode && bonnetNode.parent && !/hood_rock|hood_rod|hood_piston/i.test(bonnetNode.name || '')) {
+    if (bonnetNode && bonnetNode.parent && !/hood_rock|hood_rod|hood_piston|object_\d+_hood/i.test(bonnetNode.name || '')) {
       root.updateMatrixWorld(true);
       const bBox = new THREE.Box3().setFromObject(bonnetNode);
       if (!bBox.isEmpty()) {
@@ -1458,6 +1463,7 @@ export function rigVehicleWheelsAndParts(
   const trunkBone =
     findNodeMatching(model, /^Animate_Trunk_Hinge_1/i) ??
     findNodeMatching(model, /^BootDoor_dummy006/i) ??
+    findNodeMatching(model, /^pivot_trunk$/i) ??
     findNodeMatching(model, /^(trunk|boot|tailgate)(_hinge|_door)?$/i);
   const trunkBaseQuat = trunkBone?.quaternion.clone() ?? null;
 
@@ -1710,10 +1716,11 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         continue;
       }
 
-      // Generic custom GLB turn signal / blinker / amber materials
+      // Generic custom GLB turn signal / blinker / amber materials (incl. Dodge orange_glass)
       if (
         matName === 'signallight' ||
         matName === 'amber' ||
+        matName === 'orange_glass' ||
         matName.includes('blinker') ||
         matName.includes('indicator') ||
         matName.includes('turn_signal') ||
@@ -1838,6 +1845,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       } else if (
         matName.includes('material_23') ||
         matName === 'light_glass' ||
+        matName.includes('lighta_material') ||
         matName === 'headlight' ||
         matName === 'headlamp' ||
         matName === 'drl' ||
@@ -1852,6 +1860,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         pushUniqueMat(reverseLightMats, std, true);
       } else if (
         matName === 'glassred' ||
+        matName === 'red_glass' ||
         matName === 'brakelight' ||
         matName === 'tail' ||
         matName === 'taillamp' ||
@@ -2079,10 +2088,10 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
 
       if (std.transparent) continue;
       const isBrakeCaliperNode =
-        hasAncestorNamed(m, /^(brake_(front|rear)|wheel.*brakepad)/i, 3) &&
+        hasAncestorNamed(m, /^(brake_(front|rear)|wheel.*brakepad|calliper)/i, 4) &&
         !hasAncestorNamed(m, /disc|rotor|brakedisc/i, 2) &&
         !/disc|rotor|ext_disc/.test(mn);
-      if ((/caliper|calliper/.test(mn) && /paint|zone|body|yellow|colour/.test(mn)) || /caliperpaint|brakecaliper_yellow/.test(mn) || isBrakeCaliperNode) {
+      if ((/caliper|calliper/.test(mn) && /paint|zone|body|yellow|colour|glos/.test(mn)) || /caliperpaint|brakecaliper_yellow/.test(mn) || isBrakeCaliperNode) {
         pushEntry(caliperPaintMats, std);
       } else if (/paint|bodycolor|exterior|carpaint|^body$|^goldmatte$/i.test(mn) || (/body/.test(mn) && !/hotversion_|_body_n|seat|interior|wheel|brake|disc|tire/.test(mn))) {
         pushEntry(exteriorPaintMats, std);

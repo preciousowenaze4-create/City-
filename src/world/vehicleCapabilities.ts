@@ -8,6 +8,7 @@ export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 export type EngineSoundProfile =
   | 'bmw_m2_cs_s58_i6'
   | 'honda_k20a_i4'
+  | 'dodge_demon_hemi_v8'
   | 'polestar_4_ev'
   | 'turbo_i4_sport'
   | 'american_v8_muscle'

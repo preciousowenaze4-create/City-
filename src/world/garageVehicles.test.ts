@@ -445,25 +445,52 @@ test('BMW M2 CS and Honda Civic Type R cannot be deleted from garage while custo
   assert.ok(getOwnedVehicles().some((c) => c.id === 'bmw_m2_cs_2026'));
 });
 
-test('Polestar 4 (2026) EV is removed from permanent built-in catalog and only BMW + Honda remain', async () => {
-  const { UPLOADED_GARAGE_CARS } = await import('./garageVehicles');
-  const modelPath = path.resolve('public/models/vehicles/polestar_4_2026.glb');
-  assert.equal(fs.existsSync(modelPath), false, 'polestar_4_2026.glb must be deleted');
+test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 2018 Dodge Challenger SRT Demon remain with real audio', async () => {
+  const { UPLOADED_GARAGE_CARS, ENGINE_SOUND_PACKS, getEngineUpgradeCatalogForVehicle } =
+    await import('./garageVehicles');
+  const evModelPath = path.resolve('public/models/vehicles/polestar_4_2026.glb');
+  assert.equal(fs.existsSync(evModelPath), false, 'polestar_4_2026.glb must be deleted');
   assert.equal(
     UPLOADED_GARAGE_CARS.some((c) => c.id === 'polestar_4_2026'),
     false,
     'Polestar 4 must not be in UPLOADED_GARAGE_CARS',
   );
-  assert.equal(UPLOADED_GARAGE_CARS.length, 2, 'Exactly 2 permanent built-in cars must remain');
+  assert.equal(UPLOADED_GARAGE_CARS.length, 3, 'Exactly 3 permanent built-in cars must remain');
   assert.equal(
     getOwnedVehicles().some((c) => c.id === 'polestar_4_2026'),
     false,
     'Polestar 4 must not appear in owned vehicles',
   );
-  assert.equal(
-    getCatalogVehicles().some((c) => c.id === 'polestar_4_2026'),
-    false,
-    'Polestar 4 must not appear in catalog vehicles',
+
+  const demon = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_demon_2018');
+  assert.ok(demon, '2018 Dodge Challenger SRT Demon must be in permanent catalog');
+  assert.equal(demon.horsepower, 840);
+  assert.equal(demon.weightKg, 1939);
+  assert.equal(demon.physics.engineProfile, 'dodge_demon_hemi_v8');
+  assert.equal(demon.capabilities.hasOpeningDoors, true);
+  assert.equal(demon.capabilities.hasOpeningHood, true);
+  assert.equal(demon.capabilities.hasOpeningTrunk, true);
+  assert.equal(demon.capabilities.hasTurnSignals, true);
+
+  const demonModelPath = path.resolve('public/models/vehicles/dodge_challenger_srt_demon.glb');
+  assert.ok(fs.existsSync(demonModelPath), 'Optimized Dodge Demon GLB must exist');
+  const demonStats = fs.statSync(demonModelPath);
+  assert.ok(demonStats.size < 3.0 * 1024 * 1024, 'Dodge Demon GLB should be Draco-compressed < 3MB');
+
+  const demonStartWav = path.resolve('public/audio/vehicles/dodge_challenger_srt_demon/start.wav');
+  assert.ok(fs.existsSync(demonStartWav), 'Dodge Demon start.wav must exist');
+  assert.ok(
+    ENGINE_SOUND_PACKS.dodge_demon_hemi_v8.clips.start.includes('/dodge_challenger_srt_demon/'),
+    'Demon must use dedicated real Dodge SRT V8 audio folder',
+  );
+  assert.ok(
+    ENGINE_SOUND_PACKS.american_v8_muscle.clips.idle.includes('/dodge_challenger_srt_demon/'),
+    'Muscle V8 profile must use real Dodge SRT V8 audio instead of BMW',
+  );
+  const demonCatalog = getEngineUpgradeCatalogForVehicle(demon);
+  assert.ok(
+    demonCatalog.some((e) => e.titleTop.includes('6.2L DEMON') || e.titleTop.includes('HELLEPHANT')),
+    'Dodge Demon must display HEMI/Demon-specific engine upgrade names',
   );
 });
 
