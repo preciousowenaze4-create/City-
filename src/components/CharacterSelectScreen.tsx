@@ -37,11 +37,12 @@ import {
 } from '../world/supabaseAuth';
 
 export type CharacterScreenMode = 'select' | 'auth';
-type AuthTab = 'signin' | 'signup';
+export type AuthTab = 'signin' | 'signup';
 type GenderFilter = 'all' | 'male' | 'female';
 
 interface CharacterSelectScreenProps {
   initialMode?: CharacterScreenMode;
+  initialAuthTab?: AuthTab;
   /** True when opened manually from the garage (Change Driver / Settings Log In) rather than first-time onboarding */
   openedManually?: boolean;
   onContinue: () => void;
@@ -69,6 +70,7 @@ function PresetBadgeIcon({ icon }: { icon: DriverAvatarPreset['icon'] }) {
 
 export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   initialMode = 'select',
+  initialAuthTab = 'signin',
   openedManually = false,
   onContinue,
   onAuthSuccess,
@@ -87,7 +89,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   const [loadingAvatarId, setLoadingAvatarId] = useState<string | null>(null);
   const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
   const [mode, setMode] = useState<CharacterScreenMode>(initialMode);
-  const [authTab, setAuthTab] = useState<AuthTab>('signin');
+  const [authTab, setAuthTab] = useState<AuthTab>(initialAuthTab);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [genderFilter, setGenderFilter] = useState<GenderFilter>('all');
   const [nameDraft, setNameDraft] = useState(() => getDriverProfile().displayName);
@@ -111,6 +113,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    setAuthTab(initialAuthTab);
+  }, [initialAuthTab]);
 
   useEffect(() => {
     const unsubProfile = subscribeDriverProfile((next) => {

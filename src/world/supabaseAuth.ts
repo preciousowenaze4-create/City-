@@ -1082,6 +1082,11 @@ export async function sendPasswordReset(rawEmail: string): Promise<AuthActionRes
   }
 }
 
+export function formatPlayerShortId(userId: string): string {
+  const cleaned = userId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return cleaned.slice(0, 8) || 'PLAYER';
+}
+
 export async function signOutAccount(): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
@@ -1102,4 +1107,94 @@ export async function signOutAccount(): Promise<void> {
     syncing: false,
     justSignedInViaOAuth: false,
   });
+}
+
+/**
+ * Deletes the signed-in player's own `player_profiles` cloud save row and signs them out.
+ * Verifies the row was actually removed (so a missing DELETE RLS policy is never silently ignored).
+ */
+export async function deleteOwnCloudProfileAndSignOut(): Promise<AuthActionResult> {
+  const client = getSupabaseClient();
+  const userId = sessionState.userId;
+  if (!client || !userId) {
+    return { ok: false, message: 'You are not signed in.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, message: 'Connect to the internet to delete your saved cloud progress.' };
+  }
+  if (syncInFlight) {
+    return { ok: false, message: 'Saving is in progress. Please wait a moment and try again.' };
+  }
+
+  if (syncTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(syncTimer);
+    syncTimer = null;
+  }
+  pendingResync = false;
+  suppressAutoSyncDepth++;
+  suppressAuthListener = true;
+  try {
+    const existingRes = await withTimeout(
+      client.from('player_profiles').select('id').eq('id', userId).maybeSingle<{ id: string }>(),
+      ACTION_TIMEOUT_MS,
+      'Profile lookup',
+    );
+    if (existingRes.error) {
+      return {
+        ok: false,
+        message: 'Could not verify your cloud save right now. Please try again.',
+      };
+    }
+
+    const hadRow = Boolean(existingRes.data?.id);
+    if (hadRow) {
+      const deleteRes = await withTimeout(
+        client.from('player_profiles').delete().eq('id', userId).select('id'),
+        ACTION_TIMEOUT_MS,
+        'Delete saved progress',
+      );
+      if (deleteRes.error) {
+        return {
+          ok: false,
+          message:
+            'Could not delete saved cloud progress. Run the latest schema SQL in Supabase and try again.',
+        };
+      }
+      if (!Array.isArray(deleteRes.data) || deleteRes.data.length === 0) {
+        return {
+          ok: false,
+          message:
+            'Delete permission is not enabled yet. Run the latest schema SQL in Supabase and try again.',
+        };
+      }
+    }
+
+    try {
+      await withTimeout(client.auth.signOut(), BG_TIMEOUT_MS, 'Sign out');
+    } catch {
+      // Cloud row is already gone; still clear local session state
+    }
+    lastSyncedFingerprint = '';
+    hydratedProfileForUserId = null;
+    emitSession({
+      ready: true,
+      userId: null,
+      email: null,
+      syncing: false,
+      justSignedInViaOAuth: false,
+    });
+    return {
+      ok: true,
+      message: 'Saved cloud progress deleted and signed out.',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      message: mapFriendlyAuthError(msg, 'Could not delete saved cloud progress right now.'),
+    };
+  } finally {
+    suppressAuthListener = false;
+    suppressAutoSyncDepth = Math.max(0, suppressAutoSyncDepth - 1);
+  }
 }

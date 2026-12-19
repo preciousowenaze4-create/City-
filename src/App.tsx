@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthLoadingOverlay } from './components/AuthLoadingOverlay';
 import {
   CharacterSelectScreen,
+  type AuthTab,
   type CharacterScreenMode,
 } from './components/CharacterSelectScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -295,6 +296,7 @@ export default function App() {
   );
   const [characterScreenManual, setCharacterScreenManual] = useState(false);
   const [characterScreenMode, setCharacterScreenMode] = useState<CharacterScreenMode>('select');
+  const [characterAuthTab, setCharacterAuthTab] = useState<AuthTab>('signin');
   const enteringGarageRef = useRef(false);
   const syncedCloudCarUserIdRef = useRef<string | null>(null);
   const statsLoadedRef = useRef(stats.loaded);
@@ -391,11 +393,15 @@ export default function App() {
     }
   }, [loadingDismissed]);
 
-  const handleOpenCharacterScreen = useCallback((mode: CharacterScreenMode = 'select') => {
-    setCharacterScreenManual(true);
-    setCharacterScreenMode(mode);
-    setCharacterScreenOpen(true);
-  }, []);
+  const handleOpenCharacterScreen = useCallback(
+    (mode: CharacterScreenMode = 'select', authTab: AuthTab = 'signin') => {
+      setCharacterScreenManual(true);
+      setCharacterScreenMode(mode);
+      setCharacterAuthTab(authTab);
+      setCharacterScreenOpen(true);
+    },
+    [],
+  );
 
   // Handle Google OAuth redirect return, restored sessions on boot, and OAuth errors cleanly
   useEffect(() => {
@@ -451,6 +457,8 @@ export default function App() {
         void engineRef.current.setActiveGarageVehicle(spec);
         void engineRef.current.previewShowroomCar(spec.modelUrl, spec.id);
       }
+    } else if (authSession.ready) {
+      syncedCloudCarUserIdRef.current = null;
     }
   }, [
     authSession.justSignedInViaOAuth,
@@ -540,6 +548,7 @@ export default function App() {
         <ErrorBoundary>
           <CharacterSelectScreen
             initialMode={characterScreenMode}
+            initialAuthTab={characterAuthTab}
             openedManually={characterScreenManual}
             onContinue={handleContinueOrDone}
             onAuthSuccess={handleAuthSuccess}

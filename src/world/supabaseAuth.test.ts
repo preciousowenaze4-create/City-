@@ -14,6 +14,8 @@ import {
 } from './driverAvatars';
 import {
   cleanSupabaseKey,
+  deleteOwnCloudProfileAndSignOut,
+  formatPlayerShortId,
   isSafePublicSupabaseKey,
   isSupabaseConfigured,
   normalizeSupabaseUrl,
@@ -160,4 +162,12 @@ test('Supabase email and Google auth fail gracefully with SUPABASE_URL message w
   const google = await signInWithGoogle();
   assert.equal(google.ok, false);
   assert.match(google.message, /SUPABASE_URL/);
+});
+
+test('formatPlayerShortId formats uppercase alphanumeric IDs and deleteOwnCloudProfileAndSignOut rejects when signed out', async () => {
+  assert.equal(formatPlayerShortId('a4f2-9c1b-77de-4012'), 'A4F29C1B');
+  assert.equal(formatPlayerShortId('---'), 'PLAYER');
+  const del = await deleteOwnCloudProfileAndSignOut();
+  assert.equal(del.ok, false);
+  assert.match(del.message, /not signed in/i);
 });

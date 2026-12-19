@@ -5,12 +5,16 @@ import {
   ChevronLeft,
   Compass,
   Crown,
+  Loader2,
   LogIn,
   LogOut,
   RotateCcw,
+  Save,
   Settings,
   Shield,
   ShoppingCart,
+  Trash2,
+  UserCheck,
   UserRound,
   Volume2,
   VolumeX,
@@ -24,7 +28,12 @@ import {
 } from '../world/driverAvatars';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { SpawnDestination } from '../world/spawnCatalog';
-import type { AuthSessionState } from '../world/supabaseAuth';
+import {
+  deleteOwnCloudProfileAndSignOut,
+  formatPlayerShortId,
+  syncCloudProfileNow,
+  type AuthSessionState,
+} from '../world/supabaseAuth';
 import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
 import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
@@ -48,7 +57,7 @@ interface GarageLobbyHudProps {
   onResetGarageCamera: () => void;
   onToggleVoices: () => void;
   authSession: AuthSessionState;
-  onOpenCharacterScreen: (mode?: 'select' | 'auth') => void;
+  onOpenCharacterScreen: (mode?: 'select' | 'auth', authTab?: 'signin' | 'signup') => void;
   onSignOut: () => Promise<void> | void;
 }
 
@@ -208,10 +217,39 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [tuningOverlayActive, setTuningOverlayActive] = useState(false);
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
   const [driverProfile, setDriverProfileState] = useState(() => getDriverProfile());
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
+  const [accountBusy, setAccountBusy] = useState<'save' | 'signout' | 'delete' | null>(null);
+  const [accountStatus, setAccountStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     return subscribeDriverProfile(setDriverProfileState);
   }, []);
+
+  useEffect(() => {
+    if (!authSession.userId && accountSettingsOpen) {
+      setAccountSettingsOpen(false);
+      setAccountBusy(null);
+      setAccountStatus(null);
+      setConfirmDelete(false);
+    }
+  }, [authSession.userId, accountSettingsOpen]);
+
+  useEffect(() => {
+    if (!accountSettingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && accountBusy === null) {
+        setAccountSettingsOpen(false);
+        setConfirmDelete(false);
+        setAccountStatus(null);
+        setActivePanel('settings');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [accountSettingsOpen, accountBusy]);
 
   const handleOpenExteriorWorkshop = async () => {
     if (exteriorWorkshopPhase !== 'closed') return;
@@ -426,6 +464,26 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       </nav>
       )}
 
+      {/* Right-Side Create Account Button — shown ONLY for guests who clicked Continue */}
+      {authSession.ready &&
+        !authSession.userId &&
+        !startFlowOpen &&
+        lobbyView === 'main' &&
+        !activePanel &&
+        !accountSettingsOpen &&
+        !tuningOverlayActive && (
+          <div className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] top-[32%] short:top-[28%] tall-sm:top-[34%] z-20 border-l-[3px] border-[#f5a623] bg-black/48 px-2.5 py-2 short:px-2 short:py-1.5 shadow-lg">
+            <button
+              type="button"
+              onClick={() => onOpenCharacterScreen('auth', 'signup')}
+              className="flex items-center gap-1.5 border border-white/80 bg-black/42 px-2.5 py-1.5 short:px-2 short:py-1 text-[11px] short:text-[10px] tall-sm:text-xs font-semibold tracking-wide text-white transition-colors hover:border-[#f5d90a] hover:text-[#f5d90a] active:scale-[0.98] whitespace-nowrap"
+            >
+              <UserCheck className="h-3.5 w-3.5 short:h-3 short:w-3 shrink-0" />
+              <span>Create Account</span>
+            </button>
+          </div>
+        )}
+
       {/* Garage, New Cars & Car Upgrade Showroom Sub-Views */}
       {!startFlowOpen && lobbyView !== 'main' && (
         <GarageShowroomViews
@@ -486,7 +544,9 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           onClick={() => setActivePanel(null)}
         >
           <div
-            className="w-full max-w-md max-h-[82dvh] overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 p-5 text-white shadow-2xl"
+            className={`w-full ${
+              activePanel === 'settings' ? 'max-w-lg p-4 sm:p-5' : 'max-w-md p-5'
+            } max-h-[82dvh] overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 text-white shadow-2xl`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -557,44 +617,6 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                       <RotateCcw className="h-3.5 w-3.5" />
                       Reset Angle
                     </button>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/5 px-3.5 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-white">
-                        {authSession.userId ? authSession.email ?? 'Signed In' : 'Account'}
-                      </p>
-                      <p className="text-xs text-slate-400">
-                        {authSession.userId
-                          ? 'Cloud save active for your cars & driver'
-                          : 'Sign in to save your progress across devices'}
-                      </p>
-                    </div>
-                    {authSession.userId ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActivePanel(null);
-                          void onSignOut();
-                        }}
-                        className="flex shrink-0 items-center gap-1.5 rounded border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
-                      >
-                        <LogOut className="h-3.5 w-3.5" />
-                        Log Out
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActivePanel(null);
-                          onOpenCharacterScreen('auth');
-                        }}
-                        className="flex shrink-0 items-center gap-1.5 rounded bg-[#f5d90a] px-3 py-1.5 font-display text-xs font-bold uppercase text-[#0c0c0e] hover:bg-[#ffe424]"
-                      >
-                        <LogIn className="h-3.5 w-3.5" />
-                        Log In
-                      </button>
-                    )}
                   </div>
                 </>
               )}
@@ -748,26 +770,264 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setActivePanel(null)}
-                  className="flex items-center gap-1.5 rounded border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  Stay in Garage
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActivePanel(null);
-                    setStartFlowOpen(true);
-                  }}
-                  className="flex items-center gap-1.5 rounded bg-sky-500 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-slate-950 hover:bg-sky-400"
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  Select Map & Start
-                </button>
+              {activePanel === 'settings' ? (
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-3 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    className="flex items-center justify-center gap-1 rounded-[4px] border border-white/15 bg-white/5 px-1.5 sm:px-2 py-2.5 text-[10px] sm:text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap"
+                  >
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                    <span className="sm:hidden">Done</span>
+                    <span className="hidden sm:inline">Stay in Garage</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePanel(null);
+                      setStartFlowOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1 rounded-[4px] bg-sky-500 px-1.5 sm:px-2 py-2.5 font-display text-[10px] sm:text-xs font-bold uppercase tracking-tight sm:tracking-wide text-slate-950 hover:bg-sky-400 whitespace-nowrap"
+                  >
+                    <Compass className="h-3.5 w-3.5 shrink-0" />
+                    <span>Select Map</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePanel(null);
+                      if (authSession.userId) {
+                        setAccountStatus(null);
+                        setConfirmDelete(false);
+                        setAccountSettingsOpen(true);
+                      } else {
+                        onOpenCharacterScreen('auth', 'signin');
+                      }
+                    }}
+                    className="flex items-center justify-center rounded-[4px] border border-sky-400 bg-white px-1.5 sm:px-2 py-2.5 font-display text-[9.5px] sm:text-xs font-extrabold uppercase tracking-tight sm:tracking-wide text-[#0c0c0e] shadow-sm transition-colors hover:bg-slate-100 active:scale-[0.98] whitespace-nowrap"
+                  >
+                    SAVE PROGRESS
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    className="flex items-center gap-1.5 rounded border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Stay in Garage
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePanel(null);
+                      setStartFlowOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 rounded bg-sky-500 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-slate-950 hover:bg-sky-400"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    Select Map & Start
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Account Settings Overlay (opened via SAVE PROGRESS when signed in) */}
+      {accountSettingsOpen && authSession.userId && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex flex-col overflow-y-auto overscroll-contain bg-black/62 text-white">
+          <header className="flex shrink-0 items-center px-3 py-2.5 short:py-1.5 tall-sm:px-5 tall-sm:py-3.5 pl-[max(0.75rem,env(safe-area-inset-left))]">
+            <button
+              type="button"
+              disabled={accountBusy !== null}
+              onClick={() => {
+                setAccountSettingsOpen(false);
+                setConfirmDelete(false);
+                setAccountStatus(null);
+                setActivePanel('settings');
+              }}
+              className="flex items-center gap-1.5 text-white transition-opacity hover:opacity-85 disabled:opacity-50"
+            >
+              <svg
+                viewBox="0 0 26 24"
+                className="h-4 w-4 tall-sm:h-5 tall-sm:w-5"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M15 2L5 12L15 22L18 19L11 12L18 5L15 2Z" fill="#f5d90a" />
+                <rect
+                  x="16.5"
+                  y="9"
+                  width="6"
+                  height="6"
+                  transform="rotate(45 19.5 12)"
+                  fill="#f5d90a"
+                />
+              </svg>
+              <span className="font-display text-xs tall-sm:text-sm font-semibold uppercase tracking-wider">
+                BACK
+              </span>
+            </button>
+          </header>
+
+          <div className="my-auto flex w-full flex-col items-center pb-6 short:pb-3">
+            <div className="mb-2 short:mb-1.5 w-full bg-black/45 py-1.5 short:py-1 text-center">
+              <h2 className="text-sm short:text-xs tall-sm:text-base font-semibold tracking-wide text-white">
+                Account Settings
+              </h2>
+            </div>
+
+            <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/76 px-4 py-6 short:py-3.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+              <div className="mx-auto flex w-full max-w-md flex-col items-center text-center">
+                <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-0.5 font-display text-sm short:text-xs tall-sm:text-base font-bold uppercase tracking-wider text-white">
+                  <span className="max-w-[200px] truncate">
+                    {(driverProfile.displayName || 'Driver').toUpperCase()}
+                  </span>
+                  <span className="tabular-nums">ID: {formatPlayerShortId(authSession.userId)}</span>
+                </div>
+
+                {authSession.email && (
+                  <p className="mt-1 max-w-full truncate font-display text-xs short:text-[11px] tall-sm:text-sm font-bold uppercase tracking-wider text-white/95">
+                    EMAIL: {authSession.email.toUpperCase()}
+                  </p>
+                )}
+
+                <div className="mt-5 short:mt-3 flex items-center justify-center gap-3 short:gap-2.5">
+                  <button
+                    type="button"
+                    disabled={accountBusy !== null}
+                    onClick={async () => {
+                      setConfirmDelete(false);
+                      setAccountStatus(null);
+                      setAccountBusy('save');
+                      try {
+                        const saved = await syncCloudProfileNow(true);
+                        setAccountStatus(
+                          saved
+                            ? { kind: 'ok', text: 'Progress saved to your account.' }
+                            : {
+                                kind: 'err',
+                                text: 'Could not save right now. Check your connection and try again.',
+                              },
+                        );
+                      } finally {
+                        setAccountBusy(null);
+                      }
+                    }}
+                    className="flex h-[76px] w-[84px] short:h-[60px] short:w-[70px] flex-col items-center justify-center gap-1.5 border border-white/25 bg-black/48 text-white transition-colors hover:border-[#f5d90a] active:scale-[0.97] disabled:opacity-55"
+                  >
+                    {accountBusy === 'save' ? (
+                      <Loader2 className="h-5 w-5 short:h-4 short:w-4 animate-spin text-[#f5d90a]" />
+                    ) : (
+                      <Save className="h-5 w-5 short:h-4 short:w-4" />
+                    )}
+                    <span className="text-[11px] short:text-[10px] font-semibold">Save</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={accountBusy !== null}
+                    onClick={async () => {
+                      setConfirmDelete(false);
+                      setAccountStatus(null);
+                      setAccountBusy('signout');
+                      try {
+                        await onSignOut();
+                        setAccountSettingsOpen(false);
+                        setActivePanel(null);
+                      } finally {
+                        setAccountBusy(null);
+                      }
+                    }}
+                    className="flex h-[76px] w-[84px] short:h-[60px] short:w-[70px] flex-col items-center justify-center gap-1.5 border border-white/25 bg-black/48 text-white transition-colors hover:border-[#f5d90a] active:scale-[0.97] disabled:opacity-55"
+                  >
+                    {accountBusy === 'signout' ? (
+                      <Loader2 className="h-5 w-5 short:h-4 short:w-4 animate-spin text-[#f5d90a]" />
+                    ) : (
+                      <LogOut className="h-5 w-5 short:h-4 short:w-4" />
+                    )}
+                    <span className="text-[11px] short:text-[10px] font-semibold">Sign out</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={accountBusy !== null}
+                    onClick={() => {
+                      setAccountStatus(null);
+                      setConfirmDelete((v) => !v);
+                    }}
+                    className={`flex h-[76px] w-[84px] short:h-[60px] short:w-[70px] flex-col items-center justify-center gap-1.5 border bg-black/48 text-white transition-colors active:scale-[0.97] disabled:opacity-55 ${
+                      confirmDelete
+                        ? 'border-red-400 text-red-200'
+                        : 'border-white/25 hover:border-red-400'
+                    }`}
+                  >
+                    {accountBusy === 'delete' ? (
+                      <Loader2 className="h-5 w-5 short:h-4 short:w-4 animate-spin text-red-400" />
+                    ) : (
+                      <Trash2 className="h-5 w-5 short:h-4 short:w-4" />
+                    )}
+                    <span className="text-[11px] short:text-[10px] font-semibold">Delete</span>
+                  </button>
+                </div>
+
+                {confirmDelete && (
+                  <div className="mt-4 short:mt-2.5 flex w-full max-w-sm flex-col items-center gap-2 border border-red-400/60 bg-red-950/65 px-3 py-2.5 short:py-1.5">
+                    <p className="text-[11px] short:text-[10px] font-medium text-red-100">
+                      Delete your saved cloud progress and sign out?
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={accountBusy !== null}
+                        onClick={() => setConfirmDelete(false)}
+                        className="border border-white/30 bg-black/50 px-3 py-1 text-[11px] short:text-[10px] font-semibold text-white hover:bg-white/10 disabled:opacity-55"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={accountBusy !== null}
+                        onClick={async () => {
+                          setAccountStatus(null);
+                          setAccountBusy('delete');
+                          try {
+                            const res = await deleteOwnCloudProfileAndSignOut();
+                            if (res.ok) {
+                              setConfirmDelete(false);
+                              setAccountSettingsOpen(false);
+                              setActivePanel(null);
+                            } else {
+                              setAccountStatus({ kind: 'err', text: res.message });
+                            }
+                          } finally {
+                            setAccountBusy(null);
+                          }
+                        }}
+                        className="bg-red-600 px-3 py-1 text-[11px] short:text-[10px] font-bold text-white hover:bg-red-500 disabled:opacity-55"
+                      >
+                        Confirm Delete
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {accountStatus && (
+                  <p
+                    role={accountStatus.kind === 'err' ? 'alert' : 'status'}
+                    className={`mt-3 short:mt-2 border px-3 py-1.5 text-[11px] short:text-[10px] font-medium ${
+                      accountStatus.kind === 'ok'
+                        ? 'border-emerald-400/55 bg-emerald-950/75 text-emerald-100'
+                        : 'border-red-400/55 bg-red-950/75 text-red-100'
+                    }`}
+                  >
+                    {accountStatus.text}
+                  </p>
+                )}
               </div>
             </div>
           </div>

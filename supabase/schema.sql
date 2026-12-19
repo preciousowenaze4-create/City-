@@ -39,3 +39,10 @@ create policy "Users can update own player profile"
   to authenticated
   using (auth.uid() = id)
   with check (auth.uid() = id);
+
+drop policy if exists "Users can delete own player profile" on public.player_profiles;
+create policy "Users can delete own player profile"
+  on public.player_profiles
+  for delete
+  to authenticated
+  using (auth.uid() = id);
