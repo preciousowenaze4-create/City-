@@ -2113,12 +2113,12 @@ export class CarAudioEngine {
     const weightScale = clamp(weightKg / 1700, 0.75, 1.35);
     const now = this.ctx.currentTime;
 
-    const dur = 0.28;
+    const dur = 0.34;
     const len = Math.floor(this.ctx.sampleRate * dur);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      const env = Math.exp(-i / (len * 0.24));
+      const env = Math.exp(-i / (len * 0.22));
       data[i] = (Math.random() * 2 - 1) * env;
     }
     const noiseSrc = this.ctx.createBufferSource();
@@ -2126,36 +2126,154 @@ export class CarAudioEngine {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime((360 + s * 540) / Math.sqrt(weightScale), now);
-    filter.Q.setValueAtTime(0.75, now);
+    filter.frequency.setValueAtTime((420 + s * 620) / Math.sqrt(weightScale), now);
+    filter.Q.setValueAtTime(0.85, now);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.58 * s * this.sfxVolScale, now);
+    g.gain.setValueAtTime(0.66 * s * this.sfxVolScale, now);
     noiseSrc.connect(filter);
     filter.connect(g);
     g.connect(this.eventsBus);
     noiseSrc.start(now);
 
+    // Metallic sheet-metal crunch harmonic ring
+    const metal = this.ctx.createOscillator();
+    metal.type = 'triangle';
+    metal.frequency.setValueAtTime((240 + s * 180) / Math.sqrt(weightScale), now);
+    metal.frequency.exponentialRampToValueAtTime(88, now + 0.14);
+    const metalG = this.ctx.createGain();
+    metalG.gain.setValueAtTime(0.24 * s * this.sfxVolScale, now);
+    metalG.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    metal.connect(metalG);
+    metalG.connect(this.eventsBus);
+    metal.start(now);
+    metal.stop(now + 0.18);
+
     // Weight-scaled low-frequency body thud
     const thud = this.ctx.createOscillator();
     thud.type = 'sine';
-    thud.frequency.setValueAtTime((98 + s * 28) / Math.sqrt(weightScale), now);
-    thud.frequency.exponentialRampToValueAtTime(30, now + 0.18);
+    thud.frequency.setValueAtTime((108 + s * 32) / Math.sqrt(weightScale), now);
+    thud.frequency.exponentialRampToValueAtTime(28, now + 0.21);
     const thudG = this.ctx.createGain();
-    thudG.gain.setValueAtTime(0.48 * s * this.sfxVolScale, now);
-    thudG.gain.exponentialRampToValueAtTime(0.0001, now + 0.20);
+    thudG.gain.setValueAtTime(0.56 * s * this.sfxVolScale, now);
+    thudG.gain.exponentialRampToValueAtTime(0.0001, now + 0.23);
     thud.connect(thudG);
     thudG.connect(this.eventsBus);
     thud.start(now);
-    thud.stop(now + 0.21);
+    thud.stop(now + 0.24);
 
     noiseSrc.onended = () => {
       try {
         noiseSrc.disconnect();
         filter.disconnect();
         g.disconnect();
+        metal.disconnect();
+        metalG.disconnect();
         thud.disconnect();
         thudG.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
+  }
+
+  /**
+   * Authentic metallic iron/steel clang synthesizer for knocking over street poles,
+   * lamp posts, bollards, signs, and delayed asphalt clatter bounce.
+   */
+  public triggerIronImpact(
+    severity: number,
+    kind: 'pole' | 'bollard' | 'hydrant' | 'clang' = 'pole',
+    weightKg = 1700,
+  ): void {
+    if (!this.ctx || !this.eventsBus || this.muted || this.sfxVolScale <= 0.01) return;
+    const s = clamp(severity, 0.14, 1.0);
+    const now = this.ctx.currentTime;
+    const vol = this.sfxVolScale * (kind === 'clang' ? 0.34 : 0.56) * (0.45 + 0.55 * s);
+    const weightScale = clamp(weightKg / 1700, 0.8, 1.3);
+
+    // Inharmonic hollow iron/steel pipe partials (authentic metallic ringing!)
+    const baseFreqs =
+      kind === 'bollard'
+        ? [368, 795, 1420, 2240, 3380]
+        : kind === 'hydrant'
+          ? [232, 514, 965, 1580, 2410]
+          : kind === 'clang'
+            ? [312, 684, 1290, 2080, 3190]
+            : [274, 598, 1126, 1790, 2760];
+    const decaySec = kind === 'clang' ? 0.42 : kind === 'bollard' ? 0.58 : 0.82;
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    const partials: OscillatorNode[] = [];
+    const gains: GainNode[] = [];
+    baseFreqs.forEach((f, idx) => {
+      if (!this.ctx || !this.eventsBus) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      const pitch = f * jitter;
+      osc.frequency.setValueAtTime(pitch, now);
+      // Slight pitch bend downward as the hollow steel pole vibrates/bends on impact
+      osc.frequency.exponentialRampToValueAtTime(pitch * (kind === 'clang' ? 0.985 : 0.955), now + decaySec);
+
+      const g = this.ctx.createGain();
+      const partialAmp = vol * (0.42 / (1 + idx * 0.55));
+      g.gain.setValueAtTime(partialAmp, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + decaySec * (1 - idx * 0.11));
+
+      osc.connect(g);
+      g.connect(this.eventsBus);
+      osc.start(now);
+      osc.stop(now + decaySec + 0.04);
+      partials.push(osc);
+      gains.push(g);
+    });
+
+    // Crisp metal-on-bumper bolt-snap & scrape transient
+    const dur = kind === 'clang' ? 0.11 : 0.18;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.exp(-i / (len * 0.18));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const nSrc = this.ctx.createBufferSource();
+    nSrc.buffer = buf;
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(kind === 'clang' ? 1850 : 1240, now);
+    hp.Q.setValueAtTime(1.6, now);
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(vol * (kind === 'clang' ? 0.45 : 0.72), now);
+    nSrc.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(this.eventsBus);
+    nSrc.start(now);
+
+    // Base bolt-shear thud (heavier for primary pole impact, lighter for bounce)
+    if (kind !== 'clang') {
+      const thud = this.ctx.createOscillator();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(125 / Math.sqrt(weightScale), now);
+      thud.frequency.exponentialRampToValueAtTime(34, now + 0.15);
+      const tGain = this.ctx.createGain();
+      tGain.gain.setValueAtTime(vol * 0.75, now);
+      tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+      thud.connect(tGain);
+      tGain.connect(this.eventsBus);
+      thud.start(now);
+      thud.stop(now + 0.18);
+    }
+
+    nSrc.onended = () => {
+      try {
+        nSrc.disconnect();
+        hp.disconnect();
+        nGain.disconnect();
+        for (const o of partials) o.disconnect();
+        for (const gn of gains) gn.disconnect();
       } catch {
         // Ignore
       }

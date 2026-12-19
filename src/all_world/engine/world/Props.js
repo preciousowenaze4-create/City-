@@ -994,7 +994,8 @@ export class Props {
     if (maxI) {
       const bm = new THREE.BatchedMesh(maxI, maxV, maxV, this.furnMat);
       bm.name = 'street-furniture';
-      const cx = new Float32Array(maxI), cy = new Float32Array(maxI), cz = new Float32Array(maxI), r2 = new Float32Array(maxI), ids = new Int32Array(maxI);
+      const cx = new Float32Array(maxI), cy = new Float32Array(maxI), cz = new Float32Array(maxI), r2 = new Float32Array(maxI), yaws = new Float32Array(maxI), ids = new Int32Array(maxI);
+      const types = new Array(maxI);
       let k = 0, tris = 0;
       for (const e of entries) {
         const gid = bm.addGeometry(e.geo);
@@ -1010,13 +1011,13 @@ export class Props {
           }
           bm.setMatrixAt(id, _m);
           if (o.color) bm.setColorAt(id, o.color);
-          ids[k] = id; cx[k] = it.x; cy[k] = it.y; cz[k] = it.z; r2[k] = e.cull * e.cull; k++;
+          ids[k] = id; cx[k] = it.x; cy[k] = it.y; cz[k] = it.z; yaws[k] = it.yaw || 0; types[k] = e.type; r2[k] = e.cull * e.cull; k++;
         }
       }
       bm.perObjectFrustumCulled = true; bm.sortObjects = false; bm.frustumCulled = false;
       bm.castShadow = true; bm.receiveShadow = true;
       this.group.add(bm);
-      this.furniture = { mesh: bm, ids, cx, cy, cz, r2, vis: new Uint8Array(maxI).fill(1), n: maxI };
+      this.furniture = { mesh: bm, ids, cx, cy, cz, yaws, types, r2, vis: new Uint8Array(maxI).fill(1), knocked: new Uint8Array(maxI), n: maxI };
       this.counts.furnitureInstances = maxI; this.counts.furnitureTris = tris;
     }
     this.counts.furniture = counts;
@@ -1085,8 +1086,12 @@ export class Props {
     this._cullTimer = 0.5; this._cullCam.copy(cam);
     const F = this.furniture;
     if (F) {
-      const { mesh, ids, cx, cy, cz, r2, vis, n } = F;
+      const { mesh, ids, cx, cy, cz, r2, vis, knocked, n } = F;
       for (let i = 0; i < n; i++) {
+        if (knocked && knocked[i]) {
+          if (vis[i] !== 0) { vis[i] = 0; mesh.setVisibleAt(ids[i], false); }
+          continue;
+        }
         const dx = cx[i] - cam.x, dy = cy[i] - cam.y, dz = cz[i] - cam.z;
         const v = dx * dx + dz * dz + dy * dy < r2[i] ? 1 : 0;
         if (v !== vis[i]) { vis[i] = v; mesh.setVisibleAt(ids[i], v === 1); }

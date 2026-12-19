@@ -559,8 +559,8 @@ export function sanitizeVehicleMaterial(
       matN.includes('exterior') ||
       std.clearcoat > 0.1;
     if (isBodyPaint) {
-      std.clearcoat = Math.max(std.clearcoat || 0, 0.85);
-      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.12, 0.14);
+      std.clearcoat = Math.max(std.clearcoat || 0, 0.94);
+      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.08, 0.08);
     } else if (isMobile) {
       std.clearcoat = 0;
     }
@@ -570,12 +570,12 @@ export function sanitizeVehicleMaterial(
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
     std.envMapIntensity = std.transparent
-      ? Math.max(std.envMapIntensity || 1.1, 1.25)
-      : Math.max(Math.min(std.envMapIntensity || 1.2, 1.55), 1.35);
+      ? Math.max(std.envMapIntensity || 1.15, 1.32)
+      : Math.max(Math.min(std.envMapIntensity || 1.35, 1.68), 1.52);
   }
-  const texAniso = isMobile ? 1 : Math.min(maxAnisotropy, 4);
-  const maxColorDim = isMobile ? 256 : 512;
-  const maxSecondaryDim = isMobile ? 128 : 256;
+  const texAniso = isMobile ? Math.min(maxAnisotropy, 4) : Math.min(maxAnisotropy, 8);
+  const maxColorDim = isMobile ? 512 : 1024;
+  const maxSecondaryDim = isMobile ? 256 : 512;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
   if (isMobile) {
@@ -4151,37 +4151,65 @@ export async function createPlayerVehicleInstance(
     headlightRight.position.set(beamX, 0.72 * s, frontBumpZ);
   }
 
-  // Soft underbody contact AO shadow plane controlled by AMBIENT OCCLUSION setting
+  // Crisp CPM-style rounded-rect underbody & 4-wheel contact AO shadow (always visible, deeper with AO ON)
   const aoCanvas = document.createElement('canvas');
-  aoCanvas.width = 128;
-  aoCanvas.height = 128;
+  aoCanvas.width = 256;
+  aoCanvas.height = 512;
   const aoCtx = aoCanvas.getContext('2d');
   if (aoCtx) {
-    aoCtx.clearRect(0, 0, 128, 128);
-    const g = aoCtx.createRadialGradient(64, 64, 14, 64, 64, 62);
-    g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-    g.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
-    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    aoCtx.fillStyle = g;
-    aoCtx.fillRect(0, 0, 128, 128);
+    aoCtx.clearRect(0, 0, 256, 512);
+    // Soft outer ambient skirt shadow around the car perimeter
+    const bodyGrad = aoCtx.createRadialGradient(128, 256, 48, 128, 256, 226);
+    bodyGrad.addColorStop(0, 'rgba(0, 0, 0, 0.88)');
+    bodyGrad.addColorStop(0.62, 'rgba(0, 0, 0, 0.62)');
+    bodyGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.24)');
+    bodyGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    aoCtx.fillStyle = bodyGrad;
+    aoCtx.beginPath();
+    aoCtx.roundRect(22, 24, 212, 464, 58);
+    aoCtx.fill();
+
+    // Dense dark under-chassis occlusion core directly beneath the body
+    aoCtx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+    aoCtx.beginPath();
+    aoCtx.roundRect(46, 58, 164, 396, 42);
+    aoCtx.fill();
+
+    // 4 sharp tire contact patch shadows right under FL/FR/RL/RR
+    const pads = [
+      [56, 118],
+      [200, 118],
+      [56, 394],
+      [200, 394],
+    ];
+    for (const [px, py] of pads) {
+      const pg = aoCtx.createRadialGradient(px, py, 6, px, py, 34);
+      pg.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
+      pg.addColorStop(0.55, 'rgba(0, 0, 0, 0.62)');
+      pg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      aoCtx.fillStyle = pg;
+      aoCtx.beginPath();
+      aoCtx.ellipse(px, py, 24, 42, 0, 0, Math.PI * 2);
+      aoCtx.fill();
+    }
   }
   const aoTex = new THREE.CanvasTexture(aoCanvas);
   aoTex.colorSpace = THREE.SRGBColorSpace;
   const aoGeo = new THREE.PlaneGeometry(
-    Math.max(2.2, trackWidth * 1.48),
-    Math.max(4.4, wheelbase * 1.68),
+    Math.max(2.35, trackWidth * 1.48),
+    Math.max(4.65, wheelbase * 1.72),
   );
   aoGeo.rotateX(-Math.PI * 0.5);
   const aoMat = new THREE.MeshBasicMaterial({
     map: aoTex,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.90,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
   const aoShadowMesh = new THREE.Mesh(aoGeo, aoMat);
-  aoShadowMesh.position.set(0, 0.012, 0);
+  aoShadowMesh.position.set(0, 0.015, 0);
   aoShadowMesh.renderOrder = 1;
   root.add(aoShadowMesh);
 
@@ -4208,7 +4236,8 @@ export async function createPlayerVehicleInstance(
     allowVfx: boolean;
   }) => {
     aoEnabledState = opts.ambientOcclusion;
-    aoShadowMesh.visible = opts.ambientOcclusion;
+    aoShadowMesh.visible = true;
+    aoMat.opacity = opts.ambientOcclusion ? 0.90 : 0.72;
     allowVfxState = opts.allowVfx;
     showHeadlightBeamsState = opts.showHeadlightBeams;
     if (!opts.allowVfx) {
@@ -4372,9 +4401,9 @@ export async function createPlayerVehicleInstance(
 
     const dirLen = localDir.length();
     if (dirLen < 1e-4) return;
-    const radiusRoot = 0.58 + intensity * 0.92;
-    const stepDepthRoot = 0.06 + intensity * 0.22;
-    const maxDepthRoot = 0.36;
+    const radiusRoot = 0.68 + intensity * 1.05;
+    const stepDepthRoot = 0.11 + intensity * 0.28;
+    const maxDepthRoot = 0.44;
 
     for (let e = 0; e < entries.length; e++) {
       const entry = entries[e];

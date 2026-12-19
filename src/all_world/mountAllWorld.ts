@@ -7,6 +7,8 @@ import { loadOceanDriveDistrict } from './samples/city/ocean-drive.js';
 import { preloadCars } from './samples/ocean-drive/world/cars-glb.js';
 import { streetPlan } from './samples/ocean-drive/world/hotels.js';
 import { SAVED_GARAGE_CONFIG } from '../world/worldLayout';
+import { carAudioEngine } from '../world/carAudioEngine';
+import { makeFurnitureGeometry } from './engine/world/Furniture.js';
 
 export type CityId = 'garage' | 'nyc' | 'miami' | 'ocean-drive';
 
@@ -36,12 +38,29 @@ export interface AllWorldMinimapSnapshot {
 
 export type AllWorldSurfaceTag = 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 
+export interface KnockedPropHit {
+  type: string;
+  kind: 'pole' | 'bollard' | 'hydrant';
+  hitX: number;
+  hitY: number;
+  hitZ: number;
+  dragRatio: number;
+}
+
 export interface AllWorldHandle {
   cityId: CityId;
   getSpawnPoint: () => { x: number; z: number; yaw: number };
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   surfaceAt: (x: number, z: number, hintY?: number) => AllWorldSurfaceTag | null;
   resolveCircle: (x: number, z: number, r: number, carY?: number) => [number, number];
+  tryKnockPropAt?: (
+    x: number,
+    z: number,
+    r: number,
+    velX: number,
+    velZ: number,
+    carY?: number,
+  ) => KnockedPropHit | null;
   describeLocation: (x: number, z: number) => string;
   syncTimeOfDay: (hours: number) => void;
   setSize: (width: number, height: number, pixelRatio: number) => void;
@@ -820,12 +839,211 @@ export async function mountAllWorld(options: {
     }),
   );
 
+  // Breakable iron street poles, lamp posts, bollards, signs, and hydrants physics pool
+  interface FallingIronProp {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    fallAxis: THREE.Vector3;
+    fallAngle: number;
+    fallVel: number;
+    baseQuat: THREE.Quaternion;
+    groundY: number;
+    bounces: number;
+    settled: boolean;
+    kind: 'pole' | 'bollard' | 'hydrant';
+    centerHeight: number;
+  }
+  const fallingProps: FallingIronProp[] = [];
+  const knockScratch: Array<{
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+    kind?: number;
+  }> = [];
+  const _fallQ = new THREE.Quaternion();
+  const _ironMatFallback = new THREE.MeshStandardMaterial({
+    color: 0x3b4450,
+    metalness: 0.78,
+    roughness: 0.34,
+  });
+  const isKnockableFurniture = (t: string): boolean => {
+    if (!t || t.startsWith('wire:')) return false;
+    return /^(cobra|cobraRes|pathOfGold|doubleGlobe|acorn|bollard|hydrant|trashCan|mailbox|newsBox|pedPole|mastPole|meter|signPost|stopSign|bikeRack)$/i.test(
+      t,
+    );
+  };
+  const classifyPropKind = (t: string): 'pole' | 'bollard' | 'hydrant' => {
+    if (/hydrant/i.test(t)) return 'hydrant';
+    if (/bollard|trashCan|mailbox|newsBox|meter|bikeRack/i.test(t)) return 'bollard';
+    return 'pole';
+  };
+
+  const tryKnockPropAt = (
+    x: number,
+    z: number,
+    r: number,
+    velX: number,
+    velZ: number,
+    carY?: number,
+  ): KnockedPropHit | null => {
+    const speed = Math.hypot(velX, velZ);
+    if (speed < 2.2) return null;
+    if (!isInsideAllWorldFootprint(x, z) || !world.colliders) return null;
+    const F = world.props?.furniture;
+    if (!F || !F.types || !F.knocked) return null;
+
+    knockScratch.length = 0;
+    const hits = world.colliders.query(x, z, r + 0.35, knockScratch);
+    const hasCarY = typeof carY === 'number' && Number.isFinite(carY);
+
+    for (let h = 0; h < hits.length; h++) {
+      const b = hits[h];
+      if (!b || b.kind !== 3 || b.maxY <= 0.4) continue;
+      if (hasCarY) {
+        if ((carY as number) > b.maxY - 0.2) continue;
+        if ((carY as number) + 1.6 < b.minY) continue;
+      }
+      const qx = Math.max(b.minX, Math.min(b.maxX, x));
+      const qz = Math.max(b.minZ, Math.min(b.maxZ, z));
+      const dx = x - qx;
+      const dz = z - qz;
+      if (dx * dx + dz * dz >= (r + 0.12) * (r + 0.12)) continue;
+
+      const bcx = (b.minX + b.maxX) * 0.5;
+      const bcz = (b.minZ + b.maxZ) * 0.5;
+
+      // Match collider box to nearest standing knockable BatchedMesh furniture instance
+      let bestIdx = -1;
+      let bestD2 = 1.15 * 1.15;
+      for (let i = 0; i < F.n; i++) {
+        if (F.knocked[i]) continue;
+        const type = F.types[i];
+        if (!isKnockableFurniture(type)) continue;
+        const ddx = F.cx[i] - bcx;
+        const ddz = F.cz[i] - bcz;
+        const d2 = ddx * ddx + ddz * ddz;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestIdx = i;
+        }
+      }
+
+      // Disable the collider even if furniture instance is out-of-range/already hidden
+      b.maxY = -999;
+      b.minY = -1000;
+
+      if (bestIdx < 0) continue;
+      const type = F.types[bestIdx];
+      const propKind = classifyPropKind(type);
+      const px = F.cx[bestIdx];
+      const py = F.cy[bestIdx];
+      const pz = F.cz[bestIdx];
+      const yaw = F.yaws ? F.yaws[bestIdx] : 0;
+
+      F.knocked[bestIdx] = 1;
+      F.vis[bestIdx] = 0;
+      F.mesh.setVisibleAt(F.ids[bestIdx], false);
+
+      // Spawn a live tumbling 3D iron prop using the exact furniture geometry & material
+      const geo = makeFurnitureGeometry(type);
+      const mat = world.props?.furnMat || _ironMatFallback;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+      mesh.position.set(px, py, pz);
+      const baseQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      mesh.quaternion.copy(baseQuat);
+      worldContainer.add(mesh);
+
+      const dirX = velX / speed;
+      const dirZ = velZ / speed;
+      // Horizontal axis perpendicular to hit direction so the pole tips away from the bumper!
+      const fallAxis = new THREE.Vector3(dirZ, 0, -dirX).normalize();
+      const centerHeight = propKind === 'pole' ? 3.2 : 0.45;
+      const groundH = groundAt(px, pz, py) ?? py;
+
+      fallingProps.push({
+        mesh,
+        vx: dirX * (speed * (propKind === 'bollard' ? 0.85 : 0.52) + 1.8),
+        vy: propKind === 'bollard' ? 3.8 + speed * 0.16 : 2.1 + speed * 0.10,
+        vz: dirZ * (speed * (propKind === 'bollard' ? 0.85 : 0.52) + 1.8),
+        fallAxis,
+        fallAngle: 0,
+        fallVel: propKind === 'bollard' ? 4.8 + speed * 0.24 : 2.8 + speed * 0.16,
+        baseQuat,
+        groundY: groundH + 0.14,
+        bounces: 0,
+        settled: false,
+        kind: propKind,
+        centerHeight,
+      });
+
+      while (fallingProps.length > 28) {
+        const old = fallingProps.shift();
+        if (old) worldContainer.remove(old.mesh);
+      }
+
+      return {
+        type,
+        kind: propKind,
+        hitX: px,
+        hitY: Math.max(py + 0.65, (carY ?? py) + 0.65),
+        hitZ: pz,
+        dragRatio: propKind === 'pole' ? 0.08 : propKind === 'hydrant' ? 0.12 : 0.04,
+      };
+    }
+    return null;
+  };
+
+  const stepFallingProps = (dt: number) => {
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    for (let i = 0; i < fallingProps.length; i++) {
+      const p = fallingProps[i];
+      if (p.settled) continue;
+
+      p.vy -= 19.6 * safeDt;
+      p.mesh.position.x += p.vx * safeDt;
+      p.mesh.position.y += p.vy * safeDt;
+      p.mesh.position.z += p.vz * safeDt;
+
+      // Tip rapidly to flat horizontal (~PI/2) along fall direction
+      p.fallAngle = Math.min(Math.PI * 0.52, p.fallAngle + p.fallVel * safeDt);
+      _fallQ.setFromAxisAngle(p.fallAxis, p.fallAngle);
+      p.mesh.quaternion.copy(_fallQ).multiply(p.baseQuat);
+
+      if (p.mesh.position.y <= p.groundY) {
+        p.mesh.position.y = p.groundY;
+        const impactVy = Math.abs(p.vy);
+        if (impactVy > 1.8 && p.bounces < 2) {
+          p.vy = impactVy * 0.34;
+          p.vx *= 0.62;
+          p.vz *= 0.62;
+          p.bounces += 1;
+          carAudioEngine.triggerIronImpact(Math.min(1, impactVy / 8.5), 'clang', 1700);
+        } else {
+          p.vy = 0;
+          p.vx *= Math.max(0, 1 - 6.5 * safeDt);
+          p.vz *= Math.max(0, 1 - 6.5 * safeDt);
+          if (Math.hypot(p.vx, p.vz) < 0.18 && p.fallAngle >= Math.PI * 0.48) {
+            p.settled = true;
+          }
+        }
+      }
+    }
+  };
+
   return {
     cityId,
     getSpawnPoint: () => ({ ...spawnPoint }),
     groundAt,
     surfaceAt,
     resolveCircle,
+    tryKnockPropAt,
     describeLocation,
     syncTimeOfDay: (hours: number) => {
       const normalized = ((hours % 24) + 24) % 24;
@@ -843,6 +1061,9 @@ export async function mountAllWorld(options: {
     update: (dt: number, _elapsed: number, cam: THREE.Camera | null) => {
       const camPos = cam ? cam.position : null;
       world.update(dt, camPos);
+      if (fallingProps.length > 0) {
+        stepFallingProps(dt);
+      }
     },
     getMinimapSnapshot: () => ({
       cityId,
@@ -872,6 +1093,8 @@ export async function mountAllWorld(options: {
       if (typeof world.dispose === 'function') {
         world.dispose();
       }
+      fallingProps.length = 0;
+      _ironMatFallback.dispose();
     },
   };
 }

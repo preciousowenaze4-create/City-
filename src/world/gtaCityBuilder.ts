@@ -441,7 +441,7 @@ export function buildGtaMetropolis(options: {
     if (lampCellSeen.has(key)) return;
     lampCellSeen.add(key);
     streetLampTransforms.push({ x, y, z, rotY });
-    if (checkCollision) pushCircleCollider(x, z, 0.42);
+    if (checkCollision) pushCircleCollider(x, z, 0.22);
   };
 
   // ============================================================================
@@ -1084,7 +1084,7 @@ export function buildGtaMetropolis(options: {
       if (isInCustomDistrict(px, pz, 12)) continue;
       if (px > -590 && px < 1340 && pz > 410 && pz < 1490) continue;
       viaductPillarTransforms.push({ x: px, y: 0, z: pz, rotY: isEW ? 0 : Math.PI * 0.5 });
-      pushBoxCollider(px, pz, 2.8, 2.8, 0);
+      pushBoxCollider(px, pz, 2.2, 2.4, 0);
     }
 
     // Overhead Freeway Gantry Signs along viaduct
@@ -1305,7 +1305,7 @@ export function buildGtaMetropolis(options: {
       beaconPositions.push({ x: sk.cx, y: roofY + 21.5, z: sk.cz });
     }
 
-    pushBoxCollider(sk.cx, sk.cz, sk.w + (sk.hasColonnade ? 5.0 : 0.4), sk.d + (sk.hasColonnade ? 5.0 : 0.4));
+    pushBoxCollider(sk.cx, sk.cz, sk.w + (sk.hasColonnade ? 1.2 : 0.1), sk.d + (sk.hasColonnade ? 1.2 : 0.1));
   }
 
   // ============================================================================
@@ -1407,7 +1407,7 @@ export function buildGtaMetropolis(options: {
       const lz = cb.d * 0.5 + 2.2;
       batch.addBox(mats.marblePillarMat, cb.cx + px * cos - lz * sin, 3.6, cb.cz + px * sin + lz * cos, 0.9, 6.8, 0.9, 4, !isSoftwareGl, true, true, cb.rotY);
     }
-    pushBoxCollider(cb.cx, cb.cz, cb.w + 3, cb.d + 3, cb.rotY);
+    pushBoxCollider(cb.cx, cb.cz, cb.w + 0.2, cb.d + 0.2, cb.rotY);
   }
 
   // ============================================================================
@@ -1485,8 +1485,8 @@ export function buildGtaMetropolis(options: {
       treeTransforms.push({ x: trX, y: 0.22, z: trZ, rotY: hs.cz * 0.1, scale: 0.85 });
     }
 
-    // Solid building collider covering house footprint
-    pushBoxCollider(hs.cx, hs.cz - 1.5, mainW + 6, mainD + 4, hs.rotY);
+    // Solid building collider matching exact house footprint (no invisible blocking wall)
+    pushBoxCollider(hs.cx, hs.cz - 1.5, mainW + 0.2, mainD + 0.2, hs.rotY);
   };
   blueprint.houses.forEach(buildModernHouse);
 

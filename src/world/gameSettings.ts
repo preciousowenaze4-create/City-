@@ -117,18 +117,18 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
     },
   },
   graphics: {
-    quality: 'medium',
-    resolution: 85,
-    renderDistance: 1000,
-    propsDistance: 180,
-    carDetailsDistance: 100,
+    quality: 'high',
+    resolution: 100,
+    renderDistance: 1200,
+    propsDistance: 220,
+    carDetailsDistance: 120,
     frameRate: 60,
-    shadows: 'medium',
-    shadowDistance: 90,
+    shadows: 'high',
+    shadowDistance: 72,
     cameraEffects: 100,
     timePreset: 'day',
     antiAliasing: true,
-    ambientOcclusion: false,
+    ambientOcclusion: true,
     bloom: false,
     showMirrors: false,
     hideSkidmarks: false,
@@ -179,7 +179,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 2;
+const SETTINGS_SCHEMA_VERSION = 3;
 
 type PersistedSettingsPayload = Partial<GameSettings> & { __version?: number };
 
@@ -280,11 +280,18 @@ export function getGameSettings(): GameSettings {
     }
     const parsed = JSON.parse(rawStr) as PersistedSettingsPayload;
     const merged = mergeSettings(parsed);
-    // One-time migration from legacy v1 default ('cycle') to 'day' on initial launch
+    // One-time migration from legacy v1/v2 defaults to crisp CPM clarity & real shadows
     if ((parsed.__version ?? 1) < SETTINGS_SCHEMA_VERSION) {
       if (merged.graphics.timePreset === 'cycle') {
         merged.graphics.timePreset = 'day';
       }
+      merged.graphics.resolution = Math.max(merged.graphics.resolution, 100);
+      if (merged.graphics.shadows === 'off' || merged.graphics.shadows === 'low' || merged.graphics.shadows === 'medium') {
+        merged.graphics.shadows = 'high';
+      }
+      merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 78);
+      merged.graphics.ambientOcclusion = true;
+      merged.graphics.antiAliasing = true;
       cachedSettings = merged;
       writeSettingsToStorage(merged);
       return cachedSettings;

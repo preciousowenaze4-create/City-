@@ -45,20 +45,20 @@ const _hemiGround = new THREE.Color();
 const _sunDir = new THREE.Vector3(0.42, 0.86, 0.32).normalize();
 
 const _cNightZenith = new THREE.Color(0x040914);
-const _cDayZenith = new THREE.Color(0x2a74e2);
+const _cDayZenith = new THREE.Color(0x1b64e0);
 const _cTwilightZenith = new THREE.Color(0x264b8a);
 const _cStormZenith = new THREE.Color(0x3a4b63);
 const _cNightHorizon = new THREE.Color(0x0d1526);
-const _cDayHorizon = new THREE.Color(0xbce2ff);
+const _cDayHorizon = new THREE.Color(0x9ed1ff);
 const _cGoldenHorizon = new THREE.Color(0xf6b96d);
 const _cTwilightHorizon = new THREE.Color(0xf47a38);
 const _cStormHorizon = new THREE.Color(0x6d7f96);
 const _cMoonLight = new THREE.Color(0x93c5fd);
-const _cDaySun = new THREE.Color(0xfff0cc);
+const _cDaySun = new THREE.Color(0xfff5dc);
 const _cGoldenSun = new THREE.Color(0xffcf7a);
 const _cSunsetSun = new THREE.Color(0xfb8b38);
-const _cHemiDaySky = new THREE.Color(0x8ec5ff);
-const _cHemiDayGround = new THREE.Color(0x6d7a55);
+const _cHemiDaySky = new THREE.Color(0x82c0ff);
+const _cHemiDayGround = new THREE.Color(0x414b3c);
 const _cHemiNightSky = new THREE.Color(0x1e293b);
 const _cHemiNightGround = new THREE.Color(0x0f172a);
 
@@ -172,20 +172,21 @@ export function buildAtmosphere(
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.95);
+  const sunLight = new THREE.DirectionalLight(0xfff5dc, 3.35);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = true;
-  const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 1024;
+  const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1024 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
-  sunLight.shadow.camera.near = 12;
-  sunLight.shadow.camera.far = 760;
-  const nearBox = isSoftwareGl ? 140 : 62;
+  sunLight.shadow.camera.near = 18;
+  sunLight.shadow.camera.far = 680;
+  const nearBox = isSoftwareGl ? 85 : 48;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
   sunLight.shadow.camera.top = nearBox;
   sunLight.shadow.camera.bottom = -nearBox;
-  sunLight.shadow.bias = -0.00028;
-  sunLight.shadow.normalBias = 0.022;
+  sunLight.shadow.bias = -0.00022;
+  sunLight.shadow.normalBias = 0.018;
+  sunLight.shadow.radius = 2.0;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -209,12 +210,12 @@ export function buildAtmosphere(
     scene.add(farSunLight.target);
   }
 
-  const rimLight = new THREE.DirectionalLight(0x9bd0ff, 0.56);
+  const rimLight = new THREE.DirectionalLight(0x9bd0ff, 0.52);
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
   scene.background = _cDayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0xbce0f7, 0.000002);
+  scene.fog = new THREE.FogExp2(0x9ed1ff, 0.0000004);
 
   let vfxEnabled = true;
   let aoEnabled = false;
@@ -242,12 +243,12 @@ export function buildAtmosphere(
     if (opts.shadows !== lastAppliedShadowLevel) {
       lastAppliedShadowLevel = opts.shadows;
       const targetNearSize = isSoftwareGl
-        ? 512
+        ? 1024
         : opts.shadows === 'low'
           ? 512
           : opts.shadows === 'medium'
-            ? (isMobile ? 512 : 1024)
-            : (isMobile ? 1024 : 1536);
+            ? (isMobile ? 1024 : 1536)
+            : (isMobile ? 1024 : 2048);
 
       if (sunLight.shadow.mapSize.x !== targetNearSize) {
         sunLight.shadow.mapSize.set(targetNearSize, targetNearSize);
@@ -275,7 +276,7 @@ export function buildAtmosphere(
     const clampedDist = Math.max(20, Math.min(200, opts.shadowDistance));
     if (Math.abs(clampedDist - lastAppliedShadowDist) > 0.5) {
       lastAppliedShadowDist = clampedDist;
-      const nearScale = (clampedDist / 90) * (isSoftwareGl ? 140 : 62);
+      const nearScale = Math.max(30, (clampedDist / 72) * (isSoftwareGl ? 85 : 48));
       sunLight.shadow.camera.left = -nearScale;
       sunLight.shadow.camera.right = nearScale;
       sunLight.shadow.camera.top = nearScale;
@@ -283,7 +284,7 @@ export function buildAtmosphere(
       sunLight.shadow.camera.updateProjectionMatrix();
 
       if (farSunLight) {
-        const farScale = (clampedDist / 90) * 320;
+        const farScale = Math.max(140, (clampedDist / 72) * 240);
         farSunLight.shadow.camera.left = -farScale;
         farSunLight.shadow.camera.right = farScale;
         farSunLight.shadow.camera.top = farScale;
@@ -322,25 +323,25 @@ export function buildAtmosphere(
     skyDome.position.set(cameraPos.x, 0, cameraPos.z);
     stars.position.set(cameraPos.x, 0, cameraPos.z);
 
-    // Snap near cascade shadow center every 12m for crisp shadow edges without shimmer
-    const snapNearX = Math.round(cameraPos.x / 12) * 12;
-    const snapNearZ = Math.round(cameraPos.z / 12) * 12;
+    // Snap near cascade shadow center every 2m so car & building shadows track crisply with zero shimmer
+    const snapNearX = Math.round(cameraPos.x / 2) * 2;
+    const snapNearZ = Math.round(cameraPos.z / 2) * 2;
     const baseY = Math.max(0, cameraPos.y * 0.25);
     sunLight.target.position.set(snapNearX, baseY, snapNearZ);
     sunLight.position.set(
-      snapNearX + _sunDir.x * 320,
-      baseY + _sunDir.y * 320,
-      snapNearZ + _sunDir.z * 320,
+      snapNearX + _sunDir.x * 260,
+      baseY + _sunDir.y * 260,
+      snapNearZ + _sunDir.z * 260,
     );
 
     if (farSunLight) {
-      const snapFarX = Math.round(cameraPos.x / 48) * 48;
-      const snapFarZ = Math.round(cameraPos.z / 48) * 48;
+      const snapFarX = Math.round(cameraPos.x / 24) * 24;
+      const snapFarZ = Math.round(cameraPos.z / 24) * 24;
       farSunLight.target.position.set(snapFarX, baseY, snapFarZ);
       farSunLight.position.set(
-        snapFarX + _sunDir.x * 460,
-        baseY + _sunDir.y * 460,
-        snapFarZ + _sunDir.z * 460,
+        snapFarX + _sunDir.x * 420,
+        baseY + _sunDir.y * 420,
+        snapFarZ + _sunDir.z * 420,
       );
     }
 
@@ -377,7 +378,10 @@ export function buildAtmosphere(
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
       const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
-      scene.fog.density = 0.000002 + Math.pow(distNorm, 2.35) * 0.00012;
+      scene.fog.density =
+        storm > 0.05
+          ? 0.00018 + Math.pow(distNorm, 2.1) * 0.00022
+          : 0.0000004 + Math.pow(distNorm, 2.6) * 0.000045;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);
@@ -389,19 +393,19 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.48 + solar.daylight * 2.52) * (1 - storm * 0.35) * (aoEnabled ? 1.08 : 1);
+    sunLight.intensity = (0.48 + solar.daylight * 2.88) * (1 - storm * 0.35) * (aoEnabled ? 1.06 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
     if (aoEnabled) {
-      // Deepen underside ground bounce for crisper contact & crevice depth
-      _hemiGround.multiplyScalar(0.72);
+      // Deepen underside ground bounce for unmistakable dark shadows beneath cars & buildings
+      _hemiGround.multiplyScalar(0.68);
     }
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = (0.42 + solar.daylight * 0.62) * (aoEnabled ? 0.88 : 1);
+    hemiLight.intensity = (0.36 + solar.daylight * 0.44) * (aoEnabled ? 0.90 : 1);
 
-    rimLight.intensity = (0.25 + solar.daylight * 0.32) * (aoEnabled ? 0.85 : 1);
+    rimLight.intensity = (0.20 + solar.daylight * 0.28) * (aoEnabled ? 0.85 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;

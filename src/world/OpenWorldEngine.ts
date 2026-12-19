@@ -404,17 +404,15 @@ export class OpenWorldEngine {
     }
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobile,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = this.isMobile
-      ? THREE.PCFShadowMap
-      : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -433,6 +431,7 @@ export class OpenWorldEngine {
     const envScene = new RoomEnvironment();
     this.envRT = pmremGenerator.fromScene(envScene, 0.035);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 1.25;
     envScene.dispose();
     pmremGenerator.dispose();
 
@@ -500,7 +499,7 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxAaDpr = this.isMobile || this.isIOS ? 1.0 : 1.25;
+    const maxAaDpr = this.isMobile || this.isIOS ? 1.5 : 2.0;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
       : Math.min(dpr, 1.0);
@@ -522,7 +521,7 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = this.isMobile || this.isIOS ? 4 : 3;
+      const cadence = this.isMobile || this.isIOS ? 2 : 1;
       if (this.shadowFrameCount % cadence === 0 || dirty) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -556,7 +555,7 @@ export class OpenWorldEngine {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    this.renderer.toneMappingExposure = settings.graphics.bloom ? 1.24 : 1.08;
+    this.renderer.toneMappingExposure = settings.graphics.bloom ? 1.24 : 1.15;
 
     this.atmosphere.applyGraphicsSettings({
       shadows: settings.graphics.shadows,

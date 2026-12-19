@@ -943,10 +943,65 @@ export async function createOpenWorldActors(options: {
   };
 
   const resolveHullCollisions = (elapsed: number): void => {
-    const hullOffsets = [1.72, 0.0, -1.72];
-    const hullRadius = 0.94;
+    // Tight body-hugging collision hull matched to real car wheelbase & track (zero invisible wall gap!)
+    const halfLenOffset = Math.max(1.18, Math.min(1.44, (activeWheelbase || 2.79) * 0.51));
+    const hullOffsets = [halfLenOffset, 0.0, -halfLenOffset];
+    const hullRadius = Math.max(0.76, Math.min(0.84, (activeTrackWidth || 1.52) * 0.54));
     const fwdX = -Math.sin(carState.yaw);
     const fwdZ = -Math.cos(carState.yaw);
+
+    // Check breakable road poles / lamp posts / bollards / hydrants BEFORE solid wall pushout
+    if (worldState?.tryKnockPropAt) {
+      const carSpd = Math.hypot(carState.velX, carState.velZ);
+      if (carSpd >= 2.2) {
+        for (let i = 0; i < hullOffsets.length; i++) {
+          const offset = hullOffsets[i];
+          const px = carState.x + fwdX * offset;
+          const pz = carState.z + fwdZ * offset;
+          const knocked = worldState.tryKnockPropAt(
+            px,
+            pz,
+            hullRadius + 0.04,
+            carState.velX,
+            carState.velZ,
+            carState.y,
+          );
+          if (knocked) {
+            const mass = activeSpec.physics.weightKg || 1700;
+            const sev = clamp(((carSpd - 1.8) / 22.0) * (mass / 1700), 0.18, 0.92);
+            carState.velX *= 1 - knocked.dragRatio;
+            carState.velZ *= 1 - knocked.dragRatio;
+            carState.camShake = Math.max(carState.camShake, sev * 0.36);
+            carState.chassisPitchVel -= sev * 0.45;
+            carAudioEngine.triggerIronImpact(sev, knocked.kind, mass);
+
+            // Real-time metallic sparks & light dent right where the bumper hit the iron pole
+            const nx = -carState.velX / (carSpd || 1);
+            const nz = -carState.velZ / (carSpd || 1);
+            spawnImpactSparks(
+              knocked.hitX,
+              knocked.hitY,
+              knocked.hitZ,
+              nx,
+              0.42,
+              nz,
+              Math.max(0.45, sev),
+              carState.y - 0.1,
+            );
+            _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
+            _bodyQuat.setFromEuler(_bodyEuler);
+            _invBodyQuat.copy(_bodyQuat).invert();
+            _defLocalPt
+              .set(knocked.hitX - carState.x, knocked.hitY - carState.y, knocked.hitZ - carState.z)
+              .applyQuaternion(_invBodyQuat);
+            _defLocalDir.set(nx, 0.06, nz).applyQuaternion(_invBodyQuat).normalize();
+            activeVehicle?.applyImpactDeformation(_defLocalPt, _defLocalDir, sev * 0.65);
+            carState.health = Math.max(0, Math.round(carState.health - sev * 6));
+            activeVehicle?.setDamageVisual(1 - carState.health / 100);
+          }
+        }
+      }
+    }
 
     let totalPushX = 0;
     let totalPushZ = 0;
@@ -984,8 +1039,8 @@ export async function createOpenWorldActors(options: {
       const pushMag = Math.hypot(totalPushX, totalPushZ) || 1;
       const nx = totalPushX / pushMag;
       const nz = totalPushZ / pushMag;
-      const hitX = hitWeightSum > 0 ? hitSumX / hitWeightSum : carState.x - nx * 1.2;
-      const hitZ = hitWeightSum > 0 ? hitSumZ / hitWeightSum : carState.z - nz * 1.2;
+      const hitX = hitWeightSum > 0 ? hitSumX / hitWeightSum : carState.x - nx * 1.1;
+      const hitZ = hitWeightSum > 0 ? hitSumZ / hitWeightSum : carState.z - nz * 1.1;
       const avgOffset = hitWeightSum > 0 ? hitOffsetSum / hitWeightSum : 0;
       const vn = carState.velX * nx + carState.velZ * nz;
       if (vn < -0.5) {
@@ -1027,21 +1082,21 @@ export async function createOpenWorldActors(options: {
           carState.velY += clamp((impactSpeed - 10.5) * 0.16 * massInv, 0, 3.8);
         }
 
-        if (impactSpeed > 4.2 && elapsed - carState.lastImpactAt > 0.24) {
+        if (impactSpeed > 2.4 && elapsed - carState.lastImpactAt > 0.20) {
           carState.lastImpactAt = elapsed;
           const weightFactor = clamp(mass / 1700, 0.85, 1.3);
-          const severity = clamp(((impactSpeed - 3.8) / 28.0) * weightFactor, 0.14, 1.0);
+          const severity = clamp(((impactSpeed - 2.0) / 24.0) * weightFactor, 0.18, 1.0);
           carState.health = Math.max(0, Math.round(carState.health - severity * 30));
-          carState.camShake = Math.max(carState.camShake, severity * 0.45);
+          carState.camShake = Math.max(carState.camShake, severity * 0.48);
           carAudioEngine.triggerImpact(severity, mass);
-          carState.chassisPitchVel -= severity * 0.9;
-          carState.chassisBounceVel += severity * 1.1;
+          carState.chassisPitchVel -= severity * 0.95;
+          carState.chassisBounceVel += severity * 1.15;
 
-          // Real-time local-space vertex denting at the impact point & inward direction
+          // Real-time local-space vertex denting at the exact wall contact point & inward bend direction
           _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
           _bodyQuat.setFromEuler(_bodyEuler);
           _invBodyQuat.copy(_bodyQuat).invert();
-          const hitY = carState.y + 0.65;
+          const hitY = carState.y + 0.62;
           _defLocalPt
             .set(hitX - carState.x, hitY - carState.y, hitZ - carState.z)
             .applyQuaternion(_invBodyQuat);

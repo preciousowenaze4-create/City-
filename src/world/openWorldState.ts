@@ -5,6 +5,7 @@ import {
   type AllWorldHandle,
   type AllWorldMinimapSnapshot,
   type CityId,
+  type KnockedPropHit,
 } from '../all_world/mountAllWorld';
 import {
   DAVIS_ORIGIN_LAT,
@@ -121,6 +122,14 @@ export interface OpenWorldStateHandle {
   onRoad: (x: number, z: number, pad?: number) => boolean;
   onSidewalk: (x: number, z: number) => boolean;
   resolveCircle: (x: number, z: number, r: number, ignore?: DynamicObstacleProvider | null, carY?: number) => [number, number];
+  tryKnockPropAt?: (
+    x: number,
+    z: number,
+    r: number,
+    velX: number,
+    velZ: number,
+    carY?: number,
+  ) => KnockedPropHit | null;
   nearestRoad: (x: number, z: number, maxD?: number) => { road: ProjectedRoad; x: number; z: number; d: number } | null;
   describeLocation: (x: number, z: number) => string;
   getCarRoadsNear: (x: number, z: number, radius: number) => ProjectedRoad[];
@@ -295,6 +304,8 @@ export async function createOpenWorldState(options: {
     },
     onSidewalk: (x: number, z: number) => surfaceAt(x, z) === 'sidewalk',
     resolveCircle,
+    tryKnockPropAt: (x, z, r, velX, velZ, carY) =>
+      allWorld.tryKnockPropAt?.(x, z, r, velX, velZ, carY) ?? null,
     nearestRoad: () => null,
     describeLocation: (x: number, z: number) => {
       if (isInsideCpmGarageBay(x, z, 12)) return 'Garage';
