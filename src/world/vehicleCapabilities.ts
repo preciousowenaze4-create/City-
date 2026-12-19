@@ -80,6 +80,7 @@ export interface VehicleCapabilities {
   hasOpeningDoors: boolean;
   hasOpeningHood: boolean;
   hasOpeningTrunk: boolean;
+  exhaustTipCount?: number;
   // Special car abilities discovered from .glb parts/bones/animations:
   hasSiren: boolean;
   hasSpoilerWing: boolean;

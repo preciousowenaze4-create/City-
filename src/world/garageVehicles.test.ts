@@ -471,3 +471,52 @@ test('Polestar 4 (2026) is compressed (< 3MB), protected in garage, and configur
   assert.ok(eff.dynamicExhaustDesc.includes('EV'));
 });
 
+test('upgrade shop reads each car exhaust shape: hides exhausts on 0-pipe EV, single-pipe only on Honda, quad on BMW, and respects GLB scan on custom cars', async () => {
+  const { getOtherUpgradeCatalogForVehicle, getVehicleExhaustTipCount } = await import('./garageVehicles');
+  const owned = getOwnedVehicles();
+  const polestar = owned.find((c) => c.id === 'polestar_4_2026');
+  const honda = owned.find((c) => c.id === 'honda_civic_type_r_fd2');
+  const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
+  assert.ok(polestar && honda && bmw);
+
+  // Polestar 4 has 0 exhaust pipes -> all exhaust items completely hidden
+  assert.equal(getVehicleExhaustTipCount(polestar), 0);
+  const polestarCatalog = getOtherUpgradeCatalogForVehicle(polestar, 4);
+  assert.equal(polestarCatalog.filter((p) => p.category === 'exhaust').length, 0);
+  assert.ok(polestarCatalog.some((p) => p.category === 'tyre'));
+  assert.ok(polestarCatalog.some((p) => p.category === 'brake'));
+  assert.ok(polestarCatalog.some((p) => p.id === 'ecu_1'));
+
+  // Honda Civic Type R FD2 has 1 exhaust pipe -> strictly SINGLE pipe upgrades (no TWIN/QUAD)
+  assert.equal(getVehicleExhaustTipCount(honda), 1);
+  const hondaCatalog = getOtherUpgradeCatalogForVehicle(honda, 1);
+  const hondaExhausts = hondaCatalog.filter((p) => p.category === 'exhaust');
+  assert.equal(hondaExhausts.length, 4);
+  for (const item of hondaExhausts) {
+    assert.ok(item.titleTop.includes('SINGLE'), `Honda exhaust ${item.id} must be SINGLE, got "${item.titleTop}"`);
+    assert.ok(!item.titleTop.includes('TWIN') && !item.titleTop.includes('QUAD'));
+    assert.ok(item.summaryLine.includes('SINGLE-PIPE'));
+  }
+
+  // BMW M2 CS has 4 exhaust pipes -> QUAD pipe upgrades
+  assert.equal(getVehicleExhaustTipCount(bmw), 4);
+  const bmwCatalog = getOtherUpgradeCatalogForVehicle(bmw, 4);
+  const bmwExhausts = bmwCatalog.filter((p) => p.category === 'exhaust');
+  assert.equal(bmwExhausts.length, 4);
+  for (const item of bmwExhausts) {
+    assert.ok(item.titleTop.includes('QUAD'), `BMW exhaust ${item.id} must be QUAD, got "${item.titleTop}"`);
+  }
+
+  // Custom car with no declared exhaustTipCount obeys live 3D GLB scan
+  const custom = addCustomVehicleByUrl({
+    modelUrl: 'https://example.com/custom_scan_car.glb',
+    brand: 'Custom',
+    name: 'Scan Coupe',
+  });
+  assert.equal(getOtherUpgradeCatalogForVehicle(custom, 0).filter((p) => p.category === 'exhaust').length, 0);
+  const customSingle = getOtherUpgradeCatalogForVehicle(custom, 1).filter((p) => p.category === 'exhaust');
+  assert.equal(customSingle.length, 4);
+  assert.ok(customSingle.every((p) => p.titleTop.includes('SINGLE')));
+  removeOwnedVehicle(custom.id);
+});
+

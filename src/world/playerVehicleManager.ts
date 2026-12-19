@@ -2615,13 +2615,7 @@ export function createVehicleTuningController(params: {
     outwardYaw: number;
   }
   const aftermarketTipNodes: AftermarketTipNode[] = [];
-  const effectiveTips: ExhaustPipeTip[] =
-    exhaustTips.length > 0
-      ? exhaustTips
-      : [
-          { x: -0.36, y: 0.34, zInner: 2.38, zRim: 2.46, radius: 0.055 },
-          { x: 0.36, y: 0.34, zInner: 2.38, zRim: 2.46, radius: 0.055 },
-        ];
+  const effectiveTips: ExhaustPipeTip[] = exhaustTips;
 
   const pipeCurvedShellGeo = trackExGeo(buildCurvedTipShellGeo());
   const pipeBoreGeo = trackExGeo(new THREE.CylinderGeometry(0.84, 0.86, 0.82, 16));
@@ -2670,13 +2664,14 @@ export function createVehicleTuningController(params: {
   let lastExhaustKey = '';
   const syncExhaustPipesVisual = (upgrade: VehicleUpgradeConfig) => {
     const spec = getExhaustVisualSpec(upgrade);
-    const key = `${spec.stage}|${spec.extensionZ}|${spec.radiusScale}`;
+    const hasRealTips = effectiveTips.length > 0;
+    const key = `${hasRealTips ? 1 : 0}|${spec.stage}|${spec.extensionZ}|${spec.radiusScale}`;
     if (key === lastExhaustKey) return;
     lastExhaustKey = key;
 
-    exhaustPipesGroup.visible = spec.stage > 0;
-    onExhaustExtensionChange?.(spec.extensionZ);
-    if (spec.stage === 0) return;
+    exhaustPipesGroup.visible = hasRealTips && spec.stage > 0;
+    onExhaustExtensionChange?.(hasRealTips ? spec.extensionZ : 0);
+    if (!hasRealTips || spec.stage === 0) return;
 
     const isTi = spec.stage >= 2;
     pipeOuterMat.map = isTi ? (burntTitaniumTex ?? sportStainlessTex) : sportStainlessTex;
@@ -2910,8 +2905,8 @@ export function createVehicleTuningController(params: {
     if (hasAncestorNamed(m, /^brake_|caliper|calliper|disc|rotor/i, 3)) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     const hasWheelMat =
-      mats.some((mat) => /wheel1a|tire|tyre|wheel|rubber|rim|opona/i.test(mat?.name || '')) ||
-      hasAncestorNamed(m, /^(wheel_.*_spin|rim_|tire_|vol_te37)/i, 3);
+      mats.some((mat) => /wheel1a|tire|tyre|wheel|rubber|rim|opona|blackalloy|perfwheel/i.test(mat?.name || '')) ||
+      hasAncestorNamed(m, /^(wheel_.*_spin|rim_|tire_|vol_te37|anchor_wheel)/i, 4);
     const hasNonWheelMat = mats.every((mat) =>
       /caliper|calliper|disc|rotor|ext_disc/i.test(mat?.name || ''),
     );
@@ -3092,11 +3087,15 @@ export function createVehicleTuningController(params: {
             // Subtle finite-difference bevel highlight along tread groove edges (branch-cut safe)
             float hU = texture2D(uTyreBumpMap, vec2(fract(tUv.x + 0.008), tUv.y)).r;
             float hV = texture2D(uTyreBumpMap, vec2(tUv.x, clamp(tUv.y + 0.012, 0.02, 0.98))).r;
-            float grooveEdge = clamp((treadHeightVal - hU) * 0.55 + (treadHeightVal - hV) * 0.45, -0.35, 0.35);
-            vec3 compoundAlbedo = tCol * (1.0 + grooveEdge * 0.42);
-            vec3 sidewallTint = mix(vec3(0.085, 0.095, 0.115), vec3(0.055, 0.062, 0.075), clamp(uTyreCompound / 3.0, 0.0, 1.0));
-            diffuseColor.rgb = mix(diffuseColor.rgb, sidewallTint, sideMask * 0.52);
-            diffuseColor.rgb = mix(diffuseColor.rgb, compoundAlbedo, treadMaskVal);
+            float grooveEdge = clamp((treadHeightVal - hU) * 0.65 + (treadHeightVal - hV) * 0.55, -0.45, 0.45);
+            vec3 compoundAlbedo = tCol * (1.0 + grooveEdge * 0.68);
+            vec3 offroadSideTint = vec3(0.145, 0.155, 0.175);
+            vec3 touringSideTint = vec3(0.088, 0.095, 0.112);
+            vec3 sportSideTint = vec3(0.058, 0.064, 0.078);
+            vec3 slickSideTint = vec3(0.036, 0.040, 0.048);
+            vec3 sidewallTint = uTyreCompound < 0.5 ? touringSideTint : (uTyreCompound < 1.5 ? offroadSideTint : (uTyreCompound < 2.5 ? sportSideTint : slickSideTint));
+            diffuseColor.rgb = mix(diffuseColor.rgb, sidewallTint, sideMask * 0.72);
+            diffuseColor.rgb = mix(diffuseColor.rgb, compoundAlbedo, treadMaskVal * 0.92);
           }`,
         )
         .replace(
@@ -3456,8 +3455,16 @@ export function createVehicleTuningController(params: {
           cm.handle.applyScale(wSize, rSize, wWidth);
           cm.handle.applyTint(wheelHex);
         } else {
-          // Stock SkinnedMesh wheel scales cleanly around bone pivot while keeping exact original shape
-          cm.unit.spinPivot.scale.set(wSize, wSize, wSize);
+          // Stock wheel visibly reflects tire compound width & sidewall stance (OFFROAD beefier, SEMI-SLICK wider)
+          const compRadiusMul =
+            tyreCompound === 'OFFROAD' ? 1.045 : tyreCompound === 'SEMI-SLICK' ? 0.992 : 1.0;
+          const compWidthMul =
+            tyreCompound === 'OFFROAD' ? 1.08 : tyreCompound === 'SEMI-SLICK' ? 1.06 : tyreCompound === 'SPORT' ? 1.02 : 1.0;
+          cm.unit.spinPivot.scale.set(
+            wSize * compWidthMul,
+            wSize * compRadiusMul,
+            wSize * compRadiusMul,
+          );
         }
       }
     }
@@ -3606,8 +3613,9 @@ export function createExhaustFlameRig(
   chassisGroup: THREE.Group,
   modelUrl: string,
   trackWidth: number,
+  isElectric = false,
 ): ExhaustFlameRig {
-  const cacheKey = `v2:${modelUrl}`;
+  const cacheKey = `v3:${modelUrl}:${isElectric ? 'ev' : 'ice'}`;
   let cachedMetrics = cachedChassisMetricsByUrl.get(cacheKey);
   if (!cachedMetrics) {
     const chassisLocalBox = new THREE.Box3();
@@ -3714,24 +3722,11 @@ export function createExhaustFlameRig(
     }
     scannedTips.sort((a, b) => a.x - b.x);
 
-    if (scannedTips.length === 0) {
-      const fallbackX = Math.min(0.42, Math.max(0.28, trackWidth * 0.23));
-      scannedTips = [
-        {
-          x: -fallbackX,
-          y: 0.35,
-          zInner: chassisRearZ - 0.12,
-          zRim: chassisRearZ - 0.03,
-          radius: 0.055,
-        },
-        {
-          x: fallbackX,
-          y: 0.35,
-          zInner: chassisRearZ - 0.12,
-          zRim: chassisRearZ - 0.03,
-          radius: 0.055,
-        },
-      ];
+    if (isElectric) {
+      scannedTips = [];
+    } else if (scannedTips.length === 0) {
+      // No exhaust pipe geometry detected on body — respect exact scanned shape (0 pipes)
+      scannedTips = [];
     }
 
     cachedMetrics = {
@@ -3941,11 +3936,22 @@ export function createExhaustFlameRig(
   }
 
   const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
-  const avgTipX = exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length;
-  const avgTipY = exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length;
-  const avgTipZ = exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length;
+  const avgTipX =
+    exhaustTips.length > 0
+      ? exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length
+      : 0;
+  const avgTipY =
+    exhaustTips.length > 0
+      ? exhaustTips.reduce((acc, t) => acc + t.y, 0) / exhaustTips.length
+      : 0.35;
+  const avgTipZ =
+    exhaustTips.length > 0
+      ? exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length
+      : cachedMetrics.chassisRearZ;
   exhaustFlameLight.position.set(avgTipX, avgTipY + 0.08, avgTipZ + 0.36);
-  chassisGroup.add(exhaustFlameLight);
+  if (exhaustTips.length > 0) {
+    chassisGroup.add(exhaustFlameLight);
+  }
 
   return {
     chassisMinZ: cachedMetrics.chassisMinZ,
@@ -4127,7 +4133,16 @@ export async function createPlayerVehicleInstance(
     }
   });
 
-  const exhaustRig = createExhaustFlameRig(model, chassisGroup, spec.modelUrl, trackWidth);
+  const isElectricModel = Boolean(
+    spec.physics.isElectric || spec.physics.engineProfile === 'polestar_4_ev',
+  );
+  const exhaustRig = createExhaustFlameRig(
+    model,
+    chassisGroup,
+    spec.modelUrl,
+    trackWidth,
+    isElectricModel,
+  );
   const chassisRearZ = exhaustRig.chassisRearZ;
   if (Number.isFinite(exhaustRig.chassisMinZ)) {
     const frontBumpZ = exhaustRig.chassisMinZ + 0.14;

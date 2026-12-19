@@ -13,7 +13,8 @@ import type { OpenWorldEngine } from '../world/OpenWorldEngine';
 import {
   ENGINE_SWAP_CATALOG,
   getEffectiveVehicleSpecs,
-  OTHER_UPGRADE_CATALOG,
+  getOtherUpgradeCatalogForVehicle,
+  getVehicleExhaustTipCount,
   resetVehicleUpgradeCategory,
   updateVehicleUpgrade,
   type EngineSwapId,
@@ -231,6 +232,9 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
   const [revHeld, setRevHeld] = useState(false);
   const [, setArtRev] = useState(0);
   const [fps, setFps] = useState(60);
+  const [scannedExhaustCount, setScannedExhaustCount] = useState<number | null>(
+    () => engineRef.current?.getShowroomExhaustTipCount() ?? null,
+  );
 
   useEffect(() => {
     void preloadAllTuningPartArtwork();
@@ -239,18 +243,27 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     });
   }, []);
 
-  // Sample live engine FPS cleanly on a 500ms interval without a competing rAF loop
+  // Reset scanned count immediately on car switch so previous car's shape never leaks
   useEffect(() => {
-    const readFps = () => {
+    setScannedExhaustCount(null);
+  }, [car.id]);
+
+  // Sample live engine FPS & scanned exhaust count cleanly on a 500ms interval without a competing rAF loop
+  useEffect(() => {
+    const readTelemetry = () => {
       const engineFps = engineRef.current?.getFps();
       if (engineFps && engineFps > 5) {
         setFps(Math.min(120, Math.round(engineFps)));
       }
+      const tips = engineRef.current?.getShowroomExhaustTipCount();
+      if (typeof tips === 'number') {
+        setScannedExhaustCount((prev) => (prev === tips ? prev : tips));
+      }
     };
-    readFps();
-    const id = window.setInterval(readFps, 500);
+    readTelemetry();
+    const id = window.setInterval(readTelemetry, 500);
     return () => window.clearInterval(id);
-  }, [engineRef]);
+  }, [engineRef, car.id]);
 
   const stripRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -334,13 +347,32 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     };
   }, [scrollStripFromTrackPointer]);
 
+  const exhaustTipCount = useMemo(
+    () => getVehicleExhaustTipCount(car, scannedExhaustCount),
+    [car, scannedExhaustCount],
+  );
+  const otherCatalog = useMemo(
+    () => getOtherUpgradeCatalogForVehicle(car, scannedExhaustCount),
+    [car, scannedExhaustCount],
+  );
+
+  // If the selected upgrade was filtered out (e.g., exhaust item on an EV), fall back cleanly
+  useEffect(() => {
+    if (!otherCatalog.some((o) => o.id === selectedOtherId)) {
+      const fallback = otherCatalog.find((o) => o.id === 'tyre_sport') ?? otherCatalog[0];
+      if (fallback) {
+        setSelectedOtherId(fallback.id);
+      }
+    }
+  }, [otherCatalog, selectedOtherId]);
+
   const selectedEngineItem = useMemo(
     () => ENGINE_SWAP_CATALOG.find((e) => e.id === selectedEngineId) ?? ENGINE_SWAP_CATALOG[0],
     [selectedEngineId],
   );
   const selectedOtherItem = useMemo(
-    () => OTHER_UPGRADE_CATALOG.find((o) => o.id === selectedOtherId) ?? OTHER_UPGRADE_CATALOG[0],
-    [selectedOtherId],
+    () => otherCatalog.find((o) => o.id === selectedOtherId) ?? otherCatalog[0],
+    [otherCatalog, selectedOtherId],
   );
 
   // Live preview effective specs for the highlighted card
@@ -644,7 +676,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                       </button>
                     );
                   })
-                : OTHER_UPGRADE_CATALOG.map((item) => {
+                : otherCatalog.map((item) => {
                     const selected = item.id === selectedOtherItem.id;
                     const installed = isOtherItemInstalled(item, upgrade);
                     const artUrl = getTuningPartArtworkUrl(item.artKey);
@@ -743,15 +775,33 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
               ))}
             </div>
 
-            <div className="mt-2 [@media(max-height:480px)]:mt-1 flex items-center gap-2 [@media(max-height:480px)]:gap-1.5 border-t border-white/15 pt-1.5 [@media(max-height:480px)]:pt-1">
-              <ExhaustMufflerIcon className="h-6 w-6 [@media(max-height:480px)]:h-4 [@media(max-height:480px)]:w-4 shrink-0 text-white/85" />
-              <div className="min-w-0 font-display text-[9px] [@media(max-height:480px)]:text-[7.5px] font-bold uppercase leading-tight tracking-wide">
-                <span className="block text-white/65 whitespace-nowrap">DYNAMIC EXHAUST:</span>
-                <span className="block line-clamp-2 whitespace-normal text-white">
-                  {previewEff.dynamicExhaustDesc}
-                </span>
+            {exhaustTipCount > 0 ? (
+              <div className="mt-2 [@media(max-height:480px)]:mt-1 flex items-center gap-2 [@media(max-height:480px)]:gap-1.5 border-t border-white/15 pt-1.5 [@media(max-height:480px)]:pt-1">
+                <ExhaustMufflerIcon className="h-6 w-6 [@media(max-height:480px)]:h-4 [@media(max-height:480px)]:w-4 shrink-0 text-white/85" />
+                <div className="min-w-0 font-display text-[9px] [@media(max-height:480px)]:text-[7.5px] font-bold uppercase leading-tight tracking-wide">
+                  <span className="block text-white/65 whitespace-nowrap">
+                    {exhaustTipCount === 1
+                      ? 'SINGLE EXHAUST:'
+                      : exhaustTipCount === 2
+                        ? 'TWIN EXHAUST:'
+                        : 'QUAD EXHAUST:'}
+                  </span>
+                  <span className="block line-clamp-2 whitespace-normal text-white">
+                    {previewEff.dynamicExhaustDesc}
+                  </span>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="mt-2 [@media(max-height:480px)]:mt-1 flex items-center gap-2 [@media(max-height:480px)]:gap-1.5 border-t border-white/15 pt-1.5 [@media(max-height:480px)]:pt-1">
+                <Shield className="h-5 w-5 [@media(max-height:480px)]:h-3.5 [@media(max-height:480px)]:w-3.5 shrink-0 text-[#4ade80]" />
+                <div className="min-w-0 font-display text-[9px] [@media(max-height:480px)]:text-[7.5px] font-bold uppercase leading-tight tracking-wide">
+                  <span className="block text-white/65 whitespace-nowrap">EXHAUST SYSTEM:</span>
+                  <span className="block line-clamp-2 whitespace-normal text-white">
+                    {car.physics.isElectric ? 'NONE · DUAL MOTOR EV' : 'NONE ON BODY SHAPE'}
+                  </span>
+                </div>
+              </div>
+            )}
           </aside>
         </div>
 

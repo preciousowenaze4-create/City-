@@ -156,6 +156,7 @@ interface CachedShowroomRig {
   wrapper: THREE.Group;
   tuning: VehicleTuningController;
   exhaustRig: ExhaustFlameRig;
+  exhaustTipCount: number;
   hoodBone: THREE.Object3D | null;
   hoodBaseQuat: THREE.Quaternion | null;
   hoodLocalAxis: THREE.Vector3;
@@ -282,6 +283,7 @@ export class OpenWorldEngine {
   private showroomGroup: THREE.Group | null = null;
   private showroomCurrentUrl: string | null = null;
   private showroomVehicleId: string | null = null;
+  private showroomExhaustTipCount: number | null = null;
   private showroomRigCache = new Map<string, CachedShowroomRig>();
   private showroomBuildInFlight = new Map<string, Promise<CachedShowroomRig>>();
   private pendingActiveVehicleSpec: GarageVehicleSpec | null = null;
@@ -1146,6 +1148,10 @@ export class OpenWorldEngine {
 
   public getFps(): number {
     return this.measuredFps;
+  }
+
+  public getShowroomExhaustTipCount(): number | null {
+    return this.showroomExhaustTipCount;
   }
 
   public getDebugSnapshot() {
@@ -2364,6 +2370,7 @@ export class OpenWorldEngine {
     this.showroomVehicleId = previewSpec?.id ?? null;
     this.showroomTuning = entry.tuning;
     this.showroomExhaustRig = entry.exhaustRig;
+    this.showroomExhaustTipCount = entry.exhaustTipCount;
     this.showroomArrival = entry.arrival;
     this.showroomRefreshPose = entry.refreshPose;
     this.showroomSetCustomPose = entry.setCustomPose;
@@ -2606,7 +2613,20 @@ export class OpenWorldEngine {
         showroomWheels.fl && showroomWheels.fr
           ? Math.abs(showroomWheels.fr.basePos.x - showroomWheels.fl.basePos.x)
           : 1.54;
-      const exhaustRig = createExhaustFlameRig(model, chassisGroup, modelUrl, trackWidth);
+      const showroomSpecForExhaust =
+        this.resolveShowroomVehicleSpec(modelUrl, this.showroomVehicleId) ?? getSelectedVehicleSpec();
+      const isElectricShowroom = Boolean(
+        showroomSpecForExhaust?.physics.isElectric ||
+          showroomSpecForExhaust?.physics.engineProfile === 'polestar_4_ev',
+      );
+      const exhaustRig = createExhaustFlameRig(
+        model,
+        chassisGroup,
+        modelUrl,
+        trackWidth,
+        isElectricShowroom,
+      );
+      this.showroomExhaustTipCount = exhaustRig.exhaustTips.length;
       const tuningCtrl = createVehicleTuningController({
         root: wrapper,
         chassisGroup,
@@ -2853,6 +2873,7 @@ export class OpenWorldEngine {
         wrapper,
         tuning: tuningCtrl,
         exhaustRig,
+        exhaustTipCount: exhaustRig.exhaustTips.length,
         hoodBone,
         hoodBaseQuat,
         hoodLocalAxis,

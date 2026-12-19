@@ -375,6 +375,76 @@ export const OTHER_UPGRADE_CATALOG: readonly OtherTuningItem[] = [
   },
 ] as const;
 
+export function getVehicleExhaustTipCount(
+  car: GarageVehicleSpec,
+  scannedExhaustCount?: number | null,
+): number {
+  if (car.physics.isElectric || car.physics.engineProfile === 'polestar_4_ev') {
+    return 0;
+  }
+  if (typeof car.capabilities?.exhaustTipCount === 'number' && Number.isFinite(car.capabilities.exhaustTipCount)) {
+    return Math.max(0, Math.round(car.capabilities.exhaustTipCount));
+  }
+  if (typeof scannedExhaustCount === 'number' && Number.isFinite(scannedExhaustCount) && scannedExhaustCount >= 0) {
+    return Math.round(scannedExhaustCount);
+  }
+  return 2;
+}
+
+export function getExhaustLayoutLabel(tipCount: number): 'NONE' | 'SINGLE' | 'TWIN' | 'QUAD' {
+  if (tipCount <= 0) return 'NONE';
+  if (tipCount === 1) return 'SINGLE';
+  if (tipCount === 2) return 'TWIN';
+  return 'QUAD';
+}
+
+export function getOtherUpgradeCatalogForVehicle(
+  car: GarageVehicleSpec,
+  scannedExhaustCount?: number | null,
+): OtherTuningItem[] {
+  const tipCount = getVehicleExhaustTipCount(car, scannedExhaustCount);
+  if (tipCount <= 0) {
+    return OTHER_UPGRADE_CATALOG.filter((item) => item.category !== 'exhaust');
+  }
+  const layout = getExhaustLayoutLabel(tipCount);
+  return OTHER_UPGRADE_CATALOG.map((item) => {
+    if (item.category !== 'exhaust') return item;
+    if (item.id === 'exhaust_1') {
+      return {
+        ...item,
+        titleTop: `${layout} SPORT`,
+        titleBottom: 'EXHAUST',
+        summaryLine: `+42 HP · ${layout}-PIPE VALVED UPGRADE & POPS`,
+      };
+    }
+    if (item.id === 'exhaust_2') {
+      return {
+        ...item,
+        titleTop: `${layout} RACE`,
+        titleBottom: 'EXHAUST',
+        summaryLine: `+85 HP · ${layout}-PIPE TITANIUM & BIG FLAMES`,
+      };
+    }
+    if (item.id === 'exhaust_burble') {
+      return {
+        ...item,
+        titleTop: `${layout} PIPE`,
+        titleBottom: 'BURBLE',
+        summaryLine: `+18 HP · ${layout}-PIPE OVERRUN BURBLE & CRACKLE`,
+      };
+    }
+    if (item.id === 'exhaust_shot') {
+      return {
+        ...item,
+        titleTop: `${layout} PIPE`,
+        titleBottom: 'SHOT',
+        summaryLine: `+30 HP · ${layout}-PIPE BACKFIRE & FLAME BURST`,
+      };
+    }
+    return item;
+  });
+}
+
 export type VinylPlacementSide = 'side_both' | 'top' | 'front' | 'rear';
 export type DecalFontFamily = 'Arial' | 'Impact' | 'Oswald' | 'Racing' | 'Monospace';
 
@@ -1283,6 +1353,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningDoors: true,
       hasOpeningHood: true,
       hasOpeningTrunk: true,
+      exhaustTipCount: 4,
     },
   },
   {
@@ -1346,6 +1417,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningDoors: true,
       hasOpeningHood: false,
       hasOpeningTrunk: false,
+      exhaustTipCount: 1,
     },
   },
   {
@@ -1410,6 +1482,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningDoors: true,
       hasOpeningHood: false,
       hasOpeningTrunk: true,
+      exhaustTipCount: 0,
     },
   },
 ];
@@ -2093,34 +2166,39 @@ export function getEffectiveVehicleSpecs(
   const engineSoundProfile: EngineSoundProfile = car.physics.engineProfile;
 
   const isElectricCar = Boolean(car.physics.isElectric || engineSoundProfile === 'polestar_4_ev');
+  const tipCount = getVehicleExhaustTipCount(car);
+  const layoutLabel = getExhaustLayoutLabel(tipCount);
   const dynamicExhaustDesc = isElectricCar
-    ? 'ZERO-EMISSION DUAL MOTOR EV'
-    : upg.exhaustShot
-      ? 'OPEN TITANIUM / SHOTGUN FLAME POP'
-      : upg.exhaustBurble
-        ? 'VALVED SPORT / BURBLE & CRACKLE'
-        : upg.exhaustTier >= 2
-          ? 'TITANIUM RACE / LARGE FLAME BURST'
-          : upg.exhaustTier === 1
-            ? 'DEEP VALVED ROAR / CRACKLE POP'
-            : swapMeta
-              ? swapMeta.exhaustDesc
-              : upg.ecuStage >= 2
-                ? 'STAGE 3 CRACKLE / FLAME POP MAP'
-                : 'FACTORY SPORT EXHAUST';
+    ? 'NO EXHAUST (DUAL MOTOR EV)'
+    : tipCount <= 0
+      ? 'FACTORY BODY (NO EXHAUST)'
+      : upg.exhaustShot
+        ? `${layoutLabel} OPEN TITANIUM / SHOTGUN FLAME POP`
+        : upg.exhaustBurble
+          ? `${layoutLabel} VALVED SPORT / BURBLE & CRACKLE`
+          : upg.exhaustTier >= 2
+            ? `${layoutLabel} TITANIUM RACE / LARGE FLAME BURST`
+            : upg.exhaustTier === 1
+              ? `${layoutLabel} DEEP VALVED ROAR / CRACKLE POP`
+              : swapMeta
+                ? `${layoutLabel} ${swapMeta.exhaustDesc}`
+                : upg.ecuStage >= 2
+                  ? `${layoutLabel} STAGE 3 CRACKLE / FLAME POP MAP`
+                  : `FACTORY ${layoutLabel} SPORT EXHAUST`;
 
-  const exhaustFlameIntensity = isElectricCar
-    ? 0
-    : clampNum(
-        1.0 +
-          upg.exhaustTier * 0.35 +
-          (upg.exhaustShot ? 0.5 : upg.exhaustBurble ? 0.25 : 0) +
-          upg.turboTier * 0.18 +
-          (upg.ecuStage >= 2 ? 0.35 : 0) +
-          ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
-        1.0,
-        2.6,
-      );
+  const exhaustFlameIntensity =
+    isElectricCar || tipCount <= 0
+      ? 0
+      : clampNum(
+          1.0 +
+            upg.exhaustTier * 0.35 +
+            (upg.exhaustShot ? 0.5 : upg.exhaustBurble ? 0.25 : 0) +
+            upg.turboTier * 0.18 +
+            (upg.ecuStage >= 2 ? 0.35 : 0) +
+            ((swapMeta?.flameTier ?? 1) - 1) * 0.2,
+          1.0,
+          2.6,
+        );
 
   const tyreDesc =
     upg.tyreCompound === 'SPORT'
