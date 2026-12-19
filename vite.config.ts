@@ -63,7 +63,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           globPatterns: [
             '**/*.{js,css,html,ico,svg,woff,woff2}',
             'pwa-*.png',
@@ -71,6 +71,8 @@ export default defineConfig(() => {
             'draco/*',
             'models/districts/cpm_garage_v2.glb',
             'models/vehicles/*.glb',
+            'models/avatars/*.jpg',
+            'models/avatars/exec_male.glb',
             'audio/vehicles/bmw_m2_cs/*.wav',
             'audio/vehicles/honda_civic_type_r/*.wav',
             'audio/vehicles/dodge_challenger_srt_demon/*.wav',

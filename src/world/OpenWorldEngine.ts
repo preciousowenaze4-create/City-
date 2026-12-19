@@ -67,6 +67,11 @@ import {
   type VehicleTuningController,
 } from './playerVehicleManager';
 import { computeWheelGroundShock } from './vehicleStability';
+import {
+  computeCabinSeatSpec,
+  createSeatedDriverMount,
+  type SeatedDriverMount,
+} from './driverAvatars';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
 import {
@@ -156,6 +161,7 @@ interface CachedShowroomRig {
   wrapper: THREE.Group;
   tuning: VehicleTuningController;
   exhaustRig: ExhaustFlameRig;
+  driverMount: SeatedDriverMount;
   exhaustTipCount: number;
   hoodBone: THREE.Object3D | null;
   hoodBaseQuat: THREE.Quaternion | null;
@@ -322,6 +328,8 @@ export class OpenWorldEngine {
   private upgradeBayKeyTarget: THREE.Object3D | null = null;
   private showroomTuning: VehicleTuningController | null = null;
   private showroomExhaustRig: ExhaustFlameRig | null = null;
+  private showroomDriverMount: SeatedDriverMount | null = null;
+  private showroomLastSteerRad = 0;
   private showroomRevHeld = false;
   private showroomEquipRevRemaining = 0;
   private showroomRevRpm = 780;
@@ -2411,6 +2419,8 @@ export class OpenWorldEngine {
     this.showroomRefreshPose = null;
     this.showroomSetCustomPose = null;
     this.showroomExhaustRig = null;
+    this.showroomDriverMount = null;
+    this.showroomLastSteerRad = 0;
     this.showroomRevHeld = false;
     this.showroomRevFlame = 0;
     this.showroomRevFlameHold = 0;
@@ -2428,6 +2438,10 @@ export class OpenWorldEngine {
   private disposeCachedShowroomRig(entry: CachedShowroomRig): void {
     this.scene.remove(entry.wrapper);
     this.workshopScene?.remove(entry.wrapper);
+    if (this.showroomDriverMount === entry.driverMount) {
+      this.showroomDriverMount = null;
+    }
+    entry.driverMount.dispose();
     entry.exhaustRig.dispose();
     entry.tuning.dispose();
     this.disposeShowroomClonedMats(entry.wrapper);
@@ -2646,6 +2660,8 @@ export class OpenWorldEngine {
     this.showroomVehicleId = previewSpec?.id ?? null;
     this.showroomTuning = entry.tuning;
     this.showroomExhaustRig = entry.exhaustRig;
+    this.showroomDriverMount = entry.driverMount;
+    this.showroomLastSteerRad = 0;
     this.showroomExhaustTipCount = entry.exhaustTipCount;
     this.showroomArrival = entry.arrival;
     this.showroomRefreshPose = entry.refreshPose;
@@ -2921,6 +2937,33 @@ export class OpenWorldEngine {
         vehicleSpec: showroomSpecForExhaust ?? null,
       });
 
+      wrapper.updateMatrixWorld(true);
+      const showroomChassisBox = new THREE.Box3().setFromObject(model);
+      const showroomInvMat = chassisGroup.matrixWorld.clone().invert();
+      showroomChassisBox.applyMatrix4(showroomInvMat);
+      let showroomSwLocal: THREE.Vector3 | null = null;
+      if (steeringWheelBone) {
+        steeringWheelBone.updateMatrixWorld(true);
+        showroomSwLocal = steeringWheelBone
+          .getWorldPosition(new THREE.Vector3())
+          .applyMatrix4(showroomInvMat);
+      }
+      const showroomUnitScale = showroomScale >= 50 ? showroomScale / 100 : showroomScale;
+      const showroomSeatSpec = computeCabinSeatSpec({
+        vehicleId: showroomSpecForExhaust?.id ?? modelUrl,
+        carUnitScale: showroomUnitScale,
+        chassisMin: showroomChassisBox.min,
+        chassisMax: showroomChassisBox.max,
+        steeringWheelLocalPos: showroomSwLocal,
+        frontAxleZ: showroomWheels.fl?.basePos.z ?? -1.35 * showroomUnitScale,
+        rearAxleZ: showroomWheels.rl?.basePos.z ?? 1.32 * showroomUnitScale,
+      });
+      const driverMount = createSeatedDriverMount({
+        chassisGroup,
+        seatSpec: showroomSeatSpec,
+        castShadow: !this.isMobile && !this.isIOS && !this.isSoftwareGl,
+      });
+
       // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
       const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
       showroomSpot.position.set(-2.2, 5.8, -0.4);
@@ -3003,6 +3046,11 @@ export class OpenWorldEngine {
           _qDelta.setFromAxisAngle(steeringWheelAxis, -appliedSteer * 4.5);
           steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
         }
+
+        if (this.showroomDriverMount === driverMount) {
+          this.showroomLastSteerRad = appliedSteer;
+        }
+        driverMount.update(appliedSteer, this.clock.getElapsedTime(), false);
 
         for (let i = 0; i < wheelList.length; i++) {
           const w = wheelList[i];
@@ -3150,6 +3198,7 @@ export class OpenWorldEngine {
         wrapper,
         tuning: tuningCtrl,
         exhaustRig,
+        driverMount,
         exhaustTipCount: exhaustRig.exhaustTips.length,
         hoodBone,
         hoodBaseQuat,
@@ -4381,6 +4430,15 @@ export class OpenWorldEngine {
         Math.abs(this.showroomSteerPreviewCurrent - prevSteer) > 0.0002
       ) {
         this.showroomRefreshPose?.();
+      }
+      if (this.showroomDriverMount) {
+        const liveSteer =
+          this.showroomArrival?.active || this.carUpgradePhase === 'driving_in'
+            ? this.showroomLastSteerRad
+            : this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door'
+              ? this.showroomSteerPreviewCurrent
+              : 0;
+        this.showroomDriverMount.update(liveSteer, elapsed, false);
       }
     }
 

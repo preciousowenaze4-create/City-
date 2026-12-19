@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CharacterSelectScreen,
+  type CharacterScreenMode,
+} from './components/CharacterSelectScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -11,6 +15,14 @@ import {
   subscribeGameSettings,
   type GameSettings,
 } from './world/gameSettings';
+import { getSelectedVehicleSpec } from './world/garageVehicles';
+import {
+  getAuthSessionState,
+  initSupabaseAuth,
+  signOutAccount,
+  subscribeAuthSession,
+  type AuthSessionState,
+} from './world/supabaseAuth';
 import {
   OpenWorldEngine,
   type WorldStats,
@@ -64,9 +76,16 @@ export default function App() {
   const [spawnLoadingVisible, setSpawnLoadingVisible] = useState(false);
   const [cityTravelLoading, setCityTravelLoading] = useState(false);
   const [gameSettings, setGameSettings] = useState<GameSettings>(() => getGameSettings());
+  const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
 
   useEffect(() => {
-    return subscribeGameSettings(setGameSettings);
+    initSupabaseAuth();
+    const unsubSettings = subscribeGameSettings(setGameSettings);
+    const unsubAuth = subscribeAuthSession(setAuthSession);
+    return () => {
+      unsubSettings();
+      unsubAuth();
+    };
   }, []);
 
   const canvasFilterStyle = useMemo(() => {
@@ -245,16 +264,20 @@ export default function App() {
     engineRef.current?.toggleFreeCam();
   }, []);
 
-  const [loadingDismissed, setLoadingDismissed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('autostart') === '1';
-  });
+  const isAutostart =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
 
+  const [loadingDismissed, setLoadingDismissed] = useState(() => isAutostart);
+  const [characterScreenOpen, setCharacterScreenOpen] = useState(() => !isAutostart);
+  const [characterScreenMode, setCharacterScreenMode] = useState<CharacterScreenMode>('select');
+
+  // Keep only one active WebGL render loop at a time so there is zero lag
   useEffect(() => {
-    if (loadingDismissed && engineRef.current) {
-      engineRef.current.setOverlayVisible(false);
+    if (engineRef.current) {
+      engineRef.current.setOverlayVisible(!loadingDismissed || characterScreenOpen);
     }
-  }, [loadingDismissed]);
+  }, [loadingDismissed, characterScreenOpen]);
 
   const handleLoadingTap = useCallback(() => {
     engineRef.current?.handleLoadingTap();
@@ -262,10 +285,30 @@ export default function App() {
 
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
-    engineRef.current?.setOverlayVisible(false);
     window.setTimeout(() => {
       setLoadingDismissed(true);
     }, 520);
+  }, []);
+
+  const syncSelectedCarAndEnterGarage = useCallback(() => {
+    const engine = engineRef.current;
+    engine?.unlockAudioOnGesture();
+    setCharacterScreenOpen(false);
+    if (engine) {
+      engine.setOverlayVisible(false);
+      const spec = getSelectedVehicleSpec();
+      void engine.setActiveGarageVehicle(spec);
+      void engine.previewShowroomCar(spec.modelUrl, spec.id);
+    }
+  }, []);
+
+  const handleOpenCharacterScreen = useCallback((mode: CharacterScreenMode = 'select') => {
+    setCharacterScreenMode(mode);
+    setCharacterScreenOpen(true);
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutAccount();
   }, []);
 
   return (
@@ -285,6 +328,9 @@ export default function App() {
           onCycleGarageView={handleCycleGarageView}
           onResetGarageCamera={handleResetGarageCamera}
           onToggleVoices={handleToggleVoices}
+          authSession={authSession}
+          onOpenCharacterScreen={handleOpenCharacterScreen}
+          onSignOut={handleSignOut}
         />
       ) : (
         <>
@@ -311,6 +357,16 @@ export default function App() {
       )}
 
       <PWAOverlay />
+
+      {loadingDismissed && characterScreenOpen && !errorMessage && (
+        <ErrorBoundary>
+          <CharacterSelectScreen
+            initialMode={characterScreenMode}
+            onContinue={syncSelectedCarAndEnterGarage}
+            onAuthSuccess={syncSelectedCarAndEnterGarage}
+          />
+        </ErrorBoundary>
+      )}
 
       {!loadingDismissed && !errorMessage && (
         <LoadingScreen

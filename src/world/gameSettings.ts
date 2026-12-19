@@ -316,6 +316,17 @@ export function updateGameSettings(
   return next;
 }
 
+export function replaceGameSettingsFromSnapshot(raw: unknown): GameSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return getGameSettings();
+  }
+  const next = mergeSettings(raw as Partial<GameSettings>);
+  cachedSettings = next;
+  writeSettingsToStorage(next);
+  listeners.forEach((fn) => fn(next));
+  return next;
+}
+
 export function subscribeGameSettings(
   fn: (settings: GameSettings) => void,
 ): () => void {

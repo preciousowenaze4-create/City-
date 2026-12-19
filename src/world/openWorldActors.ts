@@ -2393,6 +2393,7 @@ export async function createOpenWorldActors(options: {
         wheelGrounded: carState.wheelGrounded,
         airHeightM: Math.max(0, carState.y - avgGroundY),
         isFlipped: carState.isFlipped,
+        isReversing: touch.gear === 'R',
       });
 
       activeVehicle.setExhaustFx(
@@ -2719,6 +2720,7 @@ export async function createOpenWorldActors(options: {
     const shakeZ = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
 
     const camMode = ((touch.driveCameraIdx % 3) + 3) % 3;
+    activeVehicle?.setDriverVisible?.(!(camMode === 2 && !carState.isFlipped));
 
     if (camMode === 2 && !carState.isFlipped) {
       const fwdX = -Math.sin(carState.yaw);

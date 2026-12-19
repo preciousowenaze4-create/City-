@@ -1993,9 +1993,13 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   },
 ];
 
-interface PersistedGarageCarsState {
+export const STARTER_VEHICLE_ID = 'honda_civic_type_r_fd2';
+
+export interface PersistedGarageCarsState {
   ownedIds: string[];
   seededBuiltInIds?: string[];
+  /** True for signed-in accounts initialized with the single starter car (do not force-add all built-ins). */
+  accountStarterSeeded?: boolean;
   favoriteIds: string[];
   favoriteVinylIds: string[];
   selectedOwnedId: string | null;
@@ -2016,6 +2020,19 @@ let state: PersistedGarageCarsState = {
 };
 let hydrated = false;
 const listeners = new Set<() => void>();
+
+export function createNewAccountStarterGarageSnapshot(): PersistedGarageCarsState {
+  return {
+    ownedIds: [STARTER_VEHICLE_ID],
+    seededBuiltInIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
+    accountStarterSeeded: true,
+    favoriteIds: [],
+    favoriteVinylIds: [],
+    selectedOwnedId: STARTER_VEHICLE_ID,
+    customCars: [],
+    upgradeOverrides: {},
+  };
+}
 
 function applySoundProfileToSpec(car: GarageVehicleSpec): GarageVehicleSpec {
   const profile = resolveEngineProfileForVehicle({
@@ -2044,49 +2061,52 @@ function getAllCatalogRaw(): GarageVehicleSpec[] {
   return [...builtIn, ...custom];
 }
 
-function hydrateState(): void {
-  if (hydrated || typeof window === 'undefined') return;
-  hydrated = true;
-  try {
-    window.localStorage.removeItem('city_online_garage_vehicles_v2');
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;
-    const customCars = Array.isArray(parsed.customCars)
-      ? parsed.customCars
-          .filter(
-            (c): c is GarageVehicleSpec =>
-              Boolean(
-                c &&
-                  typeof c.id === 'string' &&
-                  typeof c.modelUrl === 'string' &&
-                  !REMOVED_GARAGE_CAR_IDS.has(c.id),
-              ),
-          )
-          .map((c) => applySoundProfileToSpec(c))
-      : [];
-    const upgradeOverrides =
-      parsed.upgradeOverrides && typeof parsed.upgradeOverrides === 'object'
-        ? parsed.upgradeOverrides
-        : {};
-    const validIds = new Set([
-      ...UPLOADED_GARAGE_CARS.map((c) => c.id),
-      ...customCars.map((c) => c.id),
-    ]);
-    const rawOwnedCount = Array.isArray(parsed.ownedIds) ? parsed.ownedIds.length : 0;
-    const ownedIds = Array.isArray(parsed.ownedIds)
-      ? parsed.ownedIds.filter((id) => validIds.has(id))
-      : [];
-    const builtInIdSet = new Set(UPLOADED_GARAGE_CARS.map((c) => c.id));
-    const prevSeeded = new Set(
-      Array.isArray(parsed.seededBuiltInIds)
-        ? parsed.seededBuiltInIds.filter(
-            (id): id is string => typeof id === 'string' && builtInIdSet.has(id),
-          )
-        : UPLOADED_GARAGE_CARS.map((c) => c.id),
-    );
-    const mergedOwned = [...ownedIds];
-    let seededUpdated = !Array.isArray(parsed.seededBuiltInIds) || ownedIds.length !== rawOwnedCount;
+function sanitizePersistedGarageState(
+  parsed: Partial<PersistedGarageCarsState>,
+): { next: PersistedGarageCarsState; changed: boolean } {
+  const customCars = Array.isArray(parsed.customCars)
+    ? parsed.customCars
+        .filter(
+          (c): c is GarageVehicleSpec =>
+            Boolean(
+              c &&
+                typeof c.id === 'string' &&
+                typeof c.modelUrl === 'string' &&
+                !REMOVED_GARAGE_CAR_IDS.has(c.id),
+            ),
+        )
+        .map((c) => applySoundProfileToSpec(c))
+    : [];
+  const upgradeOverrides =
+    parsed.upgradeOverrides &&
+    typeof parsed.upgradeOverrides === 'object' &&
+    !Array.isArray(parsed.upgradeOverrides)
+      ? parsed.upgradeOverrides
+      : {};
+  const validIds = new Set([
+    ...UPLOADED_GARAGE_CARS.map((c) => c.id),
+    ...customCars.map((c) => c.id),
+  ]);
+  const rawOwnedCount = Array.isArray(parsed.ownedIds) ? parsed.ownedIds.length : 0;
+  const ownedIds = Array.isArray(parsed.ownedIds)
+    ? Array.from(
+        new Set(
+          parsed.ownedIds.filter((id): id is string => typeof id === 'string' && validIds.has(id)),
+        ),
+      )
+    : [];
+  const builtInIdSet = new Set(UPLOADED_GARAGE_CARS.map((c) => c.id));
+  const prevSeeded = new Set(
+    Array.isArray(parsed.seededBuiltInIds)
+      ? parsed.seededBuiltInIds.filter(
+          (id): id is string => typeof id === 'string' && builtInIdSet.has(id),
+        )
+      : UPLOADED_GARAGE_CARS.map((c) => c.id),
+  );
+  const accountStarterSeeded = parsed.accountStarterSeeded === true;
+  const mergedOwned = [...ownedIds];
+  let seededUpdated = !Array.isArray(parsed.seededBuiltInIds) || ownedIds.length !== rawOwnedCount;
+  if (!accountStarterSeeded) {
     for (const builtIn of UPLOADED_GARAGE_CARS) {
       if (!prevSeeded.has(builtIn.id)) {
         prevSeeded.add(builtIn.id);
@@ -2101,29 +2121,47 @@ function hydrateState(): void {
         seededUpdated = true;
       }
     }
-    const safeOwned =
-      mergedOwned.length > 0 ? mergedOwned : [UPLOADED_GARAGE_CARS[0].id];
-    const favoriteIds = Array.isArray(parsed.favoriteIds)
-      ? parsed.favoriteIds.filter((id) => safeOwned.includes(id))
-      : [];
-    const favoriteVinylIds = Array.isArray(parsed.favoriteVinylIds)
-      ? parsed.favoriteVinylIds.filter((id): id is string => typeof id === 'string')
-      : [];
-    const selectedOwnedId =
-      typeof parsed.selectedOwnedId === 'string' &&
-      safeOwned.includes(parsed.selectedOwnedId)
-        ? parsed.selectedOwnedId
-        : (safeOwned[0] ?? null);
-    state = {
-      ownedIds: safeOwned,
-      seededBuiltInIds: Array.from(prevSeeded),
-      favoriteIds,
-      favoriteVinylIds,
-      selectedOwnedId,
-      customCars,
-      upgradeOverrides,
-    };
-    if (seededUpdated || selectedOwnedId !== parsed.selectedOwnedId) {
+  } else {
+    for (const builtIn of UPLOADED_GARAGE_CARS) {
+      prevSeeded.add(builtIn.id);
+    }
+  }
+  const fallbackCarId = accountStarterSeeded ? STARTER_VEHICLE_ID : UPLOADED_GARAGE_CARS[0].id;
+  const safeOwned = mergedOwned.length > 0 ? mergedOwned : [fallbackCarId];
+  const favoriteIds = Array.isArray(parsed.favoriteIds)
+    ? parsed.favoriteIds.filter((id): id is string => typeof id === 'string' && safeOwned.includes(id))
+    : [];
+  const favoriteVinylIds = Array.isArray(parsed.favoriteVinylIds)
+    ? parsed.favoriteVinylIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  const selectedOwnedId =
+    typeof parsed.selectedOwnedId === 'string' && safeOwned.includes(parsed.selectedOwnedId)
+      ? parsed.selectedOwnedId
+      : (safeOwned[0] ?? null);
+  const next: PersistedGarageCarsState = {
+    ownedIds: safeOwned,
+    seededBuiltInIds: Array.from(prevSeeded),
+    ...(accountStarterSeeded ? { accountStarterSeeded: true } : {}),
+    favoriteIds,
+    favoriteVinylIds,
+    selectedOwnedId,
+    customCars,
+    upgradeOverrides,
+  };
+  return { next, changed: seededUpdated || selectedOwnedId !== parsed.selectedOwnedId };
+}
+
+function hydrateState(): void {
+  if (hydrated || typeof window === 'undefined') return;
+  hydrated = true;
+  try {
+    window.localStorage.removeItem('city_online_garage_vehicles_v2');
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;
+    const { next, changed } = sanitizePersistedGarageState(parsed);
+    state = next;
+    if (changed) {
       persistState(true);
     }
   } catch {
@@ -2928,6 +2966,27 @@ export function toggleFavoriteVinylShape(shapeId: string): void {
     favoriteVinylIds: next,
   };
   persistState();
+  emit();
+}
+
+export function applyNewAccountStarterGarage(): void {
+  hydrated = true;
+  state = createNewAccountStarterGarageSnapshot();
+  persistState(true);
+  emit();
+}
+
+export function exportGarageStateSnapshot(): PersistedGarageCarsState {
+  hydrateState();
+  return structuredClone(state);
+}
+
+export function importGarageStateSnapshot(raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  hydrated = true;
+  const { next } = sanitizePersistedGarageState(raw as Partial<PersistedGarageCarsState>);
+  state = next;
+  persistState(true);
   emit();
 }
 

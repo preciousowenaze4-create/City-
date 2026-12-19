@@ -1,21 +1,30 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Camera,
   Check,
   ChevronLeft,
   Compass,
   Crown,
+  LogIn,
+  LogOut,
   RotateCcw,
   Settings,
   Shield,
   ShoppingCart,
+  UserRound,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { carAudioEngine } from '../world/carAudioEngine';
+import {
+  getAvatarPresetById,
+  getDriverProfile,
+  subscribeDriverProfile,
+} from '../world/driverAvatars';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { SpawnDestination } from '../world/spawnCatalog';
+import type { AuthSessionState } from '../world/supabaseAuth';
 import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
 import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
@@ -38,6 +47,9 @@ interface GarageLobbyHudProps {
   onCycleGarageView: () => void;
   onResetGarageCamera: () => void;
   onToggleVoices: () => void;
+  authSession: AuthSessionState;
+  onOpenCharacterScreen: (mode?: 'select' | 'auth') => void;
+  onSignOut: () => Promise<void> | void;
 }
 
 function CashBillIcon({ className = 'h-3.5 w-5' }: { className?: string }) {
@@ -185,6 +197,9 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   onCycleGarageView,
   onResetGarageCamera,
   onToggleVoices: _onToggleVoices,
+  authSession,
+  onOpenCharacterScreen,
+  onSignOut,
 }) => {
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
   const [startFlowOpen, setStartFlowOpen] = useState(false);
@@ -192,6 +207,11 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [exteriorWorkshopPhase, setExteriorWorkshopPhase] = useState<'closed' | 'loading' | 'open'>('closed');
   const [tuningOverlayActive, setTuningOverlayActive] = useState(false);
   const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
+  const [driverProfile, setDriverProfileState] = useState(() => getDriverProfile());
+
+  useEffect(() => {
+    return subscribeDriverProfile(setDriverProfileState);
+  }, []);
 
   const handleOpenExteriorWorkshop = async () => {
     if (exteriorWorkshopPhase !== 'closed') return;
@@ -541,47 +561,94 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                 </>
               )}
 
-              {activePanel === 'driver' && (
-                <div className="space-y-3">
-                  <div className="rounded border border-white/10 bg-white/5 p-3.5">
-                    <p className="text-xs uppercase tracking-wider text-slate-400">
-                      Active Location
-                    </p>
-                    <p className="mt-0.5 font-display text-base font-bold text-white">
-                      {stats.currentArea}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-300">
-                      Main bay door is animated and ready. Use GARAGE to inspect corners, or tap
-                      START to explore the open city.
-                    </p>
-                  </div>
+              {activePanel === 'driver' && (() => {
+                const preset = getAvatarPresetById(driverProfile.avatarId);
+                return (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-3 rounded border border-white/10 bg-white/5 p-3">
+                      <img
+                        src={preset.thumbnailUrl}
+                        alt={preset.label}
+                        className="h-14 w-14 shrink-0 border border-[#f5d90a] bg-[#241d17] object-cover object-[50%_14%]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-display text-base font-bold text-white">
+                          {driverProfile.displayName}
+                        </p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#f5d90a]">
+                          {preset.label} · {preset.role}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-slate-300">
+                          {authSession.userId ? authSession.email ?? 'Signed in' : 'Guest Mode (saved on this device)'}
+                        </p>
+                      </div>
+                    </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCycleGarageView();
-                        setActivePanel(null);
-                      }}
-                      className="flex items-center justify-center gap-2 rounded border border-white/15 bg-white/10 py-2.5 font-display text-xs font-bold uppercase tracking-wide hover:bg-white/15"
-                    >
-                      <Camera className="h-4 w-4" />
-                      Corner View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onResetGarageCamera();
-                        setActivePanel(null);
-                      }}
-                      className="flex items-center justify-center gap-2 rounded border border-white/15 bg-white/10 py-2.5 font-display text-xs font-bold uppercase tracking-wide hover:bg-white/15"
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      Default Angle
-                    </button>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          onOpenCharacterScreen('select');
+                        }}
+                        className="flex items-center justify-center gap-2 rounded bg-[#f5d90a] py-2.5 font-display text-xs font-bold uppercase tracking-wide text-[#0c0c0e] hover:bg-[#ffe424]"
+                      >
+                        <UserRound className="h-4 w-4" />
+                        Change Driver
+                      </button>
+                      {authSession.userId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void onSignOut();
+                          }}
+                          className="flex items-center justify-center gap-2 rounded border border-white/15 bg-white/10 py-2.5 font-display text-xs font-bold uppercase tracking-wide text-white hover:bg-white/15"
+                        >
+                          <LogOut className="h-4 w-4" />
+                          Log Out
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel(null);
+                            onOpenCharacterScreen('auth');
+                          }}
+                          className="flex items-center justify-center gap-2 rounded border border-[#f5d90a]/60 bg-[#f5d90a]/12 py-2.5 font-display text-xs font-bold uppercase tracking-wide text-[#f5d90a] hover:bg-[#f5d90a]/20"
+                        >
+                          <LogIn className="h-4 w-4" />
+                          Log In / Sign Up
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCycleGarageView();
+                          setActivePanel(null);
+                        }}
+                        className="flex items-center justify-center gap-2 rounded border border-white/15 bg-white/10 py-2.5 font-display text-xs font-bold uppercase tracking-wide hover:bg-white/15"
+                      >
+                        <Camera className="h-4 w-4" />
+                        Corner View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetGarageCamera();
+                          setActivePanel(null);
+                        }}
+                        className="flex items-center justify-center gap-2 rounded border border-white/15 bg-white/10 py-2.5 font-display text-xs font-bold uppercase tracking-wide hover:bg-white/15"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        Default Angle
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {activePanel === 'money' && (
                 <div className="space-y-2.5 rounded border border-white/10 bg-white/5 p-3.5">

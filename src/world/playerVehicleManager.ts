@@ -22,6 +22,7 @@ import {
 } from './wheelCatalog';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
 import { computeWheelGroundShock } from './vehicleStability';
+import { computeCabinSeatSpec, createSeatedDriverMount } from './driverAvatars';
 
 export interface ExhaustPipeTip {
   x: number;
@@ -219,6 +220,7 @@ export interface ChassisDynamicsInput {
   wheelGrounded?: [boolean, boolean, boolean, boolean];
   airHeightM?: number;
   isFlipped?: boolean;
+  isReversing?: boolean;
 }
 
 export const VEHICLE_WORLD_SCALE = 1.42;
@@ -273,6 +275,7 @@ export interface PlayerVehicleInstance {
   applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => void;
   applyDynamics: (input: ChassisDynamicsInput) => void;
   updateAnimation: (dt: number) => void;
+  setDriverVisible?: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -4356,6 +4359,36 @@ export async function createPlayerVehicleInstance(
   const rightX = wheels.fr?.basePos.x ?? 0.73;
   const trackWidth = Math.max(1.2, Math.abs(rightX - leftX));
 
+  root.updateMatrixWorld(true);
+  const driverChassisBox = new THREE.Box3().setFromObject(model);
+  const driverInvMat = chassisGroup.matrixWorld.clone().invert();
+  driverChassisBox.applyMatrix4(driverInvMat);
+  let swLocalPos: THREE.Vector3 | null = null;
+  if (steeringWheelBone) {
+    steeringWheelBone.updateMatrixWorld(true);
+    swLocalPos = steeringWheelBone
+      .getWorldPosition(new THREE.Vector3())
+      .applyMatrix4(driverInvMat);
+  }
+  const driverCarUnitScale = appliedScale >= 50 ? appliedScale / 100 : appliedScale;
+  const driverSeatSpec = computeCabinSeatSpec({
+    vehicleId: spec.id,
+    carUnitScale: driverCarUnitScale,
+    chassisMin: driverChassisBox.min,
+    chassisMax: driverChassisBox.max,
+    steeringWheelLocalPos: swLocalPos,
+    frontAxleZ: frontZ,
+    rearAxleZ: rearZ,
+  });
+  const driverMount = createSeatedDriverMount({
+    chassisGroup,
+    seatSpec: driverSeatSpec,
+    castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
+  });
+  let driverElapsed = 0;
+  let driverLastSteerRad = 0;
+  let driverLastReversing = false;
+
   let doorsTarget = 0;
   let doorsCurrent = 0;
   let hoodTarget = 0;
@@ -4809,6 +4842,10 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
+    driverLastSteerRad = steerRad;
+    driverLastReversing = Boolean(input.isReversing);
+    driverMount.update(driverLastSteerRad, driverElapsed, driverLastReversing);
+
     // 3. All 4 wheels: steering, real-time camber/offset, ground-planted shock travel, axle spin & brake discs
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
     for (let i = 0; i < unitList.length; i++) {
@@ -5012,8 +5049,13 @@ export async function createPlayerVehicleInstance(
       tuningController.applyUpgrade(upgrade);
     },
     applyDynamics,
+    setDriverVisible: (visible: boolean) => {
+      driverMount.setVisible(visible);
+    },
     updateAnimation: (dt: number) => {
       mixer.update(dt);
+      driverElapsed += Math.min(Math.max(dt, 0), 0.05);
+      driverMount.update(driverLastSteerRad, driverElapsed, driverLastReversing);
       const alpha = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
       doorsCurrent += (doorsTarget - doorsCurrent) * alpha;
       hoodCurrent += (hoodTarget - hoodCurrent) * alpha;
@@ -5056,6 +5098,7 @@ export async function createPlayerVehicleInstance(
       }
     },
     dispose: () => {
+      driverMount.dispose();
       mixer.stopAllAction();
       tuningController.dispose();
       aoGeo.dispose();

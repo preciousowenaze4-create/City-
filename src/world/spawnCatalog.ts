@@ -413,6 +413,8 @@ export function getCompletedLevelIds(): string[] {
   }
 }
 
+const completedLevelListeners = new Set<() => void>();
+
 export function markLevelCompleted(levelId: string): string[] {
   const prev = getCompletedLevelIds();
   if (prev.includes(levelId)) return prev;
@@ -422,7 +424,30 @@ export function markLevelCompleted(levelId: string): string[] {
   } catch {
     // Ignore restricted storage
   }
+  completedLevelListeners.forEach((cb) => cb());
   return next;
+}
+
+export function setCompletedLevelIds(ids: unknown): string[] {
+  if (typeof window === 'undefined') return [];
+  const valid = new Set(LEVEL_CHALLENGES.map((l) => l.id));
+  const clean = Array.isArray(ids)
+    ? Array.from(new Set(ids.filter((id): id is string => typeof id === 'string' && valid.has(id))))
+    : [];
+  try {
+    window.localStorage.setItem(COMPLETED_LEVELS_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore restricted storage
+  }
+  completedLevelListeners.forEach((cb) => cb());
+  return clean;
+}
+
+export function subscribeCompletedLevels(cb: () => void): () => void {
+  completedLevelListeners.add(cb);
+  return () => {
+    completedLevelListeners.delete(cb);
+  };
 }
 
 const PREVIEW_STORAGE_KEY = 'garage_drive_previews_v2';
