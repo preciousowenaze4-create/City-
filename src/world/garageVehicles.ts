@@ -1142,7 +1142,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   dodge_demon_hemi_v8: {
     id: 'dodge_demon_hemi_v8',
     label: 'Dodge Challenger SRT Demon (6.2L SC HEMI V8)',
-    shortDesc: 'Authentic CC0 Dodge Challenger SRT V8 Roar & Supercharged Bark',
+    shortDesc: 'Balanced Aggressive 6.2L Cross-Plane V8 Roar & Crisp Ignition Bark',
     idleRpm: 680,
     redlineRpm: 6500,
     clips: makeClipSet(
@@ -1160,8 +1160,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   },
   american_v8_muscle: {
     id: 'american_v8_muscle',
-    label: 'Performance V8 (Real Recorded Dodge SRT)',
-    shortDesc: 'Authentic CC0 Dodge Challenger SRT V8 Growl & Exhaust Punch',
+    label: 'Performance V8 (Muscle Cross-Plane)',
+    shortDesc: 'Balanced Aggressive Cross-Plane V8 Growl & Crisp Exhaust Bark',
     idleRpm: 680,
     redlineRpm: 6800,
     clips: makeClipSet(
