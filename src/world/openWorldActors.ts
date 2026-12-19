@@ -4,7 +4,6 @@ import { glideWallVelocity } from './cityLayoutMath';
 import {
   DEFAULT_FINAL_DRIVE,
   DEFAULT_GEAR_RATIOS,
-  DEFAULT_TRAVEL_M,
   ENGINE_SOUND_PACKS,
   getEffectiveVehicleSpecs,
   getSelectedVehicleSpec,
@@ -73,6 +72,8 @@ export interface PlayerActorStatus {
   speedKmh: number;
   rpm: number;
   gearLabel: string;
+  maxGears: number;
+  isFlipped: boolean;
   wheelSteerRad: number;
   x: number;
   y: number;
@@ -119,6 +120,10 @@ export interface OpenWorldActorsHandle {
   setIgnitionOff: () => void;
   setIgnitionRunningInstant: () => void;
   repairVehicle: () => void;
+  unflipVehicle: () => void;
+  setImpactCallback?: (
+    cb: ((hitX: number, hitZ: number, impX: number, impZ: number) => void) | null,
+  ) => void;
   enterOrExitVehicle: () => void;
   summonCarNearPlayer: () => void;
   teleportPlayer: (x: number, z: number, yaw?: number) => void;
@@ -130,10 +135,64 @@ export interface OpenWorldActorsHandle {
   dispose: () => void;
 }
 
-// Baseline 8-speed transmission ratios + upshift thresholds (scaled dynamically by live M2 CS gear ratio & final drive tuning)
-const AUTO_GEAR_RATIOS = [3.65, 2.42, 1.72, 1.32, 1.05, 0.86, 0.72, 0.62];
-const AUTO_SHIFT_UP_KMH = [42, 65, 92, 124, 162, 205, 252];
-const BASE_GEAR_SPAN_KMH = [54, 92, 134, 178, 224, 270, 310, 350];
+const computeGearTopSpeedMs = (
+  ratio: number,
+  finalDrive: number,
+  redlineRpm: number,
+  tireRadiusM: number,
+): number => {
+  const wheelRps = redlineRpm / 60 / Math.max(0.25, ratio * finalDrive);
+  return wheelRps * 2 * Math.PI * tireRadiusM;
+};
+
+const computeWheelCoupledRpm = (
+  speedMs: number,
+  ratio: number,
+  finalDrive: number,
+  tireRadiusM: number,
+): number => {
+  const wheelRpm = (Math.abs(speedMs) / (2 * Math.PI * tireRadiusM)) * 60;
+  return wheelRpm * Math.max(0.25, ratio * finalDrive);
+};
+
+// Normalized factory torque curves: twin-turbo plateau (S58) vs naturally aspirated i-VTEC (K20A)
+const computeTorqueCurveFactor = (
+  rpm: number,
+  idleRpm: number,
+  redlineRpm: number,
+  peakTorqueRpm: number,
+  isHondaNa: boolean,
+): number => {
+  const safeIdle = Math.max(500, idleRpm);
+  const safeRed = Math.max(safeIdle + 2000, redlineRpm);
+  if (isHondaNa) {
+    if (rpm <= safeIdle) return 0.60;
+    if (rpm < 4500) {
+      const t = (rpm - safeIdle) / Math.max(500, 4500 - safeIdle);
+      return 0.60 + t * 0.25;
+    }
+    if (rpm < 5800) {
+      const t = (rpm - 4500) / 1300;
+      return 0.85 + t * 0.04;
+    }
+    if (rpm < Math.max(6100, peakTorqueRpm)) {
+      const t = (rpm - 5800) / Math.max(200, Math.max(6100, peakTorqueRpm) - 5800);
+      return 0.89 + t * 0.11; // i-VTEC cam crossover
+    }
+    if (rpm <= 8000) return 1.0 - ((rpm - 6100) / 1900) * 0.04;
+    const t = clamp((rpm - 8000) / Math.max(200, safeRed - 8000), 0, 1);
+    return 0.96 - t * 0.08;
+  }
+  // Twin-turbo inline-6 (S58): soft spool below 2750 rpm, broad flat plateau 2750–5730 rpm, gentle taper
+  if (rpm <= safeIdle) return 0.56;
+  if (rpm < 2750) {
+    const t = (rpm - safeIdle) / Math.max(400, 2750 - safeIdle);
+    return 0.56 + Math.pow(t, 0.82) * 0.40;
+  }
+  if (rpm <= 5730) return 0.96 + Math.sin(((rpm - 2750) / 2980) * Math.PI) * 0.04;
+  const t = clamp((rpm - 5730) / Math.max(300, safeRed - 5730), 0, 1);
+  return 0.96 - t * 0.20;
+};
 
 export async function createOpenWorldActors(options: {
   worldState: OpenWorldStateHandle | null;
@@ -161,8 +220,9 @@ export async function createOpenWorldActors(options: {
     z: number,
     r: number,
     ignore?: Parameters<OpenWorldStateHandle['resolveCircle']>[3],
+    carY?: number,
   ): [number, number] => {
-    if (worldState) return worldState.resolveCircle(x, z, r, ignore);
+    if (worldState) return worldState.resolveCircle(x, z, r, ignore, carY);
     return [x, z];
   };
 
@@ -237,9 +297,21 @@ export async function createOpenWorldActors(options: {
     y: groundAtSafe(outsidePt.x, outsidePt.z),
     z: outsidePt.z as number,
     velX: 0,
+    velY: 0,
     velZ: 0,
     yaw: 0,
     yawRate: 0,
+    bodyPitch: 0,
+    bodyRoll: 0,
+    bodyPitchVel: 0,
+    bodyRollVel: 0,
+    airborne: false,
+    airTime: 0,
+    flippedTime: 0,
+    isFlipped: false,
+    wheelGrounded: [true, true, true, true] as [boolean, boolean, boolean, boolean],
+    camShake: 0,
+    lastGroundSlamAt: -10,
     speed: 0, // signed forward m/s (+ forward, - reverse)
     lateralSpeed: 0, // m/s side slip (+ right, - left)
     rpm: 0,
@@ -292,6 +364,7 @@ export async function createOpenWorldActors(options: {
     camLatLag: 0,
     lastCameraTouchAt: -10,
   };
+  let onWorldImpact: ((hitX: number, hitZ: number, impX: number, impZ: number) => void) | null = null;
 
   // Procedural multi-lobe billowing tire smoke CanvasTexture (dense ground-hugging CPM drift smoke)
   const createSmokePuffTexture = (): THREE.CanvasTexture => {
@@ -341,10 +414,11 @@ export async function createOpenWorldActors(options: {
     if (ctx) {
       ctx.clearRect(0, 0, w, h);
       const gradV = ctx.createLinearGradient(0, 0, 0, h);
-      gradV.addColorStop(0, 'rgba(18, 20, 24, 0)');
-      gradV.addColorStop(0.22, 'rgba(18, 20, 24, 0.72)');
-      gradV.addColorStop(0.78, 'rgba(18, 20, 24, 0.72)');
-      gradV.addColorStop(1, 'rgba(18, 20, 24, 0)');
+      // Draw white mask so per-surface MeshBasicMaterial colors tint accurately (rubber, mud/grass, sand)
+      gradV.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      gradV.addColorStop(0.22, 'rgba(255, 255, 255, 0.78)');
+      gradV.addColorStop(0.78, 'rgba(255, 255, 255, 0.78)');
+      gradV.addColorStop(1, 'rgba(255, 255, 255, 0)');
       ctx.fillStyle = gradV;
       ctx.fillRect(8, 0, 48, h);
 
@@ -380,6 +454,7 @@ export async function createOpenWorldActors(options: {
     vy: number;
     vz: number;
     gravity: number;
+    floorY: number;
     spinVel: number;
     startScale: number;
     endScale: number;
@@ -408,6 +483,7 @@ export async function createOpenWorldActors(options: {
       vy: 0,
       vz: 0,
       gravity: 0,
+      floorY: 0,
       spinVel: 0,
       startScale: 0.4,
       endScale: 2.2,
@@ -415,22 +491,30 @@ export async function createOpenWorldActors(options: {
     });
   }
 
-  // Pooled 3D blended rubber tire skidmark ring buffer
+  // Pooled 3D surface-tinted tire track / skidmark ring buffer (road, sidewalk, grass, gravel)
   const MAX_SKIDMARKS = isLowMemDevice ? 100 : 280;
   const skidGeo = new THREE.PlaneGeometry(0.32, 1.05);
   skidGeo.rotateX(-Math.PI * 0.5);
-  const skidMat = new THREE.MeshBasicMaterial({
-    map: tireSkidTex,
-    color: 0x16181d,
-    transparent: true,
-    opacity: 0.58,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
+  type TrackSurface = 'road' | 'sidewalk' | 'grass' | 'gravel';
+  const makeSkidMat = (color: number, opacity: number) =>
+    new THREE.MeshBasicMaterial({
+      map: tireSkidTex,
+      color,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+  const skidMats: Record<TrackSurface, THREE.MeshBasicMaterial> = {
+    road: makeSkidMat(0x16181d, 0.58),
+    sidewalk: makeSkidMat(0x3b3f46, 0.38),
+    grass: makeSkidMat(0x3b331b, 0.48),
+    gravel: makeSkidMat(0x8c7656, 0.46),
+  };
   const skidPool: THREE.Mesh[] = [];
   for (let i = 0; i < MAX_SKIDMARKS; i++) {
-    const m = new THREE.Mesh(skidGeo, skidMat);
+    const m = new THREE.Mesh(skidGeo, skidMats.road);
     m.visible = false;
     m.frustumCulled = false;
     root.add(m);
@@ -439,9 +523,16 @@ export async function createOpenWorldActors(options: {
   let skidCursor = 0;
   let skidSpawnAccum = 0;
 
-  const spawnSkidmark = (x: number, y: number, z: number, yaw: number) => {
+  const spawnSkidmark = (
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    surface: TrackSurface = 'road',
+  ) => {
     const m = skidPool[skidCursor];
     skidCursor = (skidCursor + 1) % MAX_SKIDMARKS;
+    m.material = skidMats[surface];
     m.position.set(x, y + 0.024, z);
     m.rotation.set(0, yaw, 0);
     m.visible = true;
@@ -458,6 +549,7 @@ export async function createOpenWorldActors(options: {
     vy: number;
     vz: number;
     gravity?: number;
+    floorY?: number;
     color: number;
     life: number;
     startScale: number;
@@ -473,6 +565,7 @@ export async function createOpenWorldActors(options: {
     p.vy = opts.vy;
     p.vz = opts.vz;
     p.gravity = opts.gravity ?? -0.32;
+    p.floorY = opts.floorY ?? opts.y - 0.12;
     p.spinVel = (Math.random() - 0.5) * 1.6;
     p.startScale = opts.startScale;
     p.endScale = opts.endScale;
@@ -601,21 +694,39 @@ export async function createOpenWorldActors(options: {
       const sample = sampleWheelGrounds(carState.x, carState.z, carState.yaw, carState.y);
       const pose = computeGroundedPose(sample.gH, 0.24);
       carState.y = pose.baseY;
-      carState.chassisPitch = clamp(pose.fwdSlope * 0.92, -0.125, 0.125);
-      carState.chassisRoll = clamp(-pose.sideSlope * 0.85, -0.125, 0.125);
+      carState.velY = 0;
+      const mFrontY = (sample.gH[0] + sample.gH[1]) * 0.5;
+      const mRearY = (sample.gH[2] + sample.gH[3]) * 0.5;
+      const mLeftY = (sample.gH[0] + sample.gH[2]) * 0.5;
+      const mRightY = (sample.gH[1] + sample.gH[3]) * 0.5;
+      carState.bodyPitch = Math.atan2(mFrontY - mRearY, Math.max(1.5, activeWheelbase || 2.79));
+      carState.bodyRoll = -Math.atan2(mLeftY - mRightY, Math.max(1.0, activeTrackWidth || 1.52));
+      carState.bodyPitchVel = 0;
+      carState.bodyRollVel = 0;
+      carState.airborne = false;
+      carState.airTime = 0;
+      carState.isFlipped = false;
+      carState.flippedTime = 0;
+      carState.wheelGrounded = [true, true, true, true];
+      carState.chassisPitch = 0;
+      carState.chassisRoll = 0;
       carState.wheelShocks = [...pose.shocks] as [number, number, number, number];
       carState.wheelShockVels = [0, 0, 0, 0];
+      activeVehicle.root.rotation.order = 'YXZ';
       activeVehicle.root.position.set(carState.x, carState.y, carState.z);
-      activeVehicle.root.rotation.set(0, carState.yaw, 0);
+      activeVehicle.root.rotation.set(carState.bodyPitch, carState.yaw, carState.bodyRoll);
       activeVehicle.applyDynamics({
         steerRad: 0,
         wheelRollAngle: carState.wheelRollAngle,
         rearWheelRollAngle: carState.rearWheelRollAngle,
-        chassisPitch: carState.chassisPitch,
-        chassisRoll: carState.chassisRoll,
+        chassisPitch: 0,
+        chassisRoll: 0,
         chassisBounceY: 0,
         idleVibration: 0,
         shockOffsets: carState.wheelShocks,
+        wheelGrounded: carState.wheelGrounded,
+        airHeightM: 0,
+        isFlipped: false,
       });
       root.add(activeVehicle.root);
     } catch (err) {
@@ -702,6 +813,24 @@ export async function createOpenWorldActors(options: {
 
   const _lookVec = new THREE.Vector3();
   const _camTargetPos = new THREE.Vector3();
+  const _bodyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _bodyQuat = new THREE.Quaternion();
+  const _invBodyQuat = new THREE.Quaternion();
+  const _upVec = new THREE.Vector3();
+  const _localUp = new THREE.Vector3();
+  const _tmpOff = new THREE.Vector3();
+  const _defLocalPt = new THREE.Vector3();
+  const _defLocalDir = new THREE.Vector3();
+  const _chassisCorners: ReadonlyArray<[number, number, number]> = [
+    [-0.86, 0.22, -2.08],
+    [0.86, 0.22, -2.08],
+    [-0.86, 0.22, 2.08],
+    [0.86, 0.22, 2.08],
+    [-0.72, 1.32, -1.18],
+    [0.72, 1.32, -1.18],
+    [-0.72, 1.32, 1.18],
+    [0.72, 1.32, 1.18],
+  ];
 
   const toggleIgnition = () => {
     void carAudioEngine.unlock();
@@ -746,28 +875,93 @@ export async function createOpenWorldActors(options: {
     carState.rpm = Math.max(carState.rpm, baseIdle);
   };
 
+  const unflipVehicle = () => {
+    const gNow = groundAtSafe(carState.x, carState.z, carState.y + 1.0);
+    carState.y = Math.max(carState.y, gNow + 0.55);
+    carState.velY = 1.4;
+    carState.bodyPitch = 0;
+    carState.bodyRoll = 0;
+    carState.bodyPitchVel = 0;
+    carState.bodyRollVel = 0;
+    carState.yawRate = 0;
+    carState.flippedTime = 0;
+    carState.isFlipped = false;
+    carState.airborne = true;
+    carState.wheelGrounded = [false, false, false, false];
+    carState.chassisPitch = 0;
+    carState.chassisRoll = 0;
+    carState.chassisPitchVel = 0;
+    carState.chassisRollVel = 0;
+  };
+
   const repairVehicle = () => {
     carState.health = 100;
     carState.wrecked = false;
     activeVehicle?.setDamageVisual(0);
+    if (
+      carState.isFlipped ||
+      Math.abs(carState.bodyPitch) > 0.55 ||
+      Math.abs(carState.bodyRoll) > 0.55
+    ) {
+      unflipVehicle();
+    }
+  };
+
+  const spawnImpactSparks = (
+    hx: number,
+    hy: number,
+    hz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    severity: number,
+    floorY: number,
+  ) => {
+    if (!getGameSettings().graphics.vfx) return;
+    const count = isLowMemDevice
+      ? Math.round(5 + severity * 7)
+      : Math.round(10 + severity * 14);
+    for (let i = 0; i < count; i++) {
+      const isSpark = i < count * 0.72;
+      const spd = (isSpark ? 3.5 : 1.4) + Math.random() * (isSpark ? 7.5 : 3.2) * (0.5 + severity);
+      spawnFxParticle({
+        x: hx + (Math.random() - 0.5) * 0.25,
+        y: hy + (Math.random() - 0.5) * 0.2,
+        z: hz + (Math.random() - 0.5) * 0.25,
+        vx: nx * spd * 0.65 + (Math.random() - 0.5) * spd + carState.velX * 0.25,
+        vy: Math.abs(ny) * spd * 0.45 + 1.5 + Math.random() * 4.2,
+        vz: nz * spd * 0.65 + (Math.random() - 0.5) * spd + carState.velZ * 0.25,
+        gravity: isSpark ? 11.5 : 3.6,
+        floorY,
+        color: isSpark ? (i % 2 === 0 ? 0xfde047 : 0xf97316) : 0x475569,
+        life: isSpark ? 0.22 + Math.random() * 0.20 : 0.45 + Math.random() * 0.35,
+        startScale: isSpark ? 0.11 + Math.random() * 0.08 : 0.28,
+        endScale: isSpark ? 0.04 : 0.95,
+        opacity: isSpark ? 0.95 : 0.52,
+      });
+    }
   };
 
   const resolveHullCollisions = (elapsed: number): void => {
-    const hullOffsets = [1.62, 0.0, -1.62];
-    const hullRadius = 1.18;
+    const hullOffsets = [1.72, 0.0, -1.72];
+    const hullRadius = 0.94;
     const fwdX = -Math.sin(carState.yaw);
     const fwdZ = -Math.cos(carState.yaw);
 
     let totalPushX = 0;
     let totalPushZ = 0;
     let maxPush = 0;
+    let hitWeightSum = 0;
+    let hitSumX = 0;
+    let hitSumZ = 0;
+    let hitOffsetSum = 0;
 
     for (let iter = 0; iter < 2; iter++) {
       for (let i = 0; i < hullOffsets.length; i++) {
         const offset = hullOffsets[i];
         const px = carState.x + fwdX * offset;
         const pz = carState.z + fwdZ * offset;
-        const [rx, rz] = resolveCircleSafe(px, pz, hullRadius);
+        const [rx, rz] = resolveCircleSafe(px, pz, hullRadius, null, carState.y);
         const dx = rx - px;
         const dz = rz - pz;
         const pushLen = Math.hypot(dx, dz);
@@ -777,12 +971,11 @@ export async function createOpenWorldActors(options: {
           totalPushX += dx;
           totalPushZ += dz;
           maxPush = Math.max(maxPush, pushLen);
-
-          // Gentle wall deflection yaw without spinning out
-          if (offset !== 0 && Math.abs(carState.speed) > 2.5) {
-            const cross = fwdX * dz - fwdZ * dx;
-            carState.yawRate += clamp(cross * Math.sign(offset) * 0.45, -0.8, 0.8);
-          }
+          const w = pushLen;
+          hitWeightSum += w;
+          hitSumX += (px - (dx / pushLen) * hullRadius) * w;
+          hitSumZ += (pz - (dz / pushLen) * hullRadius) * w;
+          hitOffsetSum += offset * w;
         }
       }
     }
@@ -791,35 +984,76 @@ export async function createOpenWorldActors(options: {
       const pushMag = Math.hypot(totalPushX, totalPushZ) || 1;
       const nx = totalPushX / pushMag;
       const nz = totalPushZ / pushMag;
+      const hitX = hitWeightSum > 0 ? hitSumX / hitWeightSum : carState.x - nx * 1.2;
+      const hitZ = hitWeightSum > 0 ? hitSumZ / hitWeightSum : carState.z - nz * 1.2;
+      const avgOffset = hitWeightSum > 0 ? hitOffsetSum / hitWeightSum : 0;
       const vn = carState.velX * nx + carState.velZ * nz;
       if (vn < -0.5) {
         const impactSpeed = -vn;
-        // Slide smoothly along obstacle wall with light restitution bounce
-        const cancelVn = 1.12 * impactSpeed;
+        const mass = activeSpec.physics.weightKg || 1700;
+        // Restitution bounce + tangential slide friction
+        const cancelVn = 1.18 * impactSpeed;
         carState.velX += nx * cancelVn;
         carState.velZ += nz * cancelVn;
-        carState.velX *= 0.84;
-        carState.velZ *= 0.84;
+        carState.velX *= 0.86;
+        carState.velZ *= 0.86;
 
-        if (impactSpeed > 6.0 && elapsed - carState.lastImpactAt > 0.42) {
+        onWorldImpact?.(hitX, hitZ, -nx * impactSpeed, -nz * impactSpeed);
+
+        // Real-time angular impulse from offset lever arm (allows glancing spinouts & heavy-hit rolls)
+        const rightX = Math.cos(carState.yaw);
+        const rightZ = -Math.sin(carState.yaw);
+        const nFwd = nx * fwdX + nz * fwdZ;
+        const nRight = nx * rightX + nz * rightZ;
+        const massInv = clamp(1500 / mass, 0.72, 1.35);
+        const cross = fwdX * nz - fwdZ * nx;
+        carState.yawRate = clamp(
+          carState.yawRate + cross * avgOffset * impactSpeed * 0.14 * massInv,
+          -6.5,
+          6.5,
+        );
+        // Side hits kick roll; front/rear hits kick pitch & slight upward pop so high-speed wrecks tumble
+        carState.bodyRollVel = clamp(
+          carState.bodyRollVel - nRight * impactSpeed * 0.16 * massInv,
+          -7.2,
+          7.2,
+        );
+        carState.bodyPitchVel = clamp(
+          carState.bodyPitchVel + nFwd * impactSpeed * 0.10 * massInv,
+          -6.2,
+          6.2,
+        );
+        if (impactSpeed > 11.0) {
+          carState.velY += clamp((impactSpeed - 10.5) * 0.16 * massInv, 0, 3.8);
+        }
+
+        if (impactSpeed > 4.2 && elapsed - carState.lastImpactAt > 0.24) {
           carState.lastImpactAt = elapsed;
-          const weightFactor = clamp((activeSpec.physics.weightKg || 1700) / 1700, 0.85, 1.3);
-          const severity = clamp(((impactSpeed - 5.5) / 34.0) * weightFactor, 0.18, 1.0);
-          carState.health = Math.max(0, Math.round(carState.health - severity * 34));
-          carAudioEngine.triggerImpact(severity);
-          // Physical collision jolt on suspension
-          carState.chassisPitchVel -= severity * 1.1;
-          carState.chassisBounceVel += severity * 1.4;
+          const weightFactor = clamp(mass / 1700, 0.85, 1.3);
+          const severity = clamp(((impactSpeed - 3.8) / 28.0) * weightFactor, 0.14, 1.0);
+          carState.health = Math.max(0, Math.round(carState.health - severity * 30));
+          carState.camShake = Math.max(carState.camShake, severity * 0.45);
+          carAudioEngine.triggerImpact(severity, mass);
+          carState.chassisPitchVel -= severity * 0.9;
+          carState.chassisBounceVel += severity * 1.1;
+
+          // Real-time local-space vertex denting at the impact point & inward direction
+          _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
+          _bodyQuat.setFromEuler(_bodyEuler);
+          _invBodyQuat.copy(_bodyQuat).invert();
+          const hitY = carState.y + 0.65;
+          _defLocalPt
+            .set(hitX - carState.x, hitY - carState.y, hitZ - carState.z)
+            .applyQuaternion(_invBodyQuat);
+          _defLocalDir.set(nx, 0.08, nz).applyQuaternion(_invBodyQuat).normalize();
+          activeVehicle?.applyImpactDeformation(_defLocalPt, _defLocalDir, severity);
+
+          spawnImpactSparks(hitX, hitY, hitZ, nx, 0.35, nz, severity, carState.y - 0.1);
           activeVehicle?.setDamageVisual(1 - carState.health / 100);
           if (carState.health <= 0 && !carState.wrecked) {
             carState.wrecked = true;
             setIgnitionOff();
-            triggerBodyExplosionFx(
-              carState.x,
-              carState.y,
-              carState.z,
-              activeSpec.physics.weightKg || 1700,
-            );
+            triggerBodyExplosionFx(carState.x, carState.y, carState.z, mass);
           }
         }
       } else {
@@ -862,9 +1096,26 @@ export async function createOpenWorldActors(options: {
     const maxSteerDegLive = clamp(upg.steeringMaxAngle || phys.maxSteerDeg || 33, 20, 58);
     const maxSteerRad = (maxSteerDegLive * Math.PI) / 180;
     const liveGears = clamp(upg.gearCount || phys.gears || 8, 5, 8);
-    const finalDriveScale = clamp(upg.finalDrive / DEFAULT_FINAL_DRIVE, 0.65, 1.5);
+    const factoryFinalDrive = phys.finalDrive || DEFAULT_FINAL_DRIVE;
+    const liveFinalDrive = clamp(upg.finalDrive || factoryFinalDrive, 1.8, 6.5);
+    const liveTireRadius = clamp(phys.tireRadiusM ?? activeWheelRadius ?? 0.34, 0.25, 0.55);
     const liveRedlineRpm = eff.maxRpm || phys.redlineRpm;
-    const liveHorsepower = eff.horsepower || phys.horsepower;
+    const livePeakTorqueNm = eff.torqueNm || activeSpec.torqueNm || 400;
+    const liveDragCoeff = activeSpec.dragCoeff ?? 0.34;
+    const liveFrontalArea = phys.frontalAreaM2 ?? 2.22;
+    const isHondaNa =
+      activeSpec.id.includes('honda') || phys.engineProfile === 'honda_k20a_i4';
+    const hasAggressiveExhaust =
+      upg.exhaustTier >= 1 ||
+      upg.exhaustBurble ||
+      upg.exhaustShot ||
+      upg.ecuStage >= 2 ||
+      upg.engineId !== 'stock';
+    const getGearRatio = (idx0: number): number => {
+      const factoryArr = phys.gearRatios ?? DEFAULT_GEAR_RATIOS;
+      const fallback = factoryArr[idx0] ?? DEFAULT_GEAR_RATIOS[idx0] ?? 0.72;
+      return clamp(upg.gearRatios[idx0] ?? fallback, 0.35, 6.2);
+    };
     const halfWB = activeWheelbase * 0.5;
     const halfTrack = activeTrackWidth * 0.5;
 
@@ -950,20 +1201,14 @@ export async function createOpenWorldActors(options: {
     const speedKmh = absSpeed * 3.6;
     const topForwardSpeedMs =
       ((eff.topSpeedKmh || phys.topSpeedKmh) / 3.6) *
-      clamp(1 / Math.pow(finalDriveScale, 0.35), 0.78, 1.18) *
-      (touch.sportMode ? 1.05 : 1.0) *
+      (touch.sportMode ? 1.04 : 1.0) *
       (touch.boost ? 1.14 : 1.0);
     const topReverseSpeedMs = 19.0;
-
-    const getGearRatioFactor = (idx0: number): number => {
-      const def = DEFAULT_GEAR_RATIOS[idx0] ?? 1.0;
-      const cur = upg.gearRatios[idx0] ?? def;
-      return clamp(def / Math.max(0.25, cur), 0.45, 2.2);
-    };
-    const getLiveShiftUpKmh = (idx0: number): number => {
-      const base = AUTO_SHIFT_UP_KMH[idx0] ?? 252;
-      return clamp((base * getGearRatioFactor(idx0)) / finalDriveScale, 20, 340);
-    };
+    const rpmNormLive = clamp(
+      (carState.rpm - phys.idleRpm) / Math.max(1200, liveRedlineRpm - phys.idleRpm),
+      0,
+      1,
+    );
 
     let activeGearNum = 1;
     let targetGearLabel = activeGear === 'M' ? String(touch.manualGear) : activeGear;
@@ -971,37 +1216,52 @@ export async function createOpenWorldActors(options: {
       activeGearNum = clamp(touch.manualGear, 1, liveGears);
       targetGearLabel = String(activeGearNum);
       if (engineRunning && activeGearNum !== carState.prevGearNum) {
-        if (activeGearNum > carState.prevGearNum && (speedKmh > 6 || throttleInput > 0.25)) {
-          carState.chassisPitchVel -= 0.18;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.22);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.92);
-          carAudioEngine.triggerShiftPop(0.88);
-        } else if (activeGearNum < carState.prevGearNum && speedKmh > 18) {
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.24);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.90);
-          carAudioEngine.triggerShiftPop(0.86);
+        if (activeGearNum > carState.prevGearNum && throttleInput > 0.65 && rpmNormLive > 0.68) {
+          carState.chassisPitchVel -= 0.16;
+          if (hasAggressiveExhaust || touch.boost) {
+            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
+            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.88);
+          }
+          carAudioEngine.triggerShiftPop(0.76, false, true);
+        } else if (activeGearNum < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
+          if (hasAggressiveExhaust || touch.boost) {
+            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
+            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.84);
+          }
+          carAudioEngine.triggerShiftPop(0.72, false, false);
         }
         carState.prevGearNum = activeGearNum;
       }
     } else if (activeGear === 'D') {
-      const shiftUpBoost = touch.sportMode ? 1.12 : 1.0;
-      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec) * 1.8, 0.11, 0.55);
+      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec || 0.16) * 1.9, 0.14, 0.55);
+      const shiftUpRpm =
+        phys.idleRpm +
+        (liveRedlineRpm - phys.idleRpm) *
+          clamp(0.42 + throttleInput * 0.50 + (touch.sportMode ? 0.08 : 0), 0.40, 0.96);
+      const shiftDownRpm =
+        phys.idleRpm +
+        (liveRedlineRpm - phys.idleRpm) *
+          clamp(0.20 + throttleInput * 0.28 + (touch.sportMode ? 0.08 : 0), 0.18, 0.56);
       let g = clamp(carState.autoGear, 1, liveGears);
-      if (elapsed - carState.lastAutoShiftAt > shiftCooldown) {
-        while (
-          g < liveGears &&
-          g - 1 < AUTO_SHIFT_UP_KMH.length &&
-          speedKmh > getLiveShiftUpKmh(g - 1) * shiftUpBoost &&
-          throttleInput > 0.04
-        ) {
+      if (elapsed - carState.lastAutoShiftAt > shiftCooldown && !carState.airborne) {
+        const curWheelRpm = computeWheelCoupledRpm(
+          Math.max(0, carState.speed),
+          getGearRatio(g - 1),
+          liveFinalDrive,
+          liveTireRadius,
+        );
+        if (g < liveGears && curWheelRpm >= shiftUpRpm && (throttleInput > 0.04 || g < liveGears - 1)) {
           g++;
-        }
-        while (
-          g > 1 &&
-          g - 2 < AUTO_SHIFT_UP_KMH.length &&
-          speedKmh < getLiveShiftUpKmh(g - 2) * shiftUpBoost * 0.78
-        ) {
-          g--;
+        } else if (g > 1) {
+          const lowerGearRpm = computeWheelCoupledRpm(
+            Math.max(0, carState.speed),
+            getGearRatio(g - 2),
+            liveFinalDrive,
+            liveTireRadius,
+          );
+          if (curWheelRpm < shiftDownRpm && lowerGearRpm < liveRedlineRpm * 0.86) {
+            g--;
+          }
         }
         if (g !== carState.autoGear) {
           carState.lastAutoShiftAt = elapsed;
@@ -1011,15 +1271,19 @@ export async function createOpenWorldActors(options: {
       activeGearNum = g;
       targetGearLabel = `D${g}`;
       if (engineRunning && g !== carState.prevGearNum) {
-        if (g > carState.prevGearNum && speedKmh > 12 && throttleInput > 0.2) {
-          carState.chassisPitchVel -= 0.15;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.85);
-          carAudioEngine.triggerShiftPop(0.84);
-        } else if (g < carState.prevGearNum && speedKmh > 22) {
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
-          carAudioEngine.triggerShiftPop(0.80);
+        if (g > carState.prevGearNum && throttleInput > 0.65 && rpmNormLive > 0.68) {
+          carState.chassisPitchVel -= 0.14;
+          if (hasAggressiveExhaust || touch.boost) {
+            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
+            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
+          }
+          carAudioEngine.triggerShiftPop(0.74, false, true);
+        } else if (g < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
+          if (hasAggressiveExhaust || touch.boost) {
+            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
+            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.78);
+          }
+          carAudioEngine.triggerShiftPop(0.68, false, false);
         }
         carState.prevGearNum = g;
       }
@@ -1027,21 +1291,55 @@ export async function createOpenWorldActors(options: {
       carState.autoGear = 1;
     }
 
-    // 4. Longitudinal Engine Drive & Progressive Hydraulic Braking Forces
-    const sportMul = touch.sportMode ? 1.12 : 1.0;
-    const boostMul = touch.boost ? 1.32 : 1.0;
+    // 4. Real Torque-Curve & Gear-Ratio Longitudinal Drive + Progressive Hydraulic Braking
+    const sportMul = touch.sportMode ? 1.06 : 1.0;
+    const boostMul = touch.boost ? 1.28 : 1.0;
     const lowRangeMul = touch.driveTrain === '4L' ? 1.55 : 1.0;
-    const ratioIdx = clamp(activeGearNum - 1, 0, AUTO_GEAR_RATIOS.length - 1);
-    const liveGearNorm =
-      (upg.gearRatios[ratioIdx] ?? DEFAULT_GEAR_RATIOS[ratioIdx]) /
-      (DEFAULT_GEAR_RATIOS[ratioIdx] || 1);
-    const gearRatio = AUTO_GEAR_RATIOS[ratioIdx] * liveGearNorm * finalDriveScale;
-    const baseMaxAccel = ((liveHorsepower * 25.0) / mass) * sportMul * boostMul * lowRangeMul;
-    // Weight-calibrated hydraulic brake power (lighter sports cars stop crisper, heavy cars carry momentum)
-    const massBrakeFactor = clamp(Math.sqrt(1700 / mass), 0.80, 1.16);
+    const ratioIdx = clamp(activeGearNum - 1, 0, liveGears - 1);
+    const activeRatio = getGearRatio(ratioIdx);
+    const gearRatio = activeRatio * (liveFinalDrive / DEFAULT_FINAL_DRIVE);
+    const torqueFactor = computeTorqueCurveFactor(
+      Math.max(carState.rpm, phys.idleRpm + throttleInput * 1400),
+      phys.idleRpm,
+      liveRedlineRpm,
+      phys.peakTorqueRpm ?? (isHondaNa ? 6100 : 4250),
+      isHondaNa,
+    );
+    const drivetrainEff = isHondaNa ? 0.90 : 0.88;
+    const rawWheelForceN =
+      (livePeakTorqueNm * torqueFactor * activeRatio * liveFinalDrive * drivetrainEff * sportMul * boostMul * lowRangeMul) /
+      liveTireRadius;
+    const isOffroadTyreEarly = upg.tyreCompound === 'OFFROAD';
+    const tyreGripEarly =
+      upg.tyreCompound === 'SEMI-SLICK'
+        ? 1.14
+        : upg.tyreCompound === 'SPORT'
+          ? 1.03
+          : isOffroadTyreEarly
+            ? 0.94
+            : 0.92;
+    const frontStaticFrac = clamp(upg.cogLongitudinal || phys.weightDistributionFront || 0.52, 0.35, 0.68);
+    const isAwdEarly =
+      !settings.car.driftMode &&
+      (settings.car.drivetrain === 'AWD' || touch.driveTrain === '4L' || touch.driveTrain === '4H');
+    const isFwdEarly = !settings.car.driftMode && !isAwdEarly && settings.car.drivetrain === 'FWD';
+    const driveAxleFrac = isAwdEarly
+      ? 1.0
+      : isFwdEarly
+        ? clamp(frontStaticFrac - 0.08, 0.38, 0.60)
+        : clamp(1 - frontStaticFrac + 0.14, 0.50, 0.68);
+    const tractionLimitAccel =
+      (isAwdEarly ? 1.48 : isFwdEarly ? 1.28 : 1.38) *
+      9.82 *
+      driveAxleFrac *
+      tyreGripEarly *
+      (touch.boost ? 1.12 : 1.0);
+    const baseMaxAccel = Math.min(rawWheelForceN / mass, tractionLimitAccel);
+
+    const massBrakeFactor = clamp(Math.sqrt(1700 / mass), 0.80, 1.18);
     const brakeUpgradeMul = clamp((eff.brakeForce || upg.brakeForce || 1400) / 1400, 0.72, 1.80);
-    const maxFootBrakeDecel = 9.2 * massBrakeFactor * brakeUpgradeMul;
-    const clutchEngage = clamp(0.45 + absSpeed / 2.2, 0.45, 1.0);
+    const maxFootBrakeDecel = 9.8 * massBrakeFactor * brakeUpgradeMul;
+    const clutchEngage = clamp(0.55 + absSpeed / 2.0, 0.55, 1.0);
 
     const clutchDisengaged =
       settings.interface.analogClutch && activeGear === 'M'
@@ -1055,7 +1353,6 @@ export async function createOpenWorldActors(options: {
 
     if (handbrakeInput) {
       carState.cruiseTargetSpeed = 0;
-      // Rear-axle-only handbrake: lets front roll & carry drift momentum around corners
       brakeDecel = 3.2 * massBrakeFactor;
     } else if (activeGear === 'P') {
       carState.cruiseTargetSpeed = 0;
@@ -1072,32 +1369,29 @@ export async function createOpenWorldActors(options: {
         brakeDecel = maxFootBrakeDecel * carState.brakePressure;
       } else if (throttleInput > 0.02) {
         const revFrac = clamp(Math.max(0, -carState.speed) / topReverseSpeedMs, 0, 1);
-        driveAccel = -baseMaxAccel * 0.72 * clutchEngage * throttleInput * (1 - revFrac * 0.85);
+        driveAccel = -baseMaxAccel * 0.72 * clutchEngage * throttleInput * (1 - revFrac * 0.88);
       } else {
         coastingFree = true;
       }
     } else {
       // D or M forward gears
-      const manualTopMs =
-        activeGear === 'M'
-          ? (clamp((BASE_GEAR_SPAN_KMH[ratioIdx] * getGearRatioFactor(ratioIdx)) / finalDriveScale, 32, 390) / 3.6) *
-            (1 + upg.engineStage * 0.04)
-          : topForwardSpeedMs;
+      const gearTopMs = computeGearTopSpeedMs(
+        activeRatio,
+        liveFinalDrive,
+        liveRedlineRpm,
+        liveTireRadius,
+      );
+      const effectiveTopMs = activeGear === 'M' ? gearTopMs : Math.min(topForwardSpeedMs, gearTopMs);
 
       if (carState.brakePressure > 0.02) {
         carState.cruiseTargetSpeed = 0;
         brakeDecel = maxFootBrakeDecel * carState.brakePressure;
       } else if (throttleInput > 0.02 && clutchDriveScale > 0.04) {
-        const gearSpeedFrac = clamp(Math.max(0, carState.speed) / Math.max(8, manualTopMs), 0, 1);
-        const gearPowerCurve = clamp(0.58 + gearRatio * 0.24, 0.52, 1.32);
-        const aeroTaper = Math.max(0, 1 - Math.pow(gearSpeedFrac, 1.75));
+        const overSpeed = Math.max(0, carState.speed) - effectiveTopMs;
+        const speedCutoff =
+          overSpeed > 0 ? Math.max(0, 1 - overSpeed / 2.2) : 1.0;
         driveAccel =
-          baseMaxAccel *
-          gearPowerCurve *
-          clutchEngage *
-          clutchDriveScale *
-          throttleInput *
-          aeroTaper;
+          baseMaxAccel * clutchEngage * clutchDriveScale * throttleInput * speedCutoff;
         if (touch.cruiseControl) {
           carState.cruiseTargetSpeed = Math.max(0, carState.speed);
         }
@@ -1107,7 +1401,7 @@ export async function createOpenWorldActors(options: {
         }
         const err = carState.cruiseTargetSpeed - carState.speed;
         if (err > 0.15) {
-          driveAccel = clamp(err * 1.4, 0, baseMaxAccel * 0.45);
+          driveAccel = clamp(err * 1.4, 0, baseMaxAccel * 0.55);
         } else {
           coastingFree = true;
         }
@@ -1131,16 +1425,25 @@ export async function createOpenWorldActors(options: {
     const slopeTan = Math.hypot(fwdSlope, sideSlope);
     const horizSpeedNow = Math.hypot(carState.velX, carState.velZ);
 
-    const standstillHold = shouldHoldVehicleStandstill({
-      engineState: carState.engineState,
-      gear: activeGear,
-      throttle: throttleInput,
-      brake: brakeInput,
-      handbrake: handbrakeInput,
-      horizSpeedMs: horizSpeedNow,
-      yawRateRadS: carState.yawRate,
-      slopeTan,
-    });
+    const standstillHold =
+      !carState.airborne &&
+      !carState.isFlipped &&
+      Math.abs(carState.y - avgGroundY) < 0.08 &&
+      Math.abs(carState.bodyPitch) < 0.35 &&
+      Math.abs(carState.bodyRoll) < 0.35 &&
+      Math.abs(carState.velY) < 0.15 &&
+      Math.abs(carState.bodyPitchVel) < 0.15 &&
+      Math.abs(carState.bodyRollVel) < 0.15 &&
+      shouldHoldVehicleStandstill({
+        engineState: carState.engineState,
+        gear: activeGear,
+        throttle: throttleInput,
+        brake: brakeInput,
+        handbrake: handbrakeInput,
+        horizSpeedMs: horizSpeedNow,
+        yawRateRadS: carState.yawRate,
+        slopeTan,
+      });
 
     // 6. 240Hz Deterministic 4-Wheel Bicycle + Real Ground Surface Physics + Drivetrain
     let groundSurface = surfaceAtSafe(carState.x, carState.z, carState.y);
@@ -1213,87 +1516,346 @@ export async function createOpenWorldActors(options: {
             ? 0.94
             : 0.92;
 
+    const stiffnessScale = clamp(avgSuspStiffness / 40000, 0.45, 2.0);
+    const travelMax = clamp((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5, 0.10, 0.38);
+    const safeDt = clamp(dt, 0.001, 0.033);
+    const prevGroundedCount =
+      (carState.wheelGrounded[0] ? 1 : 0) +
+      (carState.wheelGrounded[1] ? 1 : 0) +
+      (carState.wheelGrounded[2] ? 1 : 0) +
+      (carState.wheelGrounded[3] ? 1 : 0);
+    const wheelLocalCoords: ReadonlyArray<[number, number, number]> = [
+      [-halfTrack, 0, -halfWB],
+      [halfTrack, 0, -halfWB],
+      [-halfTrack, 0, halfWB],
+      [halfTrack, 0, halfWB],
+    ];
+    const Ipitch = (activeWheelbase * activeWheelbase + 1.44) / 10;
+    const Iroll = (activeTrackWidth * activeTrackWidth + 1.44) / 10;
+    const Iyaw = (activeWheelbase * activeWheelbase + activeTrackWidth * activeTrackWidth) / 10;
+    const cgY = 0.56;
+    const effSag = 0.085 / Math.sqrt(stiffnessScale);
+    const kWheel = (9.82 * 0.25) / effSag;
+    const cWheel = 0.68 * Math.sqrt(kWheel);
+    const maxCompress = clamp(travelMax * 1.05, 0.16, 0.34);
+    const maxDroop = clamp(travelMax * 0.95, 0.12, 0.26);
+
     if (standstillHold) {
       carState.velX = 0;
+      carState.velY = 0;
       carState.velZ = 0;
       carState.yawRate = 0;
       carState.speed = 0;
       carState.lateralSpeed = 0;
+      carState.bodyPitchVel = 0;
+      carState.bodyRollVel = 0;
+      carState.y = avgGroundY;
+      const frontY = (gH[0] + gH[1]) * 0.5;
+      const rearY = (gH[2] + gH[3]) * 0.5;
+      const leftY = (gH[0] + gH[2]) * 0.5;
+      const rightY = (gH[1] + gH[3]) * 0.5;
+      carState.bodyPitch = damp(
+        carState.bodyPitch,
+        Math.atan2(frontY - rearY, Math.max(1.5, activeWheelbase)),
+        14,
+        safeDt,
+      );
+      carState.bodyRoll = damp(
+        carState.bodyRoll,
+        -Math.atan2(leftY - rightY, Math.max(1.0, activeTrackWidth)),
+        14,
+        safeDt,
+      );
+      carState.airborne = false;
+      carState.airTime = 0;
+      carState.isFlipped = false;
+      carState.flippedTime = 0;
+      carState.wheelGrounded = [true, true, true, true];
     } else {
+      const tractionFrac = prevGroundedCount / 4;
+      const canDriveOnWheels = prevGroundedCount > 0 && !carState.isFlipped;
+
       for (let s = 0; s < SUBSTEPS; s++) {
-        const res = stepBicycleSubstep({
-          x: carState.x,
-          z: carState.z,
-          velX: carState.velX,
-          velZ: carState.velZ,
-          yaw: carState.yaw,
-          yawRate: carState.yawRate,
-          subDt,
-          wheelbase: activeWheelbase,
-          massKg: mass,
-          steerAngleRad: steerAngle,
-          rawSteerInput,
-          throttleInput,
-          driveAccel,
-          brakeDecel,
-          coastingFree,
-          engineRunning,
-          activeGear,
-          fwdSlope,
-          handbrakeInput,
-          isAllWheel,
-          isFwdOnly,
-          sportMode: touch.sportMode,
-          driftAssist: touch.driftAssist !== false,
-          abs: settings.car.abs,
-          tcs: settings.car.tcs,
-          esp: settings.car.esp,
-          stabilization: settings.car.stabilization,
-          driftMode: driftRwdMode,
-          rearWheelSpinFrac: carState.rearWheelSpinSlip,
-          cgHeightM: eff.cgHeightM,
-          frontWeightFrac: upg.cogLongitudinal,
-          frontCamberDeg: upg.camberFront,
-          rearCamberDeg: upg.camberRear,
-          frontOffsetM: upg.offsetFront,
-          rearOffsetM: upg.offsetRear,
-          suspStiffnessAvg: avgSuspStiffness,
-          tyreGripMul,
-          isOffroadTyre,
-          surface: groundSurface,
-        });
-        carState.x = res.x;
-        carState.z = res.z;
-        carState.velX = res.velX;
-        carState.velZ = res.velZ;
-        carState.yaw = res.yaw;
-        carState.yawRate = res.yawRate;
-        stepLonAccel = res.lonAccel;
-        stepLatAccel = res.latAccel;
-        maxSlipObserved = Math.max(maxSlipObserved, res.slipObserved);
+        if (canDriveOnWheels) {
+          const res = stepBicycleSubstep({
+            x: carState.x,
+            z: carState.z,
+            velX: carState.velX,
+            velZ: carState.velZ,
+            yaw: carState.yaw,
+            yawRate: carState.yawRate,
+            subDt,
+            wheelbase: activeWheelbase,
+            massKg: mass,
+            steerAngleRad: steerAngle,
+            rawSteerInput,
+            throttleInput,
+            driveAccel: driveAccel * tractionFrac,
+            brakeDecel: brakeDecel * tractionFrac,
+            coastingFree,
+            engineRunning,
+            activeGear,
+            fwdSlope: clamp(Math.sin(carState.bodyPitch), -0.65, 0.65),
+            handbrakeInput,
+            isAllWheel,
+            isFwdOnly,
+            sportMode: touch.sportMode,
+            driftAssist: touch.driftAssist !== false,
+            abs: settings.car.abs,
+            tcs: settings.car.tcs,
+            esp: settings.car.esp,
+            stabilization: settings.car.stabilization,
+            driftMode: driftRwdMode,
+            rearWheelSpinFrac: carState.rearWheelSpinSlip,
+            cgHeightM: eff.cgHeightM,
+            frontWeightFrac: frontStaticFrac,
+            frontCamberDeg: upg.camberFront,
+            rearCamberDeg: upg.camberRear,
+            frontOffsetM: upg.offsetFront,
+            rearOffsetM: upg.offsetRear,
+            suspStiffnessAvg: avgSuspStiffness,
+            tyreGripMul,
+            isOffroadTyre,
+            surface: groundSurface,
+            dragCoeff: liveDragCoeff,
+            frontalAreaM2: liveFrontalArea,
+          });
+          carState.x = res.x;
+          carState.z = res.z;
+          carState.velX = res.velX;
+          carState.velZ = res.velZ;
+          carState.yaw = res.yaw;
+          carState.yawRate = res.yawRate;
+          stepLonAccel = res.lonAccel;
+          stepLatAccel = res.latAccel;
+          maxSlipObserved = Math.max(maxSlipObserved, res.slipObserved);
+        } else {
+          // Ballistic horizontal integration while airborne or sliding on side/roof
+          carState.x += carState.velX * subDt;
+          carState.z += carState.velZ * subDt;
+          carState.yaw += carState.yawRate * subDt;
+          const dragDecay = Math.exp(-0.08 * subDt);
+          carState.velX *= dragDecay;
+          carState.velZ *= dragDecay;
+          carState.yawRate *= Math.exp(-0.22 * subDt);
+        }
+
+        // Gravity & 4-wheel suspension spring-damper + 8-point chassis/roof contact solver
+        carState.velY -= 9.82 * subDt;
+        carState.y += carState.velY * subDt;
+
+        _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
+        _bodyQuat.setFromEuler(_bodyEuler);
+        _invBodyQuat.copy(_bodyQuat).invert();
+        _upVec.set(0, 1, 0).applyQuaternion(_bodyQuat);
+        _localUp.set(0, 1, 0).applyQuaternion(_invBodyQuat);
+        const uprightness = _upVec.y;
+
+        let vertAcc = 0;
+        let pitchAcc = 0;
+        let rollAcc = 0;
+        let subGrounded = 0;
+        let maxBumpPen = 0;
+
+        for (let i = 0; i < 4; i++) {
+          const [lx, ly, lz] = wheelLocalCoords[i];
+          _tmpOff.set(lx, ly, lz).applyQuaternion(_bodyQuat);
+          const wx = carState.x + _tmpOff.x;
+          const wz = carState.z + _tmpOff.z;
+          const wg = groundAtSafe(wx, wz, carState.y);
+          gH[i] = wg;
+          wheelWorldCoords[i][0] = wx;
+          wheelWorldCoords[i][1] = wz;
+
+          if (uprightness > 0.35) {
+            const wheelRestY = carState.y + _tmpOff.y;
+            const pen = wg - wheelRestY;
+            if (pen >= -effSag) {
+              subGrounded++;
+              carState.wheelGrounded[i] = true;
+              const vPtY =
+                carState.velY +
+                (-lz * _localUp.y - (ly - cgY) * _localUp.z) * carState.bodyPitchVel +
+                (lx * _localUp.y - (ly - cgY) * _localUp.x) * carState.bodyRollVel;
+              const springF = Math.max(0, (pen + effSag) * kWheel - vPtY * cWheel);
+              vertAcc += springF;
+              // Torque = r x (localUp * springF)
+              pitchAcc += ((ly - cgY) * _localUp.z - lz * _localUp.y) * (springF / Ipitch);
+              rollAcc += (lx * _localUp.y - (ly - cgY) * _localUp.x) * (springF / Iroll);
+              if (pen > maxCompress) {
+                maxBumpPen = Math.max(maxBumpPen, pen - maxCompress);
+              }
+            } else {
+              carState.wheelGrounded[i] = false;
+            }
+          } else {
+            carState.wheelGrounded[i] = false;
+          }
+        }
+
+        carState.velY += vertAcc * subDt;
+        carState.bodyPitchVel += pitchAcc * subDt;
+        carState.bodyRollVel += rollAcc * subDt;
+
+        // Hard wheel bumpstop prevents sinking into sharp curbs, ramps, or landings
+        if (maxBumpPen > 0) {
+          carState.y += maxBumpPen;
+          if (carState.velY < 0) {
+            const slamSpeed = -carState.velY;
+            carState.velY = slamSpeed * 0.14;
+            if (slamSpeed > 6.5 && elapsed - carState.lastGroundSlamAt > 0.30) {
+              carState.lastGroundSlamAt = elapsed;
+              const sev = clamp((slamSpeed - 5.5) / 18.0, 0.14, 0.9);
+              carState.camShake = Math.max(carState.camShake, sev * 0.35);
+              carAudioEngine.triggerImpact(sev * 0.85, mass);
+              if (slamSpeed > 10.5) {
+                carState.health = Math.max(0, Math.round(carState.health - sev * 18));
+                _defLocalPt.set(0, 0.25, -1.6);
+                _defLocalDir.set(0, 1, 0);
+                activeVehicle?.applyImpactDeformation(_defLocalPt, _defLocalDir, sev * 0.7);
+                activeVehicle?.setDamageVisual(1 - carState.health / 100);
+                spawnImpactSparks(carState.x, carState.y + 0.18, carState.z, 0, 1, 0, sev * 0.7, carState.y - 0.1);
+              }
+            }
+          }
+        }
+
+        // 8-point lower-bumper & roof rigid-body ground contact (prevents sinking when rolling/flipping)
+        let maxCornerPen = 0;
+        let cornerHits = 0;
+        let deepestIdx = -1;
+        let sumCx = 0;
+        let sumCy = 0;
+        let sumCz = 0;
+        for (let c = 0; c < _chassisCorners.length; c++) {
+          const [clx, cly, clz] = _chassisCorners[c];
+          _tmpOff.set(clx, cly, clz).applyQuaternion(_bodyQuat);
+          const wx = carState.x + _tmpOff.x;
+          const wy = carState.y + _tmpOff.y;
+          const wz = carState.z + _tmpOff.z;
+          const cg = groundAtSafe(wx, wz, carState.y);
+          const pen = cg - wy;
+          if (pen > 0) {
+            cornerHits++;
+            sumCx += clx;
+            sumCy += cly;
+            sumCz += clz;
+            if (pen > maxCornerPen) {
+              maxCornerPen = pen;
+              deepestIdx = c;
+            }
+          }
+        }
+        if (cornerHits > 0 && deepestIdx >= 0) {
+          carState.y += maxCornerPen;
+          const rx = sumCx / cornerHits;
+          const ry = sumCy / cornerHits - cgY;
+          const rz = sumCz / cornerHits;
+          const vCornerY =
+            carState.velY +
+            (ry * _localUp.z - rz * _localUp.y) * carState.bodyPitchVel +
+            (rx * _localUp.y - ry * _localUp.x) * carState.bodyRollVel;
+          const vDown = -vCornerY;
+          if (vDown > 0.12) {
+            const restitution = vDown > 2.0 ? 0.18 : 0.0;
+            const tx = ry * _localUp.z - rz * _localUp.y;
+            const ty = rz * _localUp.x - rx * _localUp.z;
+            const tz = rx * _localUp.y - ry * _localUp.x;
+            const effMassInv = 1 + (tx * tx) / Ipitch + (ty * ty) / Iyaw + (tz * tz) / Iroll;
+            const impulse = ((1 + restitution) * vDown) / effMassInv;
+            carState.velY += impulse;
+            carState.bodyPitchVel += (tx * impulse) / Ipitch;
+            carState.bodyRollVel += (tz * impulse) / Iroll;
+            carState.yawRate += (ty * impulse) / Iyaw;
+
+            if (vDown > 4.2 && elapsed - carState.lastGroundSlamAt > 0.28) {
+              carState.lastGroundSlamAt = elapsed;
+              const sev = clamp((vDown - 3.8) / 18.0, 0.16, 1.0);
+              carState.health = Math.max(0, Math.round(carState.health - sev * 26));
+              carState.camShake = Math.max(carState.camShake, sev * 0.42);
+              carAudioEngine.triggerImpact(sev, mass);
+              const [dlx, dly, dlz] = _chassisCorners[deepestIdx];
+              _defLocalPt.set(dlx, dly, dlz);
+              _defLocalDir.copy(_localUp).normalize();
+              activeVehicle?.applyImpactDeformation(_defLocalPt, _defLocalDir, sev * 0.85);
+              _tmpOff.set(dlx, dly, dlz).applyQuaternion(_bodyQuat);
+              spawnImpactSparks(
+                carState.x + _tmpOff.x,
+                carState.y + _tmpOff.y,
+                carState.z + _tmpOff.z,
+                0,
+                1,
+                0,
+                sev,
+                carState.y + _tmpOff.y - 0.1,
+              );
+              activeVehicle?.setDamageVisual(1 - carState.health / 100);
+              if (carState.health <= 0 && !carState.wrecked) {
+                carState.wrecked = true;
+                setIgnitionOff();
+                triggerBodyExplosionFx(carState.x, carState.y, carState.z, mass);
+              }
+            }
+          }
+          // Body/roof scraping friction on ground contact
+          const scrapeDecay = Math.exp(-3.4 * subDt);
+          carState.velX *= scrapeDecay;
+          carState.velZ *= scrapeDecay;
+          carState.bodyPitchVel *= Math.exp(-4.2 * subDt);
+          carState.bodyRollVel *= Math.exp(-4.2 * subDt);
+          carState.yawRate *= Math.exp(-3.0 * subDt);
+        }
+
+        // Light angular air damping when airborne so tumbles feel weighty instead of spinning forever
+        if (subGrounded === 0 && cornerHits === 0) {
+          const airAng = Math.exp(-0.22 * subDt);
+          carState.bodyPitchVel *= airAng;
+          carState.bodyRollVel *= airAng;
+        } else if (subGrounded > 0) {
+          // Subtle lateral rollover torque on extreme high-G cornering while grounded
+          carState.bodyPitchVel *= Math.exp(-0.85 * subDt);
+          carState.bodyRollVel *= Math.exp(-0.85 * subDt);
+        }
+
+        carState.bodyPitchVel = clamp(carState.bodyPitchVel, -8.5, 8.5);
+        carState.bodyRollVel = clamp(carState.bodyRollVel, -8.5, 8.5);
+        carState.bodyPitch = angleDelta(0, carState.bodyPitch + carState.bodyPitchVel * subDt);
+        carState.bodyRoll = angleDelta(0, carState.bodyRoll + carState.bodyRollVel * subDt);
+        carState.velY = clamp(carState.velY, -55, 40);
       }
 
       resolveHullCollisions(elapsed);
 
-      // Re-sample wheel contact heights at the final post-step / post-collision pose so tires never lag on curbs or slopes
-      const postSample = sampleWheelGrounds(carState.x, carState.z, carState.yaw, carState.y);
-      cosY = postSample.cosY;
-      sinY = postSample.sinY;
-      wheelWorldCoords = postSample.coords;
-      gH = postSample.gH;
-      const postPose = computeGroundedPose(
-        gH,
-        clamp(Math.max(upg.suspensionTravelFront, upg.suspensionTravelRear) * 0.9, 0.14, 0.30),
-      );
-      fwdSlope = postPose.fwdSlope;
-      sideSlope = postPose.sideSlope;
-      avgGroundY = postPose.baseY;
+      // Final orientation & surface check
+      _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
+      _bodyQuat.setFromEuler(_bodyEuler);
+      _upVec.set(0, 1, 0).applyQuaternion(_bodyQuat);
+      cosY = Math.cos(carState.yaw);
+      sinY = Math.sin(carState.yaw);
+      let groundedCount = 0;
+      for (let i = 0; i < 4; i++) {
+        if (carState.wheelGrounded[i]) groundedCount++;
+      }
+      avgGroundY = (gH[0] + gH[1] + gH[2] + gH[3]) * 0.25;
+      fwdSlope = clamp(Math.sin(carState.bodyPitch), -0.65, 0.65);
+      sideSlope = clamp(-Math.sin(carState.bodyRoll), -0.65, 0.65);
       groundSurface = surfaceAtSafe(carState.x, carState.z, carState.y);
 
-      const syFinal = Math.sin(carState.yaw);
-      const cyFinal = Math.cos(carState.yaw);
-      carState.speed = carState.velX * -syFinal + carState.velZ * -cyFinal;
-      carState.lateralSpeed = carState.velX * cyFinal + carState.velZ * -syFinal;
+      carState.airborne = groundedCount === 0;
+      carState.airTime = carState.airborne ? carState.airTime + frameDt : 0;
+      carState.isFlipped = _upVec.y < 0.25;
+      const postHorizSpeed = Math.hypot(carState.velX, carState.velZ);
+      if (carState.isFlipped && postHorizSpeed < 2.2) {
+        carState.flippedTime += frameDt;
+        if (carState.flippedTime > 4.5 && (throttleInput > 0.2 || Math.abs(rawSteerInput) > 0.4)) {
+          unflipVehicle();
+        }
+      } else {
+        carState.flippedTime = 0;
+      }
+
+      carState.speed = carState.velX * -sinY + carState.velZ * -cosY;
+      carState.lateralSpeed = carState.velX * cosY + carState.velZ * -sinY;
     }
 
     carState.lonAccelSmoothed = damp(carState.lonAccelSmoothed, stepLonAccel, 12, dt);
@@ -1301,110 +1863,81 @@ export async function createOpenWorldActors(options: {
 
     const surfaceMultiplier = groundSurface === 'grass' || groundSurface === 'gravel' ? 1.25 : 1.0;
     const driftSlipFromLat =
-      absSpeed > 2.8 ? clamp((Math.abs(carState.lateralSpeed) - 0.95) / 6.2, 0, 1) : 0;
+      !carState.airborne && absSpeed > 2.8
+        ? clamp((Math.abs(carState.lateralSpeed) - 0.95) / 6.2, 0, 1)
+        : 0;
     carState.slipRatio = damp(
       carState.slipRatio,
-      clamp(
-        Math.max(
-          maxSlipObserved * surfaceMultiplier,
-          driftSlipFromLat,
-          carState.rearWheelSpinSlip,
-          handbrakeInput && absSpeed > 2.5 ? 0.85 : 0,
-        ),
-        0,
-        1,
-      ),
+      carState.airborne || carState.isFlipped
+        ? 0
+        : clamp(
+            Math.max(
+              maxSlipObserved * surfaceMultiplier,
+              driftSlipFromLat,
+              carState.rearWheelSpinSlip,
+              handbrakeInput && absSpeed > 2.5 ? 0.85 : 0,
+            ),
+            0,
+            1,
+          ),
       11,
       dt,
     );
 
-    // 7. Real-Time M2 CS Suspension Spring-Damper + Pitch (Squat/Dive) + Body Roll Heave
-    const stiffnessScale = clamp(avgSuspStiffness / 40000, 0.45, 2.0);
-    const travelMax = clamp((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5, 0.08, 0.38);
-    const travelNorm = travelMax / DEFAULT_TRAVEL_M;
+    // 7. Subtle Local Squat/Dive/Roll Chassis Offset (terrain slope & tumbles live in bodyPitch/bodyRoll)
     const suspSoftness = clamp(mass / 1650, 0.85, 1.35) / Math.pow(stiffnessScale, 0.55);
-    const weightFlingRoll = clamp(
-      carState.latAccelSmoothed * 0.0065 * suspSoftness - sideSlope * 0.85,
-      -0.105 * travelNorm,
-      0.105 * travelNorm,
-    );
-    const targetPitch = clamp(
-      carState.lonAccelSmoothed * 0.0058 * suspSoftness + fwdSlope * 0.92,
-      -0.095 * travelNorm,
-      0.095 * travelNorm,
-    );
-    const targetRoll = weightFlingRoll;
-
-    const safeDt = clamp(dt, 0.001, 0.033);
-    const pitchStiff = 96 * stiffnessScale;
-    const pitchDamp = 9.8 * Math.sqrt(stiffnessScale);
-    const pitchAcc = (targetPitch - carState.chassisPitch) * pitchStiff - carState.chassisPitchVel * pitchDamp;
-    carState.chassisPitchVel += pitchAcc * safeDt;
-    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.125, 0.125);
-
-    const rollStiff = 90 * stiffnessScale;
-    const rollDamp = 9.2 * Math.sqrt(stiffnessScale);
-    const rollAcc = (targetRoll - carState.chassisRoll) * rollStiff - carState.chassisRollVel * rollDamp;
-    carState.chassisRollVel += rollAcc * safeDt;
-    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.125, 0.125);
+    const localDynamicsActive = !carState.airborne && !carState.isFlipped;
+    const targetLocalPitch = localDynamicsActive
+      ? clamp(carState.lonAccelSmoothed * 0.0042 * suspSoftness, -0.055, 0.055)
+      : 0;
+    const targetLocalRoll = localDynamicsActive
+      ? clamp(carState.latAccelSmoothed * 0.0052 * suspSoftness, -0.06, 0.06)
+      : 0;
+    carState.chassisPitchVel +=
+      ((targetLocalPitch - carState.chassisPitch) * (82 * stiffnessScale) -
+        carState.chassisPitchVel * (9.5 * Math.sqrt(stiffnessScale))) *
+      safeDt;
+    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.06, 0.06);
+    carState.chassisRollVel +=
+      ((targetLocalRoll - carState.chassisRoll) * (78 * stiffnessScale) -
+        carState.chassisRollVel * (9.2 * Math.sqrt(stiffnessScale))) *
+      safeDt;
+    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.06, 0.06);
 
     const roughnessScale =
-      (groundSurface === 'gravel' ? 0.020 : groundSurface === 'grass' ? 0.015 : 0) *
-      clamp(horizSpeedNow / 14, 0, 1);
-    const targetBounce = clamp(
-      -Math.abs(carState.lonAccelSmoothed) * 0.0016 / stiffnessScale +
-        (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.35 : 0),
-      -0.045 * travelNorm,
-      0.045 * travelNorm,
-    );
-    const bounceForce =
-      (targetBounce - carState.chassisBounceY) * (64 * stiffnessScale) -
-      carState.chassisBounceVel * (9.5 * Math.sqrt(stiffnessScale));
-    carState.chassisBounceVel += bounceForce * safeDt;
-    carState.chassisBounceY = clamp(
-      carState.chassisBounceY + carState.chassisBounceVel * safeDt,
-      -0.09,
-      0.20,
-    );
+      localDynamicsActive && (groundSurface === 'gravel' || groundSurface === 'grass')
+        ? (groundSurface === 'gravel' ? 0.022 : 0.017) * clamp(horizSpeedNow / 14, 0, 1)
+        : 0;
+    const targetBounce = localDynamicsActive
+      ? clamp(
+          (-Math.abs(carState.lonAccelSmoothed) * 0.0014) / stiffnessScale +
+            (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.35 : 0),
+          -0.04,
+          0.04,
+        )
+      : 0;
+    carState.chassisBounceVel +=
+      ((targetBounce - carState.chassisBounceY) * (64 * stiffnessScale) -
+        carState.chassisBounceVel * (9.5 * Math.sqrt(stiffnessScale))) *
+      safeDt;
+    carState.chassisBounceY = clamp(carState.chassisBounceY + carState.chassisBounceVel * safeDt, -0.08, 0.16);
 
-    // Per-wheel independent shock travel with hard floor non-penetration so tires always rest ON TOP of roads/curbs
-    const maxUpTravel = clamp(
-      Math.max(upg.suspensionTravelFront, upg.suspensionTravelRear) * 0.9,
-      0.14,
-      0.30,
-    );
-    const groundedPose = computeGroundedPose(gH, maxUpTravel);
-    avgGroundY = groundedPose.baseY;
-    carState.y = groundedPose.baseY;
-
+    // Per-wheel independent shock offsets (kisses ground when grounded; droops when airborne)
+    _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
+    _bodyQuat.setFromEuler(_bodyEuler);
     for (let i = 0; i < 4; i++) {
-      const isFrontCorner = i < 2;
-      const cornerTravel = isFrontCorner ? upg.suspensionTravelFront : upg.suspensionTravelRear;
-      const cornerStiffNorm = clamp(
-        (isFrontCorner ? upg.suspensionStiffnessFront : upg.suspensionStiffnessRear) / 40000,
-        0.45,
-        2.0,
-      );
+      const [lx, ly, lz] = wheelLocalCoords[i];
+      _tmpOff.set(lx, ly, lz).applyQuaternion(_bodyQuat);
+      const wheelRestY = carState.y + _tmpOff.y;
       const wheelBump =
-        roughnessScale > 0
+        roughnessScale > 0 && carState.wheelGrounded[i]
           ? Math.sin(carState.wheelRollAngle * 3.4 + i * 2.09) * roughnessScale
           : 0;
-      const contactShock = gH[i] - carState.y;
-      const maxDownShock = clamp(cornerTravel * 0.85, 0.08, 0.30);
-      const maxUpShock = Math.max(clamp(cornerTravel * 0.9, 0.12, 0.32), contactShock);
-      const targetShock = clamp(contactShock + wheelBump, -maxDownShock, maxUpShock);
-      const springF =
-        (targetShock - carState.wheelShocks[i]) * (115 * cornerStiffNorm) -
-        carState.wheelShockVels[i] * (14.5 * Math.sqrt(cornerStiffNorm));
-      carState.wheelShockVels[i] += springF * safeDt;
-      carState.wheelShockVels[i] = clamp(carState.wheelShockVels[i], -5, 5);
-      let nextShock = carState.wheelShocks[i] + carState.wheelShockVels[i] * safeDt;
-      // Hard unilateral contact constraint: unsprung tire cannot sink below gH[i]
-      if (nextShock < contactShock) {
-        nextShock = contactShock;
-        if (carState.wheelShockVels[i] < 0) carState.wheelShockVels[i] = 0;
-      }
-      carState.wheelShocks[i] = clamp(nextShock, -maxDownShock, maxUpShock);
+      const targetShock = carState.wheelGrounded[i]
+        ? clamp(gH[i] - wheelRestY + wheelBump, -maxDroop, maxCompress)
+        : -maxDroop;
+      carState.wheelShocks[i] = damp(carState.wheelShocks[i], targetShock, 22, safeDt);
+      carState.wheelShockVels[i] = 0;
     }
 
     // 8. G-Force Decoupled Chase Camera Follow (zero harsh brake-hooking!)
@@ -1468,11 +2001,11 @@ export async function createOpenWorldActors(options: {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
         const atLimiter = throttleInput > 0.88 && carState.rpm > liveRedlineRpm - 210;
         const limiterBounce = atLimiter ? Math.sin(elapsed * 32) * 95 : 0;
-        if (atLimiter && elapsed - carState.lastLimiterPopAt > 0.20) {
+        if (atLimiter && hasAggressiveExhaust && elapsed - carState.lastLimiterPopAt > 0.22) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
           carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.96);
-          carAudioEngine.triggerShiftPop(0.95);
+          carAudioEngine.triggerShiftPop(0.92, false, false);
         }
         targetRpm =
           phys.idleRpm +
@@ -1487,98 +2020,66 @@ export async function createOpenWorldActors(options: {
         const revCalmTarget =
           throttleInput > 0.03 ? revFrac * 4600 + launchSlip : revFrac * 2600;
         targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
-      } else if (activeGear === 'M') {
-        const gearIdx = clamp(activeGearNum - 1, 0, BASE_GEAR_SPAN_KMH.length - 1);
-        const gearSpanScaled = clamp(
-          (BASE_GEAR_SPAN_KMH[gearIdx] * getGearRatioFactor(gearIdx)) / finalDriveScale,
-          26,
-          420,
-        );
-        const gearTopKmh = Math.min(topForwardSpeedMs * 3.6 * 1.05, gearSpanScaled);
+      } else {
+        // Real wheel-speed coupled RPM from active gear ratio, final drive & tire radius
+        const gearTopKmh =
+          computeGearTopSpeedMs(activeRatio, liveFinalDrive, liveRedlineRpm, liveTireRadius) * 3.6;
+        const freeAirRevKmh =
+          carState.airborne && throttleInput > 0.05
+            ? gearTopKmh * clamp(throttleInput, 0, 1)
+            : 0;
         const wheelSpinTargetKmh =
-          throttleInput > 0.12 && clutchDriveScale > 0.15 && carState.rearWheelSpinSlip > 0.08
+          !carState.airborne &&
+          throttleInput > 0.12 &&
+          clutchDriveScale > 0.15 &&
+          carState.rearWheelSpinSlip > 0.08
             ? gearTopKmh *
               clamp(throttleInput * (driftRwdMode ? 0.98 : 0.78), 0, 0.99) *
               carState.rearWheelSpinSlip
             : 0;
-        const targetRearWheelKmh = Math.max(liveSpeedKmh, wheelSpinTargetKmh);
+        const targetRearWheelKmh = Math.max(liveSpeedKmh, wheelSpinTargetKmh, freeAirRevKmh);
         carState.rearWheelSpeedKmh = damp(
           carState.rearWheelSpeedKmh,
           targetRearWheelKmh,
           throttleInput > 0.12 ? 9.8 : 5.8,
           dt,
         );
-        const effectiveWheelKmh = Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh);
-        const frac = clamp(effectiveWheelKmh / Math.max(24, gearTopKmh), 0, 1.02);
-        const launchSlip = throttleInput * (1 - clamp(liveSpeedKmh / 18, 0, 1)) * 520;
-        const driftFlare =
-          (lateralSlideActive || cornerDriftFlareActive) && throttleInput > 0.35
-            ? throttleInput * 860
-            : 0;
-        const freeRevBlend = clutchDisengaged * throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.7;
-        const manualSpan = (liveRedlineRpm - phys.idleRpm) * (throttleInput > 0.03 ? 1.0 : 0.86);
-        targetRpm =
-          phys.idleRpm +
-          flareBoost +
-          frac * manualSpan +
-          launchSlip +
-          driftFlare +
-          freeRevBlend;
-        if (
-          throttleInput > 0.88 &&
-          carState.rpm > liveRedlineRpm - 200 &&
-          elapsed - carState.lastLimiterPopAt > 0.22
-        ) {
-          carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.94);
-          carAudioEngine.triggerShiftPop(0.92);
-        }
-      } else {
-        const gearIdx = clamp(activeGearNum - 1, 0, BASE_GEAR_SPAN_KMH.length - 1);
-        const gearTopKmh =
-          (activeGearNum < liveGears && activeGearNum <= AUTO_SHIFT_UP_KMH.length
-            ? getLiveShiftUpKmh(activeGearNum - 1)
-            : topForwardSpeedMs * 3.6) * (touch.sportMode ? 1.12 : 1.0);
-        const gearSpanScaled = clamp(
-          (BASE_GEAR_SPAN_KMH[gearIdx] * getGearRatioFactor(gearIdx)) / finalDriveScale,
-          26,
-          420,
+        const effectiveWheelMs = Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh) / 3.6;
+        const coupledRpm = computeWheelCoupledRpm(
+          effectiveWheelMs,
+          activeRatio,
+          liveFinalDrive,
+          liveTireRadius,
         );
-        const wheelSpinSpanKmh = Math.min(gearTopKmh, gearSpanScaled);
-        const wheelSpinTargetKmh =
-          throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.08
-            ? wheelSpinSpanKmh *
-              clamp(throttleInput * (driftRwdMode ? 0.98 : 0.74), 0, 0.98) *
-              carState.rearWheelSpinSlip
-            : 0;
-        carState.rearWheelSpeedKmh = damp(
-          carState.rearWheelSpeedKmh,
-          Math.max(liveSpeedKmh, wheelSpinTargetKmh),
-          throttleInput > 0.12 ? 9.5 : 5.8,
-          dt,
-        );
-        const effectiveWheelKmh = Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh);
-        const frac = clamp(effectiveWheelKmh / Math.max(24, gearTopKmh), 0, 1);
+        // Smooth clutch/torque-converter slip at launch below 14 km/h
         const launchSlip =
           activeGearNum === 1
-            ? throttleInput * (1 - clamp(liveSpeedKmh / 20, 0, 1)) * 520
-            : throttleInput * 140;
+            ? throttleInput * (1 - clamp(liveSpeedKmh / 14, 0, 1)) * 980
+            : throttleInput * 120;
         const driftFlare =
-          (lateralSlideActive || cornerDriftFlareActive) && throttleInput > 0.35
-            ? throttleInput * 820
+          !carState.airborne &&
+          (lateralSlideActive || cornerDriftFlareActive) &&
+          throttleInput > 0.35
+            ? throttleInput * 760
             : 0;
-        const driveSpan = liveRedlineRpm - phys.idleRpm - 420;
-        const coastConverterScale =
-          throttleInput <= 0.03 ? clamp(0.42 + (liveSpeedKmh / 140) * 0.36, 0.38, 0.78) : 1.0;
+        const freeRevBlend =
+          activeGear === 'M'
+            ? clutchDisengaged * throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.75
+            : 0;
+        const baseDriveRpm = Math.max(phys.idleRpm + engageDip, coupledRpm);
+        const atLimiter =
+          (activeGear === 'M' || activeGearNum >= liveGears || carState.airborne) &&
+          throttleInput > 0.88 &&
+          carState.rpm > liveRedlineRpm - 190;
+        const limiterBounce = atLimiter ? Math.sin(elapsed * 32) * 90 : 0;
+        if (atLimiter && hasAggressiveExhaust && elapsed - carState.lastLimiterPopAt > 0.24) {
+          carState.lastLimiterPopAt = elapsed;
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.90);
+          carAudioEngine.triggerShiftPop(0.84, false, false);
+        }
         targetRpm =
-          phys.idleRpm +
-          flareBoost +
-          engageDip +
-          frac * driveSpan * coastConverterScale +
-          launchSlip +
-          driftFlare +
-          (touch.sportMode && throttleInput > 0.05 && liveSpeedKmh > 6 ? 220 : 0);
+          baseDriveRpm + flareBoost + launchSlip + driftFlare + freeRevBlend + limiterBounce;
       }
 
       const clampedTarget = clamp(
@@ -1610,12 +2111,6 @@ export async function createOpenWorldActors(options: {
         0,
         1,
       );
-      const hasAggressiveExhaust =
-        upg.exhaustTier >= 1 ||
-        upg.exhaustBurble ||
-        upg.exhaustShot ||
-        upg.ecuStage >= 2 ||
-        upg.engineId !== 'stock';
       const heatRate =
         (rpmNorm * 0.62 + throttleInput * 0.45) *
         (throttleInput > 0.45 || touch.boost || driftRwdMode || hasAggressiveExhaust ? 0.36 : 0.12) +
@@ -1623,45 +2118,27 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      // Immediately shoot real-time waving CPM exhaust fire from engine combustion pushes:
-      // 1) Foot lifted off gas pedal (overrun backfire), 2) Hard WOT stomp push at mid/high RPM, 3) Boost surge
-      const overrunMinRpm = hasAggressiveExhaust ? 0.09 : 0.12;
-      const overrunCooldown = upg.exhaustShot ? 0.11 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.13 : 0.16;
+      // Overrun pops & exhaust flames only on aftermarket/tuned exhausts (never fake pops on stock lifts!)
+      const overrunCooldown = upg.exhaustShot ? 0.16 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.22 : 0.28;
       if (
-        carState.prevThrottleInput > 0.14 &&
+        hasAggressiveExhaust &&
+        carState.prevThrottleInput > 0.28 &&
         throttleInput <= 0.06 &&
-        (rpmNorm > overrunMinRpm || carState.recentThrottlePeak > 0.20) &&
+        rpmNorm > 0.42 &&
         elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
         const popPower = upg.exhaustShot
-          ? 1.0
-          : clamp(0.72 + rpmNorm * 0.25 + carState.exhaustTemp * 0.15, 0.76, 1.0);
-        carState.flameHoldTimer = upg.exhaustShot
-          ? 0.42
-          : upg.exhaustBurble
-            ? 0.38
-            : hasAggressiveExhaust
-              ? 0.34
-              : 0.26;
+          ? 0.98
+          : clamp(0.64 + rpmNorm * 0.26 + carState.exhaustTemp * 0.14, 0.66, 0.96);
+        carState.flameHoldTimer = upg.exhaustShot ? 0.34 : upg.exhaustBurble ? 0.28 : 0.22;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
         carState.recentThrottlePeak = 0;
         if (upg.exhaustBurble && !upg.exhaustShot) {
           carAudioEngine.triggerOverrunBurble(popPower);
         } else {
-          carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot);
+          carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot, false);
         }
-      } else if (
-        carState.prevThrottleInput < 0.28 &&
-        throttleInput >= 0.75 &&
-        rpmNorm > (hasAggressiveExhaust ? 0.36 : 0.44) &&
-        elapsed - carState.lastOverrunPopAt > 0.24
-      ) {
-        carState.lastOverrunPopAt = elapsed;
-        const pushPower = upg.exhaustShot ? 1.0 : clamp(0.68 + rpmNorm * 0.26, 0.72, 0.98);
-        carState.flameHoldTimer = upg.exhaustShot ? 0.36 : hasAggressiveExhaust ? 0.28 : 0.22;
-        carState.exhaustFlame = Math.max(carState.exhaustFlame, pushPower);
-        carAudioEngine.triggerShiftPop(pushPower, upg.exhaustShot);
       }
 
       if (carState.flameHoldTimer > 0) {
@@ -1700,8 +2177,9 @@ export async function createOpenWorldActors(options: {
     carState.rearWheelRollAngle = (carState.rearWheelRollAngle + rearSpinDelta) % (Math.PI * 200);
 
     if (activeVehicle) {
+      activeVehicle.root.rotation.order = 'YXZ';
       activeVehicle.root.position.set(carState.x, carState.y, carState.z);
-      activeVehicle.root.rotation.set(0, carState.yaw, 0);
+      activeVehicle.root.rotation.set(carState.bodyPitch, carState.yaw, carState.bodyRoll);
 
       const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
       activeVehicle.applyDynamics({
@@ -1713,6 +2191,9 @@ export async function createOpenWorldActors(options: {
         chassisBounceY: carState.chassisBounceY,
         idleVibration,
         shockOffsets: carState.wheelShocks,
+        wheelGrounded: carState.wheelGrounded,
+        airHeightM: Math.max(0, carState.y - avgGroundY),
+        isFlipped: carState.isFlipped,
       });
 
       activeVehicle.setExhaustFx(
@@ -1750,35 +2231,41 @@ export async function createOpenWorldActors(options: {
       activeVehicle.updateAnimation(dt);
     }
 
-    // Hide skidmarks immediately when toggled off; leave blended rubber tread tracks under slipping/locked tires
+    // Surface-tinted tire tracks & skidmarks (never while airborne, flipped, or in water)
     if (settings.graphics.hideSkidmarks) {
       for (let i = 0; i < MAX_SKIDMARKS; i++) {
         skidPool[i].visible = false;
       }
-    } else {
+    } else if (!carState.airborne && !carState.isFlipped && groundSurface !== 'water') {
       skidSpawnAccum += dt;
-      const shouldLeaveSkid =
-        (carState.slipRatio > 0.18 && (liveSpeedKmh > 3 || carState.rearWheelSpinSlip > 0.35)) ||
-        (!settings.car.abs && brakeDecel > 6.5 && liveSpeedKmh > 12);
-      if (shouldLeaveSkid && skidSpawnAccum >= 0.018) {
+      const isLooseSurface = groundSurface === 'grass' || groundSurface === 'gravel';
+      const shouldLeaveSkid = isLooseSurface
+        ? carState.slipRatio > 0.08 || liveSpeedKmh > 10
+        : (carState.slipRatio > 0.18 && (liveSpeedKmh > 3 || carState.rearWheelSpinSlip > 0.35)) ||
+          (!settings.car.abs && brakeDecel > 6.5 && liveSpeedKmh > 12);
+      const trackInterval = isLooseSurface ? 0.028 : 0.018;
+      if (shouldLeaveSkid && skidSpawnAccum >= trackInterval) {
         skidSpawnAccum = 0;
         const velTrackYaw = Math.atan2(-carState.velX, -carState.velZ);
         const trackYaw = liveSpeedKmh > 4 ? velTrackYaw : carState.yaw;
-        const skidWheels = handbrakeInput || driftRwdMode
-          ? [2, 3]
-          : isFwdOnly
-            ? [0, 1]
-            : isAllWheel
-              ? [0, 1, 2, 3]
-              : [2, 3];
+        const skidWheels = isLooseSurface
+          ? [0, 1, 2, 3]
+          : handbrakeInput || driftRwdMode
+            ? [2, 3]
+            : isFwdOnly
+              ? [0, 1]
+              : isAllWheel
+                ? [0, 1, 2, 3]
+                : [2, 3];
         for (const idx of skidWheels) {
+          if (!carState.wheelGrounded[idx]) continue;
           const [wx, wz] = wheelWorldCoords[idx];
-          spawnSkidmark(wx, gH[idx], wz, trackYaw);
+          spawnSkidmark(wx, gH[idx], wz, trackYaw, groundSurface);
         }
       }
     }
 
-    // Authentic dense billowing ground tire smoke, grass turf mist, and gravel/stone spray (even when engine is OFF if rolling/sliding!)
+    // Distinct per-surface particles: road tire smoke, grass olive/mud dust + turf flecks, gravel sand, water spray, sidewalk dust
     const smokeDisabled = settings.graphics.hideSmoke || !settings.graphics.vfx;
     if (smokeDisabled) {
       for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -1790,78 +2277,177 @@ export async function createOpenWorldActors(options: {
       }
     } else {
       smokeSpawnAccum += dt;
-      if (smokeSpawnAccum >= 0.022) {
+      if (smokeSpawnAccum >= 0.024) {
         smokeSpawnAccum = 0;
-      const smokeWheels = handbrakeInput || driftRwdMode
-        ? [2, 3]
-        : isFwdOnly
-          ? [0, 1]
-          : isAllWheel
-            ? [0, 1, 2, 3]
-            : [2, 3];
-      const tireSmoking =
-        groundSurface === 'road' &&
-        carState.slipRatio > 0.18 &&
-        (liveSpeedKmh > 4 || carState.rearWheelSpinSlip > 0.25);
-
-      if (tireSmoking) {
-        const smokeCol = 0xf1f5f9;
-        const smokeAmt = clamp(
-          Math.max(carState.slipRatio, carState.rearWheelSpinSlip),
-          0.22,
-          1,
-        );
         const fwdDirX = -sinY;
         const fwdDirZ = -cosY;
-        const ejectSpeed = 1.4 + carState.rearWheelSpinSlip * 2.4;
-
-        for (const idx of smokeWheels) {
-          const [wx, wz] = wheelWorldCoords[idx];
-          const sideSign = idx === 0 || idx === 2 ? -1 : 1;
-          const rightDirX = cosY * sideSign;
-          const rightDirZ = -sinY * sideSign;
-          for (let puff = 0; puff < 2; puff++) {
-            spawnFxParticle({
-              x: wx + (Math.random() - 0.5) * 0.26,
-              y: gH[idx] + 0.08 + puff * 0.05,
-              z: wz + (Math.random() - 0.5) * 0.26,
-              vx:
-                -fwdDirX * ejectSpeed * (0.6 + Math.random() * 0.5) +
-                rightDirX * (0.5 + Math.random() * 0.8) -
-                carState.velX * 0.10,
-              vy: 0.42 + Math.random() * 0.55 + smokeAmt * 0.42,
-              vz:
-                -fwdDirZ * ejectSpeed * (0.6 + Math.random() * 0.5) +
-                rightDirZ * (0.5 + Math.random() * 0.8) -
-                carState.velZ * 0.10,
-              gravity: -0.36,
-              color: smokeCol,
-              life: 1.08 + Math.random() * 0.48,
-              startScale: 0.48 + smokeAmt * 0.22,
-              endScale: 3.2 + smokeAmt * 1.15,
-              opacity: clamp(smokeAmt * 0.74, 0.18, 0.82),
-            });
+        if (!carState.airborne && !carState.isFlipped) {
+          if (
+            groundSurface === 'road' &&
+            carState.slipRatio > 0.18 &&
+            (liveSpeedKmh > 4 || carState.rearWheelSpinSlip > 0.25)
+          ) {
+            const smokeWheels =
+              handbrakeInput || driftRwdMode
+                ? [2, 3]
+                : isFwdOnly
+                  ? [0, 1]
+                  : isAllWheel
+                    ? [0, 1, 2, 3]
+                    : [2, 3];
+            const smokeAmt = clamp(Math.max(carState.slipRatio, carState.rearWheelSpinSlip), 0.22, 1);
+            const ejectSpeed = 1.4 + carState.rearWheelSpinSlip * 2.4;
+            for (const idx of smokeWheels) {
+              if (!carState.wheelGrounded[idx]) continue;
+              const [wx, wz] = wheelWorldCoords[idx];
+              const sideSign = idx === 0 || idx === 2 ? -1 : 1;
+              const rightDirX = cosY * sideSign;
+              const rightDirZ = -sinY * sideSign;
+              for (let puff = 0; puff < 2; puff++) {
+                spawnFxParticle({
+                  x: wx + (Math.random() - 0.5) * 0.26,
+                  y: gH[idx] + 0.08 + puff * 0.05,
+                  z: wz + (Math.random() - 0.5) * 0.26,
+                  vx: -fwdDirX * ejectSpeed * (0.6 + Math.random() * 0.5) + rightDirX * (0.5 + Math.random() * 0.8) - carState.velX * 0.10,
+                  vy: 0.42 + Math.random() * 0.55 + smokeAmt * 0.42,
+                  vz: -fwdDirZ * ejectSpeed * (0.6 + Math.random() * 0.5) + rightDirZ * (0.5 + Math.random() * 0.8) - carState.velZ * 0.10,
+                  gravity: -0.36,
+                  floorY: gH[idx] + 0.02,
+                  color: 0xf1f5f9,
+                  life: 1.05 + Math.random() * 0.45,
+                  startScale: 0.46 + smokeAmt * 0.22,
+                  endScale: 3.1 + smokeAmt * 1.1,
+                  opacity: clamp(smokeAmt * 0.72, 0.18, 0.80),
+                });
+              }
+            }
+          } else if (groundSurface === 'grass' && (liveSpeedKmh > 7 || carState.slipRatio > 0.12)) {
+            const grassAmt = clamp(Math.max(liveSpeedKmh / 55, carState.slipRatio * 1.1), 0.2, 1);
+            const grassPalette = [0x6b7c3a, 0x5c4b2c, 0x8c7a4b];
+            for (const idx of [2, 3, 0, 1]) {
+              if (!carState.wheelGrounded[idx]) continue;
+              if (idx < 2 && liveSpeedKmh < 24) continue;
+              const [wx, wz] = wheelWorldCoords[idx];
+              const sideSign = idx === 0 || idx === 2 ? -1 : 1;
+              spawnFxParticle({
+                x: wx + (Math.random() - 0.5) * 0.28,
+                y: gH[idx] + 0.09,
+                z: wz + (Math.random() - 0.5) * 0.28,
+                vx: -fwdDirX * (1.2 + grassAmt * 2.4) + cosY * sideSign * (0.3 + Math.random() * 0.8) - carState.velX * 0.12,
+                vy: 0.55 + Math.random() * 0.75 * grassAmt,
+                vz: -fwdDirZ * (1.2 + grassAmt * 2.4) - sinY * sideSign * (0.3 + Math.random() * 0.8) - carState.velZ * 0.12,
+                gravity: 1.4,
+                floorY: gH[idx] + 0.02,
+                color: grassPalette[Math.floor(Math.random() * grassPalette.length)],
+                life: 0.58 + Math.random() * 0.34,
+                startScale: 0.32 + grassAmt * 0.18,
+                endScale: 1.45 + grassAmt * 0.75,
+                opacity: clamp(grassAmt * 0.58, 0.18, 0.62),
+              });
+              // Dark turf/grass blade flecks thrown up by rear tires
+              if (idx >= 2) {
+                spawnFxParticle({
+                  x: wx + (Math.random() - 0.5) * 0.22,
+                  y: gH[idx] + 0.10,
+                  z: wz + (Math.random() - 0.5) * 0.22,
+                  vx: -fwdDirX * (2.2 + grassAmt * 3.8) + (Math.random() - 0.5) * 2.2,
+                  vy: 1.4 + Math.random() * 2.2 * grassAmt,
+                  vz: -fwdDirZ * (2.2 + grassAmt * 3.8) + (Math.random() - 0.5) * 2.2,
+                  gravity: 8.5,
+                  floorY: gH[idx] + 0.01,
+                  color: 0x2f4f1f,
+                  life: 0.32 + Math.random() * 0.22,
+                  startScale: 0.12,
+                  endScale: 0.18,
+                  opacity: 0.82,
+                });
+              }
+            }
+          } else if (groundSurface === 'gravel' && (liveSpeedKmh > 6 || carState.slipRatio > 0.10)) {
+            const sandAmt = clamp(Math.max(liveSpeedKmh / 48, carState.slipRatio * 1.15), 0.2, 1);
+            for (const idx of [2, 3]) {
+              if (!carState.wheelGrounded[idx]) continue;
+              const [wx, wz] = wheelWorldCoords[idx];
+              const sideSign = idx === 2 ? -1 : 1;
+              spawnFxParticle({
+                x: wx + (Math.random() - 0.5) * 0.3,
+                y: gH[idx] + 0.10,
+                z: wz + (Math.random() - 0.5) * 0.3,
+                vx: -fwdDirX * (1.5 + sandAmt * 2.6) + cosY * sideSign * (0.4 + Math.random() * 0.9) - carState.velX * 0.12,
+                vy: 0.65 + Math.random() * 0.9 * sandAmt,
+                vz: -fwdDirZ * (1.5 + sandAmt * 2.6) - sinY * sideSign * (0.4 + Math.random() * 0.9) - carState.velZ * 0.12,
+                gravity: 0.65,
+                floorY: gH[idx] + 0.02,
+                color: Math.random() < 0.55 ? 0xd2ba94 : 0xb89b72,
+                life: 0.72 + Math.random() * 0.42,
+                startScale: 0.40 + sandAmt * 0.22,
+                endScale: 2.2 + sandAmt * 1.0,
+                opacity: clamp(sandAmt * 0.66, 0.20, 0.70),
+              });
+            }
+          } else if (groundSurface === 'water' && liveSpeedKmh > 4) {
+            const splashAmt = clamp(liveSpeedKmh / 45, 0.25, 1);
+            for (const idx of [0, 1, 2, 3]) {
+              if (!carState.wheelGrounded[idx]) continue;
+              const [wx, wz] = wheelWorldCoords[idx];
+              const sideSign = idx === 0 || idx === 2 ? -1 : 1;
+              spawnFxParticle({
+                x: wx + (Math.random() - 0.5) * 0.24,
+                y: gH[idx] + 0.10,
+                z: wz + (Math.random() - 0.5) * 0.24,
+                vx: cosY * sideSign * (1.6 + splashAmt * 3.0) - fwdDirX * (0.8 + splashAmt * 1.6),
+                vy: 1.5 + Math.random() * 2.4 * splashAmt,
+                vz: -sinY * sideSign * (1.6 + splashAmt * 3.0) - fwdDirZ * (0.8 + splashAmt * 1.6),
+                gravity: 7.5,
+                floorY: gH[idx] + 0.01,
+                color: Math.random() < 0.6 ? 0xe0f2fe : 0x7dd3fc,
+                life: 0.36 + Math.random() * 0.22,
+                startScale: 0.24 + splashAmt * 0.14,
+                endScale: 0.85 + splashAmt * 0.45,
+                opacity: 0.72,
+              });
+            }
+          } else if (groundSurface === 'sidewalk' && carState.slipRatio > 0.22 && liveSpeedKmh > 8) {
+            for (const idx of [2, 3]) {
+              if (!carState.wheelGrounded[idx]) continue;
+              const [wx, wz] = wheelWorldCoords[idx];
+              spawnFxParticle({
+                x: wx + (Math.random() - 0.5) * 0.24,
+                y: gH[idx] + 0.08,
+                z: wz + (Math.random() - 0.5) * 0.24,
+                vx: -fwdDirX * 1.2 + (Math.random() - 0.5) * 0.9,
+                vy: 0.35 + Math.random() * 0.4,
+                vz: -fwdDirZ * 1.2 + (Math.random() - 0.5) * 0.9,
+                gravity: 0.2,
+                floorY: gH[idx] + 0.02,
+                color: 0xd1d5db,
+                life: 0.55 + Math.random() * 0.28,
+                startScale: 0.30,
+                endScale: 1.25,
+                opacity: 0.34,
+              });
+            }
           }
         }
-      }
-      if (carState.health < 45) {
-        const hoodX = carState.x - sinY * 1.45;
-        const hoodZ = carState.z - cosY * 1.45;
-        spawnFxParticle({
-          x: hoodX + (Math.random() - 0.5) * 0.4,
-          y: avgGroundY + 1.05,
-          z: hoodZ + (Math.random() - 0.5) * 0.4,
-          vx: (Math.random() - 0.5) * 0.6,
-          vy: 1.4 + Math.random() * 0.9,
-          vz: (Math.random() - 0.5) * 0.6,
-          gravity: -0.5,
-          color: carState.health <= 0 ? 0x1e293b : 0x64748b,
-          life: 0.95,
-          startScale: 0.45,
-          endScale: 2.3,
-          opacity: carState.health <= 0 ? 0.62 : 0.34,
-        });
-      }
+        if (carState.health < 45) {
+          const hoodX = carState.x - sinY * 1.45;
+          const hoodZ = carState.z - cosY * 1.45;
+          spawnFxParticle({
+            x: hoodX + (Math.random() - 0.5) * 0.4,
+            y: carState.y + 1.05,
+            z: hoodZ + (Math.random() - 0.5) * 0.4,
+            vx: (Math.random() - 0.5) * 0.6,
+            vy: 1.4 + Math.random() * 0.9,
+            vz: (Math.random() - 0.5) * 0.6,
+            gravity: -0.5,
+            floorY: avgGroundY + 0.05,
+            color: carState.health <= 0 ? 0x1e293b : 0x64748b,
+            life: 0.95,
+            startScale: 0.45,
+            endScale: 2.3,
+            opacity: carState.health <= 0 ? 0.62 : 0.34,
+          });
+        }
       }
     }
 
@@ -1877,7 +2463,7 @@ export async function createOpenWorldActors(options: {
       const t = p.age / p.life;
       p.vy -= p.gravity * dt;
       p.sprite.position.x += p.vx * dt;
-      p.sprite.position.y = Math.max(carState.y + 0.04, p.sprite.position.y + p.vy * dt);
+      p.sprite.position.y = Math.max(p.floorY, p.sprite.position.y + p.vy * dt);
       p.sprite.position.z += p.vz * dt;
       p.vx *= Math.exp(-1.8 * dt);
       p.vz *= Math.exp(-1.8 * dt);
@@ -1901,6 +2487,7 @@ export async function createOpenWorldActors(options: {
       sportMode: touch.sportMode,
       surface: groundSurface,
       brake: brakeInput || handbrakeInput,
+      airborne: carState.airborne,
       dt: safeDt,
     });
   };
@@ -1910,15 +2497,27 @@ export async function createOpenWorldActors(options: {
     camera: THREE.PerspectiveCamera,
     touch: TouchControlInput,
   ) => {
+    camera.up.set(0, 1, 0);
+    if (carState.camShake > 0.001) {
+      carState.camShake = Math.max(0, carState.camShake * Math.exp(-9.5 * dt) - 0.002 * dt);
+    } else {
+      carState.camShake = 0;
+    }
+    const camFxScale = clamp(getGameSettings().graphics.cameraEffects / 100, 0, 1.2);
+    const shakeAmt = carState.camShake * camFxScale;
+    const shakeX = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
+    const shakeY = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt * 0.8 : 0;
+    const shakeZ = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
+
     const camMode = ((touch.driveCameraIdx % 3) + 3) % 3;
 
-    if (camMode === 2) {
+    if (camMode === 2 && !carState.isFlipped) {
       const fwdX = -Math.sin(carState.yaw);
       const fwdZ = -Math.cos(carState.yaw);
       _camTargetPos.set(
-        carState.x + fwdX * 0.18,
-        carState.y + 1.32,
-        carState.z + fwdZ * 0.18,
+        carState.x + fwdX * 0.18 + shakeX * 0.3,
+        carState.y + 1.32 + shakeY * 0.3,
+        carState.z + fwdZ * 0.18 + shakeZ * 0.3,
       );
       camera.position.lerp(_camTargetPos, 1 - Math.exp(-18 * dt));
       camera.lookAt(
@@ -1938,18 +2537,17 @@ export async function createOpenWorldActors(options: {
     );
     const { lookTarget, camPos } = computeChaseCameraFraming({
       carX: carState.x,
-      carY: carState.y,
+      carY: carState.isFlipped ? carState.y + 0.5 : carState.y,
       carZ: carState.z,
       camYaw: carState.camYaw,
       camPitch: carState.camPitch,
       camDist: dynamicDist,
-      camMode,
+      camMode: camMode === 2 ? 0 : camMode,
       aspect,
-      groundAt: (x, z) => groundAtSafe(x, z),
+      groundAt: (x, z) => groundAtSafe(x, z, carState.y),
     });
 
     // Subtle speed-based FOV kick scaled by CAMERA EFFECTS
-    const camFxScale = clamp(getGameSettings().graphics.cameraEffects / 100, 0, 1.2);
     const baseFov = aspect >= 1 ? 58 : 64;
     const speedNorm = clamp(Math.abs(carState.speed) / 72, 0, 1);
     const targetFov =
@@ -1959,9 +2557,8 @@ export async function createOpenWorldActors(options: {
       camera.updateProjectionMatrix();
     }
 
-    _lookVec.set(lookTarget.x, lookTarget.y, lookTarget.z);
-    _camTargetPos.set(camPos.x, camPos.y, camPos.z);
-    // Smooth speed-adaptive camera follow (cushioned under heavy braking instead of hooking!)
+    _lookVec.set(lookTarget.x + shakeX * 0.5, lookTarget.y + shakeY * 0.5, lookTarget.z + shakeZ * 0.5);
+    _camTargetPos.set(camPos.x + shakeX, camPos.y + shakeY, camPos.z + shakeZ);
     camera.position.lerp(_camTargetPos, 1 - Math.exp(-9.5 * dt));
     camera.lookAt(_lookVec);
   };
@@ -2007,19 +2604,34 @@ export async function createOpenWorldActors(options: {
     carState.y = ry;
     carState.z = rz;
     carState.velX = 0;
+    carState.velY = 0;
     carState.velZ = 0;
     carState.yawRate = 0;
     carState.speed = 0;
     carState.lateralSpeed = 0;
     carState.wheelSteerRad = 0;
     carState.yaw = ny;
+    const tFrontY = (sample.gH[0] + sample.gH[1]) * 0.5;
+    const tRearY = (sample.gH[2] + sample.gH[3]) * 0.5;
+    const tLeftY = (sample.gH[0] + sample.gH[2]) * 0.5;
+    const tRightY = (sample.gH[1] + sample.gH[3]) * 0.5;
+    carState.bodyPitch = Math.atan2(tFrontY - tRearY, Math.max(1.5, activeWheelbase || 2.79));
+    carState.bodyRoll = -Math.atan2(tLeftY - tRightY, Math.max(1.0, activeTrackWidth || 1.52));
+    carState.bodyPitchVel = 0;
+    carState.bodyRollVel = 0;
+    carState.airborne = false;
+    carState.airTime = 0;
+    carState.isFlipped = false;
+    carState.flippedTime = 0;
+    carState.wheelGrounded = [true, true, true, true];
+    carState.camShake = 0;
     carState.camYaw = ny;
     carState.camPitch = DEFAULT_CHASE_PITCH_RAD;
     carState.chassisBounceY = 0;
     carState.chassisBounceVel = 0;
-    carState.chassisPitch = clamp(pose.fwdSlope * 0.92, -0.125, 0.125);
+    carState.chassisPitch = 0;
     carState.chassisPitchVel = 0;
-    carState.chassisRoll = clamp(-pose.sideSlope * 0.85, -0.125, 0.125);
+    carState.chassisRoll = 0;
     carState.chassisRollVel = 0;
     carState.brakePressure = 0;
     carState.lonAccelSmoothed = 0;
@@ -2036,17 +2648,21 @@ export async function createOpenWorldActors(options: {
     carState.autoGear = 1;
 
     if (activeVehicle) {
+      activeVehicle.root.rotation.order = 'YXZ';
       activeVehicle.root.position.set(rx, ry, rz);
-      activeVehicle.root.rotation.set(0, ny, 0);
+      activeVehicle.root.rotation.set(carState.bodyPitch, ny, carState.bodyRoll);
       activeVehicle.applyDynamics({
         steerRad: 0,
         wheelRollAngle: carState.wheelRollAngle,
         rearWheelRollAngle: carState.rearWheelRollAngle,
-        chassisPitch: carState.chassisPitch,
-        chassisRoll: carState.chassisRoll,
+        chassisPitch: 0,
+        chassisRoll: 0,
         chassisBounceY: 0,
         idleVibration: 0,
         shockOffsets: carState.wheelShocks,
+        wheelGrounded: carState.wheelGrounded,
+        airHeightM: 0,
+        isFlipped: false,
       });
       activeVehicle.setExhaustFx(0, 0, 0);
     }
@@ -2152,6 +2768,10 @@ export async function createOpenWorldActors(options: {
     setIgnitionOff,
     setIgnitionRunningInstant,
     repairVehicle,
+    unflipVehicle,
+    setImpactCallback: (cb) => {
+      onWorldImpact = cb;
+    },
     enterOrExitVehicle: () => {},
     summonCarNearPlayer: () => {},
     teleportPlayer,
@@ -2190,6 +2810,8 @@ export async function createOpenWorldActors(options: {
       speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
       rpm: Math.round(carState.rpm),
       gearLabel: carState.gearLabel,
+      maxGears: clamp(cachedEffSpecs.upgrade.gearCount || activeSpec.physics.gears || 8, 5, 8),
+      isFlipped: carState.isFlipped,
       wheelSteerRad: carState.wheelSteerRad,
       x: carState.x,
       y: carState.y,
@@ -2211,7 +2833,10 @@ export async function createOpenWorldActors(options: {
       smokePuffTex.dispose();
       tireSkidTex.dispose();
       skidGeo.dispose();
-      skidMat.dispose();
+      skidMats.road.dispose();
+      skidMats.sidewalk.dispose();
+      skidMats.grass.dispose();
+      skidMats.gravel.dispose();
       activeVehicle?.dispose();
       carAudioEngine.dispose();
     },

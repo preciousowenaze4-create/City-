@@ -17,7 +17,6 @@ import type { CarUpgradePhase, OpenWorldEngine } from '../world/OpenWorldEngine'
 import {
   acquireGarageVehicle,
   addCustomVehicleByUrl,
-  DEFAULT_GEAR_RATIOS,
   ENGINE_SOUND_PACKS,
   getCatalogVehicles,
   getEffectiveVehicleSpecs,
@@ -1227,7 +1226,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                       type="button"
                       onClick={() => {
                         resetVehicleUpgradeCategory(selectedOwnedCar, 'gearbox');
-                        setGarageNotice(`Gearbox reset (${DEFAULT_GEAR_RATIOS.length} SPD)`);
+                        setGarageNotice(`Gearbox reset (${selectedOwnedCar.physics.gears} SPD)`);
                       }}
                       className="min-w-[116px] rounded-sm border-2 border-[#135b8d] bg-white px-6 py-1.5 font-display text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:brightness-95"
                     >

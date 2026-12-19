@@ -120,7 +120,7 @@ export interface OpenWorldStateHandle {
   surfaceAt: (x: number, z: number, hintY?: number) => GroundSurface;
   onRoad: (x: number, z: number, pad?: number) => boolean;
   onSidewalk: (x: number, z: number) => boolean;
-  resolveCircle: (x: number, z: number, r: number, ignore?: DynamicObstacleProvider | null) => [number, number];
+  resolveCircle: (x: number, z: number, r: number, ignore?: DynamicObstacleProvider | null, carY?: number) => [number, number];
   nearestRoad: (x: number, z: number, maxD?: number) => { road: ProjectedRoad; x: number; z: number; d: number } | null;
   describeLocation: (x: number, z: number) => string;
   getCarRoadsNear: (x: number, z: number, radius: number) => ProjectedRoad[];
@@ -225,6 +225,7 @@ export async function createOpenWorldState(options: {
     z: number,
     r: number,
     ignore: DynamicObstacleProvider | null = null,
+    carY?: number,
   ): [number, number] => {
     let cx = x;
     let cz = z;
@@ -249,7 +250,7 @@ export async function createOpenWorldState(options: {
         }
       }
 
-      const [ax, az] = allWorld.resolveCircle(cx, cz, r);
+      const [ax, az] = allWorld.resolveCircle(cx, cz, r, carY);
       if (ax !== cx || az !== cz) {
         cx = ax;
         cz = az;

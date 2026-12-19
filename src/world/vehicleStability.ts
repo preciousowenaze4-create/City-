@@ -115,6 +115,8 @@ export interface BicycleSubstepInput {
   tyreGripMul?: number;
   isOffroadTyre?: boolean;
   surface?: 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
+  dragCoeff?: number;
+  frontalAreaM2?: number;
 }
 
 export interface BicycleSubstepResult {
@@ -173,25 +175,27 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
     tyreGripMul = 1.0,
     isOffroadTyre = false,
     surface = 'road',
+    dragCoeff,
+    frontalAreaM2,
   } = input;
 
   const surfaceGrip =
     surface === 'grass'
-      ? (isOffroadTyre ? 0.86 : 0.64)
+      ? (isOffroadTyre ? 0.84 : 0.56)
       : surface === 'gravel'
-        ? (isOffroadTyre ? 0.94 : 0.74)
+        ? (isOffroadTyre ? 0.94 : 0.72)
         : surface === 'water'
-          ? 0.48
+          ? 0.44
           : surface === 'sidewalk'
-            ? 0.96
+            ? 0.95
             : 1.0;
   const surfaceRollingDrag =
     surface === 'grass'
-      ? (isOffroadTyre ? 0.34 : 0.68)
+      ? (isOffroadTyre ? 0.40 : 0.84)
       : surface === 'gravel'
         ? (isOffroadTyre ? 0.24 : 0.52)
         : surface === 'water'
-          ? 1.35
+          ? 1.65
           : surface === 'sidewalk'
             ? 0.05
             : 0;
@@ -252,7 +256,12 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
   } else if (surfaceRollingDrag > 0 && speedMag > 0.08) {
     lonAccel -= Math.sign(vFwd) * surfaceRollingDrag * 0.72;
   }
-  lonAccel -= vFwd * absFwd * 0.00044;
+  const aeroFactor =
+    typeof dragCoeff === 'number' && typeof frontalAreaM2 === 'number'
+      ? (0.5 * 1.225 * clamp(dragCoeff, 0.22, 0.65) * clamp(frontalAreaM2, 1.5, 3.8)) /
+        Math.max(800, massKg)
+      : 0.00044;
+  lonAccel -= vFwd * absFwd * aeroFactor;
 
   // Dynamic longitudinal weight transfer between front & rear axles using real CG height & bias
   const cgHeight =

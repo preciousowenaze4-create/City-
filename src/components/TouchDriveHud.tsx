@@ -271,9 +271,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     };
   }, []);
 
-  // Keyboard steer listeners (A/D/Arrows), Horn (H), & Quick Gear Shift (E/Q or 1..6) without lifting off gas
-  const gearStateRef = useRef({ gear, manualGear, automatic: settings.car.automatic });
-  gearStateRef.current = { gear, manualGear, automatic: settings.car.automatic };
+  // Keyboard steer listeners (A/D/Arrows), Horn (H), & Quick Gear Shift (E/Q or 1..maxGears) without lifting off gas
+  const activeMaxGears = Math.max(5, Math.min(8, stats.maxGears ?? 8));
+  const gearStateRef = useRef({ gear, manualGear, automatic: settings.car.automatic, maxGears: activeMaxGears });
+  gearStateRef.current = { gear, manualGear, automatic: settings.car.automatic, maxGears: activeMaxGears };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') keySteerRef.current.left = true;
@@ -285,7 +286,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       if (e.repeat) return;
       const cur = gearStateRef.current;
       if (e.code === 'KeyE' || e.code === 'BracketRight') {
-        const nextNum = cur.gear === 'M' ? Math.min(6, cur.manualGear + 1) : 1;
+        const nextNum = cur.gear === 'M' ? Math.min(cur.maxGears, cur.manualGear + 1) : 1;
         setGear('M');
         setManualGear(nextNum);
         setSportActive(true);
@@ -306,13 +307,15 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           onTouchChange({ gear: 'R', handbrake: false });
           showNotice('Reverse (R)');
         }
-      } else if (!cur.automatic && /^Digit[1-6]$/.test(e.code)) {
+      } else if (!cur.automatic && /^Digit[1-8]$/.test(e.code)) {
         const num = Number(e.code.slice(5));
-        setGear('M');
-        setManualGear(num);
-        setSportActive(true);
-        onTouchChange({ gear: 'M', manualGear: num, sportMode: true, handbrake: false });
-        showNotice(`Manual Gear ${num}`);
+        if (num <= cur.maxGears) {
+          setGear('M');
+          setManualGear(num);
+          setSportActive(true);
+          onTouchChange({ gear: 'M', manualGear: num, sportMode: true, handbrake: false });
+          showNotice(`Manual Gear ${num}`);
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -2250,8 +2253,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               <GearShifterWidget
                 automatic={settings.car.automatic}
                 gear={gear}
-                manualGear={manualGear}
-                maxGears={settings.car.automatic ? 8 : 6}
+                manualGear={Math.min(manualGear, activeMaxGears)}
+                maxGears={activeMaxGears}
                 darkButtons={darkButtons}
                 onSelectGear={handleSelectShifterGear}
               />
@@ -2710,6 +2713,21 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {stats.isFlipped && !hudModal && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-28 z-30 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              onRepairVehicle();
+              showNotice('Car Flipped Upright');
+            }}
+            className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/90 px-4 py-2.5 font-display text-xs font-bold uppercase tracking-wider text-amber-200 shadow-lg active:scale-95"
+          >
+            <RotateCcw className="h-4 w-4 text-amber-300" />
+            Flip Car Upright (R)
+          </button>
         </div>
       )}
       <ReusableLoadingOverlay visible={raceLoading} label="Loading race mode" />

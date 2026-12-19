@@ -41,7 +41,7 @@ export interface AllWorldHandle {
   getSpawnPoint: () => { x: number; z: number; yaw: number };
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   surfaceAt: (x: number, z: number, hintY?: number) => AllWorldSurfaceTag | null;
-  resolveCircle: (x: number, z: number, r: number) => [number, number];
+  resolveCircle: (x: number, z: number, r: number, carY?: number) => [number, number];
   describeLocation: (x: number, z: number) => string;
   syncTimeOfDay: (hours: number) => void;
   setSize: (width: number, height: number, pixelRatio: number) => void;
@@ -506,16 +506,30 @@ export async function mountAllWorld(options: {
       if (!isInsideAllWorldFootprint(x, z)) return null;
       const h = oceanDrive.getMinHeightAt(x, z);
       if (Number.isFinite(h) && h < -0.55) return 'water';
-      if (x > 12) return 'gravel';
+      const localX = x - odOffsetX;
+      if (localX > 12) return 'gravel';
+      if (localX >= -10 && localX <= 12) return 'grass';
+      if ((localX >= -30 && localX < -24) || (localX > -14.5 && localX < -10)) return 'sidewalk';
       return 'road';
     };
 
-    const resolveCircle = (x: number, z: number, r: number): [number, number] => {
+    const resolveCircle = (x: number, z: number, r: number, carY?: number): [number, number] => {
       let cx = x;
       let cz = z;
       for (let iter = 0; iter < 2; iter++) {
         for (let i = 0; i < odHotelBoxes.length; i++) {
-          const hb = odHotelBoxes[i];
+          const hb = odHotelBoxes[i] as {
+            minX: number;
+            maxX: number;
+            minZ: number;
+            maxZ: number;
+            minY?: number;
+            maxY?: number;
+          };
+          if (typeof carY === 'number' && Number.isFinite(carY)) {
+            if (typeof hb.maxY === 'number' && carY > hb.maxY - 0.25) continue;
+            if (typeof hb.minY === 'number' && carY + 1.6 < hb.minY) continue;
+          }
           if (cx + r < hb.minX || cx - r > hb.maxX || cz + r < hb.minZ || cz - r > hb.maxZ) {
             continue;
           }
@@ -717,14 +731,31 @@ export async function mountAllWorld(options: {
       const garageY = getGaragePadFloorY(x, z, 2);
       if (garageY !== null) return garageY;
     }
-    // Pass step = 0.45 so overhead bridges/ramps do not yank cars upward
-    const mwH = world.getGroundHeight(x, z, hintY, 0.45);
+    // Allow climbing bridge ramps & steps (1.25m step tolerance) while ignoring overhead decks well above
+    const mwH = world.getGroundHeight(x, z, hintY, 1.25);
     return Number.isFinite(mwH) ? mwH : 0;
   };
 
   const surfaceAt = (x: number, z: number, hintY?: number): AllWorldSurfaceTag | null => {
     if (!isInsideAllWorldFootprint(x, z)) return null;
     if (isInsideCpmPad(x, z, 14)) return 'road';
+    // When on an elevated bridge/overpass deck above water or park grass, tag surface as road asphalt
+    if (world.deckHash) {
+      let deckH = -Infinity;
+      const lim = Number.isFinite(hintY) ? (hintY as number) + 1.25 : Infinity;
+      world.deckHash.forEachNear(x, z, 0, (s: { ha: number; hb: number }, t: number) => {
+        const h = s.ha + (s.hb - s.ha) * t;
+        if (h > deckH && h <= lim) deckH = h;
+      });
+      if (deckH > -Infinity) {
+        const baseTerrain = world.isLand(x, z)
+          ? (world.terrain ? world.terrain.heightAt(x, z) : 0) + world.pavingLift(x, z)
+          : world.waterLevel;
+        if (deckH > baseTerrain + 0.15 && (!Number.isFinite(hintY) || (hintY as number) >= deckH - 1.1)) {
+          return 'road';
+        }
+      }
+    }
     world.surfaceAt(x, z, scratchSurface);
     const t = scratchSurface.tag;
     if (t === 'asphalt') return 'road';
@@ -736,11 +767,12 @@ export async function mountAllWorld(options: {
     return 'gravel';
   };
 
-  const resolveCircle = (x: number, z: number, r: number): [number, number] => {
+  const resolveCircle = (x: number, z: number, r: number, carY?: number): [number, number] => {
     if (!isInsideAllWorldFootprint(x, z) || !world.colliders) return [x, z];
     let cx = x;
     let cz = z;
     if (isInsideCpmPad(cx, cz, 4)) return [cx, cz];
+    const hasCarY = typeof carY === 'number' && Number.isFinite(carY);
 
     for (let iter = 0; iter < 2; iter++) {
       colliderScratch.length = 0;
@@ -748,6 +780,11 @@ export async function mountAllWorld(options: {
       for (let i = 0; i < hits.length; i++) {
         const b = hits[i];
         if (!b || b.maxY <= 0.4) continue;
+        if (hasCarY) {
+          // Skip colliders clearly below the car (driving on bridge or jumping over a wall) or overhead
+          if ((carY as number) > b.maxY - 0.25) continue;
+          if ((carY as number) + 1.6 < b.minY) continue;
+        }
         if (
           hasGarage &&
           b.maxX >= gBounds.minX &&

@@ -69,6 +69,10 @@ import {
 import { computeWheelGroundShock } from './vehicleStability';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
+import {
+  mountStreetParkedCars,
+  type StreetParkedCarsHandle,
+} from './streetParkedCars';
 import { clearWorldMapCache } from './worldMapRenderer';
 import {
   getStoredVehicleThumbnail,
@@ -117,6 +121,8 @@ export interface WorldStats {
   speedKmh: number;
   rpm: number;
   gearLabel: string;
+  maxGears?: number;
+  isFlipped?: boolean;
   driveTrain: DriveTrainMode;
   wheelSteerRad: number;
   freeCam: boolean;
@@ -203,6 +209,7 @@ export class OpenWorldEngine {
   private customDistricts: CustomDistrictsHandle | null = null;
   private openWorldState: OpenWorldStateHandle | null = null;
   private openWorldActors: OpenWorldActorsHandle | null = null;
+  private streetParkedCars: StreetParkedCarsHandle | null = null;
   private activeCityId: CityId | null = null;
   private mountCitySeq = 0;
 
@@ -716,6 +723,12 @@ export class OpenWorldEngine {
 
   public unloadCity(): void {
     this.mountCitySeq += 1;
+    this.openWorldActors?.setImpactCallback?.(null);
+    if (this.streetParkedCars) {
+      this.scene.remove(this.streetParkedCars.root);
+      this.streetParkedCars.dispose();
+      this.streetParkedCars = null;
+    }
     if (this.openWorldState) {
       this.scene.remove(this.openWorldState.root);
       this.openWorldState.dispose();
@@ -788,6 +801,24 @@ export class OpenWorldEngine {
     openState.setVisible?.(true);
     this.scene.add(openState.root);
     this.openWorldActors?.setWorldState(openState);
+    if (cityId !== 'garage') {
+      void mountStreetParkedCars({
+        worldState: openState,
+        cityId,
+        isLowMem: this.isMobile || this.isIOS,
+        maxAnisotropy: this.maxAnisotropy,
+      }).then((handle) => {
+        if (this.disposed || seq !== this.mountCitySeq || this.openWorldState !== openState) {
+          handle.dispose();
+          return;
+        }
+        this.streetParkedCars = handle;
+        this.scene.add(handle.root);
+        this.openWorldActors?.setImpactCallback?.((hx, hz, ix, iz) => {
+          handle.applyImpactImpulse(hx, hz, ix, iz);
+        });
+      });
+    }
     this.updateCustomDistrictVisibility();
     this.mapRevision += 1;
     this.emitStats(true);
@@ -1030,6 +1061,10 @@ export class OpenWorldEngine {
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
     this.touchControl.driveTrain = spec.drivetrain === 'AWD' ? 'AWD' : '2H';
     const eff = getEffectiveVehicleSpecs(spec);
+    this.touchControl.manualGear = Math.min(
+      this.touchControl.manualGear,
+      eff.gears || spec.physics.gears || 6,
+    );
     carAudioEngine.setProfile(
       spec.physics.engineProfile,
       spec.physics.audioClips,
@@ -1976,22 +2011,37 @@ export class OpenWorldEngine {
         const rate = targetRpm >= this.showroomRevRpm ? 13.5 : 4.2;
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
 
-        if (atLimiter && elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.15 : 0.19)) {
+        const hasShowroomPopExhaust =
+          eff.upgrade.exhaustTier >= 1 ||
+          eff.upgrade.exhaustBurble ||
+          eff.upgrade.exhaustShot ||
+          eff.upgrade.ecuStage >= 2 ||
+          eff.upgrade.engineId !== 'stock';
+        if (
+          atLimiter &&
+          hasShowroomPopExhaust &&
+          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.16 : 0.22)
+        ) {
           this.showroomRevLastPopAt = elapsedNow;
           this.showroomRevFlame = 1.0;
-          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.30 : 0.22);
-          carAudioEngine.triggerShiftPop(0.96, eff.upgrade.exhaustShot);
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.28 : 0.20);
+          carAudioEngine.triggerShiftPop(0.92, eff.upgrade.exhaustShot, false);
         }
-        if (this.showroomRevPrevThrottle > 0.2 && revThrottle <= 0.05 && this.showroomRevRpm > idleRpm + 820) {
+        if (
+          hasShowroomPopExhaust &&
+          this.showroomRevPrevThrottle > 0.28 &&
+          revThrottle <= 0.05 &&
+          this.showroomRevRpm > idleRpm + 1400
+        ) {
           this.showroomRevFlame = 1.0;
           this.showroomRevFlameHold = Math.max(
             this.showroomRevFlameHold,
-            eff.upgrade.exhaustShot ? 0.44 : eff.upgrade.exhaustBurble ? 0.38 : 0.34,
+            eff.upgrade.exhaustShot ? 0.36 : eff.upgrade.exhaustBurble ? 0.30 : 0.24,
           );
           if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
-            carAudioEngine.triggerOverrunBurble(0.95);
+            carAudioEngine.triggerOverrunBurble(0.92);
           } else {
-            carAudioEngine.triggerShiftPop(0.98, eff.upgrade.exhaustShot);
+            carAudioEngine.triggerShiftPop(0.94, eff.upgrade.exhaustShot, false);
           }
         }
         this.showroomRevPrevThrottle = revThrottle;
@@ -3476,6 +3526,8 @@ export class OpenWorldEngine {
     if (!e.repeat && !this.garageLocked) {
       if (e.code === 'KeyC') {
         this.toggleFreeCam();
+      } else if (e.code === 'KeyR') {
+        this.openWorldActors?.unflipVehicle();
       }
     }
     this.keys[e.code] = true;
@@ -3785,6 +3837,9 @@ export class OpenWorldEngine {
         this.touchControl,
         Boolean(this.showroomGroup),
       );
+      if (mode !== 'garage') {
+        this.streetParkedCars?.update(dt);
+      }
 
       if (elapsed - this.lastEnvCheck > 0.35) {
         this.lastEnvCheck = elapsed;
@@ -4094,7 +4149,9 @@ export class OpenWorldEngine {
       pStatus?.gearLabel ?? (this.currentSettings.car.automatic ? 'D' : 'N');
     const engineState = pStatus?.engineState ?? 'off';
     const healthRounded = Math.round(pStatus?.vehicleHealth ?? 100);
-    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}`;
+    const maxGears = pStatus?.maxGears ?? getSelectedVehicleSpec().physics.gears;
+    const isFlipped = Boolean(pStatus?.isFlipped);
+    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}`;
     if (!force && sig === this.lastStatsSig) {
       return;
     }
@@ -4123,6 +4180,8 @@ export class OpenWorldEngine {
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
       gearLabel: gearLbl,
+      maxGears,
+      isFlipped,
       driveTrain: this.touchControl.driveTrain,
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       freeCam: this.freeCam,
@@ -4172,6 +4231,8 @@ export class OpenWorldEngine {
     this.atmosphere.dispose();
     this.roads.dispose();
     this.cities?.dispose();
+    this.streetParkedCars?.dispose();
+    this.streetParkedCars = null;
     this.openWorldActors?.dispose();
     this.openWorldState?.dispose();
     this.customDistricts?.dispose();

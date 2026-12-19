@@ -50,6 +50,13 @@ export interface VehiclePhysicsProfile {
   drivetrain: 'RWD' | 'FWD' | 'AWD';
   maxSteerDeg: number;
   gears: number;
+  gearRatios?: readonly number[];
+  finalDrive?: number;
+  weightDistributionFront?: number;
+  tireRadiusM?: number;
+  peakTorqueRpm?: number;
+  peakPowerRpm?: number;
+  frontalAreaM2?: number;
 }
 
 export interface VehicleCapabilities {

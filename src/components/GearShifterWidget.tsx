@@ -13,7 +13,7 @@ interface GearShifterWidgetProps {
 const AUTO_SLOTS: readonly GearMode[] = ['P', 'R', 'N', 'D'];
 
 interface GateNode {
-  id: '1' | '2' | '3' | '4' | '5' | '6' | 'N' | 'R';
+  id: '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | 'N' | 'R';
   x: number;
   y: number;
   gear: GearMode;
@@ -21,19 +21,31 @@ interface GateNode {
   radius: number;
 }
 
-// Coordinate space: 220 x 148 SVG/Gate anchored cleanly on the right side
-const H_GATE_WIDTH = 220;
 const H_GATE_HEIGHT = 148;
-const H_GATE_NODES: readonly GateNode[] = [
-  { id: '1', x: 28, y: 24, gear: 'M', manualGear: 1, radius: 15 },
-  { id: '2', x: 28, y: 124, gear: 'M', manualGear: 2, radius: 15 },
-  { id: '3', x: 84, y: 24, gear: 'M', manualGear: 3, radius: 15 },
-  { id: 'N', x: 84, y: 74, gear: 'N', radius: 22 },
-  { id: '4', x: 84, y: 124, gear: 'M', manualGear: 4, radius: 15 },
-  { id: '5', x: 140, y: 24, gear: 'M', manualGear: 5, radius: 15 },
-  { id: '6', x: 140, y: 124, gear: 'M', manualGear: 6, radius: 15 },
-  { id: 'R', x: 192, y: 124, gear: 'R', radius: 15 },
-];
+function buildHGateLayout(maxGears: number): { width: number; nodes: GateNode[]; railXs: number[]; rX: number } {
+  const cols = maxGears >= 7 ? 4 : 3;
+  const spacing = cols === 4 ? 48 : 56;
+  const startX = 24;
+  const railXs: number[] = [];
+  const nodes: GateNode[] = [];
+  for (let c = 0; c < cols; c++) {
+    const x = startX + c * spacing;
+    railXs.push(x);
+    const topGear = c * 2 + 1;
+    const botGear = c * 2 + 2;
+    if (topGear <= maxGears) {
+      nodes.push({ id: String(topGear) as GateNode['id'], x, y: 24, gear: 'M', manualGear: topGear, radius: 14.5 });
+    }
+    if (botGear <= maxGears) {
+      nodes.push({ id: String(botGear) as GateNode['id'], x, y: 124, gear: 'M', manualGear: botGear, radius: 14.5 });
+    }
+  }
+  const midX = railXs[1] ?? startX;
+  nodes.push({ id: 'N', x: midX, y: 74, gear: 'N', radius: 21 });
+  const rX = railXs[railXs.length - 1] + spacing;
+  nodes.push({ id: 'R', x: rX, y: 124, gear: 'R', radius: 14.5 });
+  return { width: rX + 26, nodes, railXs, rX };
+}
 
 export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   automatic,
@@ -97,11 +109,13 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   // PART 2B: H-PATTERN MANUAL SHIFTER (automatic === false)
   // =========================================================================
   if (!automatic) {
+    const safeMaxGears = Math.max(5, Math.min(8, maxGears));
+    const layout = buildHGateLayout(safeMaxGears);
     const currentHLabel: GateNode['id'] =
       gear === 'R'
         ? 'R'
         : gear === 'M'
-          ? (String(Math.max(1, Math.min(6, manualGear))) as GateNode['id'])
+          ? (String(Math.max(1, Math.min(safeMaxGears, manualGear))) as GateNode['id'])
           : 'N';
 
     const findNearestGateNode = (clientX: number, clientY: number): GateNode['id'] | null => {
@@ -109,12 +123,12 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       if (!el) return null;
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return null;
-      const gx = ((clientX - rect.left) / rect.width) * H_GATE_WIDTH;
+      const gx = ((clientX - rect.left) / rect.width) * layout.width;
       const gy = ((clientY - rect.top) / rect.height) * H_GATE_HEIGHT;
 
       let bestId: GateNode['id'] | null = null;
       let bestDist = Infinity;
-      for (const node of H_GATE_NODES) {
+      for (const node of layout.nodes) {
         const d = Math.hypot(gx - node.x, gy - node.y);
         if (d < bestDist && d <= 44) {
           bestDist = d;
@@ -161,7 +175,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
 
       const finalHit =
         findNearestGateNode(e.clientX, e.clientY) ?? hoverGateId ?? currentHLabel;
-      const chosen = H_GATE_NODES.find((n) => n.id === finalHit);
+      const chosen = layout.nodes.find((n) => n.id === finalHit);
       if (chosen) {
         if (chosen.gear === 'M') {
           onSelectGear('M', chosen.manualGear ?? 1, `Manual Gear ${chosen.manualGear ?? 1}`);
@@ -183,51 +197,38 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
         {gateOpen && (
           <div
             ref={gateContainerRef}
-            className={`pointer-events-none absolute right-0 bottom-0 z-30 h-[132px] w-[198px] sm:h-[148px] sm:w-[220px] ${textShadowClass}`}
+            className={`pointer-events-none absolute right-0 bottom-0 z-30 h-[132px] sm:h-[148px] ${
+              safeMaxGears >= 7 ? 'w-[228px] sm:w-[254px]' : 'w-[198px] sm:w-[220px]'
+            } ${textShadowClass}`}
           >
             <svg
-              viewBox={`0 0 ${H_GATE_WIDTH} ${H_GATE_HEIGHT}`}
+              viewBox={`0 0 ${layout.width} ${H_GATE_HEIGHT}`}
               className="h-full w-full overflow-visible"
               fill="none"
             >
               {/* H-Pattern Tracks */}
-              <line
-                x1="28"
-                y1="24"
-                x2="28"
-                y2="124"
-                stroke="rgba(255,255,255,0.92)"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
-              <line
-                x1="84"
-                y1="24"
-                x2="84"
-                y2="124"
-                stroke="rgba(255,255,255,0.92)"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
-              <line
-                x1="140"
-                y1="24"
-                x2="140"
-                y2="124"
-                stroke="rgba(255,255,255,0.92)"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
+              {layout.railXs.map((rx) => (
+                <line
+                  key={rx}
+                  x1={rx}
+                  y1="24"
+                  x2={rx}
+                  y2="124"
+                  stroke="rgba(255,255,255,0.92)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+              ))}
               {/* Horizontal Neutral crossbar + Curved R Dog-Leg */}
               <path
-                d="M 28 74 L 174 74 Q 192 74 192 92 L 192 124"
+                d={`M ${layout.railXs[0]} 74 L ${layout.rX - 18} 74 Q ${layout.rX} 74 ${layout.rX} 92 L ${layout.rX} 124`}
                 stroke="rgba(255,255,255,0.92)"
                 strokeWidth="2.4"
                 strokeLinecap="round"
               />
 
               {/* Gear Nodes */}
-              {H_GATE_NODES.map((node) => {
+              {layout.nodes.map((node) => {
                 const isSelected = displaySlot === node.id;
                 const fill = darkButtons
                   ? isSelected

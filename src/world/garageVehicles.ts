@@ -442,8 +442,12 @@ export interface VehicleUpgradeConfig {
   vinyls: VehicleVinylLayer[];
 }
 
-export const DEFAULT_GEAR_RATIOS: readonly number[] = [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.87, 0.72];
-export const DEFAULT_FINAL_DRIVE = 3.27;
+// 2026 BMW M2 CS (G87) ZF 8HP 8-speed M Steptronic factory gear ratios & final drive
+export const DEFAULT_GEAR_RATIOS: readonly number[] = [5.00, 3.20, 2.14, 1.72, 1.31, 1.00, 0.82, 0.64];
+export const DEFAULT_FINAL_DRIVE = 3.15;
+const LEGACY_DEFAULT_GEAR_RATIOS: readonly number[] = [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.87, 0.72];
+const LEGACY_DEFAULT_FINAL_DRIVE = 3.27;
+const REMOVED_GARAGE_CAR_IDS = new Set(['corsa_vela_1992', 'ocean_drive_convertible_1957']);
 export const DEFAULT_TRAVEL_M = 0.22;
 export const DEFAULT_STIFFNESS = 40000;
 export const DEFAULT_STEER_DEG = 33;
@@ -991,7 +995,7 @@ export function resolveRealWorldCarSpecs(input: {
       torqueNm = 650;
       redlineRpm = 7200;
       topSpeedKmh = 302;
-      zeroToHundredSec = 3.7;
+      zeroToHundredSec = 3.8;
       weightKg ||= 1700;
       drivetrain ||= 'RWD';
       aspiration = 'TWIN TURBO';
@@ -1023,11 +1027,11 @@ export function resolveRealWorldCarSpecs(input: {
       vehicleClass = 'T3';
       gears = 6;
     } else {
-      horsepower ||= 255;
-      torqueNm = 235;
+      horsepower ||= 222;
+      torqueNm = 215;
       redlineRpm = 8600;
-      topSpeedKmh = 262;
-      zeroToHundredSec = 5.5;
+      topSpeedKmh = 240;
+      zeroToHundredSec = 6.3;
       weightKg ||= 1270;
       drivetrain ||= 'FWD';
       aspiration = 'NA i-VTEC';
@@ -1194,9 +1198,9 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     isPremium: false,
     torqueNm: 650,
     dragCoeff: 0.34,
-    aspiration: 'TWIN TURBO',
+    aspiration: 'TWIN TURBO 3.0L I6',
     brakeForce: 1400,
-    shiftTimeSec: 0.18,
+    shiftTimeSec: 0.14,
     tyreType: 'SPORT',
     mileageKm: 0.0,
     physics: {
@@ -1205,12 +1209,19 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       horsepower: 523,
       weightKg: 1700,
       topSpeedKmh: 302,
-      zeroToHundredSec: 3.7,
+      zeroToHundredSec: 3.8,
       redlineRpm: 7200,
       idleRpm: 780,
       drivetrain: 'RWD',
       maxSteerDeg: DEFAULT_STEER_DEG,
       gears: 8,
+      gearRatios: [5.00, 3.20, 2.14, 1.72, 1.31, 1.00, 0.82, 0.64],
+      finalDrive: 3.15,
+      weightDistributionFront: 0.529,
+      tireRadiusM: 0.339,
+      peakTorqueRpm: 4250,
+      peakPowerRpm: 6250,
+      frontalAreaM2: 2.24,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
@@ -1240,7 +1251,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     modelUrl: HONDA_CIVIC_TYPE_R_MODEL_URL,
     priceCash: 0,
     priceCoins: 0,
-    horsepower: 255,
+    horsepower: 222,
     weightKg: 1270,
     drivetrain: 'FWD',
     origin: 'JAPAN',
@@ -1248,9 +1259,9 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     vehicleClass: 'T2',
     isNew: true,
     isPremium: false,
-    torqueNm: 235,
-    dragCoeff: 0.32,
-    aspiration: 'NA i-VTEC',
+    torqueNm: 215,
+    dragCoeff: 0.31,
+    aspiration: 'NA 2.0L i-VTEC',
     brakeForce: 1350,
     shiftTimeSec: 0.16,
     tyreType: 'SPORT',
@@ -1258,15 +1269,22 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     physics: {
       engineProfile: 'honda_k20a_i4',
       audioClips: ENGINE_SOUND_PACKS.honda_k20a_i4.clips,
-      horsepower: 255,
+      horsepower: 222,
       weightKg: 1270,
-      topSpeedKmh: 262,
-      zeroToHundredSec: 5.5,
+      topSpeedKmh: 240,
+      zeroToHundredSec: 6.3,
       redlineRpm: 8600,
       idleRpm: 880,
       drivetrain: 'FWD',
       maxSteerDeg: DEFAULT_STEER_DEG,
       gears: 6,
+      gearRatios: [3.266, 2.130, 1.517, 1.147, 0.921, 0.738, 0.738, 0.738],
+      finalDrive: 5.062,
+      weightDistributionFront: 0.59,
+      tireRadiusM: 0.319,
+      peakTorqueRpm: 6100,
+      peakPowerRpm: 8000,
+      frontalAreaM2: 2.18,
     },
     capabilities: {
       hasSteerableFrontWheels: true,
@@ -1285,118 +1303,6 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasCruiseControl: true,
       hasTractionControl: true,
       hasOpeningDoors: true,
-      hasOpeningHood: false,
-      hasOpeningTrunk: false,
-    },
-  },
-  {
-    id: 'corsa_vela_1992',
-    name: 'Corsa Vela (1992)',
-    brand: 'Corsa Motors',
-    modelUrl: '/miami/models/car-concept.glb',
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 340,
-    weightKg: 1380,
-    drivetrain: 'RWD',
-    origin: 'USA',
-    bodyType: 'SPORT',
-    vehicleClass: 'S',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 450,
-    dragCoeff: 0.31,
-    aspiration: 'NA 5.0L V8',
-    brakeForce: 1450,
-    shiftTimeSec: 0.17,
-    tyreType: 'SPORT',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'american_v8_muscle',
-      audioClips: ENGINE_SOUND_PACKS.american_v8_muscle.clips,
-      horsepower: 340,
-      weightKg: 1380,
-      topSpeedKmh: 268,
-      zeroToHundredSec: 4.9,
-      redlineRpm: 7200,
-      idleRpm: 760,
-      drivetrain: 'RWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 6,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: true,
-      hasHazardLights: true,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: true,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasOpeningDoors: false,
-      hasOpeningHood: false,
-      hasOpeningTrunk: false,
-    },
-  },
-  {
-    id: 'ocean_drive_convertible_1957',
-    name: 'Coastal Convertible (1957)',
-    brand: 'Ocean Drive',
-    modelUrl: '/ocean-drive/models/convertible.glb',
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 245,
-    weightKg: 1620,
-    drivetrain: 'RWD',
-    origin: 'USA',
-    bodyType: 'SPORT',
-    vehicleClass: 'T2',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 445,
-    dragCoeff: 0.41,
-    aspiration: 'NA CRUISER V8',
-    brakeForce: 1250,
-    shiftTimeSec: 0.24,
-    tyreType: 'TOURING',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'american_v8_muscle',
-      audioClips: ENGINE_SOUND_PACKS.american_v8_muscle.clips,
-      horsepower: 245,
-      weightKg: 1620,
-      topSpeedKmh: 205,
-      zeroToHundredSec: 7.4,
-      redlineRpm: 5800,
-      idleRpm: 680,
-      drivetrain: 'RWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 4,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: true,
-      hasHazardLights: true,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: true,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasOpeningDoors: false,
       hasOpeningHood: false,
       hasOpeningTrunk: false,
     },
@@ -1466,7 +1372,12 @@ function hydrateState(): void {
       ? parsed.customCars
           .filter(
             (c): c is GarageVehicleSpec =>
-              Boolean(c && typeof c.id === 'string' && typeof c.modelUrl === 'string'),
+              Boolean(
+                c &&
+                  typeof c.id === 'string' &&
+                  typeof c.modelUrl === 'string' &&
+                  !REMOVED_GARAGE_CAR_IDS.has(c.id),
+              ),
           )
           .map((c) => applySoundProfileToSpec(c))
       : [];
@@ -1478,16 +1389,20 @@ function hydrateState(): void {
       ...UPLOADED_GARAGE_CARS.map((c) => c.id),
       ...customCars.map((c) => c.id),
     ]);
+    const rawOwnedCount = Array.isArray(parsed.ownedIds) ? parsed.ownedIds.length : 0;
     const ownedIds = Array.isArray(parsed.ownedIds)
       ? parsed.ownedIds.filter((id) => validIds.has(id))
       : [];
+    const builtInIdSet = new Set(UPLOADED_GARAGE_CARS.map((c) => c.id));
     const prevSeeded = new Set(
       Array.isArray(parsed.seededBuiltInIds)
-        ? parsed.seededBuiltInIds.filter((id): id is string => typeof id === 'string')
+        ? parsed.seededBuiltInIds.filter(
+            (id): id is string => typeof id === 'string' && builtInIdSet.has(id),
+          )
         : UPLOADED_GARAGE_CARS.map((c) => c.id),
     );
     const mergedOwned = [...ownedIds];
-    let seededUpdated = !Array.isArray(parsed.seededBuiltInIds);
+    let seededUpdated = !Array.isArray(parsed.seededBuiltInIds) || ownedIds.length !== rawOwnedCount;
     for (const builtIn of UPLOADED_GARAGE_CARS) {
       if (!prevSeeded.has(builtIn.id)) {
         prevSeeded.add(builtIn.id);
@@ -1524,8 +1439,8 @@ function hydrateState(): void {
       customCars,
       upgradeOverrides,
     };
-    if (seededUpdated) {
-      persistState();
+    if (seededUpdated || selectedOwnedId !== parsed.selectedOwnedId) {
+      persistState(true);
     }
   } catch {
     // Ignore storage access failures cleanly
@@ -1807,8 +1722,14 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     engineHeightMm: 0,
     gearCount: car.physics.gears ?? 8,
     shiftTimeSec: car.shiftTimeSec ?? 0.18,
-    finalDrive: DEFAULT_FINAL_DRIVE,
-    gearRatios: [...DEFAULT_GEAR_RATIOS],
+    finalDrive: car.physics.finalDrive ?? DEFAULT_FINAL_DRIVE,
+    gearRatios: Array.from({ length: 8 }, (_, i) => {
+      const src = car.physics.gearRatios;
+      if (src && src.length > 0) {
+        return src[i] ?? src[src.length - 1];
+      }
+      return DEFAULT_GEAR_RATIOS[i];
+    }),
     brakeForce: car.brakeForce ?? 1400,
     suspensionTravelFront: DEFAULT_TRAVEL_M,
     suspensionTravelRear: DEFAULT_TRAVEL_M,
@@ -1820,7 +1741,7 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     offsetRear: 0,
     steeringMaxAngle: car.physics.maxSteerDeg ?? DEFAULT_STEER_DEG,
     showSuspensionStruts: true,
-    cogLongitudinal: 0.52,
+    cogLongitudinal: car.physics.weightDistributionFront ?? 0.52,
     cogHeight: 0.42,
     tyreCompound: car.tyreType ?? 'SPORT',
     exteriorFinish: 'Original',
@@ -1839,13 +1760,30 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
   };
 }
 
+function isLegacyDefaultGearRatios(ratios: readonly number[]): boolean {
+  if (ratios.length !== 8) return false;
+  for (let i = 0; i < 8; i++) {
+    if (Math.abs(ratios[i] - LEGACY_DEFAULT_GEAR_RATIOS[i]) > 0.005) return false;
+  }
+  return true;
+}
+
 export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
   hydrateState();
   const defaults = createDefaultVehicleUpgradeConfig(car);
   const saved = state.upgradeOverrides?.[car.id] ?? {};
-  const savedRatios = Array.isArray(saved.gearRatios) && saved.gearRatios.length === 8
-    ? saved.gearRatios.map((r, i) => (typeof r === 'number' && Number.isFinite(r) ? r : defaults.gearRatios[i]))
-    : defaults.gearRatios;
+  const rawSavedRatios =
+    Array.isArray(saved.gearRatios) && saved.gearRatios.length === 8
+      ? saved.gearRatios.map((r, i) => (typeof r === 'number' && Number.isFinite(r) ? r : defaults.gearRatios[i]))
+      : null;
+  const usingLegacyRatios = rawSavedRatios ? isLegacyDefaultGearRatios(rawSavedRatios) : false;
+  const savedRatios = rawSavedRatios && !usingLegacyRatios ? rawSavedRatios : defaults.gearRatios;
+  const savedFinalDrive =
+    typeof saved.finalDrive === 'number' &&
+    Number.isFinite(saved.finalDrive) &&
+    !(usingLegacyRatios && Math.abs(saved.finalDrive - LEGACY_DEFAULT_FINAL_DRIVE) < 0.005)
+      ? clampNum(saved.finalDrive, 2.2, 6.5)
+      : defaults.finalDrive;
   const savedVinyls = Array.isArray(saved.vinyls)
     ? saved.vinyls
         .filter((v): v is VehicleVinylLayer => Boolean(v && typeof v.id === 'string' && typeof v.shapeId === 'string'))
@@ -1856,6 +1794,7 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
   return {
     ...defaults,
     ...saved,
+    finalDrive: savedFinalDrive,
     engineId:
       typeof saved.engineId === 'string' &&
       (saved.engineId === 'stock' || ENGINE_SWAP_CATALOG.some((e) => e.id === saved.engineId))

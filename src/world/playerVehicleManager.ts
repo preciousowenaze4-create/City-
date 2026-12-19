@@ -214,6 +214,9 @@ export interface ChassisDynamicsInput {
   chassisBounceY: number;
   idleVibration: number;
   shockOffsets: [number, number, number, number];
+  wheelGrounded?: [boolean, boolean, boolean, boolean];
+  airHeightM?: number;
+  isFlipped?: boolean;
 }
 
 export const VEHICLE_WORLD_SCALE = 1.24;
@@ -261,6 +264,8 @@ export interface PlayerVehicleInstance {
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
   setDamageVisual: (damage01: number) => void;
+  applyImpactDeformation: (localPoint: THREE.Vector3, localDir: THREE.Vector3, intensity01: number) => void;
+  resetDeformation: () => void;
   applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => void;
   applyDynamics: (input: ChassisDynamicsInput) => void;
   updateAnimation: (dt: number) => void;
@@ -4062,6 +4067,7 @@ export async function createPlayerVehicleInstance(
     }
   });
 
+  let aoEnabledState = true;
   let allowVfxState = true;
   let showHeadlightBeamsState = true;
   let showFineDetailsState = true;
@@ -4072,6 +4078,7 @@ export async function createPlayerVehicleInstance(
     showHeadlightBeams: boolean;
     allowVfx: boolean;
   }) => {
+    aoEnabledState = opts.ambientOcclusion;
     aoShadowMesh.visible = opts.ambientOcclusion;
     allowVfxState = opts.allowVfx;
     showHeadlightBeamsState = opts.showHeadlightBeams;
@@ -4161,6 +4168,179 @@ export async function createPlayerVehicleInstance(
   let lastCharFactor = 1;
   const liveShockOffsets: [number, number, number, number] = [0, 0, 0, 0];
 
+  // Real-time soft-body sheet-metal vertex deformation (lazily cloned on first impact to keep mobile RAM low)
+  interface DeformableMeshEntry {
+    mesh: THREE.Mesh;
+    origPositions: Float32Array;
+    origNormals: Float32Array | null;
+    rootToMesh: THREE.Matrix4;
+    dirToMesh: THREE.Matrix3;
+    invScale: number;
+    dirty: boolean;
+  }
+  let deformEntries: DeformableMeshEntry[] | null = null;
+  const clonedDeformGeos: THREE.BufferGeometry[] = [];
+  const _defInvMesh = new THREE.Matrix4();
+  const _defPt = new THREE.Vector3();
+  const _defDir = new THREE.Vector3();
+  const _defScale = new THREE.Vector3();
+  const wheelNodeSet = new Set<THREE.Object3D>();
+  for (const w of [wheels.fl, wheels.fr, wheels.rl, wheels.rr]) {
+    if (!w || w.isBoneRig) continue;
+    w.steerPivot.traverse((o) => wheelNodeSet.add(o));
+  }
+
+  const ensureDeformEntries = (): DeformableMeshEntry[] => {
+    if (deformEntries) return deformEntries;
+    deformEntries = [];
+    root.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const skipPattern = /wheel|tire|tyre|rim|brake|disc|rotor|caliper|shadow|ao_|flame|glow|strut|spring|shock|exhaust_fx/i;
+    model.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      if (wheelNodeSet.has(mesh)) return;
+      if (hasAncestorNamed(mesh, skipPattern, 3)) return;
+      const posAttr = mesh.geometry.getAttribute('position');
+      if (!posAttr || posAttr.count < 8) return;
+      // Clone geometry once so cached GLTF buffer & other clones are never mutated
+      const clonedGeo = mesh.geometry.clone();
+      mesh.geometry = clonedGeo;
+      clonedDeformGeos.push(clonedGeo);
+      const pos = clonedGeo.getAttribute('position') as THREE.BufferAttribute;
+      const origPositions = new Float32Array(pos.array as Float32Array);
+      const normAttr = clonedGeo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      const origNormals = normAttr ? new Float32Array(normAttr.array as Float32Array) : null;
+
+      _defInvMesh.copy(mesh.matrixWorld).invert();
+      // rootToMesh converts a point from chassisGroup/root rest-pose into mesh local space
+      const rootToMesh = new THREE.Matrix4().multiplyMatrices(_defInvMesh, root.matrixWorld);
+      const meshToRoot = new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld);
+      _defScale.setFromMatrixScale(meshToRoot);
+      const avgScale = Math.max(1e-4, (Math.abs(_defScale.x) + Math.abs(_defScale.y) + Math.abs(_defScale.z)) / 3);
+      const dirToMesh = new THREE.Matrix3().setFromMatrix4(rootToMesh);
+      deformEntries!.push({
+        mesh,
+        origPositions,
+        origNormals,
+        rootToMesh,
+        dirToMesh,
+        invScale: 1 / avgScale,
+        dirty: false,
+      });
+    });
+    return deformEntries;
+  };
+
+  const applyImpactDeformation = (
+    localPoint: THREE.Vector3,
+    localDir: THREE.Vector3,
+    intensity01: number,
+  ) => {
+    const intensity = Math.min(1, Math.max(0.08, intensity01));
+    const entries = ensureDeformEntries();
+    if (entries.length === 0) return;
+
+    const dirLen = localDir.length();
+    if (dirLen < 1e-4) return;
+    const radiusRoot = 0.58 + intensity * 0.92;
+    const stepDepthRoot = 0.06 + intensity * 0.22;
+    const maxDepthRoot = 0.36;
+
+    for (let e = 0; e < entries.length; e++) {
+      const entry = entries[e];
+      const pos = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      if (!pos) continue;
+      _defPt.copy(localPoint).applyMatrix4(entry.rootToMesh);
+      _defDir.copy(localDir).divideScalar(dirLen).applyMatrix3(entry.dirToMesh);
+      const ldLen = _defDir.length();
+      if (ldLen < 1e-5) continue;
+      _defDir.divideScalar(ldLen);
+
+      const radius = radiusRoot * entry.invScale;
+      const radiusSq = radius * radius;
+      const stepDepth = stepDepthRoot * entry.invScale;
+      const maxDepth = maxDepthRoot * entry.invScale;
+      const maxDepthSq = maxDepth * maxDepth;
+      const arr = pos.array as Float32Array;
+      const orig = entry.origPositions;
+      const px = _defPt.x;
+      const py = _defPt.y;
+      const pz = _defPt.z;
+      const dx = _defDir.x;
+      const dy = _defDir.y;
+      const dz = _defDir.z;
+      let movedAny = false;
+
+      for (let i = 0; i < arr.length; i += 3) {
+        const vx = arr[i];
+        const vy = arr[i + 1];
+        const vz = arr[i + 2];
+        const rx = vx - px;
+        const ry = vy - py;
+        const rz = vz - pz;
+        const distSq = rx * rx + ry * ry + rz * rz;
+        if (distSq >= radiusSq) continue;
+        const dist = Math.sqrt(distSq);
+        const u = 1 - dist / radius;
+        const falloff = u * u * (3 - 2 * u);
+        // Subtle deterministic sheet-metal crease crinkle based on original vertex coords
+        const ox = orig[i];
+        const oy = orig[i + 1];
+        const oz = orig[i + 2];
+        const crinkle = 0.84 + 0.16 * Math.sin(ox * 17.3 + oy * 23.1 + oz * 19.7);
+        const push = stepDepth * falloff * crinkle;
+
+        let nx = vx + dx * push;
+        let ny = vy + dy * push;
+        let nz = vz + dz * push;
+        const tx = nx - ox;
+        const ty = ny - oy;
+        const tz = nz - oz;
+        const totalSq = tx * tx + ty * ty + tz * tz;
+        if (totalSq > maxDepthSq) {
+          const s = maxDepth / Math.sqrt(totalSq);
+          nx = ox + tx * s;
+          ny = oy + ty * s;
+          nz = oz + tz * s;
+        }
+        arr[i] = nx;
+        arr[i + 1] = ny;
+        arr[i + 2] = nz;
+        movedAny = true;
+      }
+
+      if (movedAny) {
+        pos.needsUpdate = true;
+        entry.mesh.geometry.computeVertexNormals();
+        entry.dirty = true;
+      }
+    }
+  };
+
+  const resetDeformation = () => {
+    if (!deformEntries) return;
+    for (let e = 0; e < deformEntries.length; e++) {
+      const entry = deformEntries[e];
+      if (!entry.dirty) continue;
+      const pos = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      if (pos) {
+        (pos.array as Float32Array).set(entry.origPositions);
+        pos.needsUpdate = true;
+      }
+      if (entry.origNormals) {
+        const norm = entry.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+        if (norm) {
+          (norm.array as Float32Array).set(entry.origNormals);
+          norm.needsUpdate = true;
+        }
+      } else {
+        entry.mesh.geometry.computeVertexNormals();
+      }
+      entry.dirty = false;
+    }
+  };
+
   const applyDynamics = (input: ChassisDynamicsInput) => {
     const {
       steerRad,
@@ -4171,7 +4351,19 @@ export async function createPlayerVehicleInstance(
       chassisBounceY,
       idleVibration,
       shockOffsets,
+      wheelGrounded,
+      airHeightM = 0,
+      isFlipped = false,
     } = input;
+
+    if (aoEnabledState) {
+      if (isFlipped || airHeightM > 2.8) {
+        aoShadowMesh.visible = false;
+      } else {
+        aoShadowMesh.visible = true;
+        aoMat.opacity = 0.78 * Math.max(0, 1 - Math.max(0, airHeightM) / 2.8);
+      }
+    }
 
     const rideOffset = tuningController.getRideHeightOffset();
     const wheelAvgDelta = tuningController.getWheelRadiusAvgDelta();
@@ -4225,10 +4417,15 @@ export async function createPlayerVehicleInstance(
         camberGroundLift +
         cornerRadiusDiff +
         restOffset;
-      // Never let travel clamping push a bone-rigged tire below the contact surface
+      const isGrounded = wheelGrounded ? wheelGrounded[i] !== false : true;
+      const maxDroop = Math.min(0.24, Math.max(0.10, corner.travelM * 1.05));
+      // When grounded, never let travel clamping push a bone-rigged tire below the contact surface;
+      // when airborne, let the tire droop naturally without stretching down toward distant ground.
       const minContactBoneShock =
         terrainDeltaY - cornerChassisY + camberGroundLift + cornerRadiusDiff + restOffset;
-      const shock = Math.max(rawBoneShock, minContactBoneShock);
+      const shock = isGrounded
+        ? Math.max(rawBoneShock, minContactBoneShock)
+        : Math.max(-maxDroop, Math.min(maxDroop, rawBoneShock));
       liveShockOffsets[i] = shock - rideOffset;
 
       const isFront = unit.label === 'fl' || unit.label === 'fr';
@@ -4274,9 +4471,12 @@ export async function createPlayerVehicleInstance(
       } else {
         // Non-bone wheels are parented directly to `root` (NOT `chassisGroup`), so they must NOT
         // subtract chassis pitch/roll/bounce — only follow terrain, camber, wheel radius, and rest offset.
+        const clampedTerrainDelta = isGrounded
+          ? terrainDeltaY
+          : Math.max(-maxDroop, Math.min(maxDroop, terrainDeltaY));
         unit.steerPivot.position.x = unit.basePos.x + lateralShift;
         unit.steerPivot.position.y =
-          unit.basePos.y + terrainDeltaY + camberGroundLift + cornerRadiusDelta + restOffset;
+          unit.basePos.y + clampedTerrainDelta + camberGroundLift + cornerRadiusDelta + restOffset;
         unit.steerPivot.rotation.set(
           0,
           isFront ? -steerRad : 0,
@@ -4319,6 +4519,9 @@ export async function createPlayerVehicleInstance(
     },
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
+      if (d <= 0.001) {
+        resetDeformation();
+      }
       if (hoodBone && hoodBaseQuat) {
         _qDelta.setFromAxisAngle(hoodLocalAxis, d * hoodAngleSign * (d >= 0.99 ? 0.24 : 0.08));
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
@@ -4330,6 +4533,8 @@ export async function createPlayerVehicleInstance(
         lastAppliedUpgrade?.exteriorPaintHex ?? '',
       );
     },
+    applyImpactDeformation,
+    resetDeformation,
     applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => {
       lastAppliedUpgrade = upgrade;
       tuningController.applyUpgrade(upgrade);
@@ -4371,6 +4576,15 @@ export async function createPlayerVehicleInstance(
       aoMat.dispose();
       aoTex.dispose();
       exhaustRig.dispose();
+      for (const g of clonedDeformGeos) {
+        try {
+          g.dispose();
+        } catch {
+          // Ignore
+        }
+      }
+      clonedDeformGeos.length = 0;
+      deformEntries = null;
       disposeObjectTree(root);
     },
   };
