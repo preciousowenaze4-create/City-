@@ -1401,6 +1401,180 @@ export class OpenWorldEngine {
     this.showroomTuning?.applyPaintFast(opts);
   }
 
+  public setShowroomOrbitEnabled(enabled: boolean): void {
+    this.controls.enabled = enabled;
+  }
+
+  public raycastShowroomCarBody(
+    clientX: number,
+    clientY: number,
+  ): {
+    side: 'side_both' | 'top' | 'front' | 'rear';
+    x: number;
+    y: number;
+    screenX: number;
+    screenY: number;
+  } | null {
+    const tuning = this.showroomTuning;
+    if (!tuning || !this.showroomGroup) return null;
+    const paintMeshes = tuning.getPaintMeshes();
+    if (!paintMeshes.length) return null;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, this.camera);
+    const hits = raycaster.intersectObjects(paintMeshes, false);
+    if (!hits.length) return null;
+
+    const hit = hits[0];
+    const hitMesh = hit.object as THREE.Mesh;
+    const { min, size } = tuning.getBodyBoundsLocal();
+    const safeSizeX = Math.max(0.01, size.x);
+    const safeSizeY = Math.max(0.01, size.y);
+    const safeSizeZ = Math.max(0.01, size.z);
+
+    // Transform hit point & normal into exact mesh-local shader space (matching vDecalPos / vDecalNormal)
+    const pLocal = hitMesh.worldToLocal(hit.point.clone());
+    const pNormX = Math.max(0, Math.min(1, (pLocal.x - min.x) / safeSizeX));
+    const pNormY = Math.max(0, Math.min(1, (pLocal.y - min.y) / safeSizeY));
+    const pNormZ = Math.max(0, Math.min(1, (pLocal.z - min.z) / safeSizeZ));
+
+    const nDir = hit.face ? hit.face.normal.clone().normalize() : new THREE.Vector3(1, 0, 0);
+    const absX = Math.abs(nDir.x);
+    const absY = Math.abs(nDir.y);
+    const absZ = Math.abs(nDir.z);
+
+    let side: 'side_both' | 'top' | 'front' | 'rear';
+    let uLocal: number;
+    let vLocal: number;
+
+    if (absX >= absY && absX >= absZ) {
+      side = 'side_both';
+      uLocal = nDir.x >= 0 ? 1 - pNormZ : pNormZ;
+      vLocal = pNormY;
+    } else if (nDir.y >= absZ) {
+      side = 'top';
+      uLocal = 1 - pNormX;
+      vLocal = pNormZ;
+    } else if (nDir.z >= 0) {
+      side = 'front';
+      uLocal = 1 - pNormX;
+      vLocal = pNormY;
+    } else {
+      side = 'rear';
+      uLocal = pNormX;
+      vLocal = pNormY;
+    }
+
+    const clampCoord = (v: number) => Math.max(-0.95, Math.min(0.95, Number(((v - 0.5) * 2).toFixed(3))));
+    return {
+      side,
+      x: clampCoord(uLocal),
+      y: clampCoord(vLocal),
+      screenX: clientX,
+      screenY: clientY,
+    };
+  }
+
+  public projectShowroomDecalToScreen(layer: {
+    side: 'side_both' | 'top' | 'front' | 'rear';
+    x: number;
+    y: number;
+  }): { x: number; y: number; visible: boolean } | null {
+    const tuning = this.showroomTuning;
+    if (!tuning || !this.showroomGroup) return null;
+    const paintMeshes = tuning.getPaintMeshes();
+    if (!paintMeshes.length) return null;
+
+    // Pick largest paint mesh as stable reference frame matching decalBounds
+    let refMesh = paintMeshes[0];
+    let bestSpan = 0;
+    for (let i = 0; i < paintMeshes.length; i++) {
+      const m = paintMeshes[i];
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox;
+      if (!bb) continue;
+      const span = bb.max.distanceToSquared(bb.min);
+      if (span > bestSpan) {
+        bestSpan = span;
+        refMesh = m;
+      }
+    }
+
+    const { min, size } = tuning.getBodyBoundsLocal();
+    const uLocal = Math.max(0.02, Math.min(0.98, layer.x * 0.5 + 0.5));
+    const vLocal = Math.max(0.02, Math.min(0.98, layer.y * 0.5 + 0.5));
+
+    const camLocal = refMesh.worldToLocal(this.camera.position.clone());
+    const midX = min.x + size.x * 0.5;
+    const midY = min.y + size.y * 0.5;
+    const midZ = min.z + size.z * 0.5;
+
+    const pSurfaceLocal = new THREE.Vector3(midX, midY, midZ);
+    const rayStartLocal = new THREE.Vector3(midX, midY, midZ);
+    const rayEndLocal = new THREE.Vector3(midX, midY, midZ);
+
+    if (layer.side === 'side_both') {
+      const rightSide = camLocal.x >= midX;
+      const pNormZ = rightSide ? 1 - uLocal : uLocal;
+      const py = min.y + vLocal * size.y;
+      const pz = min.z + pNormZ * size.z;
+      pSurfaceLocal.set(rightSide ? min.x + size.x : min.x, py, pz);
+      rayStartLocal.set(rightSide ? min.x + size.x + 1.2 : min.x - 1.2, py, pz);
+      rayEndLocal.set(midX, py, pz);
+    } else if (layer.side === 'top') {
+      const px = min.x + (1 - uLocal) * size.x;
+      const pz = min.z + vLocal * size.z;
+      pSurfaceLocal.set(px, min.y + size.y, pz);
+      rayStartLocal.set(px, min.y + size.y + 1.2, pz);
+      rayEndLocal.set(px, min.y, pz);
+    } else if (layer.side === 'front') {
+      const px = min.x + (1 - uLocal) * size.x;
+      const py = min.y + vLocal * size.y;
+      pSurfaceLocal.set(px, py, min.z + size.z);
+      rayStartLocal.set(px, py, min.z + size.z + 1.2);
+      rayEndLocal.set(px, py, midZ);
+    } else {
+      const px = min.x + uLocal * size.x;
+      const py = min.y + vLocal * size.y;
+      pSurfaceLocal.set(px, py, min.z);
+      rayStartLocal.set(px, py, min.z - 1.2);
+      rayEndLocal.set(px, py, midZ);
+    }
+
+    refMesh.updateWorldMatrix(true, false);
+    let worldPoint = refMesh.localToWorld(pSurfaceLocal.clone());
+    const worldStart = refMesh.localToWorld(rayStartLocal.clone());
+    const worldEnd = refMesh.localToWorld(rayEndLocal.clone());
+    const dir = worldEnd.sub(worldStart).normalize();
+
+    const raycaster = new THREE.Raycaster(worldStart, dir, 0.05, 5.0);
+    const hits = raycaster.intersectObjects(paintMeshes, false);
+    if (hits.length > 0) {
+      worldPoint = hits[0].point;
+    }
+
+    const projected = worldPoint.clone().project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const sx = rect.left + (projected.x * 0.5 + 0.5) * rect.width;
+    const sy = rect.top + (-projected.y * 0.5 + 0.5) * rect.height;
+    const visible =
+      projected.z >= -1 &&
+      projected.z <= 1 &&
+      sx >= rect.left - 40 &&
+      sx <= rect.right + 40 &&
+      sy >= rect.top - 40 &&
+      sy <= rect.bottom + 40;
+
+    return { x: sx, y: sy, visible };
+  }
+
   public triggerShowroomEquipRev(opts?: {
     engineSwapped?: boolean;
     exhaustUpgraded?: boolean;

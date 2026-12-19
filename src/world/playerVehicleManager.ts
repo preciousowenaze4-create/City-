@@ -15,7 +15,9 @@ import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import {
   buildCustom3DWheelGroup,
   getCompoundTireTextures,
+  getSharedTireSidewallTextGeometry,
   getWheelSpecById,
+  renderTireSidewallTextCanvas,
   type Custom3DWheelHandle,
 } from './wheelCatalog';
 import { inspectModelCapabilities, type VehicleCapabilities } from './vehicleCapabilities';
@@ -2177,6 +2179,8 @@ export interface VehicleTuningController {
   getCornerTuning: (
     label: 'fl' | 'fr' | 'rl' | 'rr',
   ) => { camberDeg: number; offsetM: number; travelM: number; stiffness: number };
+  getBodyBoundsLocal: () => { min: THREE.Vector3; size: THREE.Vector3 };
+  getPaintMeshes: () => THREE.Mesh[];
   applyFinish: (finish: string, charFactor?: number, customHex?: string) => void;
   dispose: () => void;
 }
@@ -3009,6 +3013,7 @@ export function createVehicleTuningController(params: {
     baseRadius: number;
     baseWidth: number;
     handle: Custom3DWheelHandle | null;
+    sidewallTextMesh: THREE.Mesh;
   }
 
   const detectedWheelMeshes: Array<{
@@ -3245,6 +3250,44 @@ export function createVehicleTuningController(params: {
     injectTireTreadShader(tMat, false, false, matHookIdx++);
   }
 
+  // Shared lazy tire sidewall lettering canvas/texture (allocated only when user writes text)
+  let sidewallCanvas: HTMLCanvasElement | null = null;
+  let sidewallTexture: THREE.CanvasTexture | null = null;
+  const sidewallTextMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const ensureSidewallTexture = () => {
+    if (sidewallCanvas && sidewallTexture) return;
+    if (typeof document === 'undefined') return;
+    sidewallCanvas = document.createElement('canvas');
+    sidewallCanvas.width = 512;
+    sidewallCanvas.height = 512;
+    sidewallTexture = new THREE.CanvasTexture(sidewallCanvas);
+    sidewallTexture.colorSpace = THREE.SRGBColorSpace;
+    sidewallTexture.anisotropy = 4;
+    sidewallTextMat.map = sidewallTexture;
+    sidewallTextMat.needsUpdate = true;
+  };
+  const sidewallRingGeo = getSharedTireSidewallTextGeometry();
+
+  // Collect exact paint meshes using exteriorPaintMats so raycast & decal projection match shader space 1:1
+  const paintMatSet = new Set<THREE.Material>(exteriorPaintMats.map((e) => e.mat));
+  const paintMeshes: THREE.Mesh[] = [];
+  model.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    if (mats.some((mat) => paintMatSet.has(mat))) {
+      paintMeshes.push(m);
+    }
+  });
+
   const cornerMounts: CornerWheelMount[] = [];
   const rootOriginWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(root.matrixWorld);
   for (const key of wheelKeys) {
@@ -3289,6 +3332,12 @@ export function createVehicleTuningController(params: {
     mountGroup.scale.setScalar(localScalePerWorldMeter);
     unit.spinPivot.add(mountGroup);
 
+    const sidewallTextMesh = new THREE.Mesh(sidewallRingGeo, sidewallTextMat);
+    sidewallTextMesh.name = `TireSidewallText_${key}`;
+    sidewallTextMesh.visible = false;
+    sidewallTextMesh.renderOrder = 3;
+    mountGroup.add(sidewallTextMesh);
+
     cornerMounts.push({
       label: key,
       unit,
@@ -3297,6 +3346,7 @@ export function createVehicleTuningController(params: {
       baseRadius,
       baseWidth,
       handle: null,
+      sidewallTextMesh,
     });
   }
 
@@ -3306,6 +3356,7 @@ export function createVehicleTuningController(params: {
   let lastWheelSizeKey = '';
   let lastTyreCompound: TyreCompound | '' = '';
   let lastVinylSignature = '';
+  let lastTireTextSignature = '';
   let lastCharApplied = 1;
   const _softCol = new THREE.Color(0x06b6d4);
   const _midCol = new THREE.Color(0x2563eb);
@@ -3575,18 +3626,52 @@ export function createVehicleTuningController(params: {
           cm.unit.spinPivot.scale.setScalar(1);
           cm.handle.applyScale(wSize, rSize, wWidth);
           cm.handle.applyTint(wheelHex);
+          // Position curved tire lettering flush on custom 3D wheel's outer rubber sidewall
+          const effR = cm.baseRadius * Math.max(0.74, Math.min(1.30, wSize));
+          const effW = cm.baseWidth * Math.max(0.70, Math.min(1.50, wWidth));
+          cm.sidewallTextMesh.position.set(0, 0, effW * 0.425 + 0.004);
+          cm.sidewallTextMesh.scale.set(effR * 0.99, effR * 0.99, effW * 0.65);
         } else {
-          // Stock wheel visibly reflects tire compound width & sidewall stance (OFFROAD beefier, SEMI-SLICK wider)
+          // Stock wheel visibly reflects tire compound width, sidewall stance & user's WIDTH slider
           const compRadiusMul =
             tyreCompound === 'OFFROAD' ? 1.045 : tyreCompound === 'SEMI-SLICK' ? 0.992 : 1.0;
           const compWidthMul =
             tyreCompound === 'OFFROAD' ? 1.08 : tyreCompound === 'SEMI-SLICK' ? 1.06 : tyreCompound === 'SPORT' ? 1.02 : 1.0;
           cm.unit.spinPivot.scale.set(
-            wSize * compWidthMul,
+            wWidth * compWidthMul,
             wSize * compRadiusMul,
             wSize * compRadiusMul,
           );
+          // MountGroup inherits spinPivot scale, so place at rest-pose half-width + tiny bias
+          cm.sidewallTextMesh.position.set(0, 0, cm.baseWidth * 0.495 + 0.005);
+          cm.sidewallTextMesh.scale.set(cm.baseRadius * 0.99, cm.baseRadius * 0.99, 0.25);
         }
+      }
+    }
+
+    // Real-time Tire Sidewall Lettering ("tire flesh" writing) on all 4 wheels
+    const tireTextClean = (upgrade.tireText || '').trim();
+    const tireTextSig = tireTextClean
+      ? `${tireTextClean}|${upgrade.tireTextFont}|${upgrade.tireTextBold}|${upgrade.tireTextItalic}|${upgrade.tireTextColorHex}|${upgrade.tireTextSize}`
+      : 'empty';
+    if (tireTextSig !== lastTireTextSignature) {
+      lastTireTextSignature = tireTextSig;
+      if (tireTextClean) {
+        ensureSidewallTexture();
+        if (sidewallCanvas && sidewallTexture) {
+          renderTireSidewallTextCanvas(sidewallCanvas, {
+            text: tireTextClean,
+            fontFamily: upgrade.tireTextFont,
+            bold: upgrade.tireTextBold,
+            italic: upgrade.tireTextItalic,
+            colorHex: upgrade.tireTextColorHex,
+            sizeScale: upgrade.tireTextSize,
+          });
+          sidewallTexture.needsUpdate = true;
+        }
+        for (const cm of cornerMounts) cm.sidewallTextMesh.visible = true;
+      } else {
+        for (const cm of cornerMounts) cm.sidewallTextMesh.visible = false;
       }
     }
 
@@ -3680,6 +3765,11 @@ export function createVehicleTuningController(params: {
           : currentUpgrade.suspensionStiffnessRear,
       };
     },
+    getBodyBoundsLocal: () => ({
+      min: paintBoundsMin.clone(),
+      size: paintBoundsSize.clone(),
+    }),
+    getPaintMeshes: () => paintMeshes,
     applyFinish,
     dispose: () => {
       for (const cm of cornerMounts) {
@@ -3688,8 +3778,11 @@ export function createVehicleTuningController(params: {
           cm.handle.dispose();
           cm.handle = null;
         }
+        cm.mountGroup.remove(cm.sidewallTextMesh);
         cm.unit.spinPivot.remove(cm.mountGroup);
       }
+      sidewallTexture?.dispose();
+      sidewallTextMat.dispose();
       chassisGroup.remove(exhaustPipesGroup);
       for (const g of exhaustPipeGeos) g.dispose();
       for (const m of exhaustPipeMats) m.dispose();

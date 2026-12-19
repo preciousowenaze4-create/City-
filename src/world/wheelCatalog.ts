@@ -903,3 +903,135 @@ export function buildCustom3DWheelGroup(
   };
 }
 
+export interface TireSidewallTextOptions {
+  text: string;
+  fontFamily?: 'Arial' | 'Impact' | 'Oswald' | 'Racing' | 'Monospace';
+  bold?: boolean;
+  italic?: boolean;
+  colorHex?: string;
+  sizeScale?: number;
+}
+
+let sharedSidewallRingGeo: THREE.BufferGeometry | null = null;
+
+/**
+ * Curved annular ring matching the rounded black tire sidewall shoulder profile.
+ * Outer radius = 1.0 (normalized), Z rises along the rubber bulge so text hugs the tire
+ * cleanly without clipping or floating at any viewing angle.
+ */
+export function getSharedTireSidewallTextGeometry(): THREE.BufferGeometry {
+  if (sharedSidewallRingGeo) return sharedSidewallRingGeo;
+  const innerR = 0.69;
+  const outerR = 0.945;
+  const geo = new THREE.RingGeometry(innerR, outerR, 64, 2);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const r = Math.hypot(x, y);
+    const t = Math.max(0, Math.min(1, (r - innerR) / (outerR - innerR)));
+    // Slight convex curve matching tire rubber shoulder profile (relative to unit tire half-width)
+    const zCurve = Math.sin(t * Math.PI * 0.85) * 0.032 + 0.014;
+    pos.setZ(i, zCurve);
+    uv.setXY(i, 0.5 + (x / outerR) * 0.495, 0.5 + (y / outerR) * 0.495);
+  }
+  pos.needsUpdate = true;
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  sharedSidewallRingGeo = geo;
+  return geo;
+}
+
+function resolveSidewallFontCss(family?: TireSidewallTextOptions['fontFamily']): string {
+  switch (family) {
+    case 'Impact':
+      return 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif';
+    case 'Oswald':
+      return '"Oswald", "Arial Narrow", sans-serif';
+    case 'Racing':
+      return '"Russo One", "Impact", "Arial Black", sans-serif';
+    case 'Monospace':
+      return '"Courier New", Consolas, monospace';
+    case 'Arial':
+    default:
+      return 'Arial, Helvetica, sans-serif';
+  }
+}
+
+/**
+ * Draws curved racing tire lettering twice around the transparent annular sidewall canvas
+ * (top arc + opposing bottom arc) so text looks authentic on the black rubber sidewall.
+ */
+export function renderTireSidewallTextCanvas(
+  canvas: HTMLCanvasElement,
+  opts: TireSidewallTextOptions,
+): void {
+  const size = 512;
+  if (canvas.width !== size) canvas.width = size;
+  if (canvas.height !== size) canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.clearRect(0, 0, size, size);
+  const raw = (opts.text || '').trim().toUpperCase();
+  if (!raw) return;
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const scale = Math.max(0.65, Math.min(1.35, opts.sizeScale ?? 1));
+  const textRadius = size * 0.415;
+  const basePx = raw.length <= 6 ? 34 : raw.length <= 10 ? 29 : raw.length <= 14 ? 25 : 21;
+  const fontPx = Math.round(basePx * scale);
+  const weight = opts.bold === false ? '600' : '900';
+  const italic = opts.italic ? 'italic ' : '';
+  const fontCss = resolveSidewallFontCss(opts.fontFamily);
+  const fillCol =
+    opts.colorHex && /^#[0-9a-fA-F]{6}$/.test(opts.colorHex) ? opts.colorHex : '#FFFFFF';
+
+  ctx.save();
+  ctx.font = `${italic}${weight} ${fontPx}px ${fontCss}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const drawArcText = (centerAngleRad: number, flipForBottom: boolean) => {
+    const chars = Array.from(raw);
+    const track = Math.max(2, fontPx * 0.14);
+    const widths = chars.map((ch) => Math.max(fontPx * 0.36, ctx.measureText(ch).width + track));
+    const totalArcLen = widths.reduce((a, b) => a + b, 0);
+    const maxArcLen = textRadius * Math.PI * 0.86;
+    const compress = totalArcLen > maxArcLen ? maxArcLen / totalArcLen : 1;
+    const effectiveTotal = totalArcLen * compress;
+    const totalAngle = effectiveTotal / textRadius;
+
+    let cursor = centerAngleRad - totalAngle * 0.5;
+    for (let i = 0; i < chars.length; i++) {
+      const charIdx = flipForBottom ? chars.length - 1 - i : i;
+      const ch = chars[charIdx];
+      const w = widths[charIdx] * compress;
+      const dAngle = w / textRadius;
+      const a = cursor + dAngle * 0.5;
+      cursor += dAngle;
+
+      const x = cx + Math.cos(a) * textRadius;
+      const y = cy + Math.sin(a) * textRadius;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(flipForBottom ? a - Math.PI * 0.5 : a + Math.PI * 0.5);
+      // Thin dark rubber outline for crisp contrast against matte tire flesh
+      ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+      ctx.lineWidth = Math.max(2, fontPx * 0.11);
+      ctx.lineJoin = 'round';
+      ctx.strokeText(ch, 0, 0);
+      ctx.fillStyle = fillCol;
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+    }
+  };
+
+  // Top arc (reads left-to-right at top of tire) + bottom arc (reads right-side-up at bottom)
+  drawArcText(-Math.PI * 0.5, false);
+  drawArcText(Math.PI * 0.5, true);
+  ctx.restore();
+}

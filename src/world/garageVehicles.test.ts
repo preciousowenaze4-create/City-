@@ -109,6 +109,12 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
     rimSizeRear: 1.1,
     wheelWidthFront: 1.24,
     wheelWidthRear: 1.32,
+    tireText: 'NITTO NT555',
+    tireTextFont: 'Impact',
+    tireTextBold: true,
+    tireTextItalic: true,
+    tireTextColorHex: '#FACC15',
+    tireTextSize: 1.15,
     vinyls: [
       {
         id: 'layer_flag_1',
@@ -123,6 +129,8 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
         rotationDeg: 0,
         opacity: 1,
         locked: false,
+        flipX: true,
+        flipY: false,
       },
       {
         id: 'layer_text_1',
@@ -156,8 +164,16 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
   assert.equal(updated.wheelSizeRear, 1.16);
   assert.equal(updated.rimSizeFront, 1.08);
   assert.equal(updated.wheelWidthRear, 1.32);
+  assert.equal(updated.tireText, 'NITTO NT555');
+  assert.equal(updated.tireTextFont, 'Impact');
+  assert.equal(updated.tireTextBold, true);
+  assert.equal(updated.tireTextItalic, true);
+  assert.equal(updated.tireTextColorHex, '#FACC15');
+  assert.equal(updated.tireTextSize, 1.15);
   assert.equal(updated.vinyls.length, 2);
   assert.equal(updated.vinyls[0].scaleX, 2.25);
+  assert.equal(updated.vinyls[0].flipX, true);
+  assert.equal(updated.vinyls[0].flipY, false);
   assert.equal(updated.vinyls[1].text, 'M2 CS SPEC');
   assert.equal(updated.vinyls[1].fontFamily, 'Racing');
   assert.equal(updated.vinyls[1].bold, true);
@@ -172,6 +188,7 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
   assert.equal(afterWheelSizeReset.wheelWidthRear, 1);
   assert.equal(afterWheelSizeReset.wheelStyleId, 'wheel_01');
   assert.equal(afterWheelSizeReset.windowPaintHex, '#0F0013');
+  assert.equal(afterWheelSizeReset.tireText, 'NITTO NT555');
 
   toggleFavoriteVinylShape('flag_ng');
   assert.ok(getGarageInventoryState().favoriteVinylIds.includes('flag_ng'));
@@ -187,6 +204,7 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
   assert.equal(afterReset.wheelPaintHex, '');
   assert.equal(afterReset.caliperPaintHex, '');
   assert.equal(afterReset.wheelStyleId, 'stock');
+  assert.equal(afterReset.tireText, '');
   assert.equal(afterReset.vinyls.length, 0);
 });
 

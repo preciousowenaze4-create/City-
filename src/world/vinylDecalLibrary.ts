@@ -1143,6 +1143,7 @@ export function renderVinylAtlasCanvas(
     ctx.globalAlpha = Math.max(0.05, Math.min(1, layer.opacity ?? 1));
     ctx.translate(cx, cy);
     ctx.rotate(((layer.rotationDeg || 0) * Math.PI) / 180);
+    ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
     ctx.drawImage(offscreen, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
     ctx.restore();
   }

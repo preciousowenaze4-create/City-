@@ -934,6 +934,8 @@ export interface VehicleVinylLayer {
   fontFamily?: DecalFontFamily;
   bold?: boolean;
   italic?: boolean;
+  flipX?: boolean;
+  flipY?: boolean;
 }
 
 export interface VehicleUpgradeConfig {
@@ -978,6 +980,12 @@ export interface VehicleUpgradeConfig {
   wheelWidthRear: number;
   wheelPaintHex: string;
   caliperPaintHex: string;
+  tireText: string;
+  tireTextFont: DecalFontFamily;
+  tireTextBold: boolean;
+  tireTextItalic: boolean;
+  tireTextColorHex: string;
+  tireTextSize: number;
   vinyls: VehicleVinylLayer[];
 }
 
@@ -2432,6 +2440,12 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     wheelWidthRear: 1,
     wheelPaintHex: '',
     caliperPaintHex: '',
+    tireText: '',
+    tireTextFont: 'Arial',
+    tireTextBold: true,
+    tireTextItalic: false,
+    tireTextColorHex: '#FFFFFF',
+    tireTextSize: 1.0,
     vinyls: [],
   };
 }
@@ -2500,6 +2514,21 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
     wheelWidthRear: safeNum(saved.wheelWidthRear, 1, 0.70, 1.50),
     wheelPaintHex: typeof saved.wheelPaintHex === 'string' ? saved.wheelPaintHex : '',
     caliperPaintHex: typeof saved.caliperPaintHex === 'string' ? saved.caliperPaintHex : '',
+    tireText: typeof saved.tireText === 'string' ? saved.tireText.slice(0, 18) : '',
+    tireTextFont:
+      saved.tireTextFont === 'Impact' ||
+      saved.tireTextFont === 'Oswald' ||
+      saved.tireTextFont === 'Racing' ||
+      saved.tireTextFont === 'Monospace'
+        ? saved.tireTextFont
+        : 'Arial',
+    tireTextBold: typeof saved.tireTextBold === 'boolean' ? saved.tireTextBold : true,
+    tireTextItalic: typeof saved.tireTextItalic === 'boolean' ? saved.tireTextItalic : false,
+    tireTextColorHex:
+      typeof saved.tireTextColorHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(saved.tireTextColorHex)
+        ? saved.tireTextColorHex.toUpperCase()
+        : '#FFFFFF',
+    tireTextSize: safeNum(saved.tireTextSize, 1.0, 0.65, 1.35),
     showSuspensionStruts:
       typeof saved.showSuspensionStruts === 'boolean'
         ? saved.showSuspensionStruts
@@ -2877,6 +2906,12 @@ export function resetVehicleUpgradeCategory(
       wheelWidthRear: 1,
       wheelPaintHex: '',
       caliperPaintHex: '',
+      tireText: '',
+      tireTextFont: 'Arial',
+      tireTextBold: true,
+      tireTextItalic: false,
+      tireTextColorHex: '#FFFFFF',
+      tireTextSize: 1.0,
       vinyls: [],
     });
   }
