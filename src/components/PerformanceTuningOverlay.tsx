@@ -23,7 +23,6 @@ import {
   type OtherTuningItemId,
   type VehicleUpgradeConfig,
 } from '../world/garageVehicles';
-import { EngineShapeSvg } from './EngineShapeSvg';
 import {
   getTuningPartArtworkUrl,
   preloadAllTuningPartArtwork,
@@ -636,6 +635,7 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                 ? engineCatalog.map((item) => {
                     const selected = item.id === selectedEngineItem.id;
                     const installed = upgrade.engineId === item.id;
+                    const artUrl = getTuningPartArtworkUrl(item.artKey);
                     return (
                       <button
                         key={item.id}
@@ -648,22 +648,24 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                         }`}
                       >
                         <div className="flex min-h-[34px] sm:min-h-[38px] [@media(max-height:480px)]:min-h-[24px] w-full flex-col items-center justify-center px-1.5 pt-1.5 [@media(max-height:480px)]:pt-1 text-center">
-                          <span className="block font-display text-[10.5px] sm:text-[11.5px] [@media(max-height:480px)]:text-[9px] font-extrabold uppercase leading-tight tracking-wide text-white whitespace-nowrap">
+                          <span className="block max-w-full truncate font-display text-[10.5px] sm:text-[11.5px] [@media(max-height:480px)]:text-[9px] font-extrabold uppercase leading-tight tracking-wide text-white">
                             {item.titleTop}
                           </span>
-                          <span className="block font-display text-[8.5px] sm:text-[9.5px] [@media(max-height:480px)]:text-[7.5px] font-bold uppercase leading-tight tracking-wider text-white/85 whitespace-nowrap">
+                          <span className="block max-w-full truncate font-display text-[8.5px] sm:text-[9.5px] [@media(max-height:480px)]:text-[7.5px] font-bold uppercase leading-tight tracking-wider text-white/85">
                             {item.titleBottom}
                           </span>
                         </div>
 
                         <div className="relative flex min-h-0 flex-1 items-center justify-center px-1.5 pb-3.5 [@media(max-height:480px)]:px-1 [@media(max-height:480px)]:pb-2">
                           <PedestalPlatformSvg selected={selected} />
-                          <EngineShapeSvg
-                            layout={item.layout}
-                            coverHex={item.coverHex}
-                            accentHex={item.accentHex}
-                            selected={selected}
-                          />
+                          {artUrl && (
+                            <img
+                              src={artUrl}
+                              alt={`${item.titleTop} ${item.titleBottom}`}
+                              draggable={false}
+                              className="relative z-10 max-h-full max-w-full object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.82)]"
+                            />
+                          )}
                         </div>
 
                         {installed ? (

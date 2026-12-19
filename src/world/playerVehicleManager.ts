@@ -5,8 +5,6 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   DEFAULT_TRAVEL_M,
-  getEngineUpgradeItemForVehicle,
-  type EngineLayoutShape,
   type EngineSwapId,
   type GarageVehicleSpec,
   type TyreCompound,
@@ -2572,55 +2570,9 @@ export function createVehicleTuningController(params: {
   }
   engineBayGroup.add(turboGroup);
 
-  // Sculpted Electric Drive Unit Rig (for EV Dual / Tri / Quad Motor swaps — ZERO fake pistons!)
-  const evDriveGroup = new THREE.Group();
-  const hvOrangeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.34, metalness: 0.35 }));
-  const evBasePlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.05, 0.48)), darkIronMat);
-  evBasePlate.position.set(0, 0.06, 0);
-  const evInverterBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.09, 0.24)), alloyMat);
-  evInverterBox.position.set(0, 0.16, 0.04);
-  evDriveGroup.add(evBasePlate, evInverterBox);
-  const evMotorDrums: THREE.Mesh[] = [];
-  const drumGeo = trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.22, 18));
-  drumGeo.rotateZ(Math.PI * 0.5);
-  const drumPositions: Array<[number, number, number]> = [
-    [-0.17, 0.11, -0.14],
-    [0.17, 0.11, -0.14],
-    [-0.17, 0.11, 0.18],
-    [0.17, 0.11, 0.18],
-  ];
-  for (let di = 0; di < drumPositions.length; di++) {
-    const drum = new THREE.Mesh(drumGeo, carbonCoverMat);
-    drum.position.set(...drumPositions[di]);
-    evDriveGroup.add(drum);
-    evMotorDrums.push(drum);
-  }
-  for (const sgn of [-1, 1]) {
-    const busBar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 8)), hvOrangeMat);
-    busBar.rotation.x = Math.PI * 0.5;
-    busBar.position.set(sgn * 0.11, 0.20, 0.0);
-    evDriveGroup.add(busBar);
-  }
-  engineBayGroup.add(evDriveGroup);
-
   let lastEngineBayKey = '';
   const syncEngineBayVisuals = (engineId: EngineSwapId, turboTier: number, liftMeters: number) => {
-    const swapMeta = vehicleSpec ? getEngineUpgradeItemForVehicle(vehicleSpec, engineId) : null;
-    const layout: EngineLayoutShape =
-      swapMeta?.layout ??
-      (engineId === 'i4_20_turbo'
-        ? 'I4'
-        : engineId === 'i6_25_twincam'
-          ? 'I6'
-          : engineId === 'v6_30_twinturbo' || engineId === 'v6_38_supercharged'
-            ? 'V6'
-            : engineId === 'v10_50_racing' || engineId === 'v10_52_exotic'
-              ? 'V10'
-              : engineId === 'v12_60_twinturbo'
-                ? 'V12'
-                : 'V8');
-
-    const key = `${engineId}|${layout}|${turboTier}|${liftMeters.toFixed(4)}`;
+    const key = `${engineId}|${turboTier}|${liftMeters.toFixed(4)}`;
     if (key === lastEngineBayKey) return;
     lastEngineBayKey = key;
 
@@ -2635,77 +2587,39 @@ export function createVehicleTuningController(params: {
     if (!swapped) return;
 
     engineBayGroup.position.y = engineBayBaseY + liftMeters * 0.5;
+    const isInline = engineId === 'i4_20_turbo' || engineId === 'i6_25_twincam';
+    vBankGroup.visible = !isInline;
+    inlineGroup.visible = isInline;
 
-    const isEvLayout = layout === 'EV_DUAL' || layout === 'EV_TRI' || layout === 'EV_QUAD';
-    const isInline = layout === 'I4' || layout === 'I6';
-
-    evDriveGroup.visible = isEvLayout;
-    vBankGroup.visible = !isEvLayout && !isInline;
-    inlineGroup.visible = !isEvLayout && isInline;
-    lowerBlock.visible = !isEvLayout;
-    valleyPlate.visible = !isEvLayout;
-    crankPulley.visible = !isEvLayout;
-    altPulley.visible = !isEvLayout;
-    waterPulley.visible = !isEvLayout;
-
-    // Scale block length visibly by exact cylinder count so I4, I6, V6, V8, V10, V12 each have a distinct 3D shape!
-    if (isInline) {
-      inlineGroup.scale.set(1, 1, layout === 'I6' ? 1.24 : 0.78);
-    } else if (!isEvLayout) {
-      const zScale =
-        layout === 'V6' ? 0.74 : layout === 'V8' ? 0.96 : layout === 'V10' ? 1.14 : 1.28;
-      vBankGroup.scale.set(layout === 'V6' ? 0.92 : 1.0, 1, zScale);
-    } else {
-      const motorCount = layout === 'EV_QUAD' ? 4 : layout === 'EV_TRI' ? 3 : 2;
-      for (let di = 0; di < evMotorDrums.length; di++) {
-        evMotorDrums[di].visible = di < motorCount;
-      }
-    }
-
-    hemiBlowerGroup.visible = !isEvLayout && engineId === 'v8_50_hemi' && layout === 'V8';
-    superchargerGroup.visible =
-      !isEvLayout && engineId === 'v6_38_supercharged' && (layout === 'V6' || layout === 'V8');
-    itbGroup.visible =
-      !isEvLayout &&
-      (engineId === 'v10_50_racing' || layout === 'V10');
+    hemiBlowerGroup.visible = engineId === 'v8_50_hemi';
+    superchargerGroup.visible = engineId === 'v6_38_supercharged';
+    itbGroup.visible = engineId === 'v10_50_racing';
     modernPlenumGroup.visible =
-      !isEvLayout &&
-      !hemiBlowerGroup.visible &&
-      !superchargerGroup.visible &&
-      !itbGroup.visible &&
-      (layout === 'V12' || layout === 'V8' || (layout === 'I6' && engineId !== 'i6_25_twincam'));
+      engineId === 'v8_40_biturbo' ||
+      engineId === 'v6_30_twinturbo' ||
+      engineId === 'v10_52_exotic' ||
+      engineId === 'v12_60_twinturbo';
     turboGroup.visible =
-      !isEvLayout &&
-      (turboTier >= 1 ||
-        engineId === 'v8_40_biturbo' ||
-        engineId === 'v12_60_twinturbo' ||
-        /turbo/i.test(swapMeta?.aspiration ?? ''));
+      turboTier >= 1 ||
+      engineId === 'i4_20_turbo' ||
+      engineId === 'v6_30_twinturbo' ||
+      engineId === 'v8_40_biturbo' ||
+      engineId === 'v12_60_twinturbo';
 
-    if (swapMeta?.coverHex) {
-      headCoverMat.color.set(swapMeta.coverHex);
-    } else if (engineId === 'v8_50_hemi') {
+    if (engineId === 'v8_50_hemi') {
       headCoverMat.color.setHex(0xb8380b);
-    } else if (engineId === 'v6_30_twinturbo' || engineId === 'i4_20_turbo') {
-      headCoverMat.color.setHex(0x991b1b);
-    } else if (engineId === 'v10_52_exotic' || engineId === 'v12_60_twinturbo') {
-      headCoverMat.color.setHex(0xb48212);
-    } else if (engineId === 'v8_40_biturbo') {
-      headCoverMat.color.setHex(0x28303d);
-    } else {
-      headCoverMat.color.setHex(0x7c8798);
-    }
-
-    if (swapMeta?.accentHex) {
-      stripeAccentMat.color.set(swapMeta.accentHex);
-    } else if (engineId === 'v8_50_hemi') {
       stripeAccentMat.color.setHex(0xb91c1c);
     } else if (engineId === 'v6_30_twinturbo' || engineId === 'i4_20_turbo') {
+      headCoverMat.color.setHex(0x991b1b);
       stripeAccentMat.color.setHex(0xdc2626);
     } else if (engineId === 'v10_52_exotic' || engineId === 'v12_60_twinturbo') {
+      headCoverMat.color.setHex(0xb48212);
       stripeAccentMat.color.setHex(0xeab308);
     } else if (engineId === 'v8_40_biturbo') {
+      headCoverMat.color.setHex(0x28303d);
       stripeAccentMat.color.setHex(0xd94e14);
     } else {
+      headCoverMat.color.setHex(0x7c8798);
       stripeAccentMat.color.setHex(0xcbd5e1);
     }
   };
