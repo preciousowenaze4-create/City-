@@ -993,7 +993,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   polestar_4_ev: {
     id: 'polestar_4_ev',
     label: 'Polestar 4 (Dual Motor AWD EV)',
-    shortDesc: 'Real Recorded EV Motor Hum & Regenerative Whir',
+    shortDesc: 'Placeholder EV Motor Hum (Pending Real Audio)',
     idleRpm: 780,
     redlineRpm: 7200,
     clips: makeClipSet(
@@ -1105,7 +1105,7 @@ export function resolveEngineProfileForVehicle(input?: {
     return input.engineProfile;
   }
 
-  // Polestar & modern electric performance vehicles use the genuine EV sound pack
+  // Polestar & modern electric performance vehicles use the EV sound pack
   if (/polestar|\bev\b|taycan|\bmodel[\s_-]+(?:s|3|x|y)\b|\bioniq[\s_-]*(?:5|6)\b|\blucid\b|\brivian\b|\be-?tron\b/.test(haystack)) {
     return 'polestar_4_ev';
   }

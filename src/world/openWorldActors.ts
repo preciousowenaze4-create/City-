@@ -850,11 +850,14 @@ export async function createOpenWorldActors(options: {
       activeVehicle?.setDamageVisual(0);
     }
     if (carState.engineState === 'off') {
+      const isEv = Boolean(
+        activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev',
+      );
       carState.engineState = 'cranking';
-      carState.crankTimer = 0.36;
+      carState.crankTimer = isEv ? 0.14 : 0.36;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
-      carState.rpm = 220;
+      carState.rpm = isEv ? activeSpec.physics.idleRpm || 780 : 220;
     } else {
       carState.engineState = 'off';
       carState.crankTimer = 0;
@@ -1220,10 +1223,10 @@ export async function createOpenWorldActors(options: {
     // 2. Ignition State Machine (matches real start.wav: 0.46s crank -> single catch bark -> balanced idle)
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
-      carState.rpm = damp(carState.rpm, 228, 16, dt);
+      carState.rpm = damp(carState.rpm, isElectric ? phys.idleRpm : 228, isElectric ? 18 : 16, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = 0.42;
+        carState.flareTimer = isElectric ? 0 : 0.42;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -2124,14 +2127,19 @@ export async function createOpenWorldActors(options: {
       carState.flameHoldTimer = 0;
       carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 8, dt);
     } else if (carState.engineState === 'running') {
-      const flareFrac = carState.flareTimer > 0 ? clamp(carState.flareTimer / 0.42, 0, 1) : 0;
-      const inCatchSurge = carState.flareTimer > 0.30;
+      const flareFrac =
+        !isElectric && carState.flareTimer > 0 ? clamp(carState.flareTimer / 0.42, 0, 1) : 0;
+      const inCatchSurge = !isElectric && carState.flareTimer > 0.30;
       const flarePeak = Math.min(220, phys.idleRpm * 0.28);
       const flareBoost = flarePeak * Math.pow(flareFrac, 1.35);
-      const engageDip = carState.gearEngageDipTimer > 0 ? -85 : 0;
+      const engageDip = !isElectric && carState.gearEngageDipTimer > 0 ? -85 : 0;
       let targetRpm = phys.idleRpm + flareBoost + engageDip;
 
-      if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
+      if (isElectric && (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72)) {
+        // Real EVs sit calm in Park/Neutral without free-revving or bouncing off a fuel-cut limiter
+        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 10, dt);
+        targetRpm = phys.idleRpm;
+      } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
         const atLimiter = throttleInput > 0.88 && carState.rpm > liveRedlineRpm - 210;
         const limiterBounce = atLimiter ? Math.sin(elapsed * 32) * 95 : 0;
@@ -2146,6 +2154,11 @@ export async function createOpenWorldActors(options: {
           flareBoost +
           throttleInput * (liveRedlineRpm - phys.idleRpm - 180) +
           limiterBounce;
+      } else if (isElectric && activeGear === 'R') {
+        // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
+        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
+        const revFrac = clamp(liveSpeedKmh / 65, 0, 1);
+        targetRpm = phys.idleRpm + revFrac * (liveRedlineRpm - phys.idleRpm) * 0.45;
       } else if (activeGear === 'R') {
         const revSpinKmh = throttleInput > 0.15 ? 42 * throttleInput * carState.rearWheelSpinSlip : 0;
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, revSpinKmh), 8.5, dt);
@@ -2155,17 +2168,18 @@ export async function createOpenWorldActors(options: {
           throttleInput > 0.03 ? revFrac * 4600 + launchSlip : revFrac * 2600;
         targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
       } else if (isElectric) {
-        // Authentic single-speed EV motor RPM proportional smoothly to wheel speed
+        // Single-speed EV motor RPM proportional smoothly to wheel speed with no parked throttle surge
         const evFrac = clamp(
           liveSpeedKmh / Math.max(120, eff.topSpeedKmh || 200),
           0,
           1,
         );
+        const movingCue = clamp(liveSpeedKmh / 8, 0, 1) * throttleInput * 30;
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
         targetRpm =
           phys.idleRpm +
           evFrac * (liveRedlineRpm - phys.idleRpm) * 0.94 +
-          throttleInput * 260;
+          movingCue;
       } else {
         // Real wheel-speed coupled RPM from active gear ratio, final drive & tire radius
         const gearTopKmh =
@@ -2333,7 +2347,7 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.position.set(carState.x, carState.y, carState.z);
       activeVehicle.root.rotation.set(carState.bodyPitch, carState.yaw, carState.bodyRoll);
 
-      const idleVibration = engineRunning ? Math.sin(elapsed * 48) * 0.0018 : 0;
+      const idleVibration = engineRunning && !isElectric ? Math.sin(elapsed * 48) * 0.0018 : 0;
       activeVehicle.applyDynamics({
         steerRad: carState.wheelSteerRad,
         wheelRollAngle: carState.wheelRollAngle,

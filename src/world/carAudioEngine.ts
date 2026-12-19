@@ -1427,7 +1427,8 @@ export class CarAudioEngine {
     src.connect(this.startGain);
 
     this.startGain.gain.cancelScheduledValues(now);
-    this.startGain.gain.setValueAtTime(1.0, now);
+    const startLevel = this.profile === 'polestar_4_ev' ? 0.55 : 1.0;
+    this.startGain.gain.setValueAtTime(startLevel, now);
 
     src.onended = () => {
       if (this.startSource === src) {
@@ -1829,11 +1830,20 @@ export class CarAudioEngine {
     this.mountRequested = true;
     this.mountLoopVoices();
 
+    const isEv = this.profile === 'polestar_4_ev';
+    const absSpeedKmh = Math.max(0, Math.abs(speedKmh));
+
     if (ignition === 'cranking') {
       if (this.prevIgnition !== 'cranking') {
         this.beginStartupSequence();
       }
       this.prevIgnition = 'cranking';
+      if (isEv) {
+        if (this.voiceSet?.idle) {
+          this.applyVoiceTarget(this.voiceSet.idle, 0.04, 1.0, now, 0.08);
+        }
+        return;
+      }
       // Let start.wav's cranking phase play cleanly and softly pre-warm idle near catch
       const crankElapsed =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
@@ -1859,35 +1869,48 @@ export class CarAudioEngine {
     // Aligned startup handoff (crank 0.36s + catch flare 0.42s = 0.78s total):
     // Track live flare RPM cleanly into idle, and hand off to full throttle revving instantly with zero lag.
     if (!this.startupComplete) {
+      const earlyHandoff = isEv ? absSpeedKmh > 1.2 : loadInput >= 0.03;
+      const handoffSec = isEv ? 0.65 : 0.78;
       if (
-        loadInput >= 0.03 ||
-        elapsedStart >= 0.78 ||
+        earlyHandoff ||
+        elapsedStart >= handoffSec ||
         (!this.startSource && !this.pendingStartPlay)
       ) {
         this.startupComplete = true;
-        if (loadInput >= 0.03 && this.startGain) {
-          this.startGain.gain.setTargetAtTime(0, now, 0.055);
+        if (earlyHandoff && this.startGain) {
+          this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.055);
         }
       } else {
         const idleFade = Math.sin(clampNumber((elapsedStart - 0.24) / 0.54, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
-          const baseIdle = Math.max(500, this.idleRpm);
-          const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
-          const flareRpm = clampNumber(rpm, baseIdle * 0.94, baseIdle * 1.24);
-          const flareRate = clampNumber(flareRpm / idleStemRpm, 0.94, 1.24);
-          this.applyVoiceTarget(
-            this.voiceSet.idle,
-            Math.max(0.36, idleFade) * 0.96,
-            flareRate,
-            now,
-            0.024,
-          );
+          if (isEv) {
+            // Smooth, flat EV ready handoff with no cold-start pitch flare
+            this.applyVoiceTarget(
+              this.voiceSet.idle,
+              Math.max(0.04, idleFade * 0.10),
+              1.0,
+              now,
+              0.08,
+            );
+          } else {
+            const baseIdle = Math.max(500, this.idleRpm);
+            const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
+            const flareRpm = clampNumber(rpm, baseIdle * 0.94, baseIdle * 1.24);
+            const flareRate = clampNumber(flareRpm / idleStemRpm, 0.94, 1.24);
+            this.applyVoiceTarget(
+              this.voiceSet.idle,
+              Math.max(0.36, idleFade) * 0.96,
+              flareRate,
+              now,
+              0.024,
+            );
+          }
           for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
           for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
           this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
         }
         if (this.engineLowpass) {
-          this.engineLowpass.frequency.setTargetAtTime(6400, now, 0.04);
+          this.engineLowpass.frequency.setTargetAtTime(isEv ? 5200 : 6400, now, 0.06);
         }
         return;
       }
@@ -1899,17 +1922,32 @@ export class CarAudioEngine {
     const baseIdle = Math.max(500, this.idleRpm);
     const safeRpm = clampNumber(rpm, baseIdle * 0.90, this.redlineRpm + 250);
     // Crisp throttle response & fast settle on lift so on/off bands don't clash and create AM/FM warble
-    const loadRate =
-      loadInput > this.smoothedLoad ? 20.0 : loadInput < 0.04 ? 22.0 : 10.0;
+    const loadRate = isEv
+      ? 6.0
+      : loadInput > this.smoothedLoad
+        ? 20.0
+        : loadInput < 0.04
+          ? 22.0
+          : 10.0;
     this.smoothedLoad +=
       (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
 
     const idleStemRpm = this.voiceSet.idle?.rpm || baseIdle;
     const hasHighBands = this.voiceSet.on.length > 0 || this.voiceSet.off.length > 0;
+    // Real EVs stay nearly silent at a standstill and rise smoothly into hum/whir once rolling
+    const evIdleScale = isEv
+      ? 0.10 + clampNumber((absSpeedKmh - 0.8) / 14, 0, 1) * 0.70
+      : 1.0;
+    const evDriveScale = isEv
+      ? clampNumber((absSpeedKmh - 0.5) / 10, 0, 1) * 0.85
+      : 1.0;
+    const voiceTau = isEv ? 0.055 : 0.024;
 
     if (!hasHighBands) {
-      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.90, 2.2);
-      this.applyVoiceTarget(this.voiceSet.idle, 0.96, idleRate, now, 0.03);
+      const idleRate = isEv
+        ? clampNumber(safeRpm / idleStemRpm, 0.98, 1.5)
+        : clampNumber(safeRpm / idleStemRpm, 0.90, 2.2);
+      this.applyVoiceTarget(this.voiceSet.idle, 0.96 * evIdleScale, idleRate, now, isEv ? 0.06 : 0.03);
       this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
     } else {
       const firstBandRpm = Math.min(
@@ -1923,7 +1961,7 @@ export class CarAudioEngine {
         Math.max(baseIdle + 460, firstBandRpm + 60),
       );
 
-      const sportLoadBias = sportMode && this.smoothedLoad > 0.08 ? 0.03 : 0;
+      const sportLoadBias = sportMode && !isEv && this.smoothedLoad > 0.08 ? 0.03 : 0;
       const effectiveLoad = clampNumber(
         this.smoothedLoad * (inGear ? 1.0 : 0.96) + sportLoadBias,
         0,
@@ -1933,14 +1971,22 @@ export class CarAudioEngine {
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const offWeights = computeMultiBandWeights(safeRpm, this.voiceSet.off);
 
-      const idleRate = clampNumber(safeRpm / idleStemRpm, 0.92, 1.24);
-      this.applyVoiceTarget(this.voiceSet.idle, idleWeight * 0.96, idleRate, now, 0.028);
+      const idleRate = isEv
+        ? clampNumber(safeRpm / idleStemRpm, 0.98, 1.08)
+        : clampNumber(safeRpm / idleStemRpm, 0.92, 1.24);
+      this.applyVoiceTarget(
+        this.voiceSet.idle,
+        idleWeight * 0.96 * evIdleScale,
+        idleRate,
+        now,
+        isEv ? 0.065 : 0.028,
+      );
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const v = this.voiceSet.on[i];
-        const w = driveWeight * loadMix.on * onWeights[i] * 0.98;
+        const w = driveWeight * loadMix.on * onWeights[i] * 0.98 * evDriveScale;
         const rate = clampNumber(safeRpm / v.rpm, 0.72, 1.32);
-        this.applyVoiceTarget(v, w, rate, now, 0.024);
+        this.applyVoiceTarget(v, w, rate, now, voiceTau);
       }
 
       // Smooth decel fade down toward idle RPM so off-throttle overrun settles seamlessly without beating
@@ -1948,13 +1994,13 @@ export class CarAudioEngine {
         loadInput < 0.04 ? clampNumber((safeRpm - (baseIdle + 45)) / 320, 0, 1) : 1.0;
       for (let i = 0; i < this.voiceSet.off.length; i++) {
         const v = this.voiceSet.off[i];
-        const w = driveWeight * loadMix.off * offWeights[i] * 0.84 * decelCalmFade;
+        const w = driveWeight * loadMix.off * offWeights[i] * 0.84 * decelCalmFade * evDriveScale;
         const rate = clampNumber(safeRpm / v.rpm, 0.70, 1.32);
-        this.applyVoiceTarget(v, w, rate, now, 0.026);
+        this.applyVoiceTarget(v, w, rate, now, isEv ? 0.06 : 0.026);
       }
 
       const limiterWeight =
-        safeRpm >= this.redlineRpm - 180 && loadInput > 0.72
+        !isEv && safeRpm >= this.redlineRpm - 180 && loadInput > 0.72
           ? clampNumber((safeRpm - (this.redlineRpm - 180)) / 170, 0, 1) * 0.34
           : 0;
       if (this.voiceSet.limiter) {
@@ -1967,10 +2013,10 @@ export class CarAudioEngine {
       }
     }
 
-    // Brief ignition-cut gain pulse strictly on actual upshifts / true redline hold (no harsh chopping)
+    // Brief ignition-cut gain pulse strictly on actual upshifts / true redline hold (no harsh chopping; disabled for EVs)
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const isShiftCut = nowMs < this.shiftCutUntilMs;
-    const isLimiter = safeRpm >= this.redlineRpm - 90 && loadInput > 0.85;
+    const isShiftCut = !isEv && nowMs < this.shiftCutUntilMs;
+    const isLimiter = !isEv && safeRpm >= this.redlineRpm - 90 && loadInput > 0.85;
     const limiterPulse = isLimiter ? (Math.floor(now * 16) % 2 === 0 ? 0.88 : 1.0) : 1.0;
     const targetCutGain = isShiftCut ? 0.58 : limiterPulse;
     if (this.engineCutGain) {
@@ -1984,8 +2030,10 @@ export class CarAudioEngine {
         0,
         1,
       );
-      const lpHz = 12000 + rpmNorm * 6000 + (sportMode ? 400 : 0);
-      this.engineLowpass.frequency.setTargetAtTime(Math.min(18500, lpHz), now, 0.045);
+      const lpHz = isEv
+        ? 6200 + rpmNorm * 5800
+        : 12000 + rpmNorm * 6000 + (sportMode ? 400 : 0);
+      this.engineLowpass.frequency.setTargetAtTime(Math.min(18500, lpHz), now, isEv ? 0.07 : 0.045);
     }
   }
 
