@@ -1,6 +1,7 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import {
   getDriverProfile,
+  markOnboardingCompleted,
   setDriverProfile,
   subscribeDriverProfile,
 } from './driverAvatars';
@@ -591,6 +592,7 @@ function applySessionObject(session: Session | null, fromOAuth = false): void {
     });
     return;
   }
+  markOnboardingCompleted();
   emitSession({
     configured: true,
     ready: true,

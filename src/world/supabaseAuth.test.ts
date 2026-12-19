@@ -9,6 +9,10 @@ import {
   importGarageStateSnapshot,
 } from './garageVehicles';
 import {
+  hasCompletedOnboarding,
+  markOnboardingCompleted,
+} from './driverAvatars';
+import {
   cleanSupabaseKey,
   isSafePublicSupabaseKey,
   isSupabaseConfigured,
@@ -17,6 +21,46 @@ import {
   signInWithGoogle,
   signUpWithEmail,
 } from './supabaseAuth';
+
+test('onboarding skips character select once completed or when a Supabase auth token is already stored', () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+  };
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+  try {
+    assert.equal(hasCompletedOnboarding(), false);
+    // Stored empty or unrelated key does not skip onboarding
+    store.set('sb-demo-auth-token', 'null');
+    assert.equal(hasCompletedOnboarding(), false);
+    // Stored Supabase session with access_token skips onboarding immediately
+    store.set('sb-demo-auth-token', JSON.stringify({ access_token: 'tok_1234567890abcdef' }));
+    assert.equal(hasCompletedOnboarding(), true);
+    store.clear();
+    assert.equal(hasCompletedOnboarding(), false);
+    // Marking onboarding completed (guest Continue or login) skips onboarding on future opens
+    markOnboardingCompleted();
+    assert.equal(hasCompletedOnboarding(), true);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
 
 function makeSyntheticJwt(role: string): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');

@@ -102,6 +102,38 @@ export interface DriverProfileState {
 }
 
 const PROFILE_STORAGE_KEY = 'cpm_garage_driver_profile_v1';
+const ONBOARDING_DONE_KEY = 'cpm_garage_onboarding_done_v1';
+
+/**
+ * Returns true once the player has either signed in or tapped Continue (guest)
+ * at least once, or already holds a persisted Supabase session token on this device.
+ */
+export function hasCompletedOnboarding(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.localStorage.getItem(ONBOARDING_DONE_KEY) === '1') return true;
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (!key || !/^sb-[a-z0-9-]+-auth-token$/i.test(key)) continue;
+      const raw = window.localStorage.getItem(key);
+      if (raw && raw.length > 20 && raw.includes('access_token')) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return false;
+}
+
+export function markOnboardingCompleted(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ONBOARDING_DONE_KEY, '1');
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 let profileState: DriverProfileState = {
   avatarId: DEFAULT_AVATAR_ID,

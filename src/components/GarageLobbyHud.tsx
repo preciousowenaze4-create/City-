@@ -558,6 +558,44 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                       Reset Angle
                     </button>
                   </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/5 px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-white">
+                        {authSession.userId ? authSession.email ?? 'Signed In' : 'Account'}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        {authSession.userId
+                          ? 'Cloud save active for your cars & driver'
+                          : 'Sign in to save your progress across devices'}
+                      </p>
+                    </div>
+                    {authSession.userId ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          void onSignOut();
+                        }}
+                        className="flex shrink-0 items-center gap-1.5 rounded border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Log Out
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          onOpenCharacterScreen('auth');
+                        }}
+                        className="flex shrink-0 items-center gap-1.5 rounded bg-[#f5d90a] px-3 py-1.5 font-display text-xs font-bold uppercase text-[#0c0c0e] hover:bg-[#ffe424]"
+                      >
+                        <LogIn className="h-3.5 w-3.5" />
+                        Log In
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
 

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Compass,
   Eye,
   EyeOff,
   Loader2,
-  LogOut,
   Play,
   Shirt,
   SlidersHorizontal,
@@ -31,7 +31,6 @@ import {
   sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
-  signOutAccount,
   signUpWithEmail,
   subscribeAuthSession,
   type AuthSessionState,
@@ -43,8 +42,11 @@ type GenderFilter = 'all' | 'male' | 'female';
 
 interface CharacterSelectScreenProps {
   initialMode?: CharacterScreenMode;
+  /** True when opened manually from the garage (Change Driver / Settings Log In) rather than first-time onboarding */
+  openedManually?: boolean;
   onContinue: () => void;
   onAuthSuccess: () => void;
+  onCancel?: () => void;
 }
 
 function PresetBadgeIcon({ icon }: { icon: DriverAvatarPreset['icon'] }) {
@@ -67,8 +69,10 @@ function PresetBadgeIcon({ icon }: { icon: DriverAvatarPreset['icon'] }) {
 
 export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   initialMode = 'select',
+  openedManually = false,
   onContinue,
   onAuthSuccess,
+  onCancel,
 }) => {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const authOverlayRef = useRef<HTMLDivElement>(null);
@@ -79,7 +83,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     lastX: 0,
   });
 
-  const [profile, setProfile] = useState(() => getDriverProfile());
   const [selectedAvatarId, setSelectedAvatarId] = useState(() => getDriverProfile().avatarId);
   const [loadingAvatarId, setLoadingAvatarId] = useState<string | null>(null);
   const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
@@ -96,11 +99,14 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [authLoadingText, setAuthLoadingText] = useState<string | null>(null);
+  const [authLinePct, setAuthLinePct] = useState(18);
   const [googleOAuthUrl, setGoogleOAuthUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  const anyBusy = busy || googleBusy;
+  const anyBusy = busy || googleBusy || authLoadingText !== null;
+  const isSignedIn = Boolean(authSession.userId);
 
   useEffect(() => {
     setMode(initialMode);
@@ -108,7 +114,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
   useEffect(() => {
     const unsubProfile = subscribeDriverProfile((next) => {
-      setProfile(next);
       setSelectedAvatarId(next.avatarId);
       setNameDraft(next.displayName);
       roomRef.current?.setAvatarId(next.avatarId);
@@ -119,6 +124,17 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
       unsubAuth();
     };
   }, []);
+
+  useEffect(() => {
+    if (!authLoadingText) {
+      setAuthLinePct(18);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setAuthLinePct((prev) => (prev >= 90 ? prev : Math.min(90, prev + Math.max(1.5, (90 - prev) * 0.16))));
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [authLoadingText]);
 
   useEffect(() => {
     if (!authSession.oauthError) return;
@@ -253,6 +269,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     setInfoMsg(null);
     setGoogleOAuthUrl(null);
     clearOAuthError();
+    if (openedManually && initialMode === 'auth' && onCancel) {
+      onCancel();
+      return;
+    }
     setMode('select');
   };
 
@@ -277,17 +297,20 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     setGoogleOAuthUrl(null);
     clearOAuthError();
     setGoogleBusy(true);
+    setAuthLoadingText('Connecting to Google...');
     try {
       const res = await signInWithGoogle();
       if (!res.ok) {
+        setAuthLoadingText(null);
         setErrorMsg(res.message);
         return;
       }
       if (res.oauthUrl && res.oauthUrl.startsWith('https://')) {
+        setAuthLoadingText(null);
         setGoogleOAuthUrl(res.oauthUrl);
         setInfoMsg(res.message);
       } else {
-        setInfoMsg(res.message);
+        setAuthLoadingText('Redirecting to Google...');
       }
     } finally {
       setGoogleBusy(false);
@@ -318,13 +341,16 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
         return;
       }
 
+      setAuthLoadingText('Signing in...');
       const res = await signInWithEmail({ email, password });
       if (!res.ok) {
+        setAuthLoadingText(null);
         setErrorMsg(res.message);
         return;
       }
-      setInfoMsg(res.message);
       setPassword('');
+      setAuthLinePct(76);
+      setAuthLoadingText('Loading your garage...');
       onAuthSuccess();
     } finally {
       setBusy(false);
@@ -345,17 +371,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
       } else {
         setInfoMsg(res.message);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    if (anyBusy) return;
-    playUiClickSound();
-    setBusy(true);
-    try {
-      await signOutAccount();
     } finally {
       setBusy(false);
     }
@@ -388,13 +403,13 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
       {mode === 'select' ? (
         <>
-          {/* Left vertical PRESETS rail */}
+          {/* Left vertical PRESETS rail — expands by safe-area-inset-left so iPhone landscape Dynamic Island never squishes cards */}
           <aside
             aria-label="Character presets"
-            className="absolute inset-y-0 left-0 z-10 flex w-[96px] short:w-[82px] tall-sm:w-[118px] flex-col border-r border-white/25 bg-black/52 pl-[max(0.4rem,env(safe-area-inset-left))] pr-2 pt-2 short:pt-1.5 pb-2 short:pb-1.5 select-none"
+            className="absolute inset-y-0 left-0 z-10 flex w-[calc(92px+env(safe-area-inset-left))] short:w-[calc(82px+env(safe-area-inset-left))] tall-sm:w-[calc(116px+env(safe-area-inset-left))] flex-col border-r border-white/25 bg-black/56 pl-[max(0.5rem,env(safe-area-inset-left))] pr-2 pt-2 short:pt-1.5 pb-2 short:pb-1.5 select-none"
           >
             <div className="shrink-0 border-b border-white/45 pb-1 text-center">
-              <span className="font-display text-[11px] short:text-[10px] tall-sm:text-xs font-semibold uppercase tracking-[0.14em] text-white/95">
+              <span className="font-display text-[11px] short:text-[10px] tall-sm:text-xs font-semibold uppercase tracking-[0.12em] text-white/95">
                 PRESETS
               </span>
             </div>
@@ -426,10 +441,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f5d90a]" />
                       </span>
                     )}
-                    <span className="absolute top-0 right-0 flex h-[15px] w-[18px] tall-sm:h-[18px] tall-sm:w-[22px] items-center justify-center bg-[#f1f2f4] shadow-sm">
+                    <span className="absolute top-0 right-0 flex h-[14px] w-[16px] tall-sm:h-[17px] tall-sm:w-[20px] items-center justify-center bg-[#f1f2f4]/95 shadow-sm">
                       <PresetBadgeIcon icon={preset.icon} />
                     </span>
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/72 to-transparent px-0.5 pt-2.5 pb-0.5 text-center">
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/72 to-transparent px-1 pt-2.5 pb-0.5 text-center">
                       <span className="block truncate font-display text-[8px] tall-sm:text-[10px] font-bold uppercase tracking-wider text-white">
                         {preset.label}
                       </span>
@@ -443,29 +458,9 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             </div>
           </aside>
 
-          {/* Top-right account action */}
-          <div className="absolute top-2.5 short:top-2 right-[max(0.75rem,env(safe-area-inset-right))] z-10 flex items-center gap-1.5 select-none">
-            {authSession.userId ? (
-              <>
-                <div className="hidden tall-sm:flex flex-col items-end border border-white/20 bg-black/68 px-2.5 py-0.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#f5d90a]">
-                    Signed In
-                  </span>
-                  <span className="max-w-[160px] truncate text-[11px] text-white/95">
-                    {authSession.email ?? profile.displayName}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={anyBusy}
-                  onClick={handleSignOut}
-                  className="flex h-8 short:h-7 tall-sm:h-9 items-center gap-1.5 bg-[#f5d90a] px-3 tall-sm:px-4 font-display text-xs tall-sm:text-sm font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-60"
-                >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={2.5} />
-                  <span>Log out</span>
-                </button>
-              </>
-            ) : (
+          {/* Top-right Log in button — shown ONLY for guests (never show Log out here; Log out lives in Settings) */}
+          {!isSignedIn && (
+            <div className="absolute top-2.5 short:top-2 right-[max(0.75rem,env(safe-area-inset-right))] z-10 flex items-center gap-1.5 select-none">
               <button
                 type="button"
                 onClick={handleOpenAuth}
@@ -473,11 +468,11 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
               >
                 Log in
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Bottom-center Customize drawer + button */}
-          <div className="pointer-events-none absolute left-[104px] short:left-[90px] tall-sm:left-0 right-[112px] short:right-[104px] tall-sm:right-0 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center">
+          <div className="pointer-events-none absolute left-[calc(100px+env(safe-area-inset-left))] short:left-[calc(90px+env(safe-area-inset-left))] tall-sm:left-0 right-[calc(108px+env(safe-area-inset-right))] short:right-[calc(100px+env(safe-area-inset-right))] tall-sm:right-0 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center">
             {customizeOpen && (
               <div className="pointer-events-auto mb-2 w-full max-w-[232px] short:max-w-[220px] tall-sm:max-w-[270px] max-h-[65vh] overflow-y-auto border border-white/25 bg-[#12100e]/95 p-2.5 short:p-2 text-white shadow-2xl">
                 <label className="block text-[9px] font-bold uppercase tracking-[0.14em] text-white/70">
@@ -545,15 +540,24 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             </button>
           </div>
 
-          {/* Bottom-right Continue button — always pinned inside safe viewport */}
+          {/* Bottom-right Continue (first-time guest only) or Done (when manually changing driver) */}
           <div className="absolute right-[max(0.65rem,env(safe-area-inset-right))] bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-20 select-none">
             <button
               type="button"
               onClick={handleContinueClick}
-              className="flex h-8 short:h-7 tall-sm:h-10 tall-sm:min-w-[138px] items-center justify-center gap-1.5 border-b-[3px] border-[#f5d90a] bg-black/76 px-3 short:px-2.5 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-semibold text-white transition-colors hover:bg-black/90 active:scale-[0.98]"
+              className="flex h-8 short:h-7 tall-sm:h-10 tall-sm:min-w-[132px] items-center justify-center gap-1.5 border-b-[3px] border-[#f5d90a] bg-black/78 px-3 short:px-2.5 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-semibold text-white transition-colors hover:bg-black/92 active:scale-[0.98]"
             >
-              <Play className="h-3 w-3 tall-sm:h-3.5 tall-sm:w-3.5 fill-white text-white" />
-              <span>Continue</span>
+              {openedManually || isSignedIn ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#f5d90a]" strokeWidth={2.8} />
+                  <span>Done</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 tall-sm:h-3.5 tall-sm:w-3.5 fill-white text-white" />
+                  <span>Continue</span>
+                </>
+              )}
             </button>
           </div>
         </>
@@ -618,6 +622,26 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           </header>
 
           {/* Scrollable content area using my-auto (never justify-center on a scroll container) */}
+          {authLoadingText ? (
+            <div className="flex flex-1 flex-col items-center justify-center pb-8 select-none">
+              <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/78 px-6 py-6 short:py-4">
+                <div className="mx-auto flex w-full max-w-[340px] flex-col items-center gap-3 short:gap-2">
+                  <span className="font-display text-xs sm:text-sm font-bold uppercase tracking-[0.18em] text-white">
+                    {authLoadingText}
+                  </span>
+                  <div className="relative h-[3px] w-full overflow-hidden bg-white/18">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#f5d90a] via-amber-300 to-white shadow-[0_0_10px_rgba(245,217,10,0.85)] transition-[width] duration-150 ease-out"
+                      style={{ width: `${Math.round(authLinePct)}%` }}
+                    />
+                  </div>
+                  <span className="font-display text-[11px] font-semibold tabular-nums tracking-[0.2em] text-[#f5d90a]">
+                    {Math.round(authLinePct)}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y">
             <form
               onSubmit={handleSubmitAuth}
@@ -851,6 +875,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
               </div>
             </form>
           </div>
+          )}
         </div>
       )}
     </div>

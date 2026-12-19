@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AuthLoadingOverlay } from './components/AuthLoadingOverlay';
 import {
   CharacterSelectScreen,
   type CharacterScreenMode,
@@ -11,6 +12,10 @@ import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
 import { TouchDriveHud } from './components/TouchDriveHud';
 import { WorldMapHud } from './components/WorldMapHud';
 import {
+  hasCompletedOnboarding,
+  markOnboardingCompleted,
+} from './world/driverAvatars';
+import {
   getGameSettings,
   subscribeGameSettings,
   type GameSettings,
@@ -19,6 +24,7 @@ import { getSelectedVehicleSpec } from './world/garageVehicles';
 import {
   consumeJustSignedInViaOAuth,
   getAuthSessionState,
+  hasPendingOAuthCallbackInUrl,
   initSupabaseAuth,
   signOutAccount,
   subscribeAuthSession,
@@ -267,16 +273,42 @@ export default function App() {
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('autostart') === '1';
 
-  const [loadingDismissed, setLoadingDismissed] = useState(() => isAutostart);
-  const [characterScreenOpen, setCharacterScreenOpen] = useState(() => !isAutostart);
+  // Capture synchronously on first render BEFORE initSupabaseAuth strips ?code= from the URL
+  const [returningFromOAuth, setReturningFromOAuth] = useState(() =>
+    hasPendingOAuthCallbackInUrl(),
+  );
+  const [authTransition, setAuthTransition] = useState<{
+    label: string;
+    complete: boolean;
+    initialProgress: number;
+  } | null>(() =>
+    hasPendingOAuthCallbackInUrl()
+      ? { label: 'Signing in with Google...', complete: false, initialProgress: 18 }
+      : null,
+  );
+  const [loadingDismissed, setLoadingDismissed] = useState(
+    () => isAutostart || hasPendingOAuthCallbackInUrl(),
+  );
+  // First-time players only: returning guests and signed-in players go straight into the garage
+  const [characterScreenOpen, setCharacterScreenOpen] = useState(
+    () => !isAutostart && !hasPendingOAuthCallbackInUrl() && !hasCompletedOnboarding(),
+  );
+  const [characterScreenManual, setCharacterScreenManual] = useState(false);
   const [characterScreenMode, setCharacterScreenMode] = useState<CharacterScreenMode>('select');
+  const enteringGarageRef = useRef(false);
+  const syncedCloudCarUserIdRef = useRef<string | null>(null);
+  const statsLoadedRef = useRef(stats.loaded);
+  statsLoadedRef.current = stats.loaded;
 
   // Keep only one active WebGL render loop at a time so there is zero lag
+  const authBlocksEngine = Boolean(authTransition && !authTransition.complete);
   useEffect(() => {
     if (engineRef.current) {
-      engineRef.current.setOverlayVisible(!loadingDismissed || characterScreenOpen);
+      engineRef.current.setOverlayVisible(
+        !loadingDismissed || characterScreenOpen || authBlocksEngine,
+      );
     }
-  }, [loadingDismissed, characterScreenOpen]);
+  }, [loadingDismissed, characterScreenOpen, authBlocksEngine]);
 
   const handleLoadingTap = useCallback(() => {
     engineRef.current?.handleLoadingTap();
@@ -289,10 +321,55 @@ export default function App() {
     }, 520);
   }, []);
 
-  const syncSelectedCarAndEnterGarage = useCallback(() => {
+  const enterGarageWithLoading = useCallback(async (label: string, initialProgress = 64) => {
+    if (enteringGarageRef.current) return;
+    enteringGarageRef.current = true;
+    markOnboardingCompleted();
+    setAuthTransition({ label, complete: false, initialProgress });
+    setLoadingDismissed(true);
+    setCharacterScreenOpen(false);
+    setCharacterScreenManual(false);
+    try {
+      const engine = engineRef.current;
+      engine?.unlockAudioOnGesture();
+      // Wait briefly for the 3D garage courtyard to finish initial boot so it never pops in empty
+      if (!statsLoadedRef.current) {
+        await new Promise<void>((resolve) => {
+          const startedAt = Date.now();
+          const poll = window.setInterval(() => {
+            if (statsLoadedRef.current || Date.now() - startedAt >= 3600) {
+              window.clearInterval(poll);
+              resolve();
+            }
+          }, 80);
+        });
+      }
+      if (engine) {
+        const spec = getSelectedVehicleSpec();
+        await Promise.race([
+          Promise.allSettled([
+            engine.setActiveGarageVehicle(spec),
+            engine.previewShowroomCar(spec.modelUrl, spec.id),
+          ]),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2600)),
+        ]);
+        engine.setOverlayVisible(false);
+        engine.renderImmediateFrame();
+      }
+      setAuthTransition({ label: 'Ready', complete: true, initialProgress: 100 });
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 280));
+    } finally {
+      setAuthTransition(null);
+      enteringGarageRef.current = false;
+    }
+  }, []);
+
+  const handleContinueOrDone = useCallback(() => {
+    markOnboardingCompleted();
     const engine = engineRef.current;
     engine?.unlockAudioOnGesture();
     setCharacterScreenOpen(false);
+    setCharacterScreenManual(false);
     if (engine) {
       engine.setOverlayVisible(false);
       const spec = getSelectedVehicleSpec();
@@ -301,28 +378,114 @@ export default function App() {
     }
   }, []);
 
+  const handleAuthSuccess = useCallback(() => {
+    setReturningFromOAuth(false);
+    void enterGarageWithLoading('Loading your garage...', 78);
+  }, [enterGarageWithLoading]);
+
+  const handleCancelCharacterScreen = useCallback(() => {
+    setCharacterScreenOpen(false);
+    setCharacterScreenManual(false);
+    if (engineRef.current && loadingDismissed) {
+      engineRef.current.setOverlayVisible(false);
+    }
+  }, [loadingDismissed]);
+
   const handleOpenCharacterScreen = useCallback((mode: CharacterScreenMode = 'select') => {
+    setCharacterScreenManual(true);
     setCharacterScreenMode(mode);
     setCharacterScreenOpen(true);
   }, []);
 
-  // Automatically enter the garage (with restored/starter car) after returning from Google sign-in,
-  // or open the auth panel to display any OAuth redirect error.
+  // Handle Google OAuth redirect return, restored sessions on boot, and OAuth errors cleanly
   useEffect(() => {
-    if (authSession.justSignedInViaOAuth && authSession.userId) {
-      consumeJustSignedInViaOAuth();
-      setLoadingDismissed(true);
-      syncSelectedCarAndEnterGarage();
-      return;
-    }
     if (authSession.oauthError) {
+      setReturningFromOAuth(false);
+      setAuthTransition(null);
       setLoadingDismissed(true);
       setCharacterScreenMode('auth');
       setCharacterScreenOpen(true);
+      return;
     }
-  }, [authSession.justSignedInViaOAuth, authSession.userId, authSession.oauthError, syncSelectedCarAndEnterGarage]);
+
+    if (authSession.justSignedInViaOAuth && authSession.userId) {
+      consumeJustSignedInViaOAuth();
+      setReturningFromOAuth(false);
+      syncedCloudCarUserIdRef.current = authSession.userId;
+      void enterGarageWithLoading('Loading your garage...');
+      return;
+    }
+
+    if (returningFromOAuth && authSession.ready && !authSession.userId) {
+      setReturningFromOAuth(false);
+      setAuthTransition(null);
+      if (!hasCompletedOnboarding()) {
+        setCharacterScreenMode('auth');
+        setCharacterScreenOpen(true);
+      }
+      return;
+    }
+
+    // If a returning player already has a signed-in session, never keep them trapped on first-time picker
+    if (authSession.userId) {
+      markOnboardingCompleted();
+      if (characterScreenOpen && !characterScreenManual) {
+        syncedCloudCarUserIdRef.current = authSession.userId;
+        if (loadingDismissed) {
+          void enterGarageWithLoading('Loading your garage...');
+        } else {
+          setCharacterScreenOpen(false);
+        }
+        return;
+      }
+      // Once cloud save restores on a normal reload, sync the showroom car in place if in garage lobby
+      if (
+        !returningFromOAuth &&
+        syncedCloudCarUserIdRef.current !== authSession.userId &&
+        inGarageLobby &&
+        stats.carUpgradePhase === 'idle' &&
+        engineRef.current
+      ) {
+        syncedCloudCarUserIdRef.current = authSession.userId;
+        const spec = getSelectedVehicleSpec();
+        void engineRef.current.setActiveGarageVehicle(spec);
+        void engineRef.current.previewShowroomCar(spec.modelUrl, spec.id);
+      }
+    }
+  }, [
+    authSession.justSignedInViaOAuth,
+    authSession.userId,
+    authSession.oauthError,
+    authSession.ready,
+    returningFromOAuth,
+    characterScreenOpen,
+    characterScreenManual,
+    loadingDismissed,
+    inGarageLobby,
+    stats.carUpgradePhase,
+    enterGarageWithLoading,
+  ]);
+
+  // Safety guard so returningFromOAuth can never hang indefinitely if auth callback settles slowly
+  useEffect(() => {
+    if (!returningFromOAuth) return;
+    const t = window.setTimeout(() => {
+      setReturningFromOAuth(false);
+      if (authSession.userId) {
+        void enterGarageWithLoading('Loading your garage...');
+      } else {
+        setAuthTransition(null);
+        if (!hasCompletedOnboarding()) {
+          setCharacterScreenMode('auth');
+          setCharacterScreenOpen(true);
+        }
+      }
+    }, 9000);
+    return () => window.clearTimeout(t);
+  }, [returningFromOAuth, authSession.userId, enterGarageWithLoading]);
 
   const handleSignOut = useCallback(async () => {
+    syncedCloudCarUserIdRef.current = null;
     await signOutAccount();
   }, []);
 
@@ -373,12 +536,14 @@ export default function App() {
 
       <PWAOverlay />
 
-      {loadingDismissed && characterScreenOpen && !errorMessage && (
+      {loadingDismissed && characterScreenOpen && !authTransition && !errorMessage && (
         <ErrorBoundary>
           <CharacterSelectScreen
             initialMode={characterScreenMode}
-            onContinue={syncSelectedCarAndEnterGarage}
-            onAuthSuccess={syncSelectedCarAndEnterGarage}
+            openedManually={characterScreenManual}
+            onContinue={handleContinueOrDone}
+            onAuthSuccess={handleAuthSuccess}
+            onCancel={handleCancelCharacterScreen}
           />
         </ErrorBoundary>
       )}
@@ -390,6 +555,13 @@ export default function App() {
           onUserTap={handleLoadingTap}
         />
       )}
+
+      <AuthLoadingOverlay
+        visible={Boolean(authTransition) && !errorMessage}
+        label={authTransition?.label ?? 'Loading...'}
+        complete={Boolean(authTransition?.complete)}
+        initialProgress={authTransition?.initialProgress ?? 14}
+      />
 
       {/* Solid Dark "LOADING..." Screen shared across City spawn and World City travel */}
       <ReusableLoadingOverlay
