@@ -108,6 +108,13 @@ export interface OpenWorldStateHandle {
   tileSpan: number;
   baseRect: Rect2D;
   getSpawnPoint: () => { x: number; z: number; yaw: number };
+  snapToRoad?: (
+    x: number,
+    z: number,
+    preferredYaw?: number,
+    maxRadius?: number,
+  ) => { x: number; z: number; yaw: number } | null;
+  warmAt?: (x: number, z: number, budgetMs?: number) => { pending: number; building: number };
   update: (
     dt: number,
     elapsed: number,
@@ -286,6 +293,10 @@ export async function createOpenWorldState(options: {
     tileSpan,
     baseRect,
     getSpawnPoint: () => allWorld.getSpawnPoint(),
+    snapToRoad: (x: number, z: number, preferredYaw?: number, maxRadius?: number) =>
+      allWorld.snapToRoad?.(x, z, preferredYaw, maxRadius) ?? null,
+    warmAt: (x: number, z: number, budgetMs?: number) =>
+      allWorld.warmAt?.(x, z, budgetMs) ?? { pending: 0, building: 0 },
     update: (
       dt: number,
       elapsed: number,

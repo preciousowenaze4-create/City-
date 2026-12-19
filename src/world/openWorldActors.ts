@@ -2756,9 +2756,11 @@ export async function createOpenWorldActors(options: {
   };
 
   const teleportPlayer = (x: number, z: number, yaw?: number) => {
-    const [rx, rz] = resolveCircleSafe(x, z, 2.2, null);
-    const ny = typeof yaw === 'number' ? yaw : carState.yaw;
-    const sample = sampleWheelGrounds(rx, rz, ny);
+    const [rx, rz] = resolveCircleSafe(x, z, 2.5, null);
+    const ny = typeof yaw === 'number' && Number.isFinite(yaw) ? yaw : carState.yaw;
+    // Anchor at street level first so spawning beneath an overpass stays on the road, not the upper deck.
+    const centerGround = groundAtSafe(rx, rz, 0);
+    const sample = sampleWheelGrounds(rx, rz, ny, centerGround);
     const pose = computeGroundedPose(sample.gH, 0.24);
     const ry = pose.baseY;
 

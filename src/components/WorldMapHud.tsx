@@ -203,7 +203,9 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           ctx.translate(cx, cy);
           ctx.rotate(-pose.yaw);
           ctx.scale(sheetScale, sheetScale);
-          ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
+          if (mapSheet.width > 0 && mapSheet.height > 0) {
+            ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
+          }
           ctx.restore();
 
           // Subtle radar landmark pips clamped inside rim
@@ -342,7 +344,9 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             ctx.save();
             ctx.translate(originX, originY);
             ctx.scale(sheetScale, sheetScale);
-            ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
+            if (mapSheet.width > 0 && mapSheet.height > 0) {
+              ctx.drawImage(mapSheet, -focusPxX, -focusPxY);
+            }
             ctx.restore();
 
             // Garage pin (only visible while NYC/Garage city is mounted)

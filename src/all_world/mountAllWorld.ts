@@ -50,6 +50,13 @@ export interface KnockedPropHit {
 export interface AllWorldHandle {
   cityId: CityId;
   getSpawnPoint: () => { x: number; z: number; yaw: number };
+  snapToRoad?: (
+    x: number,
+    z: number,
+    preferredYaw?: number,
+    maxRadius?: number,
+  ) => { x: number; z: number; yaw: number } | null;
+  warmAt?: (x: number, z: number, budgetMs?: number) => { pending: number; building: number };
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   surfaceAt: (x: number, z: number, hintY?: number) => AllWorldSurfaceTag | null;
   resolveCircle: (x: number, z: number, r: number, carY?: number) => [number, number];
@@ -558,9 +565,24 @@ export async function mountAllWorld(options: {
       return [cx, cz];
     };
 
+    const odWarmCam = new THREE.PerspectiveCamera(60, 1, 0.5, 4000);
+
     return {
       cityId,
       getSpawnPoint: () => ({ x: -18, z: 24, yaw: 0 }),
+      snapToRoad: (_x: number, z: number, preferredYaw?: number) => {
+        const clampedZ = Math.max(-820, Math.min(820, Number.isFinite(z) ? z : 24));
+        const yaw =
+          typeof preferredYaw === 'number' && Number.isFinite(preferredYaw) ? preferredYaw : 0;
+        return { x: odOffsetX - 18, z: clampedZ, yaw };
+      },
+      warmAt: (x: number, z: number) => {
+        odWarmCam.position.set(x, 10, z);
+        odWarmCam.lookAt(x - 10, 6, z - 40);
+        odWarmCam.updateMatrixWorld();
+        oceanDrive.update(0.016, 0, odWarmCam);
+        return { pending: 0, building: 0 };
+      },
       groundAt,
       surfaceAt,
       resolveCircle,
@@ -1037,9 +1059,138 @@ export async function mountAllWorld(options: {
     }
   };
 
+  const warmFocusVec = new THREE.Vector3();
+  const snapScratch: Array<{
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }> = [];
+
+  const isSpawnSpotBlocked = (x: number, z: number): boolean => {
+    if (!world.isLand(x, z)) return true;
+    if (isInsideCpmPad(x, z, 3)) return true;
+    if (!world.colliders) return false;
+    snapScratch.length = 0;
+    const hits = world.colliders.query(x, z, 2.7, snapScratch);
+    for (let i = 0; i < hits.length; i++) {
+      const b = hits[i];
+      if (!b || b.maxY <= 0.45 || b.minY > 2.2) continue;
+      if (
+        hasGarage &&
+        b.maxX >= gBounds.minX &&
+        b.minX <= gBounds.maxX &&
+        b.maxZ >= gBounds.minZ &&
+        b.minZ <= gBounds.maxZ
+      ) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const snapToRoad = (
+    x: number,
+    z: number,
+    preferredYaw?: number,
+    maxRadius = 140,
+  ): { x: number; z: number; yaw: number } | null => {
+    const segHash = world.net?.segHash;
+    if (!segHash || typeof segHash.forEachNear !== 'function') return null;
+    const radii = [16, 40, 80, maxRadius];
+    let best: { x: number; z: number; yaw: number; score: number } | null = null;
+    const hasPref = typeof preferredYaw === 'number' && Number.isFinite(preferredYaw);
+    const pfx = hasPref ? -Math.sin(preferredYaw as number) : 0;
+    const pfz = hasPref ? -Math.cos(preferredYaw as number) : -1;
+
+    for (const r of radii) {
+      segHash.forEachNear(
+        x,
+        z,
+        r,
+        (
+          sg: {
+            ax: number;
+            az: number;
+            bx: number;
+            bz: number;
+            hw?: number;
+            road?: { st?: { minor?: boolean; base?: string } };
+          },
+          t: number,
+        ) => {
+          const sdx = sg.bx - sg.ax;
+          const sdz = sg.bz - sg.az;
+          const sLen = Math.hypot(sdx, sdz);
+          if (sLen < 2.5) return;
+          const tt = Math.max(0, Math.min(1, t));
+          const px = sg.ax + sdx * tt;
+          const pz = sg.az + sdz * tt;
+          if (isSpawnSpotBlocked(px, pz)) return;
+          const dist = Math.hypot(px - x, pz - z);
+          const hw = sg.hw ?? 4;
+          const st = sg.road?.st;
+          const isMinor = Boolean(st?.minor || st?.base === 'service');
+          let rdx = sdx / sLen;
+          let rdz = sdz / sLen;
+          let align = 1;
+          if (hasPref) {
+            const dot = rdx * pfx + rdz * pfz;
+            if (dot < 0) {
+              rdx = -rdx;
+              rdz = -rdz;
+              align = -dot;
+            } else {
+              align = dot;
+            }
+          }
+          const score = dist + (isMinor ? 38 : 0) - Math.min(hw, 10) * 1.8 - align * 6;
+          if (!best || score < best.score) {
+            best = { x: px, z: pz, yaw: Math.atan2(-rdx, -rdz), score };
+          }
+        },
+      );
+      if (best && (best as { score: number }).score < r + 4) break;
+    }
+    return best
+      ? {
+          x: (best as { x: number }).x,
+          z: (best as { z: number }).z,
+          yaw: (best as { yaw: number }).yaw,
+        }
+      : null;
+  };
+
+  const warmAt = (x: number, z: number, budgetMs = desk ? 28 : 10) => {
+    const streamer = world.streamer as
+      | { budgetMs?: number; stats?: { pending?: number; building?: number } }
+      | undefined;
+    const prevBudget = streamer?.budgetMs;
+    if (streamer && typeof prevBudget === 'number') {
+      streamer.budgetMs = Math.max(prevBudget, budgetMs);
+    }
+    try {
+      warmFocusVec.set(x, 12, z);
+      world.update(0.016, warmFocusVec);
+    } finally {
+      if (streamer && typeof prevBudget === 'number') {
+        streamer.budgetMs = prevBudget;
+      }
+    }
+    return {
+      pending: streamer?.stats?.pending ?? 0,
+      building: streamer?.stats?.building ?? 0,
+    };
+  };
+
   return {
     cityId,
     getSpawnPoint: () => ({ ...spawnPoint }),
+    snapToRoad,
+    warmAt,
     groundAt,
     surfaceAt,
     resolveCircle,

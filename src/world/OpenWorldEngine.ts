@@ -942,10 +942,35 @@ export class OpenWorldEngine {
     this.emitStats(true);
   }
 
+  public async warmWorldAt(
+    x: number,
+    z: number,
+    maxMs = this.isMobile || this.isIOS ? 260 : 520,
+    budgetPerSliceMs = this.isMobile || this.isIOS ? 14 : 36,
+  ): Promise<{ pending: number; building: number }> {
+    const ws = this.openWorldState;
+    if (!ws?.warmAt || this.disposed) return { pending: 0, building: 0 };
+    const start = performance.now();
+    let status = ws.warmAt(x, z, budgetPerSliceMs);
+    let slices = 0;
+    while (
+      !this.disposed &&
+      (status.pending > 0 || status.building > 0) &&
+      performance.now() - start < maxMs &&
+      slices < 48
+    ) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      if (this.disposed || this.openWorldState !== ws) break;
+      status = ws.warmAt(x, z, budgetPerSliceMs);
+      slices += 1;
+    }
+    return status;
+  }
+
   public async prepareWorldSpawn(
     dest?:
-      | { kind: 'zone'; zoneId: WorldZoneId; cityId?: CityId }
-      | { kind: 'coords'; x: number; z: number; cityId?: CityId },
+      | { kind: 'zone'; zoneId: WorldZoneId; cityId?: CityId; areaLabel?: string }
+      | { kind: 'coords'; x: number; z: number; yaw?: number; cityId?: CityId; areaLabel?: string },
   ): Promise<void> {
     if (this.disposed) return;
     this.unlockAudioOnGesture();
@@ -976,36 +1001,59 @@ export class OpenWorldEngine {
     }
     if (this.disposed) return;
 
-    if (dest?.cityId === 'garage') {
-      this.teleportPlayer(
-        SAVED_GARAGE_CONFIG.spawnOutside.x,
-        SAVED_GARAGE_CONFIG.spawnOutside.z,
-        0,
-      );
-    } else if (dest?.cityId) {
-      if (dest.cityId === 'nyc' && this.openWorldState?.cityId === 'garage') {
-        this.teleportPlayer(0, 0, 0);
-      } else {
-        const sp = this.openWorldState?.getSpawnPoint();
-        if (sp) {
-          this.teleportPlayer(sp.x, sp.z, sp.yaw);
-        } else if (dest.kind === 'coords') {
-          this.flyToCoordinates(dest.x, dest.z);
+    if (dest?.kind === 'zone') {
+      this.flyToZone(dest.zoneId);
+    } else if (dest?.cityId === 'garage') {
+      const gx = SAVED_GARAGE_CONFIG.spawnOutside.x;
+      const gz = SAVED_GARAGE_CONFIG.spawnOutside.z;
+      await this.warmWorldAt(gx, gz);
+      this.teleportPlayer(gx, gz, 0);
+    } else {
+      const fallbackSp = this.openWorldState?.getSpawnPoint();
+      let rawX = fallbackSp?.x ?? 0;
+      let rawZ = fallbackSp?.z ?? 0;
+      let rawYaw: number | undefined = fallbackSp?.yaw ?? 0;
+
+      if (dest?.kind === 'coords' && Number.isFinite(dest.x) && Number.isFinite(dest.z)) {
+        const isGenericOrigin =
+          Math.abs(dest.x) < 0.01 &&
+          Math.abs(dest.z) < 0.01 &&
+          typeof dest.yaw !== 'number' &&
+          fallbackSp &&
+          !(dest.cityId === 'nyc' && this.openWorldState?.cityId === 'garage');
+        if (!isGenericOrigin) {
+          rawX = dest.x;
+          rawZ = dest.z;
+          rawYaw = typeof dest.yaw === 'number' && Number.isFinite(dest.yaw) ? dest.yaw : undefined;
         }
       }
-    } else if (dest?.kind === 'zone') {
-      this.flyToZone(dest.zoneId);
-    } else if (dest?.kind === 'coords') {
-      this.flyToCoordinates(dest.x, dest.z);
-    } else {
-      const sp = this.openWorldState?.getSpawnPoint();
-      if (sp) {
-        this.teleportPlayer(sp.x, sp.z, sp.yaw);
-      }
+
+      // Snap onto the nearest wide, obstacle-free road segment facing along the chosen heading
+      const snapped = this.openWorldState?.snapToRoad?.(rawX, rawZ, rawYaw, 140) ?? null;
+      const finalX = snapped ? snapped.x : rawX;
+      const finalZ = snapped ? snapped.z : rawZ;
+      const finalYaw =
+        typeof rawYaw === 'number' && Number.isFinite(rawYaw)
+          ? snapped
+            ? snapped.yaw
+            : rawYaw
+          : snapped
+            ? snapped.yaw
+            : 0;
+
+      await this.warmWorldAt(finalX, finalZ);
+      if (this.disposed) return;
+
+      this.teleportPlayer(finalX, finalZ, finalYaw);
+    }
+
+    if (dest?.areaLabel && dest.areaLabel.trim()) {
+      this.currentArea = dest.areaLabel.trim();
     }
 
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
+    this.openWorldActors?.resetDriveCamera(this.camera);
     this.openWorldActors?.update(
       0.016,
       this.clock.getElapsedTime(),
@@ -3044,6 +3092,128 @@ export class OpenWorldEngine {
     return outCanvas.toDataURL('image/jpeg', 0.84);
   }
 
+  /**
+   * Renders a full ACESFilmic + sRGB snapshot directly from the active 3D world
+   * at an arbitrary portrait/landscape aspect ratio and returns a compressed JPEG data URL.
+   */
+  public async captureHighQualitySnapshot(
+    camPos: { x: number; y: number; z: number },
+    targetPos: { x: number; y: number; z: number },
+    opts?: {
+      width?: number;
+      height?: number;
+      fov?: number;
+      warmMs?: number;
+      quality?: number;
+      timeOfDay?: number;
+    },
+  ): Promise<string | null> {
+    if (this.disposed || this.isContextLost) return null;
+    const w = Math.max(120, Math.min(960, Math.round(opts?.width ?? 360)));
+    const h = Math.max(160, Math.min(1200, Math.round(opts?.height ?? 560)));
+    const fov = opts?.fov ?? 54;
+    const quality = opts?.quality ?? 0.86;
+    const warmMs = opts?.warmMs ?? 1200;
+
+    if (warmMs > 0 && this.openWorldState?.warmAt) {
+      const midX = camPos.x + (targetPos.x - camPos.x) * 0.4;
+      const midZ = camPos.z + (targetPos.z - camPos.z) * 0.4;
+      await this.warmWorldAt(midX, midZ, warmMs * 0.6, 55);
+      await this.warmWorldAt(camPos.x, camPos.z, warmMs * 0.4, 55);
+      if (this.disposed) return null;
+    }
+
+    const snapCam = new THREE.PerspectiveCamera(fov, w / h, 0.4, 16000);
+    snapCam.position.set(camPos.x, camPos.y, camPos.z);
+    snapCam.lookAt(targetPos.x, targetPos.y, targetPos.z);
+    snapCam.updateMatrixWorld();
+
+    const prevTime = this.timeOfDay;
+    const prevSize = new THREE.Vector2();
+    this.renderer.getSize(prevSize);
+    const prevPR = this.renderer.getPixelRatio();
+    const prevRT = this.renderer.getRenderTarget();
+    const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
+
+    const prevCamPos = this.camera.position.clone();
+    const prevCamQuat = this.camera.quaternion.clone();
+    const prevCamFov = this.camera.fov;
+    const prevCamAspect = this.camera.aspect;
+
+    try {
+      if (typeof opts?.timeOfDay === 'number' && Number.isFinite(opts.timeOfDay)) {
+        this.timeOfDay = opts.timeOfDay;
+      }
+      this.camera.position.copy(snapCam.position);
+      this.camera.quaternion.copy(snapCam.quaternion);
+      this.camera.fov = snapCam.fov;
+      this.camera.aspect = snapCam.aspect;
+      this.camera.updateProjectionMatrix();
+      this.camera.updateMatrixWorld();
+
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), camPos.x, camPos.z);
+      if (this.customDistricts?.root.visible) {
+        this.customDistricts.updateStreaming(camPos.x, camPos.z);
+      }
+      this.syncAtmosphereImmediate(0, snapCam.position);
+
+      this.renderer.setRenderTarget(null);
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(w, h, false);
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.clear();
+      this.renderer.render(this.scene, snapCam);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(this.renderer.domElement, 0, 0, w, h);
+      return outCanvas.toDataURL('image/jpeg', quality);
+    } catch {
+      return null;
+    } finally {
+      this.timeOfDay = prevTime;
+      this.camera.position.copy(prevCamPos);
+      this.camera.quaternion.copy(prevCamQuat);
+      this.camera.fov = prevCamFov;
+      this.camera.aspect = prevCamAspect;
+      this.camera.updateProjectionMatrix();
+      this.camera.updateMatrixWorld();
+      this.renderer.setRenderTarget(prevRT);
+      this.renderer.setPixelRatio(prevPR);
+      this.renderer.setSize(prevSize.x, prevSize.y, false);
+      this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
+      this.syncAtmosphereImmediate(0, this.camera.position);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  public getSpawnPoseDebug(): {
+    x: number;
+    z: number;
+    groundY: number;
+    surface: string;
+    currentArea: string;
+    activeCityId: CityId | null;
+    garageLocked: boolean;
+  } {
+    const p = this.openWorldActors?.getFocusPoint() ?? { x: 0, z: 0 };
+    const groundY = this.openWorldState?.groundAt(p.x, p.z, 0) ?? 0;
+    const surface = this.openWorldState?.surfaceAt(p.x, p.z, groundY) ?? 'unknown';
+    return {
+      x: p.x,
+      z: p.z,
+      groundY,
+      surface,
+      currentArea: this.currentArea,
+      activeCityId: this.activeCityId,
+      garageLocked: this.garageLocked,
+    };
+  }
+
   public async ensureVehicleThumbnail(modelUrl: string): Promise<string | null> {
     if (this.disposed || this.isContextLost || !modelUrl || !modelUrl.trim()) {
       return null;
@@ -3651,9 +3821,10 @@ export class OpenWorldEngine {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     if (this.openWorldActors) {
-      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
+      this.openWorldState?.warmAt?.(x, z, this.isMobile || this.isIOS ? 8 : 20);
       this.openWorldActors.teleportPlayer(x, z, yaw);
       this.openWorldActors.resetDriveCamera(this.camera);
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       if (this.customDistricts?.root.visible) {
         this.customDistricts.updateStreaming(x, z);
       }

@@ -166,8 +166,20 @@ export default function App() {
       if (engine) {
         await engine.prepareWorldSpawn(
           dest.kind === 'zone'
-            ? { kind: 'zone', zoneId: dest.zoneId, cityId: dest.cityId }
-            : { kind: 'coords', x: dest.x, z: dest.z, cityId: dest.cityId },
+            ? {
+                kind: 'zone',
+                zoneId: dest.zoneId,
+                cityId: dest.cityId,
+                areaLabel: dest.areaLabel,
+              }
+            : {
+                kind: 'coords',
+                x: dest.x,
+                z: dest.z,
+                yaw: dest.yaw,
+                areaLabel: dest.areaLabel,
+                cityId: dest.cityId,
+              },
         );
       }
       setInGarageLobby(false);
