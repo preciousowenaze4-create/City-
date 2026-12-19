@@ -887,7 +887,11 @@ export const DEFAULT_GEAR_RATIOS: readonly number[] = [5.00, 3.20, 2.14, 1.72, 1
 export const DEFAULT_FINAL_DRIVE = 3.15;
 const LEGACY_DEFAULT_GEAR_RATIOS: readonly number[] = [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.87, 0.72];
 const LEGACY_DEFAULT_FINAL_DRIVE = 3.27;
-const REMOVED_GARAGE_CAR_IDS = new Set(['corsa_vela_1992', 'ocean_drive_convertible_1957']);
+const REMOVED_GARAGE_CAR_IDS = new Set([
+  'corsa_vela_1992',
+  'ocean_drive_convertible_1957',
+  'polestar_4_2026',
+]);
 export const DEFAULT_TRAVEL_M = 0.22;
 export const DEFAULT_STIFFNESS = 40000;
 export const DEFAULT_STEER_DEG = 33;
@@ -1652,11 +1656,6 @@ export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
 export const HONDA_CIVIC_TYPE_R_MODEL_URL = HONDA_CIVIC_TYPE_R_LOCAL_URL;
 
-export const POLESTAR_4_REMOTE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/polestar_4_2026.glb';
-export const POLESTAR_4_LOCAL_URL = '/models/vehicles/polestar_4_2026.glb';
-export const POLESTAR_4_MODEL_URL = POLESTAR_4_LOCAL_URL;
-
 /**
  * Built-in uploaded user vehicles catalog.
  * Each vehicle has its own authentic specs, capabilities, and dedicated real recorded engine audio pack.
@@ -1788,71 +1787,6 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningHood: false,
       hasOpeningTrunk: false,
       exhaustTipCount: 1,
-    },
-  },
-  {
-    id: 'polestar_4_2026',
-    name: 'Polestar 4 (2026)',
-    brand: 'Polestar',
-    modelUrl: POLESTAR_4_MODEL_URL,
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 544,
-    weightKg: 2355,
-    drivetrain: 'AWD',
-    origin: 'EUROPE',
-    bodyType: 'SPORT',
-    vehicleClass: 'S',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 686,
-    dragCoeff: 0.26,
-    aspiration: 'DUAL MOTOR AWD EV',
-    brakeForce: 1650,
-    shiftTimeSec: 0.01,
-    tyreType: 'SPORT',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'polestar_4_ev',
-      audioClips: ENGINE_SOUND_PACKS.polestar_4_ev.clips,
-      horsepower: 544,
-      weightKg: 2355,
-      topSpeedKmh: 200,
-      zeroToHundredSec: 3.8,
-      redlineRpm: 7200,
-      idleRpm: 780,
-      drivetrain: 'AWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 1,
-      gearRatios: [1.92, 1.92, 1.92, 1.92, 1.92, 1.92, 1.92, 1.92],
-      finalDrive: 5.10,
-      weightDistributionFront: 0.48,
-      tireRadiusM: 0.376,
-      peakTorqueRpm: 1200,
-      peakPowerRpm: 5800,
-      frontalAreaM2: 2.55,
-      isElectric: true,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: true,
-      hasHazardLights: true,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: false,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasOpeningDoors: true,
-      hasOpeningHood: false,
-      hasOpeningTrunk: true,
-      exhaustTipCount: 0,
     },
   },
 ];

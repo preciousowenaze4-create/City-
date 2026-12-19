@@ -252,13 +252,13 @@ export function getUpgradeBayCameraPreset(
   return portrait
     ? {
         label: 'Upgrade Bay',
-        position: { x: -184.5, y: 1.74, z: 205.6 },
-        target: { x: -180.0, y: 0.48, z: 199.8 },
+        position: { x: -184.7, y: 1.66, z: 205.5 },
+        target: { x: -180.0, y: 0.58, z: 200.15 },
       }
     : {
         label: 'Upgrade Bay',
-        position: { x: -183.8, y: 1.56, z: 204.4 },
-        target: { x: -180.0, y: 0.50, z: 199.8 },
+        position: { x: -184.4, y: 1.48, z: 204.2 },
+        target: { x: -180.0, y: 0.60, z: 200.45 },
       };
 }
 

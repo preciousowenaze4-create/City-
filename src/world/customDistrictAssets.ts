@@ -315,6 +315,7 @@ function sanitizeAndCollectMaterial(
   isMobile: boolean,
   isIOS: boolean,
   disposables: Set<{ dispose: () => void }>,
+  isHeroGarage = false,
 ): THREE.Material {
   disposables.add(mat);
 
@@ -335,11 +336,23 @@ function sanitizeAndCollectMaterial(
     std.depthWrite = false;
     std.envMapIntensity = 0.95;
   } else if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = 0.78;
+    std.envMapIntensity = isHeroGarage ? 0.62 : 0.78;
   }
 
-  const maxColorDim = isSoftwareGl || isIOS || isMobile ? 256 : 512;
-  const maxDataDim = isSoftwareGl || isIOS || isMobile ? 128 : 256;
+  const maxColorDim = isHeroGarage
+    ? isSoftwareGl
+      ? 512
+      : 1024
+    : isSoftwareGl || isIOS || isMobile
+      ? 256
+      : 512;
+  const maxDataDim = isHeroGarage
+    ? isSoftwareGl
+      ? 256
+      : 512
+    : isSoftwareGl || isIOS || isMobile
+      ? 128
+      : 256;
 
   // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
@@ -347,7 +360,11 @@ function sanitizeAndCollectMaterial(
     const tex = colorTextures[i];
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
-      tex.anisotropy = isIOS ? 1 : Math.min(maxAnisotropy, isMobile ? 2 : 8);
+      tex.anisotropy = isHeroGarage
+        ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : 8)
+        : isIOS
+          ? 1
+          : Math.min(maxAnisotropy, isMobile ? 2 : 8);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       if (tex.image) {
@@ -357,8 +374,9 @@ function sanitizeAndCollectMaterial(
     }
   }
 
-  // On mobile / iOS / software GL, strip heavy secondary PBR maps to slash VRAM & shader lag
-  const stripSecondaryMaps = isIOS || isMobile || isSoftwareGl;
+  // On mobile / iOS / software GL, strip heavy secondary PBR maps on city districts to slash VRAM & shader lag.
+  // Keep core normal/roughness/metalness/ao maps on the compact cpm_garage hero bay so walls and floors stay sharp.
+  const stripSecondaryMaps = (isIOS || isMobile || isSoftwareGl) && !isHeroGarage;
   if (stripSecondaryMaps) {
     const heavyKeys = [
       'normalMap',
@@ -707,6 +725,7 @@ async function parseAndBakeTemplate(
             isMobile,
             isIOS,
             disposables,
+            spec.dedupeKey === 'cpm_garage',
           );
         }
       }
@@ -819,7 +838,15 @@ async function parseAndBakeTemplate(
       for (let g = 0; g < geo.groups.length; g++) {
         const grp = geo.groups[g];
         const mat = mats[grp.materialIndex ?? 0] ?? primaryMat;
-        sanitizeAndCollectMaterial(mat, maxAnisotropy, isSoftwareGl, isMobile, isIOS, disposables);
+        sanitizeAndCollectMaterial(
+          mat,
+          maxAnisotropy,
+          isSoftwareGl,
+          isMobile,
+          isIOS,
+          disposables,
+          spec.dedupeKey === 'cpm_garage',
+        );
         const start = grp.start;
         const end = Math.min(idxCount, grp.start + grp.count);
         if (end <= start) continue;
@@ -875,7 +902,15 @@ async function parseAndBakeTemplate(
       }
       nonIdxFull.dispose();
     } else {
-      sanitizeAndCollectMaterial(primaryMat, maxAnisotropy, isSoftwareGl, isMobile, isIOS, disposables);
+      sanitizeAndCollectMaterial(
+        primaryMat,
+        maxAnisotropy,
+        isSoftwareGl,
+        isMobile,
+        isIOS,
+        disposables,
+        spec.dedupeKey === 'cpm_garage',
+      );
       let baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
       if (spec.dedupeKey === 'london_city') {

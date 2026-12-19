@@ -231,7 +231,6 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
   const [selectedOtherId, setSelectedOtherId] = useState<OtherTuningItemId>('tyre_sport');
   const [revHeld, setRevHeld] = useState(false);
   const [, setArtRev] = useState(0);
-  const [fps, setFps] = useState(60);
   const [scannedExhaustCount, setScannedExhaustCount] = useState<number | null>(
     () => engineRef.current?.getShowroomExhaustTipCount() ?? null,
   );
@@ -248,20 +247,16 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     setScannedExhaustCount(null);
   }, [car.id]);
 
-  // Sample live engine FPS & scanned exhaust count cleanly on a 500ms interval without a competing rAF loop
+  // Sample live scanned exhaust count cleanly on a 500ms interval without a competing rAF loop
   useEffect(() => {
-    const readTelemetry = () => {
-      const engineFps = engineRef.current?.getFps();
-      if (engineFps && engineFps > 5) {
-        setFps(Math.min(120, Math.round(engineFps)));
-      }
+    const readExhaustCount = () => {
       const tips = engineRef.current?.getShowroomExhaustTipCount();
       if (typeof tips === 'number') {
         setScannedExhaustCount((prev) => (prev === tips ? prev : tips));
       }
     };
-    readTelemetry();
-    const id = window.setInterval(readTelemetry, 500);
+    readExhaustCount();
+    const id = window.setInterval(readExhaustCount, 500);
     return () => window.clearInterval(id);
   }, [engineRef, car.id]);
 
@@ -490,31 +485,31 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between select-none">
       {/* Top Section: Exact Dark Translucent Status Bar + Centered ENGINE | OTHER Switcher */}
       <div className="flex w-full flex-col items-center">
-        <header className="pointer-events-auto flex h-10 sm:h-11 [@media(max-height:480px)]:h-9 w-full items-center border-b border-white/15 bg-[#0c141d]/94 text-white shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
+        <header className="pointer-events-auto self-start flex h-8 sm:h-9 [@media(max-height:460px)]:h-7 w-fit max-w-full items-center border-b border-r border-white/15 bg-[#0a111a]/94 text-white shadow-[0_3px_14px_rgba(0,0,0,0.55)]">
           {/* Far-Left Teal/Blue Square Back Button */}
           <button
             type="button"
             onClick={onClose}
             aria-label="Back to car upgrade bay"
-            className="flex h-full w-11 sm:w-12 shrink-0 items-center justify-center bg-[#0d5879] text-white transition hover:bg-[#106c95] active:brightness-90"
+            className="flex h-full w-9 sm:w-10 [@media(max-height:460px)]:w-8 shrink-0 items-center justify-center bg-[#0d5879] text-white transition hover:bg-[#106c95] active:brightness-90"
           >
-            <ChevronLeft className="h-6 w-6 stroke-[2.8]" />
+            <ChevronLeft className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.8]" />
           </button>
 
-          {/* Scrollable Wallet / Status Strip (all zero-cost / clean) */}
-          <div className="flex h-full min-w-0 flex-1 items-center overflow-x-auto no-scrollbar">
-            {/* Cash Counter (₦0 / 0) */}
-            <div className="flex h-full shrink-0 items-center gap-2 border-r border-white/15 px-3 sm:px-4">
-              <CashBillDarkIcon className="h-4 w-5 shrink-0" />
-              <span className="font-display text-xs sm:text-sm font-extrabold tabular-nums text-white">
+          {/* Scrollable Wallet / Status Strip (0 / 0, no fake amounts) */}
+          <div className="flex h-full min-w-0 items-center overflow-x-auto no-scrollbar">
+            {/* Cash Counter (0) */}
+            <div className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5">
+              <CashBillDarkIcon className="h-3.5 w-5 shrink-0" />
+              <span className="font-display text-xs sm:text-[13px] font-bold tabular-nums text-[#dcfce7]">
                 0
               </span>
             </div>
 
             {/* Gold Coin Counter (0) */}
-            <div className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-3 sm:px-4">
-              <GoldCoinDarkIcon className="h-4 w-4 shrink-0" />
-              <span className="font-display text-xs sm:text-sm font-extrabold tabular-nums text-white">
+            <div className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5">
+              <GoldCoinDarkIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-display text-xs sm:text-[13px] font-bold tabular-nums text-[#fef3c7]">
                 0
               </span>
             </div>
@@ -523,12 +518,12 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             <button
               type="button"
               onClick={() => onOpenTopAction?.('money')}
-              className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5 text-white transition hover:bg-white/10 whitespace-nowrap"
+              className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2 sm:px-3 text-white transition hover:bg-white/10 whitespace-nowrap"
             >
-              <span className="flex h-4 w-5 items-center justify-center rounded-[2px] border border-white/75 text-[10px] font-extrabold text-white">
+              <span className="flex h-3.5 w-4.5 items-center justify-center rounded-[2px] border border-white/80 text-[9px] font-extrabold text-white">
                 $
               </span>
-              <span className="font-display text-[11px] sm:text-xs font-bold uppercase tracking-wide">
+              <span className="font-display text-[10.5px] sm:text-xs font-bold uppercase tracking-[0.03em]">
                 GET MONEY
               </span>
             </button>
@@ -537,14 +532,11 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             <button
               type="button"
               onClick={() => onOpenTopAction?.('shop')}
-              className="relative flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5 text-white transition hover:bg-white/10 whitespace-nowrap"
+              className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2 sm:px-3 text-white transition hover:bg-white/10 whitespace-nowrap"
             >
-              <ShoppingCart className="h-4 w-4 fill-white text-white" />
-              <span className="font-display text-[11px] sm:text-xs font-bold uppercase tracking-wide">
+              <ShoppingCart className="h-3.5 w-3.5 fill-white text-white" />
+              <span className="font-display text-[10.5px] sm:text-xs font-bold uppercase tracking-[0.03em]">
                 SHOP
-              </span>
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 font-display text-[9px] font-black leading-none text-white">
-                1
               </span>
             </button>
 
@@ -552,35 +544,25 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
             <button
               type="button"
               onClick={() => onOpenTopAction?.('clan')}
-              className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5 text-white transition hover:bg-white/10 whitespace-nowrap"
+              className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2 sm:px-3 text-white transition hover:bg-white/10 whitespace-nowrap"
             >
-              <Shield className="h-4 w-4 fill-white text-white" />
-              <span className="font-display text-[11px] sm:text-xs font-bold uppercase tracking-wide">
+              <Shield className="h-3.5 w-3.5 fill-white text-white" />
+              <span className="font-display text-[10.5px] sm:text-xs font-bold uppercase tracking-[0.03em]">
                 CLAN
               </span>
             </button>
 
-            {/* Gold BUY PREMIUM CTA */}
+            {/* Compact Flush Gold BUY PREMIUM CTA */}
             <button
               type="button"
               onClick={() => onOpenTopAction?.('premium')}
-              className="mx-1.5 flex h-7 sm:h-8 shrink-0 items-center gap-1.5 rounded-[4px] border border-[#fef08a] bg-gradient-to-b from-[#ffe23b] to-[#f0b400] px-3 sm:px-4 text-slate-950 shadow-[0_2px_10px_rgba(250,204,21,0.3)] transition hover:brightness-105 active:scale-[0.98] whitespace-nowrap"
+              className="flex h-full shrink-0 items-center gap-1.5 bg-gradient-to-b from-[#ffe23b] to-[#f0b400] px-2.5 sm:px-4 text-slate-950 transition hover:brightness-105 active:brightness-95 whitespace-nowrap"
             >
-              <Crown className="h-3.5 w-3.5 fill-slate-950 text-slate-950" />
-              <span className="font-display text-[10px] sm:text-xs font-black uppercase leading-none tracking-wide">
+              <Crown className="h-3.5 w-3.5 fill-slate-950 text-slate-950 shrink-0" />
+              <span className="font-display text-[10px] sm:text-[11.5px] font-black uppercase leading-none tracking-[0.04em]">
                 BUY PREMIUM
               </span>
             </button>
-
-            <div className="min-w-2 flex-1" />
-          </div>
-
-          {/* Top-Right Live Green-Dot FPS Badge */}
-          <div className="flex h-full shrink-0 items-center gap-1.5 border-l border-white/10 px-2.5 sm:px-4">
-            <span className="h-2 w-2 rounded-full bg-[#4ade80] shadow-[0_0_8px_#4ade80]" />
-            <span className="font-display text-xs sm:text-sm font-extrabold tabular-nums text-white whitespace-nowrap">
-              {fps} <span className="text-[10px] font-bold text-white/80">FPS</span>
-            </span>
           </div>
         </header>
 

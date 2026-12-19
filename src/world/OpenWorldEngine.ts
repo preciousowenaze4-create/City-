@@ -317,6 +317,8 @@ export class OpenWorldEngine {
     startCamTarget: THREE.Vector3;
   } | null = null;
   private upgradeBayLight: THREE.PointLight | null = null;
+  private upgradeBayKeyLight: THREE.DirectionalLight | null = null;
+  private upgradeBayKeyTarget: THREE.Object3D | null = null;
   private showroomTuning: VehicleTuningController | null = null;
   private showroomExhaustRig: ExhaustFlameRig | null = null;
   private showroomRevHeld = false;
@@ -499,7 +501,13 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxAaDpr = this.isMobile || this.isIOS ? 1.5 : 2.0;
+    const maxAaDpr = this.garageLocked
+      ? this.isMobile || this.isIOS
+        ? 2.0
+        : 2.5
+      : this.isMobile || this.isIOS
+        ? 1.5
+        : 2.0;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
       : Math.min(dpr, 1.0);
@@ -555,7 +563,12 @@ export class OpenWorldEngine {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    this.renderer.toneMappingExposure = settings.graphics.bloom ? 1.24 : 1.15;
+    const inUpgradeBay = this.carUpgradePhase !== 'idle';
+    this.renderer.toneMappingExposure = inUpgradeBay
+      ? 0.96
+      : settings.graphics.bloom
+        ? 1.24
+        : 1.15;
 
     this.atmosphere.applyGraphicsSettings({
       shadows: settings.graphics.shadows,
@@ -839,7 +852,7 @@ export class OpenWorldEngine {
       this.freeCam = false;
       this.carUpgradePhase = 'idle';
       this.upgradeSeq = null;
-      if (this.upgradeBayLight) this.upgradeBayLight.intensity = 0;
+      this.applyUpgradeBayLighting(false);
       this.customDistricts?.setMiddleGarageDoorClosed(false, true);
       this.activeZone = 'cpm_garage';
       this.currentArea = 'Garage';
@@ -868,7 +881,7 @@ export class OpenWorldEngine {
       this.pendingShowroomArrival = false;
       this.carUpgradePhase = 'idle';
       this.upgradeSeq = null;
-      if (this.upgradeBayLight) this.upgradeBayLight.intensity = 0;
+      this.applyUpgradeBayLighting(false);
       this.customDistricts?.setMiddleGarageDoorClosed(false, true);
       this.showroomArrival = null;
       carAudioEngine.cancelGarageArrivalSound(false);
@@ -1246,10 +1259,59 @@ export class OpenWorldEngine {
     this.focusGarageView(0);
   }
 
+  private applyUpgradeBayLighting(active: boolean): void {
+    if (active) {
+      if (!this.upgradeBayLight) {
+        this.upgradeBayLight = new THREE.PointLight(0xf4f8ff, 0, 22, 1.55);
+        this.upgradeBayLight.position.set(-180, 5.1, 199.2);
+        this.scene.add(this.upgradeBayLight);
+      }
+      this.upgradeBayLight.intensity = 1.9;
+
+      if (!this.upgradeBayKeyLight) {
+        this.upgradeBayKeyLight = new THREE.DirectionalLight(0xffffff, 0);
+        this.upgradeBayKeyLight.position.set(-182.8, 7.2, 202.2);
+        this.upgradeBayKeyTarget = new THREE.Object3D();
+        this.upgradeBayKeyTarget.position.set(-180.0, 0.3, 199.6);
+        this.scene.add(this.upgradeBayKeyTarget);
+        this.upgradeBayKeyLight.target = this.upgradeBayKeyTarget;
+        const mapDim = this.isMobile || this.isIOS ? 1024 : 2048;
+        this.upgradeBayKeyLight.shadow.mapSize.set(mapDim, mapDim);
+        this.upgradeBayKeyLight.shadow.camera.left = -4.6;
+        this.upgradeBayKeyLight.shadow.camera.right = 4.6;
+        this.upgradeBayKeyLight.shadow.camera.top = 4.6;
+        this.upgradeBayKeyLight.shadow.camera.bottom = -4.6;
+        this.upgradeBayKeyLight.shadow.camera.near = 1.5;
+        this.upgradeBayKeyLight.shadow.camera.far = 16.0;
+        this.upgradeBayKeyLight.shadow.bias = -0.0004;
+        this.upgradeBayKeyLight.shadow.normalBias = 0.025;
+        this.upgradeBayKeyLight.shadow.camera.updateProjectionMatrix();
+        this.scene.add(this.upgradeBayKeyLight);
+      }
+      this.upgradeBayKeyLight.intensity = 2.15;
+      this.upgradeBayKeyLight.castShadow =
+        !this.isSoftwareGl && this.currentSettings.graphics.shadows !== 'off';
+
+      this.renderer.toneMappingExposure = 0.96;
+      this.scene.environmentIntensity = 0.82;
+    } else {
+      if (this.upgradeBayLight) {
+        this.upgradeBayLight.intensity = 0;
+      }
+      if (this.upgradeBayKeyLight) {
+        this.upgradeBayKeyLight.intensity = 0;
+        this.upgradeBayKeyLight.castShadow = false;
+      }
+      this.renderer.toneMappingExposure = this.currentSettings.graphics.bloom ? 1.24 : 1.15;
+      this.scene.environmentIntensity = 1.25;
+    }
+  }
+
   public enterCarUpgradeBay(): void {
     this.exitExteriorWorkshop(false);
     this.unlockAudioOnGesture();
     this.garageLocked = true;
+    this.syncViewportDimensions(false);
     this.isFlying = false;
     this.pendingShowroomArrival = false;
     if (this.showroomArrival) {
@@ -1258,12 +1320,7 @@ export class OpenWorldEngine {
     this.customDistricts?.prioritizeZone('cpm_garage');
     this.customDistricts?.setMiddleGarageDoorClosed(false, true);
 
-    if (!this.upgradeBayLight) {
-      this.upgradeBayLight = new THREE.PointLight(0xfff6ea, 0, 26, 1.4);
-      this.upgradeBayLight.position.set(-180, 5.4, 198.8);
-      this.scene.add(this.upgradeBayLight);
-    }
-    this.upgradeBayLight.intensity = 4.2;
+    this.applyUpgradeBayLighting(true);
 
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
     this.carUpgradePhase = 'driving_in';
@@ -1297,9 +1354,8 @@ export class OpenWorldEngine {
     if (this.carUpgradePhase === 'idle' && !this.upgradeSeq) return;
     this.carUpgradePhase = 'idle';
     this.upgradeSeq = null;
-    if (this.upgradeBayLight) {
-      this.upgradeBayLight.intensity = 0;
-    }
+    this.applyUpgradeBayLighting(false);
+    this.syncViewportDimensions(false);
     this.customDistricts?.setMiddleGarageDoorClosed(false, false);
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
     this.showroomArrival?.setWorldPose(bay.x, bay.z, -Math.PI * 0.5, 0, 0, 0, false);
@@ -1972,7 +2028,7 @@ export class OpenWorldEngine {
 
       // Smoothly follow the car from outside around the left front aisle into the Front-3/4 (+Z) Upgrade Bay view
       const preset = getUpgradeBayCameraPreset(
-        this.showroomUpgradeTab ?? 'tuning_engine',
+        this.showroomUpgradeTab ?? 'overview',
         this.camera.aspect,
       );
       const followBlend = THREE.MathUtils.smoothstep(rawS, 0.0, 0.96);
@@ -4438,6 +4494,15 @@ export class OpenWorldEngine {
     this.previewRT = null;
     this.previewPixels = null;
     this.previewCanvas = null;
+    if (this.upgradeBayKeyLight) {
+      this.upgradeBayKeyLight.shadow.map?.dispose();
+      this.scene.remove(this.upgradeBayKeyLight);
+      this.upgradeBayKeyLight = null;
+    }
+    if (this.upgradeBayKeyTarget) {
+      this.scene.remove(this.upgradeBayKeyTarget);
+      this.upgradeBayKeyTarget = null;
+    }
     this.scene.environment = null;
 
     this.renderer.dispose();

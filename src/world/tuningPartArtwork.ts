@@ -4,12 +4,16 @@ import enginesRowThreeUrl from '../assets/images/engines_row_three_1797504851172
 import partsTurbosExhaustUrl from '../assets/images/parts_turbos_exhaust_1797504852353.jpg';
 import partsTyresGridUrl from '../assets/images/parts_tyres_grid_1797504853503.jpg';
 import partsTuningHardwareUrl from '../assets/images/parts_tuning_hardware_1797504855613.jpg';
+import tabExteriorSprayUrl from '../assets/images/tab_exterior_spray_1797668390459.jpg';
+import tabGearboxGearsUrl from '../assets/images/tab_gearbox_gears_1797668390846.jpg';
+import tabSuspensionCoiloverUrl from '../assets/images/tab_suspension_coilover_1797668392265.jpg';
+import tabCogBalanceUrl from '../assets/images/tab_cog_balance_1797668394305.jpg';
 
 /**
- * Photorealistic 4K studio sprite-sheet slicer for Engine swaps and Performance parts.
- * Loads the bundled Gemini PBR studio sprite sheets once, keys out the uniform `#10151c`
+ * Photorealistic studio sprite-sheet slicer for Engine swaps, Performance parts, and Workshop tabs.
+ * Loads the bundled PBR studio renders once, keys out the uniform `#10151c`
  * dark slate studio background using perimeter-seeded BFS + anti-aliased edge feathering,
- * and caches tight-cropped 320x320 transparent PNG DataURLs in memory.
+ * and caches tight-cropped transparent PNG DataURLs in memory.
  */
 
 interface SpriteCellSpec {
@@ -21,6 +25,9 @@ interface SpriteCellSpec {
   padFracX?: number;
   padFracY?: number;
   scaleBias?: number;
+  keyInteriorBg?: boolean;
+  softMistRect?: { x0: number; y0: number; x1: number; y1: number };
+  tightAspect?: boolean;
 }
 
 const SPRITE_ATLAS_MAP: Record<string, SpriteCellSpec> = {
@@ -60,6 +67,66 @@ const SPRITE_ATLAS_MAP: Record<string, SpriteCellSpec> = {
   brake_2: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 1, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.91 },
   intercooler_1: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 1, row: 1, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.94 },
   gearbox_1: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 2, row: 1, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.94 },
+
+  // Workshop Bottom Navigation Tab Artwork (tight-aspect transparent renders)
+  tab_exterior: {
+    sheetUrl: tabExteriorSprayUrl,
+    cols: 1,
+    rows: 1,
+    col: 0,
+    row: 0,
+    padFracX: 0.02,
+    padFracY: 0.02,
+    scaleBias: 0.98,
+    softMistRect: { x0: 0.545, y0: 0.04, x1: 0.96, y1: 0.215 },
+    tightAspect: true,
+  },
+  tab_tuning: {
+    sheetUrl: enginesRowOneUrl,
+    cols: 3,
+    rows: 1,
+    col: 2,
+    row: 0,
+    padFracX: 0.025,
+    padFracY: 0.04,
+    scaleBias: 0.98,
+    tightAspect: true,
+  },
+  tab_gearbox: {
+    sheetUrl: tabGearboxGearsUrl,
+    cols: 1,
+    rows: 1,
+    col: 0,
+    row: 0,
+    padFracX: 0.02,
+    padFracY: 0.02,
+    scaleBias: 0.98,
+    keyInteriorBg: true,
+    tightAspect: true,
+  },
+  tab_suspension: {
+    sheetUrl: tabSuspensionCoiloverUrl,
+    cols: 1,
+    rows: 1,
+    col: 0,
+    row: 0,
+    padFracX: 0.02,
+    padFracY: 0.02,
+    scaleBias: 0.98,
+    keyInteriorBg: true,
+    tightAspect: true,
+  },
+  tab_cog: {
+    sheetUrl: tabCogBalanceUrl,
+    cols: 1,
+    rows: 1,
+    col: 0,
+    row: 0,
+    padFracX: 0.02,
+    padFracY: 0.02,
+    scaleBias: 0.98,
+    tightAspect: true,
+  },
 };
 
 const SPRITE_CACHE = new Map<string, string>();
@@ -203,6 +270,37 @@ function sliceStudioCellToPng(
     if (py + 1 < h) enqueue(p + w);
   }
 
+  // Optional interior background punch-out (e.g. gear lightening holes & coilover spring gaps)
+  if (cell.keyInteriorBg) {
+    const bgSum = bgR + bgG + bgB;
+    for (let p = 0; p < total; p++) {
+      if (bgVisited[p]) continue;
+      const off = p * 4;
+      const r = data[off];
+      const g = data[off + 1];
+      const b = data[off + 2];
+      const maxCh = Math.max(r, g, b);
+      const minCh = Math.min(r, g, b);
+      if (
+        Math.abs(r - bgR) <= 15 &&
+        Math.abs(g - bgG) <= 15 &&
+        Math.abs(b - bgB) <= 18 &&
+        b >= r - 2 &&
+        maxCh - minCh <= 22 &&
+        r + g + b <= bgSum + 30
+      ) {
+        bgVisited[p] = 1;
+      }
+    }
+  }
+
+  const mistRect = cell.softMistRect;
+  const mistX0 = mistRect ? Math.floor(mistRect.x0 * w) : -1;
+  const mistY0 = mistRect ? Math.floor(mistRect.y0 * h) : -1;
+  const mistX1 = mistRect ? Math.ceil(mistRect.x1 * w) : -1;
+  const mistY1 = mistRect ? Math.ceil(mistRect.y1 * h) : -1;
+  const bgLuma = bgR * 0.299 + bgG * 0.587 + bgB * 0.114;
+
   // Clear background pixels & track tight foreground bounding box
   let minX = w;
   let maxX = -1;
@@ -211,13 +309,41 @@ function sliceStudioCellToPng(
 
   for (let p = 0; p < total; p++) {
     const off = p * 4;
+    const px = p % w;
+    const py = (p - px) / w;
+
+    // Soft translucent mist extraction for spray-can plume without halo or eating solid metal
+    if (mistRect && px >= mistX0 && px <= mistX1 && py >= mistY0 && py <= mistY1) {
+      const r = data[off];
+      const g = data[off + 1];
+      const b = data[off + 2];
+      const luma = r * 0.299 + g * 0.587 + b * 0.114;
+      const diff = luma - bgLuma;
+      if (diff < 110) {
+        const t = Math.max(0, Math.min(1, (diff - 8) / 78));
+        if (t <= 0.02) {
+          data[off + 3] = 0;
+          continue;
+        }
+        const boost = 1 / Math.max(0.32, t);
+        data[off] = Math.min(255, Math.round(bgR + (r - bgR) * boost));
+        data[off + 1] = Math.min(255, Math.round(bgG + (g - bgG) * boost));
+        data[off + 2] = Math.min(255, Math.round(bgB + (b - bgB) * boost));
+        data[off + 3] = Math.round(Math.pow(t, 0.9) * 240);
+        if (data[off + 3] > 28) {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+        continue;
+      }
+    }
+
     if (bgVisited[p]) {
       data[off + 3] = 0;
       continue;
     }
-
-    const px = p % w;
-    const py = (p - px) / w;
 
     // 1px soft edge feather against adjacent removed background
     const touchesBg =
@@ -252,25 +378,46 @@ function sliceStudioCellToPng(
   const fgW = maxX - minX + 1;
   const fgH = maxY - minY + 1;
 
-  // Render centered & tight-cropped onto a square 320x320 transparent PNG
-  const outSize = 320;
   const outCanvas = document.createElement('canvas');
-  outCanvas.width = outSize;
-  outCanvas.height = outSize;
+  let outW: number;
+  let outH: number;
+  let dstX: number;
+  let dstY: number;
+  let dstW: number;
+  let dstH: number;
+
+  if (cell.tightAspect) {
+    const maxOut = 320;
+    const pad = 4;
+    const s = Math.min(1, (maxOut - pad * 2) / Math.max(fgW, fgH));
+    dstW = Math.max(16, Math.round(fgW * s));
+    dstH = Math.max(16, Math.round(fgH * s));
+    outW = dstW + pad * 2;
+    outH = dstH + pad * 2;
+    dstX = pad;
+    dstY = pad;
+  } else {
+    // Render centered & tight-cropped onto a square 320x320 transparent PNG
+    const outSize = 320;
+    outW = outSize;
+    outH = outSize;
+    const targetFrac = cell.scaleBias ?? 0.93;
+    const drawScale = Math.min(
+      (outSize * targetFrac) / fgW,
+      (outSize * targetFrac) / fgH,
+    );
+    dstW = fgW * drawScale;
+    dstH = fgH * drawScale;
+    dstX = (outSize - dstW) * 0.5;
+    dstY = (outSize - dstH) * 0.5;
+  }
+
+  outCanvas.width = outW;
+  outCanvas.height = outH;
   const oCtx = outCanvas.getContext('2d');
   if (!oCtx) return null;
 
-  const targetFrac = cell.scaleBias ?? 0.93;
-  const drawScale = Math.min(
-    (outSize * targetFrac) / fgW,
-    (outSize * targetFrac) / fgH,
-  );
-  const dstW = fgW * drawScale;
-  const dstH = fgH * drawScale;
-  const dstX = (outSize - dstW) * 0.5;
-  const dstY = (outSize - dstH) * 0.5;
-
-  oCtx.clearRect(0, 0, outSize, outSize);
+  oCtx.clearRect(0, 0, outW, outH);
   oCtx.imageSmoothingEnabled = true;
   oCtx.imageSmoothingQuality = 'high';
   oCtx.drawImage(workCanvas, minX, minY, fgW, fgH, dstX, dstY, dstW, dstH);
@@ -310,6 +457,16 @@ export function subscribeTuningArtworkReady(listener: () => void): () => void {
 
 export function getTuningPartArtworkUrl(artKey: string): string {
   const cached = SPRITE_CACHE.get(artKey) ?? SPRITE_CACHE.get('v8_40_biturbo');
+  if (cached) return cached;
+
+  if (typeof window !== 'undefined' && !preloadPromise) {
+    void preloadAllTuningPartArtwork();
+  }
+  return '';
+}
+
+export function getExactTuningPartArtworkUrl(artKey: string): string {
+  const cached = SPRITE_CACHE.get(artKey);
   if (cached) return cached;
 
   if (typeof window !== 'undefined' && !preloadPromise) {

@@ -445,47 +445,55 @@ test('BMW M2 CS and Honda Civic Type R cannot be deleted from garage while custo
   assert.ok(getOwnedVehicles().some((c) => c.id === 'bmw_m2_cs_2026'));
 });
 
-test('Polestar 4 (2026) is compressed (< 3MB), protected in garage, and configured with real Dual Motor AWD EV specs & sound', () => {
+test('Polestar 4 (2026) EV is removed from permanent built-in catalog and only BMW + Honda remain', async () => {
+  const { UPLOADED_GARAGE_CARS } = await import('./garageVehicles');
   const modelPath = path.resolve('public/models/vehicles/polestar_4_2026.glb');
-  assert.ok(fs.existsSync(modelPath), 'polestar_4_2026.glb must exist in public/models/vehicles/');
-  const stats = fs.statSync(modelPath);
-  assert.ok(stats.size < 3.0 * 1024 * 1024, `Polestar 4 GLB must be < 3MB, got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
-  assert.ok(stats.size > 1.0 * 1024 * 1024, `Polestar 4 GLB must preserve detail (> 1MB), got ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
-
-  removeOwnedVehicle('polestar_4_2026');
-  const polestar = getOwnedVehicles().find((c) => c.id === 'polestar_4_2026');
-  assert.ok(polestar, 'Polestar 4 must be owned and protected in garage');
-  assert.equal(polestar.horsepower, 544);
-  assert.equal(polestar.torqueNm, 686);
-  assert.equal(polestar.weightKg, 2355);
-  assert.equal(polestar.drivetrain, 'AWD');
-  assert.equal(polestar.physics.gears, 1);
-  assert.equal(polestar.physics.topSpeedKmh, 200);
-  assert.equal(polestar.physics.zeroToHundredSec, 3.8);
-  assert.equal(polestar.physics.isElectric, true);
-  assert.equal(polestar.physics.engineProfile, 'polestar_4_ev');
-  assert.ok(polestar.capabilities?.hasOpeningDoors);
-  assert.ok(polestar.capabilities?.hasOpeningTrunk);
-  const eff = getEffectiveVehicleSpecs(polestar);
-  assert.equal(eff.exhaustFlameIntensity, 0);
-  assert.ok(eff.dynamicExhaustDesc.includes('EV'));
+  assert.equal(fs.existsSync(modelPath), false, 'polestar_4_2026.glb must be deleted');
+  assert.equal(
+    UPLOADED_GARAGE_CARS.some((c) => c.id === 'polestar_4_2026'),
+    false,
+    'Polestar 4 must not be in UPLOADED_GARAGE_CARS',
+  );
+  assert.equal(UPLOADED_GARAGE_CARS.length, 2, 'Exactly 2 permanent built-in cars must remain');
+  assert.equal(
+    getOwnedVehicles().some((c) => c.id === 'polestar_4_2026'),
+    false,
+    'Polestar 4 must not appear in owned vehicles',
+  );
+  assert.equal(
+    getCatalogVehicles().some((c) => c.id === 'polestar_4_2026'),
+    false,
+    'Polestar 4 must not appear in catalog vehicles',
+  );
 });
 
 test('upgrade shop reads each car exhaust shape: hides exhausts on 0-pipe EV, single-pipe only on Honda, quad on BMW, and respects GLB scan on custom cars', async () => {
   const { getOtherUpgradeCatalogForVehicle, getVehicleExhaustTipCount } = await import('./garageVehicles');
   const owned = getOwnedVehicles();
-  const polestar = owned.find((c) => c.id === 'polestar_4_2026');
   const honda = owned.find((c) => c.id === 'honda_civic_type_r_fd2');
   const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
-  assert.ok(polestar && honda && bmw);
+  assert.ok(honda && bmw);
 
-  // Polestar 4 has 0 exhaust pipes -> all exhaust items completely hidden
-  assert.equal(getVehicleExhaustTipCount(polestar), 0);
-  const polestarCatalog = getOtherUpgradeCatalogForVehicle(polestar, 4);
-  assert.equal(polestarCatalog.filter((p) => p.category === 'exhaust').length, 0);
-  assert.ok(polestarCatalog.some((p) => p.category === 'tyre'));
-  assert.ok(polestarCatalog.some((p) => p.category === 'brake'));
-  assert.ok(polestarCatalog.some((p) => p.id === 'ecu_1'));
+  // Synthetic custom EV with 0 exhaust pipes -> all exhaust items completely hidden
+  const customEv = addCustomVehicleByUrl({
+    modelUrl: 'https://example.com/custom_ev_gt.glb',
+    brand: 'CustomEV',
+    name: 'Test EV',
+    drivetrain: 'AWD',
+    engineProfile: 'polestar_4_ev',
+  });
+  const evWithZeroPipes = {
+    ...customEv,
+    physics: { ...customEv.physics, isElectric: true, engineProfile: 'polestar_4_ev' as const },
+    capabilities: { ...customEv.capabilities, exhaustTipCount: 0 },
+  };
+  assert.equal(getVehicleExhaustTipCount(evWithZeroPipes), 0);
+  const evCatalog = getOtherUpgradeCatalogForVehicle(evWithZeroPipes, 4);
+  assert.equal(evCatalog.filter((p) => p.category === 'exhaust').length, 0);
+  assert.ok(evCatalog.some((p) => p.category === 'tyre'));
+  assert.ok(evCatalog.some((p) => p.category === 'brake'));
+  assert.ok(evCatalog.some((p) => p.id === 'ecu_1'));
+  removeOwnedVehicle(customEv.id);
 
   // Honda Civic Type R FD2 has 1 exhaust pipe -> strictly SINGLE pipe upgrades (no TWIN/QUAD)
   assert.equal(getVehicleExhaustTipCount(honda), 1);
@@ -524,22 +532,36 @@ test('car-specific engine upgrades have distinct names, shapes, and sound profil
   const { getEngineUpgradeCatalogForVehicle, getEffectiveVehicleSpecs } = await import('./garageVehicles');
   const { inspectModelCapabilities } = await import('./vehicleCapabilities');
   const owned = getOwnedVehicles();
-  const polestar = owned.find((c) => c.id === 'polestar_4_2026');
   const honda = owned.find((c) => c.id === 'honda_civic_type_r_fd2');
   const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
-  assert.ok(polestar && honda && bmw);
+  assert.ok(honda && bmw);
+
+  const syntheticEv = {
+    ...bmw,
+    id: 'synthetic_ev_test',
+    brand: 'Electric',
+    name: 'EV GT',
+    drivetrain: 'AWD' as const,
+    physics: {
+      ...bmw.physics,
+      isElectric: true,
+      engineProfile: 'polestar_4_ev' as const,
+      gears: 1,
+    },
+    capabilities: { ...bmw.capabilities, exhaustTipCount: 0 },
+  };
 
   const bmwEngines = getEngineUpgradeCatalogForVehicle(bmw);
   const hondaEngines = getEngineUpgradeCatalogForVehicle(honda);
-  const polestarEngines = getEngineUpgradeCatalogForVehicle(polestar);
+  const evEngines = getEngineUpgradeCatalogForVehicle(syntheticEv);
 
   // Distinct car-specific names
   assert.ok(bmwEngines.some((e) => e.titleTop.includes('S58')));
   assert.ok(bmwEngines.some((e) => e.titleTop.includes('S85')));
   assert.ok(hondaEngines.some((e) => e.titleTop.includes('K20A')));
   assert.ok(hondaEngines.some((e) => e.titleTop.includes('J35')));
-  assert.ok(polestarEngines.every((e) => e.layout.startsWith('EV_')));
-  assert.ok(polestarEngines.every((e) => e.soundProfile === 'polestar_4_ev'));
+  assert.ok(evEngines.every((e) => e.layout.startsWith('EV_')));
+  assert.ok(evEngines.every((e) => e.soundProfile === 'polestar_4_ev'));
 
   // Engine swaps switch effective sound profile & shape metadata
   const bmwV10 = getEffectiveVehicleSpecs(bmw, { engineId: 'v10_50_racing' });
@@ -551,9 +573,10 @@ test('car-specific engine upgrades have distinct names, shapes, and sound profil
   assert.equal(hondaK20.effectiveEngineLayout, 'I4');
   assert.equal(hondaK20.swapSoundProfile, 'honda_k20a_i4');
 
-  const polestarQuad = getEffectiveVehicleSpecs(polestar, { engineId: 'v10_50_racing' });
-  assert.equal(polestarQuad.effectiveEngineLayout, 'EV_QUAD');
-  assert.equal(polestarQuad.swapSoundProfile, 'polestar_4_ev');
+  const evQuad = getEffectiveVehicleSpecs(syntheticEv, { engineId: 'v10_50_racing' });
+  assert.equal(evQuad.effectiveEngineLayout, 'EV_QUAD');
+  assert.equal(evQuad.swapSoundProfile, 'polestar_4_ev');
+  assert.equal(evQuad.exhaustFlameIntensity, 0);
 
   // Auto-detected special capabilities
   const gleCaps = inspectModelCapabilities(null, [], {}, { brand: 'Mercedes-AMG', name: 'GLE 63 S' });
@@ -565,17 +588,17 @@ test('car-specific engine upgrades have distinct names, shapes, and sound profil
   assert.equal(bmwCaps.hasOnePedalEv, false);
   assert.equal(bmwCaps.hasBounceSuspension, false);
 
-  const polestarCaps = inspectModelCapabilities(
+  const evCaps = inspectModelCapabilities(
     null,
     ['door_open', 'door_close', 'trunk_open', 'trunk_close'],
     {},
-    { brand: 'Polestar', name: 'Polestar 4', modelUrl: 'polestar_4_2026.glb', isElectric: true, drivetrain: 'AWD' },
+    { brand: 'Electric', name: 'EV GT', modelUrl: 'custom_ev.glb', isElectric: true, drivetrain: 'AWD' },
   );
-  assert.equal(polestarCaps.hasOpeningDoors, true);
-  assert.equal(polestarCaps.hasOpeningTrunk, true);
-  assert.equal(polestarCaps.hasOpeningHood, false);
-  assert.equal(polestarCaps.hasOnePedalEv, true);
-  assert.equal(polestarCaps.hasValvedExhaust, false);
+  assert.equal(evCaps.hasOpeningDoors, true);
+  assert.equal(evCaps.hasOpeningTrunk, true);
+  assert.equal(evCaps.hasOpeningHood, false);
+  assert.equal(evCaps.hasOnePedalEv, true);
+  assert.equal(evCaps.hasValvedExhaust, false);
 
   const gt3Caps = inspectModelCapabilities(null, [], {}, { brand: 'Porsche', name: '911 GT3 RS' });
   assert.equal(gt3Caps.hasActiveAeroWing, true);

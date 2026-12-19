@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ChevronsLeft,
   ChevronsRight,
   Crown,
@@ -11,7 +12,13 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { AxleDiagramDrawing, CategoryDrawing, type GarageCategory } from './GarageHudOverlay';
+import {
+  AxleDiagramDrawing,
+  CarSideIcon,
+  CategoryDrawing,
+  ChassisTopIcon,
+  type GarageCategory,
+} from './GarageHudOverlay';
 import { carAudioEngine } from '../world/carAudioEngine';
 import type { CarUpgradePhase, OpenWorldEngine } from '../world/OpenWorldEngine';
 import {
@@ -904,13 +911,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             <div
               className={`${
                 upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-              } absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 flex items-center gap-2.5`}
+              } absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 flex items-center gap-2 sm:gap-2.5`}
             >
               <div className="flex flex-col items-center gap-0.5">
-                <span className="text-white/90 text-[10px] font-bold leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                  ^
-                </span>
-                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full border-2 border-white/85 flex items-center justify-center text-white font-bold text-sm sm:text-lg bg-slate-950/70">
+                <ChevronUp
+                  className="h-4 w-4 sm:h-5 sm:w-5 text-white stroke-[2.6] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+                  aria-hidden="true"
+                />
+                <div className="flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-full border-[1.8px] border-white/90 bg-black/35 font-display text-sm sm:text-lg font-extrabold text-white shadow-[0_3px_10px_rgba(0,0,0,0.65)]">
                   {(upg?.engineStage ?? 0) + 1}
                 </div>
               </div>
@@ -919,17 +927,20 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 type="button"
                 onClick={handleToggleUpgradeAudio}
                 aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
-                className="p-1.5 text-white hover:text-emerald-400 transition-colors drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                className="relative mt-4 flex items-center justify-center p-1 text-white transition-transform hover:scale-105 active:scale-95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
               >
                 {!engineMuted ? (
                   <>
-                    <svg viewBox="0 0 24 24" className="w-6 h-6 sm:w-7 sm:h-7" fill="currentColor" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" className="h-6 w-6 sm:h-7 sm:w-7" fill="currentColor" aria-hidden="true">
                       <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
                     </svg>
-                    <span className="block w-1.5 h-1.5 rounded-full bg-emerald-400 mx-auto -mt-0.5 shadow-[0_0_8px_#34d399]" />
+                    <Check
+                      className="pointer-events-none absolute -right-0.5 bottom-0 h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#4ade80] stroke-[3.4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                      aria-hidden="true"
+                    />
                   </>
                 ) : (
-                  <svg viewBox="0 0 24 24" className="w-6 h-6 sm:w-7 sm:h-7 text-white/65" fill="currentColor" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" className="h-6 w-6 sm:h-7 sm:w-7 text-white/65" fill="currentColor" aria-hidden="true">
                     <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
                   </svg>
                 )}
@@ -937,90 +948,110 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </div>
           )}
 
-          {/* 2. RIGHT SPECS PANEL — Compact height anchored to top-right, STOPS well above bottom bar */}
+          {/* 2. RIGHT SPECS PANEL — Sleek compact CPM slate card, right-aligned gold labels + white values */}
           {activeUpgradeTab !== 'tuning' && (
             <aside
               aria-label="Vehicle specifications"
               className={`${
                 upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-              } absolute top-12 sm:top-16 [@media(max-height:520px)]:top-12 right-2.5 sm:right-5 w-[188px] sm:w-[228px] max-h-[calc(100vh-140px)] overflow-y-auto no-scrollbar rounded-lg bg-slate-950/88 border border-white/15 px-2.5 py-2 sm:px-3 sm:py-2.5 text-white shadow-2xl`}
+              } absolute top-10 sm:top-12 [@media(max-height:460px)]:top-9 right-2 sm:right-4 w-[156px] sm:w-[196px] [@media(max-height:460px)]:w-[148px] max-h-[calc(100vh-118px)] overflow-y-auto no-scrollbar rounded-[6px] bg-[#141c26]/90 border border-white/25 px-2.5 py-1.5 sm:px-3 sm:py-2 text-white shadow-[0_12px_30px_rgba(0,0,0,0.68)]`}
             >
-              <h2 className="text-[9.5px] sm:text-[10.5px] font-extrabold tracking-wider uppercase text-white border-b border-white/15 pb-1 mb-1.5 text-center leading-none">
+              <h2 className="font-display text-[10px] sm:text-[12px] [@media(max-height:460px)]:text-[9px] font-extrabold tracking-[0.06em] uppercase text-white border-b border-white/20 pb-1 mb-1.5 text-center leading-none">
                 VEHICLE SPECIFICATIONS
               </h2>
 
               {eff ? (
                 <>
-                  <dl className="space-y-0.5 [@media(min-height:560px)]:space-y-1 text-[9px] sm:text-[10px] [@media(max-height:460px)]:text-[8.5px] font-bold uppercase tracking-wide leading-tight tabular-nums">
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">HP:</dt>
-                      <dd className="text-amber-300 text-right">
-                        {eff.horsepower}HP ({eff.maxRpm})
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">TORQUE:</dt>
-                      <dd className="text-amber-300 text-right">
-                        {eff.torqueNm}NM (2650-5500)
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">MAX RPM:</dt>
-                      <dd className="text-white text-right">{eff.maxRpm}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">TYRE:</dt>
-                      <dd className="text-white text-right">{eff.tyreType}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">GEARS:</dt>
-                      <dd className="text-white text-right">{eff.gears}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">DC:</dt>
-                      <dd className="text-white text-right">{eff.dragCoeff}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">DRIVING WHEEL:</dt>
-                      <dd className="text-white text-right">{eff.drivetrain}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">BRAKE:</dt>
-                      <dd className="text-white text-right">{eff.brakeForce}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">SHIFT TIME:</dt>
-                      <dd className="text-white text-right">{eff.shiftTimeSec.toFixed(2)}S</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">ASPIRATION:</dt>
-                      <dd className="text-white text-right">{eff.aspiration}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">CLASS:</dt>
-                      <dd className="text-white text-right">{eff.vehicleClass}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-300">MILEAGE:</dt>
-                      <dd className="text-white text-right">{eff.mileageKm.toFixed(1)} KM</dd>
-                    </div>
-                  </dl>
+                  {(() => {
+                    const torqueRange =
+                      selectedOwnedCar?.id === 'bmw_m2_cs_2026'
+                        ? '2650-5500'
+                        : selectedOwnedCar?.physics.peakTorqueRpm
+                          ? `${selectedOwnedCar.physics.peakTorqueRpm}`
+                          : `${Math.round(eff.maxRpm * 0.65)}`;
+                    const hpRpm =
+                      selectedOwnedCar?.physics.peakPowerRpm && !upg?.engineId
+                        ? selectedOwnedCar.physics.peakPowerRpm
+                        : eff.maxRpm;
+                    const shortAspiration =
+                      eff.aspiration.length > 14
+                        ? eff.aspiration.replace(/\s+\d\.\dL.*$/i, '').trim()
+                        : eff.aspiration;
+                    return (
+                      <dl className="space-y-[2px] [@media(min-height:560px)]:space-y-[3px] font-display text-[9px] sm:text-[10.5px] [@media(max-height:460px)]:text-[8px] font-bold uppercase tracking-[0.03em] leading-[1.2] tabular-nums">
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">HP:</dt>
+                          <dd className="text-white">
+                            {eff.horsepower}HP ({hpRpm})
+                          </dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">TORQUE:</dt>
+                          <dd className="text-white">
+                            {eff.torqueNm}NM ({torqueRange})
+                          </dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">MAX RPM:</dt>
+                          <dd className="text-white">{eff.maxRpm}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">TYRE:</dt>
+                          <dd className="text-white">{eff.tyreType}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">GEARS:</dt>
+                          <dd className="text-white">{eff.gears}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">DC:</dt>
+                          <dd className="text-white">{eff.dragCoeff}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">DRIVING WHEEL:</dt>
+                          <dd className="text-white">{eff.drivetrain}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">BRAKE:</dt>
+                          <dd className="text-white">{eff.brakeForce}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">SHIFT TIME:</dt>
+                          <dd className="text-white">{eff.shiftTimeSec.toFixed(2)}S</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">ASPIRATION:</dt>
+                          <dd className="text-white whitespace-nowrap">{shortAspiration}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">CLASS:</dt>
+                          <dd className="text-white">{eff.vehicleClass}</dd>
+                        </div>
+                        <div className="flex justify-end items-baseline gap-1">
+                          <dt className="text-[#facc15]">MILEAGE:</dt>
+                          <dd className="text-white">{eff.mileageKm.toFixed(1)} KM</dd>
+                        </div>
+                      </dl>
+                    );
+                  })()}
 
-                  <div className="mt-2 pt-1.5 border-t border-white/10 space-y-1 text-[9px] sm:text-[10px] font-bold leading-none tabular-nums">
-                    <div className="flex items-center justify-between text-white">
-                      <span>{eff.frontGrip}%</span>
-                      <AxleDiagramDrawing variant="top" />
+                  <div className="mt-1.5 pt-1.5 border-t border-white/15 space-y-1 font-display text-[8.5px] sm:text-[10px] [@media(max-height:460px)]:text-[7.5px] font-bold leading-none tabular-nums">
+                    <div className="flex items-center gap-1 text-white">
+                      <ChassisTopIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-white/95" />
+                      <span className="ml-auto">{eff.frontGrip}%</span>
+                      <AxleDiagramDrawing variant="top" className="h-3 w-7 sm:h-3.5 sm:w-8 shrink-0" />
                       <span>{eff.frontGrip}%</span>
                     </div>
-                    <div className="flex items-center justify-between text-emerald-400">
-                      <span>{eff.rearGrip}%</span>
-                      <AxleDiagramDrawing variant="bottom" />
+                    <div className="flex items-center gap-1 text-[#4ade80]">
+                      <CarSideIcon className="h-3 w-4 sm:h-3.5 sm:w-5 shrink-0 text-[#4ade80]" />
+                      <span className="ml-auto">{eff.rearGrip}%</span>
+                      <AxleDiagramDrawing variant="bottom" className="h-3 w-7 sm:h-3.5 sm:w-8 shrink-0" />
                       <span>{eff.rearGrip}%</span>
                     </div>
                   </div>
                 </>
               ) : (
-                <p className="text-center text-[10px] font-bold uppercase text-white/80">
+                <p className="text-center font-display text-[10px] font-bold uppercase text-white/80">
                   No vehicle selected
                 </p>
               )}
@@ -1046,7 +1077,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
 
               {/* GEARBOX (IMG_6300): GEAR RATIO panel */}
               {activeUpgradeTab === 'gearbox' && (
-                <div className="pointer-events-auto fixed inset-x-0 top-12 sm:top-16 bottom-20 sm:bottom-24 z-30 flex flex-col items-center justify-center px-3">
+                <div className="pointer-events-auto fixed inset-x-0 top-10 sm:top-12 bottom-20 sm:bottom-24 z-30 flex flex-col items-center justify-center px-3">
                   <div className="flex max-h-full w-full max-w-[460px] flex-col rounded-sm border border-white/20 bg-slate-950/85 px-4 py-3 text-white shadow-2xl">
                     <div className="flex items-center justify-between pb-2">
                       <span className="w-5" />
@@ -1691,11 +1722,13 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </>
           )}
 
-          {/* 3. BOTTOM FLOATING CATEGORY ROW — Anchored to bottom edge, NO BLACK BOX */}
+          {/* 3. BOTTOM FLOATING CATEGORY ROW — Seamless floor scrim, photorealistic studio icons, NO BOX */}
           {activeUpgradeTab !== 'tuning' ? (
             <>
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 sm:h-24 [@media(max-height:460px)]:h-16 bg-gradient-to-t from-black/62 via-black/20 to-transparent" />
+
               {garageNotice && (
-                <div className="pointer-events-none absolute bottom-16 sm:bottom-20 left-1/2 -translate-x-1/2 rounded-sm border border-white/40 bg-slate-950/60 px-3 py-1 text-[11px] font-semibold text-white shadow whitespace-nowrap">
+                <div className="pointer-events-none absolute bottom-[72px] sm:bottom-[86px] left-1/2 -translate-x-1/2 rounded-sm border border-white/35 bg-[#0b1119]/85 px-3 py-1 font-display text-[10.5px] font-bold tracking-wide text-white shadow-lg whitespace-nowrap">
                   {garageNotice}
                 </div>
               )}
@@ -1704,7 +1737,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 aria-label="Car upgrade categories"
                 className={`${
                   upgradeUiReady ? 'pointer-events-auto' : 'pointer-events-none'
-                } absolute bottom-2 sm:bottom-3 left-0 right-0 max-w-4xl mx-auto px-2 flex items-end justify-around`}
+                } absolute bottom-1.5 sm:bottom-2.5 left-0 right-0 max-w-4xl mx-auto px-3 flex items-end justify-around`}
               >
                 {(
                   [
@@ -1731,17 +1764,24 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                         }
                         setActiveUpgradeTab((cur) => (cur === id ? null : id));
                       }}
-                      className="group relative flex flex-col items-center gap-1 px-2 py-0.5 bg-transparent border-0 outline-none cursor-pointer transition-transform active:scale-95"
+                      className="group relative flex flex-col items-center gap-0.5 sm:gap-1 px-2.5 sm:px-4 py-0.5 bg-transparent border-0 outline-none cursor-pointer transition-transform active:scale-95"
                     >
                       {isActive && (
-                        <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-16 sm:w-20 h-2.5 rounded-full bg-emerald-400/50 blur-md pointer-events-none" />
+                        <>
+                          <span className="pointer-events-none absolute -inset-x-2 -bottom-1.5 h-14 sm:h-16 bg-[radial-gradient(ellipse_at_bottom,rgba(74,222,128,0.34),rgba(74,222,128,0.08)_55%,transparent_78%)]" />
+                          <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 w-16 sm:w-20 h-[2px] bg-gradient-to-r from-transparent via-[#4ade80] to-transparent" />
+                        </>
                       )}
 
-                      <span className="relative z-10 text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] group-hover:text-emerald-300 transition-colors">
-                        <CategoryDrawing category={category} />
+                      <span className="relative z-10 text-white">
+                        <CategoryDrawing category={category} active={isActive} />
                       </span>
 
-                      <span className="relative z-10 text-[9px] sm:text-[11px] font-extrabold tracking-widest uppercase text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] whitespace-nowrap">
+                      <span
+                        className={`relative z-10 font-display text-[9px] sm:text-[11px] [@media(max-height:460px)]:text-[8.5px] font-extrabold tracking-[0.08em] uppercase whitespace-nowrap [text-shadow:0_2px_6px_rgba(0,0,0,0.98)] ${
+                          isActive ? 'text-white' : 'text-white/90 group-hover:text-white'
+                        }`}
+                      >
                         {category}
                       </span>
                     </button>

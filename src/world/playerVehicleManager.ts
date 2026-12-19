@@ -294,9 +294,6 @@ export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
 export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/honda_civic_type_r_animated.glb';
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
-export const POLESTAR_4_REMOTE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/polestar_4_2026.glb';
-export const POLESTAR_4_LOCAL_URL = '/models/vehicles/polestar_4_2026.glb';
 
 export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   const existing = cachedGltfPromises.get(url);
@@ -305,7 +302,6 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
 
   const isBmwM2 = url.includes('bmw_m2_cs');
   const isHondaTypeR = url.includes('honda_civic_type_r');
-  const isPolestar4 = url.includes('polestar_4');
   const fallbackUrl = isBmwM2
     ? url === BMW_M2_CS_LOCAL_URL
       ? BMW_M2_CS_REMOTE_URL
@@ -314,11 +310,7 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
       ? url === HONDA_CIVIC_TYPE_R_LOCAL_URL
         ? HONDA_CIVIC_TYPE_R_REMOTE_URL
         : HONDA_CIVIC_TYPE_R_LOCAL_URL
-      : isPolestar4
-        ? url === POLESTAR_4_LOCAL_URL
-          ? POLESTAR_4_REMOTE_URL
-          : POLESTAR_4_LOCAL_URL
-        : null;
+      : null;
 
   const isOffline =
     typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -572,19 +564,18 @@ export function sanitizeVehicleMaterial(
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
     std.envMapIntensity = std.transparent
-      ? Math.max(std.envMapIntensity || 1.15, 1.32)
-      : Math.max(Math.min(std.envMapIntensity || 1.35, 1.68), 1.52);
+      ? Math.max(std.envMapIntensity || 1.08, 1.18)
+      : Math.max(Math.min(std.envMapIntensity || 1.18, 1.38), 1.18);
   }
-  const texAniso = isMobile ? Math.min(maxAnisotropy, 4) : Math.min(maxAnisotropy, 8);
-  const maxColorDim = isMobile ? 512 : 1024;
-  const maxSecondaryDim = isMobile ? 256 : 512;
+  const texAniso = isMobile ? Math.min(maxAnisotropy, 8) : Math.min(maxAnisotropy, 16);
+  const maxColorDim = isMobile ? 1024 : 2048;
+  const maxSecondaryDim = isMobile ? 512 : 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
   if (isMobile) {
+    // Keep normalMap and aoMap so the hero car retains crisp panel seams and brake/trim depth on mobile
     const stripSlots = [
-      'normalMap',
       'bumpMap',
-      'aoMap',
       'clearcoatMap',
       'clearcoatRoughnessMap',
       'clearcoatNormalMap',

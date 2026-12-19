@@ -40,65 +40,67 @@ interface GarageLobbyHudProps {
   onToggleVoices: () => void;
 }
 
-function CashBillIcon({ className = 'h-4 w-5' }: { className?: string }) {
+function CashBillIcon({ className = 'h-3.5 w-5' }: { className?: string }) {
   return (
     <svg viewBox="0 0 28 18" fill="none" className={className} aria-hidden="true">
       <rect
         x="1.5"
-        y="3"
-        width="21"
-        height="12"
+        y="3.5"
+        width="20.5"
+        height="11.5"
         rx="1.5"
-        stroke="#2f8f4e"
-        strokeWidth="1.6"
-        fill="#eaf7ee"
+        stroke="#4ade80"
+        strokeWidth="1.5"
+        fill="#14532d"
       />
       <rect
         x="5"
-        y="1"
-        width="21"
-        height="12"
+        y="1.5"
+        width="20.5"
+        height="11.5"
         rx="1.5"
-        stroke="#257a40"
-        strokeWidth="1.6"
-        fill="#f3fbf5"
+        stroke="#86efac"
+        strokeWidth="1.5"
+        fill="#166534"
       />
-      <circle cx="15.5" cy="7" r="2.6" stroke="#257a40" strokeWidth="1.4" />
-      <path d="M8.5 4.2v5.6M22.5 4.2v5.6" stroke="#257a40" strokeWidth="1.3" strokeLinecap="round" />
+      <circle cx="15.2" cy="7.2" r="2.4" stroke="#bbf7d0" strokeWidth="1.35" />
+      <path d="M8.5 4.4v5.6M22 4.4v5.6" stroke="#bbf7d0" strokeWidth="1.25" strokeLinecap="round" />
     </svg>
   );
 }
 
-function GoldCoinIcon({ className = 'h-4 w-4' }: { className?: string }) {
+function GoldCoinIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
     <svg viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
-      <circle cx="11" cy="11" r="9.2" fill="#fde68a" stroke="#eab308" strokeWidth="1.8" />
-      <circle cx="11" cy="11" r="5.6" stroke="#ca8a04" strokeWidth="1.2" />
+      <circle cx="11" cy="11" r="9.2" fill="#facc15" stroke="#fde047" strokeWidth="1.6" />
+      <circle cx="11" cy="11" r="6" fill="#eab308" stroke="#fef08a" strokeWidth="1.1" />
+      <path d="M8.2 7.5L13.5 7.5" stroke="#fef9c3" strokeWidth="1.1" strokeLinecap="round" />
     </svg>
   );
 }
 
-function HexRankBadge({ className = 'h-8 w-8' }: { className?: string }) {
+function HexRankBadge({ className = 'h-7 w-7' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+    <svg viewBox="0 0 40 40" fill="none" className={`${className} drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]`} aria-hidden="true">
       <polygon
         points="20,2 36,11 36,29 20,38 4,29 4,11"
-        fill="#d1d5db"
-        stroke="#9ca3af"
+        fill="#1e293b"
+        stroke="#94a3b8"
         strokeWidth="1.8"
       />
       <polygon
-        points="20,7 31,13.5 31,26.5 20,33 9,26.5 9,13.5"
-        fill="#f8fafc"
-        stroke="#cbd5e1"
+        points="20,6.5 31.8,13.2 31.8,26.8 20,33.5 8.2,26.8 8.2,13.2"
+        fill="#0f172a"
+        stroke="#475569"
         strokeWidth="1.2"
       />
       <polygon
-        points="20,12.5 26.5,20 20,27.5 13.5,20"
+        points="20,11.8 27,20 20,28.2 13,20"
         fill="#f59e0b"
-        stroke="#b45309"
+        stroke="#fde68a"
         strokeWidth="1.2"
       />
+      <polygon points="20,14.5 23.6,20 20,18.2 16.4,20" fill="#fef3c7" fillOpacity="0.55" />
     </svg>
   );
 }
@@ -236,128 +238,120 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
-      {/* CPM Top White Navigation Bar (hidden during Start Flow and full-screen Performance Tuning) */}
+      {/* Slim Dark Charcoal Top Navigation Bar (hidden during Start Flow and full-screen Performance Tuning) */}
       {!startFlowOpen && !tuningOverlayActive && (
-      <header
-        className={`pointer-events-auto fixed top-0 left-0 z-30 flex h-10 sm:h-11 items-center bg-white text-slate-900 border-b border-slate-300 shadow-[0_2px_10px_rgba(0,0,0,0.28)] ${
-          isWorkshopOpen ? 'w-fit border-r' : 'right-0'
-        }`}
-      >
-        {/* Left Blue Square Settings / Back Button */}
-        <button
-          type="button"
-          onClick={handleTopLeftClick}
-          aria-label={
-            isWorkshopOpen
-              ? 'Exit exterior workshop'
-              : lobbyView === 'new_cars' || lobbyView === 'car_upgrade'
-                ? 'Back to garage'
-                : lobbyView === 'garage'
-                  ? 'Back to lobby'
-                  : 'Garage settings'
-          }
-          className="flex h-full w-11 sm:w-12 shrink-0 items-center justify-center bg-[#135b8d] text-white transition-colors hover:bg-[#0f4a73] active:brightness-90"
-        >
-          {lobbyView === 'main' ? (
-            <Settings className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2]" />
-          ) : (
-            <ChevronLeft className="h-6 w-6 sm:h-7 sm:w-7 stroke-[2.6]" />
-          )}
-        </button>
-
-        {/* Scrollable horizontal bar content so portrait and landscape never wrap or clip */}
-        <div className="flex h-full min-w-0 flex-1 items-center overflow-x-auto no-scrollbar">
-          {/* Cash Counter (0 - no fake amounts) */}
-          <div className="flex h-full shrink-0 items-center gap-2 border-r border-slate-300 px-2.5 sm:px-4">
-            <CashBillIcon className="h-4 w-6 shrink-0" />
-            <span className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900">
-              0
-            </span>
-          </div>
-
-          {/* Coin Counter (0 - no fake amounts) */}
-          <div className="flex h-full shrink-0 items-center gap-2 border-r border-slate-300 px-2.5 sm:px-4">
-            <GoldCoinIcon className="h-4 w-4 shrink-0" />
-            <span className="font-display text-sm sm:text-base font-bold tabular-nums text-slate-900">
-              0
-            </span>
-          </div>
-
-          {!isWorkshopOpen && (
-            <>
-              {/* GET MONEY */}
-              <button
-                type="button"
-                onClick={() => setActivePanel('money')}
-                className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-              >
-                <span className="flex h-4 w-5 items-center justify-center rounded-[2px] border border-[#0f4a73] text-[10px] font-extrabold text-[#0f4a73]">
-                  $
-                </span>
-                <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-                  GET MONEY
-                </span>
-              </button>
-
-              {/* SHOP */}
-              <button
-                type="button"
-                onClick={() => setActivePanel('shop')}
-                className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-              >
-                <ShoppingCart className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
-                <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-                  SHOP
-                </span>
-              </button>
-
-              {/* CLAN (shown in Main, Garage, and Car Upgrade) */}
-              {lobbyView !== 'new_cars' && (
-                <button
-                  type="button"
-                  onClick={() => setActivePanel('clan')}
-                  className="flex h-full shrink-0 items-center gap-1.5 border-r border-slate-300 px-2.5 sm:px-3.5 text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 whitespace-nowrap"
-                >
-                  <Shield className="h-4 w-4 text-[#0f4a73] fill-[#0f4a73]" />
-                  <span className="font-display text-xs sm:text-[13px] font-bold tracking-tight uppercase">
-                    CLAN
-                  </span>
-                </button>
+        <>
+          <header className="pointer-events-auto fixed top-0 left-0 z-30 flex h-8 sm:h-9 [@media(max-height:460px)]:h-7 w-fit max-w-[calc(100vw-42px)] sm:max-w-[calc(100vw-54px)] items-center bg-[#0a111a]/94 text-white border-b border-r border-white/15 shadow-[0_3px_14px_rgba(0,0,0,0.55)]">
+            {/* Left Deep Teal-Blue Square Settings / Back Button */}
+            <button
+              type="button"
+              onClick={handleTopLeftClick}
+              aria-label={
+                isWorkshopOpen
+                  ? 'Exit exterior workshop'
+                  : lobbyView === 'new_cars' || lobbyView === 'car_upgrade'
+                    ? 'Back to garage'
+                    : lobbyView === 'garage'
+                      ? 'Back to lobby'
+                      : 'Garage settings'
+              }
+              className="flex h-full w-9 sm:w-10 [@media(max-height:460px)]:w-8 shrink-0 items-center justify-center bg-[#0d5879] text-white transition-colors hover:bg-[#106c95] active:brightness-90"
+            >
+              {lobbyView === 'main' ? (
+                <Settings className="h-4 w-4 sm:h-[18px] sm:w-[18px] stroke-[2]" />
+              ) : (
+                <ChevronLeft className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.8]" />
               )}
+            </button>
 
-              {/* Flexible gap before BUY PREMIUM */}
-              <div className="min-w-2 flex-1" />
-
-              {/* Slanted Gold BUY PREMIUM CTA */}
-              <button
-                type="button"
-                onClick={() => setActivePanel('premium')}
-                style={{
-                  clipPath: 'polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
-                }}
-                className="mx-1 flex h-8 sm:h-9 shrink-0 items-center gap-1.5 bg-gradient-to-b from-[#ffe23b] to-[#f2b700] px-4 sm:px-6 text-slate-950 shadow-sm transition-transform hover:brightness-105 active:scale-[0.98] whitespace-nowrap"
-              >
-                <Crown className="h-4 w-4 fill-slate-950 text-slate-950" />
-                <span className="font-display text-xs sm:text-[13px] font-extrabold tracking-wide uppercase">
-                  BUY PREMIUM
+            {/* Scrollable horizontal bar content so portrait and landscape never wrap or clip */}
+            <div className="flex h-full min-w-0 items-center overflow-x-auto no-scrollbar">
+              {/* Cash Counter (0 - no fake amounts) */}
+              <div className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5">
+                <CashBillIcon className="h-3.5 w-5 shrink-0" />
+                <span className="font-display text-xs sm:text-[13px] font-bold tabular-nums text-[#dcfce7]">
+                  0
                 </span>
-              </button>
-            </>
-          )}
-        </div>
+              </div>
 
-        {/* Right Hexagon Rank Badge */}
-        {!isWorkshopOpen && (
-          <button
-            type="button"
-            onClick={() => setActivePanel('rank')}
-            aria-label="Driver rank status"
-            className="flex h-full shrink-0 items-center justify-center px-1.5 sm:px-2.5 transition-transform hover:scale-105 active:scale-95"
-          >
-            <HexRankBadge className="h-7 w-7 sm:h-8 sm:w-8" />
-          </button>
-        )}
-      </header>
+              {/* Coin Counter (0 - no fake amounts) */}
+              <div className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2.5 sm:px-3.5">
+                <GoldCoinIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-display text-xs sm:text-[13px] font-bold tabular-nums text-[#fef3c7]">
+                  0
+                </span>
+              </div>
+
+              {!isWorkshopOpen && (
+                <>
+                  {/* GET MONEY */}
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('money')}
+                    className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2 sm:px-3 text-white transition-colors hover:bg-white/10 active:bg-white/15 whitespace-nowrap"
+                  >
+                    <span className="flex h-3.5 w-4.5 items-center justify-center rounded-[2px] border border-white/80 text-[9px] font-extrabold text-white">
+                      $
+                    </span>
+                    <span className="font-display text-[10.5px] sm:text-xs font-bold tracking-[0.03em] uppercase">
+                      GET MONEY
+                    </span>
+                  </button>
+
+                  {/* SHOP */}
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('shop')}
+                    className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2 sm:px-3 text-white transition-colors hover:bg-white/10 active:bg-white/15 whitespace-nowrap"
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5 text-white fill-white" />
+                    <span className="font-display text-[10.5px] sm:text-xs font-bold tracking-[0.03em] uppercase">
+                      SHOP
+                    </span>
+                  </button>
+
+                  {/* CLAN (shown in Main, Garage, and Car Upgrade) */}
+                  {lobbyView !== 'new_cars' && (
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel('clan')}
+                      className="flex h-full shrink-0 items-center gap-1.5 border-r border-white/15 px-2 sm:px-3 text-white transition-colors hover:bg-white/10 active:bg-white/15 whitespace-nowrap"
+                    >
+                      <Shield className="h-3.5 w-3.5 text-white fill-white" />
+                      <span className="font-display text-[10.5px] sm:text-xs font-bold tracking-[0.03em] uppercase">
+                        CLAN
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Compact Flush Gold BUY PREMIUM CTA */}
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('premium')}
+                    className="flex h-full shrink-0 items-center gap-1.5 bg-gradient-to-b from-[#ffe23b] to-[#f0b400] px-2.5 sm:px-4 text-slate-950 transition-all hover:brightness-105 active:brightness-95 whitespace-nowrap"
+                  >
+                    <Crown className="h-3.5 w-3.5 fill-slate-950 text-slate-950 shrink-0" />
+                    <span className="font-display text-[10px] sm:text-[11.5px] font-black tracking-[0.04em] uppercase leading-none">
+                      BUY PREMIUM
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
+          </header>
+
+          {/* Far-Right Floating Metallic Hexagon Rank Badge */}
+          {!isWorkshopOpen && (
+            <button
+              type="button"
+              onClick={() => setActivePanel('rank')}
+              aria-label="Driver rank status"
+              className="pointer-events-auto fixed top-1 right-2 sm:right-3.5 z-30 flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
+            >
+              <HexRankBadge className="h-7 w-7 sm:h-8 sm:w-8 [@media(max-height:460px)]:h-6 [@media(max-height:460px)]:w-6" />
+            </button>
+          )}
+        </>
       )}
 
       {/* Left Curved 3-Button Arc floating over the 3D Garage Bay (Main Lobby) */}
