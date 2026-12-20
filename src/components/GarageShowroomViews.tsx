@@ -852,37 +852,44 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             <div
               ref={carouselRef}
               onScroll={handleCarouselScroll}
-              className="pointer-events-auto mb-2 flex max-w-full items-end justify-center gap-3 overflow-x-auto no-scrollbar px-2 py-1"
+              className="pointer-events-auto mb-1.5 flex max-w-full items-end justify-center gap-2 overflow-x-auto no-scrollbar px-2 py-1"
             >
               {filteredCatalogCars.map((car, index) => {
                 const selected = index === clampedSwipeIdx;
-                const thumbSrc = vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl;
+                const thumbSrc = car.thumbnailUrl ?? vehicleThumbs[car.modelUrl];
+                const carOwned = inv.ownedIds.includes(car.id);
                 return (
                   <button
                     key={car.id}
                     type="button"
                     onClick={() => jumpToCatalogIndex(index)}
-                    className={`group relative flex h-[54px] sm:h-[68px] w-[108px] sm:w-[134px] shrink-0 flex-col items-center justify-center bg-transparent transition-transform ${
-                      selected ? 'scale-110' : 'opacity-85 hover:opacity-100'
+                    className={`group relative flex h-[48px] sm:h-[60px] w-[86px] sm:w-[108px] shrink-0 flex-col overflow-hidden rounded-[3px] bg-[#0d131d] transition-all ${
+                      selected
+                        ? 'border-2 border-[#f5d90a] scale-105 shadow-[0_4px_14px_rgba(245,217,10,0.35)]'
+                        : 'border border-white/30 opacity-85 hover:border-white/75 hover:opacity-100'
                     }`}
                   >
                     {thumbSrc ? (
                       <img
                         src={thumbSrc}
                         alt={`${car.brand} ${car.name}`}
+                        decoding="sync"
                         referrerPolicy="no-referrer"
-                        className={`h-full w-full object-contain ${
-                          selected
-                            ? 'drop-shadow-[0_6px_12px_rgba(56,189,248,0.65)]'
-                            : 'drop-shadow-[0_5px_8px_rgba(0,0,0,0.7)]'
-                        }`}
+                        className="h-full w-full object-cover object-center"
                       />
                     ) : (
-                      <NewCarOutlineIcon className="h-9 w-9 text-white" />
+                      <div className="flex h-full w-full items-center justify-center">
+                        <NewCarOutlineIcon className="h-7 w-7 text-white" />
+                      </div>
                     )}
-                    {selected && (
-                      <span className="mt-0.5 h-0.5 w-14 rounded-full bg-[#38bdf8] shadow-[0_0_8px_rgba(56,189,248,0.9)]" />
+                    {carOwned && (
+                      <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#135b8d] text-white shadow">
+                        <Check className="h-2.5 w-2.5 stroke-[3.2]" />
+                      </span>
                     )}
+                    <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/88 via-black/45 to-transparent px-1 pb-0.5 pt-2 text-left font-display text-[8px] font-bold uppercase tracking-wider text-white truncate">
+                      {car.name.replace(/\s*\([^)]*\)\s*$/, '')}
+                    </span>
                   </button>
                 );
               })}
@@ -907,21 +914,21 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             </div>
           )}
 
-          {/* Bottom-Center White GET Button matching Image 2 */}
+          {/* Compact Bottom-Center GET Button */}
           {activeCatalogCar && (
             <button
               type="button"
               onClick={handleGetActiveCatalogCar}
               disabled={isSwiping}
-              className="pointer-events-auto min-w-[140px] sm:min-w-[172px] rounded-sm border-2 border-[#135b8d] bg-white px-8 py-1.5 sm:py-2 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider text-slate-950 shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-transform hover:brightness-95 active:scale-95"
+              className="pointer-events-auto min-w-[96px] sm:min-w-[114px] rounded-[3px] border border-[#135b8d] border-b-[3px] border-b-[#f5d90a] bg-white px-5 py-1 sm:py-1.5 font-display text-xs sm:text-[13px] font-extrabold uppercase tracking-[0.12em] text-slate-950 shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-transform hover:brightness-95 active:scale-95"
             >
               {isOwned ? (
-                <span className="inline-flex items-center justify-center gap-1.5 text-[#135b8d]">
-                  <Check className="h-4 w-4 stroke-[2.8]" />
-                  OWNED
+                <span className="inline-flex items-center justify-center gap-1 text-[#135b8d]">
+                  <Check className="h-3.5 w-3.5 stroke-[3]" />
+                  In Garage
                 </span>
               ) : (
-                'GET'
+                'Get'
               )}
             </button>
           )}
@@ -1985,43 +1992,44 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
         </div>
       </nav>
 
-      {/* Right Owned Cars List Panel (ALL / FAVORITE tabs + transparent car cards with NO white box) */}
+      {/* Sleek Narrow Right Owned Cars Strip (instant studio car renders with reflections) */}
       <aside
         aria-label="Owned garage vehicles"
-        className="pointer-events-auto fixed top-12 sm:top-14 right-2.5 sm:right-5 bottom-12 sm:bottom-14 z-20 flex w-44 sm:w-60 flex-col"
+        className="pointer-events-auto fixed top-11 sm:top-13 right-2 sm:right-3.5 bottom-10 sm:bottom-12 z-20 flex w-[118px] sm:w-[142px] flex-col"
       >
-        <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-white/60 shadow-sm">
+        <div className="grid grid-cols-2 overflow-hidden rounded-[2px] border border-white/55 bg-[#0b1019]/75 shadow-sm">
           <button
             type="button"
             onClick={() => setRightTab('all')}
-            className={`py-1.5 font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap ${
+            className={`py-1 font-display text-[9.5px] sm:text-[10.5px] font-extrabold uppercase tracking-[0.09em] transition-colors whitespace-nowrap ${
               rightTab === 'all'
                 ? 'bg-[#135b8d] text-white'
-                : 'bg-transparent text-white hover:bg-white/10 [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]'
+                : 'text-white/90 hover:bg-white/10'
             }`}
           >
-            ALL
+            All
           </button>
           <button
             type="button"
             onClick={() => setRightTab('favorite')}
-            className={`border-l border-white/60 py-1.5 font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap ${
+            className={`border-l border-white/45 py-1 font-display text-[9.5px] sm:text-[10.5px] font-extrabold uppercase tracking-[0.09em] transition-colors whitespace-nowrap ${
               rightTab === 'favorite'
                 ? 'bg-[#135b8d] text-white'
-                : 'bg-transparent text-white hover:bg-white/10 [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]'
+                : 'text-white/90 hover:bg-white/10'
             }`}
           >
-            FAVORITE
+            Fav
           </button>
         </div>
 
-        <div className="mt-2 flex-1 overflow-y-auto no-scrollbar space-y-2 pr-0.5">
+        <div className="mt-1.5 flex-1 overflow-y-auto no-scrollbar space-y-1.5 pr-0.5">
           {displayedOwnedCars.length > 0 ? (
             displayedOwnedCars.map((car) => {
               const isSelected = selectedOwnedCar?.id === car.id;
               const isFav = inv.favoriteIds.includes(car.id);
-              const thumbSrc = vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl;
+              const thumbSrc = car.thumbnailUrl ?? vehicleThumbs[car.modelUrl];
               const eff = getEffectiveVehicleSpecs(car);
+              const shortName = car.name.replace(/\s*\([^)]*\)\s*$/, '');
               return (
                 <button
                   key={car.id}
@@ -2031,77 +2039,84 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                     selectOwnedVehicle(car.id);
                     void engineRef.current?.setActiveGarageVehicle(car);
                   }}
-                  className={`flex w-full flex-col gap-1 rounded-sm bg-transparent px-2.5 py-2 text-left transition-all ${
+                  className={`group relative flex w-full flex-col overflow-hidden rounded-[3px] bg-[#0d131d] text-left transition-all ${
                     isSelected
-                      ? 'border-2 border-[#38bdf8] shadow-[0_0_12px_rgba(56,189,248,0.4)]'
-                      : 'border border-white/45 hover:border-white/80'
+                      ? 'border-2 border-[#f5d90a] shadow-[0_0_12px_rgba(245,217,10,0.35)]'
+                      : 'border border-white/30 hover:border-white/75'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-1.5">
-                    <p className="truncate font-display text-xs font-extrabold uppercase tracking-wide text-white [text-shadow:0_2px_4px_rgba(0,0,0,0.98)]">
-                      {car.name}
-                    </p>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {isFav && (
-                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
-                      )}
-                      {isSelected && (
-                        <Check className="h-4 w-4 text-[#38bdf8] stroke-[2.8] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex h-16 sm:h-20 w-full items-center justify-center overflow-hidden bg-transparent">
+                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#0d131d]">
                     {thumbSrc ? (
                       <img
                         src={thumbSrc}
                         alt={`${car.brand} ${car.name}`}
+                        decoding="sync"
                         referrerPolicy="no-referrer"
-                        className="h-full w-full object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.65)]"
+                        className="h-full w-full object-cover object-center transition-transform duration-150 group-hover:scale-105"
                       />
                     ) : (
-                      <NewCarOutlineIcon className="h-9 w-9 text-white opacity-85" />
+                      <div className="flex h-full w-full items-center justify-center">
+                        <NewCarOutlineIcon className="h-7 w-7 text-white opacity-80" />
+                      </div>
                     )}
-                  </div>
 
-                  <p className="truncate text-[10px] sm:text-[11px] font-bold text-white/95 tabular-nums [text-shadow:0_2px_4px_rgba(0,0,0,0.98)]">
-                    {car.brand} · {eff.horsepower} HP
-                  </p>
+                    {/* Top badges: Favorite star + active check */}
+                    <div className="pointer-events-none absolute right-1 top-1 flex items-center gap-0.5">
+                      {isFav && (
+                        <Star className="h-3 w-3 fill-amber-400 text-amber-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]" />
+                      )}
+                      {isSelected && (
+                        <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#f5d90a] text-[#0c0e12] shadow">
+                          <Check className="h-2.5 w-2.5 stroke-[3.2]" />
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Sleek bottom reflection scrim with compact model name + HP */}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-baseline justify-between gap-1 bg-gradient-to-t from-black/92 via-black/55 to-transparent px-1.5 pb-1 pt-3">
+                      <span className="truncate font-display text-[8.5px] sm:text-[9.5px] font-extrabold uppercase tracking-wider text-white">
+                        {shortName}
+                      </span>
+                      <span className="shrink-0 font-display text-[8px] font-bold tabular-nums text-[#f5d90a]">
+                        {eff.horsepower}HP
+                      </span>
+                    </div>
+                  </div>
                 </button>
               );
             })
           ) : (
-            <div className="rounded-sm border border-white/45 bg-transparent p-2.5 text-center text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
-              <p className="font-display text-[11px] font-extrabold uppercase tracking-wide text-white">
-                {rightTab === 'favorite' ? 'No Favorite Cars' : 'No Owned Cars'}
+            <div className="rounded-[3px] border border-white/30 bg-[#0b1019]/75 p-2 text-center text-white">
+              <p className="font-display text-[10px] font-extrabold uppercase tracking-wide text-white">
+                {rightTab === 'favorite' ? 'No Favorites' : 'Garage Empty'}
               </p>
-              <p className="mt-1 text-[10px] leading-snug text-white/85">
+              <p className="mt-0.5 text-[9px] leading-snug text-white/75">
                 {rightTab === 'favorite'
-                  ? 'Star an owned car below to pin it here.'
-                  : 'Cars you buy or upload appear here. Tap NEW CARS to browse.'}
+                  ? 'Tap the star below to pin a car.'
+                  : 'Open New Cars to claim rides.'}
               </p>
             </div>
           )}
         </div>
       </aside>
 
-      {/* Bottom Center Controls: Favorite (Star), Remove (X), Corner View (Camera) */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-2.5 sm:bottom-4 z-20 flex flex-col items-center gap-1.5">
+      {/* Bottom Center Controls (Compact): Favorite (Star), Remove (X), Camera Angle */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-2 sm:bottom-3 z-20 flex flex-col items-center gap-1">
         {garageNotice && (
-          <div className="rounded border border-white/20 bg-slate-950/85 px-3 py-1 text-[11px] font-semibold text-white shadow">
+          <div className="rounded-[2px] border border-white/25 bg-slate-950/90 px-2.5 py-0.5 text-[10.5px] font-semibold text-white shadow">
             {garageNotice}
           </div>
         )}
 
-        <div className="pointer-events-auto flex items-center gap-5 sm:gap-7">
+        <div className="pointer-events-auto flex items-center gap-4 sm:gap-5">
           <button
             type="button"
             onClick={handleToggleFavorite}
             aria-label="Favorite selected car"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95"
           >
             <Star
-              className={`h-7 w-7 sm:h-8 sm:w-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)] ${
+              className={`h-5 w-5 sm:h-6 sm:w-6 drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)] ${
                 isSelectedFavorite
                   ? 'fill-amber-400 text-amber-400'
                   : 'fill-white text-white'
@@ -2117,20 +2132,20 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 ? 'Remove imported car'
                 : 'Built-in garage cars cannot be removed'
             }
-            className={`flex h-10 w-10 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95 ${
+            className={`flex h-8 w-8 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95 ${
               selectedOwnedCar?.isCustomLink ? 'opacity-100' : 'opacity-45'
             }`}
           >
-            <X className="h-7 w-7 sm:h-8 sm:w-8 stroke-[3] drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]" />
+            <X className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]" />
           </button>
 
           <button
             type="button"
             onClick={onCycleGarageView}
             aria-label="Cycle garage camera angle"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-transform hover:scale-110 active:scale-95"
           >
-            <Camera className="h-7 w-7 sm:h-8 sm:w-8 stroke-[2.2] drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]" />
+            <Camera className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.1] drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]" />
           </button>
         </div>
       </div>

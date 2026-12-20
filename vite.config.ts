@@ -159,6 +159,7 @@ export default defineConfig(({ mode }) => {
             'draco/*',
             'models/districts/cpm_garage_v2.glb',
             'models/vehicles/*.glb',
+            'models/vehicles/*.jpg',
             'models/avatars/*.jpg',
             'models/avatars/driver_m1.glb',
             'audio/vehicles/bmw_m2_cs/*.wav',

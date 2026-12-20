@@ -63,7 +63,7 @@ const INITIAL_STATS: WorldStats = {
   activeZone: 'cpm_garage',
   inVehicle: true,
   nearVehicle: true,
-  vehicleLabel: 'BMW M2 CS (2026)',
+  vehicleLabel: 'Civic Type R (FD2)',
   vehicleHealth: 100,
   engineState: 'off',
   capabilities: DEFAULT_DRIVE_CAPABILITIES,

@@ -1799,74 +1799,11 @@ export const DODGE_CHALLENGER_SRT_DEMON_MODEL_URL = DODGE_CHALLENGER_SRT_DEMON_L
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
-    id: 'bmw_m2_cs_2026',
-    name: 'M2 CS (2026)',
-    brand: 'BMW',
-    modelUrl: BMW_M2_CS_MODEL_URL,
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 523,
-    weightKg: 1700,
-    drivetrain: 'RWD',
-    origin: 'EUROPE',
-    bodyType: 'SPORT',
-    vehicleClass: 'S',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 650,
-    dragCoeff: 0.34,
-    aspiration: 'TWIN TURBO 3.0L I6',
-    brakeForce: 1400,
-    shiftTimeSec: 0.14,
-    tyreType: 'SPORT',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'bmw_m2_cs_s58_i6',
-      audioClips: ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips,
-      horsepower: 523,
-      weightKg: 1700,
-      topSpeedKmh: 302,
-      zeroToHundredSec: 3.8,
-      redlineRpm: 7200,
-      idleRpm: 780,
-      drivetrain: 'RWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 8,
-      gearRatios: [5.00, 3.20, 2.14, 1.72, 1.31, 1.00, 0.82, 0.64],
-      finalDrive: 3.15,
-      weightDistributionFront: 0.529,
-      tireRadiusM: 0.339,
-      peakTorqueRpm: 4250,
-      peakPowerRpm: 6250,
-      frontalAreaM2: 2.24,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: false,
-      hasHazardLights: false,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: true,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasOpeningDoors: true,
-      hasOpeningHood: true,
-      hasOpeningTrunk: true,
-      exhaustTipCount: 4,
-    },
-  },
-  {
     id: 'honda_civic_type_r_fd2',
     name: 'Civic Type R (FD2)',
     brand: 'Honda',
     modelUrl: HONDA_CIVIC_TYPE_R_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_civic_fd2.jpg',
     priceCash: 0,
     priceCoins: 0,
     horsepower: 222,
@@ -1927,10 +1864,76 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     },
   },
   {
+    id: 'bmw_m2_cs_2026',
+    name: 'M2 CS (2026)',
+    brand: 'BMW',
+    modelUrl: BMW_M2_CS_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_bmw_m2_cs.jpg',
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 523,
+    weightKg: 1700,
+    drivetrain: 'RWD',
+    origin: 'EUROPE',
+    bodyType: 'SPORT',
+    vehicleClass: 'S',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 650,
+    dragCoeff: 0.34,
+    aspiration: 'TWIN TURBO 3.0L I6',
+    brakeForce: 1400,
+    shiftTimeSec: 0.14,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    physics: {
+      engineProfile: 'bmw_m2_cs_s58_i6',
+      audioClips: ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips,
+      horsepower: 523,
+      weightKg: 1700,
+      topSpeedKmh: 302,
+      zeroToHundredSec: 3.8,
+      redlineRpm: 7200,
+      idleRpm: 780,
+      drivetrain: 'RWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 8,
+      gearRatios: [5.00, 3.20, 2.14, 1.72, 1.31, 1.00, 0.82, 0.64],
+      finalDrive: 3.15,
+      weightDistributionFront: 0.529,
+      tireRadiusM: 0.339,
+      peakTorqueRpm: 4250,
+      peakPowerRpm: 6250,
+      frontalAreaM2: 2.24,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: false,
+      hasHazardLights: false,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: true,
+      hasOpeningTrunk: true,
+      exhaustTipCount: 4,
+    },
+  },
+  {
     id: 'dodge_challenger_srt_demon_2018',
     name: 'Challenger SRT Demon (2018)',
     brand: 'Dodge',
     modelUrl: DODGE_CHALLENGER_SRT_DEMON_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_dodge_demon.jpg',
     priceCash: 0,
     priceCoins: 0,
     horsepower: 840,
@@ -2010,11 +2013,12 @@ export interface PersistedGarageCarsState {
 const STORAGE_KEY = 'city_online_garage_vehicles_v3';
 
 let state: PersistedGarageCarsState = {
-  ownedIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
+  ownedIds: [STARTER_VEHICLE_ID],
   seededBuiltInIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
+  accountStarterSeeded: true,
   favoriteIds: [],
   favoriteVinylIds: [],
-  selectedOwnedId: UPLOADED_GARAGE_CARS[0].id,
+  selectedOwnedId: STARTER_VEHICLE_ID,
   customCars: [],
   upgradeOverrides: {},
 };
@@ -2103,31 +2107,18 @@ function sanitizePersistedGarageState(
         )
       : UPLOADED_GARAGE_CARS.map((c) => c.id),
   );
-  const accountStarterSeeded = parsed.accountStarterSeeded === true;
-  const mergedOwned = [...ownedIds];
-  let seededUpdated = !Array.isArray(parsed.seededBuiltInIds) || ownedIds.length !== rawOwnedCount;
-  if (!accountStarterSeeded) {
-    for (const builtIn of UPLOADED_GARAGE_CARS) {
-      if (!prevSeeded.has(builtIn.id)) {
-        prevSeeded.add(builtIn.id);
-        seededUpdated = true;
-      }
-      if (!mergedOwned.includes(builtIn.id)) {
-        if (builtIn.id === 'bmw_m2_cs_2026') {
-          mergedOwned.unshift(builtIn.id);
-        } else {
-          mergedOwned.push(builtIn.id);
-        }
-        seededUpdated = true;
-      }
-    }
-  } else {
-    for (const builtIn of UPLOADED_GARAGE_CARS) {
-      prevSeeded.add(builtIn.id);
-    }
+  const wasAlreadyStarterMode = parsed.accountStarterSeeded === true;
+  let seededUpdated = !wasAlreadyStarterMode || ownedIds.length !== rawOwnedCount;
+  // Legacy saves that auto-owned every built-in car reset cleanly to the single lowest starter car
+  // (players claim additional cars from NEW CARS via GET, preserving custom cars & tuning overrides).
+  const customOwnedIds = customCars.map((c) => c.id).filter((id) => ownedIds.includes(id));
+  const mergedOwned = wasAlreadyStarterMode
+    ? [...ownedIds]
+    : Array.from(new Set([STARTER_VEHICLE_ID, ...customOwnedIds]));
+  for (const builtIn of UPLOADED_GARAGE_CARS) {
+    prevSeeded.add(builtIn.id);
   }
-  const fallbackCarId = accountStarterSeeded ? STARTER_VEHICLE_ID : UPLOADED_GARAGE_CARS[0].id;
-  const safeOwned = mergedOwned.length > 0 ? mergedOwned : [fallbackCarId];
+  const safeOwned = mergedOwned.length > 0 ? mergedOwned : [STARTER_VEHICLE_ID];
   const favoriteIds = Array.isArray(parsed.favoriteIds)
     ? parsed.favoriteIds.filter((id): id is string => typeof id === 'string' && safeOwned.includes(id))
     : [];
@@ -2137,11 +2128,11 @@ function sanitizePersistedGarageState(
   const selectedOwnedId =
     typeof parsed.selectedOwnedId === 'string' && safeOwned.includes(parsed.selectedOwnedId)
       ? parsed.selectedOwnedId
-      : (safeOwned[0] ?? null);
+      : (safeOwned[0] ?? STARTER_VEHICLE_ID);
   const next: PersistedGarageCarsState = {
     ownedIds: safeOwned,
     seededBuiltInIds: Array.from(prevSeeded),
-    ...(accountStarterSeeded ? { accountStarterSeeded: true } : {}),
+    accountStarterSeeded: true,
     favoriteIds,
     favoriteVinylIds,
     selectedOwnedId,
@@ -2254,11 +2245,12 @@ export function acquireGarageVehicle(id: string): boolean {
   if (!state.ownedIds.includes(id)) {
     state = {
       ...state,
+      accountStarterSeeded: true,
       ownedIds: [...state.ownedIds, id],
       selectedOwnedId: id,
     };
   } else {
-    state = { ...state, selectedOwnedId: id };
+    state = { ...state, accountStarterSeeded: true, selectedOwnedId: id };
   }
   persistState();
   emit();
