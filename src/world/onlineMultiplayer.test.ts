@@ -44,13 +44,15 @@ test('extractUniquePresenceEntries deduplicates reconnects so real count stays e
   assert.equal(counts[getRoomCountKey('NG', 'nyc')], 1);
 });
 
-test('buildRoomCountsByKey excludes lobby and friends-only players from public city counts', () => {
+test('buildRoomCountsByKey excludes online, lobby, and friends-only players from public city counts', () => {
   const unique = extractUniquePresenceEntries({
+    o: [{ playerId: '00001111', name: 'InGarage', status: 'online', country: 'NG', cityId: '', friendsOnly: false, joinedAt: 1 }],
     a: [{ playerId: 'AAAA1111', name: 'A', status: 'lobby', country: 'NG', cityId: 'nyc', friendsOnly: false, joinedAt: 1 }],
     b: [{ playerId: 'BBBB2222', name: 'B', status: 'playing', country: 'NG', cityId: 'nyc', friendsOnly: true, joinedAt: 2 }],
     c: [{ playerId: 'CCCC3333', name: 'C', status: 'playing', country: 'NG', cityId: 'nyc', friendsOnly: false, joinedAt: 3 }],
   });
-  assert.equal(unique.length, 3);
+  assert.equal(unique.length, 4);
+  assert.equal(unique.find((u) => u.playerId === '00001111')?.status, 'online');
   const counts = buildRoomCountsByKey(unique);
   assert.equal(counts[getRoomCountKey('NG', 'nyc')], 1);
 });

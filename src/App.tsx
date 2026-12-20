@@ -98,11 +98,13 @@ function GameApp() {
 
   useEffect(() => {
     initSupabaseAuth();
+    void onlineMultiplayer.acquireAppPresence();
     const unsubSettings = subscribeGameSettings(setGameSettings);
     const unsubAuth = subscribeAuthSession(setAuthSession);
     return () => {
       unsubSettings();
       unsubAuth();
+      onlineMultiplayer.releaseAppPresence();
     };
   }, []);
 
@@ -254,7 +256,7 @@ function GameApp() {
       if (payload.followFriendId) {
         const friendCoords = await onlineMultiplayer.waitForFriendCoords(
           payload.followFriendId,
-          1200,
+          2800,
         );
         if (friendCoords) {
           const offset = computeSpawnOffsetNearFriend(
@@ -275,6 +277,19 @@ function GameApp() {
 
       engineRef.current?.setOnlineRoomActive(true, payload.room.showCustomBody);
       await handleLaunchSpawn(finalDest);
+
+      // Snap beside the friend's latest real-time position in case they drove while the city loaded
+      if (payload.followFriendId && engineRef.current) {
+        const latestRec = onlineMultiplayer.getRemotePlayersMap().get(payload.followFriendId);
+        if (latestRec) {
+          const offset = computeSpawnOffsetNearFriend(
+            latestRec.state.x,
+            latestRec.state.z,
+            latestRec.state.yaw,
+          );
+          engineRef.current.teleportPlayer(offset.x, offset.z, offset.yaw);
+        }
+      }
     },
     [handleLaunchSpawn],
   );

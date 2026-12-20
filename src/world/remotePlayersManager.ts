@@ -9,6 +9,7 @@ import {
   createPlayerVehicleInstance,
   type PlayerVehicleInstance,
 } from './playerVehicleManager';
+import { RemoteCarAudioEngine } from './remoteCarAudio';
 
 interface RemoteCarEntry {
   playerId: string;
@@ -128,6 +129,7 @@ export class RemotePlayersManager {
   private readonly entries = new Map<string, RemoteCarEntry>();
   private readonly isMobile: boolean;
   private readonly isSoftwareGl: boolean;
+  private readonly remoteAudio = new RemoteCarAudioEngine();
   private showCustomBody = true;
   private active = false;
 
@@ -135,6 +137,10 @@ export class RemotePlayersManager {
     this.root.name = 'RemoteMultiplayerPlayers';
     this.isMobile = Boolean(options.isMobile);
     this.isSoftwareGl = Boolean(options.isSoftwareGl);
+  }
+
+  public unlockAudio(): void {
+    this.remoteAudio.unlock();
   }
 
   public setActive(active: boolean, showCustomBody = true): void {
@@ -146,6 +152,7 @@ export class RemotePlayersManager {
       this.clearAll();
       return;
     }
+    this.remoteAudio.unlock();
     if (bodyChanged) {
       for (const entry of this.entries.values()) {
         this.applyPaintToEntry(entry, entry.paintHex);
@@ -222,6 +229,7 @@ export class RemotePlayersManager {
   }
 
   public clearAll(): void {
+    this.remoteAudio.clearAll();
     for (const entry of this.entries.values()) {
       this.disposeEntry(entry);
     }
@@ -233,6 +241,7 @@ export class RemotePlayersManager {
     remoteMap: ReadonlyMap<string, RemotePlayerRecord>,
     localX: number,
     localZ: number,
+    listenerYaw: number,
     groundAt: (x: number, z: number) => number,
     elapsed: number,
   ): void {
@@ -372,9 +381,13 @@ export class RemotePlayersManager {
       entry.labelSprite.scale.set(5.2 * spriteScale, 0.88 * spriteScale, 1);
       entry.labelSprite.position.set(0, 2.95 + Math.min(4.5, distM * 0.025), 0);
     }
+
+    // Update real-time spatial engine audio for nearby friends (including revving while parked)
+    this.remoteAudio.update(dt, remoteMap, localX, localZ, listenerYaw);
   }
 
   public dispose(): void {
     this.clearAll();
+    this.remoteAudio.dispose();
   }
 }

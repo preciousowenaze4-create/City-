@@ -635,6 +635,7 @@ export class OpenWorldEngine {
   };
 
   public unlockAudioOnGesture = (): void => {
+    this.remotePlayers?.unlockAudio();
     void carAudioEngine.unlock().then(() => {
       if (
         !this.disposed &&
@@ -4583,6 +4584,9 @@ export class OpenWorldEngine {
             yaw: p.yaw,
             speedKmh: p.speedKmh,
             wheelSteerRad: p.wheelSteerRad,
+            rpm: p.rpm,
+            throttle: this.touchControl.throttle,
+            ignitionOn: p.engineState === 'running',
             braking: Boolean(this.touchControl.brake || this.touchControl.handbrake),
             headlights: Boolean(this.touchControl.lowBeam || this.touchControl.highBeam),
             reversing: p.gearLabel === 'R',
@@ -4593,6 +4597,7 @@ export class OpenWorldEngine {
             onlineMultiplayer.getRemotePlayersMap(),
             p.x,
             p.z,
+            p.yaw,
             (rx, rz) => this.openWorldState?.groundAt(rx, rz) ?? terrainHeightAt(rx, rz),
             elapsed,
           );

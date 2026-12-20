@@ -258,7 +258,7 @@ export const MobileInstallGate: React.FC<MobileInstallGateProps> = ({
                 </button>
 
                 <p className="text-[11px] leading-snug text-slate-300">
-                  One tap installs the fullscreen mobile app with offline play and automatic landscape mode.
+                  Tap <strong className="text-white">Install</strong> (not &ldquo;Create shortcut&rdquo;) to add the real fullscreen app with no browser icon.
                 </p>
 
                 {installNote && (
@@ -287,8 +287,8 @@ export const MobileInstallGate: React.FC<MobileInstallGateProps> = ({
 
                 <p className="text-xs leading-relaxed text-slate-200">
                   Tap the browser menu (<strong className="text-white">⋮</strong>) and choose{' '}
-                  <strong className="text-white">Install app</strong> or{' '}
-                  <strong className="text-white">Add to Home screen</strong>. If already installed, open it from your Home Screen.
+                  <strong className="text-white">Install app</strong> →{' '}
+                  <strong className="text-white">Install</strong> (do not pick &ldquo;Create shortcut&rdquo;). If an old shortcut with a browser icon is on your phone, remove it first and reinstall from Chrome.
                 </p>
 
                 {env.isAndroidNonChromium && chromeIntentUrl && (

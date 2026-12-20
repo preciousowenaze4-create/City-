@@ -110,9 +110,12 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   const [showCustomBody, setShowCustomBody] = useState(true);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [friendIdInput, setFriendIdInput] = useState('');
-  const [friendNotice, setFriendNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
-    null,
-  );
+  const [searchingFriend, setSearchingFriend] = useState(false);
+  const [friendNotice, setFriendNotice] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+    joinFriendId?: string;
+  } | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchingLabel, setLaunchingLabel] = useState('JOINING...');
@@ -248,13 +251,24 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     }
   };
 
-  const handleAddFriend = (e: React.FormEvent) => {
+  const handleAddFriend = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (searchingFriend) return;
     setLaunchError(null);
-    const res = onlineMultiplayer.addFriendById(friendIdInput);
-    setFriendNotice({ kind: res.ok ? 'ok' : 'err', text: res.message });
-    if (res.ok) {
-      setFriendIdInput('');
+    setFriendNotice(null);
+    setSearchingFriend(true);
+    try {
+      const res = await onlineMultiplayer.lookupAndAddFriendById(friendIdInput);
+      setFriendNotice({
+        kind: res.ok ? 'ok' : 'err',
+        text: res.message,
+        joinFriendId: res.liveStatus === 'playing' && res.live ? res.live.playerId : undefined,
+      });
+      if (res.ok) {
+        setFriendIdInput('');
+      }
+    } finally {
+      setSearchingFriend(false);
     }
   };
 
@@ -307,7 +321,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     if (friend.live.status !== 'playing' || !friend.live.roomId) {
       setFriendNotice({
         kind: 'ok',
-        text: `${friend.live.name} is currently in the Online Lobby (has not entered a city yet).`,
+        text: `${friend.live.name} is ONLINE right now — waiting for them to enter a city room.`,
       });
       return;
     }
@@ -754,13 +768,13 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                             {isPlaying
                               ? `JOIN · ${regionLabel}`
                               : friend.online
-                                ? 'LOBBY'
+                                ? 'ONLINE'
                                 : 'OFFLINE'}
                           </span>
                         </div>
                         {isPlaying && friend.live?.cityLabel && (
                           <div className="mt-0.5 truncate text-[8.5px] font-semibold text-emerald-700">
-                            {friend.live.cityLabel}
+                            IN {friend.live.cityLabel}
                           </div>
                         )}
                       </button>
@@ -779,13 +793,13 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           </div>
 
-          {/* Add Friend By ID Form */}
-          <form onSubmit={handleAddFriend} className="mt-2 shrink-0 border-t border-white/15 pt-2">
+          {/* Add / Find Friend By ID Form */}
+          <form onSubmit={(e) => void handleAddFriend(e)} className="mt-2 shrink-0 border-t border-white/15 pt-2">
             <label
               htmlFor="add-friend-id-input"
               className="block text-center font-display text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-wider text-white/90"
             >
-              ADD FRIEND BY ID:
+              FIND FRIEND BY ID:
             </label>
             <div className="mt-1.5 flex items-stretch gap-1">
               <input
@@ -801,26 +815,61 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
-                className="min-w-0 flex-1 rounded-[2px] border border-white/40 bg-black/70 px-2 py-1.5 font-display text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-white placeholder:text-white/40 focus:border-[#0da3d6] focus:outline-none"
+                disabled={searchingFriend}
+                className="min-w-0 flex-1 rounded-[2px] border border-white/40 bg-black/70 px-2 py-1.5 font-display text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-white placeholder:text-white/40 focus:border-[#0da3d6] focus:outline-none disabled:opacity-60"
               />
               <button
                 type="submit"
-                disabled={!friendIdInput.trim()}
-                aria-label="Add friend by ID"
+                disabled={!friendIdInput.trim() || searchingFriend}
+                aria-label="Find friend by ID"
                 className="flex shrink-0 items-center justify-center rounded-[2px] bg-[#0da3d6] px-2 text-white transition-colors hover:bg-[#11b1e8] disabled:bg-white/15 disabled:text-white/40"
               >
-                <UserPlus className="h-3.5 w-3.5" />
+                {searchingFriend ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <UserPlus className="h-3.5 w-3.5" />
+                )}
               </button>
             </div>
             {friendNotice && (
-              <p
-                role={friendNotice.kind === 'err' ? 'alert' : 'status'}
-                className={`mt-1 text-center text-[9.5px] leading-snug font-medium ${
-                  friendNotice.kind === 'ok' ? 'text-emerald-300' : 'text-red-300'
-                }`}
-              >
-                {friendNotice.text}
-              </p>
+              <div className="mt-1.5 flex flex-col gap-1">
+                <p
+                  role={friendNotice.kind === 'err' ? 'alert' : 'status'}
+                  className={`text-center text-[9.5px] leading-snug font-medium ${
+                    friendNotice.kind === 'ok' ? 'text-emerald-300' : 'text-red-300'
+                  }`}
+                >
+                  {friendNotice.text}
+                </p>
+                {friendNotice.joinFriendId && (
+                  <button
+                    type="button"
+                    disabled={launching || !isConnected}
+                    onClick={() => {
+                      const target = friends.find((f) => f.id === friendNotice.joinFriendId);
+                      if (target) {
+                        void handleJoinFriend(target);
+                      } else {
+                        const live = onlineMultiplayer.findOnlinePlayerById(
+                          friendNotice.joinFriendId ?? '',
+                        );
+                        if (live) {
+                          void handleJoinFriend({
+                            id: live.playerId,
+                            lastKnownName: live.name,
+                            addedAt: Date.now(),
+                            online: true,
+                            live,
+                          });
+                        }
+                      }
+                    }}
+                    className="w-full rounded-[2px] bg-emerald-500 py-1 font-display text-[10px] font-extrabold uppercase tracking-wider text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-60"
+                  >
+                    JOIN NOW
+                  </button>
+                )}
+              </div>
             )}
           </form>
         </aside>

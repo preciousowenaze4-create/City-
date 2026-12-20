@@ -110,6 +110,7 @@ export default defineConfig(({ mode }) => {
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
+          'pwa-maskable-192x192.png',
           'pwa-maskable-512x512.png',
         ],
         manifest: {
@@ -124,6 +125,11 @@ export default defineConfig(({ mode }) => {
           orientation: 'landscape',
           background_color: '#0b101b',
           theme_color: '#0b101b',
+          prefer_related_applications: false,
+          categories: ['games', 'racing'],
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -136,6 +142,12 @@ export default defineConfig(({ mode }) => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'maskable',
             },
             {
               src: '/pwa-maskable-512x512.png',
