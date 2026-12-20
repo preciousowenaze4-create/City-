@@ -8,6 +8,7 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  MailCheck,
   RotateCcw,
   Save,
   Settings,
@@ -16,11 +17,8 @@ import {
   Trash2,
   UserCheck,
   UserRound,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
-import { carAudioEngine } from '../world/carAudioEngine';
 import {
   getAvatarPresetById,
   getDriverProfile,
@@ -31,9 +29,11 @@ import type { SpawnDestination } from '../world/spawnCatalog';
 import {
   deleteOwnCloudProfileAndSignOut,
   formatPlayerShortId,
+  sendEmailConfirmation,
   syncCloudProfileNow,
   type AuthSessionState,
 } from '../world/supabaseAuth';
+import { GarageSettingsOverlay } from './GarageSettingsOverlay';
 import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
 import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
@@ -215,10 +215,11 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars' | 'car_upgrade'>('main');
   const [exteriorWorkshopPhase, setExteriorWorkshopPhase] = useState<'closed' | 'loading' | 'open'>('closed');
   const [tuningOverlayActive, setTuningOverlayActive] = useState(false);
-  const [engineMuted, setEngineMuted] = useState(() => carAudioEngine.isMuted());
   const [driverProfile, setDriverProfileState] = useState(() => getDriverProfile());
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
-  const [accountBusy, setAccountBusy] = useState<'save' | 'signout' | 'delete' | null>(null);
+  const [accountBusy, setAccountBusy] = useState<'save' | 'signout' | 'delete' | 'verify' | null>(
+    null,
+  );
   const [accountStatus, setAccountStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
   );
@@ -537,21 +538,37 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
         />
       )}
 
-      {/* Interactive Modal for Settings / Driver / Top Bar Actions */}
-      {activePanel && (
+      {/* Redesigned Full-Screen Garage Preferences Overlay */}
+      {activePanel === 'settings' && (
+        <GarageSettingsOverlay
+          engineRef={engineRef}
+          driverProfile={driverProfile}
+          onClose={() => setActivePanel(null)}
+          onSaveProgress={() => {
+            setActivePanel(null);
+            if (authSession.userId) {
+              setAccountStatus(null);
+              setConfirmDelete(false);
+              setAccountSettingsOpen(true);
+            } else {
+              onOpenCharacterScreen('auth', 'signin');
+            }
+          }}
+        />
+      )}
+
+      {/* Interactive Modal for Driver / Top Bar Actions */}
+      {activePanel && activePanel !== 'settings' && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4"
           onClick={() => setActivePanel(null)}
         >
           <div
-            className={`w-full ${
-              activePanel === 'settings' ? 'max-w-lg p-4 sm:p-5' : 'max-w-md p-5'
-            } max-h-[82dvh] overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 text-white shadow-2xl`}
+            className="w-full max-w-md p-5 max-h-[82dvh] overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="font-display text-lg font-bold tracking-wide uppercase text-white">
-                {activePanel === 'settings' && 'Garage & Audio Settings'}
                 {activePanel === 'money' && 'Earnings & Balance'}
                 {activePanel === 'shop' && 'Garage Vehicle Shop'}
                 {activePanel === 'clan' && 'Driver Crew & Clan'}
@@ -570,56 +587,6 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             </div>
 
             <div className="mt-4 space-y-4 text-sm text-slate-200">
-              {activePanel === 'settings' && (
-                <>
-                  <div className="flex items-center justify-between rounded border border-white/10 bg-white/5 px-3.5 py-2.5">
-                    <div className="flex items-center gap-2.5">
-                      {!engineMuted ? (
-                        <Volume2 className="h-4 w-4 text-sky-400" />
-                      ) : (
-                        <VolumeX className="h-4 w-4 text-slate-400" />
-                      )}
-                      <span>Car Engine Audio</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        engineRef.current?.unlockAudioOnGesture();
-                        const next = !engineMuted;
-                        setEngineMuted(next);
-                        carAudioEngine.setMuted(next);
-                      }}
-                      className={`rounded px-3 py-1 text-xs font-bold uppercase ${
-                        !engineMuted
-                          ? 'bg-sky-500 text-slate-950'
-                          : 'bg-slate-700 text-slate-200'
-                      }`}
-                    >
-                      {!engineMuted ? 'On' : 'Muted'}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded border border-white/10 bg-white/5 px-3.5 py-2.5">
-                    <div>
-                      <p className="font-semibold text-white">Camera Lock</p>
-                      <p className="text-xs text-slate-400">
-                        Locked to Garage courtyard corners until Start
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onResetGarageCamera();
-                        setActivePanel(null);
-                      }}
-                      className="flex items-center gap-1.5 rounded bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-600"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Reset Angle
-                    </button>
-                  </div>
-                </>
-              )}
 
               {activePanel === 'driver' && (() => {
                 const preset = getAvatarPresetById(driverProfile.avatarId);
@@ -770,68 +737,27 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                 </div>
               )}
 
-              {activePanel === 'settings' ? (
-                <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-3 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setActivePanel(null)}
-                    className="flex items-center justify-center gap-1 rounded-[4px] border border-white/15 bg-white/5 px-1.5 sm:px-2 py-2.5 text-[10px] sm:text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap"
-                  >
-                    <Check className="h-3.5 w-3.5 shrink-0" />
-                    <span className="sm:hidden">Done</span>
-                    <span className="hidden sm:inline">Stay in Garage</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActivePanel(null);
-                      setStartFlowOpen(true);
-                    }}
-                    className="flex items-center justify-center gap-1 rounded-[4px] bg-sky-500 px-1.5 sm:px-2 py-2.5 font-display text-[10px] sm:text-xs font-bold uppercase tracking-tight sm:tracking-wide text-slate-950 hover:bg-sky-400 whitespace-nowrap"
-                  >
-                    <Compass className="h-3.5 w-3.5 shrink-0" />
-                    <span>Select Map</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActivePanel(null);
-                      if (authSession.userId) {
-                        setAccountStatus(null);
-                        setConfirmDelete(false);
-                        setAccountSettingsOpen(true);
-                      } else {
-                        onOpenCharacterScreen('auth', 'signin');
-                      }
-                    }}
-                    className="flex items-center justify-center rounded-[4px] border border-sky-400 bg-white px-1.5 sm:px-2 py-2.5 font-display text-[9.5px] sm:text-xs font-extrabold uppercase tracking-tight sm:tracking-wide text-[#0c0c0e] shadow-sm transition-colors hover:bg-slate-100 active:scale-[0.98] whitespace-nowrap"
-                  >
-                    SAVE PROGRESS
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setActivePanel(null)}
-                    className="flex items-center gap-1.5 rounded border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    Stay in Garage
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActivePanel(null);
-                      setStartFlowOpen(true);
-                    }}
-                    className="flex items-center gap-1.5 rounded bg-sky-500 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-slate-950 hover:bg-sky-400"
-                  >
-                    <Compass className="h-3.5 w-3.5" />
-                    Select Map & Start
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
+                  className="flex items-center gap-1.5 rounded border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Stay in Garage
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePanel(null);
+                    setStartFlowOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 rounded bg-sky-500 px-4 py-2 font-display text-xs font-bold uppercase tracking-wide text-slate-950 hover:bg-sky-400"
+                >
+                  <Compass className="h-3.5 w-3.5" />
+                  Select Map &amp; Start
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -875,24 +801,26 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           </header>
 
           <div className="my-auto flex w-full flex-col items-center pb-6 short:pb-3">
-            <div className="mb-2 short:mb-1.5 w-full bg-black/45 py-1.5 short:py-1 text-center">
-              <h2 className="text-sm short:text-xs tall-sm:text-base font-semibold tracking-wide text-white">
-                Account Settings
+            <div className="mb-2 short:mb-1.5 w-full bg-black/52 py-1.5 short:py-1 text-center">
+              <h2 className="font-display text-sm short:text-xs tall-sm:text-base font-bold uppercase tracking-[0.12em] text-white">
+                Account &amp; Cloud Save
               </h2>
             </div>
 
-            <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/76 px-4 py-6 short:py-3.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+            <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-[#06090e]/82 px-4 py-6 short:py-3.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
               <div className="mx-auto flex w-full max-w-md flex-col items-center text-center">
-                <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-0.5 font-display text-sm short:text-xs tall-sm:text-base font-bold uppercase tracking-wider text-white">
+                <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-0.5 font-display text-sm short:text-xs tall-sm:text-base font-extrabold uppercase tracking-wider text-white">
                   <span className="max-w-[200px] truncate">
                     {(driverProfile.displayName || 'Driver').toUpperCase()}
                   </span>
-                  <span className="tabular-nums">ID: {formatPlayerShortId(authSession.userId)}</span>
+                  <span className="tabular-nums text-[#f5d90a]">
+                    ID: {formatPlayerShortId(authSession.userId)}
+                  </span>
                 </div>
 
                 {authSession.email && (
-                  <p className="mt-1 max-w-full truncate font-display text-xs short:text-[11px] tall-sm:text-sm font-bold uppercase tracking-wider text-white/95">
-                    EMAIL: {authSession.email.toUpperCase()}
+                  <p className="mt-1 max-w-full truncate font-display text-xs short:text-[10.5px] tall-sm:text-sm font-semibold tracking-wider text-white/85">
+                    {authSession.email}
                   </p>
                 )}
 
@@ -908,24 +836,26 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                         const saved = await syncCloudProfileNow(true);
                         setAccountStatus(
                           saved
-                            ? { kind: 'ok', text: 'Progress saved to your account.' }
+                            ? { kind: 'ok', text: 'Cloud save is up to date.' }
                             : {
                                 kind: 'err',
-                                text: 'Could not save right now. Check your connection and try again.',
+                                text: 'Unable to sync right now. Check your connection and try again.',
                               },
                         );
                       } finally {
                         setAccountBusy(null);
                       }
                     }}
-                    className="flex h-[76px] w-[84px] short:h-[60px] short:w-[70px] flex-col items-center justify-center gap-1.5 border border-white/25 bg-black/48 text-white transition-colors hover:border-[#f5d90a] active:scale-[0.97] disabled:opacity-55"
+                    className="flex h-[78px] w-[92px] short:h-[62px] short:w-[80px] flex-col items-center justify-center gap-1.5 border border-white/25 bg-[#0b1019]/80 text-white transition-colors hover:border-[#f5d90a] active:scale-[0.97] disabled:opacity-55"
                   >
                     {accountBusy === 'save' ? (
                       <Loader2 className="h-5 w-5 short:h-4 short:w-4 animate-spin text-[#f5d90a]" />
                     ) : (
-                      <Save className="h-5 w-5 short:h-4 short:w-4" />
+                      <Save className="h-5 w-5 short:h-4 short:w-4 text-[#f5d90a]" />
                     )}
-                    <span className="text-[11px] short:text-[10px] font-semibold">Save</span>
+                    <span className="font-display text-[10.5px] short:text-[9.5px] font-bold uppercase tracking-wider">
+                      Sync Save
+                    </span>
                   </button>
 
                   <button
@@ -943,14 +873,16 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                         setAccountBusy(null);
                       }
                     }}
-                    className="flex h-[76px] w-[84px] short:h-[60px] short:w-[70px] flex-col items-center justify-center gap-1.5 border border-white/25 bg-black/48 text-white transition-colors hover:border-[#f5d90a] active:scale-[0.97] disabled:opacity-55"
+                    className="flex h-[78px] w-[92px] short:h-[62px] short:w-[80px] flex-col items-center justify-center gap-1.5 border border-white/25 bg-[#0b1019]/80 text-white transition-colors hover:border-[#f5d90a] active:scale-[0.97] disabled:opacity-55"
                   >
                     {accountBusy === 'signout' ? (
                       <Loader2 className="h-5 w-5 short:h-4 short:w-4 animate-spin text-[#f5d90a]" />
                     ) : (
                       <LogOut className="h-5 w-5 short:h-4 short:w-4" />
                     )}
-                    <span className="text-[11px] short:text-[10px] font-semibold">Sign out</span>
+                    <span className="font-display text-[10.5px] short:text-[9.5px] font-bold uppercase tracking-wider">
+                      Sign Out
+                    </span>
                   </button>
 
                   <button
@@ -960,7 +892,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                       setAccountStatus(null);
                       setConfirmDelete((v) => !v);
                     }}
-                    className={`flex h-[76px] w-[84px] short:h-[60px] short:w-[70px] flex-col items-center justify-center gap-1.5 border bg-black/48 text-white transition-colors active:scale-[0.97] disabled:opacity-55 ${
+                    className={`flex h-[78px] w-[92px] short:h-[62px] short:w-[80px] flex-col items-center justify-center gap-1.5 border bg-[#0b1019]/80 text-white transition-colors active:scale-[0.97] disabled:opacity-55 ${
                       confirmDelete
                         ? 'border-red-400 text-red-200'
                         : 'border-white/25 hover:border-red-400'
@@ -969,16 +901,18 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                     {accountBusy === 'delete' ? (
                       <Loader2 className="h-5 w-5 short:h-4 short:w-4 animate-spin text-red-400" />
                     ) : (
-                      <Trash2 className="h-5 w-5 short:h-4 short:w-4" />
+                      <Trash2 className="h-5 w-5 short:h-4 short:w-4 text-red-300" />
                     )}
-                    <span className="text-[11px] short:text-[10px] font-semibold">Delete</span>
+                    <span className="font-display text-[10.5px] short:text-[9.5px] font-bold uppercase tracking-wider">
+                      Delete Data
+                    </span>
                   </button>
                 </div>
 
                 {confirmDelete && (
-                  <div className="mt-4 short:mt-2.5 flex w-full max-w-sm flex-col items-center gap-2 border border-red-400/60 bg-red-950/65 px-3 py-2.5 short:py-1.5">
+                  <div className="mt-4 short:mt-2.5 flex w-full max-w-sm flex-col items-center gap-2 border border-red-400/60 bg-red-950/70 px-3 py-2.5 short:py-1.5">
                     <p className="text-[11px] short:text-[10px] font-medium text-red-100">
-                      Delete your saved cloud progress and sign out?
+                      Permanently remove your saved cloud progress and sign out?
                     </p>
                     <div className="flex items-center gap-2">
                       <button
@@ -1010,7 +944,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                         }}
                         className="bg-red-600 px-3 py-1 text-[11px] short:text-[10px] font-bold text-white hover:bg-red-500 disabled:opacity-55"
                       >
-                        Confirm Delete
+                        Delete Permanently
                       </button>
                     </div>
                   </div>
@@ -1030,6 +964,38 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                 )}
               </div>
             </div>
+
+            {authSession.email && (
+              <button
+                type="button"
+                disabled={accountBusy !== null}
+                onClick={async () => {
+                  setConfirmDelete(false);
+                  setAccountStatus(null);
+                  setAccountBusy('verify');
+                  try {
+                    const res = await sendEmailConfirmation();
+                    setAccountStatus({ kind: res.ok ? 'ok' : 'err', text: res.message });
+                  } finally {
+                    setAccountBusy(null);
+                  }
+                }}
+                className="mt-4 short:mt-2.5 flex h-9 short:h-8 items-center justify-center gap-2 border border-sky-300/60 bg-sky-600/90 px-4 font-display text-[11px] short:text-[10px] font-bold uppercase tracking-wider text-white shadow-md transition-colors hover:bg-sky-500 active:scale-[0.98] disabled:opacity-55"
+              >
+                {accountBusy === 'verify' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MailCheck className="h-3.5 w-3.5" />
+                )}
+                <span>Send Verification Email</span>
+              </button>
+            )}
+          </div>
+
+          <div className="shrink-0 px-3 pb-[max(0.45rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]">
+            <span className="border border-white/20 bg-black/75 px-2.5 py-0.5 font-display text-[9.5px] font-semibold tabular-nums tracking-wider text-white/75">
+              Version 1.0.0
+            </span>
           </div>
         </div>
       )}

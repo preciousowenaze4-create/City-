@@ -102,18 +102,23 @@ function GameApp() {
 
   const canvasFilterStyle = useMemo(() => {
     const cc = gameSettings.graphics.colorCorrection;
-    if (!cc.enabled) return undefined;
-    const parts = [
-      `brightness(${cc.brightness}%)`,
-      `contrast(${cc.contrast}%)`,
-      `saturate(${cc.saturation}%)`,
-    ];
-    if (cc.preset === 'vivid') parts.push('saturate(128%) contrast(108%)');
-    if (cc.preset === 'warm') parts.push('sepia(18%) saturate(112%)');
-    if (cc.preset === 'cool') parts.push('hue-rotate(12deg) saturate(106%)');
-    if (cc.preset === 'noir') parts.push('grayscale(92%) contrast(118%)');
+    const bloom = gameSettings.graphics.bloom;
+    if (!cc.enabled && !bloom) return undefined;
+    const parts: string[] = [];
+    if (cc.enabled) {
+      parts.push(`brightness(${cc.brightness}%)`);
+      parts.push(`contrast(${cc.contrast}%)`);
+      parts.push(`saturate(${cc.saturation}%)`);
+      if (cc.preset === 'vivid') parts.push('saturate(128%) contrast(108%)');
+      if (cc.preset === 'warm') parts.push('sepia(18%) saturate(112%)');
+      if (cc.preset === 'cool') parts.push('hue-rotate(12deg) saturate(106%)');
+      if (cc.preset === 'noir') parts.push('grayscale(92%) contrast(118%)');
+    }
+    if (bloom) {
+      parts.push('brightness(106%) saturate(114%) contrast(103%)');
+    }
     return parts.join(' ');
-  }, [gameSettings.graphics.colorCorrection]);
+  }, [gameSettings.graphics.colorCorrection, gameSettings.graphics.bloom]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -507,6 +512,17 @@ function GameApp() {
         className="h-full w-full"
         style={canvasFilterStyle ? { filter: canvasFilterStyle } : undefined}
       />
+
+      {inGarageLobby && gameSettings.graphics.vignette && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-[5]"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(0,0,0,0) 48%, rgba(0,0,0,0.62) 100%)',
+          }}
+        />
+      )}
 
       {inGarageLobby ? (
         <GarageLobbyHud

@@ -1191,6 +1191,52 @@ export async function sendPasswordReset(rawEmail: string): Promise<AuthActionRes
   }
 }
 
+export async function sendEmailConfirmation(): Promise<AuthActionResult> {
+  const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
+  const email = sessionState.email?.trim().toLowerCase() ?? '';
+  if (!client || !sessionState.userId) {
+    return { ok: false, message: 'Sign in first to verify your email address.' };
+  }
+  if (isBrowserOffline()) {
+    return { ok: false, message: 'Connect to the internet to send a verification email.' };
+  }
+  if (!EMAIL_REGEX.test(email)) {
+    return { ok: false, message: 'No email address is linked to this account.' };
+  }
+  try {
+    const userRes = await withTimeout(client.auth.getUser(), ACTION_TIMEOUT_MS, 'Account check');
+    if (userRes.data?.user?.email_confirmed_at) {
+      return { ok: true, message: 'Your email address is already verified.' };
+    }
+    const { error } = await withTimeout(
+      client.auth.resend({
+        type: 'signup',
+        email,
+        options:
+          typeof window !== 'undefined' ? { emailRedirectTo: window.location.origin } : undefined,
+      }),
+      ACTION_TIMEOUT_MS,
+      'Email confirmation',
+    );
+    if (error) {
+      return {
+        ok: false,
+        message: mapFriendlyAuthError(error.message, 'Could not send verification email right now.'),
+      };
+    }
+    return {
+      ok: true,
+      message: `Verification link sent to ${email}. Check your inbox and spam folder.`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      message: mapFriendlyAuthError(msg, 'Could not send verification email right now.'),
+    };
+  }
+}
+
 export function formatPlayerShortId(userId: string): string {
   const cleaned = userId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
   return cleaned.slice(0, 8) || 'PLAYER';

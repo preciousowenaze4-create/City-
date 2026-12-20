@@ -7,6 +7,20 @@ export type TimeLightingPreset = 'night' | 'evening' | 'day' | 'cycle';
 export type CarDrivetrainOption = 'AWD' | 'RWD' | 'FWD';
 export type IncomingCallsPolicy = 'everyone' | 'friends' | 'nobody';
 export type ColorFilterPreset = 'default' | 'vivid' | 'warm' | 'cool' | 'noir';
+export type AppLanguage = 'en' | 'es' | 'fr' | 'pt' | 'de' | 'ar';
+
+export const APP_LANGUAGE_OPTIONS: ReadonlyArray<{
+  code: AppLanguage;
+  label: string;
+  tag: string;
+}> = [
+  { code: 'en', label: 'English', tag: 'EN' },
+  { code: 'es', label: 'Español', tag: 'ES' },
+  { code: 'fr', label: 'Français', tag: 'FR' },
+  { code: 'pt', label: 'Português', tag: 'PT' },
+  { code: 'de', label: 'Deutsch', tag: 'DE' },
+  { code: 'ar', label: 'العربية', tag: 'AR' },
+];
 
 export interface HudWidgetLayout {
   x: number; // px offset from default anchor
@@ -19,6 +33,7 @@ export type HudWidgetKey = 'steer' | 'cluster' | 'actions' | 'pedals' | 'shifter
 export interface GameSettings {
   interface: {
     steerMode: SteerMode;
+    language: AppLanguage;
     steeringSensitivity: number; // 10 .. 150 (%)
     showFps: boolean;
     darkButtons: boolean;
@@ -101,6 +116,7 @@ export const DEFAULT_HUD_LAYOUT: Record<HudWidgetKey, HudWidgetLayout> = {
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   interface: {
     steerMode: 'wheel',
+    language: 'en',
     steeringSensitivity: 50,
     showFps: false,
     darkButtons: false,
@@ -321,6 +337,14 @@ export function replaceGameSettingsFromSnapshot(raw: unknown): GameSettings {
     return getGameSettings();
   }
   const next = mergeSettings(raw as Partial<GameSettings>);
+  cachedSettings = next;
+  writeSettingsToStorage(next);
+  listeners.forEach((fn) => fn(next));
+  return next;
+}
+
+export function resetGameSettingsToDefaults(): GameSettings {
+  const next = structuredClone(DEFAULT_GAME_SETTINGS);
   cachedSettings = next;
   writeSettingsToStorage(next);
   listeners.forEach((fn) => fn(next));
