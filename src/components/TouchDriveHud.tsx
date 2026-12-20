@@ -19,6 +19,7 @@ import {
   type HudWidgetKey,
 } from '../world/gameSettings';
 import { onlineMultiplayer, type OnlineSnapshot } from '../world/onlineMultiplayer';
+import { onlineSocial, type OnlineSocialSnapshot } from '../world/onlineSocial';
 import { proximityVoice, type ProximityVoiceSnapshot } from '../world/proximityVoice';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { TouchControlInput } from '../world/openWorldActors';
@@ -30,6 +31,7 @@ import {
 } from '../world/vehicleCapabilities';
 import { GearShifterWidget } from './GearShifterWidget';
 import { InGameSettingsModal } from './InGameSettingsModal';
+import { OnlinePlayersPhoneOverlay } from './OnlinePlayersPhoneOverlay';
 import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
 
 interface TouchDriveHudProps {
@@ -42,6 +44,7 @@ interface TouchDriveHudProps {
   onToggleFreeCam: () => void;
   onToggleVoices: () => void;
   onReturnToGarage: () => void;
+  onTeleportToFriend?: (friendId: string) => void;
 }
 
 const HUD_WIDGET_LABELS: Record<HudWidgetKey, string> = {
@@ -110,6 +113,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   onToggleFreeCam,
   onToggleVoices: _onToggleVoices,
   onReturnToGarage,
+  onTeleportToFriend,
 }) => {
   // Lights & Turn Indicators
   const [lowBeam, setLowBeam] = useState(false);
@@ -185,30 +189,56 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   }, [stats.vehicleLabel]);
 
   // Modals, Edit HUD & Interactive Presses
-  const [hudModal, setHudModal] = useState<'menu' | 'settings' | 'phone' | null>(null);
+  const [hudModal, setHudModal] = useState<'menu' | 'players' | 'settings' | 'phone' | null>(null);
+  const [phonePeerId, setPhonePeerId] = useState<string | null>(null);
   const [onlineSnap, setOnlineSnap] = useState<OnlineSnapshot>(() =>
     onlineMultiplayer.getSnapshot(),
   );
   const [voiceSnap, setVoiceSnap] = useState<ProximityVoiceSnapshot>(() =>
     proximityVoice.getSnapshot(),
   );
+  const [socialSnap, setSocialSnap] = useState<OnlineSocialSnapshot>(() =>
+    onlineSocial.getSnapshot(),
+  );
   const voicePointerIdRef = useRef<number | null>(null);
+  const lastSocialToastIdRef = useRef(0);
 
   useEffect(() => {
     proximityVoice.start();
+    onlineSocial.start((swappedSpec, peerName) => {
+      void engineRef.current?.setActiveGarageVehicle(swappedSpec);
+      setHudNotice(`Swapped! Now driving ${swappedSpec.name} (${peerName})`);
+      window.setTimeout(() => setHudNotice(null), 2600);
+    });
     const unsubOnline = onlineMultiplayer.subscribe(setOnlineSnap);
     const unsubVoice = proximityVoice.subscribe(setVoiceSnap);
+    const unsubSocial = onlineSocial.subscribe((next) => {
+      setSocialSnap(next);
+      if (next.toast && next.toast.id !== lastSocialToastIdRef.current) {
+        lastSocialToastIdRef.current = next.toast.id;
+        setHudNotice(next.toast.text);
+        window.setTimeout(() => setHudNotice(null), 2400);
+      }
+    });
     return () => {
       unsubOnline();
       unsubVoice();
+      unsubSocial();
       void proximityVoice.setTalking(false);
     };
-  }, []);
+  }, [engineRef]);
 
   const isOnlineInRoom =
     onlineSnap.activeRoom !== null &&
     onlineSnap.roomConnected &&
     onlineSnap.status !== 'offline';
+  const socialBadgeCount =
+    socialSnap.incomingFriendRequests.length +
+    Object.values(socialSnap.unreadByPlayer).reduce((a, b) => a + b, 0) +
+    socialSnap.carExchanges.filter(
+      (c) => c.direction === 'incoming' && c.status === 'pending',
+    ).length +
+    (socialSnap.call.phase === 'ringing' ? 1 : 0);
   const [editHudMode, setEditHudMode] = useState(false);
   const [selectedHudWidget, setSelectedHudWidget] = useState<HudWidgetKey>('steer');
   const [hudNotice, setHudNotice] = useState<string | null>(null);
@@ -1051,9 +1081,15 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
           <button
             type="button"
-            aria-label="Session menu"
-            onClick={() => setHudModal((m) => (m === 'menu' ? null : 'menu'))}
-            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
+            aria-label={isOnlineInRoom ? 'Online players menu' : 'Session menu'}
+            onClick={() => {
+              if (isOnlineInRoom) {
+                setHudModal((m) => (m === 'players' ? null : 'players'));
+              } else {
+                setHudModal((m) => (m === 'menu' ? null : 'menu'));
+              }
+            }}
+            className={`relative flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
             {/* 3-dot list menu */}
             <svg viewBox="0 0 26 22" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
@@ -1064,6 +1100,9 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               <circle cx="4.5" cy="17" r="1.7" fill="currentColor" />
               <line x1="9" y1="17" x2="22.5" y2="17" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
             </svg>
+            {isOnlineInRoom && socialBadgeCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 border border-slate-950" />
+            )}
           </button>
         </div>
 
@@ -1279,14 +1318,22 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           <button
             type="button"
             aria-label="Player smartphone"
-            onClick={() => setHudModal((m) => (m === 'phone' ? null : 'phone'))}
-            className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
+            onClick={() => {
+              setPhonePeerId(null);
+              setHudModal((m) => (m === 'phone' ? null : 'phone'));
+            }}
+            className={`relative flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
             <svg viewBox="0 0 22 28" className="h-5 w-5" fill="none">
               <rect x="4.5" y="2.5" width="13" height="23" rx="2.4" stroke="currentColor" strokeWidth="1.8" />
               <line x1="9" y1="5.2" x2="13" y2="5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               <line x1="8.2" y1="22.5" x2="13.8" y2="22.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
+            {isOnlineInRoom && socialBadgeCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-500 px-0.5 font-mono text-[8px] font-bold text-white border border-slate-950">
+                {socialBadgeCount > 9 ? '9+' : socialBadgeCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -2932,8 +2979,36 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         />
       )}
 
-      {/* Session Menu / Smartphone Modal */}
-      {(hudModal === 'menu' || hudModal === 'phone') && (
+      {/* Online Real-Time Players List & Compact Right-Side Smartphone */}
+      {isOnlineInRoom && (hudModal === 'players' || hudModal === 'phone') && (
+        <OnlinePlayersPhoneOverlay
+          mode={hudModal}
+          onlineSnap={onlineSnap}
+          socialSnap={socialSnap}
+          initialPeerId={phonePeerId}
+          onClose={() => {
+            setHudModal(null);
+            setPhonePeerId(null);
+          }}
+          onOpenPhone={(peerId) => {
+            setPhonePeerId(peerId);
+            setHudModal('phone');
+          }}
+          onOpenPlayersList={() => {
+            setHudModal('players');
+          }}
+          onOpenSessionMenu={() => {
+            setHudModal('menu');
+          }}
+          onTeleportToFriend={(friendId) => {
+            onTeleportToFriend?.(friendId);
+          }}
+          onShowNotice={showNotice}
+        />
+      )}
+
+      {/* Session Menu / Offline Smartphone Modal */}
+      {(hudModal === 'menu' || (!isOnlineInRoom && hudModal === 'phone')) && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
           onClick={() => setHudModal(null)}

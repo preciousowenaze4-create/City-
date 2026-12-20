@@ -3211,3 +3211,213 @@ export function subscribeGarageVehicles(cb: () => void): () => void {
     listeners.delete(cb);
   };
 }
+
+export interface VehicleExchangePayload {
+  carId: string;
+  name: string;
+  brand: string;
+  modelUrl: string;
+  thumbnailUrl?: string;
+  isCustomLink: boolean;
+  horsepower: number;
+  torqueNm: number;
+  weightKg: number;
+  drivetrain: 'RWD' | 'FWD' | 'AWD';
+  engineProfile?: EngineSoundProfile;
+  paintHex: string;
+  exteriorFinish: string;
+  vinylCount: number;
+  modCount: number;
+  upgradePatch: Partial<VehicleUpgradeConfig>;
+}
+
+function isSafeModelUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('/') && !trimmed.startsWith('//')
+  );
+}
+
+export function countVehicleModifications(upg: Partial<VehicleUpgradeConfig>): number {
+  let count = 0;
+  if (upg.engineId && upg.engineId !== 'stock') count++;
+  if ((upg.turboTier ?? 0) > 0) count++;
+  if ((upg.exhaustTier ?? 0) > 0) count++;
+  if (upg.exhaustBurble) count++;
+  if (upg.exhaustShot) count++;
+  if ((upg.ecuStage ?? 0) > 0) count++;
+  if ((upg.brakeTier ?? 0) > 0) count++;
+  if ((upg.intercoolerTier ?? 0) > 0) count++;
+  if ((upg.gearboxTier ?? 0) > 0) count++;
+  if ((upg.engineStage ?? 0) > 0) count++;
+  if (upg.wheelStyleId && upg.wheelStyleId !== 'stock') count++;
+  if (upg.windowPaintHex) count++;
+  if (upg.wheelPaintHex) count++;
+  if (upg.caliperPaintHex) count++;
+  if (upg.tireText) count++;
+  return count;
+}
+
+export function buildVehicleExchangePayload(
+  car: GarageVehicleSpec = getSelectedVehicleSpec(),
+): VehicleExchangePayload {
+  hydrateState();
+  const upg = getVehicleUpgradeConfig(car);
+  const eff = getEffectiveVehicleSpecs(car);
+  const upgradePatch: Partial<VehicleUpgradeConfig> = {
+    engineId: upg.engineId,
+    turboTier: upg.turboTier,
+    exhaustTier: upg.exhaustTier,
+    exhaustBurble: upg.exhaustBurble,
+    exhaustShot: upg.exhaustShot,
+    ecuStage: upg.ecuStage,
+    brakeTier: upg.brakeTier,
+    intercoolerTier: upg.intercoolerTier,
+    gearboxTier: upg.gearboxTier,
+    engineStage: upg.engineStage,
+    gearCount: upg.gearCount,
+    shiftTimeSec: upg.shiftTimeSec,
+    finalDrive: upg.finalDrive,
+    brakeForce: upg.brakeForce,
+    tyreCompound: upg.tyreCompound,
+    exteriorFinish: upg.exteriorFinish,
+    exteriorPaintHex: upg.exteriorPaintHex,
+    windowPaintHex: upg.windowPaintHex,
+    wheelStyleId: upg.wheelStyleId,
+    wheelPaintHex: upg.wheelPaintHex,
+    caliperPaintHex: upg.caliperPaintHex,
+    tireText: upg.tireText,
+  };
+  return {
+    carId: car.id,
+    name: car.name.slice(0, 48),
+    brand: car.brand.slice(0, 32),
+    modelUrl: car.modelUrl,
+    thumbnailUrl: car.thumbnailUrl && isSafeModelUrl(car.thumbnailUrl) ? car.thumbnailUrl : undefined,
+    isCustomLink: Boolean(car.isCustomLink),
+    horsepower: eff.horsepower,
+    torqueNm: eff.torqueNm,
+    weightKg: Math.max(700, Math.min(4500, Math.round(car.weightKg))),
+    drivetrain: car.drivetrain,
+    engineProfile: car.physics.engineProfile,
+    paintHex: upg.exteriorPaintHex || '',
+    exteriorFinish: upg.exteriorFinish || 'Metallic',
+    vinylCount: Array.isArray(upg.vinyls) ? upg.vinyls.length : 0,
+    modCount: countVehicleModifications(upg),
+    upgradePatch,
+  };
+}
+
+export function sanitizeVehicleExchangePayload(raw: unknown): VehicleExchangePayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.carId !== 'string' || !o.carId.trim()) return null;
+  if (typeof o.name !== 'string' || !o.name.trim()) return null;
+  if (typeof o.modelUrl !== 'string' || !isSafeModelUrl(o.modelUrl)) return null;
+  const dt = o.drivetrain === 'FWD' || o.drivetrain === 'AWD' || o.drivetrain === 'RWD' ? o.drivetrain : 'RWD';
+  const patchRaw = o.upgradePatch && typeof o.upgradePatch === 'object' ? (o.upgradePatch as Record<string, unknown>) : {};
+  const hexOk = (v: unknown) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toUpperCase() : '');
+  const tier = (v: unknown, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : 0;
+  const upgradePatch: Partial<VehicleUpgradeConfig> = {
+    turboTier: tier(patchRaw.turboTier, 3) as 0 | 1 | 2 | 3,
+    exhaustTier: tier(patchRaw.exhaustTier, 2) as 0 | 1 | 2,
+    exhaustBurble: Boolean(patchRaw.exhaustBurble),
+    exhaustShot: Boolean(patchRaw.exhaustShot),
+    ecuStage: tier(patchRaw.ecuStage, 2) as 0 | 1 | 2,
+    brakeTier: tier(patchRaw.brakeTier, 2) as 0 | 1 | 2,
+    intercoolerTier: tier(patchRaw.intercoolerTier, 1) as 0 | 1,
+    gearboxTier: tier(patchRaw.gearboxTier, 1) as 0 | 1,
+    engineStage: tier(patchRaw.engineStage, 3) as 0 | 1 | 2 | 3,
+    exteriorFinish:
+      typeof patchRaw.exteriorFinish === 'string' && patchRaw.exteriorFinish.trim()
+        ? patchRaw.exteriorFinish.trim().slice(0, 24)
+        : 'Metallic',
+    exteriorPaintHex: hexOk(patchRaw.exteriorPaintHex),
+    windowPaintHex: hexOk(patchRaw.windowPaintHex),
+    wheelPaintHex: hexOk(patchRaw.wheelPaintHex),
+    caliperPaintHex: hexOk(patchRaw.caliperPaintHex),
+    tireText: typeof patchRaw.tireText === 'string' ? patchRaw.tireText.slice(0, 18) : '',
+  };
+  if (typeof patchRaw.engineId === 'string' && patchRaw.engineId.trim()) {
+    upgradePatch.engineId = patchRaw.engineId.trim().slice(0, 32) as EngineSwapId;
+  }
+  if (typeof patchRaw.wheelStyleId === 'string' && patchRaw.wheelStyleId.trim()) {
+    upgradePatch.wheelStyleId = patchRaw.wheelStyleId.trim().slice(0, 32);
+  }
+  return {
+    carId: o.carId.trim().slice(0, 64),
+    name: o.name.trim().slice(0, 48),
+    brand: typeof o.brand === 'string' && o.brand.trim() ? o.brand.trim().slice(0, 32) : 'Custom',
+    modelUrl: o.modelUrl.trim().slice(0, 320),
+    thumbnailUrl: typeof o.thumbnailUrl === 'string' && isSafeModelUrl(o.thumbnailUrl) ? o.thumbnailUrl.trim() : undefined,
+    isCustomLink: Boolean(o.isCustomLink),
+    horsepower: typeof o.horsepower === 'number' && Number.isFinite(o.horsepower) ? Math.max(60, Math.min(3500, Math.round(o.horsepower))) : 250,
+    torqueNm: typeof o.torqueNm === 'number' && Number.isFinite(o.torqueNm) ? Math.max(60, Math.min(3500, Math.round(o.torqueNm))) : 300,
+    weightKg: typeof o.weightKg === 'number' && Number.isFinite(o.weightKg) ? Math.max(700, Math.min(4500, Math.round(o.weightKg))) : 1450,
+    drivetrain: dt,
+    engineProfile: typeof o.engineProfile === 'string' && o.engineProfile in ENGINE_SOUND_PACKS ? (o.engineProfile as EngineSoundProfile) : undefined,
+    paintHex: hexOk(o.paintHex),
+    exteriorFinish: typeof o.exteriorFinish === 'string' && o.exteriorFinish.trim() ? o.exteriorFinish.trim().slice(0, 24) : 'Metallic',
+    vinylCount: typeof o.vinylCount === 'number' && Number.isFinite(o.vinylCount) ? Math.max(0, Math.min(200, Math.round(o.vinylCount))) : 0,
+    modCount: typeof o.modCount === 'number' && Number.isFinite(o.modCount) ? Math.max(0, Math.min(99, Math.round(o.modCount))) : 0,
+    upgradePatch,
+  };
+}
+
+export function receiveExchangedVehicle(payload: VehicleExchangePayload): GarageVehicleSpec | null {
+  hydrateState();
+  const safe = sanitizeVehicleExchangePayload(payload);
+  if (!safe) return null;
+
+  let targetSpec = getAllCatalogRaw().find((c) => c.id === safe.carId) ?? null;
+  if (!targetSpec && safe.isCustomLink) {
+    targetSpec =
+      state.customCars.find((c) => c.modelUrl === safe.modelUrl) ??
+      addCustomVehicleByUrl({
+        modelUrl: safe.modelUrl,
+        name: safe.name,
+        brand: safe.brand,
+        drivetrain: safe.drivetrain,
+        horsepower: safe.horsepower,
+        weightKg: safe.weightKg,
+        engineProfile: safe.engineProfile,
+      });
+  }
+  if (!targetSpec) {
+    targetSpec = getAllCatalogRaw().find((c) => c.modelUrl === safe.modelUrl) ?? null;
+  }
+  if (!targetSpec) return null;
+
+  const targetId = targetSpec.id;
+  if (!state.ownedIds.includes(targetId)) {
+    state = {
+      ...state,
+      ownedIds: [...state.ownedIds, targetId],
+      selectedOwnedId: targetId,
+    };
+  } else {
+    state = {
+      ...state,
+      selectedOwnedId: targetId,
+    };
+  }
+
+  const prev = state.upgradeOverrides?.[targetId] ?? {};
+  state = {
+    ...state,
+    upgradeOverrides: {
+      ...state.upgradeOverrides,
+      [targetId]: {
+        ...prev,
+        ...safe.upgradePatch,
+        exteriorPaintHex: safe.paintHex || safe.upgradePatch.exteriorPaintHex || '',
+      },
+    },
+  };
+  persistState(true);
+  emit();
+  return getAllCatalogRaw().find((c) => c.id === targetId) ?? targetSpec;
+}
+

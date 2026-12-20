@@ -149,6 +149,36 @@ export interface VoiceSignalPayload {
   talking?: boolean;
 }
 
+export interface SocialEventPayload {
+  from: string;
+  fromName: string;
+  to: string; // target playerId or '*'
+  kind:
+    | 'friend_req'
+    | 'friend_res'
+    | 'dm'
+    | 'car_req'
+    | 'car_res'
+    | 'car_info_req'
+    | 'car_info_res';
+  id: string;
+  reqId?: string;
+  accepted?: boolean;
+  status?: 'accepted' | 'declined' | 'cancelled';
+  text?: string;
+  car?: Record<string, unknown>;
+  sentAt: number;
+}
+
+export interface CallSignalPayload {
+  from: string;
+  fromName: string;
+  to: string;
+  kind: 'ring' | 'accept' | 'decline' | 'hangup' | 'offer' | 'answer' | 'ice';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
 export interface OnlineSnapshot {
   status: OnlineConnectionStatus;
   errorMessage: string | null;
@@ -471,6 +501,8 @@ class OnlineMultiplayerService {
   private lobbyChannel: RealtimeChannel | null = null;
   private roomChannel: RealtimeChannel | null = null;
   private voiceSignalListeners = new Set<(msg: VoiceSignalPayload) => void>();
+  private socialEventListeners = new Set<(msg: SocialEventPayload) => void>();
+  private callSignalListeners = new Set<(msg: CallSignalPayload) => void>();
   private roomLeaveListeners = new Set<() => void>();
   private lobbyActiveUsers = 0;
   private appPresenceUsers = 0;
@@ -613,6 +645,53 @@ class OnlineMultiplayerService {
       event: 'voice_sig',
       payload,
     });
+  }
+
+  public onSocialEvent(listener: (msg: SocialEventPayload) => void): () => void {
+    this.socialEventListeners.add(listener);
+    return () => {
+      this.socialEventListeners.delete(listener);
+    };
+  }
+
+  public sendSocialEvent(msg: Omit<SocialEventPayload, 'from' | 'fromName' | 'sentAt'>): boolean {
+    if (!this.roomChannel || !this.roomConnected || isBrowserOffline()) return false;
+    const driver = getDriverProfile();
+    const payload: SocialEventPayload = {
+      ...msg,
+      from: getMyOnlinePlayerId(),
+      fromName: (driver.displayName || 'Driver').trim().slice(0, 28) || 'Driver',
+      sentAt: Date.now(),
+    };
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'social',
+      payload,
+    });
+    return true;
+  }
+
+  public onCallSignal(listener: (msg: CallSignalPayload) => void): () => void {
+    this.callSignalListeners.add(listener);
+    return () => {
+      this.callSignalListeners.delete(listener);
+    };
+  }
+
+  public sendCallSignal(msg: Omit<CallSignalPayload, 'from' | 'fromName'>): boolean {
+    if (!this.roomChannel || !this.roomConnected || isBrowserOffline()) return false;
+    const driver = getDriverProfile();
+    const payload: CallSignalPayload = {
+      ...msg,
+      from: getMyOnlinePlayerId(),
+      fromName: (driver.displayName || 'Driver').trim().slice(0, 28) || 'Driver',
+    };
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'call_sig',
+      payload,
+    });
+    return true;
   }
 
   public getFriendStatuses(): FriendWithLiveStatus[] {
@@ -1128,6 +1207,78 @@ class OnlineMultiplayerService {
         talking: raw.talking,
       };
       for (const listener of this.voiceSignalListeners) {
+        try {
+          listener(signal);
+        } catch {
+          // Isolate listener errors
+        }
+      }
+    });
+
+    ch.on('broadcast', { event: 'social' }, (msg) => {
+      if (this.roomChannel !== ch) return;
+      const raw = msg?.payload as Partial<SocialEventPayload> | undefined;
+      if (
+        !raw ||
+        typeof raw.from !== 'string' ||
+        typeof raw.to !== 'string' ||
+        typeof raw.kind !== 'string' ||
+        typeof raw.id !== 'string'
+      ) {
+        return;
+      }
+      const selfId = getMyOnlinePlayerId();
+      if (raw.from === selfId) return;
+      if (raw.to !== '*' && raw.to !== selfId) return;
+      const evt: SocialEventPayload = {
+        from: normalizePlayerId(raw.from),
+        fromName:
+          typeof raw.fromName === 'string' && raw.fromName.trim()
+            ? raw.fromName.trim().slice(0, 28)
+            : 'Driver',
+        to: raw.to === '*' ? '*' : normalizePlayerId(raw.to),
+        kind: raw.kind as SocialEventPayload['kind'],
+        id: raw.id.slice(0, 64),
+        reqId: typeof raw.reqId === 'string' ? raw.reqId.slice(0, 64) : undefined,
+        accepted: typeof raw.accepted === 'boolean' ? raw.accepted : undefined,
+        status:
+          raw.status === 'accepted' || raw.status === 'declined' || raw.status === 'cancelled'
+            ? raw.status
+            : undefined,
+        text: typeof raw.text === 'string' ? raw.text.slice(0, 300) : undefined,
+        car: raw.car && typeof raw.car === 'object' ? (raw.car as Record<string, unknown>) : undefined,
+        sentAt: typeof raw.sentAt === 'number' && Number.isFinite(raw.sentAt) ? raw.sentAt : Date.now(),
+      };
+      for (const listener of this.socialEventListeners) {
+        try {
+          listener(evt);
+        } catch {
+          // Isolate listener errors
+        }
+      }
+    });
+
+    ch.on('broadcast', { event: 'call_sig' }, (msg) => {
+      if (this.roomChannel !== ch) return;
+      const raw = msg?.payload as Partial<CallSignalPayload> | undefined;
+      if (!raw || typeof raw.from !== 'string' || typeof raw.to !== 'string' || typeof raw.kind !== 'string') {
+        return;
+      }
+      const selfId = getMyOnlinePlayerId();
+      if (raw.from === selfId) return;
+      if (normalizePlayerId(raw.to) !== selfId) return;
+      const signal: CallSignalPayload = {
+        from: normalizePlayerId(raw.from),
+        fromName:
+          typeof raw.fromName === 'string' && raw.fromName.trim()
+            ? raw.fromName.trim().slice(0, 28)
+            : 'Driver',
+        to: normalizePlayerId(raw.to),
+        kind: raw.kind as CallSignalPayload['kind'],
+        sdp: raw.sdp,
+        candidate: raw.candidate,
+      };
+      for (const listener of this.callSignalListeners) {
         try {
           listener(signal);
         } catch {

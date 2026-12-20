@@ -637,6 +637,7 @@ function GameApp() {
             onToggleFreeCam={handleToggleFreeCam}
             onToggleVoices={handleToggleVoices}
             onReturnToGarage={handleReturnToGarage}
+            onTeleportToFriend={handleTeleportToFriend}
           />
         </>
       )}

@@ -93,3 +93,42 @@ test('computeProximityVoiceVolume attenuates smoothly by distance and mutes beyo
   assert.equal(computeProximityVoiceVolume(VOICE_MAX_DISTANCE_M), 0);
   assert.equal(computeProximityVoiceVolume(VOICE_MAX_DISTANCE_M + 20), 0);
 });
+
+test('sanitizeVehicleExchangePayload rejects unsafe URLs and sanitizes car stats/paint', async () => {
+  const { countVehicleModifications, sanitizeVehicleExchangePayload } = await import(
+    './garageVehicles'
+  );
+  assert.equal(
+    sanitizeVehicleExchangePayload({
+      carId: 'bad',
+      name: 'Evil',
+      modelUrl: 'javascript:alert(1)',
+    }),
+    null,
+  );
+  const safe = sanitizeVehicleExchangePayload({
+    carId: 'honda_civic_type_r_fd2',
+    name: 'Honda Civic Type R',
+    brand: 'Honda',
+    modelUrl: '/models/civic.glb',
+    horsepower: 99999,
+    torqueNm: 380,
+    weightKg: 1270,
+    drivetrain: 'FWD',
+    paintHex: '#ff2200',
+    vinylCount: 3,
+    modCount: 2,
+    upgradePatch: {
+      turboTier: 2,
+      exhaustTier: 1,
+      exteriorPaintHex: '#ff2200',
+      windowPaintHex: 'not-a-color',
+    },
+  });
+  assert.ok(safe);
+  assert.equal(safe.horsepower, 3500);
+  assert.equal(safe.paintHex, '#FF2200');
+  assert.equal(safe.upgradePatch.windowPaintHex, '');
+  assert.equal(countVehicleModifications(safe.upgradePatch), 2);
+});
+

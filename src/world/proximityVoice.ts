@@ -55,6 +55,19 @@ class ProximityVoiceService {
   private started = false;
   private lastNearbyCount = 0;
   private lastSpeakingKey = '';
+  private mutedPeerIds = new Set<string>();
+
+  public setMutedPeer(peerId: string, muted: boolean): void {
+    if (muted) {
+      this.mutedPeerIds.add(peerId);
+    } else {
+      this.mutedPeerIds.delete(peerId);
+    }
+    const entry = this.peers.get(peerId);
+    if (entry && muted) {
+      entry.audioEl.volume = 0;
+    }
+  }
 
   public start(): void {
     if (this.started || typeof window === 'undefined') return;
@@ -450,11 +463,13 @@ class ProximityVoiceService {
           }
         }
         if (entry) {
-          const targetVol = entry.remoteTalking ? computeProximityVoiceVolume(dist) : 0;
+          const isMuted = this.mutedPeerIds.has(peerId);
+          const targetVol =
+            entry.remoteTalking && !isMuted ? computeProximityVoiceVolume(dist) : 0;
           if (Math.abs(entry.audioEl.volume - targetVol) > 0.02) {
             entry.audioEl.volume = targetVol;
           }
-          if (entry.remoteTalking) speakingIds.push(peerId);
+          if (entry.remoteTalking && !isMuted) speakingIds.push(peerId);
         }
       } else if (dist > VOICE_DISCONNECT_DISTANCE_M) {
         this.closePeer(peerId);
