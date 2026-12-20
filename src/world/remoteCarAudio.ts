@@ -1,11 +1,27 @@
+import { carAudioEngine } from './carAudioEngine';
+import { clampNumber, computeMultiBandWeights } from './carAudioMath';
 import { getGameSettings } from './gameSettings';
 import { getCatalogVehicles, type GarageVehicleSpec } from './garageVehicles';
 import type { RemotePlayerRecord } from './onlineMultiplayer';
 
+interface DecodedLoopBand {
+  rpm: number;
+  url: string;
+  buffer: AudioBuffer;
+}
+
 interface DecodedCarClips {
+  start: AudioBuffer | null;
   idle: AudioBuffer | null;
-  high: AudioBuffer | null;
+  onLoops: DecodedLoopBand[];
   supercharger: AudioBuffer | null;
+  pop: AudioBuffer | null;
+}
+
+interface LoopVoiceBand {
+  rpm: number;
+  src: AudioBufferSourceNode;
+  gain: GainNode;
 }
 
 interface RemoteVoice {
@@ -15,91 +31,152 @@ interface RemoteVoice {
   panner: StereoPannerNode | null;
   idleSrc: AudioBufferSourceNode | null;
   idleGain: GainNode;
-  highSrc: AudioBufferSourceNode | null;
-  highGain: GainNode;
+  bands: LoopVoiceBand[];
   scSrc: AudioBufferSourceNode | null;
   scGain: GainNode | null;
+  scFilterNodes: BiquadFilterNode[];
+  popBuffer: AudioBuffer | null;
+  startBuffer: AudioBuffer | null;
   smoothRpm: number;
   smoothThr: number;
+  prevRawThr: number;
+  prevIgn: 0 | 1 | 2;
+  lastPopAtMs: number;
+  lastStartAtMs: number;
   disposed: boolean;
 }
 
 const MAX_ACTIVE_VOICES = 4;
-const FULL_VOL_DIST_M = 5.5;
-const SILENT_DIST_M = 85;
+const FULL_VOL_DIST_M = 6;
+const SILENT_DIST_M = 95;
 
 function findSpec(carId: string): GarageVehicleSpec {
   const catalog = getCatalogVehicles();
   return catalog.find((c) => c.id === carId) ?? catalog[0];
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
+function resolveLoopSpecs(spec: GarageVehicleSpec): Array<{ rpm: number; url: string }> {
+  const clips = spec.physics?.audioClips;
+  if (!clips) return [];
+  if (clips.onLoops && clips.onLoops.length > 0) {
+    return [...clips.onLoops]
+      .filter((l) => Boolean(l?.url) && Number.isFinite(l.rpm) && l.rpm > 0)
+      .sort((a, b) => a.rpm - b.rpm);
+  }
+  const fallback: Array<{ rpm: number; url: string }> = [];
+  if (clips.onLow) {
+    fallback.push({ rpm: clips.stemRpms?.onLow ?? 2400, url: clips.onLow });
+  }
+  if (clips.onHigh && clips.onHigh !== clips.onLow) {
+    fallback.push({ rpm: clips.stemRpms?.onHigh ?? 4800, url: clips.onHigh });
+  }
+  fallback.sort((a, b) => a.rpm - b.rpm);
+  return fallback;
 }
 
 /**
  * Lightweight 3D spatial Web Audio engine for nearby online multiplayer cars.
- * Plays each friend's real engine idle + load loops pitch-shifted by live RPM
- * and crossfaded by live throttle (including revving in Park/Neutral).
+ * Reuses the local CarAudioEngine's unlocked AudioContext & decoded WAV cache
+ * (zero duplicate contexts, downloads, or decodes) and plays real starter crank,
+ * idle, multi-RPM engine bands, supercharger whine, and lift-off exhaust pops
+ * matching each remote player's live ignition, RPM, and throttle.
  */
 export class RemoteCarAudioEngine {
-  private ctx: AudioContext | null = null;
-  private clipCache = new Map<string, Promise<DecodedCarClips>>();
+  private clipTasks = new Map<string, Promise<DecodedCarClips>>();
   private decodedClips = new Map<string, DecodedCarClips>();
   private voices = new Map<string, RemoteVoice>();
+  private lastKnownIgn = new Map<string, 0 | 1 | 2>();
   private disposed = false;
 
   public unlock(): void {
     if (this.disposed || typeof window === 'undefined') return;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      try {
-        this.ctx = new AudioCtx();
-      } catch {
-        return;
-      }
-    }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
+    void carAudioEngine.unlock();
   }
 
-  private async fetchBuffer(url: string): Promise<AudioBuffer | null> {
-    if (!this.ctx || !url || typeof fetch !== 'function') return null;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const arr = await res.arrayBuffer();
-      return await this.ctx.decodeAudioData(arr);
-    } catch {
-      return null;
-    }
+  private getOrLoadUrl(url: string): Promise<AudioBuffer | null> {
+    if (!url) return Promise.resolve(null);
+    const cached = carAudioEngine.getSharedBuffer(url);
+    if (cached) return Promise.resolve(cached);
+    return carAudioEngine.loadSharedBuffer(url);
   }
 
   private ensureClips(carId: string): DecodedCarClips | null {
     const cached = this.decodedClips.get(carId);
     if (cached) return cached;
-    if (!this.ctx) return null;
-    if (!this.clipCache.has(carId)) {
+
+    const ctx = carAudioEngine.getSharedAudioContext();
+    if (!ctx) return null;
+
+    if (!this.clipTasks.has(carId)) {
       const spec = findSpec(carId);
-      const idleUrl = spec.physics?.audioClips?.idle ?? '';
-      const highUrl = spec.physics?.audioClips?.onHigh || spec.physics?.audioClips?.onLow || '';
-      const scUrl = spec.physics?.audioClips?.supercharger ?? '';
+      const clips = spec.physics?.audioClips;
+      const startUrl = clips?.start ?? '';
+      const idleUrl = clips?.idle ?? '';
+      const scUrl = clips?.supercharger ?? '';
+      const popUrl = clips?.pop ?? '';
+      const loopSpecs = resolveLoopSpecs(spec);
+
       const task = Promise.all([
-        this.fetchBuffer(idleUrl),
-        this.fetchBuffer(highUrl),
-        scUrl ? this.fetchBuffer(scUrl) : Promise.resolve(null),
-      ]).then(([idle, high, supercharger]) => {
-        const pack: DecodedCarClips = { idle, high, supercharger };
-        this.decodedClips.set(carId, pack);
-        return pack;
-      });
-      this.clipCache.set(carId, task);
+        this.getOrLoadUrl(startUrl),
+        this.getOrLoadUrl(idleUrl),
+        Promise.all(
+          loopSpecs.map(async (ls) => {
+            const buffer = await this.getOrLoadUrl(ls.url);
+            return buffer ? { rpm: ls.rpm, url: ls.url, buffer } : null;
+          }),
+        ),
+        this.getOrLoadUrl(scUrl),
+        this.getOrLoadUrl(popUrl),
+      ])
+        .then(([start, idle, rawBands, supercharger, pop]) => {
+          const onLoops = rawBands.filter((b): b is DecodedLoopBand => b !== null);
+          const pack: DecodedCarClips = { start, idle, onLoops, supercharger, pop };
+          // Only permanently cache if at least one audible clip decoded successfully
+          if (start || idle || onLoops.length > 0) {
+            this.decodedClips.set(carId, pack);
+          } else {
+            this.clipTasks.delete(carId);
+          }
+          return pack;
+        })
+        .catch(() => {
+          this.clipTasks.delete(carId);
+          return { start: null, idle: null, onLoops: [], supercharger: null, pop: null };
+        });
+
+      this.clipTasks.set(carId, task);
     }
     return null;
+  }
+
+  private playOneShot(
+    ctx: AudioContext,
+    voice: RemoteVoice,
+    buffer: AudioBuffer | null,
+    gainLevel: number,
+    playbackRate: number,
+  ): void {
+    if (!buffer || ctx.state !== 'running' || voice.disposed) return;
+    try {
+      const src = ctx.createBufferSource();
+      const g = ctx.createGain();
+      src.buffer = buffer;
+      src.playbackRate.value = clampNumber(playbackRate, 0.72, 1.38);
+      g.gain.value = clampNumber(gainLevel, 0, 1.2);
+      src.connect(g);
+      g.connect(voice.masterGain);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
+      };
+      src.start();
+    } catch {
+      // Ignore transient one-shot errors
+    }
   }
 
   private disposeVoice(voice: RemoteVoice): void {
@@ -109,10 +186,18 @@ export class RemoteCarAudioEngine {
     } catch {
       // Already stopped
     }
-    try {
-      voice.highSrc?.stop();
-    } catch {
-      // Already stopped
+    for (const band of voice.bands) {
+      try {
+        band.src.stop();
+      } catch {
+        // Already stopped
+      }
+      try {
+        band.src.disconnect();
+        band.gain.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
     }
     try {
       voice.scSrc?.stop();
@@ -121,10 +206,9 @@ export class RemoteCarAudioEngine {
     }
     try {
       voice.idleSrc?.disconnect();
-      voice.highSrc?.disconnect();
-      voice.scSrc?.disconnect();
       voice.idleGain.disconnect();
-      voice.highGain.disconnect();
+      voice.scSrc?.disconnect();
+      for (const f of voice.scFilterNodes) f.disconnect();
       voice.scGain?.disconnect();
       voice.panner?.disconnect();
       voice.masterGain.disconnect();
@@ -133,70 +217,83 @@ export class RemoteCarAudioEngine {
     }
   }
 
-  private createVoice(playerId: string, carId: string, clips: DecodedCarClips): RemoteVoice | null {
-    if (!this.ctx || this.ctx.state !== 'running') return null;
-    const masterGain = this.ctx.createGain();
+  private createVoice(
+    ctx: AudioContext,
+    playerId: string,
+    carId: string,
+    clips: DecodedCarClips,
+    initialIgn: 0 | 1 | 2,
+  ): RemoteVoice | null {
+    if (ctx.state !== 'running') return null;
+
+    const masterGain = ctx.createGain();
     masterGain.gain.value = 0;
 
     const panner =
-      typeof this.ctx.createStereoPanner === 'function' ? this.ctx.createStereoPanner() : null;
+      typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
     if (panner) {
       masterGain.connect(panner);
-      panner.connect(this.ctx.destination);
+      panner.connect(ctx.destination);
     } else {
-      masterGain.connect(this.ctx.destination);
+      masterGain.connect(ctx.destination);
     }
 
-    const idleGain = this.ctx.createGain();
+    const idleGain = ctx.createGain();
     idleGain.gain.value = 0;
     idleGain.connect(masterGain);
 
-    const highGain = this.ctx.createGain();
-    highGain.gain.value = 0;
-    highGain.connect(masterGain);
-
     let idleSrc: AudioBufferSourceNode | null = null;
     if (clips.idle) {
-      idleSrc = this.ctx.createBufferSource();
+      idleSrc = ctx.createBufferSource();
       idleSrc.buffer = clips.idle;
       idleSrc.loop = true;
       idleSrc.connect(idleGain);
       idleSrc.start();
     }
 
-    let highSrc: AudioBufferSourceNode | null = null;
-    if (clips.high) {
-      highSrc = this.ctx.createBufferSource();
-      highSrc.buffer = clips.high;
-      highSrc.loop = true;
-      highSrc.connect(highGain);
-      highSrc.start();
+    const bands: LoopVoiceBand[] = [];
+    for (const band of clips.onLoops) {
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(masterGain);
+      const src = ctx.createBufferSource();
+      src.buffer = band.buffer;
+      src.loop = true;
+      src.connect(gain);
+      src.start();
+      bands.push({ rpm: band.rpm, src, gain });
     }
 
     let scSrc: AudioBufferSourceNode | null = null;
     let scGain: GainNode | null = null;
+    const scFilterNodes: BiquadFilterNode[] = [];
     if (clips.supercharger) {
-      scGain = this.ctx.createGain();
+      scGain = ctx.createGain();
       scGain.gain.value = 0;
-      const scFilter = this.ctx.createBiquadFilter();
-      scFilter.type = 'highpass';
-      scFilter.frequency.value = 220;
-      const scBody = this.ctx.createBiquadFilter();
+
+      const scHp = ctx.createBiquadFilter();
+      scHp.type = 'highpass';
+      scHp.frequency.value = 220;
+
+      const scBody = ctx.createBiquadFilter();
       scBody.type = 'peaking';
       scBody.frequency.value = 920;
       scBody.Q.value = 0.72;
       scBody.gain.value = 2.2;
-      const scLp = this.ctx.createBiquadFilter();
+
+      const scLp = ctx.createBiquadFilter();
       scLp.type = 'lowpass';
       scLp.frequency.value = 2800;
-      scSrc = this.ctx.createBufferSource();
+
+      scSrc = ctx.createBufferSource();
       scSrc.buffer = clips.supercharger;
       scSrc.loop = true;
-      scSrc.connect(scFilter);
-      scFilter.connect(scBody);
+      scSrc.connect(scHp);
+      scHp.connect(scBody);
       scBody.connect(scLp);
       scLp.connect(scGain);
       scGain.connect(masterGain);
+      scFilterNodes.push(scHp, scBody, scLp);
       scSrc.start();
     }
 
@@ -207,12 +304,18 @@ export class RemoteCarAudioEngine {
       panner,
       idleSrc,
       idleGain,
-      highSrc,
-      highGain,
+      bands,
       scSrc,
       scGain,
-      smoothRpm: 900,
+      scFilterNodes,
+      popBuffer: clips.pop,
+      startBuffer: clips.start,
+      smoothRpm: 860,
       smoothThr: 0,
+      prevRawThr: 0,
+      prevIgn: initialIgn,
+      lastPopAtMs: 0,
+      lastStartAtMs: 0,
       disposed: false,
     };
   }
@@ -222,6 +325,7 @@ export class RemoteCarAudioEngine {
       this.disposeVoice(v);
     }
     this.voices.clear();
+    this.lastKnownIgn.clear();
   }
 
   public update(
@@ -231,31 +335,50 @@ export class RemoteCarAudioEngine {
     listenerZ: number,
     listenerYaw: number,
   ): void {
-    if (this.disposed || !this.ctx || this.ctx.state !== 'running') return;
+    if (this.disposed) return;
+    const ctx = carAudioEngine.getSharedAudioContext();
+    if (!ctx || ctx.state !== 'running') return;
 
     const settings = getGameSettings();
-    const userVol = clamp((settings.other.soundVolume / 100) * (settings.other.carVolume / 100), 0, 1);
+    const userVol = clampNumber(
+      (settings.other.soundVolume / 100) * (settings.other.carVolume / 100),
+      0,
+      1,
+    );
+
     if (userVol <= 0.01) {
       for (const v of this.voices.values()) {
-        v.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+        v.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
       }
       return;
     }
 
-    // Pick closest active remote cars within hearing distance
+    // Track closest active remote cars within hearing radius (including cranking cars)
     const candidates: Array<{ rec: RemotePlayerRecord; dist: number }> = [];
+    const seenPids = new Set<string>();
     for (const rec of remoteMap.values()) {
-      if (rec.state.ign === 0) continue;
+      seenPids.add(rec.playerId);
       const dist = Math.hypot(rec.state.x - listenerX, rec.state.z - listenerZ);
+      if (rec.state.ign === 0) {
+        this.lastKnownIgn.set(rec.playerId, 0);
+        continue;
+      }
       if (dist <= SILENT_DIST_M) {
         candidates.push({ rec, dist });
+      } else {
+        this.lastKnownIgn.set(rec.playerId, rec.state.ign === 2 ? 2 : 1);
       }
     }
+
+    for (const pid of Array.from(this.lastKnownIgn.keys())) {
+      if (!seenPids.has(pid)) this.lastKnownIgn.delete(pid);
+    }
+
     candidates.sort((a, b) => a.dist - b.dist);
     const active = candidates.slice(0, MAX_ACTIVE_VOICES);
     const activeIds = new Set(active.map((c) => c.rec.playerId));
 
-    // Tear down voices for cars that moved away, turned off ignition, or left
+    // Dispose voices for players who left, moved far away, or switched ignition off
     for (const [pid, voice] of Array.from(this.voices.entries())) {
       if (!activeIds.has(pid)) {
         this.disposeVoice(voice);
@@ -263,14 +386,19 @@ export class RemoteCarAudioEngine {
       }
     }
 
-    const now = this.ctx.currentTime;
+    const now = ctx.currentTime;
+    const nowMs = performance.now();
     const rightX = Math.cos(listenerYaw);
     const rightZ = -Math.sin(listenerYaw);
-    const lerp = clamp(1 - Math.exp(-10 * dt), 0.05, 1);
+    const rpmLerp = clampNumber(1 - Math.exp(-12 * dt), 0.06, 1);
+    const thrLerp = clampNumber(1 - Math.exp(-14 * dt), 0.08, 1);
 
     for (const { rec, dist } of active) {
       const pid = rec.playerId;
       const st = rec.state;
+      const ign: 0 | 1 | 2 = st.ign === 2 ? 2 : st.ign === 1 ? 1 : 0;
+      const prevGlobalIgn = this.lastKnownIgn.get(pid) ?? 0;
+
       let voice = this.voices.get(pid);
       if (voice && voice.carId !== rec.carId) {
         this.disposeVoice(voice);
@@ -280,8 +408,10 @@ export class RemoteCarAudioEngine {
 
       if (!voice) {
         const clips = this.ensureClips(rec.carId);
-        if (!clips || (!clips.idle && !clips.high)) continue;
-        const created = this.createVoice(pid, rec.carId, clips);
+        if (!clips || (!clips.idle && clips.onLoops.length === 0 && !clips.start)) {
+          continue;
+        }
+        const created = this.createVoice(ctx, pid, rec.carId, clips, prevGlobalIgn);
         if (!created) continue;
         voice = created;
         this.voices.set(pid, voice);
@@ -290,66 +420,129 @@ export class RemoteCarAudioEngine {
       const spec = findSpec(rec.carId);
       const idleRpm = spec.physics?.idleRpm || 820;
       const redlineRpm = spec.physics?.redlineRpm || 7200;
-      const impliedRpm = idleRpm + clamp(Math.abs(st.spd) / 180, 0, 1) * (redlineRpm - idleRpm) * 0.85;
+      const impliedRpm =
+        idleRpm + clampNumber(Math.abs(st.spd) / 180, 0, 1) * (redlineRpm - idleRpm) * 0.85;
       const targetRpm =
         typeof st.rpm === 'number' && Number.isFinite(st.rpm) && st.rpm > 100
-          ? clamp(st.rpm, idleRpm * 0.7, redlineRpm * 1.05)
+          ? clampNumber(st.rpm, idleRpm * 0.65, redlineRpm * 1.06)
           : impliedRpm;
-      const targetThr =
+      const rawThr =
         typeof st.thr === 'number' && Number.isFinite(st.thr)
-          ? clamp(st.thr, 0, 1)
+          ? clampNumber(st.thr, 0, 1)
           : Math.abs(st.spd) > 1.5
             ? 0.45
             : 0;
 
-      voice.smoothRpm += (targetRpm - voice.smoothRpm) * lerp;
-      voice.smoothThr += (targetThr - voice.smoothThr) * lerp;
-
-      const rpmNorm = clamp((voice.smoothRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm), 0, 1);
-      const distNorm = clamp((dist - FULL_VOL_DIST_M) / (SILENT_DIST_M - FULL_VOL_DIST_M), 0, 1);
-      // Smooth inverse-quadratic attenuation so nearby revs feel punchy & distant cars fade cleanly
+      const distNorm = clampNumber(
+        (dist - FULL_VOL_DIST_M) / (SILENT_DIST_M - FULL_VOL_DIST_M),
+        0,
+        1,
+      );
       const atten = (1 - distNorm) * (1 - distNorm);
-      const baseVol = userVol * 0.58 * atten * (0.62 + 0.38 * Math.max(voice.smoothThr, rpmNorm));
 
-      voice.masterGain.gain.setTargetAtTime(baseVol, now, 0.05);
-
+      // Update stereo pan first so starter crank & pops are spatialized immediately
       if (voice.panner) {
         const dx = st.x - listenerX;
         const dz = st.z - listenerZ;
         const inv = dist > 0.5 ? 1 / dist : 0;
-        const pan = clamp((dx * rightX + dz * rightZ) * inv, -1, 1);
-        voice.panner.pan.setTargetAtTime(pan, now, 0.06);
+        const pan = clampNumber((dx * rightX + dz * rightZ) * inv, -1, 1);
+        voice.panner.pan.setTargetAtTime(pan, now, 0.05);
       }
 
-      if (voice.idleSrc) {
-        voice.idleSrc.playbackRate.setTargetAtTime(0.88 + rpmNorm * 0.9, now, 0.06);
-      }
-      if (voice.highSrc) {
-        // High loop recorded around ~4500 RPM equivalent
-        voice.highSrc.playbackRate.setTargetAtTime(0.55 + rpmNorm * 1.15, now, 0.06);
+      // Play real starter crank when friend cranks or switches ignition from off -> running
+      if (
+        (ign === 2 && voice.prevIgn !== 2) ||
+        (ign === 1 && prevGlobalIgn === 0 && voice.prevIgn === 0)
+      ) {
+        if (nowMs - voice.lastStartAtMs > 1800) {
+          voice.lastStartAtMs = nowMs;
+          this.playOneShot(ctx, voice, voice.startBuffer, 0.78, 1.0);
+        }
       }
 
-      const highMix = clamp(rpmNorm * 0.78 + voice.smoothThr * 0.65, 0, 1);
-      const idleMix = clamp(1 - highMix * 0.72, 0.12, 1);
-      voice.idleGain.gain.setTargetAtTime(idleMix, now, 0.05);
-      voice.highGain.gain.setTargetAtTime(highMix * 0.95, now, 0.05);
+      voice.smoothRpm += (targetRpm - voice.smoothRpm) * rpmLerp;
+      voice.smoothThr += (rawThr - voice.smoothThr) * thrLerp;
 
-      if (voice.scSrc && voice.scGain) {
-        voice.scSrc.playbackRate.setTargetAtTime(0.52 + rpmNorm * 0.58, now, 0.06);
-        const scIdle = voice.smoothThr < 0.04 && rpmNorm < 0.14;
-        const scLoad = clamp(voice.smoothThr * 0.90 + (rpmNorm > 0.14 ? rpmNorm * 0.15 : 0), 0, 1);
-        const scMix = scIdle ? 0 : clamp(Math.pow(rpmNorm, 0.65) * scLoad * 0.48, 0, 0.52);
-        voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
+      const rpmNorm = clampNumber(
+        (voice.smoothRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm),
+        0,
+        1,
+      );
+
+      // Distance attenuation + load presence
+      const baseVol =
+        userVol *
+        0.66 *
+        atten *
+        (ign === 2 ? 0.85 : 0.64 + 0.36 * Math.max(voice.smoothThr, rpmNorm));
+      voice.masterGain.gain.setTargetAtTime(baseVol, now, 0.05);
+
+      if (ign === 2) {
+        // While cranking, keep idle/load loops tucked so starter clip dominates cleanly
+        voice.idleGain.gain.setTargetAtTime(0, now, 0.04);
+        for (const band of voice.bands) {
+          band.gain.gain.setTargetAtTime(0, now, 0.04);
+        }
+        if (voice.scGain) {
+          voice.scGain.gain.setTargetAtTime(0, now, 0.04);
+        }
+      } else {
+        // Real multi-band equal-power crossfade across ascending RPM-tagged engine loops
+        const loadPresence = 0.68 + 0.32 * voice.smoothThr;
+        const driveMix = clampNumber(rpmNorm * 1.15 + voice.smoothThr * 0.55, 0, 1);
+        const idleMix =
+          voice.bands.length > 0 ? clampNumber(1 - driveMix * 0.86, 0.08, 1.0) : 1.0;
+
+        if (voice.idleSrc) {
+          voice.idleSrc.playbackRate.setTargetAtTime(0.94 + rpmNorm * 0.42, now, 0.05);
+          voice.idleGain.gain.setTargetAtTime(idleMix * 0.92, now, 0.05);
+        }
+
+        if (voice.bands.length > 0) {
+          const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
+          for (let i = 0; i < voice.bands.length; i++) {
+            const band = voice.bands[i];
+            const w = weights[i] * driveMix * loadPresence;
+            const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
+            band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
+            band.gain.gain.setTargetAtTime(w * 0.95, now, 0.04);
+          }
+        }
+
+        if (voice.scSrc && voice.scGain) {
+          voice.scSrc.playbackRate.setTargetAtTime(0.52 + rpmNorm * 0.58, now, 0.05);
+          const scIdle = voice.smoothThr < 0.04 && rpmNorm < 0.14;
+          const scLoad = clampNumber(
+            voice.smoothThr * 0.9 + (rpmNorm > 0.14 ? rpmNorm * 0.16 : 0),
+            0,
+            1,
+          );
+          const scMix = scIdle ? 0 : clampNumber(Math.pow(rpmNorm, 0.65) * scLoad * 0.48, 0, 0.52);
+          voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
+        }
+
+        // Lift-off exhaust pop / burble on sharp throttle release at higher RPM
+        if (
+          voice.popBuffer &&
+          voice.prevRawThr > 0.5 &&
+          rawThr < 0.16 &&
+          rpmNorm > 0.5 &&
+          nowMs - voice.lastPopAtMs > 280
+        ) {
+          voice.lastPopAtMs = nowMs;
+          this.playOneShot(ctx, voice, voice.popBuffer, 0.58 + rpmNorm * 0.28, 0.92 + Math.random() * 0.16);
+        }
       }
+
+      voice.prevRawThr = rawThr;
+      voice.prevIgn = ign;
+      this.lastKnownIgn.set(pid, ign);
     }
   }
 
   public dispose(): void {
     this.disposed = true;
     this.clearAll();
-    if (this.ctx) {
-      void this.ctx.close().catch(() => {});
-      this.ctx = null;
-    }
+    // Never close carAudioEngine's shared AudioContext here.
   }
 }

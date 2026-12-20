@@ -79,6 +79,8 @@ export interface PlayerActorStatus {
   capabilities: VehicleCapabilities;
   speedKmh: number;
   rpm: number;
+  throttle: number;
+  braking: boolean;
   gearLabel: string;
   maxGears: number;
   isFlipped: boolean;
@@ -3041,6 +3043,8 @@ export async function createOpenWorldActors(options: {
       },
       speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
       rpm: Math.round(carState.rpm),
+      throttle: clamp(carState.prevThrottleInput, 0, 1),
+      braking: carState.brakePressure > 0.08,
       gearLabel: carState.gearLabel,
       maxGears:
         activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev'

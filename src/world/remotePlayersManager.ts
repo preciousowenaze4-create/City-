@@ -30,6 +30,10 @@ interface RemoteCarEntry {
   curSteer: number;
   wheelSpin: number;
   lastDistM: number;
+  cachedGroundY: number;
+  lastGroundX: number;
+  lastGroundZ: number;
+  lastGroundAtMs: number;
   disposed: boolean;
 }
 
@@ -180,6 +184,7 @@ export class RemotePlayersManager {
         isMobile: this.isMobile,
         isSoftwareGl: this.isSoftwareGl,
         maxAnisotropy: this.isMobile ? 2 : 4,
+        remoteLightweight: true,
       });
       if (entry.disposed) {
         inst.dispose();
@@ -289,6 +294,10 @@ export class RemotePlayersManager {
           curSteer: st.str,
           wheelSpin: 0,
           lastDistM: -1,
+          cachedGroundY: st.y,
+          lastGroundX: Number.NaN,
+          lastGroundZ: Number.NaN,
+          lastGroundAtMs: -1e9,
           disposed: false,
         };
         this.entries.set(pid, entry);
@@ -308,7 +317,23 @@ export class RemotePlayersManager {
       const ageSec = Math.max(0, Math.min(MAX_DEAD_RECKON_SEC, (nowMs - rec.receivedAtMs) / 1000));
       const targetX = st.x + rec.vx * ageSec;
       const targetZ = st.z + rec.vz * ageSec;
-      const groundY = groundAt(targetX, targetZ);
+      const movedSq =
+        (targetX - entry.lastGroundX) * (targetX - entry.lastGroundX) +
+        (targetZ - entry.lastGroundZ) * (targetZ - entry.lastGroundZ);
+      if (
+        !Number.isFinite(entry.lastGroundX) ||
+        movedSq > 0.35 * 0.35 ||
+        nowMs - entry.lastGroundAtMs > 250
+      ) {
+        const sampledY = groundAt(targetX, targetZ);
+        if (Number.isFinite(sampledY)) {
+          entry.cachedGroundY = sampledY;
+        }
+        entry.lastGroundX = targetX;
+        entry.lastGroundZ = targetZ;
+        entry.lastGroundAtMs = nowMs;
+      }
+      const groundY = entry.cachedGroundY;
       const targetY = Number.isFinite(groundY) ? Math.max(groundY, st.y - 0.15) : st.y;
 
       const distJumpSq =
@@ -348,7 +373,12 @@ export class RemotePlayersManager {
           shockOffsets: ZERO_SHOCKS,
           isReversing: st.rev === 1,
           speedMs,
-          throttle: Math.abs(st.spd) > 1 ? 0.5 : 0,
+          throttle:
+            typeof st.thr === 'number' && Number.isFinite(st.thr)
+              ? st.thr
+              : Math.abs(st.spd) > 1
+                ? 0.5
+                : 0,
           isBraking: st.brk === 1,
           dt,
         });

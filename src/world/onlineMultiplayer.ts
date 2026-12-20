@@ -79,7 +79,7 @@ export interface NetCarState {
   str: number; // wheel steer rad
   rpm?: number; // live engine RPM for spatial remote audio
   thr?: number; // 0..1 accelerator pedal for revving in Park/Neutral
-  ign?: 0 | 1; // 1 = engine running, 0 = off
+  ign?: 0 | 1 | 2; // 0 = off, 1 = running, 2 = cranking
   brk: 0 | 1;
   lgt: 0 | 1;
   rev: 0 | 1;
@@ -131,6 +131,7 @@ export interface LocalCarBroadcastInput {
   rpm?: number;
   throttle?: number;
   ignitionOn?: boolean;
+  ignitionState?: 'off' | 'cranking' | 'running';
   braking: boolean;
   headlights: boolean;
   reversing: boolean;
@@ -160,8 +161,9 @@ const GLOBAL_LOBBY_CHANNEL = 'online:global-lobby';
 const ROOM_CHANNEL_PREFIX = 'online:room:';
 
 const MOVING_SEND_INTERVAL_MS = 66; // ~15 Hz smooth realtime sync
-const IDLE_SEND_INTERVAL_MS = 1000; // 1 Hz heartbeat when parked (saves mobile data)
-const LOBBY_POS_SYNC_INTERVAL_MS = 2800; // Lightweight x/z update in global lobby so friends spawn beside you
+const IDLE_SEND_INTERVAL_MS = 750; // lightweight heartbeat when parked
+const LOBBY_POS_SYNC_INTERVAL_MS = 10000; // Infrequent global lobby position refresh (avoids presence broadcast lag while driving)
+const LOBBY_POS_MIN_MOVE_M = 18;
 const STALE_PLAYER_MS = 15000;
 
 export function normalizePlayerId(raw: string): string {
@@ -446,7 +448,7 @@ function validateNetCarState(raw: unknown, myPlayerId: string): NetCarState | nu
       typeof o.thr === 'number' && Number.isFinite(o.thr)
         ? Math.max(0, Math.min(1, o.thr))
         : undefined,
-    ign: o.ign === 0 ? 0 : 1,
+    ign: o.ign === 0 ? 0 : o.ign === 2 ? 2 : 1,
     brk: o.brk === 1 ? 1 : 0,
     lgt: o.lgt === 1 ? 1 : 0,
     rev: o.rev === 1 ? 1 : 0,
@@ -480,6 +482,9 @@ class OnlineMultiplayerService {
   private lastPingReplyAtMs = 0;
   private lastSendAtMs = 0;
   private lastLobbyPosSyncAtMs = 0;
+  private lastLobbyTrackedPos: { x: number; z: number } | null = null;
+  private lastLobbyIdentitySig = '';
+  private lastLobbyPresenceSig = '';
   private lastWasMoving = false;
   private networkListenersBound = false;
   private storeListenersBound = false;
@@ -517,12 +522,20 @@ class OnlineMultiplayerService {
     this.storeListenersBound = true;
     const handleIdentityChange = () => {
       const myId = getMyOnlinePlayerId();
+      const driver = getDriverProfile();
+      const car = getLocalCarIdentity();
+      const nextSig = `${myId}|${driver.displayName}|${driver.avatarId}|${car.carId}|${car.paintHex}`;
       if (this.lobbyChannel && this.activePresenceKey && this.activePresenceKey !== myId) {
+        this.lastLobbyIdentitySig = nextSig;
         if (this.appPresenceUsers > 0 || this.lobbyActiveUsers > 0 || this.activeRoom) {
           void this.ensureLobbyConnected(true);
         }
         return;
       }
+      if (nextSig === this.lastLobbyIdentitySig) {
+        return;
+      }
+      this.lastLobbyIdentitySig = nextSig;
       this.emit();
       if (this.lobbyChannel && this.status === 'connected') {
         void this.trackLobbyPresence();
@@ -752,13 +765,23 @@ class OnlineMultiplayerService {
     if (!this.lobbyChannel) return;
     const raw = this.lobbyChannel.presenceState();
     const entries = extractUniquePresenceEntries(raw);
+    const roomCounts = buildRoomCountsByKey(entries);
+
+    // Build lightweight semantic signature so background position heartbeats while driving
+    // do not spam React re-renders when nobody joined, left, switched room, or changed car.
+    let sig = '';
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      sig += `${e.playerId}:${e.status}:${e.roomId}:${e.country}:${e.cityId}:${e.name}:${e.carId}:${e.paintHex}|`;
+    }
+    const changed = sig !== this.lastLobbyPresenceSig;
     this.onlinePlayers = entries;
-    this.roomCountsByKey = buildRoomCountsByKey(entries);
+    this.roomCountsByKey = roomCounts;
 
     // Refresh last known display names for saved friends currently online
     let friendsChanged = false;
     const byId = new Map(entries.map((e) => [e.playerId, e]));
-    this.savedFriends = this.savedFriends.map((f) => {
+    const nextFriends = this.savedFriends.map((f) => {
       const live = byId.get(f.id);
       if (live && live.name && live.name !== f.lastKnownName) {
         friendsChanged = true;
@@ -766,8 +789,15 @@ class OnlineMultiplayerService {
       }
       return f;
     });
-    if (friendsChanged) writeSavedFriends(this.savedFriends);
-    this.emit();
+    if (friendsChanged) {
+      this.savedFriends = nextFriends;
+      writeSavedFriends(this.savedFriends);
+    }
+
+    if (changed || friendsChanged) {
+      this.lastLobbyPresenceSig = sig;
+      this.emit();
+    }
   }
 
   /**
@@ -1145,10 +1175,17 @@ class OnlineMultiplayerService {
       typeof input.throttle === 'number' && Number.isFinite(input.throttle)
         ? Math.max(0, Math.min(1, input.throttle))
         : 0;
+    const ignCode: 0 | 1 | 2 =
+      input.ignitionState === 'cranking'
+        ? 2
+        : input.ignitionState === 'off' || input.ignitionOn === false
+          ? 0
+          : 1;
     const isMoving =
       Math.abs(input.speedKmh) > 0.4 ||
       Math.abs(input.wheelSteerRad) > 0.03 ||
-      thrVal > 0.05 ||
+      thrVal > 0.04 ||
+      ignCode === 2 ||
       input.braking;
 
     const minInterval = isMoving || this.lastWasMoving ? MOVING_SEND_INTERVAL_MS : IDLE_SEND_INTERVAL_MS;
@@ -1176,7 +1213,7 @@ class OnlineMultiplayerService {
           ? Math.round(input.rpm)
           : undefined,
       thr: Math.round(thrVal * 100) / 100,
-      ign: input.ignitionOn === false ? 0 : 1,
+      ign: ignCode,
       brk: input.braking ? 1 : 0,
       lgt: input.headlights ? 1 : 0,
       rev: input.reversing ? 1 : 0,
@@ -1191,10 +1228,18 @@ class OnlineMultiplayerService {
       payload,
     });
 
-    // Periodically refresh x/z/yaw inside global lobby presence so newly arriving friends spawn beside us
+    // Infrequently refresh x/z/yaw inside global lobby presence only after moving significantly
+    // so newly arriving friends spawn beside us without causing global presence churn while driving.
     if (now - this.lastLobbyPosSyncAtMs >= LOBBY_POS_SYNC_INTERVAL_MS) {
-      this.lastLobbyPosSyncAtMs = now;
-      void this.trackLobbyPresence();
+      const prev = this.lastLobbyTrackedPos;
+      const movedFar =
+        !prev ||
+        Math.hypot(input.x - prev.x, input.z - prev.z) >= LOBBY_POS_MIN_MOVE_M;
+      if (movedFar) {
+        this.lastLobbyPosSyncAtMs = now;
+        this.lastLobbyTrackedPos = { x: input.x, z: input.z };
+        void this.trackLobbyPresence();
+      }
     }
 
     // Prune stale ghost records if a packet stream abruptly stops without a leave event

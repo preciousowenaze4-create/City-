@@ -340,6 +340,72 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     [car.id],
   );
 
+  // Fast 60 FPS live preview + deferred persistence for vinyl drag / scale / rotate / color spectrum
+  const pendingVinylsRef = useRef<{
+    carId: string;
+    vinyls: VehicleVinylLayer[];
+  } | null>(null);
+  const vinylPersistTimerRef = useRef<number>(0);
+  const vinylPreviewRafRef = useRef<number>(0);
+  const queuedVinylPreviewRef = useRef<VehicleVinylLayer[] | null>(null);
+  const dragLayerOverrideRef = useRef<VehicleVinylLayer | null>(null);
+
+  const flushVinylPersist = useCallback(() => {
+    if (vinylPreviewRafRef.current) {
+      window.cancelAnimationFrame(vinylPreviewRafRef.current);
+      vinylPreviewRafRef.current = 0;
+    }
+    if (queuedVinylPreviewRef.current) {
+      engineRef.current?.previewShowroomVinylsDirect(queuedVinylPreviewRef.current);
+      queuedVinylPreviewRef.current = null;
+    }
+    if (vinylPersistTimerRef.current) {
+      window.clearTimeout(vinylPersistTimerRef.current);
+      vinylPersistTimerRef.current = 0;
+    }
+    const pending = pendingVinylsRef.current;
+    dragLayerOverrideRef.current = null;
+    if (pending) {
+      pendingVinylsRef.current = null;
+      updateVehicleUpgrade(pending.carId, { vinyls: pending.vinyls });
+    }
+  }, [engineRef]);
+
+  useEffect(() => () => flushVinylPersist(), [flushVinylPersist]);
+
+  const scheduleVinylLiveUpdate = useCallback(
+    (nextVinyls: VehicleVinylLayer[], activeOverride: VehicleVinylLayer | null, immediateCommit = false) => {
+      dragLayerOverrideRef.current = activeOverride;
+      queuedVinylPreviewRef.current = nextVinyls;
+      if (!vinylPreviewRafRef.current) {
+        vinylPreviewRafRef.current = window.requestAnimationFrame(() => {
+          vinylPreviewRafRef.current = 0;
+          const v = queuedVinylPreviewRef.current;
+          if (v) {
+            queuedVinylPreviewRef.current = null;
+            engineRef.current?.previewShowroomVinylsDirect(v);
+          }
+        });
+      }
+
+      pendingVinylsRef.current = { carId: car.id, vinyls: nextVinyls };
+      if (immediateCommit) {
+        flushVinylPersist();
+        return;
+      }
+      if (vinylPersistTimerRef.current) return;
+      vinylPersistTimerRef.current = window.setTimeout(() => {
+        vinylPersistTimerRef.current = 0;
+        const pending = pendingVinylsRef.current;
+        if (pending) {
+          pendingVinylsRef.current = null;
+          updateVehicleUpgrade(pending.carId, { vinyls: pending.vinyls });
+        }
+      }, 120);
+    },
+    [car.id, engineRef, flushVinylPersist],
+  );
+
   const applyHexToActiveTarget = useCallback(
     (nextHex: string, immediateCommit = false) => {
       const clean = nextHex.toUpperCase();
@@ -387,10 +453,17 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
         }
       } else if (paintTarget === 'VINYL') {
         if (!activeLayer || activeLayer.locked) return;
-        const nextVinyls = upgrade.vinyls.map((v) =>
-          v.id === activeLayer.id ? { ...v, colorHex: clean } : v,
-        );
-        updateVehicleUpgrade(car.id, { vinyls: nextVinyls });
+        const baseVinyls =
+          pendingVinylsRef.current?.carId === car.id
+            ? pendingVinylsRef.current.vinyls
+            : upgradeRef.current.vinyls;
+        let updatedLayer: VehicleVinylLayer | null = null;
+        const nextVinyls = baseVinyls.map((v) => {
+          if (v.id !== activeLayer.id) return v;
+          updatedLayer = { ...v, colorHex: clean };
+          return updatedLayer;
+        });
+        scheduleVinylLiveUpdate(nextVinyls, updatedLayer, immediateCommit);
       }
     },
     [
@@ -398,10 +471,10 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       paintTarget,
       activeLayer,
       upgrade.exteriorFinish,
-      upgrade.vinyls,
       engineRef,
       flushPaintPersist,
       schedulePaintPersist,
+      scheduleVinylLiveUpdate,
     ],
   );
 
@@ -510,14 +583,32 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   };
 
   const updateActiveLayer = useCallback(
-    (patch: Partial<VehicleVinylLayer>) => {
-      const cur = activeLayerRef.current;
+    (patch: Partial<VehicleVinylLayer>, liveDragOnly = false) => {
+      const cur = dragLayerOverrideRef.current ?? activeLayerRef.current;
       if (!cur || cur.locked) return;
-      updateVehicleUpgrade(car.id, {
-        vinyls: upgradeRef.current.vinyls.map((v) => (v.id === cur.id ? { ...v, ...patch } : v)),
+      const baseVinyls =
+        pendingVinylsRef.current?.carId === car.id
+          ? pendingVinylsRef.current.vinyls
+          : upgradeRef.current.vinyls;
+      let updatedLayer: VehicleVinylLayer | null = null;
+      const nextVinyls = baseVinyls.map((v) => {
+        if (v.id !== cur.id) return v;
+        updatedLayer = { ...v, ...patch };
+        return updatedLayer;
       });
+      if (liveDragOnly) {
+        scheduleVinylLiveUpdate(nextVinyls, updatedLayer, false);
+      } else {
+        dragLayerOverrideRef.current = null;
+        pendingVinylsRef.current = null;
+        if (vinylPersistTimerRef.current) {
+          window.clearTimeout(vinylPersistTimerRef.current);
+          vinylPersistTimerRef.current = 0;
+        }
+        updateVehicleUpgrade(car.id, { vinyls: nextVinyls });
+      }
     },
-    [car.id],
+    [car.id, scheduleVinylLiveUpdate],
   );
 
   // Place a new sticker/vinyl directly at the tapped (side, x, y) coordinate on the car body
@@ -703,7 +794,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     let rafId = 0;
 
     const tick = () => {
-      const layer = activeLayerRef.current;
+      const layer = dragLayerOverrideRef.current ?? activeLayerRef.current;
       const engine = engineRef.current;
       const svg = gizmoSvgRef.current;
       const moveBtn = gizmoMoveBtnRef.current;
@@ -785,40 +876,45 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       if (mode === 'move') {
         const hit = engineRef.current?.raycastShowroomCarBody(ev.clientX, ev.clientY);
         if (hit) {
-          updateActiveLayer({ side: hit.side, x: hit.x, y: hit.y });
+          updateActiveLayer({ side: hit.side, x: hit.x, y: hit.y }, true);
         }
       } else if (mode === 'scale_widen') {
         const curDist = Math.max(12, Math.hypot(ev.clientX - center.x, ev.clientY - center.y));
         const ratio = curDist / startDist;
-        updateActiveLayer({
-          scale: clampNum(Number((startScale * ratio).toFixed(2)), 0.2, 2.4),
-        });
+        updateActiveLayer(
+          { scale: clampNum(Number((startScale * ratio).toFixed(2)), 0.2, 2.4) },
+          true,
+        );
       } else if (mode === 'rotate') {
         const ang = Math.atan2(ev.clientY - center.y, ev.clientX - center.x);
         const degDelta = ((ang - startAngle) * 180) / Math.PI;
         let next = Math.round(startRot + degDelta);
         while (next > 180) next -= 360;
         while (next < -180) next += 360;
-        updateActiveLayer({ rotationDeg: next });
+        updateActiveLayer({ rotationDeg: next }, true);
       } else if (mode === 'pad_w') {
         const dx = ev.clientX - startClientX;
-        updateActiveLayer({
-          scaleX: clampNum(Number((startScaleX + dx * 0.014).toFixed(2)), 0.3, 3.4),
-        });
+        updateActiveLayer(
+          { scaleX: clampNum(Number((startScaleX + dx * 0.014).toFixed(2)), 0.3, 3.4) },
+          true,
+        );
       } else if (mode === 'pad_h') {
         const dy = startClientY - ev.clientY;
-        updateActiveLayer({
-          scaleY: clampNum(Number((startScaleY + dy * 0.012).toFixed(2)), 0.3, 2.4),
-        });
+        updateActiveLayer(
+          { scaleY: clampNum(Number((startScaleY + dy * 0.012).toFixed(2)), 0.3, 2.4) },
+          true,
+        );
       } else if (mode === 'pad_s') {
         const d = ev.clientX - startClientX + (startClientY - ev.clientY) * 0.6;
-        updateActiveLayer({
-          scale: clampNum(Number((startScale + d * 0.008).toFixed(2)), 0.2, 2.4),
-        });
+        updateActiveLayer(
+          { scale: clampNum(Number((startScale + d * 0.008).toFixed(2)), 0.2, 2.4) },
+          true,
+        );
       }
     };
 
     const onEnd = () => {
+      flushVinylPersist();
       engineRef.current?.setShowroomOrbitEnabled(true);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onEnd);

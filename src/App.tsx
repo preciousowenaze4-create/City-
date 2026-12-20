@@ -245,6 +245,7 @@ function GameApp() {
 
   const handleLaunchOnline = useCallback(
     async (payload: OnlineLaunchPayload) => {
+      engineRef.current?.unlockAudioOnGesture();
       const joined = await onlineMultiplayer.joinRoom(payload.room);
       if (!joined.ok) {
         throw new Error(

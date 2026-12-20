@@ -41,6 +41,7 @@ import {
   ENGINE_SOUND_PACKS,
   subscribeGarageVehicles,
   type GarageVehicleSpec,
+  type VehicleVinylLayer,
 } from './garageVehicles';
 import {
   createOpenWorldActors,
@@ -297,6 +298,9 @@ export class OpenWorldEngine {
   private showroomGroup: THREE.Group | null = null;
   private showroomCurrentUrl: string | null = null;
   private showroomVehicleId: string | null = null;
+  private lastShowroomPoseSig = '';
+  private lastShowroomAudioSig = '';
+  private lastActiveVehicleId: string | null = null;
   private showroomExhaustTipCount: number | null = null;
   private showroomRigCache = new Map<string, CachedShowroomRig>();
   private showroomBuildInFlight = new Map<string, Promise<CachedShowroomRig>>();
@@ -892,8 +896,14 @@ export class OpenWorldEngine {
           this.openWorldActors?.refreshTuning();
         }
       }
-      // Unload Workshop completely before entering driving, cities, or races
-      this.unloadWorkshopScene();
+      // Keep Exterior Workshop studio cached so re-entering paint/vinyl is instant
+      if (this.inExteriorWorkshop) {
+        this.workshopExitToken += 1;
+        this.inExteriorWorkshop = false;
+        if (this.showroomGroup && this.workshopScene && this.showroomGroup.parent === this.workshopScene) {
+          this.workshopScene.remove(this.showroomGroup);
+        }
+      }
       this.isFlying = false;
       this.pendingShowroomArrival = false;
       this.carUpgradePhase = 'idle';
@@ -903,7 +913,6 @@ export class OpenWorldEngine {
       this.showroomArrival = null;
       carAudioEngine.cancelGarageArrivalSound(false);
       this.clearShowroomCar();
-      this.pruneShowroomCache(getSelectedVehicleSpec().modelUrl, this.isMobile || this.isIOS);
       this.touchControl.gear = getGameSettings().car.automatic ? 'D' : 'N';
       this.touchControl.handbrake = false;
       this.touchControl.throttle = 0;
@@ -947,13 +956,12 @@ export class OpenWorldEngine {
     this.ensureWorkshopHidden();
 
     const selected = getSelectedVehicleSpec();
-    const lowMem = this.isMobile || this.isIOS;
     // Leave any active remote player rigs behind before returning to the garage
     this.remotePlayers?.setActive(false);
     this.onlineRoomActive = false;
-    // Unload street vehicle first (keep current car's parsed GLTF only if same car so showroom re-mount is fast)
+    // Unload street vehicle first while keeping the LRU showroom rig cache warm for instant swaps
     this.openWorldActors?.unloadVehicle(false);
-    this.clearAllShowroomRigs(lowMem, selected?.modelUrl ?? null);
+    this.clearShowroomCar();
     this.unloadCity();
     if (this.customDistricts) {
       this.customDistricts.root.visible = true;
@@ -1013,11 +1021,8 @@ export class OpenWorldEngine {
     this.pendingActiveVehicleSpec = null;
     const targetSpec = pendingSpec ?? getSelectedVehicleSpec();
 
-    if (this.isMobile || this.isIOS) {
-      this.clearAllShowroomRigs(true, targetSpec?.modelUrl ?? null);
-    } else {
-      this.clearShowroomCar();
-    }
+    // Detach active showroom car while keeping cached rigs warm for instant car switching
+    this.clearShowroomCar();
 
     const targetCityId: CityId = dest?.cityId ?? this.activeCityId ?? 'garage';
     await this.mountCity(targetCityId);
@@ -1159,20 +1164,31 @@ export class OpenWorldEngine {
   }
 
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
+    if (
+      this.lastActiveVehicleId === spec.id &&
+      (this.garageLocked ? this.pendingActiveVehicleSpec?.id === spec.id : this.openWorldActors?.hasActiveVehicle())
+    ) {
+      return;
+    }
+    this.lastActiveVehicleId = spec.id;
     this.touchControl.driveTrain = spec.drivetrain === 'AWD' ? 'AWD' : '2H';
     const eff = getEffectiveVehicleSpecs(spec);
     this.touchControl.manualGear = Math.min(
       this.touchControl.manualGear,
       eff.gears || spec.physics.gears || 6,
     );
-    carAudioEngine.setProfile(
-      eff.swapSoundProfile,
-      eff.swapAudioClips,
-      {
-        idleRpm: spec.physics.idleRpm,
-        redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
-      },
-    );
+    const audioSig = `${spec.id}|${eff.swapSoundProfile}|${spec.physics.idleRpm}|${eff.maxRpm || spec.physics.redlineRpm}|${eff.swapAudioClips?.idle ?? ''}`;
+    if (audioSig !== this.lastShowroomAudioSig) {
+      this.lastShowroomAudioSig = audioSig;
+      carAudioEngine.setProfile(
+        eff.swapSoundProfile,
+        eff.swapAudioClips,
+        {
+          idleRpm: spec.physics.idleRpm,
+          redlineRpm: eff.maxRpm || spec.physics.redlineRpm,
+        },
+      );
+    }
     carAudioEngine.setTuningCharacteristics({
       engineId: eff.upgrade.engineId,
       exhaustTier: eff.upgrade.exhaustTier,
@@ -1436,6 +1452,10 @@ export class OpenWorldEngine {
     caliperPaintHex?: string;
   }): void {
     this.showroomTuning?.applyPaintFast(opts);
+  }
+
+  public previewShowroomVinylsDirect(vinyls: readonly VehicleVinylLayer[]): void {
+    this.showroomTuning?.applyVinylsFast(vinyls);
   }
 
   public setShowroomOrbitEnabled(enabled: boolean): void {
@@ -2088,7 +2108,11 @@ export class OpenWorldEngine {
       }
     }
 
-    this.unloadWorkshopScene();
+    // Keep workshopScene and workshopEnvRT cached in GPU memory for instant re-entry
+    this.inExteriorWorkshop = false;
+    if (this.showroomGroup && this.workshopScene && this.showroomGroup.parent === this.workshopScene) {
+      this.workshopScene.remove(this.showroomGroup);
+    }
     this.applyCameraControlConstraints();
     if (wasInWorkshop && restoreCamera && this.workshopSavedCamPos.lengthSq() > 0) {
       this.camera.position.copy(this.workshopSavedCamPos);
@@ -2117,7 +2141,7 @@ export class OpenWorldEngine {
   }
 
   public ensureWorkshopHidden(): void {
-    if (this.workshopScene || this.inExteriorWorkshop) {
+    if (this.inExteriorWorkshop) {
       this.exitExteriorWorkshop(false);
     }
   }
@@ -2133,14 +2157,18 @@ export class OpenWorldEngine {
     const upg = eff.upgrade;
     this.showroomTuning.applyUpgrade(upg);
 
-    carAudioEngine.setProfile(
-      eff.swapSoundProfile,
-      eff.swapAudioClips,
-      {
-        idleRpm: targetSpec.physics.idleRpm,
-        redlineRpm: eff.maxRpm || targetSpec.physics.redlineRpm,
-      },
-    );
+    const audioSig = `${targetSpec.id}|${eff.swapSoundProfile}|${targetSpec.physics.idleRpm}|${eff.maxRpm || targetSpec.physics.redlineRpm}|${eff.swapAudioClips?.idle ?? ''}`;
+    if (audioSig !== this.lastShowroomAudioSig) {
+      this.lastShowroomAudioSig = audioSig;
+      carAudioEngine.setProfile(
+        eff.swapSoundProfile,
+        eff.swapAudioClips,
+        {
+          idleRpm: targetSpec.physics.idleRpm,
+          redlineRpm: eff.maxRpm || targetSpec.physics.redlineRpm,
+        },
+      );
+    }
     carAudioEngine.setTuningCharacteristics({
       engineId: upg.engineId,
       exhaustTier: upg.exhaustTier,
@@ -2158,9 +2186,39 @@ export class OpenWorldEngine {
     } else {
       this.showroomSteerPreviewTarget = 0;
     }
-    this.showroomRefreshPose?.();
-    if (this.garageLocked || this.inExteriorWorkshop) {
-      this.renderer.shadowMap.needsUpdate = true;
+
+    // Only refresh wheel pose & rebuild shadows when geometry, wheels, stance, or exhaust hardware actually changed.
+    // Paint, window tint, vinyls, ECU, gear ratios, and audio tweaks never invalidate shadows!
+    const poseSig = [
+      targetSpec.id,
+      upg.wheelStyleId,
+      upg.wheelSizeFront,
+      upg.wheelSizeRear,
+      upg.rimSizeFront,
+      upg.rimSizeRear,
+      upg.wheelWidthFront,
+      upg.wheelWidthRear,
+      upg.camberFront,
+      upg.camberRear,
+      upg.offsetFront,
+      upg.offsetRear,
+      upg.suspensionTravelFront,
+      upg.suspensionTravelRear,
+      upg.cogLongitudinal,
+      upg.cogHeight,
+      upg.engineHeightMm,
+      upg.exhaustTier,
+      upg.exhaustBurble ? 1 : 0,
+      upg.exhaustShot ? 1 : 0,
+      this.showroomSteerPreviewTarget.toFixed(3),
+    ].join('|');
+
+    if (poseSig !== this.lastShowroomPoseSig) {
+      this.lastShowroomPoseSig = poseSig;
+      this.showroomRefreshPose?.();
+      if (this.garageLocked || this.inExteriorWorkshop) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
   }
 
@@ -2767,18 +2825,22 @@ export class OpenWorldEngine {
       return;
     }
 
-    // Sync real engine audio pack immediately when previewing car
+    // Sync real engine audio pack immediately when previewing car (deduped)
     const previewSpec = this.resolveShowroomVehicleSpec(modelUrl, vehicleId);
     if (previewSpec) {
       const eff = getEffectiveVehicleSpecs(previewSpec);
-      carAudioEngine.setProfile(
-        eff.swapSoundProfile,
-        eff.swapAudioClips,
-        {
-          idleRpm: previewSpec.physics.idleRpm,
-          redlineRpm: eff.maxRpm || previewSpec.physics.redlineRpm,
-        },
-      );
+      const audioSig = `${previewSpec.id}|${eff.swapSoundProfile}|${previewSpec.physics.idleRpm}|${eff.maxRpm || previewSpec.physics.redlineRpm}|${eff.swapAudioClips?.idle ?? ''}`;
+      if (audioSig !== this.lastShowroomAudioSig) {
+        this.lastShowroomAudioSig = audioSig;
+        carAudioEngine.setProfile(
+          eff.swapSoundProfile,
+          eff.swapAudioClips,
+          {
+            idleRpm: previewSpec.physics.idleRpm,
+            redlineRpm: eff.maxRpm || previewSpec.physics.redlineRpm,
+          },
+        );
+      }
       carAudioEngine.setTuningCharacteristics({
         engineId: eff.upgrade.engineId,
         exhaustTier: eff.upgrade.exhaustTier,
@@ -2790,10 +2852,14 @@ export class OpenWorldEngine {
     } else {
       const resolvedProfile = resolveEngineProfileForVehicle({ modelUrl });
       const pack = ENGINE_SOUND_PACKS[resolvedProfile];
-      carAudioEngine.setProfile(resolvedProfile, pack.clips, {
-        idleRpm: pack.idleRpm,
-        redlineRpm: pack.redlineRpm,
-      });
+      const audioSig = `fallback|${resolvedProfile}|${pack.idleRpm}|${pack.redlineRpm}`;
+      if (audioSig !== this.lastShowroomAudioSig) {
+        this.lastShowroomAudioSig = audioSig;
+        carAudioEngine.setProfile(resolvedProfile, pack.clips, {
+          idleRpm: pack.idleRpm,
+          redlineRpm: pack.redlineRpm,
+        });
+      }
       carAudioEngine.setTuningCharacteristics({
         engineId: 'stock',
         exhaustTier: 0,
@@ -2826,7 +2892,13 @@ export class OpenWorldEngine {
       if (this.disposed || seq !== this.showroomLoadSeq) {
         return;
       }
+      this.lastShowroomPoseSig = '';
       this.mountCachedShowroomRig(entry, previewSpec);
+      if (!this.isSoftwareGl && !this.isContextLost) {
+        const activeScene =
+          this.inExteriorWorkshop && this.workshopScene ? this.workshopScene : this.scene;
+        void this.renderer.compileAsync(entry.wrapper, this.camera, activeScene).catch(() => {});
+      }
     } catch (err) {
       console.error('[OpenWorldEngine] Failed to load showroom car:', err);
     }
@@ -4585,9 +4657,10 @@ export class OpenWorldEngine {
             speedKmh: p.speedKmh,
             wheelSteerRad: p.wheelSteerRad,
             rpm: p.rpm,
-            throttle: this.touchControl.throttle,
-            ignitionOn: p.engineState === 'running',
-            braking: Boolean(this.touchControl.brake || this.touchControl.handbrake),
+            throttle: p.throttle,
+            ignitionOn: p.engineState !== 'off',
+            ignitionState: p.engineState,
+            braking: p.braking,
             headlights: Boolean(this.touchControl.lowBeam || this.touchControl.highBeam),
             reversing: p.gearLabel === 'R',
             signal: sig,

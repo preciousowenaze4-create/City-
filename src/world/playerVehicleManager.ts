@@ -11,6 +11,7 @@ import {
   type GarageVehicleSpec,
   type TyreCompound,
   type VehicleUpgradeConfig,
+  type VehicleVinylLayer,
 } from './garageVehicles';
 import { fetchGlbWithProgress, getCachedGlb } from './glbCache';
 import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
@@ -2219,6 +2220,7 @@ export interface VehicleTuningController {
     wheelPaintHex?: string;
     caliperPaintHex?: string;
   }) => void;
+  applyVinylsFast: (vinyls: readonly VehicleVinylLayer[]) => void;
   updateStruts: (shockOffsets?: readonly number[]) => void;
   getRideHeightOffset: () => number;
   getWheelRadiusAvgDelta: () => number;
@@ -2302,6 +2304,7 @@ export function createVehicleTuningController(params: {
   exhaustTips?: ExhaustPipeTip[];
   onExhaustExtensionChange?: (extensionZ: number) => void;
   vehicleSpec?: GarageVehicleSpec | null;
+  remoteLightweight?: boolean;
 }): VehicleTuningController {
   const {
     root,
@@ -2318,7 +2321,7 @@ export function createVehicleTuningController(params: {
     tireRubberMats = [],
     exhaustTips = [],
     onExhaustExtensionChange,
-    vehicleSpec = null,
+    remoteLightweight = false,
   } = params;
   root.updateMatrixWorld(true);
 
@@ -2337,56 +2340,58 @@ export function createVehicleTuningController(params: {
   const vO = new THREE.Vector3();
   const vU = new THREE.Vector3();
 
-  model.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    const nodeMatch = /engine/i.test(mesh.name || '');
-    const allEngineMats = mats.every((mm) => /engine/i.test(mm?.name || ''));
-    if ((nodeMatch || allEngineMats) && !/chassis|body|paint|exterior/i.test(mesh.name || '')) {
-      engineOnlyMeshes.add(mesh);
-    }
-
-    for (let idx = 0; idx < mats.length; idx++) {
-      const m = mats[idx];
-      if (!m) continue;
-      const matMatch = /engine/i.test(m.name || '');
-      if (!matMatch && !nodeMatch) continue;
-
-      const cloned = m.clone();
-      meshInv.copy(mesh.matrixWorld).invert();
-      vO.copy(originChassisW).applyMatrix4(meshInv);
-      vU.copy(upChassisW).applyMatrix4(meshInv);
-      const localUpPerMeter = vU.sub(vO).clone();
-
-      const liftUniform = { value: new THREE.Vector3(0, 0, 0) };
-      const hideUniform = { value: 0 };
-      const prevCompile = cloned.onBeforeCompile;
-      cloned.onBeforeCompile = (shader, renderer) => {
-        if (prevCompile) prevCompile.call(cloned, shader, renderer);
-        shader.uniforms.uEngineLiftLocal = liftUniform;
-        shader.uniforms.uEngineSwapHide = hideUniform;
-        shader.vertexShader = shader.vertexShader
-          .replace(
-            '#include <common>',
-            '#include <common>\nuniform vec3 uEngineLiftLocal;\nuniform float uEngineSwapHide;',
-          )
-          .replace(
-            '#include <project_vertex>',
-            'transformed += uEngineLiftLocal;\ntransformed *= (1.0 - uEngineSwapHide * 0.999);\n#include <project_vertex>',
-          );
-      };
-      cloned.customProgramCacheKey = () => `bmw_engine_lift_${engineEntries.length}`;
-      cloned.needsUpdate = true;
-
-      if (Array.isArray(mesh.material)) {
-        mesh.material[idx] = cloned;
-      } else {
-        mesh.material = cloned;
+  if (!remoteLightweight) {
+    model.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nodeMatch = /engine/i.test(mesh.name || '');
+      const allEngineMats = mats.every((mm) => /engine/i.test(mm?.name || ''));
+      if ((nodeMatch || allEngineMats) && !/chassis|body|paint|exterior/i.test(mesh.name || '')) {
+        engineOnlyMeshes.add(mesh);
       }
-      engineEntries.push({ uniform: liftUniform, hideUniform, localUpPerMeter, mat: cloned });
-    }
-  });
+
+      for (let idx = 0; idx < mats.length; idx++) {
+        const m = mats[idx];
+        if (!m) continue;
+        const matMatch = /engine/i.test(m.name || '');
+        if (!matMatch && !nodeMatch) continue;
+
+        const cloned = m.clone();
+        meshInv.copy(mesh.matrixWorld).invert();
+        vO.copy(originChassisW).applyMatrix4(meshInv);
+        vU.copy(upChassisW).applyMatrix4(meshInv);
+        const localUpPerMeter = vU.sub(vO).clone();
+
+        const liftUniform = { value: new THREE.Vector3(0, 0, 0) };
+        const hideUniform = { value: 0 };
+        const prevCompile = cloned.onBeforeCompile;
+        cloned.onBeforeCompile = (shader, renderer) => {
+          if (prevCompile) prevCompile.call(cloned, shader, renderer);
+          shader.uniforms.uEngineLiftLocal = liftUniform;
+          shader.uniforms.uEngineSwapHide = hideUniform;
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              '#include <common>',
+              '#include <common>\nuniform vec3 uEngineLiftLocal;\nuniform float uEngineSwapHide;',
+            )
+            .replace(
+              '#include <project_vertex>',
+              'transformed += uEngineLiftLocal;\ntransformed *= (1.0 - uEngineSwapHide * 0.999);\n#include <project_vertex>',
+            );
+        };
+        cloned.customProgramCacheKey = () => 'bmw_engine_lift_v1';
+        cloned.needsUpdate = true;
+
+        if (Array.isArray(mesh.material)) {
+          mesh.material[idx] = cloned;
+        } else {
+          mesh.material = cloned;
+        }
+        engineEntries.push({ uniform: liftUniform, hideUniform, localUpPerMeter, mat: cloned });
+      }
+    });
+  }
 
   // 1B. Detailed 3D Swapped Under-Hood Engine Bay Rig (revealed under open hood whenever engineId !== 'stock')
   const frontR = wheels.fl?.radius ?? wheels.fr?.radius ?? 0.36;
@@ -2818,7 +2823,6 @@ export function createVehicleTuningController(params: {
     pipeOuterMat.map = isTi ? (burntTitaniumTex ?? sportStainlessTex) : sportStainlessTex;
     pipeOuterMat.roughness = isTi ? 0.14 : 0.10;
     pipeOuterMat.metalness = isTi ? 0.94 : 0.96;
-    pipeOuterMat.needsUpdate = true;
     for (let i = 0; i < aftermarketTipNodes.length; i++) {
       const node = aftermarketTipNodes[i];
       const rScaled = node.baseRadius * spec.radiusScale;
@@ -2866,38 +2870,39 @@ export function createVehicleTuningController(params: {
   const decalMinUniform = { value: paintBoundsMin.clone() };
   const decalSizeUniform = { value: paintBoundsSize.clone() };
 
-  for (let i = 0; i < exteriorPaintMats.length; i++) {
-    const mat = exteriorPaintMats[i].mat;
-    const prevCompile = mat.onBeforeCompile;
-    mat.onBeforeCompile = (shader, renderer) => {
-      if (prevCompile) prevCompile.call(mat, shader, renderer);
-      shader.uniforms.uVinylAtlas = vinylAtlasUniform;
-      shader.uniforms.uVinylEnabled = vinylEnabledUniform;
-      shader.uniforms.uDecalMin = decalMinUniform;
-      shader.uniforms.uDecalSize = decalSizeUniform;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nvarying vec3 vDecalPos;\nvarying vec3 vDecalNormal;',
-        )
-        .replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\nvDecalPos = position;\nvDecalNormal = normal;',
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
+  if (!remoteLightweight) {
+    for (let i = 0; i < exteriorPaintMats.length; i++) {
+      const mat = exteriorPaintMats[i].mat;
+      const prevCompile = mat.onBeforeCompile;
+      mat.onBeforeCompile = (shader, renderer) => {
+        if (prevCompile) prevCompile.call(mat, shader, renderer);
+        shader.uniforms.uVinylAtlas = vinylAtlasUniform;
+        shader.uniforms.uVinylEnabled = vinylEnabledUniform;
+        shader.uniforms.uDecalMin = decalMinUniform;
+        shader.uniforms.uDecalSize = decalSizeUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            '#include <common>\nvarying vec3 vDecalPos;\nvarying vec3 vDecalNormal;',
+          )
+          .replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvDecalPos = position;\nvDecalNormal = normal;',
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
             varying vec3 vDecalPos;
             varying vec3 vDecalNormal;
             uniform sampler2D uVinylAtlas;
             uniform float uVinylEnabled;
             uniform vec3 uDecalMin;
             uniform vec3 uDecalSize;`,
-        )
-        .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
+          )
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
             if (uVinylEnabled > 0.5) {
               vec3 pNorm = clamp((vDecalPos - uDecalMin) / max(uDecalSize, vec3(0.01)), 0.0, 1.0);
               vec3 nDir = normalize(vDecalNormal);
@@ -2924,10 +2929,11 @@ export function createVehicleTuningController(params: {
               float wRear = smoothstep(0.38, 0.72, -nDir.z);
               diffuseColor.rgb = mix(diffuseColor.rgb, colRear.rgb, colRear.a * wRear);
             }`,
-        );
-    };
-    mat.customProgramCacheKey = () => `car_paint_vinyl_v1_${i}`;
-    mat.needsUpdate = true;
+          );
+      };
+      mat.customProgramCacheKey = () => 'car_paint_vinyl_v1';
+      mat.needsUpdate = true;
+    }
   }
 
   const wheelTintUniform = { value: new THREE.Vector4(1, 1, 1, 0) };
@@ -3000,12 +3006,12 @@ export function createVehicleTuningController(params: {
   const _tRel = new THREE.Vector3();
 
   for (const dw of detectedWheelMeshes) {
+    if (remoteLightweight) break;
     const mesh = dw.mesh;
     let geo = mesh.geometry;
     if (!geo?.attributes?.position) continue;
-    if (stampedTireGeos.has(geo)) {
-      // Check if an already-stamped shared geometry matches; if distinct per-corner vertices, no conflict;
-      // if already stamped cleanly, skip recomputing identical rest-pose bounds.
+    if (geo.attributes.aTirePolar || stampedTireGeos.has(geo)) {
+      stampedTireGeos.add(geo);
       continue;
     }
 
@@ -3173,16 +3179,18 @@ export function createVehicleTuningController(params: {
         );
     };
     mat.customProgramCacheKey = () =>
-      `${includeWheelTint ? 'wheel_spoke_tint_tread_v2' : isWheelCombinedMat ? 'wheel_combined_tread_v2' : 'tire_compound_tread_v2'}_${idx}`;
+      includeWheelTint ? 'wheel_spoke_tint_tread_v2' : isWheelCombinedMat ? 'wheel_combined_tread_v2' : 'tire_compound_tread_v2';
     mat.needsUpdate = true;
   };
 
-  let matHookIdx = 0;
-  for (const wMat of wheelMatSet) {
-    injectTireTreadShader(wMat, Boolean(wMat.map), true, matHookIdx++);
-  }
-  for (const tMat of tireMatSet) {
-    injectTireTreadShader(tMat, false, false, matHookIdx++);
+  if (!remoteLightweight) {
+    let matHookIdx = 0;
+    for (const wMat of wheelMatSet) {
+      injectTireTreadShader(wMat, Boolean(wMat.map), true, matHookIdx++);
+    }
+    for (const tMat of tireMatSet) {
+      injectTireTreadShader(tMat, false, false, matHookIdx++);
+    }
   }
 
   // Shared lazy tire sidewall lettering canvas/texture (allocated only when user writes text)
@@ -3350,36 +3358,26 @@ export function createVehicleTuningController(params: {
   ) => {
     applyFinish(finish, lastCharApplied, paintHex);
 
-    // Window / Glass Tint & Color
+    // Window / Glass Tint & Color (always keep transmission=0 & transparent=true to avoid expensive shader recompiles)
     const hasWindowHex = /^#[0-9a-fA-F]{6}$/.test(windowHex);
     for (const gEntry of windowGlassMats) {
       const physGlass = gEntry.mat as THREE.MeshPhysicalMaterial;
-      const prevTransparent = gEntry.mat.transparent;
-      const prevHasTransmission =
-        'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
+      gEntry.mat.transparent = true;
+      if ('transmission' in physGlass) physGlass.transmission = 0;
       if (hasWindowHex) {
         _tmpCol.set(windowHex);
-        gEntry.mat.transparent = true;
         gEntry.mat.color.copy(_tmpCol);
-        if ('transmission' in physGlass) physGlass.transmission = 0;
         gEntry.mat.envMapIntensity = 0.25;
         const lum = 0.299 * _tmpCol.r + 0.587 * _tmpCol.g + 0.114 * _tmpCol.b;
         gEntry.mat.opacity = Math.max(0.55, Math.min(0.95, 0.92 - lum * 0.36));
         gEntry.mat.roughness = 0.10;
         gEntry.mat.metalness = 0.12;
       } else {
-        gEntry.mat.transparent = true;
         gEntry.mat.color.copy(gEntry.baseColor);
         gEntry.mat.opacity = gEntry.baseOpacity;
         gEntry.mat.roughness = gEntry.baseRoughness;
         gEntry.mat.metalness = gEntry.baseMetalness;
         gEntry.mat.envMapIntensity = gEntry.baseEnvMapIntensity;
-        if ('transmission' in physGlass) physGlass.transmission = gEntry.baseTransmission;
-      }
-      const nextHasTransmission =
-        'transmission' in physGlass && (physGlass.transmission ?? 0) > 0;
-      if (prevTransparent !== gEntry.mat.transparent || prevHasTransmission !== nextHasTransmission) {
-        gEntry.mat.needsUpdate = true;
       }
     }
 
@@ -3421,6 +3419,22 @@ export function createVehicleTuningController(params: {
     const wheelStyleId = currentUpgrade?.wheelStyleId || 'stock';
     lastFinishKey = `${finish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${wheelStyleId}`;
     applyPaintColorsOnly(finish, paintHex, windowHex, wheelHex, caliperHex);
+  };
+
+  const applyVinylsFast: VehicleTuningController['applyVinylsFast'] = (vinyls) => {
+    if (remoteLightweight) return;
+    const list = vinyls || [];
+    const vinylSig = list.length === 0 ? 'empty' : JSON.stringify(list);
+    if (vinylSig === lastVinylSignature) return;
+    lastVinylSignature = vinylSig;
+    vinylEnabledUniform.value = list.length > 0 ? 1 : 0;
+    if (list.length > 0) {
+      ensureVinylTexture();
+    }
+    if (vinylCanvas && vinylTexture) {
+      renderVinylAtlasCanvas(vinylCanvas, list);
+      vinylTexture.needsUpdate = true;
+    }
   };
 
   const updateStruts = (_shockOffsets?: readonly number[]) => {
@@ -3605,6 +3619,7 @@ export function createVehicleTuningController(params: {
   return {
     applyUpgrade,
     applyPaintFast,
+    applyVinylsFast,
     updateStruts,
     getWheelRadiusAvgDelta,
     getWheelRadiusCornerDelta,
@@ -4098,8 +4113,14 @@ export function createExhaustFlameRig(
 
 export async function createPlayerVehicleInstance(
   spec: GarageVehicleSpec,
-  options?: { maxAnisotropy?: number; isMobile?: boolean; isSoftwareGl?: boolean },
+  options?: {
+    maxAnisotropy?: number;
+    isMobile?: boolean;
+    isSoftwareGl?: boolean;
+    remoteLightweight?: boolean;
+  },
 ): Promise<PlayerVehicleInstance> {
+  const remoteLightweight = Boolean(options?.remoteLightweight);
   const gltf = await loadVehicleGltfCached(spec.modelUrl);
   const root = new THREE.Group();
   root.name = `VehicleRoot_${spec.id}`;
@@ -4209,46 +4230,53 @@ export async function createPlayerVehicleInstance(
   const rightX = wheels.fr?.basePos.x ?? 0.73;
   const trackWidth = Math.max(1.2, Math.abs(rightX - leftX));
 
-  root.updateMatrixWorld(true);
-  const driverChassisBox = new THREE.Box3().setFromObject(model);
-  const driverInvMat = chassisGroup.matrixWorld.clone().invert();
-  driverChassisBox.applyMatrix4(driverInvMat);
-  const driverCarUnitScale = appliedScale >= 50 ? appliedScale / 100 : appliedScale;
-  const swRigInfo = steeringWheelBone
-    ? inspectSteeringWheelRig({
-        steeringWheelBone,
-        steeringWheelAxis,
-        chassisGroup,
-        carUnitScale: driverCarUnitScale,
-      })
-    : null;
-  const driverSeatSpec = computeCabinSeatSpec({
-    vehicleId: spec.id,
-    carUnitScale: driverCarUnitScale,
-    chassisMin: driverChassisBox.min,
-    chassisMax: driverChassisBox.max,
-    steeringWheelLocalPos: swRigInfo?.centerChassis ?? null,
-    wheelRadiusChassis: swRigInfo?.rimRadiusChassis,
-    steeringWheelTiltRad: swRigInfo?.tiltRad,
-    frontAxleZ: frontZ,
-    rearAxleZ: rearZ,
-  });
-  const driverMount = createSeatedDriverMount({
-    chassisGroup,
-    seatSpec: driverSeatSpec,
-    castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
-  });
+  let driverMount: ReturnType<typeof createSeatedDriverMount> | null = null;
   const _driverGripL = new THREE.Vector3();
   const _driverGripR = new THREE.Vector3();
   const driverDynState: DriverDynamicsState = {
     steerRad: 0,
     elapsed: 0,
     isReversing: false,
-    rimGripLeftChassis: swRigInfo ? _driverGripL : null,
-    rimGripRightChassis: swRigInfo ? _driverGripR : null,
+    rimGripLeftChassis: null,
+    rimGripRightChassis: null,
   };
+  let swRigInfo: ReturnType<typeof inspectSteeringWheelRig> | null = null;
   let driverElapsed = 0;
   let driverUpdatedByDynamics = false;
+
+  if (!remoteLightweight) {
+    root.updateMatrixWorld(true);
+    const driverChassisBox = new THREE.Box3().setFromObject(model);
+    const driverInvMat = chassisGroup.matrixWorld.clone().invert();
+    driverChassisBox.applyMatrix4(driverInvMat);
+    const driverCarUnitScale = appliedScale >= 50 ? appliedScale / 100 : appliedScale;
+    swRigInfo = steeringWheelBone
+      ? inspectSteeringWheelRig({
+          steeringWheelBone,
+          steeringWheelAxis,
+          chassisGroup,
+          carUnitScale: driverCarUnitScale,
+        })
+      : null;
+    const driverSeatSpec = computeCabinSeatSpec({
+      vehicleId: spec.id,
+      carUnitScale: driverCarUnitScale,
+      chassisMin: driverChassisBox.min,
+      chassisMax: driverChassisBox.max,
+      steeringWheelLocalPos: swRigInfo?.centerChassis ?? null,
+      wheelRadiusChassis: swRigInfo?.rimRadiusChassis,
+      steeringWheelTiltRad: swRigInfo?.tiltRad,
+      frontAxleZ: frontZ,
+      rearAxleZ: rearZ,
+    });
+    driverMount = createSeatedDriverMount({
+      chassisGroup,
+      seatSpec: driverSeatSpec,
+      castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
+    });
+    driverDynState.rimGripLeftChassis = swRigInfo ? _driverGripL : null;
+    driverDynState.rimGripRightChassis = swRigInfo ? _driverGripR : null;
+  }
 
   let doorsTarget = 0;
   let doorsCurrent = 0;
@@ -4274,14 +4302,16 @@ export async function createPlayerVehicleInstance(
   const headlightTargetR = new THREE.Object3D();
   headlightTargetR.position.set(0.85 * s, 0.05, -26 * s);
 
-  chassisGroup.add(
-    headlightLeft,
-    headlightRight,
-    headlightTargetL,
-    headlightTargetR,
-  );
-  headlightLeft.target = headlightTargetL;
-  headlightRight.target = headlightTargetR;
+  if (!remoteLightweight) {
+    chassisGroup.add(
+      headlightLeft,
+      headlightRight,
+      headlightTargetL,
+      headlightTargetR,
+    );
+    headlightLeft.target = headlightTargetL;
+    headlightRight.target = headlightTargetR;
+  }
 
   root.updateMatrixWorld(true);
   model.traverse((node) => {
@@ -4294,15 +4324,24 @@ export async function createPlayerVehicleInstance(
   const isElectricModel = Boolean(
     spec.physics.isElectric || spec.physics.engineProfile === 'polestar_4_ev',
   );
-  const exhaustRig = createExhaustFlameRig(
-    model,
-    chassisGroup,
-    spec.modelUrl,
-    trackWidth,
-    isElectricModel,
-  );
+  const exhaustRig: ExhaustFlameRig = remoteLightweight
+    ? {
+        chassisMinZ: -2.4,
+        chassisRearZ: 2.4,
+        exhaustTips: [],
+        setTipExtension: () => {},
+        setExhaustFx: () => {},
+        dispose: () => {},
+      }
+    : createExhaustFlameRig(
+        model,
+        chassisGroup,
+        spec.modelUrl,
+        trackWidth,
+        isElectricModel,
+      );
   const chassisRearZ = exhaustRig.chassisRearZ;
-  if (Number.isFinite(exhaustRig.chassisMinZ)) {
+  if (!remoteLightweight && Number.isFinite(exhaustRig.chassisMinZ)) {
     const frontBumpZ = exhaustRig.chassisMinZ + 0.14;
     const beamX = Math.min(0.68 * s, Math.max(0.54, trackWidth * 0.38));
     headlightLeft.position.set(-beamX, 0.72 * s, frontBumpZ);
@@ -4479,6 +4518,7 @@ export async function createPlayerVehicleInstance(
     exhaustTips: exhaustRig.exhaustTips,
     onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
     vehicleSpec: spec,
+    remoteLightweight,
   });
 
   let lastAppliedUpgrade: VehicleUpgradeConfig | null = null;
@@ -4703,37 +4743,39 @@ export async function createPlayerVehicleInstance(
       steeringWheelBone.quaternion.copy(steeringWheelBaseQuat).multiply(_qDelta);
     }
 
-    if (typeof input.dt === 'number' && Number.isFinite(input.dt) && input.dt > 0) {
-      driverElapsed += Math.min(input.dt, 0.05);
+    if (driverMount) {
+      if (typeof input.dt === 'number' && Number.isFinite(input.dt) && input.dt > 0) {
+        driverElapsed += Math.min(input.dt, 0.05);
+      }
+      if (swRigInfo) {
+        chassisGroup.updateMatrixWorld(true);
+        swRigInfo.anchors.computeChassisGrips(chassisGroup, _driverGripL, _driverGripR);
+        driverDynState.rimGripLeftChassis = _driverGripL;
+        driverDynState.rimGripRightChassis = _driverGripR;
+      } else {
+        driverDynState.rimGripLeftChassis = null;
+        driverDynState.rimGripRightChassis = null;
+      }
+      driverDynState.steerRad = steerRad;
+      driverDynState.elapsed = driverElapsed;
+      driverDynState.dt = input.dt;
+      driverDynState.chassisPitch = effPitch;
+      driverDynState.chassisRoll = chassisRoll;
+      driverDynState.chassisBounceY = effBounceY;
+      driverDynState.shockOffsets = shockOffsets;
+      driverDynState.lonAccel = input.lonAccel;
+      driverDynState.latAccel = input.latAccel;
+      driverDynState.speedMs = input.speedMs;
+      driverDynState.throttle = input.throttle;
+      driverDynState.isBraking = input.isBraking;
+      driverDynState.idleVibration = idleVibration;
+      driverDynState.rpm01 = input.rpm01;
+      driverDynState.airHeightM = airHeightM;
+      driverDynState.isReversing = Boolean(input.isReversing);
+      driverDynState.isFlipped = isFlipped;
+      driverMount.update(driverDynState);
+      driverUpdatedByDynamics = true;
     }
-    if (swRigInfo) {
-      chassisGroup.updateMatrixWorld(true);
-      swRigInfo.anchors.computeChassisGrips(chassisGroup, _driverGripL, _driverGripR);
-      driverDynState.rimGripLeftChassis = _driverGripL;
-      driverDynState.rimGripRightChassis = _driverGripR;
-    } else {
-      driverDynState.rimGripLeftChassis = null;
-      driverDynState.rimGripRightChassis = null;
-    }
-    driverDynState.steerRad = steerRad;
-    driverDynState.elapsed = driverElapsed;
-    driverDynState.dt = input.dt;
-    driverDynState.chassisPitch = effPitch;
-    driverDynState.chassisRoll = chassisRoll;
-    driverDynState.chassisBounceY = effBounceY;
-    driverDynState.shockOffsets = shockOffsets;
-    driverDynState.lonAccel = input.lonAccel;
-    driverDynState.latAccel = input.latAccel;
-    driverDynState.speedMs = input.speedMs;
-    driverDynState.throttle = input.throttle;
-    driverDynState.isBraking = input.isBraking;
-    driverDynState.idleVibration = idleVibration;
-    driverDynState.rpm01 = input.rpm01;
-    driverDynState.airHeightM = airHeightM;
-    driverDynState.isReversing = Boolean(input.isReversing);
-    driverDynState.isFlipped = isFlipped;
-    driverMount.update(driverDynState);
-    driverUpdatedByDynamics = true;
 
     // 3. All 4 wheels: steering, real-time camber/offset, ground-planted shock travel, axle spin & brake discs
     const unitList = [wheels.fl, wheels.fr, wheels.rl, wheels.rr];
@@ -4939,12 +4981,12 @@ export async function createPlayerVehicleInstance(
     },
     applyDynamics,
     setDriverVisible: (visible: boolean) => {
-      driverMount.setVisible(visible);
+      driverMount?.setVisible(visible);
     },
     updateAnimation: (dt: number) => {
       mixer.update(dt);
       const safeDt = Math.min(Math.max(dt, 0), 0.05);
-      if (!driverUpdatedByDynamics) {
+      if (driverMount && !driverUpdatedByDynamics) {
         driverElapsed += safeDt;
         driverDynState.elapsed = driverElapsed;
         driverDynState.dt = safeDt;
@@ -4993,7 +5035,7 @@ export async function createPlayerVehicleInstance(
       }
     },
     dispose: () => {
-      driverMount.dispose();
+      driverMount?.dispose();
       mixer.stopAllAction();
       tuningController.dispose();
       aoGeo.dispose();

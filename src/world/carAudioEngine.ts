@@ -901,6 +901,26 @@ export class CarAudioEngine {
     );
   }
 
+  public getSharedAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  public getSharedBuffer(url: string): AudioBuffer | null {
+    if (!url) return null;
+    return this.bufferCache.get(url) ?? null;
+  }
+
+  public async loadSharedBuffer(url: string): Promise<AudioBuffer | null> {
+    if (!url) return null;
+    const cached = this.bufferCache.get(url);
+    if (cached) return cached;
+    if (!this.ctx) {
+      await this.fetchRawBytes(url);
+      return null;
+    }
+    return this.fetchAndDecode(url);
+  }
+
   private async fetchAndDecode(url: string): Promise<AudioBuffer | null> {
     if (!url || !this.ctx) return null;
     const cached = this.bufferCache.get(url);
@@ -1229,12 +1249,32 @@ export class CarAudioEngine {
     exhaustBurble?: boolean;
     exhaustShot?: boolean;
   }): void {
-    if (opts.engineId !== undefined) this.tuningEngineId = opts.engineId;
-    if (opts.exhaustTier !== undefined) this.tuningExhaustTier = opts.exhaustTier;
-    if (opts.turboTier !== undefined) this.tuningTurboTier = opts.turboTier;
-    if (opts.ecuStage !== undefined) this.tuningEcuStage = opts.ecuStage;
-    if (opts.exhaustBurble !== undefined) this.tuningExhaustBurble = opts.exhaustBurble;
-    if (opts.exhaustShot !== undefined) this.tuningExhaustShot = opts.exhaustShot;
+    let changed = false;
+    if (opts.engineId !== undefined && opts.engineId !== this.tuningEngineId) {
+      this.tuningEngineId = opts.engineId;
+      changed = true;
+    }
+    if (opts.exhaustTier !== undefined && opts.exhaustTier !== this.tuningExhaustTier) {
+      this.tuningExhaustTier = opts.exhaustTier;
+      changed = true;
+    }
+    if (opts.turboTier !== undefined && opts.turboTier !== this.tuningTurboTier) {
+      this.tuningTurboTier = opts.turboTier;
+      changed = true;
+    }
+    if (opts.ecuStage !== undefined && opts.ecuStage !== this.tuningEcuStage) {
+      this.tuningEcuStage = opts.ecuStage;
+      changed = true;
+    }
+    if (opts.exhaustBurble !== undefined && opts.exhaustBurble !== this.tuningExhaustBurble) {
+      this.tuningExhaustBurble = opts.exhaustBurble;
+      changed = true;
+    }
+    if (opts.exhaustShot !== undefined && opts.exhaustShot !== this.tuningExhaustShot) {
+      this.tuningExhaustShot = opts.exhaustShot;
+      changed = true;
+    }
+    if (!changed) return;
     this.applyExhaustToneProfile();
     this.applySuperchargerToneProfile();
 
