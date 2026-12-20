@@ -18,6 +18,7 @@ import {
   formatPlayerShortId,
   isSafePublicSupabaseKey,
   isSupabaseConfigured,
+  linkPasswordAndVerifyAccount,
   normalizeSupabaseUrl,
   readCachedAccount,
   signInWithEmail,
@@ -86,7 +87,7 @@ test('new account starter snapshot grants only the lowest car (Honda Civic Type 
     assert.equal(owned[0].id, 'honda_civic_type_r_fd2');
     assert.equal(getSelectedVehicleSpec().id, 'honda_civic_type_r_fd2');
 
-    // Re-importing with a removed or unknown car ID strips invalid IDs and keeps only the starter car
+    // Re-importing with a removed or unknown car ID strips invalid IDs and keeps only valid cars
     importGarageStateSnapshot({
       ...starter,
       ownedIds: ['polestar_4_2026', 'honda_civic_type_r_fd2', 'nonexistent_car'],
@@ -95,6 +96,27 @@ test('new account starter snapshot grants only the lowest car (Honda Civic Type 
       getOwnedVehicles().map((c) => c.id),
       ['honda_civic_type_r_fd2'],
     );
+  } finally {
+    importGarageStateSnapshot(before);
+  }
+});
+
+test('importing a saved garage without accountStarterSeeded preserves all valid owned cars', () => {
+  const before = exportGarageStateSnapshot();
+  try {
+    importGarageStateSnapshot({
+      ownedIds: ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'dodge_challenger_srt_demon_2018'],
+      selectedOwnedId: 'bmw_m2_cs_2026',
+      favoriteIds: ['bmw_m2_cs_2026'],
+      customCars: [],
+      upgradeOverrides: {},
+    });
+    assert.deepEqual(
+      getOwnedVehicles().map((c) => c.id),
+      ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'dodge_challenger_srt_demon_2018'],
+    );
+    assert.equal(getSelectedVehicleSpec().id, 'bmw_m2_cs_2026');
+    assert.equal(exportGarageStateSnapshot().accountStarterSeeded, true);
   } finally {
     importGarageStateSnapshot(before);
   }
@@ -165,12 +187,18 @@ test('Supabase email and Google auth fail gracefully with SUPABASE_URL message w
   assert.match(google.message, /SUPABASE_URL/);
 });
 
-test('formatPlayerShortId formats uppercase alphanumeric IDs and deleteOwnCloudProfileAndSignOut rejects when signed out', async () => {
+test('formatPlayerShortId formats uppercase alphanumeric IDs and account actions reject when signed out', async () => {
   assert.equal(formatPlayerShortId('a4f2-9c1b-77de-4012'), 'A4F29C1B');
   assert.equal(formatPlayerShortId('---'), 'PLAYER');
   const del = await deleteOwnCloudProfileAndSignOut();
   assert.equal(del.ok, false);
   assert.match(del.message, /not signed in/i);
+  const verify = await linkPasswordAndVerifyAccount({
+    password: 'password123',
+    confirmPassword: 'password123',
+  });
+  assert.equal(verify.ok, false);
+  assert.match(verify.message, /sign in first/i);
 });
 
 test('readCachedAccount restores signed-in account from local cache or Supabase auth token for offline launches', () => {

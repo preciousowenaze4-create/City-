@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BadgeCheck,
   Camera,
   Check,
   ChevronLeft,
   Compass,
   Crown,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   LogIn,
   LogOut,
@@ -29,6 +33,7 @@ import type { SpawnDestination } from '../world/spawnCatalog';
 import {
   deleteOwnCloudProfileAndSignOut,
   formatPlayerShortId,
+  linkPasswordAndVerifyAccount,
   sendEmailConfirmation,
   syncCloudProfileNow,
   type AuthSessionState,
@@ -220,13 +225,16 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   const [tuningOverlayActive, setTuningOverlayActive] = useState(false);
   const [driverProfile, setDriverProfileState] = useState(() => getDriverProfile());
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
-  const [accountBusy, setAccountBusy] = useState<'save' | 'signout' | 'delete' | 'verify' | null>(
-    null,
-  );
+  const [accountBusy, setAccountBusy] = useState<
+    'save' | 'signout' | 'delete' | 'verify' | 'password' | null
+  >(null);
   const [accountStatus, setAccountStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [verifyPwd, setVerifyPwd] = useState('');
+  const [verifyPwdConfirm, setVerifyPwdConfirm] = useState('');
+  const [showVerifyPwd, setShowVerifyPwd] = useState(false);
 
   useEffect(() => {
     return subscribeDriverProfile(setDriverProfileState);
@@ -822,18 +830,34 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
 
             <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-[#06090e]/82 px-4 py-6 short:py-3.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
               <div className="mx-auto flex w-full max-w-md flex-col items-center text-center">
-                <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-0.5 font-display text-sm short:text-xs tall-sm:text-base font-extrabold uppercase tracking-wider text-white">
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-display text-sm short:text-xs tall-sm:text-base font-extrabold uppercase tracking-wider text-white">
                   <span className="max-w-[200px] truncate">
                     {(driverProfile.displayName || 'Driver').toUpperCase()}
                   </span>
                   <span className="tabular-nums text-[#f5d90a]">
                     ID: {formatPlayerShortId(authSession.userId)}
                   </span>
+                  {authSession.passwordVerified && (
+                    <span className="inline-flex items-center gap-1 border border-emerald-400/70 bg-emerald-950/85 px-2 py-0.5 text-[10px] short:text-[9px] font-bold uppercase tracking-wider text-emerald-200">
+                      <BadgeCheck className="h-3.5 w-3.5 text-emerald-300" />
+                      Verified
+                    </span>
+                  )}
                 </div>
 
                 {authSession.email && (
                   <p className="mt-1 max-w-full truncate font-display text-xs short:text-[10.5px] tall-sm:text-sm font-semibold tracking-wider text-white/85">
                     {authSession.email}
+                  </p>
+                )}
+
+                {authSession.authProvider && (
+                  <p className="mt-0.5 font-display text-[10px] short:text-[9px] font-semibold uppercase tracking-wider text-white/60">
+                    {authSession.authProvider === 'both'
+                      ? 'Login Linked: Google + Email Password'
+                      : authSession.authProvider === 'google'
+                        ? 'Signed In With Google'
+                        : 'Email & Password Account'}
                   </p>
                 )}
 
@@ -963,6 +987,86 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
                   </div>
                 )}
 
+                {!authSession.passwordVerified && authSession.email && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setConfirmDelete(false);
+                      setAccountStatus(null);
+                      setAccountBusy('password');
+                      try {
+                        const res = await linkPasswordAndVerifyAccount({
+                          password: verifyPwd,
+                          confirmPassword: verifyPwdConfirm,
+                        });
+                        if (res.ok) {
+                          setVerifyPwd('');
+                          setVerifyPwdConfirm('');
+                        }
+                        setAccountStatus({ kind: res.ok ? 'ok' : 'err', text: res.message });
+                      } finally {
+                        setAccountBusy(null);
+                      }
+                    }}
+                    className="mt-4 short:mt-2.5 w-full max-w-sm border border-[#f5d90a]/60 bg-[#0b1019]/90 p-3 short:p-2 text-left"
+                  >
+                    <div className="flex items-center gap-1.5 font-display text-[11px] short:text-[10px] font-bold uppercase tracking-wider text-[#f5d90a]">
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                      <span>Verify Account &amp; Set Password</span>
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] short:text-[9.5px] leading-snug text-white/75">
+                      Add a password to your Google account so you can log in with either Google or
+                      your email &amp; password and keep every car synced.
+                    </p>
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      <div className="relative">
+                        <input
+                          type={showVerifyPwd ? 'text' : 'password'}
+                          value={verifyPwd}
+                          onChange={(e) => setVerifyPwd(e.target.value)}
+                          placeholder="New password"
+                          autoComplete="new-password"
+                          disabled={accountBusy !== null}
+                          className="select-text h-8 short:h-7 w-full border border-white/35 bg-black/70 pl-2.5 pr-8 text-[11px] short:text-[10px] text-white placeholder:text-white/45 outline-none focus:border-[#f5d90a] disabled:opacity-55"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowVerifyPwd((v) => !v)}
+                          aria-label={showVerifyPwd ? 'Hide password' : 'Show password'}
+                          className="absolute inset-y-0 right-1.5 flex items-center text-white/60 hover:text-white"
+                        >
+                          {showVerifyPwd ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <input
+                        type={showVerifyPwd ? 'text' : 'password'}
+                        value={verifyPwdConfirm}
+                        onChange={(e) => setVerifyPwdConfirm(e.target.value)}
+                        placeholder="Confirm password"
+                        autoComplete="new-password"
+                        disabled={accountBusy !== null}
+                        className="select-text h-8 short:h-7 w-full border border-white/35 bg-black/70 px-2.5 text-[11px] short:text-[10px] text-white placeholder:text-white/45 outline-none focus:border-[#f5d90a] disabled:opacity-55"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={accountBusy !== null}
+                      className="mt-2 flex h-8 short:h-7 w-full items-center justify-center gap-1.5 bg-[#f5d90a] font-display text-[11px] short:text-[10px] font-extrabold uppercase tracking-wider text-black transition-colors hover:bg-[#ffe12b] active:scale-[0.98] disabled:opacity-55"
+                    >
+                      {accountBusy === 'password' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <BadgeCheck className="h-3.5 w-3.5" />
+                      )}
+                      <span>Verify Account</span>
+                    </button>
+                  </form>
+                )}
+
                 {accountStatus && (
                   <p
                     role={accountStatus.kind === 'err' ? 'alert' : 'status'}
@@ -978,7 +1082,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
               </div>
             </div>
 
-            {authSession.email && (
+            {authSession.email && !authSession.emailConfirmed && (
               <button
                 type="button"
                 disabled={accountBusy !== null}

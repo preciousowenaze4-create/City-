@@ -2108,17 +2108,13 @@ function sanitizePersistedGarageState(
       : UPLOADED_GARAGE_CARS.map((c) => c.id),
   );
   const wasAlreadyStarterMode = parsed.accountStarterSeeded === true;
-  let seededUpdated = !wasAlreadyStarterMode || ownedIds.length !== rawOwnedCount;
-  // Legacy saves that auto-owned every built-in car reset cleanly to the single lowest starter car
-  // (players claim additional cars from NEW CARS via GET, preserving custom cars & tuning overrides).
-  const customOwnedIds = customCars.map((c) => c.id).filter((id) => ownedIds.includes(id));
-  const mergedOwned = wasAlreadyStarterMode
-    ? [...ownedIds]
-    : Array.from(new Set([STARTER_VEHICLE_ID, ...customOwnedIds]));
+  const seededUpdated = !wasAlreadyStarterMode || ownedIds.length !== rawOwnedCount;
+  // Always preserve every valid owned car (built-in and custom) across redeploys, reloads,
+  // and account switches. Only default to the starter Civic when no valid owned cars exist.
+  const safeOwned = ownedIds.length > 0 ? ownedIds : [STARTER_VEHICLE_ID];
   for (const builtIn of UPLOADED_GARAGE_CARS) {
     prevSeeded.add(builtIn.id);
   }
-  const safeOwned = mergedOwned.length > 0 ? mergedOwned : [STARTER_VEHICLE_ID];
   const favoriteIds = Array.isArray(parsed.favoriteIds)
     ? parsed.favoriteIds.filter((id): id is string => typeof id === 'string' && safeOwned.includes(id))
     : [];
@@ -2252,7 +2248,7 @@ export function acquireGarageVehicle(id: string): boolean {
   } else {
     state = { ...state, accountStarterSeeded: true, selectedOwnedId: id };
   }
-  persistState();
+  persistState(true);
   emit();
   return true;
 }

@@ -13,7 +13,6 @@ import {
 } from './gameSettings';
 import {
   applyNewAccountStarterGarage,
-  createNewAccountStarterGarageSnapshot,
   exportGarageStateSnapshot,
   importGarageStateSnapshot,
   subscribeGarageVehicles,
@@ -25,11 +24,16 @@ import {
   subscribeCompletedLevels,
 } from './spawnCatalog';
 
+export type AuthProviderKind = 'google' | 'email' | 'both';
+
 export interface AuthSessionState {
   configured: boolean;
   ready: boolean;
   userId: string | null;
   email: string | null;
+  authProvider: AuthProviderKind | null;
+  passwordVerified: boolean;
+  emailConfirmed: boolean;
   syncing: boolean;
   oauthError: string | null;
   justSignedInViaOAuth: boolean;
@@ -46,6 +50,7 @@ export interface AuthActionResult {
 interface PlayerProfileRow {
   id: string;
   email: string | null;
+  short_id?: string | null;
   display_name: string | null;
   avatar_id: string | null;
   cash: number | null;
@@ -53,6 +58,9 @@ interface PlayerProfileRow {
   garage_state: PersistedGarageCarsState | null;
   game_settings: GameSettings | null;
   completed_levels: string[] | null;
+  auth_provider?: AuthProviderKind | null;
+  password_verified?: boolean | null;
+  verified_at?: string | null;
   updated_at?: string | null;
 }
 
@@ -66,6 +74,13 @@ const CACHED_ACCOUNT_KEY = 'cpm_garage_cached_account_v1';
 interface CachedAccount {
   userId: string;
   email: string | null;
+  authProvider?: AuthProviderKind | null;
+  passwordVerified?: boolean;
+  emailConfirmed?: boolean;
+}
+
+function normalizeAuthProvider(raw: unknown): AuthProviderKind | null {
+  return raw === 'google' || raw === 'email' || raw === 'both' ? raw : null;
 }
 
 export function readCachedAccount(): CachedAccount | null {
@@ -73,12 +88,27 @@ export function readCachedAccount(): CachedAccount | null {
   try {
     const raw = window.localStorage.getItem(CACHED_ACCOUNT_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { userId?: unknown; email?: unknown };
+      const parsed = JSON.parse(raw) as {
+        userId?: unknown;
+        email?: unknown;
+        authProvider?: unknown;
+        passwordVerified?: unknown;
+        emailConfirmed?: unknown;
+      };
       if (typeof parsed.userId === 'string' && parsed.userId.trim().length > 0) {
-        return {
+        const result: CachedAccount = {
           userId: parsed.userId.trim(),
           email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : null,
         };
+        const prov = normalizeAuthProvider(parsed.authProvider);
+        if (prov) result.authProvider = prov;
+        if (typeof parsed.passwordVerified === 'boolean') {
+          result.passwordVerified = parsed.passwordVerified;
+        }
+        if (typeof parsed.emailConfirmed === 'boolean') {
+          result.emailConfirmed = parsed.emailConfirmed;
+        }
+        return result;
       }
     }
   } catch {
@@ -124,7 +154,17 @@ function writeCachedAccount(account: CachedAccount): void {
   try {
     window.localStorage.setItem(
       CACHED_ACCOUNT_KEY,
-      JSON.stringify({ userId: account.userId, email: account.email }),
+      JSON.stringify({
+        userId: account.userId,
+        email: account.email,
+        ...(account.authProvider ? { authProvider: account.authProvider } : {}),
+        ...(typeof account.passwordVerified === 'boolean'
+          ? { passwordVerified: account.passwordVerified }
+          : {}),
+        ...(typeof account.emailConfirmed === 'boolean'
+          ? { emailConfirmed: account.emailConfirmed }
+          : {}),
+      }),
     );
   } catch {
     // Ignore storage quota errors
@@ -400,6 +440,9 @@ let sessionState: AuthSessionState = {
   ready: false,
   userId: initialCachedAccount?.userId ?? null,
   email: initialCachedAccount?.email ?? null,
+  authProvider: initialCachedAccount?.authProvider ?? null,
+  passwordVerified: initialCachedAccount?.passwordVerified ?? false,
+  emailConfirmed: initialCachedAccount?.emailConfirmed ?? false,
   syncing: false,
   oauthError: null,
   justSignedInViaOAuth: false,
@@ -415,6 +458,7 @@ let pendingResync = false;
 let suppressAutoSyncDepth = 0;
 let suppressAuthListener = false;
 let lastSyncedFingerprint = '';
+let lastOwnedIdsSignature = '';
 let hydratedProfileForUserId: string | null = null;
 let startedWithOAuthCallback = false;
 
@@ -425,6 +469,9 @@ function emitSession(patch: Partial<AuthSessionState>): void {
     next.ready === sessionState.ready &&
     next.userId === sessionState.userId &&
     next.email === sessionState.email &&
+    next.authProvider === sessionState.authProvider &&
+    next.passwordVerified === sessionState.passwordVerified &&
+    next.emailConfirmed === sessionState.emailConfirmed &&
     next.syncing === sessionState.syncing &&
     next.oauthError === sessionState.oauthError &&
     next.justSignedInViaOAuth === sessionState.justSignedInViaOAuth
@@ -509,26 +556,77 @@ function hasValidCloudGarage(row: PlayerProfileRow | null): row is PlayerProfile
   return Array.isArray(gs.ownedIds) && gs.ownedIds.length > 0;
 }
 
+function deriveUserProviderMeta(user: User): {
+  authProvider: AuthProviderKind;
+  emailConfirmed: boolean;
+} {
+  const identities = Array.isArray(user.identities) ? user.identities : [];
+  const appProvider = String((user.app_metadata as { provider?: unknown } | undefined)?.provider ?? '').toLowerCase();
+  const hasGoogle =
+    appProvider === 'google' ||
+    identities.some((ident) => String(ident?.provider ?? '').toLowerCase() === 'google');
+  const hasEmail =
+    appProvider === 'email' ||
+    identities.some((ident) => String(ident?.provider ?? '').toLowerCase() === 'email');
+  const authProvider: AuthProviderKind =
+    hasGoogle && hasEmail ? 'both' : hasGoogle ? 'google' : 'email';
+  const emailConfirmed = Boolean(user.email_confirmed_at);
+  return { authProvider, emailConfirmed };
+}
+
+function ownedIdsSignature(): string {
+  try {
+    const owned = exportGarageStateSnapshot().ownedIds;
+    return Array.isArray(owned) ? owned.join(',') : '';
+  } catch {
+    return '';
+  }
+}
+
 async function fetchProfileRow(
   client: SupabaseClient,
   userId: string,
   timeoutMs: number,
 ): Promise<PlayerProfileRow | null> {
-  const { data, error } = await withTimeout(
+  const fullSelect =
+    'id, email, short_id, display_name, avatar_id, cash, coins, garage_state, game_settings, completed_levels, auth_provider, password_verified, verified_at, updated_at';
+  const baseSelect =
+    'id, email, display_name, avatar_id, cash, coins, garage_state, game_settings, completed_levels, updated_at';
+  const fullRes = await withTimeout(
     client
       .from('player_profiles')
-      .select(
-        'id, email, display_name, avatar_id, cash, coins, garage_state, game_settings, completed_levels, updated_at',
-      )
+      .select(fullSelect)
       .eq('id', userId)
       .maybeSingle<PlayerProfileRow>(),
     timeoutMs,
     'Profile fetch',
   );
-  if (error) {
-    throw error;
+  if (!fullRes.error) {
+    return fullRes.data ?? null;
   }
-  return data ?? null;
+  const errMsg = (fullRes.error.message ?? '').toLowerCase();
+  if (
+    errMsg.includes('short_id') ||
+    errMsg.includes('auth_provider') ||
+    errMsg.includes('password_verified') ||
+    errMsg.includes('verified_at') ||
+    errMsg.includes('column')
+  ) {
+    const fallbackRes = await withTimeout(
+      client
+        .from('player_profiles')
+        .select(baseSelect)
+        .eq('id', userId)
+        .maybeSingle<PlayerProfileRow>(),
+      timeoutMs,
+      'Profile fetch',
+    );
+    if (fallbackRes.error) {
+      throw fallbackRes.error;
+    }
+    return fallbackRes.data ?? null;
+  }
+  throw fullRes.error;
 }
 
 async function upsertProfileRow(
@@ -536,41 +634,71 @@ async function upsertProfileRow(
   user: Pick<User, 'id' | 'email'>,
   payload: ReturnType<typeof buildCurrentSyncPayload>,
   timeoutMs: number,
+  extra?: {
+    auth_provider?: AuthProviderKind;
+    password_verified?: boolean;
+    verified_at?: string | null;
+  },
 ): Promise<void> {
+  const baseRow = {
+    id: user.id,
+    email: user.email ?? null,
+    display_name: payload.display_name,
+    avatar_id: payload.avatar_id,
+    cash: payload.cash,
+    coins: payload.coins,
+    garage_state: payload.garage_state,
+    game_settings: payload.game_settings,
+    completed_levels: payload.completed_levels,
+    updated_at: new Date().toISOString(),
+  };
+  const extendedRow = {
+    ...baseRow,
+    short_id: formatPlayerShortId(user.id),
+    ...(extra?.auth_provider ? { auth_provider: extra.auth_provider } : {}),
+    ...(typeof extra?.password_verified === 'boolean'
+      ? { password_verified: extra.password_verified }
+      : {}),
+    ...(extra?.verified_at !== undefined ? { verified_at: extra.verified_at } : {}),
+  };
   const { error } = await withTimeout(
-    client.from('player_profiles').upsert(
-      {
-        id: user.id,
-        email: user.email ?? null,
-        display_name: payload.display_name,
-        avatar_id: payload.avatar_id,
-        cash: payload.cash,
-        coins: payload.coins,
-        garage_state: payload.garage_state,
-        game_settings: payload.game_settings,
-        completed_levels: payload.completed_levels,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' },
-    ),
+    client.from('player_profiles').upsert(extendedRow, { onConflict: 'id' }),
     timeoutMs,
     'Profile save',
   );
-  if (error) {
-    throw error;
+  if (!error) return;
+  const errMsg = (error.message ?? '').toLowerCase();
+  if (
+    errMsg.includes('short_id') ||
+    errMsg.includes('auth_provider') ||
+    errMsg.includes('password_verified') ||
+    errMsg.includes('verified_at') ||
+    errMsg.includes('column')
+  ) {
+    const fallback = await withTimeout(
+      client.from('player_profiles').upsert(baseRow, { onConflict: 'id' }),
+      timeoutMs,
+      'Profile save',
+    );
+    if (fallback.error) {
+      throw fallback.error;
+    }
+    return;
   }
+  throw error;
 }
 
 /**
  * Loads the player's cloud save if it exists; otherwise seeds a brand-new account
  * with only the starter Honda Civic Type R FD2 (and saves it immediately).
+ * Never locks hydration on transient network errors so the next sync retries cleanly.
  */
 async function hydrateOrSeedCloudProfile(
   client: SupabaseClient,
   user: User,
   seedIfMissing: boolean,
 ): Promise<{ isNewAccount: boolean }> {
-  hydratedProfileForUserId = user.id;
+  const userMeta = deriveUserProviderMeta(user);
   let row: PlayerProfileRow | null = null;
   try {
     row = await fetchProfileRow(client, user.id, BG_TIMEOUT_MS);
@@ -578,12 +706,48 @@ async function hydrateOrSeedCloudProfile(
     return { isNewAccount: false };
   }
 
+  hydratedProfileForUserId = user.id;
+
+  const rowProvider = normalizeAuthProvider(row?.auth_provider);
+  const resolvedProvider: AuthProviderKind =
+    rowProvider === 'both' || userMeta.authProvider === 'both'
+      ? 'both'
+      : rowProvider ?? userMeta.authProvider;
+  const resolvedVerified =
+    row?.password_verified === true ||
+    (resolvedProvider === 'email' && row?.password_verified !== false);
+
   if (hasValidCloudGarage(row)) {
     applyCloudProfileRow(row);
+    lastOwnedIdsSignature = ownedIdsSignature();
+    writeCachedAccount({
+      userId: user.id,
+      email: user.email ?? null,
+      authProvider: resolvedProvider,
+      passwordVerified: resolvedVerified,
+      emailConfirmed: userMeta.emailConfirmed,
+    });
+    emitSession({
+      authProvider: resolvedProvider,
+      passwordVerified: resolvedVerified,
+      emailConfirmed: userMeta.emailConfirmed,
+    });
     return { isNewAccount: false };
   }
 
   if (!seedIfMissing) {
+    writeCachedAccount({
+      userId: user.id,
+      email: user.email ?? null,
+      authProvider: resolvedProvider,
+      passwordVerified: resolvedVerified,
+      emailConfirmed: userMeta.emailConfirmed,
+    });
+    emitSession({
+      authProvider: resolvedProvider,
+      passwordVerified: resolvedVerified,
+      emailConfirmed: userMeta.emailConfirmed,
+    });
     return { isNewAccount: false };
   }
 
@@ -601,17 +765,35 @@ async function hydrateOrSeedCloudProfile(
     }
     applyNewAccountStarterGarage();
     setCompletedLevelIds([]);
+    lastOwnedIdsSignature = ownedIdsSignature();
   } finally {
     suppressAutoSyncDepth = Math.max(0, suppressAutoSyncDepth - 1);
   }
 
+  const initialVerified = resolvedProvider === 'email' || resolvedProvider === 'both';
   try {
     const payload = buildCurrentSyncPayload();
-    await upsertProfileRow(client, user, payload, BG_TIMEOUT_MS);
+    await upsertProfileRow(client, user, payload, BG_TIMEOUT_MS, {
+      auth_provider: resolvedProvider,
+      password_verified: initialVerified,
+      verified_at: initialVerified ? new Date().toISOString() : null,
+    });
     lastSyncedFingerprint = computeFingerprint(payload);
   } catch {
     // Retries automatically on next change
   }
+  writeCachedAccount({
+    userId: user.id,
+    email: user.email ?? null,
+    authProvider: resolvedProvider,
+    passwordVerified: initialVerified,
+    emailConfirmed: userMeta.emailConfirmed,
+  });
+  emitSession({
+    authProvider: resolvedProvider,
+    passwordVerified: initialVerified,
+    emailConfirmed: userMeta.emailConfirmed,
+  });
   return { isNewAccount: true };
 }
 
@@ -687,24 +869,46 @@ function applySessionObject(session: Session | null, fromOAuth = false, explicit
     }
     clearCachedAccount();
     lastSyncedFingerprint = '';
+    lastOwnedIdsSignature = '';
     hydratedProfileForUserId = null;
     emitSession({
       ready: true,
       userId: null,
       email: null,
+      authProvider: null,
+      passwordVerified: false,
+      emailConfirmed: false,
       syncing: false,
       justSignedInViaOAuth: false,
     });
     return;
   }
   const email = user.email ?? null;
-  writeCachedAccount({ userId: user.id, email });
+  const userMeta = deriveUserProviderMeta(user);
+  const nextProvider: AuthProviderKind =
+    sessionState.userId === user.id && sessionState.authProvider === 'both'
+      ? 'both'
+      : userMeta.authProvider;
+  const nextVerified =
+    sessionState.userId === user.id && sessionState.passwordVerified
+      ? true
+      : nextProvider === 'both';
+  writeCachedAccount({
+    userId: user.id,
+    email,
+    authProvider: nextProvider,
+    passwordVerified: nextVerified,
+    emailConfirmed: userMeta.emailConfirmed,
+  });
   markOnboardingCompleted();
   emitSession({
     configured: true,
     ready: true,
     userId: user.id,
     email,
+    authProvider: nextProvider,
+    passwordVerified: nextVerified,
+    emailConfirmed: userMeta.emailConfirmed,
     oauthError: null,
     ...(fromOAuth ? { justSignedInViaOAuth: true } : {}),
   });
@@ -713,7 +917,19 @@ function applySessionObject(session: Session | null, fromOAuth = false, explicit
 function ensureStoreSubscriptions(): void {
   if (storesSubscribed) return;
   storesSubscribed = true;
-  subscribeGarageVehicles(() => scheduleCloudSync());
+  lastOwnedIdsSignature = ownedIdsSignature();
+  subscribeGarageVehicles(() => {
+    const nextSig = ownedIdsSignature();
+    if (nextSig !== lastOwnedIdsSignature) {
+      lastOwnedIdsSignature = nextSig;
+      if (suppressAutoSyncDepth === 0 && sessionState.userId && isSupabaseConfigured()) {
+        // Flush immediately whenever the player gets, buys, or removes a car
+        void syncCloudProfileNow(true);
+        return;
+      }
+    }
+    scheduleCloudSync();
+  });
   subscribeDriverProfile(() => scheduleCloudSync());
   subscribeGameSettings(() => scheduleCloudSync());
   subscribeCompletedLevels(() => scheduleCloudSync());
@@ -721,7 +937,7 @@ function ensureStoreSubscriptions(): void {
   if (typeof window !== 'undefined') {
     const flushIfPending = () => {
       if (syncTimer !== null && sessionState.userId) {
-        void syncCloudProfileNow(false);
+        void syncCloudProfileNow(true);
       }
     };
     window.addEventListener('pagehide', flushIfPending);
@@ -883,6 +1099,18 @@ function mapFriendlyAuthError(rawMsg: string | undefined, fallback: string): str
   if (msg.includes('network') || msg.includes('fetch') || msg.includes('timed out')) {
     return 'Could not reach Supabase. Check your internet connection or continue offline.';
   }
+  if (msg.includes('database error saving new user')) {
+    return 'Supabase could not finish creating your profile. Re-run the latest setup SQL in Supabase SQL Editor and try again.';
+  }
+  if (msg.includes('email rate limit') || msg.includes('over_email_send_rate_limit')) {
+    return 'Too many emails were sent recently. Wait a minute and try again.';
+  }
+  if (msg.includes('same_password') || msg.includes('new password should be different')) {
+    return 'Choose a new password that is different from your current password.';
+  }
+  if (rawMsg && rawMsg.trim().length > 0 && rawMsg.trim().length <= 160 && !msg.includes('jwt') && !msg.includes('secret')) {
+    return rawMsg.trim();
+  }
   return fallback;
 }
 
@@ -1020,6 +1248,26 @@ export async function signInWithGoogle(): Promise<AuthActionResult> {
   }
 }
 
+async function checkAccountProvider(
+  client: SupabaseClient,
+  email: string,
+): Promise<'none' | AuthProviderKind | null> {
+  try {
+    const { data, error } = await withTimeout(
+      client.rpc('check_account_provider', { lookup_email: email }),
+      BG_TIMEOUT_MS,
+      'Account provider check',
+    );
+    if (error) return null;
+    if (data === 'none' || data === 'google' || data === 'email' || data === 'both') {
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function signUpWithEmail(input: {
   email: string;
   password: string;
@@ -1046,6 +1294,21 @@ export async function signUpWithEmail(input: {
     return { ok: false, message: 'Passwords do not match.' };
   }
 
+  const existingProvider = await checkAccountProvider(client, email);
+  if (existingProvider === 'google') {
+    return {
+      ok: false,
+      message:
+        'This email is already registered with Google Sign-In. Sign in with Google, then open Settings → Account & Cloud Save to set a password and verify your account.',
+    };
+  }
+  if (existingProvider === 'both' || existingProvider === 'email') {
+    return {
+      ok: false,
+      message: 'An account with this email already exists. Switch to Sign In instead.',
+    };
+  }
+
   suppressAuthListener = true;
   try {
     const { data, error } = await withTimeout(
@@ -1060,6 +1323,14 @@ export async function signUpWithEmail(input: {
       };
     }
     if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      const retryProvider = await checkAccountProvider(client, email);
+      if (retryProvider === 'google') {
+        return {
+          ok: false,
+          message:
+            'This email is already registered with Google Sign-In. Sign in with Google, then open Settings → Account & Cloud Save to set a password and verify your account.',
+        };
+      }
       return {
         ok: false,
         message: 'An account with this email already exists. Please sign in instead.',
@@ -1067,35 +1338,44 @@ export async function signUpWithEmail(input: {
     }
 
     if (data.session && data.user) {
+      hydratedProfileForUserId = data.user.id;
+      suppressAutoSyncDepth++;
       try {
-        const driver = getDriverProfile();
-        await upsertProfileRow(
-          client,
-          data.user,
-          {
-            display_name: driver.displayName,
-            avatar_id: driver.avatarId,
-            cash: 0,
-            coins: 0,
-            garage_state: createNewAccountStarterGarageSnapshot(),
-            game_settings: getGameSettings(),
-            completed_levels: [],
-          },
-          BG_TIMEOUT_MS,
-        );
-      } catch {
-        // Starter row will be created on first sign-in if the initial write fails
+        applyNewAccountStarterGarage();
+        setCompletedLevelIds([]);
+        lastOwnedIdsSignature = ownedIdsSignature();
+      } finally {
+        suppressAutoSyncDepth = Math.max(0, suppressAutoSyncDepth - 1);
       }
+      const payload = buildCurrentSyncPayload();
       try {
-        await withTimeout(client.auth.signOut(), BG_TIMEOUT_MS, 'Sign out');
+        await upsertProfileRow(client, data.user, payload, BG_TIMEOUT_MS, {
+          auth_provider: 'email',
+          password_verified: true,
+          verified_at: new Date().toISOString(),
+        });
+        lastSyncedFingerprint = computeFingerprint(payload);
       } catch {
-        // Ignore
+        // Starter row will sync on next change or be created by the DB trigger
       }
-      emitSession({ ready: true, userId: null, email: null, syncing: false });
+      applySessionObject(data.session, false);
+      writeCachedAccount({
+        userId: data.user.id,
+        email: data.user.email ?? email,
+        authProvider: 'email',
+        passwordVerified: true,
+        emailConfirmed: Boolean(data.user.email_confirmed_at),
+      });
+      emitSession({
+        authProvider: 'email',
+        passwordVerified: true,
+        emailConfirmed: Boolean(data.user.email_confirmed_at),
+      });
       return {
         ok: true,
         requiresEmailConfirm: false,
-        message: 'Account created! Sign in with your email and password.',
+        isNewAccount: true,
+        message: 'Account created! Your starter Honda Civic Type R is ready.',
       };
     }
 
@@ -1141,6 +1421,17 @@ export async function signInWithEmail(input: {
       'Sign in',
     );
     if (error || !data.user) {
+      const msg = (error?.message ?? '').toLowerCase();
+      if (msg.includes('invalid login credentials') || msg.includes('invalid_credentials')) {
+        const provider = await checkAccountProvider(client, email);
+        if (provider === 'google') {
+          return {
+            ok: false,
+            message:
+              'This email uses Google Sign-In and has no password yet. Tap Continue with Google, then set a password in Settings → Account & Cloud Save to enable email login.',
+          };
+        }
+      }
       return {
         ok: false,
         message: mapFriendlyAuthError(error?.message, 'Incorrect email or password.'),
@@ -1164,6 +1455,125 @@ export async function signInWithEmail(input: {
     };
   } finally {
     suppressAuthListener = false;
+  }
+}
+
+/**
+ * Sets or updates the signed-in user's password on their exact Supabase Auth account
+ * (enabling normal Email + Password login on Google-created accounts) and marks the
+ * player profile as verified.
+ */
+export async function linkPasswordAndVerifyAccount(input: {
+  password: string;
+  confirmPassword: string;
+}): Promise<AuthActionResult> {
+  const client = (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
+  const userId = sessionState.userId;
+  if (!client || !userId) {
+    return { ok: false, message: 'Sign in first to verify your account.' };
+  }
+  if (isBrowserOffline()) {
+    return { ok: false, message: 'Connect to the internet to verify your account.' };
+  }
+  const password = input.password;
+  const confirmPassword = input.confirmPassword;
+  if (password.length < 6) {
+    return { ok: false, message: 'Password must be at least 6 characters.' };
+  }
+  if (password.length > 128) {
+    return { ok: false, message: 'Password is too long (max 128 characters).' };
+  }
+  if (password !== confirmPassword) {
+    return { ok: false, message: 'Passwords do not match.' };
+  }
+
+  try {
+    const { data: authData, error: authError } = await withTimeout(
+      client.auth.updateUser({ password }),
+      ACTION_TIMEOUT_MS,
+      'Set password',
+    );
+    if (authError) {
+      return {
+        ok: false,
+        message: mapFriendlyAuthError(authError.message, 'Could not save your password.'),
+      };
+    }
+
+    const updatedUser = authData?.user ?? null;
+    const derived = updatedUser
+      ? deriveUserProviderMeta(updatedUser)
+      : {
+          authProvider: sessionState.authProvider === 'google' ? ('both' as const) : ('email' as const),
+          emailConfirmed: sessionState.emailConfirmed,
+        };
+    let nextProvider: AuthProviderKind =
+      sessionState.authProvider === 'google' || sessionState.authProvider === 'both' || derived.authProvider === 'google' || derived.authProvider === 'both'
+        ? 'both'
+        : 'email';
+
+    let verifiedMarked = false;
+    try {
+      const rpcRes = await withTimeout(
+        client.rpc('mark_password_verified'),
+        BG_TIMEOUT_MS,
+        'Verify account',
+      );
+      if (!rpcRes.error) {
+        verifiedMarked = true;
+        const payload = rpcRes.data as { auth_provider?: unknown } | null;
+        const rpcProv = normalizeAuthProvider(payload?.auth_provider);
+        if (rpcProv) nextProvider = rpcProv;
+      }
+    } catch {
+      // Fallback to direct row update below
+    }
+
+    if (!verifiedMarked) {
+      try {
+        await withTimeout(
+          client
+            .from('player_profiles')
+            .update({
+              password_verified: true,
+              auth_provider: nextProvider,
+              verified_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', userId),
+          BG_TIMEOUT_MS,
+          'Verify account',
+        );
+      } catch {
+        // Password itself is already saved in Supabase Auth
+      }
+    }
+
+    writeCachedAccount({
+      userId,
+      email: sessionState.email,
+      authProvider: nextProvider,
+      passwordVerified: true,
+      emailConfirmed: derived.emailConfirmed,
+    });
+    emitSession({
+      authProvider: nextProvider,
+      passwordVerified: true,
+      emailConfirmed: derived.emailConfirmed,
+    });
+    return {
+      ok: true,
+      message:
+        nextProvider === 'both'
+          ? 'Account verified! You can now sign in with either Google or your email and password.'
+          : 'Password updated and account verified.',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      message: mapFriendlyAuthError(msg, 'Could not verify your account right now.'),
+    };
   }
 }
 
@@ -1256,7 +1666,7 @@ export async function signOutAccount(): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
   if (sessionState.userId) {
-    await syncCloudProfileNow(false).catch(() => false);
+    await syncCloudProfileNow(true).catch(() => false);
   }
   try {
     await withTimeout(client.auth.signOut(), BG_TIMEOUT_MS, 'Sign out');
@@ -1265,11 +1675,15 @@ export async function signOutAccount(): Promise<void> {
   }
   clearCachedAccount();
   lastSyncedFingerprint = '';
+  lastOwnedIdsSignature = '';
   hydratedProfileForUserId = null;
   emitSession({
     ready: true,
     userId: null,
     email: null,
+    authProvider: null,
+    passwordVerified: false,
+    emailConfirmed: false,
     syncing: false,
     justSignedInViaOAuth: false,
   });
@@ -1342,11 +1756,15 @@ export async function deleteOwnCloudProfileAndSignOut(): Promise<AuthActionResul
     }
     clearCachedAccount();
     lastSyncedFingerprint = '';
+    lastOwnedIdsSignature = '';
     hydratedProfileForUserId = null;
     emitSession({
       ready: true,
       userId: null,
       email: null,
+      authProvider: null,
+      passwordVerified: false,
+      emailConfirmed: false,
       syncing: false,
       justSignedInViaOAuth: false,
     });

@@ -335,9 +335,15 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           setErrorMsg(res.message);
           return;
         }
-        setAuthTab('signin');
         setPassword('');
         setConfirmPassword('');
+        if (!res.requiresEmailConfirm) {
+          setAuthLinePct(82);
+          setAuthLoadingText('Preparing your garage...');
+          onAuthSuccess();
+          return;
+        }
+        setAuthTab('signin');
         setInfoMsg(res.message);
         return;
       }
