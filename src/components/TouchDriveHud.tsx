@@ -203,6 +203,38 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const voicePointerIdRef = useRef<number | null>(null);
   const lastSocialToastIdRef = useRef(0);
 
+  // On-foot split-screen touch controls: left half drag to walk/run, right half drag to orbit camera
+  const isOnFoot =
+    stats.playerMode === 'on_foot' ||
+    stats.playerMode === 'exiting_driver' ||
+    stats.playerMode === 'exiting_passenger' ||
+    stats.playerMode === 'entering_driver' ||
+    stats.playerMode === 'entering_passenger';
+  const isPassenger = stats.playerMode === 'passenger';
+  const isDriving = !isOnFoot && !isPassenger;
+  const isCarStopped = stats.speedKmh <= 1.5;
+
+  const footWalkPtrRef = useRef<number | null>(null);
+  const footWalkOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [footStickUi, setFootStickUi] = useState<{
+    ox: number;
+    oy: number;
+    cx: number;
+    cy: number;
+    running: boolean;
+  } | null>(null);
+  const footCamPtrRef = useRef<number | null>(null);
+  const footCamLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!isOnFoot) {
+      footWalkPtrRef.current = null;
+      footCamPtrRef.current = null;
+      setFootStickUi(null);
+      engineRef.current?.setOnFootMove(0, 0, false);
+    }
+  }, [isOnFoot, engineRef]);
+
   useEffect(() => {
     proximityVoice.start();
     onlineSocial.start((swappedSpec, peerName) => {
@@ -1004,8 +1036,203 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         </div>
       )}
       {/* =========================================================================
+          ON-FOOT FULL-SCREEN SPLIT TOUCH SURFACE (Left: Walk/Run | Right: Orbit)
+         ========================================================================= */}
+      {isOnFoot && !hudModal && !stats.freeCam && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-10 touch-none"
+          onPointerDown={(e) => {
+            const halfW = window.innerWidth * 0.5;
+            if (e.clientX < halfW) {
+              if (footWalkPtrRef.current !== null) return;
+              footWalkPtrRef.current = e.pointerId;
+              footWalkOriginRef.current = { x: e.clientX, y: e.clientY };
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
+              setFootStickUi({
+                ox: e.clientX,
+                oy: e.clientY,
+                cx: e.clientX,
+                cy: e.clientY,
+                running: false,
+              });
+            } else {
+              if (footCamPtrRef.current !== null) return;
+              footCamPtrRef.current = e.pointerId;
+              footCamLastRef.current = { x: e.clientX, y: e.clientY };
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
+            }
+          }}
+          onPointerMove={(e) => {
+            if (e.pointerId === footWalkPtrRef.current) {
+              const o = footWalkOriginRef.current;
+              const maxR = 62;
+              const dx = e.clientX - o.x;
+              const dy = e.clientY - o.y;
+              const dist = Math.hypot(dx, dy);
+              const clamped = Math.min(dist, maxR);
+              const scale = dist > 0.001 ? clamped / dist : 0;
+              const nx = (dx * scale) / maxR;
+              const ny = (dy * scale) / maxR;
+              const running = dist > maxR * 0.68 && ny < 0.25;
+              engineRef.current?.setOnFootMove(nx, ny, running);
+              setFootStickUi({
+                ox: o.x,
+                oy: o.y,
+                cx: o.x + dx * scale,
+                cy: o.y + dy * scale,
+                running,
+              });
+            } else if (e.pointerId === footCamPtrRef.current) {
+              const dx = e.clientX - footCamLastRef.current.x;
+              const dy = e.clientY - footCamLastRef.current.y;
+              footCamLastRef.current = { x: e.clientX, y: e.clientY };
+              engineRef.current?.orbitOnFootCamera(dx, dy);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (e.pointerId === footWalkPtrRef.current) {
+              footWalkPtrRef.current = null;
+              setFootStickUi(null);
+              engineRef.current?.setOnFootMove(0, 0, false);
+            }
+            if (e.pointerId === footCamPtrRef.current) {
+              footCamPtrRef.current = null;
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (e.pointerId === footWalkPtrRef.current) {
+              footWalkPtrRef.current = null;
+              setFootStickUi(null);
+              engineRef.current?.setOnFootMove(0, 0, false);
+            }
+            if (e.pointerId === footCamPtrRef.current) {
+              footCamPtrRef.current = null;
+            }
+          }}
+        >
+          {footStickUi && (
+            <>
+              <div
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-24 w-24 rounded-full border-2 ${
+                  footStickUi.running ? 'border-amber-300/65 bg-amber-400/10' : 'border-white/35 bg-white/5'
+                }`}
+                style={{ left: footStickUi.ox, top: footStickUi.oy }}
+              />
+              <div
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-10 w-10 rounded-full border ${
+                  footStickUi.running ? 'border-amber-200 bg-amber-300/40' : 'border-white/75 bg-white/30'
+                }`}
+                style={{ left: footStickUi.cx, top: footStickUi.cy }}
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {/* =========================================================================
+          ON-FOOT CONTEXTUAL PROXIMITY BUTTONS (Driver Door | Passenger | Hood | Trunk)
+         ========================================================================= */}
+      {stats.playerMode === 'on_foot' && !hudModal && !stats.freeCam && (
+        <div className="pointer-events-auto fixed bottom-8 right-[max(env(safe-area-inset-right),20px)] z-20 flex items-center gap-3">
+          {stats.nearHood && (
+            <button
+              type="button"
+              aria-label="Open or close hood"
+              onClick={() => engineRef.current?.toggleHood()}
+              className={`flex h-11 items-center justify-center rounded-full border px-4 text-xs font-extrabold tracking-wider transition-transform active:scale-90 ${iconBtnShadow} ${
+                stats.hoodOpen
+                  ? 'border-sky-300 bg-sky-500/35 text-sky-100'
+                  : 'border-white/75 bg-slate-950/65 text-white'
+              }`}
+            >
+              HOOD
+            </button>
+          )}
+          {stats.nearTrunk && (
+            <button
+              type="button"
+              aria-label="Open or close trunk"
+              onClick={() => engineRef.current?.toggleBoot()}
+              className={`flex h-11 items-center justify-center rounded-full border px-4 text-xs font-extrabold tracking-wider transition-transform active:scale-90 ${iconBtnShadow} ${
+                stats.bootOpen
+                  ? 'border-sky-300 bg-sky-500/35 text-sky-100'
+                  : 'border-white/75 bg-slate-950/65 text-white'
+              }`}
+            >
+              TRUNK
+            </button>
+          )}
+          {stats.nearPassengerDoor && (
+            <button
+              type="button"
+              aria-label="Enter passenger seat"
+              onClick={() => engineRef.current?.enterPassengerSeat()}
+              className={`flex h-12 w-12 items-center justify-center rounded-full border border-white/80 bg-slate-950/65 text-white transition-transform active:scale-90 ${iconBtnShadow}`}
+            >
+              {/* Two-human-head passenger icon */}
+              <svg viewBox="0 0 28 24" className="h-6 w-6" fill="none">
+                <circle cx="9.5" cy="8.5" r="3.4" stroke="currentColor" strokeWidth="1.9" />
+                <path d="M3.5 19.5C3.5 16.2 6.2 14 9.5 14C12.8 14 15.5 16.2 15.5 19.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+                <circle cx="19" cy="9.2" r="3" stroke="currentColor" strokeWidth="1.8" />
+                <path d="M15.8 19.5C16.2 16.8 17.5 14.8 19.4 14.5C21.8 14.2 24 16.2 24.5 19.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+          {stats.nearDriverDoor && (
+            <button
+              type="button"
+              aria-label="Enter driver seat"
+              onClick={() => engineRef.current?.enterOrExitVehicle()}
+              className={`flex h-12 w-12 items-center justify-center rounded-full border border-emerald-300/90 bg-slate-950/70 text-emerald-300 transition-transform active:scale-90 ${iconBtnShadow}`}
+            >
+              {/* Small steering wheel icon */}
+              <svg viewBox="0 0 28 28" className="h-6.5 w-6.5" fill="none">
+                <circle cx="14" cy="14" r="9.5" stroke="currentColor" strokeWidth="2.1" />
+                <circle cx="14" cy="14" r="2.2" fill="currentColor" />
+                <line x1="4.8" y1="12.5" x2="23.2" y2="12.5" stroke="currentColor" strokeWidth="2" />
+                <line x1="14" y1="16.2" x2="14" y2="23.2" stroke="currentColor" strokeWidth="2.1" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* =========================================================================
+          PASSENGER EXIT BUTTON (Stopped Only)
+         ========================================================================= */}
+      {isPassenger && isCarStopped && !stats.freeCam && (
+        <div className="pointer-events-auto fixed bottom-8 right-[max(env(safe-area-inset-right),20px)] z-20">
+          <button
+            type="button"
+            aria-label="Exit passenger seat"
+            onClick={() => engineRef.current?.enterOrExitVehicle()}
+            className={`flex h-12 w-12 items-center justify-center rounded-full border border-white/80 bg-slate-950/65 text-white transition-transform active:scale-90 ${iconBtnShadow}`}
+          >
+            <svg viewBox="0 0 26 28" className="h-6 w-6" fill="none">
+              <circle cx="13" cy="8.5" r="4.6" stroke="currentColor" strokeWidth="2.1" />
+              <path
+                d="M4.5 24.5C4.5 19.6 8.3 16.5 13 16.5C17.7 16.5 21.5 19.6 21.5 24.5H4.5Z"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+      )}
+
+      {/* =========================================================================
           TOP-LEFT UTILITY ICONS (Beside Shifted Circular Mini-Map + Online PTT Voice)
          ========================================================================= */}
+      {isDriving && (
       <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[calc(max(calc(env(safe-area-inset-left)*0.18),4px)+66px)] sm:left-[calc(max(calc(env(safe-area-inset-left)*0.18),4px)+76px)] md:left-[calc(max(calc(env(safe-area-inset-left)*0.18),4px)+88px)] flex flex-col gap-2 sm:gap-2.5">
         {/* Row 1: Road/Lane View | Racing Flags | Menu */}
         <div className="flex items-center gap-3 sm:gap-4">
@@ -1254,13 +1481,18 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* =========================================================================
           TOP-RIGHT UTILITY ICONS (Avatar | Settings | Camera | Phone — NO CHAT)
+          On foot: ONLY the small phone icon stays visible!
          ========================================================================= */}
-      <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] right-[max(env(safe-area-inset-right),10px)] flex flex-col items-end gap-1.5 sm:gap-2">
+      <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] right-[max(env(safe-area-inset-right),10px)] z-20 flex flex-col items-end gap-1.5 sm:gap-2">
         {/* Row 1: Character/Avatar | Settings Gear | Camera View */}
+        {!isOnFoot && (
         <div className="flex items-center gap-2.5 sm:gap-3.5">
+          {isDriving && (
+          <>
           <button
             type="button"
             aria-label="Driver avatar status"
@@ -1292,6 +1524,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               />
             </svg>
           </button>
+          </>
+          )}
 
           <button
             type="button"
@@ -1312,6 +1546,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </svg>
           </button>
         </div>
+        )}
 
         {/* Row 2: Phone / Device Icon directly under camera */}
         <div className="flex items-center">
@@ -1382,7 +1617,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       {/* =========================================================================
           BOTTOM TRANSPARENT DRIVING HUD OVERLAY
          ========================================================================= */}
-      {!stats.freeCam && (
+      {isDriving && !stats.freeCam && (
         <div className="pointer-events-none touch-none fixed inset-x-0 bottom-0.5 sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.3),2px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 sm:gap-2">
           {/* ---------------------------------------------------------------------
               BOTTOM-LEFT: STEERING (WHEEL / ARROW / TILT) + SIGNALS + HEADLIGHTS
@@ -2483,26 +2718,25 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             )}
 
             <div className="flex items-end gap-2 sm:gap-3">
-            {/* Driver / Door Toggle (Human Icon) */}
-            <button
-              type="button"
-              aria-label="Open or close car doors"
-              aria-pressed={doorsOpen}
-              onClick={handleToggleDoors}
-              className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
-                doorsOpen ? 'text-sky-300 drop-shadow-[0_0_10px_rgba(56,189,248,0.9)]' : 'text-white/90 hover:text-white'
-              }`}
-            >
-              <svg viewBox="0 0 26 28" className="h-5.5 w-5.5 sm:h-6 sm:w-6" fill="none">
-                <circle cx="13" cy="8.5" r="4.6" stroke="currentColor" strokeWidth="2.1" />
-                <path
-                  d="M4.5 24.5C4.5 19.6 8.3 16.5 13 16.5C17.7 16.5 21.5 19.6 21.5 24.5H4.5Z"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
+            {/* Real Driver Exit Icon — auto-hides while moving, opens ONLY the driver door */}
+            {isCarStopped && (
+              <button
+                type="button"
+                aria-label="Exit car"
+                onClick={() => engineRef.current?.enterOrExitVehicle()}
+                className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 text-white/95 hover:text-sky-200 ${iconBtnShadow}`}
+              >
+                <svg viewBox="0 0 26 28" className="h-5.5 w-5.5 sm:h-6 sm:w-6" fill="none">
+                  <circle cx="13" cy="8.5" r="4.6" stroke="currentColor" strokeWidth="2.1" />
+                  <path
+                    d="M4.5 24.5C4.5 19.6 8.3 16.5 13 16.5C17.7 16.5 21.5 19.6 21.5 24.5H4.5Z"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            )}
 
             {/* Ignition Key Toggle (Start / Stop Engine) */}
             <button

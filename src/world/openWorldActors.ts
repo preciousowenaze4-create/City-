@@ -32,6 +32,17 @@ import { getGameSettings } from './gameSettings';
 import { shouldHoldVehicleStandstill, stepBicycleSubstep } from './vehicleStability';
 import { parktronicAudio } from './vehicleCapabilities';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
+import { getDriverProfile, subscribeDriverProfile } from './driverAvatars';
+import { spawnRealPedInstance, type LoadedPedInstance } from './pedAssetLibrary';
+
+export type PlayerMode =
+  | 'driving'
+  | 'on_foot'
+  | 'passenger'
+  | 'exiting_driver'
+  | 'exiting_passenger'
+  | 'entering_driver'
+  | 'entering_passenger';
 
 export interface TouchControlInput {
   moveX: number; // -1..1
@@ -73,6 +84,13 @@ export interface TouchControlInput {
 export interface PlayerActorStatus {
   inVehicle: boolean;
   nearVehicle: boolean;
+  playerMode: PlayerMode;
+  nearDriverDoor: boolean;
+  nearPassengerDoor: boolean;
+  nearHood: boolean;
+  nearTrunk: boolean;
+  hoodOpen: boolean;
+  bootOpen: boolean;
   vehicleLabel: string;
   vehicleHealth: number;
   engineState: EngineIgnitionState;
@@ -135,6 +153,11 @@ export interface OpenWorldActorsHandle {
     cb: ((hitX: number, hitZ: number, impX: number, impZ: number) => void) | null,
   ) => void;
   enterOrExitVehicle: () => void;
+  enterPassengerSeat: () => void;
+  setOnFootMove: (x: number, y: number, run: boolean) => void;
+  orbitOnFootCamera: (dx: number, dy: number) => void;
+  toggleHood: () => void;
+  toggleBoot: () => void;
   summonCarNearPlayer: () => void;
   teleportPlayer: (x: number, z: number, yaw?: number) => void;
   resetDriveCamera: (camera: THREE.PerspectiveCamera) => void;
@@ -768,7 +791,7 @@ export async function createOpenWorldActors(options: {
   };
 
   const onPointerDown = (e: PointerEvent) => {
-    if (currentMode !== 'play' || e.target !== domElement) {
+    if (currentMode !== 'play' || e.target !== domElement || playerMode !== 'driving' && playerMode !== 'passenger') {
       return;
     }
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2389,6 +2412,10 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.rotation.set(carState.bodyPitch, carState.yaw, carState.bodyRoll);
 
       const idleVibration = engineRunning && !isElectric ? Math.sin(elapsed * 48) * 0.0018 : 0;
+      const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
+      const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;
+      const rightBlink = (touch.rightSignal || touch.hazard) && signalPulse;
+
       activeVehicle.applyDynamics({
         steerRad: carState.wheelSteerRad,
         wheelRollAngle: carState.wheelRollAngle,
@@ -2405,9 +2432,15 @@ export async function createOpenWorldActors(options: {
         lonAccel: carState.lonAccelSmoothed,
         latAccel: carState.latAccelSmoothed,
         speedMs: carState.speed,
+        speedKmh: liveSpeedKmh,
         throttle: throttleInput,
         isBraking: brakeInput || handbrakeInput,
         rpm01: clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1),
+        gearLabel: carState.gearLabel,
+        leftSignal: leftBlink,
+        rightSignal: rightBlink,
+        handbrake: handbrakeInput,
+        lowBeam: touch.lowBeam,
         dt: frameDt,
       });
 
@@ -2418,9 +2451,6 @@ export async function createOpenWorldActors(options: {
         eff.exhaustFlameIntensity,
       );
 
-      const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
-      const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;
-      const rightBlink = (touch.rightSignal || touch.hazard) && signalPulse;
       activeVehicle.setLights(
         touch.lowBeam,
         touch.highBeam,
@@ -2435,13 +2465,15 @@ export async function createOpenWorldActors(options: {
         carState.doorsOpen = touch.doorsOpen;
         activeVehicle.setDoorsOpen(touch.doorsOpen);
       }
-      if (touch.hoodOpen !== carState.hoodOpen) {
-        carState.hoodOpen = touch.hoodOpen;
-        activeVehicle.setHoodOpen(touch.hoodOpen);
-      }
-      if (touch.bootOpen !== carState.bootOpen) {
-        carState.bootOpen = touch.bootOpen;
-        activeVehicle.setBootOpen(touch.bootOpen);
+      if (playerMode === 'driving' || playerMode === 'passenger') {
+        if (touch.hoodOpen !== carState.hoodOpen) {
+          carState.hoodOpen = touch.hoodOpen;
+          activeVehicle.setHoodOpen(touch.hoodOpen);
+        }
+        if (touch.bootOpen !== carState.bootOpen) {
+          carState.bootOpen = touch.bootOpen;
+          activeVehicle.setBootOpen(touch.bootOpen);
+        }
       }
       const nextWing = Boolean(touch.aeroWingDeployed);
       if (nextWing !== carState.aeroWingDeployed) {
@@ -2735,9 +2767,50 @@ export async function createOpenWorldActors(options: {
     const shakeZ = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
 
     const camMode = ((touch.driveCameraIdx % 3) + 3) % 3;
-    activeVehicle?.setDriverVisible?.(!(camMode === 2 && !carState.isFlipped));
+    const showSeatedDriver =
+      playerMode === 'driving' ||
+      (playerMode === 'exiting_driver' && doorAnimT < 0.15) ||
+      (playerMode === 'entering_driver' && doorAnimT > 0.85);
+    const hideDriverForCockpit = camMode === 2 && playerMode === 'driving' && !carState.isFlipped;
+    activeVehicle?.setDriverVisible?.(showSeatedDriver && !hideDriverForCockpit);
+
+    const showSeatedPassenger =
+      playerMode === 'passenger' ||
+      (playerMode === 'exiting_passenger' && doorAnimT < 0.15) ||
+      (playerMode === 'entering_passenger' && doorAnimT > 0.85);
+    const hidePassForCockpit = camMode === 2 && playerMode === 'passenger' && !carState.isFlipped;
+    activeVehicle?.setPassengerVisible?.(showSeatedPassenger && !hidePassForCockpit);
+
+    if (playerMode === 'on_foot' || playerMode === 'exiting_driver' || playerMode === 'exiting_passenger' || playerMode === 'entering_driver' || playerMode === 'entering_passenger') {
+      const camDistFoot = 4.2;
+      const pitchFoot = footState.camPitch;
+      const sinYawF = Math.sin(footState.camYaw);
+      const cosYawF = Math.cos(footState.camYaw);
+      const horizF = Math.cos(pitchFoot) * camDistFoot;
+      const desiredX = footState.x + sinYawF * horizF;
+      const desiredZ = footState.z + cosYawF * horizF;
+      const desiredY = Math.max(
+        groundAtSafe(desiredX, desiredZ, footState.y) + 0.35,
+        footState.y + 1.48 + Math.sin(pitchFoot) * camDistFoot,
+      );
+      _camTargetPos.set(desiredX + shakeX * 0.25, desiredY + shakeY * 0.25, desiredZ + shakeZ * 0.25);
+      camera.position.lerp(_camTargetPos, 1 - Math.exp(-12 * dt));
+      _lookVec.set(footState.x, footState.y + 1.18, footState.z);
+      camera.lookAt(_lookVec);
+      return;
+    }
 
     if (camMode === 2 && !carState.isFlipped) {
+      const seatKey = playerMode === 'passenger' ? 'passenger' : 'driver';
+      const seatEye = activeVehicle?.getSeatEyeLocal?.(seatKey);
+      if (seatEye && activeVehicle) {
+        activeVehicle.root.updateMatrixWorld(true);
+        _camTargetPos.copy(seatEye.eye).applyMatrix4(activeVehicle.root.matrixWorld);
+        _lookVec.copy(seatEye.lookAt).applyMatrix4(activeVehicle.root.matrixWorld);
+        camera.position.lerp(_camTargetPos, 1 - Math.exp(-20 * dt));
+        camera.lookAt(_lookVec);
+        return;
+      }
       const fwdX = -Math.sin(carState.yaw);
       const fwdZ = -Math.cos(carState.yaw);
       _camTargetPos.set(
@@ -2925,6 +2998,254 @@ export async function createOpenWorldActors(options: {
     camera.lookAt(_lookVec);
   };
 
+  // --- Real Bip01 On-Foot Player + Single-Door Exit/Enter + Proximity Actions ---
+  let playerMode: PlayerMode = 'driving';
+  let doorAnimT = 0;
+  let doorAnimSide: 'left' | 'right' = 'left';
+  let doorCloseDelay = 0;
+  const DOOR_TRANSITION_SEC = 0.65;
+  const footState = {
+    x: carState.x,
+    y: carState.y,
+    z: carState.z,
+    yaw: carState.yaw,
+    camYaw: carState.yaw,
+    camPitch: 0.22,
+    moveX: 0,
+    moveY: 0,
+    run: false,
+    speed: 0,
+  };
+  let nearDriverDoor = false;
+  let nearPassengerDoor = false;
+  let nearHood = false;
+  let nearTrunk = false;
+
+  const footGroup = new THREE.Group();
+  footGroup.name = 'OnFootPlayerAvatar';
+  footGroup.visible = false;
+  root.add(footGroup);
+
+  let footPed: LoadedPedInstance | null = null;
+  let footPedAvatarId = '';
+  let footPedLoading = false;
+  let actorsDisposed = false;
+  const _ptWorld = new THREE.Vector3();
+  const _doorStartPos = new THREE.Vector3();
+  const _doorEndPos = new THREE.Vector3();
+
+  const ensureFootPedLoaded = () => {
+    const wantId = getDriverProfile().avatarId;
+    if (footPed && footPedAvatarId === wantId) return;
+    if (footPedLoading) return;
+    footPedLoading = true;
+    void (async () => {
+      try {
+        const inst = await spawnRealPedInstance(wantId, {
+          castShadow: getGameSettings().graphics.shadows !== 'off',
+          receiveShadow: false,
+        });
+        if (!inst || actorsDisposed) return;
+        if (footPed) {
+          footGroup.remove(footPed.root);
+        }
+        footPed = inst;
+        footPedAvatarId = wantId;
+        footGroup.add(inst.root);
+        inst.animator.update('stand', 0, 0);
+      } catch (err) {
+        console.warn('[OnFootPlayer] Could not load real Bip01 avatar:', err);
+      } finally {
+        footPedLoading = false;
+      }
+    })();
+  };
+
+  const unsubProfile = subscribeDriverProfile(() => {
+    if (playerMode === 'on_foot' || footPed) {
+      footPedAvatarId = '';
+      ensureFootPedLoaded();
+    }
+  });
+
+  const getDoorWorldPoints = () => {
+    if (!activeVehicle || !activeVehicle.getInteractionPointsLocal) {
+      const sideX = Math.cos(carState.yaw) * 1.45;
+      const sideZ = -Math.sin(carState.yaw) * 1.45;
+      const fwdX = -Math.sin(carState.yaw);
+      const fwdZ = -Math.cos(carState.yaw);
+      return {
+        driverDoor: new THREE.Vector3(carState.x - sideX, carState.y, carState.z - sideZ),
+        passengerDoor: new THREE.Vector3(carState.x + sideX, carState.y, carState.z + sideZ),
+        hood: new THREE.Vector3(carState.x + fwdX * 2.9, carState.y, carState.z + fwdZ * 2.9),
+        trunk: new THREE.Vector3(carState.x - fwdX * 2.9, carState.y, carState.z - fwdZ * 2.9),
+      };
+    }
+    activeVehicle.root.updateMatrixWorld(true);
+    const pts = activeVehicle.getInteractionPointsLocal();
+    return {
+      driverDoor: pts.driverDoor.clone().applyMatrix4(activeVehicle.root.matrixWorld),
+      passengerDoor: pts.passengerDoor.clone().applyMatrix4(activeVehicle.root.matrixWorld),
+      hood: pts.hood.clone().applyMatrix4(activeVehicle.root.matrixWorld),
+      trunk: pts.trunk.clone().applyMatrix4(activeVehicle.root.matrixWorld),
+    };
+  };
+
+  const getDoorSide = (seat: 'driver' | 'passenger'): 'left' | 'right' => {
+    const isRhd = activeVehicle?.isRhd ?? false;
+    if (seat === 'driver') return isRhd ? 'right' : 'left';
+    return isRhd ? 'left' : 'right';
+  };
+
+  const startSingleDoorTransition = (nextMode: PlayerMode, seat: 'driver' | 'passenger', exiting: boolean) => {
+    ensureFootPedLoaded();
+    const pts = getDoorWorldPoints();
+    const outsidePtDoor = seat === 'driver' ? pts.driverDoor : pts.passengerDoor;
+    const insideX = (outsidePtDoor.x + carState.x) * 0.5;
+    const insideZ = (outsidePtDoor.z + carState.z) * 0.5;
+    doorAnimSide = getDoorSide(seat);
+    activeVehicle?.setDoorOpen?.(doorAnimSide, true);
+    doorCloseDelay = 0;
+    doorAnimT = 0;
+    playerMode = nextMode;
+    if (exiting) {
+      _doorStartPos.set(insideX, groundAtSafe(insideX, insideZ, carState.y), insideZ);
+      _doorEndPos.set(outsidePtDoor.x, groundAtSafe(outsidePtDoor.x, outsidePtDoor.z, carState.y), outsidePtDoor.z);
+      footState.x = _doorStartPos.x;
+      footState.y = _doorStartPos.y;
+      footState.z = _doorStartPos.z;
+      footState.yaw = Math.atan2(-(outsidePtDoor.x - carState.x), -(outsidePtDoor.z - carState.z));
+      footState.camYaw = carState.yaw + (doorAnimSide === 'left' ? 0.8 : -0.8);
+      footState.camPitch = 0.24;
+    } else {
+      _doorStartPos.set(footState.x, footState.y, footState.z);
+      _doorEndPos.set(insideX, groundAtSafe(insideX, insideZ, carState.y), insideZ);
+      footState.yaw = Math.atan2(-(carState.x - footState.x), -(carState.z - footState.z));
+    }
+    footGroup.visible = true;
+    footGroup.position.set(footState.x, footState.y, footState.z);
+    footGroup.rotation.set(0, footState.yaw, 0);
+  };
+
+  const updateOnFootAndTransitions = (
+    dt: number,
+    elapsed: number,
+    keys: Record<string, boolean>,
+  ) => {
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+
+    if (doorCloseDelay > 0) {
+      doorCloseDelay = Math.max(0, doorCloseDelay - safeDt);
+      if (doorCloseDelay <= 0) {
+        activeVehicle?.setDoorOpen?.(doorAnimSide, false);
+      }
+    }
+
+    if (
+      playerMode === 'exiting_driver' ||
+      playerMode === 'exiting_passenger' ||
+      playerMode === 'entering_driver' ||
+      playerMode === 'entering_passenger'
+    ) {
+      doorAnimT = Math.min(1, doorAnimT + safeDt / DOOR_TRANSITION_SEC);
+      const u = doorAnimT * doorAnimT * (3 - 2 * doorAnimT);
+      footState.x = THREE.MathUtils.lerp(_doorStartPos.x, _doorEndPos.x, u);
+      footState.z = THREE.MathUtils.lerp(_doorStartPos.z, _doorEndPos.z, u);
+      footState.y = groundAtSafe(footState.x, footState.z, carState.y);
+      footGroup.visible = true;
+      footGroup.position.set(footState.x, footState.y, footState.z);
+      footGroup.rotation.set(0, footState.yaw, 0);
+      footPed?.animator.update('walk', elapsed, safeDt, 0.85);
+
+      if (doorAnimT >= 1) {
+        if (playerMode === 'exiting_driver' || playerMode === 'exiting_passenger') {
+          playerMode = 'on_foot';
+          doorCloseDelay = 0.28;
+        } else if (playerMode === 'entering_driver') {
+          playerMode = 'driving';
+          footGroup.visible = false;
+          doorCloseDelay = 0.18;
+        } else {
+          playerMode = 'passenger';
+          footGroup.visible = false;
+          doorCloseDelay = 0.18;
+        }
+      }
+      return;
+    }
+
+    if (playerMode !== 'on_foot') {
+      footGroup.visible = false;
+      nearDriverDoor = false;
+      nearPassengerDoor = false;
+      nearHood = false;
+      nearTrunk = false;
+      return;
+    }
+
+    footGroup.visible = true;
+    // Combine touch joystick + desktop WASD/Arrow keys
+    let ix = footState.moveX;
+    let iy = footState.moveY;
+    if (keys['KeyA'] || keys['ArrowLeft']) ix -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) ix += 1;
+    if (keys['KeyW'] || keys['ArrowUp']) iy -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) iy += 1;
+    const len = Math.hypot(ix, iy);
+    if (len > 1) {
+      ix /= len;
+      iy /= len;
+    }
+    const wantRun = footState.run || Boolean(keys['ShiftLeft'] || keys['ShiftRight']);
+    const moving = len > 0.08;
+    const maxSpeed = wantRun ? 4.6 : 1.75;
+    const targetSpeed = moving ? maxSpeed * Math.min(1, len) : 0;
+    footState.speed = damp(footState.speed, targetSpeed, 10, safeDt);
+
+    if (moving) {
+      // Camera-relative movement in XZ (camYaw = 0 looks down -Z)
+      const fwdX = -Math.sin(footState.camYaw);
+      const fwdZ = -Math.cos(footState.camYaw);
+      const rightX = Math.cos(footState.camYaw);
+      const rightZ = -Math.sin(footState.camYaw);
+      const dirX = rightX * ix + fwdX * (-iy);
+      const dirZ = rightZ * ix + fwdZ * (-iy);
+      const dirLen = Math.hypot(dirX, dirZ) || 1;
+      const nx = dirX / dirLen;
+      const nz = dirZ / dirLen;
+
+      const candX = footState.x + nx * footState.speed * safeDt;
+      const candZ = footState.z + nz * footState.speed * safeDt;
+      const [rx, rz] = resolveCircleSafe(candX, candZ, 0.36, null, footState.y);
+      footState.x = rx;
+      footState.z = rz;
+      footState.y = groundAtSafe(rx, rz, footState.y);
+
+      const targetYaw = Math.atan2(-nx, -nz);
+      footState.yaw += angleDelta(footState.yaw, targetYaw) * (1 - Math.exp(-12 * safeDt));
+    }
+
+    footGroup.position.set(footState.x, footState.y, footState.z);
+    footGroup.rotation.set(0, footState.yaw, 0);
+
+    if (footPed) {
+      if (footState.speed > 2.65) {
+        footPed.animator.update('run', elapsed, safeDt, clamp(footState.speed / 4.2, 0.75, 1.25));
+      } else if (footState.speed > 0.18) {
+        footPed.animator.update('walk', elapsed, safeDt, clamp(footState.speed / 1.65, 0.6, 1.25));
+      } else {
+        footPed.animator.update('stand', elapsed, safeDt, 1);
+      }
+    }
+
+    // Update proximity flags around the parked car
+    const pts = getDoorWorldPoints();
+    nearDriverDoor = Math.hypot(footState.x - pts.driverDoor.x, footState.z - pts.driverDoor.z) <= 2.15;
+    nearPassengerDoor = Math.hypot(footState.x - pts.passengerDoor.x, footState.z - pts.passengerDoor.z) <= 2.15;
+    nearHood = Math.hypot(footState.x - pts.hood.x, footState.z - pts.hood.z) <= 2.25;
+    nearTrunk = Math.hypot(footState.x - pts.trunk.x, footState.z - pts.trunk.z) <= 2.25;
+  };
+
   const actorsHandle: OpenWorldActorsHandle = {
     root,
     peopleCount: 0,
@@ -2936,6 +3257,7 @@ export async function createOpenWorldActors(options: {
       }
 
       if (mode === 'garage') {
+        footGroup.visible = false;
         return;
       }
 
@@ -2968,16 +3290,41 @@ export async function createOpenWorldActors(options: {
         return;
       }
 
-      updateCarPhysics(dt, elapsed, keys, touch);
+      // When on foot or in door transition, hold car safely still (neutral/parked) while still updating doors/audio/hood/trunk
+      if (playerMode === 'driving' || playerMode === 'passenger') {
+        const effectiveTouch =
+          playerMode === 'passenger'
+            ? { ...touch, throttle: 0, brake: true, handbrake: true, steer: 0, boost: false }
+            : touch;
+        updateCarPhysics(dt, elapsed, playerMode === 'passenger' ? {} : keys, effectiveTouch);
+      } else {
+        carState.speed = 0;
+        carState.velX = 0;
+        carState.velZ = 0;
+        activeVehicle?.updateAnimation(dt);
+        carAudioEngine.update({
+          ignition: carState.engineState,
+          rpm: carState.engineState === 'running' ? activeSpec.physics.idleRpm || 780 : 0,
+          throttle: 0,
+          speedKmh: 0,
+          slip: 0,
+          garageSoftMode: false,
+          inGear: false,
+          dt: Math.min(Math.max(dt, 0.004), 0.05),
+        });
+      }
+
+      updateOnFootAndTransitions(dt, elapsed, keys);
       updateCamera(dt, camera, touch);
     },
     setActiveCameraPose: (out, camera) => {
       if (currentMode === 'play') {
-        out.x = carState.x;
-        out.z = carState.z;
+        const onFootNow = playerMode === 'on_foot' || playerMode === 'exiting_driver' || playerMode === 'exiting_passenger' || playerMode === 'entering_driver' || playerMode === 'entering_passenger';
+        out.x = onFootNow ? footState.x : carState.x;
+        out.z = onFootNow ? footState.z : carState.z;
         out.camX = camera.position.x;
         out.camZ = camera.position.z;
-        out.yaw = carState.camYaw;
+        out.yaw = onFootNow ? footState.camYaw : carState.camYaw;
       }
     },
     setWorldState: (next) => {
@@ -3000,67 +3347,122 @@ export async function createOpenWorldActors(options: {
     setImpactCallback: (cb) => {
       onWorldImpact = cb;
     },
-    enterOrExitVehicle: () => {},
-    summonCarNearPlayer: () => {},
+    enterOrExitVehicle: () => {
+      const spdKmh = Math.abs(carState.speed) * 3.6;
+      if (playerMode === 'driving') {
+        if (spdKmh <= 1.5) {
+          startSingleDoorTransition('exiting_driver', 'driver', true);
+        }
+      } else if (playerMode === 'passenger') {
+        if (spdKmh <= 1.5) {
+          startSingleDoorTransition('exiting_passenger', 'passenger', true);
+        }
+      } else if (playerMode === 'on_foot' && nearDriverDoor) {
+        startSingleDoorTransition('entering_driver', 'driver', false);
+      }
+    },
+    enterPassengerSeat: () => {
+      if (playerMode === 'on_foot' && nearPassengerDoor) {
+        startSingleDoorTransition('entering_passenger', 'passenger', false);
+      }
+    },
+    setOnFootMove: (x, y, run) => {
+      footState.moveX = clamp(x, -1, 1);
+      footState.moveY = clamp(y, -1, 1);
+      footState.run = Boolean(run);
+    },
+    orbitOnFootCamera: (dx, dy) => {
+      footState.camYaw -= dx * 0.0055;
+      footState.camPitch = clamp(footState.camPitch + dy * 0.0042, 0.06, 0.72);
+    },
+    toggleHood: () => {
+      carState.hoodOpen = !carState.hoodOpen;
+      activeVehicle?.setHoodOpen(carState.hoodOpen);
+    },
+    toggleBoot: () => {
+      carState.bootOpen = !carState.bootOpen;
+      activeVehicle?.setBootOpen(carState.bootOpen);
+    },
+    summonCarNearPlayer: () => {
+      if (playerMode === 'on_foot') {
+        _ptWorld.set(footState.x - Math.sin(footState.yaw) * 3.4, 0, footState.z - Math.cos(footState.yaw) * 3.4);
+        teleportPlayer(_ptWorld.x, _ptWorld.z, footState.yaw);
+      }
+    },
     teleportPlayer,
     resetDriveCamera,
-    getPlayerStatus: () => ({
-      inVehicle: true,
-      nearVehicle: true,
-      vehicleLabel: `${activeSpec.brand} ${activeSpec.name}`,
-      vehicleHealth: carState.health,
-      engineState: carState.engineState,
-      capabilities: activeVehicle?.capabilities ?? {
-        ...activeSpec.capabilities,
-        hasSteerableFrontWheels: true,
-        hasLowBeamLights: true,
-        hasHighBeamLights: true,
-        hasTurnSignals: false,
-        hasHazardLights: false,
-        hasHorn: true,
-        hasHandbrake: true,
-        hasParkingBrake: true,
-        hasSportMode: true,
-        hasNitrous: true,
-        hasDrivetrainSwitch: false,
-        hasDoorLocks: true,
-        hasManualShifter: true,
-        hasCruiseControl: true,
-        hasTractionControl: true,
-        hasOpeningDoors: true,
-        hasOpeningHood: true,
-        hasOpeningTrunk: true,
-        hasSiren: false,
-        hasSpoilerWing: false,
-        hasActiveAeroWing: false,
-        hasConvertibleRoof: false,
-        hasFlyingWings: false,
-        hasBounceSuspension: false,
-        hasValvedExhaust: false,
-        hasOnePedalEv: false,
-        hasVtecBoost: false,
-        hasDriftMode: false,
-      },
-      speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
-      rpm: Math.round(carState.rpm),
-      throttle: clamp(carState.prevThrottleInput, 0, 1),
-      braking: carState.brakePressure > 0.08,
-      gearLabel: carState.gearLabel,
-      maxGears:
-        activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev'
-          ? 1
-          : clamp(cachedEffSpecs.upgrade.gearCount || activeSpec.physics.gears || 8, 5, 8),
-      isFlipped: carState.isFlipped,
-      wheelSteerRad: carState.wheelSteerRad,
-      x: carState.x,
-      y: carState.y,
-      z: carState.z,
-      yaw: carState.yaw,
-    }),
+    getPlayerStatus: () => {
+      const onFootNow = playerMode === 'on_foot' || playerMode === 'exiting_driver' || playerMode === 'exiting_passenger' || playerMode === 'entering_driver' || playerMode === 'entering_passenger';
+      return {
+        inVehicle: playerMode === 'driving' || playerMode === 'passenger',
+        nearVehicle: Math.hypot(footState.x - carState.x, footState.z - carState.z) <= 4.5,
+        playerMode,
+        nearDriverDoor,
+        nearPassengerDoor,
+        nearHood,
+        nearTrunk,
+        hoodOpen: carState.hoodOpen,
+        bootOpen: carState.bootOpen,
+        vehicleLabel: `${activeSpec.brand} ${activeSpec.name}`,
+        vehicleHealth: carState.health,
+        engineState: carState.engineState,
+        capabilities: activeVehicle?.capabilities ?? {
+          ...activeSpec.capabilities,
+          hasSteerableFrontWheels: true,
+          hasLowBeamLights: true,
+          hasHighBeamLights: true,
+          hasTurnSignals: false,
+          hasHazardLights: false,
+          hasHorn: true,
+          hasHandbrake: true,
+          hasParkingBrake: true,
+          hasSportMode: true,
+          hasNitrous: true,
+          hasDrivetrainSwitch: false,
+          hasDoorLocks: true,
+          hasManualShifter: true,
+          hasCruiseControl: true,
+          hasTractionControl: true,
+          hasOpeningDoors: true,
+          hasOpeningHood: true,
+          hasOpeningTrunk: true,
+          hasSiren: false,
+          hasSpoilerWing: false,
+          hasActiveAeroWing: false,
+          hasConvertibleRoof: false,
+          hasFlyingWings: false,
+          hasBounceSuspension: false,
+          hasValvedExhaust: false,
+          hasOnePedalEv: false,
+          hasVtecBoost: false,
+          hasDriftMode: false,
+        },
+        speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
+        rpm: Math.round(carState.rpm),
+        throttle: clamp(carState.prevThrottleInput, 0, 1),
+        braking: carState.brakePressure > 0.08,
+        gearLabel: carState.gearLabel,
+        maxGears:
+          activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev'
+            ? 1
+            : clamp(cachedEffSpecs.upgrade.gearCount || activeSpec.physics.gears || 8, 5, 8),
+        isFlipped: carState.isFlipped,
+        wheelSteerRad: carState.wheelSteerRad,
+        x: onFootNow ? footState.x : carState.x,
+        y: onFootNow ? footState.y : carState.y,
+        z: onFootNow ? footState.z : carState.z,
+        yaw: onFootNow ? footState.yaw : carState.yaw,
+      };
+    },
     getTrafficPositions: () => [],
     getParktronicDistances,
-    getFocusPoint: () => ({ x: carState.x, z: carState.z }),
+    getFocusPoint: () => {
+      const onFootNow = playerMode === 'on_foot' || playerMode === 'exiting_driver' || playerMode === 'exiting_passenger' || playerMode === 'entering_driver' || playerMode === 'entering_passenger';
+      return { x: onFootNow ? footState.x : carState.x, z: onFootNow ? footState.z : carState.z };
+    },
     dispose: () => {
+      actorsDisposed = true;
+      unsubProfile();
       domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

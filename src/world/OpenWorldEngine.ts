@@ -46,6 +46,7 @@ import {
 import {
   createOpenWorldActors,
   type OpenWorldActorsHandle,
+  type PlayerMode,
   type TouchControlInput,
   type TrafficDotInfo,
 } from './openWorldActors';
@@ -125,6 +126,13 @@ export interface WorldStats {
   activeZone: WorldZoneId;
   inVehicle: boolean;
   nearVehicle: boolean;
+  playerMode: PlayerMode;
+  nearDriverDoor: boolean;
+  nearPassengerDoor: boolean;
+  nearHood: boolean;
+  nearTrunk: boolean;
+  hoodOpen: boolean;
+  bootOpen: boolean;
   vehicleLabel: string;
   vehicleHealth: number;
   engineState: EngineIgnitionState;
@@ -1239,6 +1247,30 @@ export class OpenWorldEngine {
   public enterOrExitVehicle(): void {
     this.unlockAudioOnGesture();
     this.openWorldActors?.enterOrExitVehicle();
+    this.emitStats(true);
+  }
+
+  public enterPassengerSeat(): void {
+    this.unlockAudioOnGesture();
+    this.openWorldActors?.enterPassengerSeat();
+    this.emitStats(true);
+  }
+
+  public setOnFootMove(x: number, y: number, run: boolean): void {
+    this.openWorldActors?.setOnFootMove(x, y, run);
+  }
+
+  public orbitOnFootCamera(dx: number, dy: number): void {
+    this.openWorldActors?.orbitOnFootCamera(dx, dy);
+  }
+
+  public toggleHood(): void {
+    this.openWorldActors?.toggleHood();
+    this.emitStats(true);
+  }
+
+  public toggleBoot(): void {
+    this.openWorldActors?.toggleBoot();
     this.emitStats(true);
   }
 
@@ -4987,7 +5019,15 @@ export class OpenWorldEngine {
     const healthRounded = Math.round(pStatus?.vehicleHealth ?? 100);
     const maxGears = pStatus?.maxGears ?? getSelectedVehicleSpec().physics.gears;
     const isFlipped = Boolean(pStatus?.isFlipped);
-    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}`;
+    const pMode = pStatus?.playerMode ?? 'driving';
+    const nearDrv = Boolean(pStatus?.nearDriverDoor);
+    const nearPass = Boolean(pStatus?.nearPassengerDoor);
+    const nearHd = Boolean(pStatus?.nearHood);
+    const nearTrk = Boolean(pStatus?.nearTrunk);
+    const hoodOp = Boolean(pStatus?.hoodOpen);
+    const bootOp = Boolean(pStatus?.bootOpen);
+    const isStopped = (pStatus?.speedKmh ?? 0) <= 1.5;
+    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}`;
     if (!force && sig === this.lastStatsSig) {
       return;
     }
@@ -5009,6 +5049,13 @@ export class OpenWorldEngine {
       activeZone: this.activeZone,
       inVehicle: pStatus?.inVehicle ?? true,
       nearVehicle: pStatus?.nearVehicle ?? true,
+      playerMode: pMode,
+      nearDriverDoor: nearDrv,
+      nearPassengerDoor: nearPass,
+      nearHood: nearHd,
+      nearTrunk: nearTrk,
+      hoodOpen: hoodOp,
+      bootOpen: bootOp,
       vehicleLabel: pStatus?.vehicleLabel ?? 'BMW M2 CS (2026)',
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
       engineState,

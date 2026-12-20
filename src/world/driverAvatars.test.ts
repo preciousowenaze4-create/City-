@@ -311,3 +311,88 @@ test('computeCabinSeatSpec detects LHD BMW/Dodge and RHD Honda and keeps head be
   assert.equal(dodgeSeat.isRhd, false);
   assert.ok(dodgeSeat.hipPos.y + 0.79 * dodgeSeat.avatarScale < 1.45 * s);
 });
+
+test('driver hands never flip behind shoulder plane even under extreme rim target', () => {
+  const bip = buildSyntheticBip01Rig();
+  const wrapped = wrapPedForDriverRig(bip);
+  const rig = createAvatarRigController(wrapped);
+  const wheelCenter = new THREE.Vector3(0, rig.hipsHeightM + 0.30, 0.36);
+
+  rig.applySeatedDrive(0.85, 0.2, wheelCenter, 0.19, rig.hipsHeightM - 0.28, 0.52, false, {
+    gripLeftAvatar: new THREE.Vector3(0.35, rig.hipsHeightM + 0.32, -0.35), // deliberately behind torso
+    gripRightAvatar: new THREE.Vector3(-0.35, rig.hipsHeightM + 0.32, -0.35),
+    isRhd: false,
+  });
+
+  const lSh = new THREE.Vector3();
+  const rSh = new THREE.Vector3();
+  const lHand = new THREE.Vector3();
+  const rHand = new THREE.Vector3();
+  assert.ok(rig.getBoneModelPosition('LeftShoulder', lSh));
+  assert.ok(rig.getBoneModelPosition('RightShoulder', rSh));
+  assert.ok(rig.getBoneModelPosition('LeftHand', lHand));
+  assert.ok(rig.getBoneModelPosition('RightHand', rHand));
+  assert.ok(lHand.z > lSh.z + 0.08, `Left hand must stay in front of shoulder: ${lHand.z} vs ${lSh.z}`);
+  assert.ok(rHand.z > rSh.z + 0.08, `Right hand must stay in front of shoulder: ${rHand.z} vs ${rSh.z}`);
+});
+
+test('gear-shift reach moves cabin-side hand toward console shifter (right on LHD, left on RHD)', () => {
+  const bipL = buildSyntheticBip01Rig();
+  const rigL = createAvatarRigController(wrapPedForDriverRig(bipL));
+  const wheelCenter = new THREE.Vector3(0, rigL.hipsHeightM + 0.30, 0.36);
+  const rBase = new THREE.Vector3();
+  const rShift = new THREE.Vector3();
+  const lBase = new THREE.Vector3();
+  const lShift = new THREE.Vector3();
+
+  rigL.applySeatedDrive(0, 0.2, wheelCenter, 0.19, rigL.hipsHeightM - 0.28, 0.52, false, {
+    isRhd: false,
+    shiftProgress: 0,
+  });
+  rigL.getBoneModelPosition('RightHand', rBase);
+  rigL.getBoneModelPosition('LeftHand', lBase);
+
+  rigL.applySeatedDrive(0, 0.2, wheelCenter, 0.19, rigL.hipsHeightM - 0.28, 0.52, false, {
+    isRhd: false,
+    shiftProgress: 1,
+  });
+  rigL.getBoneModelPosition('RightHand', rShift);
+  rigL.getBoneModelPosition('LeftHand', lShift);
+  assert.ok(rShift.distanceTo(rBase) > 0.12, 'LHD right hand must reach for console shifter');
+  assert.ok(lShift.distanceTo(lBase) < 0.03, 'LHD left hand stays on steering rim');
+
+  // RHD: left hand shifts
+  rigL.applySeatedDrive(0, 0.2, wheelCenter, 0.19, rigL.hipsHeightM - 0.28, 0.52, false, {
+    isRhd: true,
+    shiftProgress: 0,
+  });
+  rigL.getBoneModelPosition('LeftHand', lBase);
+  rigL.getBoneModelPosition('RightHand', rBase);
+
+  rigL.applySeatedDrive(0, 0.2, wheelCenter, 0.19, rigL.hipsHeightM - 0.28, 0.52, false, {
+    isRhd: true,
+    shiftProgress: 1,
+  });
+  rigL.getBoneModelPosition('LeftHand', lShift);
+  rigL.getBoneModelPosition('RightHand', rShift);
+  assert.ok(lShift.distanceTo(lBase) > 0.12, 'RHD left hand must reach for console shifter');
+  assert.ok(rShift.distanceTo(rBase) < 0.03, 'RHD right hand stays on steering rim');
+});
+
+test('applySeatedPassenger rests hands naturally on lap and feet forward in footwell', () => {
+  const bip = buildSyntheticBip01Rig();
+  const rig = createAvatarRigController(wrapPedForDriverRig(bip));
+  const floorY = rig.hipsHeightM - 0.28;
+  rig.applySeatedPassenger(0.5, floorY, 0.52);
+
+  const lHand = new THREE.Vector3();
+  const rHand = new THREE.Vector3();
+  const lFoot = new THREE.Vector3();
+  assert.ok(rig.getBoneModelPosition('LeftHand', lHand));
+  assert.ok(rig.getBoneModelPosition('RightHand', rHand));
+  assert.ok(rig.getBoneModelPosition('LeftFoot', lFoot));
+  assert.ok(lHand.z > 0.14 && rHand.z > 0.14, 'Passenger hands rest forward over thighs/lap');
+  assert.ok(lHand.y < rig.hipsHeightM + 0.24 && rHand.y < rig.hipsHeightM + 0.24);
+  assert.ok(lFoot.z > 0.25 && lFoot.y >= floorY - 0.05);
+});
+

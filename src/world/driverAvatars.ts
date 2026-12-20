@@ -581,6 +581,10 @@ export interface SeatedDrivePoseOptions {
   isBraking?: boolean;
   /** Engine idle/rev micro-vibration 0..1 */
   revVibe?: number;
+  /** 0..1 bell-curve progress while cabin-side hand reaches down to shift gears */
+  shiftProgress?: number;
+  /** Optional target knob position in avatar model space */
+  shiftTargetAvatar?: THREE.Vector3 | null;
 }
 
 export interface AvatarRigController {
@@ -589,6 +593,18 @@ export interface AvatarRigController {
   hipsHeightM: number;
   armReachM: number;
   applyStandingIdle: (elapsed: number) => void;
+  applySeatedPassenger: (
+    elapsed: number,
+    floorYInAvatar: number,
+    footForwardMaxZ: number,
+    opts?: {
+      bounceY?: number;
+      torsoPitch?: number;
+      torsoRoll?: number;
+      headPitch?: number;
+      headRoll?: number;
+    },
+  ) => void;
   applySeatedDrive: (
     steerRad: number,
     elapsed: number,
@@ -949,7 +965,9 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
       _vPalmCur.normalize();
       _vPerp.normalize();
       _vCross.crossVectors(_vPalmCur, _vPerp);
-      const twist = Math.atan2(_vCross.dot(forwardDir), _vPalmCur.dot(_vPerp));
+      const rawTwist = Math.atan2(_vCross.dot(forwardDir), _vPalmCur.dot(_vPerp));
+      // Permanently clamp axial wrist twist so hands can NEVER flip backward
+      const twist = Math.max(-1.55, Math.min(1.55, rawTwist));
       _qTwist.setFromAxisAngle(forwardDir, twist);
       _qSwing.premultiply(_qTwist);
     }
@@ -1288,6 +1306,38 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
       if (rArm) getModelPos(rArm.bone, _vRootR);
       else _vRootR.set(-0.17, hipsHeightM + 0.43, 0.02);
 
+      // Permanently clamp steering rim targets strictly IN FRONT of shoulder plane
+      const minFrontZL = _vRootL.z + 0.14;
+      const minFrontZR = _vRootR.z + 0.14;
+      if (_vGripL.z < minFrontZL) _vGripL.z = minFrontZL;
+      if (_vGripR.z < minFrontZR) _vGripR.z = minFrontZR;
+      _vGripL.x = Math.max(-0.42, Math.min(0.46, _vGripL.x));
+      _vGripR.x = Math.max(-0.46, Math.min(0.42, _vGripR.x));
+
+      // Blend cabin-side hand onto the center console gear shifter during gear changes
+      const shiftAmt = Math.max(0, Math.min(1, opts?.shiftProgress ?? 0));
+      if (shiftAmt > 0.01) {
+        const shiftX = opts?.shiftTargetAvatar?.x ?? (isRhd ? 0.30 : -0.30);
+        const shiftY = opts?.shiftTargetAvatar?.y ?? hipsHeightM + 0.08;
+        const shiftZ = Math.max(
+          (isRhd ? _vRootL.z : _vRootR.z) + 0.22,
+          opts?.shiftTargetAvatar?.z ?? 0.29,
+        );
+        if (isRhd) {
+          _vGripL.set(
+            THREE.MathUtils.lerp(_vGripL.x, shiftX, shiftAmt),
+            THREE.MathUtils.lerp(_vGripL.y, shiftY, shiftAmt),
+            THREE.MathUtils.lerp(_vGripL.z, shiftZ, shiftAmt),
+          );
+        } else {
+          _vGripR.set(
+            THREE.MathUtils.lerp(_vGripR.x, shiftX, shiftAmt),
+            THREE.MathUtils.lerp(_vGripR.y, shiftY, shiftAmt),
+            THREE.MathUtils.lerp(_vGripR.z, shiftZ, shiftAmt),
+          );
+        }
+      }
+
       // Left hand
       _vDir1.subVectors(_vGripL, _vRootL);
       if (_vDir1.lengthSq() > 1e-6) _vDir1.normalize();
@@ -1306,6 +1356,7 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
         .addScaledVector(_vColFwd, -0.12)
         .normalize();
       _vWristL.copy(_vGripL).addScaledVector(_vHandFwdL, -lPalmOffset);
+      if (_vWristL.z < minFrontZL) _vWristL.z = minFrontZL;
 
       // Right hand
       _vDir1.subVectors(_vGripR, _vRootR);
@@ -1325,6 +1376,7 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
         .addScaledVector(_vColFwd, -0.12)
         .normalize();
       _vWristR.copy(_vGripR).addScaledVector(_vHandFwdR, -rPalmOffset);
+      if (_vWristR.z < minFrontZR) _vWristR.z = minFrontZR;
     };
 
     computeHandTargets();
@@ -1355,11 +1407,11 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
       computeHandTargets();
     }
 
-    // 5. Solve both arms via 2-bone IK with natural downward-outward elbows inside the cabin
+    // 5. Solve both arms via 2-bone IK with natural downward-outward-forward elbows inside the cabin
     _vPole.set(
       0.40 + Math.max(0, -steerNorm) * 0.06,
       hipsHeightM + 0.14 + Math.max(0, steerNorm) * 0.08 + bounceY * 0.5,
-      0.12,
+      Math.max(_vRootL.z + 0.10, 0.16),
     );
     solveLimb(lArm, lForeArm, _vWristL, _vPole, 0.14, 0.08);
     orientHandWithPalm(lHand, lHandRestPalm, _vHandFwdL, _vPalmDesL);
@@ -1367,14 +1419,29 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
     _vPole.set(
       -0.40 - Math.max(0, steerNorm) * 0.06,
       hipsHeightM + 0.14 + Math.max(0, -steerNorm) * 0.08 + bounceY * 0.5,
-      0.12,
+      Math.max(_vRootR.z + 0.10, 0.16),
     );
     solveLimb(rArm, rForeArm, _vWristR, _vPole, -0.14, -0.08);
     orientHandWithPalm(rHand, rHandRestPalm, _vHandFwdR, _vPalmDesR);
 
-    // 6. Firm inward finger wrap around the steering wheel rim
-    setFingerCurl(leftProx, leftDist, leftThumbs, 0.92, 1.08, 0.42);
-    setFingerCurl(rightProx, rightDist, rightThumbs, 0.92, 1.08, 0.42);
+    // 6. Firm inward finger wrap around the steering wheel rim (relaxed palm on shifter during gear change)
+    const shiftCup = Math.max(0, Math.min(1, opts?.shiftProgress ?? 0));
+    setFingerCurl(
+      leftProx,
+      leftDist,
+      leftThumbs,
+      isRhd ? THREE.MathUtils.lerp(0.92, 0.58, shiftCup) : 0.92,
+      isRhd ? THREE.MathUtils.lerp(1.08, 0.72, shiftCup) : 1.08,
+      0.42,
+    );
+    setFingerCurl(
+      rightProx,
+      rightDist,
+      rightThumbs,
+      !isRhd ? THREE.MathUtils.lerp(0.92, 0.58, shiftCup) : 0.92,
+      !isRhd ? THREE.MathUtils.lerp(1.08, 0.72, shiftCup) : 1.08,
+      0.42,
+    );
 
     // 7. Legs folded cleanly on seat cushion & feet on pedals behind firewall
     const maxFootZ = Math.min(0.60, Math.max(0.32, footForwardMaxZ));
@@ -1427,6 +1494,66 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
     return true;
   };
 
+  const applySeatedPassenger = (
+    elapsed: number,
+    floorYInAvatar: number,
+    footForwardMaxZ: number,
+    opts?: {
+      bounceY?: number;
+      torsoPitch?: number;
+      torsoRoll?: number;
+      headPitch?: number;
+      headRoll?: number;
+    },
+  ) => {
+    beginPoseSolve();
+    const breath = Math.sin(elapsed * 1.9);
+    const bounceY = opts?.bounceY ?? 0;
+    const p = opts?.torsoPitch ?? 0;
+    const r = opts?.torsoRoll ?? 0;
+
+    if (hips) {
+      hips.bone.position.set(0, hipsHeightM + bounceY, 0);
+      setBoneModelDelta(hips, _qDelta.setFromEuler(_eulerTmp.set(-0.04 + p * 0.2, 0, r * 0.2)));
+    }
+    setBoneModelDelta(spine, _qDelta.setFromEuler(_eulerTmp.set(-0.05 + p * 0.5 + breath * 0.01, 0, r * 0.5)));
+    setBoneModelDelta(spine1, _qDelta.setFromEuler(_eulerTmp.set(-0.04 + p * 0.8 + breath * 0.015, 0, r * 0.8)));
+    setBoneModelDelta(spine2, _qDelta.setFromEuler(_eulerTmp.set(-0.03 + p + breath * 0.018, 0, r)));
+    setBoneModelDelta(neck, _qDelta.setFromEuler(_eulerTmp.set(0, Math.sin(elapsed * 0.45) * 0.08, 0)));
+    setBoneModelDelta(head, _qDelta.setFromEuler(_eulerTmp.set(0.02 + (opts?.headPitch ?? 0), Math.sin(elapsed * 0.45) * 0.14, opts?.headRoll ?? 0)));
+
+    setBoneModelDelta(lShoulder, _qDelta.setFromEuler(_eulerTmp.set(0.03, -0.1, -0.06)));
+    setBoneModelDelta(rShoulder, _qDelta.setFromEuler(_eulerTmp.set(0.03, 0.1, 0.06)));
+
+    // Hands resting naturally on thighs/lap
+    _vTarget.set(0.16, hipsHeightM + 0.08 + bounceY, 0.28);
+    _vPole.set(0.32, hipsHeightM + 0.14, 0.08);
+    solveLimb(lArm, lForeArm, _vTarget, _vPole, 0.1, 0.05);
+    orientHandWithPalm(lHand, lHandRestPalm, _vDir1.set(-0.15, -0.35, 0.92).normalize(), _vPalmDesL.set(0, -1, 0.1).normalize());
+
+    _vTarget.set(-0.16, hipsHeightM + 0.08 + bounceY, 0.28);
+    _vPole.set(-0.32, hipsHeightM + 0.14, 0.08);
+    solveLimb(rArm, rForeArm, _vTarget, _vPole, -0.1, -0.05);
+    orientHandWithPalm(rHand, rHandRestPalm, _vDir1.set(0.15, -0.35, 0.92).normalize(), _vPalmDesR.set(0, -1, 0.1).normalize());
+
+    setFingerCurl(leftProx, leftDist, leftThumbs, 0.35, 0.45, 0.18);
+    setFingerCurl(rightProx, rightDist, rightThumbs, 0.35, 0.45, 0.18);
+
+    const maxFootZ = Math.min(0.58, Math.max(0.32, footForwardMaxZ));
+    const footY = Math.max(floorYInAvatar + 0.05, hipsHeightM - 0.34);
+    _vFootL.set(0.11, footY, maxFootZ - 0.02);
+    _vPole.set(0.15, hipsHeightM + 0.24, 0.56);
+    solveLimb(lUpLeg, lLeg, _vFootL, _vPole, 0, 0);
+    if (lFoot) setBoneModelDelta(lFoot, _qDelta.setFromEuler(_eulerTmp.set(-0.25, 0.06, 0)));
+
+    _vFootR.set(-0.11, footY, maxFootZ - 0.02);
+    _vPole.set(-0.15, hipsHeightM + 0.24, 0.56);
+    solveLimb(rUpLeg, rLeg, _vFootR, _vPole, 0, 0);
+    if (rFoot) setBoneModelDelta(rFoot, _qDelta.setFromEuler(_eulerTmp.set(-0.25, -0.06, 0)));
+
+    refreshSkeletons();
+  };
+
   // Start in natural standing idle immediately (never leaves a T-pose frame)
   applyStandingIdle(0);
 
@@ -1436,6 +1563,7 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
     hipsHeightM,
     armReachM,
     applyStandingIdle,
+    applySeatedPassenger,
     applySeatedDrive,
     getBoneModelPosition,
     getPalmModelPosition,
@@ -1574,6 +1702,8 @@ export interface DriverDynamicsState {
   airHeightM?: number;
   isReversing?: boolean;
   isFlipped?: boolean;
+  /** Current gear label (changes trigger the real gear-shift hand reach animation) */
+  gearLabel?: string;
   /** Live 9-o'clock (driver left) rim grip in chassisGroup local space */
   rimGripLeftChassis?: THREE.Vector3 | null;
   /** Live 3-o'clock (driver right) rim grip in chassisGroup local space */
@@ -1833,6 +1963,10 @@ export function createSeatedDriverMount(options: {
     );
   };
 
+  let lastGearLabel = '';
+  let shiftAnimTimer = 0;
+  const SHIFT_ANIM_DUR = 0.62;
+
   const applyCurrentPose = () => {
     if (!activeRig) return;
     group.position.set(
@@ -1862,6 +1996,10 @@ export function createSeatedDriverMount(options: {
     poseOpts.throttle = lastDyn.throttle ?? 0;
     poseOpts.isBraking = Boolean(lastDyn.isBraking);
     poseOpts.revVibe = motionSnap.revVibe;
+    poseOpts.shiftProgress =
+      shiftAnimTimer > 0
+        ? Math.sin((1 - shiftAnimTimer / SHIFT_ANIM_DUR) * Math.PI)
+        : 0;
 
     const floorYAvatar =
       activeRig.hipsHeightM - Math.max(0.18, 0.96 - seatSpec.floorYAvatar);
@@ -1951,11 +2089,21 @@ export function createSeatedDriverMount(options: {
         lastDyn.airHeightM = inputOrSteerRad.airHeightM;
         lastDyn.isReversing = inputOrSteerRad.isReversing;
         lastDyn.isFlipped = inputOrSteerRad.isFlipped;
+        if (inputOrSteerRad.gearLabel && inputOrSteerRad.gearLabel !== lastGearLabel) {
+          if (lastGearLabel !== '') {
+            shiftAnimTimer = SHIFT_ANIM_DUR;
+          }
+          lastGearLabel = inputOrSteerRad.gearLabel;
+        }
         if (inputOrSteerRad.rimGripLeftChassis && inputOrSteerRad.rimGripRightChassis) {
           lastGripLeftChassis.copy(inputOrSteerRad.rimGripLeftChassis);
           lastGripRightChassis.copy(inputOrSteerRad.rimGripRightChassis);
           hasLiveGrips = true;
         }
+      }
+      if (shiftAnimTimer > 0) {
+        const dtStep = typeof lastDyn.dt === 'number' && lastDyn.dt > 0 ? Math.min(lastDyn.dt, 0.05) : 0.016;
+        shiftAnimTimer = Math.max(0, shiftAnimTimer - dtStep);
       }
 
       const explicitDt = lastDyn.dt;

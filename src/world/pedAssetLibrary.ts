@@ -470,8 +470,10 @@ const _qProc = new THREE.Quaternion();
 const _vPelvis = new THREE.Vector3();
 const _eTmp = new THREE.Euler(0, 0, 0, 'XYZ');
 
+export type PedAnimState = 'walk' | 'run' | 'stand' | 'sit';
+
 export interface PedAnimator {
-  update: (state: 'walk' | 'stand', elapsedSec: number, dt: number) => void;
+  update: (state: PedAnimState, elapsedSec: number, dt: number, speedScale?: number) => void;
   getBoneBySanitizedName: (name: string) => THREE.Object3D | undefined;
   usingBinaryClips: boolean;
 }
@@ -518,7 +520,9 @@ export function createPedAnimator(
   const mappedBones: Array<THREE.Object3D | null> = [];
   const sampledQuats: THREE.Quaternion[] = [];
   let walkClip: PedClipMeta | null = null;
+  let runClip: PedClipMeta | null = null;
   let idleClip: PedClipMeta | null = null;
+  let sitClip: PedClipMeta | null = null;
 
   if (clipsBundle) {
     const { meta } = clipsBundle;
@@ -533,11 +537,20 @@ export function createPedAnimator(
       meta.clips[`${prefix}_walk_neutral_01`] ??
       meta.clips[`${prefix}_walk_stroll_01`] ??
       null;
+    runClip =
+      meta.clips[`${prefix}_run_neutral`] ??
+      meta.clips[`${prefix}_run_neutral_01`] ??
+      meta.clips[`${prefix}_run_fast_01`] ??
+      walkClip;
     idleClip =
       meta.clips[`${prefix}_idle_neutral_01`] ??
       meta.clips[`${prefix}_idle_breathe_01`] ??
       meta.clips[`${prefix}_idle_waiting_01`] ??
       null;
+    sitClip =
+      meta.clips[`${prefix}_sit_chair_idle_neutral_01`] ??
+      meta.clips[`${prefix}_sit_chair_idle_relaxed_01`] ??
+      idleClip;
   }
 
   const hasBinary = Boolean(clipsBundle && walkClip && idleClip && mappedBones.length > 0);
@@ -545,7 +558,7 @@ export function createPedAnimator(
   const hip0 = clipsBundle?.meta.hip0?.[gender] ?? pelvisRestY;
   const hipScale = hip0 > 0.2 ? pelvisRestY / hip0 : 1;
 
-  const applyProceduralFallback = (state: 'walk' | 'stand', t: number) => {
+  const applyProceduralFallback = (state: PedAnimState, t: number) => {
     const restoreBone = (b: THREE.Object3D | undefined) => {
       if (!b) return;
       const rq = restQuats.get(sanName(b.name));
@@ -592,11 +605,13 @@ export function createPedAnimator(
       rUpperArm.quaternion.multiply(_qProc);
     }
 
-    if (state === 'walk') {
-      const cycle = t * 5.2 + phaseOffset * 2.0;
-      const swing = Math.sin(cycle) * 0.42;
-      const kneeL = Math.max(0, -Math.cos(cycle)) * 0.55;
-      const kneeR = Math.max(0, Math.cos(cycle)) * 0.55;
+    if (state === 'walk' || state === 'run') {
+      const isRun = state === 'run';
+      const cycle = t * (isRun ? 9.4 : 5.2) + phaseOffset * 2.0;
+      const amp = isRun ? 0.68 : 0.42;
+      const swing = Math.sin(cycle) * amp;
+      const kneeL = Math.max(0, -Math.cos(cycle)) * (isRun ? 0.95 : 0.55);
+      const kneeR = Math.max(0, Math.cos(cycle)) * (isRun ? 0.95 : 0.55);
       if (lThigh) {
         _eTmp.set(0, 0, swing);
         lThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp));
@@ -614,20 +629,29 @@ export function createPedAnimator(
         rCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp));
       }
       if (lUpperArm) {
-        _eTmp.set(0, 0, -swing * 0.55);
+        _eTmp.set(0, 0, -swing * 0.65);
         lUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp));
       }
       if (rUpperArm) {
-        _eTmp.set(0, 0, swing * 0.55);
+        _eTmp.set(0, 0, swing * 0.65);
         rUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp));
       }
       if (pelvisBone) {
         const rp = restPos.get(sanName(pelvisBone.name));
         pelvisBone.position.set(
           rp?.x ?? 0,
-          pelvisRestY + Math.abs(Math.sin(cycle)) * 0.025,
+          pelvisRestY + Math.abs(Math.sin(cycle)) * (isRun ? 0.05 : 0.025),
           rp?.z ?? 0,
         );
+      }
+    } else if (state === 'sit') {
+      if (lThigh) lThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, 1.4)));
+      if (rThigh) rThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, 1.4)));
+      if (lCalf) lCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, -1.45)));
+      if (rCalf) rCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, -1.45)));
+      if (pelvisBone) {
+        const rp = restPos.get(sanName(pelvisBone.name));
+        pelvisBone.position.set(rp?.x ?? 0, pelvisRestY - 0.36, rp?.z ?? 0);
       }
     } else if (pelvisBone) {
       const rp = restPos.get(sanName(pelvisBone.name));
@@ -637,10 +661,22 @@ export function createPedAnimator(
 
   let blendTime = phaseOffset;
 
-  const update = (state: 'walk' | 'stand', elapsedSec: number, dt: number) => {
-    blendTime += Math.min(0.05, Math.max(0, dt));
+  const update = (
+    state: PedAnimState,
+    elapsedSec: number,
+    dt: number,
+    speedScale = 1,
+  ) => {
+    blendTime += Math.min(0.05, Math.max(0, dt)) * Math.max(0.2, Math.min(2.4, speedScale));
     if (hasBinary && clipsBundle && walkClip && idleClip) {
-      const activeClip = state === 'walk' ? walkClip : idleClip;
+      const activeClip =
+        state === 'run'
+          ? (runClip ?? walkClip)
+          : state === 'walk'
+            ? walkClip
+            : state === 'sit'
+              ? (sitClip ?? idleClip)
+              : idleClip;
       const ok = sampleBinaryClipFrame(
         clipsBundle.data,
         activeClip,
@@ -661,8 +697,7 @@ export function createPedAnimator(
         if (pelvisBone) {
           pelvisBone.position.set(0, _vPelvis.y * hipScale, 0);
         }
-        // Subtle standing spine breathing on top of stand/idle clip
-        if (state === 'stand') {
+        if (state === 'stand' || state === 'sit') {
           const b = Math.sin(elapsedSec * 1.85 + phaseOffset);
           _eTmp.set(b * 0.011, 0, b * 0.005);
           _qBreath.setFromEuler(_eTmp);

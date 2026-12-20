@@ -29,10 +29,22 @@ import {
   STEERING_WHEEL_BONE_REGEX,
   computeCabinSeatSpec,
   computeSteeringWheelSpinRad,
+  createAvatarRigController,
   createSeatedDriverMount,
+  getAvatarPresetById,
+  getDriverProfile,
   inspectSteeringWheelRig,
+  wrapPedForDriverRig,
+  type AvatarRigController,
+  type CabinSeatSpec,
   type DriverDynamicsState,
 } from './driverAvatars';
+import {
+  applyPedLod0AndMaterial,
+  loadPedGltfCached,
+  loadPedIndex,
+  loadPedMaterialCached,
+} from './pedAssetLibrary';
 
 export interface ExhaustPipeTip {
   x: number;
@@ -237,6 +249,12 @@ export interface ChassisDynamicsInput {
   throttle?: number;
   isBraking?: boolean;
   rpm01?: number;
+  gearLabel?: string;
+  speedKmh?: number;
+  leftSignal?: boolean;
+  rightSignal?: boolean;
+  handbrake?: boolean;
+  lowBeam?: boolean;
   dt?: number;
 }
 
@@ -282,6 +300,7 @@ export interface PlayerVehicleInstance {
     allowVfx: boolean;
   }) => void;
   setDoorsOpen: (open: boolean) => void;
+  setDoorOpen?: (side: 'left' | 'right', open: boolean) => void;
   setHoodOpen: (open: boolean) => void;
   setBootOpen: (open: boolean) => void;
   setAeroWingDeployed?: (deployed: boolean) => void;
@@ -293,6 +312,18 @@ export interface PlayerVehicleInstance {
   applyDynamics: (input: ChassisDynamicsInput) => void;
   updateAnimation: (dt: number) => void;
   setDriverVisible?: (visible: boolean) => void;
+  setPassengerVisible?: (visible: boolean) => void;
+  isRhd?: boolean;
+  getInteractionPointsLocal?: () => {
+    driverDoor: THREE.Vector3;
+    passengerDoor: THREE.Vector3;
+    hood: THREE.Vector3;
+    trunk: THREE.Vector3;
+  };
+  getSeatEyeLocal?: (seat: 'driver' | 'passenger') => {
+    eye: THREE.Vector3;
+    lookAt: THREE.Vector3;
+  };
   dispose: () => void;
 }
 
@@ -818,6 +849,8 @@ export interface ArticulatedDoorUnit {
   baseQuat: THREE.Quaternion;
   localAxis: THREE.Vector3;
   angleRad: number;
+  sideHint: -1 | 1;
+  isFront: boolean;
 }
 
 export interface RiggedVehicleParts {
@@ -1462,11 +1495,14 @@ export function rigVehicleWheelsAndParts(
       const dO = new THREE.Vector3(0, 0, 0).applyMatrix4(dInv);
       const dU = new THREE.Vector3(0, 1, 0).applyMatrix4(dInv);
       const localAxis = dU.sub(dO).normalize();
+      const isFront = !/rear|rl|rr/i.test(dd.pat.source);
       extraDoors.push({
         bone: doorObj,
         baseQuat: doorObj.quaternion.clone(),
         localAxis: localAxis.lengthSq() > 0.01 ? localAxis : new THREE.Vector3(0, 1, 0),
         angleRad: dd.openAngle,
+        sideHint: dd.sideHint,
+        isFront,
       });
     }
   }
@@ -4244,11 +4280,67 @@ export async function createPlayerVehicleInstance(
   let driverElapsed = 0;
   let driverUpdatedByDynamics = false;
 
+  let driverSeatSpec: CabinSeatSpec | null = null;
+  let driverBoxMin: THREE.Vector3 | null = null;
+  let driverBoxMax: THREE.Vector3 | null = null;
+  const passengerGroup = new THREE.Group();
+  passengerGroup.name = 'SeatedPassengerMount';
+  passengerGroup.rotation.y = Math.PI;
+  passengerGroup.visible = false;
+  let passengerRig: AvatarRigController | null = null;
+  let passengerClone: THREE.Object3D | null = null;
+  let passengerVisible = false;
+  let passengerLoading = false;
+  let vehicleDisposed = false;
+
+  const ensurePassengerLoaded = () => {
+    if (passengerRig || passengerLoading || !driverSeatSpec || remoteLightweight) return;
+    passengerLoading = true;
+    const seatSpec = driverSeatSpec;
+    const preset = getAvatarPresetById(getDriverProfile().avatarId);
+    void (async () => {
+      try {
+        const src = await loadPedIndex();
+        const resolvedId = src.byId.has(preset.id)
+          ? preset.id
+          : (src.malePool[0] ?? src.femalePool[0] ?? null);
+        if (!resolvedId || vehicleDisposed) return;
+        const [gltf, mat] = await Promise.all([
+          loadPedGltfCached(resolvedId, src.baseUrl),
+          loadPedMaterialCached(resolvedId, src.baseUrl),
+        ]);
+        if (vehicleDisposed) return;
+        const clone = SkeletonUtils.clone(gltf.scene);
+        applyPedLod0AndMaterial(clone, mat, false, false);
+        const wrapper = wrapPedForDriverRig(clone);
+        passengerGroup.add(wrapper);
+        passengerGroup.scale.setScalar(seatSpec.avatarScale);
+        passengerClone = wrapper;
+        passengerRig = createAvatarRigController(wrapper);
+        passengerGroup.position.set(
+          -seatSpec.hipPos.x,
+          seatSpec.hipPos.y - passengerRig.hipsHeightM * seatSpec.avatarScale,
+          seatSpec.hipPos.z,
+        );
+        const floorYAvatar =
+          passengerRig.hipsHeightM - Math.max(0.18, 0.96 - seatSpec.floorYAvatar);
+        passengerRig.applySeatedPassenger(driverElapsed, floorYAvatar, seatSpec.footForwardMaxZAvatar);
+        passengerGroup.visible = passengerVisible;
+      } catch (err) {
+        console.warn('[SeatedPassengerMount] Could not load passenger avatar:', err);
+      } finally {
+        passengerLoading = false;
+      }
+    })();
+  };
+
   if (!remoteLightweight) {
     root.updateMatrixWorld(true);
     const driverChassisBox = new THREE.Box3().setFromObject(model);
     const driverInvMat = chassisGroup.matrixWorld.clone().invert();
     driverChassisBox.applyMatrix4(driverInvMat);
+    driverBoxMin = driverChassisBox.min.clone();
+    driverBoxMax = driverChassisBox.max.clone();
     const driverCarUnitScale = appliedScale >= 50 ? appliedScale / 100 : appliedScale;
     swRigInfo = steeringWheelBone
       ? inspectSteeringWheelRig({
@@ -4258,7 +4350,7 @@ export async function createPlayerVehicleInstance(
           carUnitScale: driverCarUnitScale,
         })
       : null;
-    const driverSeatSpec = computeCabinSeatSpec({
+    driverSeatSpec = computeCabinSeatSpec({
       vehicleId: spec.id,
       carUnitScale: driverCarUnitScale,
       chassisMin: driverChassisBox.min,
@@ -4274,12 +4366,217 @@ export async function createPlayerVehicleInstance(
       seatSpec: driverSeatSpec,
       castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
     });
+    chassisGroup.add(passengerGroup);
     driverDynState.rimGripLeftChassis = swRigInfo ? _driverGripL : null;
     driverDynState.rimGripRightChassis = swRigInfo ? _driverGripR : null;
   }
 
-  let doorsTarget = 0;
-  let doorsCurrent = 0;
+  // Real animated interior upgrade for BMW M2 CS (brightened leather/trim, live curved iDrive 8.5 gauge cluster, M ambient glow, animated shifter & pedals)
+  const isBmwM2Interior =
+    !remoteLightweight && /bmw_m2/i.test(spec.id);
+  let bmwDashCanvas: HTMLCanvasElement | null = null;
+  let bmwDashCtx: CanvasRenderingContext2D | null = null;
+  let bmwDashTex: THREE.CanvasTexture | null = null;
+  let bmwDashGroup: THREE.Group | null = null;
+  let bmwDashLastDraw = -1;
+  let bmwShifterBone: THREE.Object3D | null = null;
+  let bmwShifterBaseQuat: THREE.Quaternion | null = null;
+  let bmwGasPedalBone: THREE.Object3D | null = null;
+  let bmwGasPedalBaseQuat: THREE.Quaternion | null = null;
+  let bmwBrakePedalBone: THREE.Object3D | null = null;
+  let bmwBrakePedalBaseQuat: THREE.Quaternion | null = null;
+  let bmwLastGear = 'P';
+  let bmwShiftPulse = 0;
+
+  if (isBmwM2Interior && driverSeatSpec) {
+    // 1. Gently brighten InteriorA so real leather seats, console, and doors read clearly inside the cabin
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const rawMat of mats) {
+        if (rawMat instanceof THREE.MeshStandardMaterial && /interior/i.test(rawMat.name || '')) {
+          rawMat.roughness = 0.62;
+          rawMat.metalness = 0.08;
+          rawMat.envMapIntensity = 0.92;
+          if (rawMat.color.r + rawMat.color.g + rawMat.color.b < 0.75) {
+            rawMat.color.setRGB(0.68, 0.70, 0.74);
+          }
+          rawMat.needsUpdate = true;
+        }
+      }
+    });
+
+    // 2. Rig real moving shifter & pedals from 2026_bmw_m2_cs.glb
+    bmwShifterBone = findNodeMatching(model, /^ShifterInterior_108$/i);
+    bmwShifterBaseQuat = bmwShifterBone?.quaternion.clone() ?? null;
+    bmwGasPedalBone = findNodeMatching(model, /^GasPedalInterior_99$/i);
+    bmwGasPedalBaseQuat = bmwGasPedalBone?.quaternion.clone() ?? null;
+    bmwBrakePedalBone = findNodeMatching(model, /^BrakePedalInterior_48$/i);
+    bmwBrakePedalBaseQuat = bmwBrakePedalBone?.quaternion.clone() ?? null;
+
+    // 3. Curved BMW iDrive 8.5 Digital Instrument + Infotainment Display directly behind the steering wheel
+    bmwDashCanvas = document.createElement('canvas');
+    bmwDashCanvas.width = 512;
+    bmwDashCanvas.height = 128;
+    bmwDashCtx = bmwDashCanvas.getContext('2d');
+    bmwDashTex = new THREE.CanvasTexture(bmwDashCanvas);
+    bmwDashTex.colorSpace = THREE.SRGBColorSpace;
+    bmwDashTex.anisotropy = 4;
+
+    const sIn = VEHICLE_WORLD_SCALE;
+    const screenW = 0.78 * sIn;
+    const screenH = 0.145 * sIn;
+    const screenGeo = new THREE.CylinderGeometry(1.75 * sIn, 1.75 * sIn, screenH, 20, 1, true, -screenW / (3.5 * sIn), screenW / (1.75 * sIn));
+    screenGeo.scale(1, 1, -1);
+    const screenMat = new THREE.MeshBasicMaterial({
+      map: bmwDashTex,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const screenMesh = new THREE.Mesh(screenGeo, screenMat);
+    screenMesh.position.set(0, 0, 1.75 * sIn);
+
+    // Subtle M tri-color ambient light strips flanking the lower dash
+    const ambientGroup = new THREE.Group();
+    const mColors = [0x00a3e0, 0x1e40af, 0xe01b24];
+    for (let i = 0; i < 3; i++) {
+      const stripGeo = new THREE.BoxGeometry(0.11 * sIn, 0.009 * sIn, 0.012 * sIn);
+      const stripMat = new THREE.MeshBasicMaterial({
+        color: mColors[i],
+        toneMapped: false,
+      });
+      const strip = new THREE.Mesh(stripGeo, stripMat);
+      strip.position.set((0.18 + i * 0.112) * sIn, -screenH * 0.62, 0.04 * sIn);
+      ambientGroup.add(strip);
+    }
+
+    bmwDashGroup = new THREE.Group();
+    bmwDashGroup.name = 'BmwIdrive85CurvedDisplay';
+    bmwDashGroup.add(screenMesh);
+    bmwDashGroup.add(ambientGroup);
+    // Position squarely in front of the driver's wheel (spanning right toward center console)
+    bmwDashGroup.position.set(
+      driverSeatSpec.wheelCenter.x + 0.23 * sIn,
+      driverSeatSpec.wheelCenter.y + 0.115 * sIn,
+      driverSeatSpec.wheelCenter.z - 0.19 * sIn,
+    );
+    bmwDashGroup.rotation.x = -0.10;
+    chassisGroup.add(bmwDashGroup);
+  }
+
+  const drawBmwIdriveDash = (
+    speedKmh: number,
+    rpm01: number,
+    gearLabel: string,
+    throttle01: number,
+    braking: boolean,
+    leftSignal: boolean,
+    rightSignal: boolean,
+    lowBeam: boolean,
+    handbrake: boolean,
+  ) => {
+    if (!bmwDashCtx || !bmwDashTex || !bmwDashCanvas) return;
+    const ctx = bmwDashCtx;
+    const w = bmwDashCanvas.width;
+    const h = bmwDashCanvas.height;
+
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle M tri-color header accent
+    ctx.fillStyle = '#00a3e0';
+    ctx.fillRect(0, 0, 120, 4);
+    ctx.fillStyle = '#1e40af';
+    ctx.fillRect(120, 0, 80, 4);
+    ctx.fillStyle = '#e01b24';
+    ctx.fillRect(200, 0, 100, 4);
+
+    // Left cluster: speed & RPM curved bars
+    const clampedRpm = Math.max(0, Math.min(1, rpm01));
+    const rpmGrad = ctx.createLinearGradient(16, 0, 240, 0);
+    rpmGrad.addColorStop(0, '#38bdf8');
+    rpmGrad.addColorStop(0.65, '#facc15');
+    rpmGrad.addColorStop(1, '#ef4444');
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(18, 22, 220, 10);
+    ctx.fillStyle = rpmGrad;
+    ctx.fillRect(18, 22, 220 * clampedRpm, 10);
+
+    // Shift lights
+    for (let i = 0; i < 8; i++) {
+      const active = clampedRpm > 0.55 + i * 0.055;
+      ctx.fillStyle = active ? (i < 4 ? '#22c55e' : i < 6 ? '#facc15' : '#ef4444') : 'rgba(255,255,255,0.12)';
+      ctx.fillRect(18 + i * 16, 10, 12, 6);
+    }
+
+    // Turn signals
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillStyle = leftSignal ? '#22c55e' : 'rgba(255,255,255,0.15)';
+    ctx.fillText('◀', 155, 18);
+    ctx.fillStyle = rightSignal ? '#22c55e' : 'rgba(255,255,255,0.15)';
+    ctx.fillText('▶', 218, 18);
+    if (lowBeam) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(182, 9, 14, 7);
+    }
+
+    // Speed readout
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 54px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(Math.round(speedKmh)).padStart(3, '0'), 18, 92);
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('KM/H', 20, 112);
+
+    // Gear badge
+    ctx.fillStyle = handbrake ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(156, 48, 66, 48);
+    ctx.fillStyle = '#020617';
+    ctx.font = 'bold 34px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(gearLabel || 'D', 189, 84);
+
+    // Divider
+    ctx.fillStyle = 'rgba(148,163,184,0.35)';
+    ctx.fillRect(256, 10, 2, h - 20);
+
+    // Right iDrive 8.5 M Live Telemetry card
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#00a3e0';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.fillText('M2 CS · M SPORT LIVE', 274, 28);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('THROTTLE', 274, 58);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(344, 48, 148, 12);
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(344, 48, 148 * Math.max(0, Math.min(1, throttle01)), 12);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText('BRAKE', 274, 84);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(344, 74, 148, 12);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(344, 74, braking ? 148 : 0, 12);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText(`S58 · ${Math.round(clampedRpm * 7200)} RPM`, 274, 110);
+
+    bmwDashTex.needsUpdate = true;
+  };
+  if (isBmwM2Interior) {
+    drawBmwIdriveDash(0, 0.11, 'P', 0, false, false, false, false, true);
+  }
+
+  let doorLeftTarget = 0;
+  let doorLeftCurrent = 0;
+  let doorRightTarget = 0;
+  let doorRightCurrent = 0;
   let hoodTarget = 0;
   let hoodCurrent = 0;
   let bootTarget = 0;
@@ -4770,11 +5067,59 @@ export async function createPlayerVehicleInstance(
       driverDynState.isBraking = input.isBraking;
       driverDynState.idleVibration = idleVibration;
       driverDynState.rpm01 = input.rpm01;
+      driverDynState.gearLabel = input.gearLabel;
       driverDynState.airHeightM = airHeightM;
       driverDynState.isReversing = Boolean(input.isReversing);
       driverDynState.isFlipped = isFlipped;
       driverMount.update(driverDynState);
       driverUpdatedByDynamics = true;
+    }
+
+    if (passengerRig && passengerVisible && driverSeatSpec) {
+      const floorYAvatar =
+        passengerRig.hipsHeightM - Math.max(0.18, 0.96 - driverSeatSpec.floorYAvatar);
+      passengerRig.applySeatedPassenger(driverElapsed, floorYAvatar, driverSeatSpec.footForwardMaxZAvatar);
+    }
+
+    // Real animated BMW M2 CS interior (shifter tilt/pulse, gas/brake pedal press, live curved iDrive 8.5 gauge cluster)
+    if (isBmwM2Interior) {
+      const safeDtIn = Math.min(Math.max(input.dt ?? 0.016, 0), 0.05);
+      const gearStr = input.gearLabel ?? bmwLastGear;
+      if (gearStr !== bmwLastGear) {
+        bmwLastGear = gearStr;
+        bmwShiftPulse = 1.0;
+      } else if (bmwShiftPulse > 0) {
+        bmwShiftPulse = Math.max(0, bmwShiftPulse - safeDtIn * 2.8);
+      }
+      if (bmwShifterBone && bmwShifterBaseQuat) {
+        const gearTilt =
+          gearStr === 'R' ? -0.16 : gearStr === 'P' ? -0.22 : gearStr === 'N' ? 0 : 0.14;
+        const pulseTilt = Math.sin(bmwShiftPulse * Math.PI) * 0.18;
+        _qDelta.setFromAxisAngle(_axisX, gearTilt + pulseTilt);
+        bmwShifterBone.quaternion.copy(bmwShifterBaseQuat).multiply(_qDelta);
+      }
+      if (bmwGasPedalBone && bmwGasPedalBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisX, Math.max(0, Math.min(1, input.throttle ?? 0)) * 0.28);
+        bmwGasPedalBone.quaternion.copy(bmwGasPedalBaseQuat).multiply(_qDelta);
+      }
+      if (bmwBrakePedalBone && bmwBrakePedalBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisX, input.isBraking ? 0.24 : 0);
+        bmwBrakePedalBone.quaternion.copy(bmwBrakePedalBaseQuat).multiply(_qDelta);
+      }
+      if (driverElapsed - bmwDashLastDraw >= 0.065 || bmwDashLastDraw < 0) {
+        bmwDashLastDraw = driverElapsed;
+        drawBmwIdriveDash(
+          input.speedKmh ?? Math.abs(input.speedMs ?? 0) * 3.6,
+          input.rpm01 ?? 0.11,
+          gearStr,
+          input.throttle ?? 0,
+          Boolean(input.isBraking),
+          Boolean(input.leftSignal),
+          Boolean(input.rightSignal),
+          Boolean(input.lowBeam),
+          Boolean(input.handbrake),
+        );
+      }
     }
 
     // 3. All 4 wheels: steering, real-time camber/offset, ground-planted shock travel, axle spin & brake discs
@@ -4934,7 +5279,18 @@ export async function createPlayerVehicleInstance(
     setExhaustFx,
     setRenderOptions,
     setDoorsOpen: (open: boolean) => {
-      doorsTarget = open ? 1 : 0;
+      doorLeftTarget = open ? 1 : 0;
+      doorRightTarget = open ? 1 : 0;
+      if (usesNativeDoorClips) {
+        playOneShot(doorOpenClip, doorCloseClip, open);
+      }
+    },
+    setDoorOpen: (side: 'left' | 'right', open: boolean) => {
+      if (side === 'left') {
+        doorLeftTarget = open ? 1 : 0;
+      } else {
+        doorRightTarget = open ? 1 : 0;
+      }
       if (usesNativeDoorClips) {
         playOneShot(doorOpenClip, doorCloseClip, open);
       }
@@ -4983,6 +5339,47 @@ export async function createPlayerVehicleInstance(
     setDriverVisible: (visible: boolean) => {
       driverMount?.setVisible(visible);
     },
+    setPassengerVisible: (visible: boolean) => {
+      passengerVisible = visible;
+      if (visible) {
+        ensurePassengerLoaded();
+      }
+      passengerGroup.visible = visible && Boolean(passengerRig);
+    },
+    isRhd: driverSeatSpec?.isRhd ?? false,
+    getInteractionPointsLocal: () => {
+      const sLoc = VEHICLE_WORLD_SCALE;
+      const halfW = Math.max(0.95 * sLoc, trackWidth * 0.62);
+      const minZ = driverBoxMin ? driverBoxMin.z : -2.2 * sLoc;
+      const maxZ = driverBoxMax ? driverBoxMax.z : 2.2 * sLoc;
+      const doorZ = driverSeatSpec ? driverSeatSpec.hipPos.z - 0.1 * sLoc : 0;
+      const isRhd = driverSeatSpec?.isRhd ?? false;
+      const driverSideX = (isRhd ? 1 : -1) * (halfW + 0.55);
+      const passSideX = -driverSideX;
+      return {
+        driverDoor: new THREE.Vector3(driverSideX, 0, doorZ),
+        passengerDoor: new THREE.Vector3(passSideX, 0, doorZ),
+        hood: new THREE.Vector3(0, 0, minZ - 0.45),
+        trunk: new THREE.Vector3(0, 0, maxZ + 0.45),
+      };
+    },
+    getSeatEyeLocal: (seat: 'driver' | 'passenger') => {
+      const sLoc = VEHICLE_WORLD_SCALE;
+      if (!driverSeatSpec) {
+        const sx = (seat === 'driver' ? -0.36 : 0.36) * sLoc;
+        return {
+          eye: new THREE.Vector3(sx, 1.24, 0.12),
+          lookAt: new THREE.Vector3(sx * 0.65, 1.08, -14),
+        };
+      }
+      const seatX = seat === 'driver' ? driverSeatSpec.hipPos.x : -driverSeatSpec.hipPos.x;
+      const eyeY = driverSeatSpec.hipPos.y + 0.63 * driverSeatSpec.avatarScale;
+      const eyeZ = driverSeatSpec.hipPos.z + 0.05 * sLoc;
+      return {
+        eye: new THREE.Vector3(seatX, eyeY, eyeZ),
+        lookAt: new THREE.Vector3(seatX * 0.72, eyeY - 0.18, eyeZ - 14),
+      };
+    },
     updateAnimation: (dt: number) => {
       mixer.update(dt);
       const safeDt = Math.min(Math.max(dt, 0), 0.05);
@@ -4994,7 +5391,8 @@ export async function createPlayerVehicleInstance(
       }
       driverUpdatedByDynamics = false;
       const alpha = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
-      doorsCurrent += (doorsTarget - doorsCurrent) * alpha;
+      doorLeftCurrent += (doorLeftTarget - doorLeftCurrent) * alpha;
+      doorRightCurrent += (doorRightTarget - doorRightCurrent) * alpha;
       hoodCurrent += (hoodTarget - hoodCurrent) * alpha;
       bootCurrent += (bootTarget - bootCurrent) * alpha;
       wingCurrent += (wingTarget - wingCurrent) * alpha;
@@ -5002,16 +5400,17 @@ export async function createPlayerVehicleInstance(
 
       if (!usesNativeDoorClips) {
         if (doorLeftBone && doorLeftBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisY, doorsCurrent * 1.02);
+          _qDelta.setFromAxisAngle(_axisY, doorLeftCurrent * 1.02);
           doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
         }
         if (doorRightBone && doorRightBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisY, -doorsCurrent * 1.02);
+          _qDelta.setFromAxisAngle(_axisY, -doorRightCurrent * 1.02);
           doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
         }
         for (let i = 0; i < extraDoors.length; i++) {
           const ed = extraDoors[i];
-          _qDelta.setFromAxisAngle(ed.localAxis, doorsCurrent * ed.angleRad);
+          const cur = ed.sideHint < 0 ? doorLeftCurrent : doorRightCurrent;
+          _qDelta.setFromAxisAngle(ed.localAxis, cur * ed.angleRad);
           ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
         }
       }
@@ -5035,7 +5434,28 @@ export async function createPlayerVehicleInstance(
       }
     },
     dispose: () => {
+      vehicleDisposed = true;
       driverMount?.dispose();
+      if (passengerClone) {
+        passengerGroup.remove(passengerClone);
+        passengerClone = null;
+        passengerRig = null;
+      }
+      if (bmwDashTex) {
+        bmwDashTex.dispose();
+        bmwDashTex = null;
+      }
+      if (bmwDashGroup) {
+        bmwDashGroup.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.geometry?.dispose();
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) m?.dispose();
+          }
+        });
+        bmwDashGroup = null;
+      }
       mixer.stopAllAction();
       tuningController.dispose();
       aoGeo.dispose();
