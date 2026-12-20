@@ -800,8 +800,9 @@ export class CarAudioEngine {
   }
 
   private getSuperchargerClipUrl(): string | null {
+    // User's pure 2015 Dodge recording plays clean with zero separate overlay clip fighting it
+    if (this.profile === 'dodge_demon_hemi_v8') return null;
     if (this.clips.supercharger) return this.clips.supercharger;
-    if (this.getSuperchargerAggression() > 0) return DODGE_SUPERCHARGER_CLIP_URL;
     return null;
   }
 
@@ -1996,6 +1997,7 @@ export class CarAudioEngine {
     this.mountLoopVoices();
 
     const isEv = this.profile === 'polestar_4_ev';
+    const isDodgeDemon = this.profile === 'dodge_demon_hemi_v8';
     const absSpeedKmh = Math.max(0, Math.abs(speedKmh));
 
     if (ignition === 'cranking') {
@@ -2009,14 +2011,15 @@ export class CarAudioEngine {
         }
         return;
       }
-      // Let start.wav's cranking phase play cleanly and softly pre-warm idle near catch
+      // Let start.wav's real crank & catch phase play cleanly before softly pre-warming built-in idle
       const crankElapsed =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
-      if (this.startSource && crankElapsed < 0.36) {
+      const preWarmStart = isDodgeDemon ? 1.20 : 0.36;
+      if (this.startSource && crankElapsed < preWarmStart) {
         this.silenceEngineLoopsOnly(0.012);
       } else if (this.voiceSet?.idle) {
-        const preWarm = clampNumber((crankElapsed - 0.36) / 0.20, 0, 1);
-        this.applyVoiceTarget(this.voiceSet.idle, preWarm * 0.55, 0.96, now, 0.03);
+        const preWarm = clampNumber((crankElapsed - preWarmStart) / 0.24, 0, 1);
+        this.applyVoiceTarget(this.voiceSet.idle, preWarm * (isDodgeDemon ? 0.90 : 0.55), isDodgeDemon ? 1.0 : 0.96, now, 0.03);
       }
       return;
     }
@@ -2031,11 +2034,13 @@ export class CarAudioEngine {
     const elapsedStart =
       this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
 
-    // Aligned startup handoff (crank 0.36s + catch flare 0.42s = 0.78s total):
-    // Track live flare RPM cleanly into idle, and hand off to full throttle revving instantly with zero lag.
+    // Seamless startup handoff:
+    // For the user's real Dodge recording (1.60s key-on -> bark -> built-in idle), let the full
+    // start play cleanly and crossfade right into its matching 112 Hz idle at 1.20-1.48s.
+    // Pressing the gas pedal at any moment cuts start.wav short cleanly into live RPM revving.
     if (!this.startupComplete) {
       const earlyHandoff = isEv ? absSpeedKmh > 1.2 : loadInput >= 0.03;
-      const handoffSec = isEv ? 0.65 : 0.78;
+      const handoffSec = isDodgeDemon ? 1.48 : isEv ? 0.65 : 0.78;
       if (
         earlyHandoff ||
         elapsedStart >= handoffSec ||
@@ -2043,10 +2048,12 @@ export class CarAudioEngine {
       ) {
         this.startupComplete = true;
         if (earlyHandoff && this.startGain) {
-          this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.055);
+          this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.045);
         }
       } else {
-        const idleFade = Math.sin(clampNumber((elapsedStart - 0.24) / 0.54, 0, 1) * 0.5 * Math.PI);
+        const fadeStart = isDodgeDemon ? 1.20 : 0.24;
+        const fadeDur = isDodgeDemon ? 0.28 : 0.54;
+        const idleFade = Math.sin(clampNumber((elapsedStart - fadeStart) / fadeDur, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
           if (isEv) {
             this.applyVoiceTarget(
@@ -2055,6 +2062,15 @@ export class CarAudioEngine {
               1.0,
               now,
               0.08,
+            );
+          } else if (isDodgeDemon) {
+            // Keep start.wav pure until its own built-in idle tail arrives, then flow seamlessly at 1.0x
+            this.applyVoiceTarget(
+              this.voiceSet.idle,
+              idleFade * 0.96,
+              1.0,
+              now,
+              0.035,
             );
           } else {
             // Settle cleanly into steady 1.0x idle pitch with zero synthetic up/down pitch bend
@@ -2083,7 +2099,7 @@ export class CarAudioEngine {
     const safeDt = clampNumber(dt, 0.004, 0.05);
     const baseIdle = Math.max(500, this.idleRpm);
     const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
-    const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 16.0 : 13.0;
+    const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 16.0 : 14.5;
     this.smoothedLoad +=
       (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
 
@@ -2100,9 +2116,8 @@ export class CarAudioEngine {
       : 1.0;
     const voiceTau = isEv ? 0.055 : 0.025;
 
-    // Multi-band real engine sweep across all recorded RPM stems (including Dodge SRT Hellcat/Demon,
-    // BMW M2 CS, Honda Civic Type R) with smooth warm lowpass settle on pedal release.
-    const isDodgeDemon = this.profile === 'dodge_demon_hemi_v8';
+    // Multi-band real engine sweep across all recorded RPM stems (pure user Dodge recording,
+    // BMW M2 CS, Honda Civic Type R) with smooth real-time settle on pedal release.
     if (this.voiceSet.on.length === 0) {
       this.applyVoiceTarget(this.voiceSet.idle, 0.96 * evIdleScale, 1.0, now, 0.035);
     } else {
@@ -2125,11 +2140,11 @@ export class CarAudioEngine {
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const loadPresence =
-        0.44 +
-        this.smoothedLoad * 0.58 +
+        0.38 +
+        this.smoothedLoad * 0.64 +
         (inGear ? 0.03 : 0) +
         (sportMode ? 0.04 : 0);
-      const drivePresence = driveWeight * clampNumber(loadPresence, 0.42, 1.06) * evDriveScale;
+      const drivePresence = driveWeight * clampNumber(loadPresence, 0.36, 1.06) * evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const band = this.voiceSet.on[i];

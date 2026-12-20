@@ -1070,10 +1070,11 @@ export interface EngineSoundPackMeta {
 }
 
 /**
- * Recorded vehicle audio provenance (Dodge SRT Hellcat/Demon, BMW M2 CS, Honda Civic Type R, etc.)
+ * Recorded vehicle audio provenance (Dodge V8, BMW M2 CS, Honda Civic Type R, etc.)
  * is documented in /public/audio/vehicles/CREDITS.md and /public/audio/vehicles/manifest.json.
- * The Dodge Challenger SRT Demon / Hellcat 6.2L SC HEMI V8 stems & supercharger whine come from
- * real recordings sourced on GitHub (https://github.com/sathyaram/exhaustnotes, public/sounds/hellcat.m4a).
+ * The Dodge Challenger SRT Demon pack uses the user-provided real 2015 Dodge recording
+ * (u_logan-2015-dodgemp3-452473-cut.mp3) exclusively — start, idle, RPM sweep, limiter, and pop —
+ * with no extra supercharger overlay clip layered on top.
  */
 export const DODGE_SUPERCHARGER_CLIP_URL = '/audio/vehicles/dodge_challenger_srt_demon/supercharger.wav';
 
@@ -1186,8 +1187,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   },
   dodge_demon_hemi_v8: {
     id: 'dodge_demon_hemi_v8',
-    label: 'Dodge Challenger SRT Demon (6.2L SC HEMI V8)',
-    shortDesc: 'Real 6.2L Supercharged HEMI V8 Roar & Twin-Screw Blower Whine',
+    label: 'Dodge Challenger SRT Demon (Real 2015 Dodge Recording)',
+    shortDesc: 'Pure Real 2015 Dodge V8 Cold-Start, Idle & Full RPM Sweep',
     idleRpm: 680,
     redlineRpm: 6500,
     clips: makeClipSet(
@@ -1201,7 +1202,6 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offLow: 1600,
         offHigh: 4600,
       },
-      DODGE_SUPERCHARGER_CLIP_URL,
     ),
   },
   american_v8_muscle: {

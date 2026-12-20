@@ -118,31 +118,10 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
     ];
 
     if (profile === 'dodge_demon_hemi_v8') {
-      assert.ok(
-        clips.supercharger && clips.supercharger.includes('/dodge_challenger_srt_demon/'),
-        `${profile} must expose real Dodge supercharger.wav clip`,
-      );
-      // Verify Dodge supercharger is deep mechanical twin-screw rotor roar (majority of energy below 1500 Hz, not a shrill whistle)
-      const scWav = readWav(clips.supercharger);
-      const fftN = 4096;
-      const slice = scWav.samples.subarray(0, Math.min(fftN, scWav.samples.length));
-      let lowBandEnergy = 0;
-      let highWhistleEnergy = 0;
-      for (let binHz = 200; binHz <= 3200; binHz += 40) {
-        let re = 0;
-        let im = 0;
-        const w = (2 * Math.PI * binHz) / scWav.sr;
-        for (let i = 0; i < slice.length; i++) {
-          re += slice[i] * Math.cos(w * i);
-          im -= slice[i] * Math.sin(w * i);
-        }
-        const mag2 = re * re + im * im;
-        if (binHz < 1500) lowBandEnergy += mag2;
-        else highWhistleEnergy += mag2;
-      }
-      assert.ok(
-        lowBandEnergy > highWhistleEnergy * 1.6,
-        `Dodge supercharger must have deep mechanical body (<1.5kHz=${lowBandEnergy.toFixed(1)}) stronger than high whistle (${highWhistleEnergy.toFixed(1)})`,
+      assert.equal(
+        clips.supercharger,
+        undefined,
+        `${profile} must play the user's pure 2015 Dodge recording with zero extra supercharger overlay clip`,
       );
     }
 
@@ -285,7 +264,7 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
   assert.equal(v6Profile, 'modern_gt_v6');
 });
 
-test('Dodge SRT Demon/Hellcat real GitHub stems match manifest checksums, climb strictly in pitch, keep distinct limiter, and dump supercharger on lift-off', () => {
+test('Dodge SRT Demon pure user 2015 Dodge recording matches manifest checksums, climbs strictly above idle, keeps distinct limiter, and hands off start cleanly', () => {
   const vehiclesDir = path.resolve(process.cwd(), 'public/audio/vehicles');
   const demonDir = path.join(vehiclesDir, 'dodge_challenger_srt_demon');
   const creditsPath = path.join(vehiclesDir, 'CREDITS.md');
@@ -296,8 +275,8 @@ test('Dodge SRT Demon/Hellcat real GitHub stems match manifest checksums, climb 
 
   const credits = fs.readFileSync(creditsPath, 'utf8');
   assert.ok(
-    credits.includes('https://github.com/sathyaram/exhaustnotes'),
-    'CREDITS.md must cite real GitHub Dodge Hellcat recording repo',
+    credits.includes('u_logan-2015-dodgemp3-452473-cut.mp3'),
+    'CREDITS.md must cite the user-provided 2015 Dodge recording',
   );
   assert.ok(credits.includes('bmw_m2_cs'), 'CREDITS.md must document BMW M2 CS provenance');
   assert.ok(credits.includes('honda_civic_type_r'), 'CREDITS.md must document Honda Civic Type R provenance');
@@ -305,10 +284,25 @@ test('Dodge SRT Demon/Hellcat real GitHub stems match manifest checksums, climb 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const demonPack = manifest.packs.dodge_challenger_srt_demon;
   assert.ok(demonPack, 'manifest.json must list dodge_challenger_srt_demon');
-  assert.equal(demonPack.repository, 'https://github.com/sathyaram/exhaustnotes');
+  assert.ok(
+    demonPack.sourceFile && demonPack.sourceFile.includes('u_logan-2015-dodgemp3-452473-cut.mp3'),
+    'manifest.json must point to the user-provided 2015 Dodge recording',
+  );
+
+  // Confirm old separate supercharger overlay file is removed
+  assert.equal(
+    fs.existsSync(path.join(demonDir, 'supercharger.wav')),
+    false,
+    'Old separate supercharger.wav must be removed so Dodge plays pure user recording',
+  );
+
+  const idleMeta = demonPack.files['idle.wav'];
+  assert.ok(idleMeta, 'Manifest missing metadata for idle.wav');
+  const idleSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'idle.wav'))).digest('hex');
+  assert.equal(idleSha, idleMeta.sha256, 'SHA-256 mismatch for idle.wav');
 
   const onStems = ['on_1500.wav', 'on_2100.wav', 'on_2900.wav', 'on_3800.wav', 'on_4800.wav', 'on_5800.wav', 'on_6600.wav'];
-  let prevF0 = 0;
+  let prevF0 = idleMeta.measuredF0Hz;
   for (const name of onStems) {
     const full = path.join(demonDir, name);
     assert.ok(fs.existsSync(full), `Missing Dodge stem: ${name}`);
@@ -327,17 +321,10 @@ test('Dodge SRT Demon/Hellcat real GitHub stems match manifest checksums, climb 
   const limiterSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'limiter.wav'))).digest('hex');
   assert.notEqual(on6600Sha, limiterSha, 'limiter.wav must be distinct from on_6600.wav');
 
-  const scSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'supercharger.wav'))).digest('hex');
-  assert.equal(scSha, demonPack.files['supercharger.wav'].sha256);
-  assert.ok(
-    demonPack.files['supercharger.wav'].measuredF0Hz >= 900 &&
-      demonPack.files['supercharger.wav'].measuredF0Hz <= 1300,
-    `Real Hellcat supercharger peak must sit cleanly around 900-1300 Hz, got ${demonPack.files['supercharger.wav'].measuredF0Hz} Hz`,
-  );
-
-  // Confirm carAudioEngine uses smooth multi-band playback for Dodge and dumps SC immediately on lift-off
+  // Confirm carAudioEngine disables extra overlay clip on Dodge and lets full 1.48s start flow into idle
   const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/carAudioEngine.ts'), 'utf8');
-  assert.ok(!engineSrc.includes('else if (isDodgeDemon)'), 'Dodge must use multi-band crossfading instead of single-voice hero hack');
+  assert.ok(!engineSrc.includes('heroIdx = this.voiceSet.on.length - 1'), 'Dodge must use multi-band crossfading instead of single-voice hero hack');
+  assert.ok(engineSrc.includes("if (this.profile === 'dodge_demon_hemi_v8') return null;"), 'Dodge must not inject extra supercharger overlay clip');
+  assert.ok(engineSrc.includes('const handoffSec = isDodgeDemon ? 1.48'), 'Dodge start.wav must hand off seamlessly at 1.48s into built-in idle');
   assert.ok(engineSrc.includes('loadInput < 0.05 || rpmNorm < 0.18'), 'Supercharger must bypass immediately when throttle is released');
-  assert.ok(!engineSrc.includes('boostRpm * 0.14'), 'Supercharger must not retain an off-throttle boost floor');
 });
