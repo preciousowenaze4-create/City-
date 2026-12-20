@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   computeEngineStemMix,
   computeLoadWeights,
+  computeMultiBandWeights,
   estimateEffectivePitchHz,
 } from './carAudioMath';
 import { ENGINE_SOUND_PACKS, resolveEngineProfileForVehicle, UPLOADED_GARAGE_CARS } from './garageVehicles';
@@ -16,8 +17,8 @@ const BMW_REDLINE_RPM = UPLOADED_GARAGE_CARS[0].physics.redlineRpm;
 test('BMW M2 CS audio pitch climbs strictly monotonically from idle to redline', () => {
   const baseHz = {
     idle: 39.0,
-    onLow: 110.0,
-    onHigh: 220.0,
+    onLow: 80.0,
+    onHigh: 250.0,
   };
 
   let prevHz = 0;
@@ -57,14 +58,19 @@ test('Idle state anchors cleanly on calm idle stem with zero throttle bleed', ()
   assert.ok(Math.abs(mix.rates.idle - 1.0) < 0.01);
 });
 
-test('Single-voice CPM crossfade and load weights preserve equal-power sum of squares', () => {
-  for (let rpm = 800; rpm <= 1400; rpm += 50) {
-    const [engineWeight, idleWeight] = [
-      Math.cos((1 - clampTest((rpm - 850) / 410, 0, 1)) * 0.5 * Math.PI),
-      Math.cos(clampTest((rpm - 850) / 410, 0, 1) * 0.5 * Math.PI),
-    ];
-    const powerSum = engineWeight * engineWeight + idleWeight * idleWeight;
-    assert.ok(Math.abs(powerSum - 1) < 1e-6, `Equal-power idle->engine sum at ${rpm} was ${powerSum}`);
+test('Multi-band and load weights preserve equal-power sum of squares across RPM range', () => {
+  const loops = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips.onLoops!;
+  assert.ok(loops.length >= 7);
+
+  for (let rpm = 1200; rpm <= 7400; rpm += 250) {
+    const w = computeMultiBandWeights(rpm, loops);
+    const active = w.filter((x) => x > 1e-6);
+    assert.ok(active.length >= 1 && active.length <= 2, `At most 2 bands active at ${rpm}`);
+    const powerSum = w.reduce((acc, x) => acc + x * x, 0);
+    assert.ok(
+      Math.abs(powerSum - 1) < 1e-6,
+      `Equal-power sum at ${rpm} was ${powerSum}`,
+    );
   }
 
   for (let load = 0; load <= 1.0001; load += 0.1) {
@@ -74,11 +80,7 @@ test('Single-voice CPM crossfade and load weights preserve equal-power sum of sq
   }
 });
 
-function clampTest(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}
-
-test('All 8 vehicle real-recording CPM packs have single-voice clips, seamless steady WAVs, real twin-screw SC body, and single-bark start.wav', () => {
+test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, real twin-screw SC body, and clean startup/decel engine code', () => {
   const publicDir = path.resolve(process.cwd(), 'public');
 
   const readWav = (urlPath: string) => {
@@ -102,13 +104,15 @@ test('All 8 vehicle real-recording CPM packs have single-voice clips, seamless s
 
   for (const [profile, pack] of Object.entries(ENGINE_SOUND_PACKS)) {
     const { clips } = pack;
-    assert.equal(clips.onLoops, undefined, `${profile} must not use multi-band onLoops switching`);
-    assert.equal(clips.offLoops, undefined, `${profile} must not use multi-band offLoops switching`);
-    assert.equal(clips.limiter, undefined, `${profile} must not layer a separate limiter loop`);
+    assert.ok(clips.onLoops && clips.onLoops.length >= 7, `${profile} must preserve >= 7 real onLoops stems`);
+    assert.ok(clips.offLoops && clips.offLoops.length >= 5, `${profile} must preserve >= 5 offLoops references`);
+    assert.ok(clips.limiter, `${profile} must include limiter stem`);
 
     const loopUrls = [
       clips.idle,
       clips.onLow,
+      clips.onHigh,
+      ...clips.onLoops.map((l) => l.url),
       ...(clips.supercharger ? [clips.supercharger] : []),
     ];
 
@@ -190,10 +194,12 @@ test('All 8 vehicle real-recording CPM packs have single-voice clips, seamless s
     );
   }
 
-  // Verify runtime audio engine uses single CPM engine voice & deep supercharger filter with idle mute guard
+  // Verify runtime audio engine uses full multi-band onLoops while avoiding cracked offLoops decel switching
   const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/carAudioEngine.ts'), 'utf8');
-  assert.ok(engineSrc.includes('engine: LoopVoice | null;'), 'CarAudioEngine must use single engine voice');
-  assert.ok(!engineSrc.includes('onLoops'), 'CarAudioEngine must not switch multi-band onLoops');
+  assert.ok(engineSrc.includes('on: LoopVoice[];'), 'CarAudioEngine must use full multi-band onLoops array');
+  assert.ok(engineSrc.includes('computeMultiBandWeights'), 'CarAudioEngine must crossfade smooth multi-band stems');
+  assert.ok(!engineSrc.includes('offLoops'), 'CarAudioEngine must avoid mixing cracked offLoops during pedal release');
+  assert.ok(engineSrc.includes('linearRampToValueAtTime(0, fadeAt + 0.11)'), 'Start clip must fade smoothly before EOF');
   assert.ok(engineSrc.includes('atQuietIdle'), 'Supercharger must silence at quiet idle');
   assert.ok(engineSrc.includes('superchargerLowpass'), 'Supercharger must apply smooth lowpass filter');
 
@@ -235,8 +241,8 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
     });
     const effHz = estimateEffectivePitchHz(mix, {
       idle: 29.3,
-      onLow: 113.3,
-      onHigh: 226.6,
+      onLow: 53.3,
+      onHigh: 193.3,
     });
     assert.ok(effHz > prevHondaHz, `Expected Honda monotonic pitch at ${rpm} RPM`);
     prevHondaHz = effHz;

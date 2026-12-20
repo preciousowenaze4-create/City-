@@ -1073,6 +1073,8 @@ export const DODGE_SUPERCHARGER_CLIP_URL = '/audio/vehicles/dodge_challenger_srt
 
 function makeClipSet(
   folder: string,
+  onLoopRpms: readonly number[],
+  offLoopRpms: readonly number[],
   stemRpms: VehicleAudioClips['stemRpms'],
   superchargerUrl?: string,
 ): VehicleAudioClips {
@@ -1081,11 +1083,20 @@ function makeClipSet(
     start: `${base}/start.wav`,
     idle: `${base}/idle.wav`,
     onLow: `${base}/on_low.wav`,
-    onHigh: `${base}/on_low.wav`,
-    offLow: `${base}/on_low.wav`,
-    offHigh: `${base}/on_low.wav`,
+    onHigh: `${base}/on_high.wav`,
+    offLow: `${base}/off_low.wav`,
+    offHigh: `${base}/off_high.wav`,
+    limiter: `${base}/limiter.wav`,
     pop: `${base}/pop.wav`,
     ...(superchargerUrl ? { supercharger: superchargerUrl } : {}),
+    onLoops: onLoopRpms.map((rpm) => ({
+      rpm,
+      url: `${base}/on_${rpm}.wav`,
+    })),
+    offLoops: offLoopRpms.map((rpm) => ({
+      rpm,
+      url: `${base}/off_${rpm}.wav`,
+    })),
     stemRpms,
   };
 }
@@ -1099,9 +1110,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 7200,
     clips: makeClipSet(
       'bmw_m2_cs',
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
       {
         idle: 780,
-        onLow: 2200,
+        onLow: 1600,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
       },
     ),
   },
@@ -1113,9 +1129,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 8600,
     clips: makeClipSet(
       'honda_civic_type_r',
+      [1600, 2400, 3400, 4600, 5800, 7000, 8200],
+      [1800, 2800, 4000, 5400, 6800],
       {
         idle: 880,
-        onLow: 3400,
+        onLow: 1600,
+        onHigh: 5800,
+        offLow: 1800,
+        offHigh: 5400,
       },
     ),
   },
@@ -1127,9 +1148,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 7200,
     clips: makeClipSet(
       'polestar_4',
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
       {
         idle: 780,
-        onLow: 2200,
+        onLow: 1600,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
       },
     ),
   },
@@ -1141,9 +1167,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 8200,
     clips: makeClipSet(
       'honda_civic_type_r',
+      [1600, 2400, 3400, 4600, 5800, 7000, 8200],
+      [1800, 2800, 4000, 5400, 6800],
       {
         idle: 880,
-        onLow: 3400,
+        onLow: 1600,
+        onHigh: 5800,
+        offLow: 1800,
+        offHigh: 5400,
       },
     ),
   },
@@ -1155,9 +1186,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 6500,
     clips: makeClipSet(
       'dodge_challenger_srt_demon',
+      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
+      [1600, 2400, 3400, 4600, 5800],
       {
         idle: 680,
-        onLow: 2400,
+        onLow: 1500,
+        onHigh: 5800,
+        offLow: 1600,
+        offHigh: 4600,
       },
       DODGE_SUPERCHARGER_CLIP_URL,
     ),
@@ -1170,9 +1206,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 6800,
     clips: makeClipSet(
       'dodge_challenger_srt_demon',
+      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
+      [1600, 2400, 3400, 4600, 5800],
       {
         idle: 680,
-        onLow: 2400,
+        onLow: 1500,
+        onHigh: 5800,
+        offLow: 1600,
+        offHigh: 4600,
       },
     ),
   },
@@ -1184,9 +1225,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 8600,
     clips: makeClipSet(
       'bmw_m2_cs',
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
       {
         idle: 780,
-        onLow: 2200,
+        onLow: 1600,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
       },
     ),
   },
@@ -1198,9 +1244,14 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
     redlineRpm: 7400,
     clips: makeClipSet(
       'bmw_m2_cs',
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
       {
         idle: 780,
-        onLow: 2200,
+        onLow: 1600,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
       },
     ),
   },

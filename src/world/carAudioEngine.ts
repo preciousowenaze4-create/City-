@@ -1,5 +1,6 @@
 import {
   clampNumber,
+  computeMultiBandWeights,
   equalPowerCrossfade,
 } from './carAudioMath';
 import {
@@ -660,37 +661,40 @@ interface LoopVoice {
 interface ActiveLoopVoiceSet {
   clipKey: string;
   idle: LoopVoice | null;
-  engine: LoopVoice | null;
+  on: LoopVoice[];
   supercharger: LoopVoice | null;
 }
 
-function resolveEngineClips(clips: VehicleAudioClips): {
-  engineUrl: string;
-  engineRpm: number;
-  idleRpm: number;
-} {
-  const engineUrl = clips.onLow || clips.onHigh || clips.idle;
-  const engineRpm = clips.stemRpms?.onLow ?? 2400;
-  const idleRpm = clips.stemRpms?.idle ?? 780;
-  return { engineUrl, engineRpm, idleRpm };
+function resolveOnBands(clips: VehicleAudioClips): readonly { rpm: number; url: string }[] {
+  if (clips.onLoops && clips.onLoops.length > 0) return clips.onLoops;
+  const loRpm = clips.stemRpms?.onLow ?? 1600;
+  const hiRpm = clips.stemRpms?.onHigh ?? 5000;
+  return clips.onHigh && clips.onHigh !== clips.onLow
+    ? [
+        { rpm: loRpm, url: clips.onLow },
+        { rpm: hiRpm, url: clips.onHigh },
+      ]
+    : [{ rpm: loRpm, url: clips.onLow }];
 }
 
 function buildClipKey(profile: EngineSoundProfile, clips: VehicleAudioClips): string {
-  const { engineUrl } = resolveEngineClips(clips);
-  return `${profile}|${clips.start}|${clips.idle}|${engineUrl}|${clips.supercharger ?? ''}`;
+  const onUrls = resolveOnBands(clips)
+    .map((b) => `${b.rpm}:${b.url}`)
+    .join(',');
+  return `${profile}|${clips.start}|${clips.idle}|${onUrls}|${clips.supercharger ?? ''}`;
 }
 
 /**
- * Real-Recording Single-Voice Car Audio Engine (CPM Style).
+ * Multi-Band Real-Recording Car Audio Engine.
  *
- * Uses each vehicle's exact stabilized real recorded sound with zero overlapping
- * multi-band loop switching:
+ * Uses each vehicle's full real recorded multi-RPM engine stems (`on_1600`..`on_8200`)
+ * with zero cracked/pitch-jumping decel stem switching:
  * - Single-bark real starter crank -> catch -> calm settle (`start.wav`),
  *   cleanly crossfading into steady balanced `idle.wav`.
- * - Single exact signature engine voice smoothly sweeping up on throttle and
- *   calming steadily back down with RPM on pedal release.
+ * - Full ascending multi-band `onLoops` crossfade on acceleration and smooth
+ *   lowpass-warmed glide back down those same clean stems when releasing the pedal.
  * - Throttle-driven twin-screw supercharger roar on supercharged vehicles.
- * - Real exhaust shift crackle/pops (`pop.wav`) on shifts and overrun lifts.
+ * - Real exhaust shift crackle/pops (`pop.wav`) when tuned/equipped.
  */
 export class CarAudioEngine {
   private ctx: AudioContext | null = null;
@@ -803,8 +807,10 @@ export class CarAudioEngine {
 
   private getActiveClipUrls(): string[] {
     const clipsSnapshot = this.clips;
-    const { engineUrl } = resolveEngineClips(clipsSnapshot);
-    const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle, engineUrl]);
+    const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
+    for (const band of resolveOnBands(clipsSnapshot)) {
+      urls.add(band.url);
+    }
     if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
     const scUrl = this.getSuperchargerClipUrl();
     if (scUrl) urls.add(scUrl);
@@ -1391,7 +1397,7 @@ export class CarAudioEngine {
     if (!this.voiceSet) return;
     const allVoices: LoopVoice[] = [
       ...(this.voiceSet.idle ? [this.voiceSet.idle] : []),
-      ...(this.voiceSet.engine ? [this.voiceSet.engine] : []),
+      ...this.voiceSet.on,
       ...(this.voiceSet.supercharger ? [this.voiceSet.supercharger] : []),
     ];
     for (const v of allVoices) {
@@ -1466,7 +1472,8 @@ export class CarAudioEngine {
 
   private mountLoopVoices(): void {
     if (!this.ctx || !this.engineBus) return;
-    const { engineUrl, engineRpm, idleRpm } = resolveEngineClips(this.clips);
+    const onBands = resolveOnBands(this.clips);
+    const idleRpm = this.clips.stemRpms?.idle ?? this.idleRpm;
     const scUrl = this.getSuperchargerClipUrl();
 
     // Only tear down voices when switching to a different vehicle sound pack
@@ -1478,9 +1485,17 @@ export class CarAudioEngine {
       if (!this.voiceSet.idle && this.clips.idle) {
         this.voiceSet.idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
       }
-      if (!this.voiceSet.engine && engineUrl) {
-        this.voiceSet.engine = this.createLoopVoice(engineUrl, engineRpm, 0.17);
-      }
+      onBands.forEach((band, idx) => {
+        if (!this.voiceSet) return;
+        const alreadyMounted = this.voiceSet.on.some((v) => v.url === band.url && v.rpm === band.rpm);
+        if (!alreadyMounted) {
+          const voice = this.createLoopVoice(band.url, band.rpm, (0.17 + idx * 0.13) % 1);
+          if (voice) {
+            this.voiceSet.on.push(voice);
+            this.voiceSet.on.sort((a, b) => a.rpm - b.rpm);
+          }
+        }
+      });
       if (!this.voiceSet.supercharger && scUrl) {
         this.voiceSet.supercharger = this.createLoopVoice(
           scUrl,
@@ -1493,17 +1508,21 @@ export class CarAudioEngine {
     }
 
     const idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
-    const engine = engineUrl ? this.createLoopVoice(engineUrl, engineRpm, 0.17) : null;
+    const on: LoopVoice[] = [];
+    onBands.forEach((band, idx) => {
+      const voice = this.createLoopVoice(band.url, band.rpm, (0.17 + idx * 0.13) % 1);
+      if (voice) on.push(voice);
+    });
     const supercharger = scUrl
       ? this.createLoopVoice(scUrl, 4000, 0.07, this.superchargerFilter ?? this.engineBus)
       : null;
 
-    if (!idle && !engine) return;
+    if (!idle && on.length === 0) return;
 
     this.voiceSet = {
       clipKey: this.activeClipKey,
       idle,
-      engine,
+      on,
       supercharger,
     };
   }
@@ -1540,6 +1559,14 @@ export class CarAudioEngine {
     const startLevel = this.profile === 'polestar_4_ev' ? 0.55 : 1.0;
     this.startGain.gain.setValueAtTime(startLevel, now);
 
+    const safeOffset = clampNumber(offsetSec, 0, Math.max(0, buf.duration - 0.05));
+    const remainingSec = Math.max(0.05, buf.duration - safeOffset);
+    if (remainingSec > 0.16) {
+      const fadeAt = now + remainingSec - 0.12;
+      this.startGain.gain.setValueAtTime(startLevel, fadeAt);
+      this.startGain.gain.linearRampToValueAtTime(0, fadeAt + 0.11);
+    }
+
     src.onended = () => {
       if (this.startSource === src) {
         this.startSource = null;
@@ -1551,9 +1578,9 @@ export class CarAudioEngine {
       }
     };
 
-    src.start(now, clampNumber(offsetSec, 0, Math.max(0, buf.duration - 0.05)));
+    src.start(now, safeOffset);
     this.startSource = src;
-    this.startSeqStartedAt = now - offsetSec;
+    this.startSeqStartedAt = now - safeOffset;
   }
 
   private beginStartupSequence(): void {
@@ -1611,7 +1638,7 @@ export class CarAudioEngine {
     if (this.voiceSet) {
       const all: LoopVoice[] = [
         ...(this.voiceSet.idle ? [this.voiceSet.idle] : []),
-        ...(this.voiceSet.engine ? [this.voiceSet.engine] : []),
+        ...this.voiceSet.on,
         ...(this.voiceSet.supercharger ? [this.voiceSet.supercharger] : []),
       ];
       for (const v of all) {
@@ -1740,7 +1767,7 @@ export class CarAudioEngine {
     if (this.voiceSet) {
       const all: LoopVoice[] = [
         ...(this.voiceSet.idle ? [this.voiceSet.idle] : []),
-        ...(this.voiceSet.engine ? [this.voiceSet.engine] : []),
+        ...this.voiceSet.on,
         ...(this.voiceSet.supercharger ? [this.voiceSet.supercharger] : []),
       ];
       for (const v of all) {
@@ -1999,7 +2026,9 @@ export class CarAudioEngine {
               0.032,
             );
           }
-          this.applyVoiceTarget(this.voiceSet.engine, 0, 1, now);
+          for (const v of this.voiceSet.on) {
+            this.applyVoiceTarget(v, 0, 1, now);
+          }
           this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now);
         }
         if (this.engineLowpass) {
@@ -2029,16 +2058,18 @@ export class CarAudioEngine {
     const evDriveScale = isEv
       ? clampNumber((absSpeedKmh - 0.5) / 10, 0, 1) * 0.85
       : 1.0;
-    const voiceTau = isEv ? 0.055 : 0.028;
+    const voiceTau = isEv ? 0.055 : 0.025;
 
-    // Single exact signature engine voice (CPM-style): climbs cleanly on throttle and calms smoothly down by itself on lift-off
-    if (!this.voiceSet.engine) {
+    // Multi-band real engine sweep across all recorded RPM stems (on_1600..on_8200)
+    // with smooth warm lowpass decel on pedal release (zero cracked/pitch-jumping off_* stems)
+    if (this.voiceSet.on.length === 0) {
       this.applyVoiceTarget(this.voiceSet.idle, 0.96 * evIdleScale, 1.0, now, 0.035);
     } else {
-      const [engineWeight, idleWeight] = equalPowerCrossfade(
+      const firstBandRpm = this.voiceSet.on[0].rpm || 1600;
+      const [driveWeight, idleWeight] = equalPowerCrossfade(
         safeRpm,
-        baseIdle + 70,
-        baseIdle + 480,
+        baseIdle + 160,
+        Math.max(baseIdle + 680, firstBandRpm - 120),
       );
       const idleRate = isEv
         ? 1.0
@@ -2051,22 +2082,23 @@ export class CarAudioEngine {
         isEv ? 0.065 : 0.032,
       );
 
-      const refEngineRpm = this.voiceSet.engine.rpm || this.clips.stemRpms?.onLow || 2400;
-      const engineRate = isEv
-        ? clampNumber(Math.pow(safeRpm / refEngineRpm, 0.85), 0.55, 1.75)
-        : clampNumber(Math.pow(safeRpm / refEngineRpm, 0.84), 0.44, 3.4);
+      const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const loadPresence =
-        0.74 +
-        this.smoothedLoad * 0.26 +
+        0.62 +
+        this.smoothedLoad * 0.40 +
         (inGear ? 0.03 : 0) +
         (sportMode ? 0.04 : 0);
-      this.applyVoiceTarget(
-        this.voiceSet.engine,
-        engineWeight * clampNumber(loadPresence, 0.72, 1.06) * evDriveScale,
-        engineRate,
-        now,
-        voiceTau,
-      );
+      const drivePresence = driveWeight * clampNumber(loadPresence, 0.60, 1.06) * evDriveScale;
+
+      for (let i = 0; i < this.voiceSet.on.length; i++) {
+        const band = this.voiceSet.on[i];
+        const w = onWeights[i];
+        const bandGain = w > 1e-4 ? drivePresence * w : 0;
+        const bandRate = isEv
+          ? clampNumber(Math.pow(safeRpm / band.rpm, 0.85), 0.55, 1.65)
+          : clampNumber(Math.pow(safeRpm / band.rpm, 0.88), 0.56, 1.48);
+        this.applyVoiceTarget(band, bandGain, bandRate, now, voiceTau);
+      }
     }
 
     // Real Dodge Challenger twin-screw supercharger blow (bypass open/silent at idle, builds deep rotor roar under load)
@@ -2098,12 +2130,10 @@ export class CarAudioEngine {
       }
     }
 
-    // Brief ignition-cut gain pulse strictly on actual upshifts / redline limiter (disabled for EVs)
+    // Brief smooth ignition-cut dip strictly on actual upshifts (no artificial 16Hz cracking at redline)
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const isShiftCut = !isEv && nowMs < this.shiftCutUntilMs;
-    const isLimiter = !isEv && safeRpm >= this.redlineRpm - 90 && loadInput > 0.85;
-    const limiterPulse = isLimiter ? (Math.floor(now * 16) % 2 === 0 ? 0.88 : 1.0) : 1.0;
-    const targetCutGain = isShiftCut ? 0.58 : limiterPulse;
+    const targetCutGain = isShiftCut ? 0.58 : 1.0;
     if (this.engineCutGain) {
       this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, 0.012);
     }
@@ -2112,7 +2142,7 @@ export class CarAudioEngine {
     if (this.engineLowpass) {
       const lpHz = isEv
         ? 5800 + rpmNorm * 5200
-        : 3600 + rpmNorm * 6200 + this.smoothedLoad * 7200 + (sportMode ? 600 : 0);
+        : 3200 + rpmNorm * 6600 + this.smoothedLoad * 7400 + (sportMode ? 600 : 0);
       this.engineLowpass.frequency.setTargetAtTime(Math.min(18500, lpHz), now, isEv ? 0.07 : 0.045);
     }
   }
