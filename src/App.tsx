@@ -8,10 +8,14 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
+import { MobileInstallGate } from './components/MobileInstallGate';
 import { PWAOverlay } from './components/PWAOverlay';
 import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
+import { RotateLandscapeGate } from './components/RotateLandscapeGate';
 import { TouchDriveHud } from './components/TouchDriveHud';
 import { WorldMapHud } from './components/WorldMapHud';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import { resolveAppGateState } from './lib/pwaEnvironment';
 import {
   hasCompletedOnboarding,
   markOnboardingCompleted,
@@ -73,7 +77,7 @@ const INITIAL_STATS: WorldStats = {
   carUpgradePhase: 'idle',
 };
 
-export default function App() {
+function GameApp() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<OpenWorldEngine | null>(null);
 
@@ -318,9 +322,8 @@ export default function App() {
 
   const handleEnterWorld = useCallback(() => {
     engineRef.current?.unlockAudioOnGesture();
-    window.setTimeout(() => {
-      setLoadingDismissed(true);
-    }, 520);
+    engineRef.current?.renderImmediateFrame();
+    setLoadingDismissed(true);
   }, []);
 
   const enterGarageWithLoading = useCallback(async (label: string, initialProgress = 64) => {
@@ -359,7 +362,7 @@ export default function App() {
         engine.renderImmediateFrame();
       }
       setAuthTransition({ label: 'Ready', complete: true, initialProgress: 100 });
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 280));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 140));
     } finally {
       setAuthTransition(null);
       enteringGarageRef.current = false;
@@ -624,5 +627,59 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  const {
+    env,
+    isMobile,
+    isIOS,
+    isInstalled,
+    isInstallable,
+    installPromptSettled,
+    justInstalledInBrowser,
+    isPortrait,
+    install,
+  } = usePWAInstall();
+
+  const gateState = resolveAppGateState({
+    isMobile,
+    isInstalled,
+    isPortrait,
+  });
+
+  // Only start mounting the 3D engine & loading screen once desktop or installed landscape is reached.
+  // If an already-started installed mobile player tilts back to portrait, overlay RotateLandscapeGate
+  // without unmounting the engine so their session is preserved.
+  const [hasStartedGame, setHasStartedGame] = useState(() => !isMobile || (isInstalled && !isPortrait));
+
+  useEffect(() => {
+    if (gateState === 'ready' && !hasStartedGame) {
+      setHasStartedGame(true);
+    }
+  }, [gateState, hasStartedGame]);
+
+  if (gateState === 'install_gate') {
+    return (
+      <MobileInstallGate
+        env={env}
+        isInstallable={isInstallable}
+        installPromptSettled={installPromptSettled}
+        justInstalledInBrowser={justInstalledInBrowser}
+        onInstall={install}
+      />
+    );
+  }
+
+  if (!hasStartedGame && gateState === 'rotate_gate') {
+    return <RotateLandscapeGate isIOS={isIOS} />;
+  }
+
+  return (
+    <>
+      <GameApp />
+      {gateState === 'rotate_gate' && <RotateLandscapeGate isIOS={isIOS} />}
+    </>
   );
 }

@@ -19,6 +19,7 @@ import {
   isSafePublicSupabaseKey,
   isSupabaseConfigured,
   normalizeSupabaseUrl,
+  readCachedAccount,
   signInWithEmail,
   signInWithGoogle,
   signUpWithEmail,
@@ -170,4 +171,54 @@ test('formatPlayerShortId formats uppercase alphanumeric IDs and deleteOwnCloudP
   const del = await deleteOwnCloudProfileAndSignOut();
   assert.equal(del.ok, false);
   assert.match(del.message, /not signed in/i);
+});
+
+test('readCachedAccount restores signed-in account from local cache or Supabase auth token for offline launches', () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+  };
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+  try {
+    assert.equal(readCachedAccount(), null);
+    store.set(
+      'sb-demo-auth-token',
+      JSON.stringify({
+        access_token: 'tok_offline_1234567890',
+        user: { id: 'user-abc-123', email: 'driver@example.com' },
+      }),
+    );
+    assert.deepEqual(readCachedAccount(), {
+      userId: 'user-abc-123',
+      email: 'driver@example.com',
+    });
+
+    store.clear();
+    store.set(
+      'cpm_garage_cached_account_v1',
+      JSON.stringify({ userId: 'user-cached-99', email: 'cached@example.com' }),
+    );
+    assert.deepEqual(readCachedAccount(), {
+      userId: 'user-cached-99',
+      email: 'cached@example.com',
+    });
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

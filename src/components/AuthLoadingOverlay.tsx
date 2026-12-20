@@ -53,17 +53,18 @@ export const AuthLoadingOverlay: React.FC<AuthLoadingOverlayProps> = ({
       role="status"
       aria-live="polite"
       aria-label={label}
-      className={`fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-[#120e0b] select-none transition-opacity duration-200 ease-out ${
+      className={`fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-[#18120d] select-none transition-opacity duration-200 ease-out ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
       <img
         src={BACKDROP_URL}
         alt=""
+        decoding="sync"
         draggable={false}
-        className="absolute inset-0 h-full w-full object-cover object-center opacity-50"
+        className="absolute inset-0 h-full w-full object-cover object-center opacity-70"
       />
-      <div className="absolute inset-0 bg-black/58" />
+      <div className="absolute inset-0 bg-black/48" />
 
       {/* Yellow-framed horizontal dark band matching the Sign In screen */}
       <div className="relative z-10 w-full border-y-[1.5px] border-[#f5d90a] bg-black/78 px-6 py-6 short:py-4">

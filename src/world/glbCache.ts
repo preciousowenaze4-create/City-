@@ -88,19 +88,38 @@ async function idbHas(url: string): Promise<boolean> {
   });
 }
 
-export async function hasCachedGlb(url: string): Promise<boolean> {
-  if (await idbHas(url)) return true;
-
-  if (typeof caches !== 'undefined') {
+async function matchCacheStorage(url: string): Promise<Response | null> {
+  if (typeof caches === 'undefined') return null;
+  const candidates: string[] = [url];
+  if (typeof window !== 'undefined') {
     try {
-      const match = await caches.match(url);
-      if (match && match.ok) {
-        return true;
+      const resolved = new URL(url, window.location.href);
+      if (!candidates.includes(resolved.href)) candidates.push(resolved.href);
+      if (resolved.origin === window.location.origin && !candidates.includes(resolved.pathname)) {
+        candidates.push(resolved.pathname);
       }
+    } catch {
+      // Keep original url only
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const exact = await caches.match(candidate);
+      if (exact && exact.ok) return exact;
+      const loose = await caches.match(candidate, { ignoreSearch: true });
+      if (loose && loose.ok) return loose;
     } catch {
       // Ignore CacheStorage access errors
     }
   }
+  return null;
+}
+
+export async function hasCachedGlb(url: string): Promise<boolean> {
+  if (await idbHas(url)) return true;
+
+  const match = await matchCacheStorage(url);
+  if (match) return true;
 
   return false;
 }
@@ -109,19 +128,17 @@ export async function getCachedGlb(url: string): Promise<ArrayBuffer | null> {
   const fromIdb = await idbGet(url);
   if (fromIdb) return fromIdb;
 
-  // Fallback to Service Worker CacheStorage if previously cached there
-  if (typeof caches !== 'undefined') {
+  // Fallback to Service Worker CacheStorage (Workbox precache uses revision query params)
+  const match = await matchCacheStorage(url);
+  if (match) {
     try {
-      const match = await caches.match(url);
-      if (match && match.ok) {
-        const buf = await match.arrayBuffer();
-        if (buf.byteLength > 0) {
-          void idbPut(url, buf);
-          return buf;
-        }
+      const buf = await match.arrayBuffer();
+      if (buf.byteLength > 0) {
+        void idbPut(url, buf);
+        return buf;
       }
     } catch {
-      // Ignore CacheStorage access errors
+      // Ignore read errors
     }
   }
 
@@ -232,6 +249,51 @@ export async function fetchGlbWithProgress(
     }
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      // Even when navigator.onLine is false, check Service Worker precache / HTTP cache
+      // before skipping same-origin models so the offline garage & cars always load.
+      const fromCache = await matchCacheStorage(url);
+      if (fromCache) {
+        try {
+          const cachedBuf = await fromCache.arrayBuffer();
+          if (cachedBuf.byteLength > 0) {
+            onConnectionStateChange?.(false);
+            onProgress?.(cachedBuf.byteLength, Math.max(total, cachedBuf.byteLength));
+            void idbPut(url, cachedBuf);
+            return skipReturnBuffer ? null : cachedBuf;
+          }
+        } catch {
+          // Fall through to SW fetch attempt
+        }
+      }
+
+      const isSameOrigin =
+        url.startsWith('/') ||
+        (typeof window !== 'undefined' &&
+          (() => {
+            try {
+              return new URL(url, window.location.href).origin === window.location.origin;
+            } catch {
+              return false;
+            }
+          })());
+
+      if (isSameOrigin) {
+        try {
+          const swRes = await fetch(url, { cache: 'force-cache', signal });
+          if (swRes.ok) {
+            const buf = await swRes.arrayBuffer();
+            if (buf.byteLength > 0) {
+              onConnectionStateChange?.(false);
+              onProgress?.(buf.byteLength, Math.max(total, buf.byteLength));
+              void idbPut(url, buf);
+              return skipReturnBuffer ? null : buf;
+            }
+          }
+        } catch {
+          // Truly unavailable offline
+        }
+      }
+
       if (allowOfflineSkip) {
         onConnectionStateChange?.(false);
         return null;

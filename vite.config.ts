@@ -119,8 +119,9 @@ export default defineConfig(({ mode }) => {
           description: '3D car garage and workshop.',
           start_url: '/',
           scope: '/',
-          display: 'standalone',
-          orientation: 'any',
+          display: 'fullscreen',
+          display_override: ['fullscreen', 'standalone'],
+          orientation: 'landscape',
           background_color: '#0b101b',
           theme_color: '#0b101b',
           icons: [

@@ -300,27 +300,10 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   }
 
   const [displayProgress, setDisplayProgress] = useState(1);
-  const [fadedIn, setFadedIn] = useState(mode === 'boot');
   const [fadingOut, setFadingOut] = useState(false);
   const enteredRef = useRef(false);
   const targetRef = useRef(1);
   const loadedRef = useRef(false);
-
-  // Smoothly fade in when re-entering via offline/single-player spawn
-  useEffect(() => {
-    if (mode !== 'spawn') return;
-    let raf1 = 0;
-    let raf2 = 0;
-    raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        setFadedIn(true);
-      });
-    });
-    return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
-    };
-  }, [mode]);
 
   if (mode === 'boot') {
     const nextTarget = stats.loaded ? 100 : Math.max(1, stats.loadProgress);
@@ -378,7 +361,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       const t = window.setTimeout(() => {
         setFadingOut(true);
         onEnter();
-      }, 160);
+      }, 60);
       return () => window.clearTimeout(t);
     }
   }, [isReadyToReveal, displayProgress, onEnter]);
@@ -393,7 +376,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         setFadingOut(true);
         onEnter();
       }
-    }, 600);
+    }, 350);
     return () => window.clearTimeout(watchdog);
   }, [isReadyToReveal, onEnter]);
 
@@ -407,20 +390,20 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     }
   };
 
-  const opacityClass =
-    fadingOut || !fadedIn
-      ? 'opacity-0 pointer-events-none'
-      : 'opacity-100 cursor-pointer';
+  const opacityClass = fadingOut
+    ? 'opacity-0 pointer-events-none'
+    : 'opacity-100 cursor-pointer';
 
   return (
     <div
       onPointerDown={handlePointerDown}
-      className={`fixed inset-0 z-50 overflow-hidden bg-black select-none transition-opacity duration-500 ease-out ${opacityClass}`}
+      className={`fixed inset-0 z-50 overflow-hidden bg-[#0b101b] select-none transition-opacity duration-300 ease-out ${opacityClass}`}
     >
       {/* 1. BMW Workshop Background Image */}
       <img
         src={LOADING_BG_URL}
         alt="Garage"
+        decoding="sync"
         className="absolute inset-0 h-full w-full object-cover object-center"
       />
 

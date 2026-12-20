@@ -64,3 +64,19 @@
     transform: rotate(360deg);
   }
 }
+
+@keyframes rotate-to-landscape {
+  0%, 15% {
+    transform: rotate(0deg);
+  }
+  50%, 82% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-rotate-landscape {
+  animation: rotate-to-landscape 2.6s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}

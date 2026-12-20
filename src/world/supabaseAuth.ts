@@ -61,6 +61,88 @@ const SYNC_DEBOUNCE_MS = 1800;
 const BG_TIMEOUT_MS = 5000;
 const CONFIG_FETCH_TIMEOUT_MS = 2500;
 const ACTION_TIMEOUT_MS = 12000;
+const CACHED_ACCOUNT_KEY = 'cpm_garage_cached_account_v1';
+
+interface CachedAccount {
+  userId: string;
+  email: string | null;
+}
+
+export function readCachedAccount(): CachedAccount | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(CACHED_ACCOUNT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { userId?: unknown; email?: unknown };
+      if (typeof parsed.userId === 'string' && parsed.userId.trim().length > 0) {
+        return {
+          userId: parsed.userId.trim(),
+          email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : null,
+        };
+      }
+    }
+  } catch {
+    // Fall through to Supabase auth token scan
+  }
+
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith('sb-') || !key.endsWith('-auth-token')) continue;
+      const raw = window.localStorage.getItem(key);
+      if (!raw || raw === 'null') continue;
+      const parsed = JSON.parse(raw) as {
+        access_token?: unknown;
+        user?: { id?: unknown; email?: unknown };
+        currentSession?: { access_token?: unknown; user?: { id?: unknown; email?: unknown } };
+      };
+      const session =
+        parsed && typeof parsed === 'object' && parsed.currentSession ? parsed.currentSession : parsed;
+      const userId =
+        session && typeof session.user?.id === 'string' ? session.user.id.trim() : '';
+      const hasToken =
+        session && typeof session.access_token === 'string' && session.access_token.length > 8;
+      if (userId && hasToken) {
+        return {
+          userId,
+          email:
+            typeof session.user?.email === 'string' && session.user.email.trim()
+              ? session.user.email.trim()
+              : null,
+        };
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+
+  return null;
+}
+
+function writeCachedAccount(account: CachedAccount): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(
+      CACHED_ACCOUNT_KEY,
+      JSON.stringify({ userId: account.userId, email: account.email }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearCachedAccount(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(CACHED_ACCOUNT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
 
 function cleanValue(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -301,11 +383,13 @@ function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Pro
   });
 }
 
+const initialCachedAccount = readCachedAccount();
+
 let sessionState: AuthSessionState = {
   configured: isSupabaseConfigured(),
   ready: false,
-  userId: null,
-  email: null,
+  userId: initialCachedAccount?.userId ?? null,
+  email: initialCachedAccount?.email ?? null,
   syncing: false,
   oauthError: null,
   justSignedInViaOAuth: false,
@@ -578,9 +662,20 @@ function scheduleCloudSync(): void {
   }, SYNC_DEBOUNCE_MS);
 }
 
-function applySessionObject(session: Session | null, fromOAuth = false): void {
+function applySessionObject(session: Session | null, fromOAuth = false, explicitClear = false): void {
   const user = session?.user ?? null;
   if (!user) {
+    if (!explicitClear && (isBrowserOffline() || readCachedAccount() !== null)) {
+      const cached = readCachedAccount();
+      emitSession({
+        ready: true,
+        ...(cached && !sessionState.userId ? { userId: cached.userId, email: cached.email } : {}),
+        syncing: false,
+        justSignedInViaOAuth: false,
+      });
+      return;
+    }
+    clearCachedAccount();
     lastSyncedFingerprint = '';
     hydratedProfileForUserId = null;
     emitSession({
@@ -592,12 +687,14 @@ function applySessionObject(session: Session | null, fromOAuth = false): void {
     });
     return;
   }
+  const email = user.email ?? null;
+  writeCachedAccount({ userId: user.id, email });
   markOnboardingCompleted();
   emitSession({
     configured: true,
     ready: true,
     userId: user.id,
-    email: user.email ?? null,
+    email,
     oauthError: null,
     ...(fromOAuth ? { justSignedInViaOAuth: true } : {}),
   });
@@ -676,7 +773,8 @@ function attachClientListeners(client: SupabaseClient): void {
       return;
     }
 
-    applySessionObject(session, false);
+    const explicitClear = event === 'SIGNED_OUT' && !isBrowserOffline();
+    applySessionObject(session, false, explicitClear);
   });
 }
 
@@ -704,9 +802,14 @@ export function initSupabaseAuth(): void {
         startedWithOAuthCallback = false;
         stripOAuthCallbackParams();
       }
-      applySessionObject(session, fromOAuth || sessionState.justSignedInViaOAuth);
+      applySessionObject(session, fromOAuth || sessionState.justSignedInViaOAuth, false);
     } catch {
-      emitSession({ configured: true, ready: true });
+      const cached = readCachedAccount();
+      emitSession({
+        configured: true,
+        ready: true,
+        ...(cached && !sessionState.userId ? { userId: cached.userId, email: cached.email } : {}),
+      });
     }
   };
 
@@ -721,7 +824,13 @@ export function initSupabaseAuth(): void {
   void (async () => {
     const runtimeClient = await ensureSupabaseClientAsync();
     if (!runtimeClient) {
-      emitSession({ configured: false, ready: true, userId: null, email: null });
+      const cached = readCachedAccount();
+      emitSession({
+        configured: false,
+        ready: true,
+        userId: cached?.userId ?? sessionState.userId ?? null,
+        email: cached?.email ?? sessionState.email ?? null,
+      });
       return;
     }
     await restoreWithClient(runtimeClient);
@@ -1098,6 +1207,7 @@ export async function signOutAccount(): Promise<void> {
   } catch {
     // Clear local session state regardless
   }
+  clearCachedAccount();
   lastSyncedFingerprint = '';
   hydratedProfileForUserId = null;
   emitSession({
@@ -1174,6 +1284,7 @@ export async function deleteOwnCloudProfileAndSignOut(): Promise<AuthActionResul
     } catch {
       // Cloud row is already gone; still clear local session state
     }
+    clearCachedAccount();
     lastSyncedFingerprint = '';
     hydratedProfileForUserId = null;
     emitSession({

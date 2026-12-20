@@ -303,20 +303,15 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     setGoogleOAuthUrl(null);
     clearOAuthError();
     setGoogleBusy(true);
-    setAuthLoadingText('Connecting to Google...');
     try {
       const res = await signInWithGoogle();
       if (!res.ok) {
-        setAuthLoadingText(null);
         setErrorMsg(res.message);
         return;
       }
       if (res.oauthUrl && res.oauthUrl.startsWith('https://')) {
-        setAuthLoadingText(null);
         setGoogleOAuthUrl(res.oauthUrl);
         setInfoMsg(res.message);
-      } else {
-        setAuthLoadingText('Redirecting to Google...');
       }
     } finally {
       setGoogleBusy(false);

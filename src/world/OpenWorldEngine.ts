@@ -428,7 +428,8 @@ export class OpenWorldEngine {
     this.renderer.toneMappingExposure = 0.98;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      this.isMobile || this.isIOS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -518,10 +519,10 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxAaDpr = this.garageLocked
       ? this.isMobile || this.isIOS
-        ? 2.25
-        : 2.5
+        ? 1.5
+        : 2.25
       : this.isMobile || this.isIOS
-        ? 2.0
+        ? 1.35
         : 2.0;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
@@ -544,7 +545,7 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = this.isMobile || this.isIOS ? 2 : 1;
+      const cadence = this.isMobile || this.isIOS ? 3 : 1;
       if (this.shadowFrameCount % cadence === 0 || dirty) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -566,7 +567,7 @@ export class OpenWorldEngine {
     const nextShadowType =
       settings.graphics.shadows === 'low'
         ? THREE.BasicShadowMap
-        : settings.graphics.shadows === 'medium'
+        : settings.graphics.shadows === 'medium' || this.isMobile || this.isIOS
           ? THREE.PCFShadowMap
           : THREE.PCFSoftShadowMap;
     if (
@@ -2794,12 +2795,6 @@ export class OpenWorldEngine {
     }
 
     const seq = ++this.showroomLoadSeq;
-    // On mobile/iOS, free the previous showroom car & its GLTF before loading the new one
-    if (this.isMobile || this.isIOS) {
-      this.clearAllShowroomRigs(true, modelUrl);
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-      if (this.disposed || seq !== this.showroomLoadSeq) return;
-    }
     try {
       const entry = await this.buildShowroomRigEntry(modelUrl);
       if (this.disposed || seq !== this.showroomLoadSeq) {
@@ -3074,10 +3069,19 @@ export class OpenWorldEngine {
         const nowElapsed = this.clock.getElapsedTime();
         const revRpm01 = Math.max(0, Math.min(1, (this.showroomRevRpm - 780) / 6500));
         if (showroomSwRig) {
-          chassisGroup.updateMatrixWorld(true);
-          showroomSwRig.anchors.computeChassisGrips(chassisGroup, _swGripL, _swGripR);
-          showroomDriverDyn.rimGripLeftChassis = _swGripL;
-          showroomDriverDyn.rimGripRightChassis = _swGripR;
+          const isDynamicPose =
+            Math.abs(appliedSteer) > 0.0001 ||
+            Math.abs(effPitch) > 0.0001 ||
+            Math.abs(rideOffset) > 0.0001 ||
+            this.showroomArrival?.active ||
+            this.carUpgradePhase !== 'idle' ||
+            !showroomDriverDyn.rimGripLeftChassis;
+          if (isDynamicPose) {
+            chassisGroup.updateMatrixWorld(true);
+            showroomSwRig.anchors.computeChassisGrips(chassisGroup, _swGripL, _swGripR);
+            showroomDriverDyn.rimGripLeftChassis = _swGripL;
+            showroomDriverDyn.rimGripRightChassis = _swGripR;
+          }
         }
         showroomDriverDyn.steerRad = appliedSteer;
         showroomDriverDyn.elapsed = nowElapsed;
@@ -3276,7 +3280,7 @@ export class OpenWorldEngine {
         updateSkeletons: updateShowroomSkeletons,
       };
 
-      const maxCached = this.isMobile || this.isIOS ? 1 : 2;
+      const maxCached = 3;
       while (this.showroomRigCache.size >= maxCached) {
         let removed = false;
         for (const oldKey of this.showroomRigCache.keys()) {
@@ -3285,9 +3289,6 @@ export class OpenWorldEngine {
           if (oldEntry && this.showroomGroup !== oldEntry.wrapper) {
             this.disposeCachedShowroomRig(oldEntry);
             this.showroomRigCache.delete(oldKey);
-            if (this.isMobile || this.isIOS) {
-              evictVehicleGltfCache(oldKey, true);
-            }
             removed = true;
             break;
           }

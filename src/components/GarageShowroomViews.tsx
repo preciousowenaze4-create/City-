@@ -398,8 +398,11 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     (nextIdx: number) => {
       if (filteredCatalogCars.length === 0) return;
       const bounded = Math.min(Math.max(0, nextIdx), filteredCatalogCars.length - 1);
-      setIsSwiping(true);
       setSwipeIndex(bounded);
+      const target = filteredCatalogCars[bounded];
+      if (target) {
+        void engineRef.current?.previewShowroomCar(target.modelUrl, target.id);
+      }
       const el = carouselRef.current;
       if (el) {
         const firstCard = el.firstElementChild as HTMLElement | null;
@@ -409,11 +412,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
-      settleTimerRef.current = window.setTimeout(() => {
-        setIsSwiping(false);
-      }, 220);
+      setIsSwiping(false);
     },
-    [filteredCatalogCars.length],
+    [engineRef, filteredCatalogCars],
   );
 
   const handleToggleFavorite = () => {
