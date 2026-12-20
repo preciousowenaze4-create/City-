@@ -101,37 +101,13 @@ export function computeEngineStemMix(params: {
   } = params;
 
   const refIdle = stemRpms?.idle ?? idleRpm;
-  const refOnLow = stemRpms?.onLow ?? 2160;
-  const refOnHigh = stemRpms?.onHigh ?? 4760;
-  const refOffLow = stemRpms?.offLow ?? 2100;
-  const refOffHigh = stemRpms?.offHigh ?? 4760;
+  const refOnLow = stemRpms?.onLow ?? 2400;
+  const refOnHigh = stemRpms?.onHigh;
+  const refOffLow = stemRpms?.offLow ?? refOnLow;
+  const refOffHigh = stemRpms?.offHigh ?? refOnHigh ?? 4760;
 
   const safeRpm = clampNumber(rpm, idleRpm * 0.88, redlineRpm + 250);
   const loadInput = clampNumber(throttle, 0, 1);
-
-  // 1) Calm running idle -> loaded low-mid pull
-  const [driveWeight, idleWeight] = equalPowerCrossfade(
-    safeRpm,
-    idleRpm + 340,
-    Math.max(idleRpm + 1350, refOnLow - 80),
-  );
-
-  // 2) Low-mid pull -> high-RPM scream
-  const [highWeight, lowWeight] = equalPowerCrossfade(
-    safeRpm,
-    refOnLow + 240,
-    refOnHigh - 80,
-  );
-
-  // 3) On-throttle pull vs off-throttle overrun/decel
-  const onMixTarget = clampNumber(smoothedLoad * 1.25, 0, 1);
-  const [onWeight, offWeight] = equalPowerCrossfade(onMixTarget, 0.04, 0.36);
-
-  // 4) Soft-cut rev limiter
-  const limiterWeight =
-    safeRpm >= redlineRpm - 250 && loadInput > 0.4
-      ? clampNumber((safeRpm - (redlineRpm - 250)) / 240, 0, 1) * 0.52
-      : 0;
 
   const rpmNorm = clampNumber(
     (safeRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm),
@@ -142,6 +118,56 @@ export function computeEngineStemMix(params: {
     (0.84 + rpmNorm * 0.24 + smoothedLoad * 0.14) *
     (inGear ? 1.05 : 1.0) *
     (sportMode ? 1.06 : 1.0);
+
+  if (refOnHigh == null) {
+    // Single-voice CPM architecture: calm idle crossfading cleanly into single signature engine voice
+    const [driveWeight, idleWeight] = equalPowerCrossfade(
+      safeRpm,
+      idleRpm + 70,
+      idleRpm + 480,
+    );
+    const engineRate = clampNumber(Math.pow(safeRpm / refOnLow, 0.84), 0.44, 3.4);
+    const idleRate = clampNumber(1.0 + Math.max(0, (safeRpm - idleRpm) / idleRpm) * 0.24, 1.0, 1.18);
+    const loadPresence = 0.74 + smoothedLoad * 0.26 + (inGear ? 0.03 : 0) + (sportMode ? 0.04 : 0);
+    const filterHz = 3600 + rpmNorm * 6200 + smoothedLoad * 7200 + (sportMode ? 600 : 0);
+    return {
+      safeRpm,
+      idleWeight: idleWeight * 0.96,
+      onLowWeight: driveWeight * clampNumber(loadPresence, 0.72, 1.06),
+      onHighWeight: 0,
+      offLowWeight: 0,
+      offHighWeight: 0,
+      limiterWeight: 0,
+      rates: {
+        idle: safeRpm <= idleRpm + 1 ? 1.0 : idleRate,
+        onLow: engineRate,
+        onHigh: engineRate,
+        offLow: engineRate,
+        offHigh: engineRate,
+        limiter: 1.0,
+      },
+      busGain,
+      filterHz,
+    };
+  }
+
+  // Legacy multi-stem compatibility path
+  const [driveWeight, idleWeight] = equalPowerCrossfade(
+    safeRpm,
+    idleRpm + 340,
+    Math.max(idleRpm + 1350, refOnLow - 80),
+  );
+  const [highWeight, lowWeight] = equalPowerCrossfade(
+    safeRpm,
+    refOnLow + 240,
+    refOnHigh - 80,
+  );
+  const onMixTarget = clampNumber(smoothedLoad * 1.25, 0, 1);
+  const [onWeight, offWeight] = equalPowerCrossfade(onMixTarget, 0.04, 0.36);
+  const limiterWeight =
+    safeRpm >= redlineRpm - 250 && loadInput > 0.4
+      ? clampNumber((safeRpm - (redlineRpm - 250)) / 240, 0, 1) * 0.52
+      : 0;
   const filterHz =
     2500 + rpmNorm * 4400 + smoothedLoad * 1200 + (sportMode ? 550 : 0);
 
@@ -155,10 +181,10 @@ export function computeEngineStemMix(params: {
     limiterWeight,
     rates: {
       idle: clampNumber(Math.pow(safeRpm / refIdle, 0.60), 0.9, 1.55),
-      onLow: clampNumber(Math.pow(safeRpm / refOnLow, 0.88), 0.56, 1.62),
-      onHigh: clampNumber(Math.pow(safeRpm / refOnHigh, 0.92), 0.52, 1.48),
-      offLow: clampNumber(Math.pow(safeRpm / refOffLow, 0.88), 0.56, 1.58),
-      offHigh: clampNumber(Math.pow(safeRpm / refOffHigh, 0.92), 0.52, 1.46),
+      onLow: clampNumber(Math.pow(safeRpm / refOnLow, 0.88), 0.56, 2.8),
+      onHigh: clampNumber(Math.pow(safeRpm / refOnHigh, 0.92), 0.52, 2.4),
+      offLow: clampNumber(Math.pow(safeRpm / refOffLow, 0.88), 0.56, 2.6),
+      offHigh: clampNumber(Math.pow(safeRpm / refOffHigh, 0.92), 0.52, 2.4),
       limiter: clampNumber(safeRpm / Math.max(5000, redlineRpm - 100), 0.92, 1.08),
     },
     busGain,

@@ -1240,7 +1240,7 @@ export async function createOpenWorldActors(options: {
       carState.rpm = damp(carState.rpm, isElectric ? phys.idleRpm : 228, isElectric ? 18 : 16, dt);
       if (carState.crankTimer <= 0) {
         carState.engineState = 'running';
-        carState.flareTimer = isElectric ? 0 : 0.42;
+        carState.flareTimer = 0;
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
@@ -1351,7 +1351,9 @@ export async function createOpenWorldActors(options: {
             liveFinalDrive,
             liveTireRadius,
           );
-          if (curWheelRpm < shiftDownRpm && lowerGearRpm < liveRedlineRpm * 0.86) {
+          const isCoastingOffGas = throttleInput <= 0.05 && !brakeInput;
+          const coastDownThreshold = isCoastingOffGas ? phys.idleRpm + 180 : shiftDownRpm;
+          if (curWheelRpm < coastDownThreshold && lowerGearRpm < liveRedlineRpm * 0.86) {
             g--;
           }
         }
@@ -2167,13 +2169,10 @@ export async function createOpenWorldActors(options: {
       carState.flameHoldTimer = 0;
       carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 8, dt);
     } else if (carState.engineState === 'running') {
-      const flareFrac =
-        !isElectric && carState.flareTimer > 0 ? clamp(carState.flareTimer / 0.42, 0, 1) : 0;
-      const inCatchSurge = !isElectric && carState.flareTimer > 0.30;
-      const flarePeak = Math.min(220, phys.idleRpm * 0.28);
-      const flareBoost = flarePeak * Math.pow(flareFrac, 1.35);
+      const inCatchSurge = false;
+      const flareBoost = 0;
       const engageDip = !isElectric && carState.gearEngageDipTimer > 0 ? -85 : 0;
-      let targetRpm = phys.idleRpm + flareBoost + engageDip;
+      let targetRpm = phys.idleRpm + engageDip;
 
       if (isElectric && (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72)) {
         // Real EVs sit calm in Park/Neutral without free-revving or bouncing off a fuel-cut limiter

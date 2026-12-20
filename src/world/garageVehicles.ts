@@ -1074,8 +1074,6 @@ export const DODGE_SUPERCHARGER_CLIP_URL = '/audio/vehicles/dodge_challenger_srt
 function makeClipSet(
   folder: string,
   stemRpms: VehicleAudioClips['stemRpms'],
-  onRpms: readonly number[],
-  offRpms: readonly number[],
   superchargerUrl?: string,
 ): VehicleAudioClips {
   const base = `/audio/vehicles/${folder}`;
@@ -1083,14 +1081,11 @@ function makeClipSet(
     start: `${base}/start.wav`,
     idle: `${base}/idle.wav`,
     onLow: `${base}/on_low.wav`,
-    onHigh: `${base}/on_high.wav`,
-    offLow: `${base}/off_low.wav`,
-    offHigh: `${base}/off_high.wav`,
-    limiter: `${base}/limiter.wav`,
+    onHigh: `${base}/on_low.wav`,
+    offLow: `${base}/on_low.wav`,
+    offHigh: `${base}/on_low.wav`,
     pop: `${base}/pop.wav`,
     ...(superchargerUrl ? { supercharger: superchargerUrl } : {}),
-    onLoops: onRpms.map((rpm) => ({ rpm, url: `${base}/on_${rpm}.wav` })),
-    offLoops: offRpms.map((rpm) => ({ rpm, url: `${base}/off_${rpm}.wav` })),
     stemRpms,
   };
 }
@@ -1107,12 +1102,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       {
         idle: 780,
         onLow: 2200,
-        onHigh: 5000,
-        offLow: 1800,
-        offHigh: 4800,
       },
-      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
-      [1800, 2600, 3600, 4800, 6200],
     ),
   },
   honda_k20a_i4: {
@@ -1125,13 +1115,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       'honda_civic_type_r',
       {
         idle: 880,
-        onLow: 2400,
-        onHigh: 5800,
-        offLow: 1800,
-        offHigh: 5400,
+        onLow: 3400,
       },
-      [1600, 2400, 3400, 4600, 5800, 7000, 8200],
-      [1800, 2800, 4000, 5400, 6800],
     ),
   },
   polestar_4_ev: {
@@ -1145,12 +1130,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       {
         idle: 780,
         onLow: 2200,
-        onHigh: 7000,
-        offLow: 1800,
-        offHigh: 6200,
       },
-      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
-      [1800, 2600, 3600, 4800, 6200],
     ),
   },
   turbo_i4_sport: {
@@ -1163,13 +1143,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       'honda_civic_type_r',
       {
         idle: 880,
-        onLow: 2400,
-        onHigh: 5800,
-        offLow: 1800,
-        offHigh: 5400,
+        onLow: 3400,
       },
-      [1600, 2400, 3400, 4600, 5800, 7000, 8200],
-      [1800, 2800, 4000, 5400, 6800],
     ),
   },
   dodge_demon_hemi_v8: {
@@ -1182,13 +1157,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       'dodge_challenger_srt_demon',
       {
         idle: 680,
-        onLow: 1500,
-        onHigh: 5800,
-        offLow: 1600,
-        offHigh: 4600,
+        onLow: 2400,
       },
-      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
-      [1600, 2400, 3400, 4600, 5800],
       DODGE_SUPERCHARGER_CLIP_URL,
     ),
   },
@@ -1202,13 +1172,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       'dodge_challenger_srt_demon',
       {
         idle: 680,
-        onLow: 1500,
-        onHigh: 5800,
-        offLow: 1600,
-        offHigh: 4600,
+        onLow: 2400,
       },
-      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
-      [1600, 2400, 3400, 4600, 5800],
     ),
   },
   exotic_v10_supercar: {
@@ -1222,12 +1187,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       {
         idle: 780,
         onLow: 2200,
-        onHigh: 5000,
-        offLow: 1800,
-        offHigh: 4800,
       },
-      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
-      [1800, 2600, 3600, 4800, 6200],
     ),
   },
   modern_gt_v6: {
@@ -1241,12 +1201,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       {
         idle: 780,
         onLow: 2200,
-        onHigh: 5000,
-        offLow: 1800,
-        offHigh: 4800,
       },
-      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
-      [1800, 2600, 3600, 4800, 6200],
     ),
   },
 };

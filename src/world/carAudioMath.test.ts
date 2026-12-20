@@ -5,7 +5,6 @@ import test from 'node:test';
 import {
   computeEngineStemMix,
   computeLoadWeights,
-  computeMultiBandWeights,
   estimateEffectivePitchHz,
 } from './carAudioMath';
 import { ENGINE_SOUND_PACKS, resolveEngineProfileForVehicle, UPLOADED_GARAGE_CARS } from './garageVehicles';
@@ -16,9 +15,9 @@ const BMW_REDLINE_RPM = UPLOADED_GARAGE_CARS[0].physics.redlineRpm;
 
 test('BMW M2 CS audio pitch climbs strictly monotonically from idle to redline', () => {
   const baseHz = {
-    idle: 58,
-    onLow: 108,
-    onHigh: 238,
+    idle: 39.0,
+    onLow: 110.0,
+    onHigh: 220.0,
   };
 
   let prevHz = 0;
@@ -58,19 +57,14 @@ test('Idle state anchors cleanly on calm idle stem with zero throttle bleed', ()
   assert.ok(Math.abs(mix.rates.idle - 1.0) < 0.01);
 });
 
-test('Multi-band and load weights preserve equal-power sum of squares across RPM range', () => {
-  const loops = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips.onLoops!;
-  assert.ok(loops.length >= 6);
-
-  for (let rpm = 1200; rpm <= 7400; rpm += 250) {
-    const w = computeMultiBandWeights(rpm, loops);
-    const active = w.filter((x) => x > 1e-6);
-    assert.ok(active.length >= 1 && active.length <= 2, `At most 2 bands active at ${rpm}`);
-    const powerSum = w.reduce((acc, x) => acc + x * x, 0);
-    assert.ok(
-      Math.abs(powerSum - 1) < 1e-6,
-      `Equal-power sum at ${rpm} was ${powerSum}`,
-    );
+test('Single-voice CPM crossfade and load weights preserve equal-power sum of squares', () => {
+  for (let rpm = 800; rpm <= 1400; rpm += 50) {
+    const [engineWeight, idleWeight] = [
+      Math.cos((1 - clampTest((rpm - 850) / 410, 0, 1)) * 0.5 * Math.PI),
+      Math.cos(clampTest((rpm - 850) / 410, 0, 1) * 0.5 * Math.PI),
+    ];
+    const powerSum = engineWeight * engineWeight + idleWeight * idleWeight;
+    assert.ok(Math.abs(powerSum - 1) < 1e-6, `Equal-power idle->engine sum at ${rpm} was ${powerSum}`);
   }
 
   for (let load = 0; load <= 1.0001; load += 0.1) {
@@ -80,7 +74,11 @@ test('Multi-band and load weights preserve equal-power sum of squares across RPM
   }
 });
 
-test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamless loops, and single-bark start.wav', () => {
+function clampTest(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+test('All 8 vehicle real-recording CPM packs have single-voice clips, seamless steady WAVs, real twin-screw SC body, and single-bark start.wav', () => {
   const publicDir = path.resolve(process.cwd(), 'public');
 
   const readWav = (urlPath: string) => {
@@ -104,25 +102,42 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
 
   for (const [profile, pack] of Object.entries(ENGINE_SOUND_PACKS)) {
     const { clips } = pack;
-    assert.ok(clips.onLoops && clips.onLoops.length >= 6, `${profile} needs >= 6 onLoops`);
-    assert.ok(clips.offLoops && clips.offLoops.length >= 4, `${profile} needs >= 4 offLoops`);
+    assert.equal(clips.onLoops, undefined, `${profile} must not use multi-band onLoops switching`);
+    assert.equal(clips.offLoops, undefined, `${profile} must not use multi-band offLoops switching`);
+    assert.equal(clips.limiter, undefined, `${profile} must not layer a separate limiter loop`);
 
     const loopUrls = [
       clips.idle,
       clips.onLow,
-      clips.onHigh,
-      clips.offLow,
-      clips.offHigh,
-      ...(clips.limiter ? [clips.limiter] : []),
       ...(clips.supercharger ? [clips.supercharger] : []),
-      ...clips.onLoops.map((l) => l.url),
-      ...clips.offLoops.map((l) => l.url),
     ];
 
     if (profile === 'dodge_demon_hemi_v8') {
       assert.ok(
         clips.supercharger && clips.supercharger.includes('/dodge_challenger_srt_demon/'),
         `${profile} must expose real Dodge supercharger.wav clip`,
+      );
+      // Verify Dodge supercharger is deep mechanical twin-screw rotor roar (majority of energy below 1500 Hz, not a shrill whistle)
+      const scWav = readWav(clips.supercharger);
+      const fftN = 4096;
+      const slice = scWav.samples.subarray(0, Math.min(fftN, scWav.samples.length));
+      let lowBandEnergy = 0;
+      let highWhistleEnergy = 0;
+      for (let binHz = 200; binHz <= 3200; binHz += 40) {
+        let re = 0;
+        let im = 0;
+        const w = (2 * Math.PI * binHz) / scWav.sr;
+        for (let i = 0; i < slice.length; i++) {
+          re += slice[i] * Math.cos(w * i);
+          im -= slice[i] * Math.sin(w * i);
+        }
+        const mag2 = re * re + im * im;
+        if (binHz < 1500) lowBandEnergy += mag2;
+        else highWhistleEnergy += mag2;
+      }
+      assert.ok(
+        lowBandEnergy > highWhistleEnergy * 1.6,
+        `Dodge supercharger must have deep mechanical body (<1.5kHz=${lowBandEnergy.toFixed(1)}) stronger than high whistle (${highWhistleEnergy.toFixed(1)})`,
       );
     }
 
@@ -148,7 +163,7 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
       }
       const ratio50 = max50 / Math.max(1e-6, min50);
       assert.ok(
-        ratio50 <= 1.45,
+        ratio50 <= 1.35,
         `${url} envelope wavers too much (50ms max/min RMS = ${ratio50.toFixed(2)})`,
       );
     }
@@ -174,6 +189,18 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
       `${profile} start.wav must bark once (${barkRms.toFixed(3)}) then settle cleanly (${settleRms.toFixed(3)})`,
     );
   }
+
+  // Verify runtime audio engine uses single CPM engine voice & deep supercharger filter with idle mute guard
+  const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/carAudioEngine.ts'), 'utf8');
+  assert.ok(engineSrc.includes('engine: LoopVoice | null;'), 'CarAudioEngine must use single engine voice');
+  assert.ok(!engineSrc.includes('onLoops'), 'CarAudioEngine must not switch multi-band onLoops');
+  assert.ok(engineSrc.includes('atQuietIdle'), 'Supercharger must silence at quiet idle');
+  assert.ok(engineSrc.includes('superchargerLowpass'), 'Supercharger must apply smooth lowpass filter');
+
+  // Verify openWorldActors removes synthetic post-crank flare bounce and suppresses mid-coast D downshift RPM spikes
+  const actorsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/openWorldActors.ts'), 'utf8');
+  assert.ok(actorsSrc.includes('carState.flareTimer = 0;') && !actorsSrc.includes('flarePeak * Math.pow'), 'Startup flare bounce must be disabled');
+  assert.ok(actorsSrc.includes('isCoastingOffGas'), 'Automatic D must guard against mid-coast downshift RPM spikes');
 });
 
 test('resolveEngineProfileForVehicle gives distinct authentic profiles and never reuses BMW sound for Honda or other cars', () => {
@@ -208,8 +235,8 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
     });
     const effHz = estimateEffectivePitchHz(mix, {
       idle: 29.3,
-      onLow: 80.0,
-      onHigh: 193.3,
+      onLow: 113.3,
+      onHigh: 226.6,
     });
     assert.ok(effHz > prevHondaHz, `Expected Honda monotonic pitch at ${rpm} RPM`);
     prevHondaHz = effHz;

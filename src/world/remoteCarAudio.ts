@@ -180,12 +180,22 @@ export class RemoteCarAudioEngine {
       scGain.gain.value = 0;
       const scFilter = this.ctx.createBiquadFilter();
       scFilter.type = 'highpass';
-      scFilter.frequency.value = 1200;
+      scFilter.frequency.value = 220;
+      const scBody = this.ctx.createBiquadFilter();
+      scBody.type = 'peaking';
+      scBody.frequency.value = 920;
+      scBody.Q.value = 0.72;
+      scBody.gain.value = 2.2;
+      const scLp = this.ctx.createBiquadFilter();
+      scLp.type = 'lowpass';
+      scLp.frequency.value = 2800;
       scSrc = this.ctx.createBufferSource();
       scSrc.buffer = clips.supercharger;
       scSrc.loop = true;
       scSrc.connect(scFilter);
-      scFilter.connect(scGain);
+      scFilter.connect(scBody);
+      scBody.connect(scLp);
+      scLp.connect(scGain);
       scGain.connect(masterGain);
       scSrc.start();
     }
@@ -325,8 +335,10 @@ export class RemoteCarAudioEngine {
       voice.highGain.gain.setTargetAtTime(highMix * 0.95, now, 0.05);
 
       if (voice.scSrc && voice.scGain) {
-        voice.scSrc.playbackRate.setTargetAtTime(0.42 + rpmNorm * 1.02, now, 0.06);
-        const scMix = clamp(0.02 + Math.pow(rpmNorm, 0.75) * (0.14 + voice.smoothThr * 0.42), 0, 0.52);
+        voice.scSrc.playbackRate.setTargetAtTime(0.52 + rpmNorm * 0.58, now, 0.06);
+        const scIdle = voice.smoothThr < 0.04 && rpmNorm < 0.14;
+        const scLoad = clamp(voice.smoothThr * 0.90 + (rpmNorm > 0.14 ? rpmNorm * 0.15 : 0), 0, 1);
+        const scMix = scIdle ? 0 : clamp(Math.pow(rpmNorm, 0.65) * scLoad * 0.48, 0, 0.52);
         voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
       }
     }
