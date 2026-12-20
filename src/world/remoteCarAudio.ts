@@ -273,17 +273,19 @@ export class RemoteCarAudioEngine {
 
       const scHp = ctx.createBiquadFilter();
       scHp.type = 'highpass';
-      scHp.frequency.value = 220;
+      scHp.frequency.value = 520;
+      scHp.Q.value = 0.78;
 
       const scBody = ctx.createBiquadFilter();
       scBody.type = 'peaking';
-      scBody.frequency.value = 920;
-      scBody.Q.value = 0.72;
-      scBody.gain.value = 2.2;
+      scBody.frequency.value = 960;
+      scBody.Q.value = 1.1;
+      scBody.gain.value = 2.6;
 
       const scLp = ctx.createBiquadFilter();
       scLp.type = 'lowpass';
-      scLp.frequency.value = 2800;
+      scLp.frequency.value = 1950;
+      scLp.Q.value = 0.78;
 
       scSrc = ctx.createBufferSource();
       scSrc.buffer = clips.supercharger;
@@ -499,26 +501,51 @@ export class RemoteCarAudioEngine {
         }
 
         if (voice.bands.length > 0) {
-          const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
-          for (let i = 0; i < voice.bands.length; i++) {
-            const band = voice.bands[i];
-            const w = weights[i] * driveMix * loadPresence;
-            const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
-            band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
-            band.gain.gain.setTargetAtTime(w * 0.95, now, 0.04);
+          const isRemoteDemon = spec.physics?.engineProfile === 'dodge_demon_hemi_v8';
+          if (isRemoteDemon) {
+            const heroIdx = voice.bands.length - 1;
+            const heroRate = clampNumber(Math.pow(voice.smoothRpm / 5500, 0.72), 0.36, 1.22);
+            const heroGain = driveMix * loadPresence * 0.72;
+            for (let i = 0; i < voice.bands.length; i++) {
+              const band = voice.bands[i];
+              if (i === heroIdx) {
+                band.src.playbackRate.setTargetAtTime(heroRate, now, 0.04);
+                band.gain.gain.setTargetAtTime(heroGain, now, 0.04);
+              } else {
+                band.gain.gain.setTargetAtTime(0, now, 0.03);
+              }
+            }
+          } else {
+            const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
+            for (let i = 0; i < voice.bands.length; i++) {
+              const band = voice.bands[i];
+              const w = weights[i] * driveMix * loadPresence;
+              const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
+              band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
+              band.gain.gain.setTargetAtTime(w * 0.95, now, 0.04);
+            }
           }
         }
 
         if (voice.scSrc && voice.scGain) {
-          voice.scSrc.playbackRate.setTargetAtTime(0.52 + rpmNorm * 0.58, now, 0.05);
-          const scIdle = voice.smoothThr < 0.04 && rpmNorm < 0.14;
-          const scLoad = clampNumber(
-            voice.smoothThr * 0.9 + (rpmNorm > 0.14 ? rpmNorm * 0.16 : 0),
-            0,
-            1,
-          );
-          const scMix = scIdle ? 0 : clampNumber(Math.pow(rpmNorm, 0.65) * scLoad * 0.48, 0, 0.52);
-          voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
+          const scIdle = voice.smoothThr < 0.06 || rpmNorm < 0.18;
+          if (scIdle) {
+            voice.scGain.gain.setTargetAtTime(0, now, 0.05);
+          } else {
+            const boostRpm = clampNumber((rpmNorm - 0.16) / 0.84, 0, 1);
+            const scLoad = clampNumber(
+              voice.smoothThr * 0.92 + (boostRpm > 0.25 ? boostRpm * 0.14 : 0),
+              0,
+              1,
+            );
+            const scMix = clampNumber(
+              Math.pow(boostRpm, 0.92) * Math.pow(scLoad, 1.05) * 0.44,
+              0,
+              0.52,
+            );
+            voice.scSrc.playbackRate.setTargetAtTime(0.56 + rpmNorm * 0.64, now, 0.05);
+            voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
+          }
         }
 
         // Lift-off exhaust pop / burble on sharp throttle release at higher RPM
