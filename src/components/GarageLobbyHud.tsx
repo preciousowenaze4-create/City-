@@ -36,6 +36,7 @@ import {
 import { GarageSettingsOverlay } from './GarageSettingsOverlay';
 import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
+import type { OnlineLaunchPayload } from './OnlineLobbyScreen';
 import { ReusableLoadingOverlay } from './ReusableLoadingOverlay';
 
 export type LobbyPanelId =
@@ -53,6 +54,7 @@ interface GarageLobbyHudProps {
   stats: WorldStats;
   onStartExplore: () => void;
   onLaunchSpawn: (dest: SpawnDestination) => Promise<void> | void;
+  onLaunchOnline?: (payload: OnlineLaunchPayload) => Promise<void> | void;
   onCycleGarageView: () => void;
   onResetGarageCamera: () => void;
   onToggleVoices: () => void;
@@ -203,6 +205,7 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   stats,
   onStartExplore: _onStartExplore,
   onLaunchSpawn,
+  onLaunchOnline,
   onCycleGarageView,
   onResetGarageCamera,
   onToggleVoices: _onToggleVoices,
@@ -535,6 +538,16 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             setStartFlowOpen(false);
             await onLaunchSpawn(dest);
           }}
+          onLaunchOnline={
+            onLaunchOnline
+              ? async (payload) => {
+                  await onLaunchOnline(payload);
+                  engineRef.current?.exitExteriorWorkshop(false);
+                  setExteriorWorkshopPhase('closed');
+                  setStartFlowOpen(false);
+                }
+              : undefined
+          }
         />
       )}
 

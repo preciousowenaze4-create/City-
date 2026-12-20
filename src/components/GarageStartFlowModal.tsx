@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, ChevronLeft, Globe, Loader2, X } from 'lucide-react';
+import { Building2, ChevronLeft, Loader2 } from 'lucide-react';
 import type { OpenWorldEngine } from '../world/OpenWorldEngine';
 import {
   getAllStoredStreetPreviews,
@@ -13,14 +13,16 @@ import {
   type SpawnDestination,
   type SpawnLocationSpec,
 } from '../world/spawnCatalog';
+import { OnlineLobbyScreen, type OnlineLaunchPayload } from './OnlineLobbyScreen';
 
-export type StartFlowScreen = 'mode' | 'spawn' | 'levels';
+export type StartFlowScreen = 'mode' | 'spawn' | 'levels' | 'online';
 
 interface GarageStartFlowModalProps {
   initialScreen?: StartFlowScreen;
   engineRef: React.RefObject<OpenWorldEngine | null>;
   onClose: () => void;
   onLaunchSpawn: (dest: SpawnDestination) => Promise<void> | void;
+  onLaunchOnline?: (payload: OnlineLaunchPayload) => Promise<void> | void;
 }
 
 function LevelsConeIcon({ className = 'h-6 w-6 sm:h-8 sm:w-8' }: { className?: string }) {
@@ -102,9 +104,9 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
   engineRef,
   onClose,
   onLaunchSpawn,
+  onLaunchOnline,
 }) => {
   const [screen, setScreen] = useState<StartFlowScreen>(initialScreen);
-  const [onlineNoticeOpen, setOnlineNoticeOpen] = useState(false);
   const [selectedSpawnId, setSelectedSpawnId] = useState<string>(SPAWN_LOCATIONS[0].id);
   const [selectedLevelId, setSelectedLevelId] = useState<string>(LEVEL_CHALLENGES[0].id);
   const [completedLevelIds, setCompletedLevelIds] = useState<string[]>(() =>
@@ -221,23 +223,20 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
 
   const handleBack = useCallback(() => {
     if (launching) return;
-    if (onlineNoticeOpen) {
-      setOnlineNoticeOpen(false);
-      return;
-    }
-    if (screen === 'spawn' || screen === 'levels') {
+    if (screen === 'spawn' || screen === 'levels' || screen === 'online') {
       setScreen('mode');
       return;
     }
     onClose();
-  }, [launching, onClose, onlineNoticeOpen, screen]);
+  }, [launching, onClose, screen]);
 
   useEffect(() => {
+    if (screen === 'online') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         handleBack();
-      } else if (e.key === 'Enter' && !onlineNoticeOpen && screen !== 'mode') {
+      } else if (e.key === 'Enter' && screen !== 'mode') {
         e.preventDefault();
         handleStartSelected();
       } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && screen === 'spawn') {
@@ -250,7 +249,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleBack, handleStartSelected, onlineNoticeOpen, screen, selectedSpawnId]);
+  }, [handleBack, handleStartSelected, screen, selectedSpawnId]);
 
   const headerTitle =
     screen === 'mode'
@@ -262,6 +261,22 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
   const scrollCardIntoView = (el: HTMLButtonElement | null) => {
     el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   };
+
+  if (screen === 'online') {
+    return (
+      <OnlineLobbyScreen
+        onBack={() => setScreen('mode')}
+        onLaunchOnline={async (payload) => {
+          engineRef.current?.unlockAudioOnGesture();
+          if (onLaunchOnline) {
+            await onLaunchOnline(payload);
+          } else {
+            await onLaunchSpawn(payload.dest);
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -341,7 +356,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
             {/* 3. ONLINE GAME */}
             <button
               type="button"
-              onClick={() => setOnlineNoticeOpen(true)}
+              onClick={() => setScreen('online')}
               className="group relative flex h-[min(46dvh,290px)] sm:h-[min(70dvh,430px)] [@media(max-height:480px)]:h-[min(72dvh,275px)] flex-col overflow-hidden rounded-[4px] border-[3px] border-white bg-white shadow-[0_16px_38px_rgba(0,0,0,0.68)] transition-transform duration-150 hover:-translate-y-1 hover:border-[#0da3d6] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#38bdf8]"
             >
               <div className="relative min-h-0 flex-1 w-full overflow-hidden bg-[#0c1622]">
@@ -350,8 +365,9 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
                   alt="Online game preview showing Ocean Drive strip"
                   fallbackLabel="ONLINE GAME"
                 />
-                <div className="pointer-events-none absolute top-2 left-0 bg-[#0b5578]/90 px-1.5 sm:px-2.5 py-0.5 font-display text-[8px] sm:text-xs [@media(max-height:480px)]:text-[9px] font-bold tracking-wide text-white uppercase shadow">
-                  COMING SOON
+                <div className="pointer-events-none absolute top-2 left-0 flex items-center gap-1 bg-emerald-700/92 px-1.5 sm:px-2.5 py-0.5 font-display text-[8px] sm:text-xs [@media(max-height:480px)]:text-[9px] font-bold tracking-wide text-white uppercase shadow">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                  <span>LIVE</span>
                 </div>
               </div>
               <div className="flex h-14 sm:h-14 md:h-16 [@media(max-height:480px)]:h-9 w-full shrink-0 flex-col sm:flex-row [@media(max-height:480px)]:flex-row items-center justify-center gap-0.5 sm:gap-2.5 bg-white px-1.5 sm:px-2 text-[#0b1118]">
@@ -518,58 +534,6 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
             </button>
           </div>
         </main>
-      )}
-
-      {/* Honest Online Mode Notice Dialog */}
-      {onlineNoticeOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/82 p-4"
-          onClick={() => setOnlineNoticeOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-md border border-white/25 bg-[#0c1622] p-5 text-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2">
-                <Globe className="h-5 w-5 text-[#1296db]" />
-                <h3 className="font-display text-base font-bold uppercase tracking-wide">
-                  Online Game
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOnlineNoticeOpen(false)}
-                aria-label="Close online notice"
-                className="flex h-8 w-8 items-center justify-center rounded border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-300">
-              Online multiplayer is not connected yet. Choose Single Player to pick a city and drive right away.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setOnlineNoticeOpen(false)}
-                className="rounded border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOnlineNoticeOpen(false);
-                  setScreen('spawn');
-                }}
-                className="rounded bg-[#0da3d6] px-4 py-2 font-display text-xs font-bold tracking-wide text-white uppercase hover:bg-[#0b8eb9]"
-              >
-                Single Player
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

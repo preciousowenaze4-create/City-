@@ -81,6 +81,8 @@ import {
   mountStreetParkedCars,
   type StreetParkedCarsHandle,
 } from './streetParkedCars';
+import { onlineMultiplayer } from './onlineMultiplayer';
+import { RemotePlayersManager } from './remotePlayersManager';
 import { clearWorldMapCache } from './worldMapRenderer';
 import {
   getStoredVehicleThumbnail,
@@ -221,6 +223,8 @@ export class OpenWorldEngine {
   private openWorldState: OpenWorldStateHandle | null = null;
   private openWorldActors: OpenWorldActorsHandle | null = null;
   private streetParkedCars: StreetParkedCarsHandle | null = null;
+  private remotePlayers: RemotePlayersManager | null = null;
+  private onlineRoomActive = false;
   private activeCityId: CityId | null = null;
   private mountCitySeq = 0;
 
@@ -943,6 +947,9 @@ export class OpenWorldEngine {
 
     const selected = getSelectedVehicleSpec();
     const lowMem = this.isMobile || this.isIOS;
+    // Leave any active remote player rigs behind before returning to the garage
+    this.remotePlayers?.setActive(false);
+    this.onlineRoomActive = false;
     // Unload street vehicle first (keep current car's parsed GLTF only if same car so showroom re-mount is fast)
     this.openWorldActors?.unloadVehicle(false);
     this.clearAllShowroomRigs(lowMem, selected?.modelUrl ?? null);
@@ -1118,6 +1125,24 @@ export class OpenWorldEngine {
 
   public setTouchControl(next: Partial<TouchControlInput>): void {
     Object.assign(this.touchControl, next);
+  }
+
+  public setOnlineRoomActive(active: boolean, showCustomBody = true): void {
+    this.onlineRoomActive = active;
+    if (!this.remotePlayers && active) {
+      this.remotePlayers = new RemotePlayersManager({
+        isMobile: this.isMobile,
+        isSoftwareGl: this.isSoftwareGl,
+      });
+      this.scene.add(this.remotePlayers.root);
+    }
+    this.remotePlayers?.setActive(active, showCustomBody);
+  }
+
+  public getLocalPlayerCoords(): { x: number; y: number; z: number; yaw: number } | null {
+    const p = this.openWorldActors?.getPlayerStatus();
+    if (!p) return null;
+    return { x: p.x, y: p.y, z: p.z, yaw: p.yaw };
   }
 
   public toggleVehicleIgnition(): void {
@@ -4542,6 +4567,36 @@ export class OpenWorldEngine {
       );
       if (mode !== 'garage') {
         this.streetParkedCars?.update(dt);
+        if (this.onlineRoomActive && this.openWorldActors) {
+          const p = this.openWorldActors.getPlayerStatus();
+          const sig: -1 | 0 | 1 | 2 = this.touchControl.hazard
+            ? 2
+            : this.touchControl.leftSignal
+              ? -1
+              : this.touchControl.rightSignal
+                ? 1
+                : 0;
+          onlineMultiplayer.publishLocalCarState({
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            yaw: p.yaw,
+            speedKmh: p.speedKmh,
+            wheelSteerRad: p.wheelSteerRad,
+            braking: Boolean(this.touchControl.brake || this.touchControl.handbrake),
+            headlights: Boolean(this.touchControl.lowBeam || this.touchControl.highBeam),
+            reversing: p.gearLabel === 'R',
+            signal: sig,
+          });
+          this.remotePlayers?.update(
+            dt,
+            onlineMultiplayer.getRemotePlayersMap(),
+            p.x,
+            p.z,
+            (rx, rz) => this.openWorldState?.groundAt(rx, rz) ?? terrainHeightAt(rx, rz),
+            elapsed,
+          );
+        }
       }
 
       if (elapsed - this.lastEnvCheck > 0.35) {
@@ -4936,6 +4991,8 @@ export class OpenWorldEngine {
     this.cities?.dispose();
     this.streetParkedCars?.dispose();
     this.streetParkedCars = null;
+    this.remotePlayers?.dispose();
+    this.remotePlayers = null;
     this.openWorldActors?.dispose();
     this.openWorldState?.dispose();
     this.customDistricts?.dispose();

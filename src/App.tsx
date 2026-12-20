@@ -9,6 +9,8 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MobileInstallGate } from './components/MobileInstallGate';
+import type { OnlineLaunchPayload } from './components/OnlineLobbyScreen';
+import { OnlineRoomHud } from './components/OnlineRoomHud';
 import { PWAOverlay } from './components/PWAOverlay';
 import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
 import { RotateLandscapeGate } from './components/RotateLandscapeGate';
@@ -35,6 +37,10 @@ import {
   subscribeAuthSession,
   type AuthSessionState,
 } from './world/supabaseAuth';
+import {
+  computeSpawnOffsetNearFriend,
+  onlineMultiplayer,
+} from './world/onlineMultiplayer';
 import {
   OpenWorldEngine,
   type WorldStats,
@@ -235,8 +241,64 @@ function GameApp() {
     [handleLaunchSpawn],
   );
 
+  const handleLaunchOnline = useCallback(
+    async (payload: OnlineLaunchPayload) => {
+      const joined = await onlineMultiplayer.joinRoom(payload.room);
+      if (!joined.ok) {
+        throw new Error(
+          joined.error ?? 'Internet connection is required to join an online room.',
+        );
+      }
+
+      let finalDest = payload.dest;
+      if (payload.followFriendId) {
+        const friendCoords = await onlineMultiplayer.waitForFriendCoords(
+          payload.followFriendId,
+          1200,
+        );
+        if (friendCoords) {
+          const offset = computeSpawnOffsetNearFriend(
+            friendCoords.x,
+            friendCoords.z,
+            friendCoords.yaw,
+          );
+          finalDest = {
+            kind: 'coords',
+            x: offset.x,
+            z: offset.z,
+            yaw: offset.yaw,
+            areaLabel: payload.room.cityLabel,
+            cityId: payload.dest.cityId,
+          };
+        }
+      }
+
+      engineRef.current?.setOnlineRoomActive(true, payload.room.showCustomBody);
+      await handleLaunchSpawn(finalDest);
+    },
+    [handleLaunchSpawn],
+  );
+
+  const handleTeleportToFriend = useCallback((friendId: string) => {
+    const rec = onlineMultiplayer.getRemotePlayersMap().get(friendId);
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (rec) {
+      const offset = computeSpawnOffsetNearFriend(rec.state.x, rec.state.z, rec.state.yaw);
+      engine.teleportPlayer(offset.x, offset.z, offset.yaw);
+      return;
+    }
+    const lobby = onlineMultiplayer.findOnlinePlayerById(friendId);
+    if (lobby && typeof lobby.x === 'number' && typeof lobby.z === 'number') {
+      const offset = computeSpawnOffsetNearFriend(lobby.x, lobby.z, 0);
+      engine.teleportPlayer(offset.x, offset.z, offset.yaw);
+    }
+  }, []);
+
   const handleReturnToGarage = useCallback(async () => {
     const engine = engineRef.current;
+    engine?.setOnlineRoomActive(false);
+    void onlineMultiplayer.leaveRoom(true);
     if (!engine) {
       setInGarageLobby(true);
       return;
@@ -530,6 +592,7 @@ function GameApp() {
           stats={stats}
           onStartExplore={handleStartExplore}
           onLaunchSpawn={handleLaunchSpawn}
+          onLaunchOnline={handleLaunchOnline}
           onCycleGarageView={handleCycleGarageView}
           onResetGarageCamera={handleResetGarageCamera}
           onToggleVoices={handleToggleVoices}
@@ -547,6 +610,7 @@ function GameApp() {
             onSelectWorldCity={handleSelectWorldCity}
             onSelectCity={handleSelectCity}
           />
+          <OnlineRoomHud onTeleportToFriend={handleTeleportToFriend} />
           <TouchDriveHud
             engineRef={engineRef}
             stats={stats}

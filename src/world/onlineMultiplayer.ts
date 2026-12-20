@@ -1,0 +1,998 @@
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import { getDriverProfile } from './driverAvatars';
+import {
+  getSelectedVehicleSpec,
+  getVehicleUpgradeConfig,
+} from './garageVehicles';
+import {
+  formatPlayerShortId,
+  getAuthSessionState,
+  getInitializedSupabaseClientAsync,
+} from './supabaseAuth';
+
+export interface OnlineServerRegion {
+  code: string;
+  label: string;
+  shortLabel: string;
+  tag: string;
+  accentHex: string;
+}
+
+export const ONLINE_SERVERS: readonly OnlineServerRegion[] = [
+  { code: 'GLOBAL', label: 'Global', shortLabel: 'GLOBAL', tag: 'GL', accentHex: '#0da3d6' },
+  { code: 'NG', label: 'Nigeria', shortLabel: 'NIGERIA', tag: 'NG', accentHex: '#16a34a' },
+  { code: 'GB', label: 'United Kingdom', shortLabel: 'UK', tag: 'UK', accentHex: '#2563eb' },
+  { code: 'US', label: 'United States', shortLabel: 'USA', tag: 'US', accentHex: '#dc2626' },
+  { code: 'CA', label: 'Canada', shortLabel: 'CANADA', tag: 'CA', accentHex: '#ef4444' },
+  { code: 'BR', label: 'Brazil', shortLabel: 'BRAZIL', tag: 'BR', accentHex: '#22c55e' },
+  { code: 'DE', label: 'Germany', shortLabel: 'GERMANY', tag: 'DE', accentHex: '#eab308' },
+  { code: 'FR', label: 'France', shortLabel: 'FRANCE', tag: 'FR', accentHex: '#3b82f6' },
+  { code: 'ZA', label: 'South Africa', shortLabel: 'S. AFRICA', tag: 'ZA', accentHex: '#10b981' },
+  { code: 'IN', label: 'India', shortLabel: 'INDIA', tag: 'IN', accentHex: '#f97316' },
+  { code: 'AE', label: 'UAE', shortLabel: 'UAE', tag: 'AE', accentHex: '#14b8a6' },
+  { code: 'JP', label: 'Japan', shortLabel: 'JAPAN', tag: 'JP', accentHex: '#f43f5e' },
+] as const;
+
+export function getServerRegionByCode(code: string | null | undefined): OnlineServerRegion {
+  const upper = (code ?? '').trim().toUpperCase();
+  return ONLINE_SERVERS.find((s) => s.code === upper) ?? ONLINE_SERVERS[0];
+}
+
+export type OnlineConnectionStatus =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'offline'
+  | 'unavailable'
+  | 'error';
+
+export interface OnlinePresenceEntry {
+  playerId: string;
+  name: string;
+  avatarId: string;
+  status: 'lobby' | 'playing';
+  country: string;
+  cityId: string;
+  cityLabel: string;
+  roomId: string;
+  friendsOnly: boolean;
+  carId: string;
+  paintHex: string;
+  x?: number;
+  z?: number;
+  joinedAt: number;
+}
+
+export interface NetCarState {
+  id: string;
+  name: string;
+  carId: string;
+  paint: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  spd: number; // km/h
+  str: number; // wheel steer rad
+  brk: 0 | 1;
+  lgt: 0 | 1;
+  rev: 0 | 1;
+  sig: -1 | 0 | 1 | 2;
+  t: number;
+}
+
+export interface RemotePlayerRecord {
+  playerId: string;
+  name: string;
+  carId: string;
+  paintHex: string;
+  state: NetCarState;
+  receivedAtMs: number;
+  prevState: NetCarState | null;
+  prevReceivedAtMs: number;
+  vx: number;
+  vz: number;
+}
+
+export interface SavedFriend {
+  id: string;
+  lastKnownName?: string;
+  addedAt: number;
+}
+
+export interface FriendWithLiveStatus extends SavedFriend {
+  online: boolean;
+  live: OnlinePresenceEntry | null;
+}
+
+export interface ActiveOnlineRoom {
+  roomId: string;
+  country: string;
+  cityId: string;
+  cityLabel: string;
+  friendsOnly: boolean;
+  showCustomBody: boolean;
+  hostFriendId?: string;
+}
+
+export interface LocalCarBroadcastInput {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speedKmh: number;
+  wheelSteerRad: number;
+  braking: boolean;
+  headlights: boolean;
+  reversing: boolean;
+  signal: -1 | 0 | 1 | 2;
+  carId?: string;
+  paintHex?: string;
+}
+
+export interface OnlineSnapshot {
+  status: OnlineConnectionStatus;
+  errorMessage: string | null;
+  myPlayerId: string;
+  myCountry: string;
+  onlineTotal: number;
+  onlinePlayers: OnlinePresenceEntry[];
+  roomCountsByKey: Record<string, number>;
+  savedFriends: SavedFriend[];
+  activeRoom: ActiveOnlineRoom | null;
+  roomMembers: OnlinePresenceEntry[];
+  roomConnected: boolean;
+}
+
+const DEVICE_ID_KEY = 'cpm_online_device_id_v1';
+const SAVED_FRIENDS_KEY = 'cpm_online_friends_v1';
+const PREFERRED_SERVER_KEY = 'cpm_online_server_v1';
+const GLOBAL_LOBBY_CHANNEL = 'online:global-lobby';
+const ROOM_CHANNEL_PREFIX = 'online:room:';
+
+const MOVING_SEND_INTERVAL_MS = 66; // ~15 Hz smooth realtime sync
+const IDLE_SEND_INTERVAL_MS = 1000; // 1 Hz heartbeat when parked (saves mobile data)
+const LOBBY_POS_SYNC_INTERVAL_MS = 2800; // Lightweight x/z update in global lobby so friends spawn beside you
+const STALE_PLAYER_MS = 15000;
+
+export function normalizePlayerId(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/^ID[:\s]*/i, '')
+    .replace(/[^A-Z0-9]/g, '');
+  return cleaned.slice(0, 12);
+}
+
+export function isValidFriendId(raw: string): boolean {
+  const norm = normalizePlayerId(raw);
+  return norm.length >= 4 && norm.length <= 12;
+}
+
+export function makePublicRoomId(country: string, cityId: string): string {
+  const c = getServerRegionByCode(country).code;
+  const city = (cityId || 'nyc').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'nyc';
+  return `pub:${c}:${city}`;
+}
+
+export function makePrivateRoomId(hostPlayerId: string): string {
+  return `priv:${normalizePlayerId(hostPlayerId) || 'HOST'}`;
+}
+
+export function getRoomCountKey(country: string, cityId: string): string {
+  return `${getServerRegionByCode(country).code}:${cityId}`;
+}
+
+export function computeSpawnOffsetNearFriend(
+  fx: number,
+  fz: number,
+  fyaw = 0,
+): { x: number; z: number; yaw: number } {
+  // Spawn 7.2 m to the right side of the friend facing the same direction so cars never overlap
+  const rightX = Math.cos(fyaw);
+  const rightZ = -Math.sin(fyaw);
+  return {
+    x: Number((fx + rightX * 7.2).toFixed(2)),
+    z: Number((fz + rightZ * 7.2).toFixed(2)),
+    yaw: fyaw,
+  };
+}
+
+/**
+ * Deduplicates raw Supabase Presence state by `playerId` (keeping the newest entry)
+ * so one real player never gets double-counted across reconnects or tabs.
+ */
+export function extractUniquePresenceEntries(
+  presenceState: Record<string, unknown[]>,
+): OnlinePresenceEntry[] {
+  const byPlayer = new Map<string, OnlinePresenceEntry>();
+  for (const metas of Object.values(presenceState)) {
+    if (!Array.isArray(metas)) continue;
+    for (const raw of metas) {
+      if (!raw || typeof raw !== 'object') continue;
+      const obj = raw as Partial<OnlinePresenceEntry>;
+      const pid = typeof obj.playerId === 'string' ? normalizePlayerId(obj.playerId) : '';
+      if (!pid) continue;
+      const entry: OnlinePresenceEntry = {
+        playerId: pid,
+        name:
+          typeof obj.name === 'string' && obj.name.trim()
+            ? obj.name.trim().slice(0, 28)
+            : 'Driver',
+        avatarId: typeof obj.avatarId === 'string' ? obj.avatarId : 'driver_m1',
+        status: obj.status === 'playing' ? 'playing' : 'lobby',
+        country: getServerRegionByCode(obj.country).code,
+        cityId: typeof obj.cityId === 'string' && obj.cityId ? obj.cityId : 'nyc',
+        cityLabel:
+          typeof obj.cityLabel === 'string' && obj.cityLabel ? obj.cityLabel : 'Midtown NYC',
+        roomId: typeof obj.roomId === 'string' ? obj.roomId : '',
+        friendsOnly: Boolean(obj.friendsOnly),
+        carId:
+          typeof obj.carId === 'string' && obj.carId
+            ? obj.carId
+            : 'honda_civic_type_r_fd2',
+        paintHex: typeof obj.paintHex === 'string' ? obj.paintHex : '',
+        x: typeof obj.x === 'number' && Number.isFinite(obj.x) ? obj.x : undefined,
+        z: typeof obj.z === 'number' && Number.isFinite(obj.z) ? obj.z : undefined,
+        joinedAt: typeof obj.joinedAt === 'number' ? obj.joinedAt : 0,
+      };
+      const prev = byPlayer.get(pid);
+      if (!prev || entry.joinedAt >= prev.joinedAt) {
+        byPlayer.set(pid, entry);
+      }
+    }
+  }
+  return Array.from(byPlayer.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function buildRoomCountsByKey(
+  entries: readonly OnlinePresenceEntry[],
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const e of entries) {
+    if (e.status !== 'playing' || e.friendsOnly) continue;
+    const key = getRoomCountKey(e.country, e.cityId);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function mergeSavedFriendList(
+  prev: readonly SavedFriend[],
+  rawId: string,
+  myPlayerId: string,
+  lastKnownName?: string,
+): { ok: true; next: SavedFriend[]; added: SavedFriend } | { ok: false; error: string } {
+  const norm = normalizePlayerId(rawId);
+  if (!isValidFriendId(norm)) {
+    return { ok: false, error: 'Enter a valid player ID (4–12 letters or numbers).' };
+  }
+  if (norm === normalizePlayerId(myPlayerId)) {
+    return { ok: false, error: 'That is your own player ID.' };
+  }
+  if (prev.some((f) => normalizePlayerId(f.id) === norm)) {
+    return { ok: false, error: 'This player is already in your friend list.' };
+  }
+  const added: SavedFriend = {
+    id: norm,
+    lastKnownName: lastKnownName?.trim() ? lastKnownName.trim().slice(0, 28) : undefined,
+    addedAt: Date.now(),
+  };
+  return { ok: true, next: [added, ...prev].slice(0, 40), added };
+}
+
+function getOrCreateDeviceId(): string {
+  if (typeof window === 'undefined') return 'PLAYER01';
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && isValidFriendId(existing)) {
+      return normalizePlayerId(existing);
+    }
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let id = '';
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint8Array(8);
+      crypto.getRandomValues(buf);
+      for (let i = 0; i < 8; i++) id += alphabet[buf[i] % alphabet.length];
+    } else {
+      for (let i = 0; i < 8; i++) id += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    window.localStorage.setItem(DEVICE_ID_KEY, id);
+    return id;
+  } catch {
+    return 'PLAYER01';
+  }
+}
+
+export function getMyOnlinePlayerId(): string {
+  const session = getAuthSessionState();
+  if (session.userId) {
+    return formatPlayerShortId(session.userId);
+  }
+  return getOrCreateDeviceId();
+}
+
+function readPreferredServer(): string {
+  if (typeof window === 'undefined') return 'GLOBAL';
+  try {
+    const raw = window.localStorage.getItem(PREFERRED_SERVER_KEY);
+    if (raw) return getServerRegionByCode(raw).code;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return 'GLOBAL';
+}
+
+function writePreferredServer(code: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PREFERRED_SERVER_KEY, getServerRegionByCode(code).code);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function readSavedFriends(): SavedFriend[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_FRIENDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const out: SavedFriend[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const id = typeof item.id === 'string' ? normalizePlayerId(item.id) : '';
+      if (!id || !isValidFriendId(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        lastKnownName:
+          typeof item.lastKnownName === 'string' && item.lastKnownName.trim()
+            ? item.lastKnownName.trim().slice(0, 28)
+            : undefined,
+        addedAt: typeof item.addedAt === 'number' ? item.addedAt : Date.now(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedFriends(list: SavedFriend[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SAVED_FRIENDS_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function getLocalCarIdentity(): { carId: string; paintHex: string } {
+  try {
+    const spec = getSelectedVehicleSpec();
+    const upgrade = getVehicleUpgradeConfig(spec);
+    return {
+      carId: spec.id,
+      paintHex: upgrade.exteriorPaintHex || '',
+    };
+  } catch {
+    return { carId: 'honda_civic_type_r_fd2', paintHex: '' };
+  }
+}
+
+function validateNetCarState(raw: unknown, myPlayerId: string): NetCarState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Partial<NetCarState>;
+  const id = typeof o.id === 'string' ? normalizePlayerId(o.id) : '';
+  if (!id || id === myPlayerId) return null;
+  if (
+    typeof o.x !== 'number' ||
+    !Number.isFinite(o.x) ||
+    typeof o.y !== 'number' ||
+    !Number.isFinite(o.y) ||
+    typeof o.z !== 'number' ||
+    !Number.isFinite(o.z) ||
+    typeof o.yaw !== 'number' ||
+    !Number.isFinite(o.yaw)
+  ) {
+    return null;
+  }
+  return {
+    id,
+    name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 28) : 'Driver',
+    carId: typeof o.carId === 'string' && o.carId ? o.carId : 'honda_civic_type_r_fd2',
+    paint: typeof o.paint === 'string' && o.paint.length <= 16 ? o.paint : '',
+    x: o.x,
+    y: o.y,
+    z: o.z,
+    yaw: o.yaw,
+    spd: typeof o.spd === 'number' && Number.isFinite(o.spd) ? o.spd : 0,
+    str: typeof o.str === 'number' && Number.isFinite(o.str) ? o.str : 0,
+    brk: o.brk === 1 ? 1 : 0,
+    lgt: o.lgt === 1 ? 1 : 0,
+    rev: o.rev === 1 ? 1 : 0,
+    sig: o.sig === -1 || o.sig === 1 || o.sig === 2 ? o.sig : 0,
+    t: typeof o.t === 'number' && Number.isFinite(o.t) ? o.t : Date.now(),
+  };
+}
+
+class OnlineMultiplayerService {
+  private client: SupabaseClient | null = null;
+  private lobbyChannel: RealtimeChannel | null = null;
+  private roomChannel: RealtimeChannel | null = null;
+  private lobbyActiveUsers = 0;
+
+  private status: OnlineConnectionStatus = 'idle';
+  private errorMessage: string | null = null;
+  private myCountry: string = readPreferredServer();
+  private onlinePlayers: OnlinePresenceEntry[] = [];
+  private roomCountsByKey: Record<string, number> = {};
+  private savedFriends: SavedFriend[] = readSavedFriends();
+  private activeRoom: ActiveOnlineRoom | null = null;
+  private roomMembers: OnlinePresenceEntry[] = [];
+  private roomConnected = false;
+
+  private remotePlayers = new Map<string, RemotePlayerRecord>();
+  private lastLocalPos: { x: number; z: number } | null = null;
+  private lastSendAtMs = 0;
+  private lastLobbyPosSyncAtMs = 0;
+  private lastWasMoving = false;
+  private networkListenersBound = false;
+  private connectPromise: Promise<boolean> | null = null;
+  private listeners = new Set<(snap: OnlineSnapshot) => void>();
+
+  private bindNetworkEvents(): void {
+    if (this.networkListenersBound || typeof window === 'undefined') return;
+    this.networkListenersBound = true;
+    window.addEventListener('offline', () => {
+      this.status = 'offline';
+      this.errorMessage = 'No internet connection. Turn on mobile data or Wi-Fi to play online.';
+      this.roomConnected = false;
+      this.emit();
+    });
+    window.addEventListener('online', () => {
+      if (this.lobbyActiveUsers > 0 || this.activeRoom) {
+        void this.ensureLobbyConnected(true);
+      }
+    });
+  }
+
+  public getSnapshot(): OnlineSnapshot {
+    return {
+      status: this.status,
+      errorMessage: this.errorMessage,
+      myPlayerId: getMyOnlinePlayerId(),
+      myCountry: this.myCountry,
+      onlineTotal: this.onlinePlayers.length,
+      onlinePlayers: this.onlinePlayers,
+      roomCountsByKey: this.roomCountsByKey,
+      savedFriends: this.savedFriends,
+      activeRoom: this.activeRoom,
+      roomMembers: this.roomMembers,
+      roomConnected: this.roomConnected,
+    };
+  }
+
+  public getRemotePlayersMap(): ReadonlyMap<string, RemotePlayerRecord> {
+    return this.remotePlayers;
+  }
+
+  public getFriendStatuses(): FriendWithLiveStatus[] {
+    const byId = new Map(this.onlinePlayers.map((p) => [p.playerId, p]));
+    return this.savedFriends.map((f) => {
+      const live = byId.get(f.id) ?? null;
+      return {
+        ...f,
+        lastKnownName: live?.name ?? f.lastKnownName,
+        online: Boolean(live),
+        live,
+      };
+    });
+  }
+
+  public findOnlinePlayerById(rawId: string): OnlinePresenceEntry | null {
+    const norm = normalizePlayerId(rawId);
+    if (!norm) return null;
+    return this.onlinePlayers.find((p) => p.playerId === norm) ?? null;
+  }
+
+  public subscribe(cb: (snap: OnlineSnapshot) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  private emit(): void {
+    const snap = this.getSnapshot();
+    this.listeners.forEach((cb) => cb(snap));
+  }
+
+  public setCountry(countryCode: string): void {
+    const next = getServerRegionByCode(countryCode).code;
+    if (next === this.myCountry) return;
+    this.myCountry = next;
+    writePreferredServer(next);
+    this.emit();
+    if (this.lobbyChannel && this.status === 'connected') {
+      void this.trackLobbyPresence();
+    }
+  }
+
+  public addFriendById(rawId: string): {
+    ok: boolean;
+    message: string;
+    onlineNow?: boolean;
+    live?: OnlinePresenceEntry | null;
+  } {
+    const myId = getMyOnlinePlayerId();
+    const live = this.findOnlinePlayerById(rawId);
+    const result = mergeSavedFriendList(this.savedFriends, rawId, myId, live?.name);
+    if (!result.ok) {
+      return { ok: false, message: result.error };
+    }
+    this.savedFriends = result.next;
+    writeSavedFriends(this.savedFriends);
+    this.emit();
+    if (live) {
+      const serverLabel = getServerRegionByCode(live.country).label;
+      return {
+        ok: true,
+        onlineNow: true,
+        live,
+        message: `${live.name} is ONLINE in ${
+          live.status === 'playing' ? `${live.cityLabel} (${serverLabel})` : 'Online Lobby'
+        }. Tap their card to join!`,
+      };
+    }
+    return {
+      ok: true,
+      onlineNow: false,
+      live: null,
+      message: `Saved ${result.added.id}. They are offline right now.`,
+    };
+  }
+
+  public removeFriendById(rawId: string): void {
+    const norm = normalizePlayerId(rawId);
+    const next = this.savedFriends.filter((f) => f.id !== norm);
+    if (next.length === this.savedFriends.length) return;
+    this.savedFriends = next;
+    writeSavedFriends(this.savedFriends);
+    this.emit();
+  }
+
+  private buildPresencePayload(): OnlinePresenceEntry {
+    const driver = getDriverProfile();
+    const car = getLocalCarIdentity();
+    const room = this.activeRoom;
+    return {
+      playerId: getMyOnlinePlayerId(),
+      name: (driver.displayName || 'Driver').trim().slice(0, 28) || 'Driver',
+      avatarId: driver.avatarId,
+      status: room ? 'playing' : 'lobby',
+      country: room ? room.country : this.myCountry,
+      cityId: room ? room.cityId : '',
+      cityLabel: room ? room.cityLabel : '',
+      roomId: room ? room.roomId : '',
+      friendsOnly: room ? room.friendsOnly : false,
+      carId: car.carId,
+      paintHex: car.paintHex,
+      x: this.lastLocalPos?.x,
+      z: this.lastLocalPos?.z,
+      joinedAt: Date.now(),
+    };
+  }
+
+  private async trackLobbyPresence(): Promise<void> {
+    if (!this.lobbyChannel) return;
+    try {
+      await this.lobbyChannel.track(this.buildPresencePayload());
+    } catch {
+      // Channel may be reconnecting
+    }
+  }
+
+  private syncLobbyPresenceFromChannel(): void {
+    if (!this.lobbyChannel) return;
+    const raw = this.lobbyChannel.presenceState();
+    const entries = extractUniquePresenceEntries(raw);
+    this.onlinePlayers = entries;
+    this.roomCountsByKey = buildRoomCountsByKey(entries);
+
+    // Refresh last known display names for saved friends currently online
+    let friendsChanged = false;
+    const byId = new Map(entries.map((e) => [e.playerId, e]));
+    this.savedFriends = this.savedFriends.map((f) => {
+      const live = byId.get(f.id);
+      if (live && live.name && live.name !== f.lastKnownName) {
+        friendsChanged = true;
+        return { ...f, lastKnownName: live.name };
+      }
+      return f;
+    });
+    if (friendsChanged) writeSavedFriends(this.savedFriends);
+    this.emit();
+  }
+
+  public async acquireLobby(): Promise<boolean> {
+    this.bindNetworkEvents();
+    this.lobbyActiveUsers += 1;
+    return this.ensureLobbyConnected(false);
+  }
+
+  public releaseLobby(): void {
+    this.lobbyActiveUsers = Math.max(0, this.lobbyActiveUsers - 1);
+    if (this.lobbyActiveUsers === 0 && !this.activeRoom) {
+      void this.disconnectLobby();
+    }
+  }
+
+  public async ensureLobbyConnected(forceRetry = false): Promise<boolean> {
+    this.bindNetworkEvents();
+    if (isBrowserOffline()) {
+      this.status = 'offline';
+      this.errorMessage = 'No internet connection. Turn on mobile data or Wi-Fi to play online.';
+      this.onlinePlayers = [];
+      this.roomCountsByKey = {};
+      this.emit();
+      return false;
+    }
+
+    if (!forceRetry && this.lobbyChannel && this.status === 'connected') {
+      return true;
+    }
+
+    if (this.connectPromise && !forceRetry) {
+      return this.connectPromise;
+    }
+
+    if (forceRetry && this.lobbyChannel && this.client) {
+      const old = this.lobbyChannel;
+      this.lobbyChannel = null;
+      await this.client.removeChannel(old).catch(() => {});
+    }
+
+    this.status = 'connecting';
+    this.errorMessage = null;
+    this.emit();
+
+    const task = (async () => {
+      const client = await getInitializedSupabaseClientAsync();
+      if (!client) {
+        this.status = 'unavailable';
+        this.errorMessage = 'Online servers are not configured on this deployment yet.';
+        this.emit();
+        return false;
+      }
+      this.client = client;
+
+      const myId = getMyOnlinePlayerId();
+      const ch = client.channel(GLOBAL_LOBBY_CHANNEL, {
+        config: {
+          presence: { key: myId },
+        },
+      });
+      this.lobbyChannel = ch;
+
+      ch.on('presence', { event: 'sync' }, () => this.syncLobbyPresenceFromChannel());
+      ch.on('presence', { event: 'join' }, () => this.syncLobbyPresenceFromChannel());
+      ch.on('presence', { event: 'leave' }, () => this.syncLobbyPresenceFromChannel());
+
+      const subscribed = await new Promise<boolean>((resolve) => {
+        let done = false;
+        const finish = (ok: boolean, msg?: string) => {
+          if (done) return;
+          done = true;
+          globalThis.clearTimeout(timer);
+          if (!ok && msg) {
+            this.errorMessage = msg;
+          }
+          resolve(ok);
+        };
+
+        const timer = globalThis.setTimeout(() => {
+          finish(false, 'Could not reach online servers. Check your internet connection and retry.');
+        }, 9000);
+
+        ch.subscribe(async (state, err) => {
+          if (state === 'SUBSCRIBED') {
+            this.status = 'connected';
+            this.errorMessage = null;
+            await this.trackLobbyPresence();
+            this.syncLobbyPresenceFromChannel();
+            finish(true);
+          } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') {
+            const detail = err?.message ? ` (${err.message})` : '';
+            finish(false, `Realtime connection failed${detail}. Check your internet connection.`);
+          } else if (state === 'CLOSED') {
+            if (!done) finish(false, 'Online connection closed. Tap Retry to reconnect.');
+          }
+        });
+      });
+
+      if (!subscribed) {
+        this.status = isBrowserOffline() ? 'offline' : 'error';
+        if (this.lobbyChannel === ch) {
+          this.lobbyChannel = null;
+          await client.removeChannel(ch).catch(() => {});
+        }
+        this.emit();
+        return false;
+      }
+
+      this.emit();
+      return true;
+    })().finally(() => {
+      if (this.connectPromise === task) this.connectPromise = null;
+    });
+
+    this.connectPromise = task;
+    return task;
+  }
+
+  private async disconnectLobby(): Promise<void> {
+    const ch = this.lobbyChannel;
+    this.lobbyChannel = null;
+    if (ch && this.client) {
+      await ch.untrack().catch(() => {});
+      await this.client.removeChannel(ch).catch(() => {});
+    }
+    this.onlinePlayers = [];
+    this.roomCountsByKey = {};
+    this.status = isBrowserOffline() ? 'offline' : 'idle';
+    this.emit();
+  }
+
+  public async joinRoom(params: ActiveOnlineRoom): Promise<{ ok: boolean; error?: string }> {
+    const ready = await this.ensureLobbyConnected(false);
+    if (!ready || !this.client) {
+      return {
+        ok: false,
+        error:
+          this.errorMessage ??
+          'Internet connection is required to join an online room.',
+      };
+    }
+
+    // Leave any prior room cleanly first
+    await this.leaveRoom(false);
+
+    this.activeRoom = params;
+    this.myCountry = getServerRegionByCode(params.country).code;
+    writePreferredServer(this.myCountry);
+    this.roomMembers = [];
+    this.remotePlayers.clear();
+    this.roomConnected = false;
+    this.lastSendAtMs = 0;
+    this.emit();
+
+    const myId = getMyOnlinePlayerId();
+    const channelName = `${ROOM_CHANNEL_PREFIX}${params.roomId}`;
+    const ch = this.client.channel(channelName, {
+      config: {
+        presence: { key: myId },
+        broadcast: { self: false, ack: false },
+      },
+    });
+    this.roomChannel = ch;
+
+    const syncRoomPresence = () => {
+      if (this.roomChannel !== ch) return;
+      const entries = extractUniquePresenceEntries(ch.presenceState());
+      this.roomMembers = entries;
+      const activeIds = new Set(entries.map((e) => e.playerId));
+      // Immediately clean up remote cars whose owners left the room
+      for (const pid of Array.from(this.remotePlayers.keys())) {
+        if (!activeIds.has(pid)) {
+          this.remotePlayers.delete(pid);
+        }
+      }
+      this.emit();
+    };
+
+    ch.on('presence', { event: 'sync' }, syncRoomPresence);
+    ch.on('presence', { event: 'join' }, syncRoomPresence);
+    ch.on('presence', { event: 'leave' }, syncRoomPresence);
+
+    ch.on('broadcast', { event: 'car' }, (msg) => {
+      if (this.roomChannel !== ch) return;
+      const state = validateNetCarState(msg?.payload, getMyOnlinePlayerId());
+      if (!state) return;
+      const now = performance.now();
+      const existing = this.remotePlayers.get(state.id);
+      if (existing) {
+        const dtSec = Math.max(0.02, Math.min(0.6, (now - existing.receivedAtMs) / 1000));
+        const rawVx = (state.x - existing.state.x) / dtSec;
+        const rawVz = (state.z - existing.state.z) / dtSec;
+        // Guard against teleports distorting velocity prediction
+        const speedSq = rawVx * rawVx + rawVz * rawVz;
+        const validVel = speedSq < 110 * 110;
+        existing.prevState = existing.state;
+        existing.prevReceivedAtMs = existing.receivedAtMs;
+        existing.state = state;
+        existing.receivedAtMs = now;
+        existing.name = state.name;
+        existing.carId = state.carId;
+        existing.paintHex = state.paint;
+        existing.vx = validVel ? existing.vx * 0.35 + rawVx * 0.65 : 0;
+        existing.vz = validVel ? existing.vz * 0.35 + rawVz * 0.65 : 0;
+      } else {
+        this.remotePlayers.set(state.id, {
+          playerId: state.id,
+          name: state.name,
+          carId: state.carId,
+          paintHex: state.paint,
+          state,
+          receivedAtMs: now,
+          prevState: null,
+          prevReceivedAtMs: now,
+          vx: 0,
+          vz: 0,
+        });
+      }
+    });
+
+    const ok = await new Promise<boolean>((resolve) => {
+      let done = false;
+      const finish = (val: boolean) => {
+        if (done) return;
+        done = true;
+        globalThis.clearTimeout(timer);
+        resolve(val);
+      };
+      const timer = globalThis.setTimeout(() => finish(false), 8000);
+      ch.subscribe(async (state) => {
+        if (state === 'SUBSCRIBED') {
+          this.roomConnected = true;
+          try {
+            await ch.track(this.buildPresencePayload());
+          } catch {
+            // Will retry on next heartbeat
+          }
+          syncRoomPresence();
+          void this.trackLobbyPresence();
+          finish(true);
+        } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') {
+          finish(false);
+        }
+      });
+    });
+
+    if (!ok) {
+      await this.leaveRoom(false);
+      return {
+        ok: false,
+        error: 'Could not join the online room. Check your internet connection and try again.',
+      };
+    }
+
+    this.emit();
+    return { ok: true };
+  }
+
+  public async waitForFriendCoords(
+    friendId: string,
+    timeoutMs = 1200,
+  ): Promise<{ x: number; z: number; yaw: number } | null> {
+    const norm = normalizePlayerId(friendId);
+    if (!norm) return null;
+    const existing = this.remotePlayers.get(norm);
+    if (existing) {
+      return { x: existing.state.x, z: existing.state.z, yaw: existing.state.yaw };
+    }
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
+      await new Promise<void>((r) => globalThis.setTimeout(r, 90));
+      const found = this.remotePlayers.get(norm);
+      if (found) {
+        return { x: found.state.x, z: found.state.z, yaw: found.state.yaw };
+      }
+    }
+    const lobbyEntry = this.findOnlinePlayerById(norm);
+    if (
+      lobbyEntry &&
+      typeof lobbyEntry.x === 'number' &&
+      typeof lobbyEntry.z === 'number'
+    ) {
+      return { x: lobbyEntry.x, z: lobbyEntry.z, yaw: 0 };
+    }
+    return null;
+  }
+
+  public async leaveRoom(updateLobby = true): Promise<void> {
+    const ch = this.roomChannel;
+    this.roomChannel = null;
+    this.activeRoom = null;
+    this.roomMembers = [];
+    this.roomConnected = false;
+    this.remotePlayers.clear();
+    this.lastLocalPos = null;
+    if (ch && this.client) {
+      await ch.untrack().catch(() => {});
+      await this.client.removeChannel(ch).catch(() => {});
+    }
+    if (updateLobby) {
+      if (this.lobbyActiveUsers > 0 && this.lobbyChannel) {
+        void this.trackLobbyPresence();
+      } else if (this.lobbyActiveUsers === 0) {
+        void this.disconnectLobby();
+      }
+      this.emit();
+    }
+  }
+
+  public publishLocalCarState(input: LocalCarBroadcastInput): void {
+    if (!this.activeRoom || !this.roomChannel || !this.roomConnected) return;
+    if (isBrowserOffline()) return;
+
+    const now = performance.now();
+    const isMoving =
+      Math.abs(input.speedKmh) > 0.4 ||
+      Math.abs(input.wheelSteerRad) > 0.03 ||
+      input.braking;
+
+    const minInterval = isMoving || this.lastWasMoving ? MOVING_SEND_INTERVAL_MS : IDLE_SEND_INTERVAL_MS;
+    if (now - this.lastSendAtMs < minInterval) return;
+    this.lastSendAtMs = now;
+    this.lastWasMoving = isMoving;
+
+    this.lastLocalPos = { x: round2(input.x), z: round2(input.z) };
+
+    const driver = getDriverProfile();
+    const carFallback = getLocalCarIdentity();
+    const payload: NetCarState = {
+      id: getMyOnlinePlayerId(),
+      name: (driver.displayName || 'Driver').trim().slice(0, 28) || 'Driver',
+      carId: input.carId || carFallback.carId,
+      paint: input.paintHex ?? carFallback.paintHex,
+      x: round2(input.x),
+      y: round2(input.y),
+      z: round2(input.z),
+      yaw: round3(input.yaw),
+      spd: Math.round(input.speedKmh * 10) / 10,
+      str: round3(input.wheelSteerRad),
+      brk: input.braking ? 1 : 0,
+      lgt: input.headlights ? 1 : 0,
+      rev: input.reversing ? 1 : 0,
+      sig: input.signal,
+      t: Date.now(),
+    };
+
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'car',
+      payload,
+    });
+
+    // Periodically refresh x/z inside global lobby presence so newly arriving friends spawn beside us
+    if (now - this.lastLobbyPosSyncAtMs >= LOBBY_POS_SYNC_INTERVAL_MS) {
+      this.lastLobbyPosSyncAtMs = now;
+      void this.trackLobbyPresence();
+    }
+
+    // Prune stale ghost records if a packet stream abruptly stops without a leave event
+    for (const [pid, rec] of this.remotePlayers.entries()) {
+      if (now - rec.receivedAtMs > STALE_PLAYER_MS) {
+        this.remotePlayers.delete(pid);
+      }
+    }
+  }
+}
+
+export const onlineMultiplayer = new OnlineMultiplayerService();

@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildRoomCountsByKey,
+  computeSpawnOffsetNearFriend,
+  extractUniquePresenceEntries,
+  getRoomCountKey,
+  isValidFriendId,
+  makePrivateRoomId,
+  makePublicRoomId,
+  mergeSavedFriendList,
+  normalizePlayerId,
+} from './onlineMultiplayer';
+
+test('normalizePlayerId strips ID prefix, spaces, and punctuation', () => {
+  assert.equal(normalizePlayerId(' id: rk-5475 36 '), 'RK547536');
+  assert.equal(normalizePlayerId('ab12cd34'), 'AB12CD34');
+  assert.equal(isValidFriendId('rk547536'), true);
+  assert.equal(isValidFriendId('a1'), false);
+});
+
+test('room IDs isolate country+city public rooms and friends-only rooms', () => {
+  assert.equal(makePublicRoomId('NG', 'nyc'), 'pub:NG:nyc');
+  assert.equal(makePublicRoomId('unknown', 'miami'), 'pub:GLOBAL:miami');
+  assert.equal(makePrivateRoomId('rk547536'), 'priv:RK547536');
+});
+
+test('extractUniquePresenceEntries deduplicates reconnects so real count stays exact', () => {
+  const raw = {
+    tab1: [
+      { playerId: 'RK547536', name: 'Old', status: 'lobby', country: 'NG', joinedAt: 100 },
+      { playerId: 'RK547536', name: 'Rick', status: 'playing', country: 'NG', cityId: 'nyc', cityLabel: 'Midtown NYC', friendsOnly: false, joinedAt: 200 },
+    ],
+    tab2: [
+      { playerId: 'RK547536', name: 'Rick', status: 'playing', country: 'NG', cityId: 'nyc', cityLabel: 'Midtown NYC', friendsOnly: false, joinedAt: 150 },
+    ],
+  };
+  const unique = extractUniquePresenceEntries(raw);
+  assert.equal(unique.length, 1);
+  assert.equal(unique[0].name, 'Rick');
+  assert.equal(unique[0].status, 'playing');
+
+  const counts = buildRoomCountsByKey(unique);
+  assert.equal(counts[getRoomCountKey('NG', 'nyc')], 1);
+});
+
+test('buildRoomCountsByKey excludes lobby and friends-only players from public city counts', () => {
+  const unique = extractUniquePresenceEntries({
+    a: [{ playerId: 'AAAA1111', name: 'A', status: 'lobby', country: 'NG', cityId: 'nyc', friendsOnly: false, joinedAt: 1 }],
+    b: [{ playerId: 'BBBB2222', name: 'B', status: 'playing', country: 'NG', cityId: 'nyc', friendsOnly: true, joinedAt: 2 }],
+    c: [{ playerId: 'CCCC3333', name: 'C', status: 'playing', country: 'NG', cityId: 'nyc', friendsOnly: false, joinedAt: 3 }],
+  });
+  assert.equal(unique.length, 3);
+  const counts = buildRoomCountsByKey(unique);
+  assert.equal(counts[getRoomCountKey('NG', 'nyc')], 1);
+});
+
+test('mergeSavedFriendList rejects own ID, invalid IDs, and duplicates', () => {
+  const selfRes = mergeSavedFriendList([], 'RK547536', 'RK547536');
+  assert.equal(selfRes.ok, false);
+
+  const shortRes = mergeSavedFriendList([], 'AB', 'RK547536');
+  assert.equal(shortRes.ok, false);
+
+  const first = mergeSavedFriendList([], 'id:ab12cd34', 'RK547536', 'Friend One');
+  assert.equal(first.ok, true);
+  if (first.ok) {
+    assert.equal(first.added.id, 'AB12CD34');
+    assert.equal(first.added.lastKnownName, 'Friend One');
+    const dup = mergeSavedFriendList(first.next, 'AB12CD34', 'RK547536');
+    assert.equal(dup.ok, false);
+  }
+});
+
+test('computeSpawnOffsetNearFriend places joining car ~7.2m beside friend without overlap', () => {
+  const off = computeSpawnOffsetNearFriend(10, 20, 0);
+  assert.equal(off.x, 17.2);
+  assert.equal(off.z, 20);
+  assert.equal(off.yaw, 0);
+});

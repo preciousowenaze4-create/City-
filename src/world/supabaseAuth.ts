@@ -251,6 +251,11 @@ function createAndCacheClient(rawUrl: string, rawAnonKey: string): SupabaseClien
       detectSessionInUrl: true,
       flowType: 'pkce',
     },
+    realtime: {
+      params: {
+        eventsPerSecond: 20,
+      },
+    },
   });
   activeSupabaseUrl = url;
   activeSupabaseAnonKey = anonKey;
@@ -306,6 +311,11 @@ async function ensureSupabaseClientAsync(): Promise<SupabaseClient | null> {
 
 export function isSupabaseConfigured(): boolean {
   return getSupabaseClient() !== null;
+}
+
+/** Returns the shared Supabase client (fetching runtime config on Vercel if needed). */
+export async function getInitializedSupabaseClientAsync(): Promise<SupabaseClient | null> {
+  return (await ensureSupabaseClientAsync()) ?? getSupabaseClient();
 }
 
 export function hasPendingOAuthCallbackInUrl(): boolean {
