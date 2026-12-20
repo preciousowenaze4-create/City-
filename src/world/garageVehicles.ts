@@ -1069,6 +1069,12 @@ export interface EngineSoundPackMeta {
   clips: VehicleAudioClips;
 }
 
+/**
+ * Recorded vehicle audio provenance (Dodge SRT Hellcat/Demon, BMW M2 CS, Honda Civic Type R, etc.)
+ * is documented in /public/audio/vehicles/CREDITS.md and /public/audio/vehicles/manifest.json.
+ * The Dodge Challenger SRT Demon / Hellcat 6.2L SC HEMI V8 stems & supercharger whine come from
+ * real recordings sourced on GitHub (https://github.com/sathyaram/exhaustnotes, public/sounds/hellcat.m4a).
+ */
 export const DODGE_SUPERCHARGER_CLIP_URL = '/audio/vehicles/dodge_challenger_srt_demon/supercharger.wav';
 
 function makeClipSet(

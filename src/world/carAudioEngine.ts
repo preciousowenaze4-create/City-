@@ -1027,21 +1027,21 @@ export class CarAudioEngine {
     const startGain = ctx.createGain();
     startGain.gain.value = 1.0;
 
-    // Focused twin-screw blower bus (cuts <500Hz V8 mud and >2kHz wind hiss; keeps clean 840-1200Hz cry)
+    // Focused real Hellcat twin-screw blower bus (strips <650Hz V8 mud and >2.4kHz hiss; keeps pure 900-1700Hz scream)
     const superchargerFilter = ctx.createBiquadFilter();
     superchargerFilter.type = 'highpass';
-    superchargerFilter.frequency.value = 520;
+    superchargerFilter.frequency.value = 650;
     superchargerFilter.Q.value = 0.78;
 
     const superchargerPresence = ctx.createBiquadFilter();
     superchargerPresence.type = 'peaking';
-    superchargerPresence.frequency.value = 960;
-    superchargerPresence.Q.value = 1.1;
-    superchargerPresence.gain.value = 2.6;
+    superchargerPresence.frequency.value = 1120;
+    superchargerPresence.Q.value = 1.0;
+    superchargerPresence.gain.value = 2.0;
 
     const superchargerLowpass = ctx.createBiquadFilter();
     superchargerLowpass.type = 'lowpass';
-    superchargerLowpass.frequency.value = 1950;
+    superchargerLowpass.frequency.value = 2400;
     superchargerLowpass.Q.value = 0.78;
 
     const superchargerBusGain = ctx.createGain();
@@ -1220,22 +1220,22 @@ export class CarAudioEngine {
     }
     const extraAgg = Math.max(0, agg - 0.9);
     this.superchargerFilter.frequency.setTargetAtTime(
-      clamp(520 - extraAgg * 30, 460, 560),
+      clamp(650 - extraAgg * 30, 580, 680),
       now,
       0.04,
     );
     this.superchargerPresence.frequency.setTargetAtTime(
-      clamp(920 + extraAgg * 180, 880, 1180),
+      clamp(1100 + extraAgg * 160, 1050, 1320),
       now,
       0.04,
     );
     this.superchargerPresence.gain.setTargetAtTime(
-      clamp(2.4 + extraAgg * 2.1, 2.0, 4.8),
+      clamp(1.8 + extraAgg * 2.0, 1.5, 4.2),
       now,
       0.04,
     );
     this.superchargerLowpass.frequency.setTargetAtTime(
-      clamp(1850 + extraAgg * 320, 1750, 2250),
+      clamp(2250 + extraAgg * 340, 2100, 2700),
       now,
       0.04,
     );
@@ -2083,7 +2083,7 @@ export class CarAudioEngine {
     const safeDt = clampNumber(dt, 0.004, 0.05);
     const baseIdle = Math.max(500, this.idleRpm);
     const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
-    const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 16.0 : 9.0;
+    const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 16.0 : 13.0;
     this.smoothedLoad +=
       (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
 
@@ -2100,53 +2100,11 @@ export class CarAudioEngine {
       : 1.0;
     const voiceTau = isEv ? 0.055 : 0.025;
 
-    // Multi-band real engine sweep across all recorded RPM stems (on_1600..on_8200)
-    // with smooth warm lowpass decel on pedal release (zero cracked/pitch-jumping off_* stems)
+    // Multi-band real engine sweep across all recorded RPM stems (including Dodge SRT Hellcat/Demon,
+    // BMW M2 CS, Honda Civic Type R) with smooth warm lowpass settle on pedal release.
     const isDodgeDemon = this.profile === 'dodge_demon_hemi_v8';
     if (this.voiceSet.on.length === 0) {
       this.applyVoiceTarget(this.voiceSet.idle, 0.96 * evIdleScale, 1.0, now, 0.035);
-    } else if (isDodgeDemon) {
-      // Single-voice hero mapping for Dodge SRT Demon:
-      // The lower Demon WAVs jump backwards in pitch and are 96% sub-bass mud, while blending
-      // on_5800 + on_6600 causes two dense harmonic clips to clash at high RPM.
-      // Driving on_6600 (last band, dead-steady 1.05x RMS, real 366 Hz @ ~5500 RPM) as one
-      // unified voice keeps the exact aggressive top-end scream, crisp single-voice gear shifts,
-      // and clean headroom (-1.1 dB raw peak trimmed to 0.72) matching the BMW M2's smoothness.
-      const heroIdx = this.voiceSet.on.length - 1;
-      const [driveWeight, idleWeight] = equalPowerCrossfade(
-        safeRpm,
-        baseIdle + 110,
-        baseIdle + 760,
-      );
-      const idleRate = clampNumber(
-        1.0 + Math.max(0, (safeRpm - baseIdle) / baseIdle) * 0.22,
-        1.0,
-        1.16,
-      );
-      this.applyVoiceTarget(
-        this.voiceSet.idle,
-        idleWeight * 0.94,
-        idleRate,
-        now,
-        0.032,
-      );
-
-      const loadPresence =
-        0.64 +
-        this.smoothedLoad * 0.34 +
-        (inGear ? 0.03 : 0) +
-        (sportMode ? 0.04 : 0);
-      const heroGain = driveWeight * clampNumber(loadPresence, 0.62, 1.04) * 0.72;
-      const heroRate = clampNumber(Math.pow(safeRpm / 5500, 0.72), 0.36, 1.22);
-
-      for (let i = 0; i < this.voiceSet.on.length; i++) {
-        const band = this.voiceSet.on[i];
-        if (i === heroIdx) {
-          this.applyVoiceTarget(band, heroGain, heroRate, now, 0.022);
-        } else {
-          this.applyVoiceTarget(band, 0, 1.0, now, 0.02);
-        }
-      }
     } else {
       const firstBandRpm = this.voiceSet.on[0].rpm || 1600;
       const [driveWeight, idleWeight] = equalPowerCrossfade(
@@ -2167,11 +2125,11 @@ export class CarAudioEngine {
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const loadPresence =
-        0.62 +
-        this.smoothedLoad * 0.40 +
+        0.44 +
+        this.smoothedLoad * 0.58 +
         (inGear ? 0.03 : 0) +
         (sportMode ? 0.04 : 0);
-      const drivePresence = driveWeight * clampNumber(loadPresence, 0.60, 1.06) * evDriveScale;
+      const drivePresence = driveWeight * clampNumber(loadPresence, 0.42, 1.06) * evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const band = this.voiceSet.on[i];
@@ -2184,34 +2142,34 @@ export class CarAudioEngine {
       }
     }
 
-    // Real Dodge Challenger twin-screw supercharger cry (silent at idle & light cruise, builds clean focused whine under real boost)
+    // Real Dodge Challenger SRT Hellcat/Demon twin-screw supercharger cry:
+    // Silent at idle and dumps immediately on pedal release (real bypass valve behavior — never lingers or rises off-gas).
     if (this.voiceSet.supercharger) {
       const scAgg = isEv ? 0 : this.getSuperchargerAggression();
-      const atQuietIdle =
-        (loadInput < 0.05 && this.smoothedLoad < 0.06) || rpmNorm < 0.18;
+      const atQuietIdle = loadInput < 0.05 || rpmNorm < 0.18;
       if (scAgg <= 0 || atQuietIdle) {
-        this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now, 0.045);
+        this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now, 0.022);
       } else {
         const pulleyPitchScale =
-          0.95 + clampNumber((scAgg - 0.85) * 0.16, 0, 0.24);
-        const scRate = clampNumber((0.56 + rpmNorm * 0.64) * pulleyPitchScale, 0.52, 1.36);
+          0.96 + clampNumber((scAgg - 0.85) * 0.16, 0, 0.24);
+        const scRate = clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42);
         const boostRpm = clampNumber((rpmNorm - 0.16) / 0.84, 0, 1);
         const blowerLoad = clampNumber(
-          this.smoothedLoad * 0.92 + (boostRpm > 0.25 ? boostRpm * 0.14 : 0),
+          this.smoothedLoad * (0.35 + 0.65 * loadInput),
           0,
           1,
         );
-        const aggScale = 0.84 + (scAgg - 1.0) * 0.44;
+        const aggScale = 0.86 + (scAgg - 1.0) * 0.42;
         const scGain = clampNumber(
-          Math.pow(boostRpm, 0.92) *
-            Math.pow(blowerLoad, 1.05) *
-            0.50 *
+          Math.pow(boostRpm, 0.90) *
+            Math.pow(blowerLoad, 1.08) *
+            0.48 *
             aggScale *
             (sportMode ? 1.08 : 1.0),
           0,
-          0.64,
+          0.62,
         );
-        this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, 0.032);
+        this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, 0.028);
       }
     }
 
@@ -2228,9 +2186,9 @@ export class CarAudioEngine {
       const lpHz = isEv
         ? 5800 + rpmNorm * 5200
         : isDodgeDemon
-          ? 1200 + rpmNorm * 4800 + this.smoothedLoad * 5800 + (sportMode ? 600 : 0)
-          : 3200 + rpmNorm * 6600 + this.smoothedLoad * 7400 + (sportMode ? 600 : 0);
-      this.engineLowpass.frequency.setTargetAtTime(Math.min(18500, lpHz), now, isEv ? 0.07 : 0.045);
+          ? 1400 + rpmNorm * 3200 + this.smoothedLoad * 6800 + (sportMode ? 600 : 0)
+          : 2600 + rpmNorm * 5400 + this.smoothedLoad * 8200 + (sportMode ? 600 : 0);
+      this.engineLowpass.frequency.setTargetAtTime(Math.min(18500, lpHz), now, isEv ? 0.07 : 0.04);
     }
   }
 

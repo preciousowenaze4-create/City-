@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -284,3 +285,59 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
   assert.equal(v6Profile, 'modern_gt_v6');
 });
 
+test('Dodge SRT Demon/Hellcat real GitHub stems match manifest checksums, climb strictly in pitch, keep distinct limiter, and dump supercharger on lift-off', () => {
+  const vehiclesDir = path.resolve(process.cwd(), 'public/audio/vehicles');
+  const demonDir = path.join(vehiclesDir, 'dodge_challenger_srt_demon');
+  const creditsPath = path.join(vehiclesDir, 'CREDITS.md');
+  const manifestPath = path.join(vehiclesDir, 'manifest.json');
+
+  assert.ok(fs.existsSync(creditsPath), 'CREDITS.md must exist for audio provenance');
+  assert.ok(fs.existsSync(manifestPath), 'manifest.json must exist for audio provenance');
+
+  const credits = fs.readFileSync(creditsPath, 'utf8');
+  assert.ok(
+    credits.includes('https://github.com/sathyaram/exhaustnotes'),
+    'CREDITS.md must cite real GitHub Dodge Hellcat recording repo',
+  );
+  assert.ok(credits.includes('bmw_m2_cs'), 'CREDITS.md must document BMW M2 CS provenance');
+  assert.ok(credits.includes('honda_civic_type_r'), 'CREDITS.md must document Honda Civic Type R provenance');
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const demonPack = manifest.packs.dodge_challenger_srt_demon;
+  assert.ok(demonPack, 'manifest.json must list dodge_challenger_srt_demon');
+  assert.equal(demonPack.repository, 'https://github.com/sathyaram/exhaustnotes');
+
+  const onStems = ['on_1500.wav', 'on_2100.wav', 'on_2900.wav', 'on_3800.wav', 'on_4800.wav', 'on_5800.wav', 'on_6600.wav'];
+  let prevF0 = 0;
+  for (const name of onStems) {
+    const full = path.join(demonDir, name);
+    assert.ok(fs.existsSync(full), `Missing Dodge stem: ${name}`);
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+    const meta = demonPack.files[name];
+    assert.ok(meta, `Manifest missing metadata for ${name}`);
+    assert.equal(sha, meta.sha256, `SHA-256 mismatch for ${name}`);
+    assert.ok(
+      meta.measuredF0Hz > prevF0,
+      `Expected monotonic ascending f0 for ${name}: ${meta.measuredF0Hz} Hz <= ${prevF0} Hz`,
+    );
+    prevF0 = meta.measuredF0Hz;
+  }
+
+  const on6600Sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'on_6600.wav'))).digest('hex');
+  const limiterSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'limiter.wav'))).digest('hex');
+  assert.notEqual(on6600Sha, limiterSha, 'limiter.wav must be distinct from on_6600.wav');
+
+  const scSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'supercharger.wav'))).digest('hex');
+  assert.equal(scSha, demonPack.files['supercharger.wav'].sha256);
+  assert.ok(
+    demonPack.files['supercharger.wav'].measuredF0Hz >= 900 &&
+      demonPack.files['supercharger.wav'].measuredF0Hz <= 1300,
+    `Real Hellcat supercharger peak must sit cleanly around 900-1300 Hz, got ${demonPack.files['supercharger.wav'].measuredF0Hz} Hz`,
+  );
+
+  // Confirm carAudioEngine uses smooth multi-band playback for Dodge and dumps SC immediately on lift-off
+  const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/carAudioEngine.ts'), 'utf8');
+  assert.ok(!engineSrc.includes('else if (isDodgeDemon)'), 'Dodge must use multi-band crossfading instead of single-voice hero hack');
+  assert.ok(engineSrc.includes('loadInput < 0.05 || rpmNorm < 0.18'), 'Supercharger must bypass immediately when throttle is released');
+  assert.ok(!engineSrc.includes('boostRpm * 0.14'), 'Supercharger must not retain an off-throttle boost floor');
+});
