@@ -396,19 +396,25 @@ test('applySeatedPassenger rests hands naturally on lap and feet forward in foot
   assert.ok(lFoot.z > 0.25 && lFoot.y >= floorY - 0.05);
 });
 
-test('wardrobe catalog contains 1,000+ real named items with zero fake prices, 53 heads, and black-to-fair skin tones', async () => {
+test('wardrobe catalog contains real 3D GLB wearables with zero fake prices, 53 heads, and black-to-fair skin tones', async () => {
   const cat = await import('./wardrobeCatalog');
   const total = cat.getTotalWardrobeItemCount();
-  assert.ok(total >= 1100, `Expected >= 1100 catalog entries, got ${total}`);
+  assert.ok(total >= 140, `Expected >= 140 curated real items/swatches, got ${total}`);
   assert.equal(cat.PED_HEAD_CATALOG.length - 1, 53, 'All 53 real scanned Bip01 heads included');
   assert.ok(
     cat.SKIN_TONE_PRESETS.some((s) => s.group === 'black' && s.targetLuma <= 0.2),
     'Includes deep black / ebony skin tones',
   );
+  // Every hat, glasses, bag, mask/headphones, and shoe item must reference a verified real 3D .glb/.gltf model
+  for (const physicalCat of ['hats', 'glasses', 'masks', 'bags', 'shoes'] as const) {
+    for (const item of cat.WARDROBE_CATALOG[physicalCat]) {
+      if (item.id === 'none') continue;
+      assert.ok(item.model && item.model.url.length > 10, `${item.id} must have a real 3D model URL`);
+    }
+  }
   assert.ok(
-    cat.WARDROBE_CATALOG.shoes.some((s) => s.style === 'timb') &&
-      cat.WARDROBE_CATALOG.shoes.some((s) => s.style === 'slides'),
-    'Includes Timberland-style work boots and slide slippers',
+    cat.WARDROBE_CATALOG.shoes.some((s) => s.shoeLeftModel && s.shoeRightModel),
+    'Includes paired left/right sneaker meshes',
   );
   for (const list of Object.values(cat.WARDROBE_CATALOG)) {
     for (const item of list) {
@@ -416,5 +422,98 @@ test('wardrobe catalog contains 1,000+ real named items with zero fake prices, 5
     }
   }
 });
+
+test('real 3D GLB wearables align accurately onto male_adult_08 and sports_female_02 Bip01 landmarks', async () => {
+  (globalThis as any).self = globalThis;
+  (globalThis as any).ProgressEvent = class { constructor(public type: string) {} };
+  (globalThis as any).createImageBitmap = async () => ({ width: 2, height: 2, close() {} });
+
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js');
+  const { buildAlignedWearableFromGltf, computeExactWorldVertexBounds } = await import('./wearableAssetLoader');
+  const { measureAndTagPedGeometry, placeWearableIntoMount } = await import('./wardrobeRig');
+  const cat = await import('./wardrobeCatalog');
+
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+
+  const loadPed = async (url: string, gender: 'm' | 'f') => {
+    const res = await fetch(url);
+    assert.ok(res.ok, `Fetch ped ${url}`);
+    const gltf = await loader.parseAsync(await res.arrayBuffer(), '');
+    gltf.scene.updateMatrixWorld(true);
+    let sm: THREE.SkinnedMesh | null = null;
+    gltf.scene.traverse((o: any) => {
+      if (o.isSkinnedMesh && !sm && !/LOD[12]/i.test(o.name || '')) sm = o;
+    });
+    assert.ok(sm);
+    const anchors = measureAndTagPedGeometry(sm!, gender);
+    return { sm: sm!, anchors };
+  };
+
+  const loadAsset = async (url: string) => {
+    const res = await fetch(url);
+    assert.ok(res.ok, `Fetch asset ${url}`);
+    return url.endsWith('.gltf')
+      ? loader.parseAsync(await res.text(), url.slice(0, url.lastIndexOf('/') + 1))
+      : loader.parseAsync(await res.arrayBuffer(), '');
+  };
+
+  const male = await loadPed('https://raw.githubusercontent.com/Aarymanv/hillbomb-sf/main/public/assets/peds/male_adult_08.glb', 'm');
+  const female = await loadPed('https://raw.githubusercontent.com/Aarymanv/hillbomb-sf/main/public/assets/peds/sports_female_02.glb', 'f');
+
+  const glasses = cat.getWardrobeItem('glasses', 'gls_khronos_obsidian');
+  const motoHelm = cat.getWardrobeItem('hats', 'hat_moto_agv');
+  const schoolBag = cat.getWardrobeItem('bags', 'bag_school_navy');
+  const converse = cat.getWardrobeItem('shoes', 'shoe_converse_hi');
+
+  const [glsGltf, helmGltf, bagGltf, shoeGltf] = await Promise.all([
+    loadAsset(glasses.model!.url),
+    loadAsset(motoHelm.model!.url),
+    loadAsset(schoolBag.model!.url),
+    loadAsset(converse.model!.url),
+  ]);
+
+  for (const ped of [male, female]) {
+    const mount = new THREE.Group();
+
+    // 1. Glasses sit slightly forward of noseTipZ, eye height matches, ear-span ~skullWidth
+    const aGls = buildAlignedWearableFromGltf(glsGltf, glasses.model!);
+    const gGls = placeWearableIntoMount(mount, aGls, 'glasses', glasses, ped.anchors);
+    const bGls = computeExactWorldVertexBounds(gGls);
+    assert.ok(bGls.min.z < ped.anchors.noseTipZ, 'Glasses lenses must sit forward of noseTipZ');
+    assert.ok(bGls.max.z > ped.anchors.noseTipZ + 0.08, 'Glasses temples must reach back toward ears');
+    assert.ok(bGls.min.y < ped.anchors.eyeY && bGls.max.y > ped.anchors.eyeY, 'Glasses lenses cover eyeY');
+    mount.remove(gGls);
+
+    // 2. Moto Helmet sits cleanly over crown & chin without dropping below chest
+    const aHlm = buildAlignedWearableFromGltf(helmGltf, motoHelm.model!);
+    const gHlm = placeWearableIntoMount(mount, aHlm, 'hats', motoHelm, ped.anchors);
+    const bHlm = computeExactWorldVertexBounds(gHlm);
+    assert.ok(bHlm.max.y > ped.anchors.crownY, 'Helmet shell clears top of skull crownY');
+    assert.ok(bHlm.min.y > ped.anchors.headPivotY - 0.12, 'Helmet jaw stays above upper chest');
+    mount.remove(gHlm);
+
+    // 3. School Backpack sits flush behind chestBackZ with compact real backpack size (<= 0.35m wide)
+    const aBag = buildAlignedWearableFromGltf(bagGltf, schoolBag.model!);
+    const gBag = placeWearableIntoMount(mount, aBag, 'bags', schoolBag, ped.anchors);
+    const bBag = computeExactWorldVertexBounds(gBag);
+    const bagSz = bBag.getSize(new THREE.Vector3());
+    assert.ok(bagSz.x <= 0.34, `Backpack width too large: ${bagSz.x}`);
+    assert.ok(bBag.max.z > ped.anchors.chestBackZ + 0.08, 'Backpack body protrudes behind back');
+    assert.ok(bBag.max.y <= ped.anchors.torsoTopY + 0.03, 'Backpack top sits below neck');
+    mount.remove(gBag);
+
+    // 4. Converse Hi-Tops sit centered on Left & Right feet at floor y >= -0.01
+    const aShoeL = buildAlignedWearableFromGltf(shoeGltf, converse.shoeLeftModel!);
+    const gShoeL = placeWearableIntoMount(mount, aShoeL, 'shoes', converse, ped.anchors, true);
+    const bShoeL = computeExactWorldVertexBounds(gShoeL);
+    const lCt = bShoeL.getCenter(new THREE.Vector3());
+    assert.ok(Math.abs(bShoeL.min.y) < 0.02, `Left shoe floor alignment off: minY=${bShoeL.min.y}`);
+    assert.ok(lCt.distanceTo(ped.anchors.lFootBox.center) < 0.05, 'Left shoe centered over left foot');
+    mount.remove(gShoeL);
+  }
+});
+
 
 

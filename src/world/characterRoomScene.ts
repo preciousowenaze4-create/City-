@@ -15,6 +15,7 @@ import {
 } from './pedAssetLibrary';
 import type { WardrobeConfig } from './wardrobeCatalog';
 import { attachWardrobeRig, type AppliedWardrobeHandle } from './wardrobeRig';
+import { disposeWearableBranch, loadWearableGltfCached } from './wearableAssetLoader';
 
 export type RoomCameraFocus = 'full' | 'head' | 'shoes';
 
@@ -330,22 +331,26 @@ export function mountCharacterRoomScene(
     scene.add(book);
   }
 
-  // Left foreground leather accent armchair silhouette
+  // Left foreground real 3D lounge armchair prop
   const chairGroup = new THREE.Group();
   chairGroup.position.set(-2.22, 0, 0.42);
   chairGroup.rotation.y = 0.72;
-  const chairSeat = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.1, 0.58)), darkTrimMat);
-  chairSeat.position.y = 0.44;
-  const chairBack = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.56, 0.1)), darkTrimMat);
-  chairBack.position.set(0, 0.72, -0.24);
-  chairBack.rotation.x = -0.14;
-  chairGroup.add(chairSeat, chairBack);
-  for (const [lx, lz] of [[-0.26, -0.22], [0.26, -0.22], [-0.26, 0.22], [0.26, 0.22]]) {
-    const leg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.016, 0.44, 10)), woodMat);
-    leg.position.set(lx, 0.22, lz);
-    chairGroup.add(leg);
-  }
   scene.add(chairGroup);
+  void loadWearableGltfCached('https://polyfork.dev/cdn/lounge-armchair-5a72ca.glb')
+    .then((gltf) => {
+      if (disposed) return;
+      const arm = gltf.scene.clone(true);
+      arm.scale.setScalar(1.08);
+      arm.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.isMesh) {
+          m.castShadow = useShadows;
+          m.receiveShadow = useShadows;
+        }
+      });
+      chairGroup.add(arm);
+    })
+    .catch(() => {});
 
   // Right black tubular clothing rack + hanging garments (as in IMG_6476–6483)
   const rackGroup = new THREE.Group();
@@ -721,6 +726,7 @@ export function mountCharacterRoomScene(
         frameId = null;
       }
       clearHero();
+      disposeWearableBranch(chairGroup);
       for (const item of disposables) {
         try { item.dispose(); } catch { /* ignore */ }
       }

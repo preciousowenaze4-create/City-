@@ -1,8 +1,9 @@
 import type { PedGender } from './pedAssetLibrary';
+import type { WearableModelSpec } from './wearableAssetLoader';
 
 export type WardrobeSectionTab = 'appearance' | 'wardrobe' | 'animations' | 'packs';
 
-export type AppearanceCategory = 'head' | 'hair' | 'skin' | 'facial' | 'build';
+export type AppearanceCategory = 'head' | 'hair' | 'skin' | 'build';
 export type WardrobeCategory =
   | 'hats'
   | 'glasses'
@@ -19,11 +20,11 @@ export interface WardrobeConfig {
   headId: string;
   /** Skin tone preset ID ('__original__' means unchanged model skin) */
   skinToneId: string;
-  /** Hair style ID ('__original__' means model's native hair) */
+  /** Hair color mode ('__original__' or 'custom') */
   hairStyleId: string;
-  /** Hair hex color */
+  /** Hair hex color applied to real hair vertices */
   hairColor: string;
-  /** Facial hair / brow / detail ID ('none' default) */
+  /** Reserved legacy field kept for storage backward-compatibility */
   facialStyleId: string;
   /** Body build ID ('standard' default) */
   bodyBuildId: string;
@@ -57,9 +58,7 @@ export interface PedHeadCatalogItem {
 export interface SkinTonePreset {
   id: string;
   label: string;
-  /** Target skin color hex for shader re-skinning ('__original__' = keep model texture) */
   hex: string;
-  /** Luminance & warmth guidance */
   group: 'black' | 'brown' | 'olive' | 'fair' | 'original';
   targetLuma: number;
 }
@@ -68,33 +67,6 @@ export interface HairColorSwatch {
   id: string;
   label: string;
   hex: string;
-}
-
-export interface HairStyleRecipe {
-  id: string;
-  label: string;
-  silhouette:
-    | 'original'
-    | 'ponytail'
-    | 'fade'
-    | 'afro'
-    | 'braids'
-    | 'buzz'
-    | 'waves'
-    | 'sidepart'
-    | 'pompadour'
-    | 'twins'
-    | 'mohawk'
-    | 'wolf'
-    | 'dreads'
-    | 'bob';
-}
-
-export interface FacialStyleItem {
-  id: string;
-  label: string;
-  kind: 'none' | 'stubble' | 'beard' | 'goatee' | 'mustache' | 'brows' | 'facepaint';
-  color: string;
 }
 
 export interface BodyBuildItem {
@@ -113,13 +85,10 @@ export type WardrobePattern =
   | 'raglan'
   | 'plaid'
   | 'camo'
-  | 'paisley'
   | 'carbon'
   | 'hivis'
   | 'ripped'
-  | 'number22'
-  | 'checkered'
-  | 'timberland';
+  | 'number22';
 
 export interface WardrobeItem {
   id: string;
@@ -132,7 +101,11 @@ export interface WardrobeItem {
   accentColor: string;
   pattern: WardrobePattern;
   badgeText?: string;
-  /** Zero until currency is added by user */
+  /** Real 3D .glb/.gltf model specification (for physical 3D wearables) */
+  model?: WearableModelSpec;
+  /** Optional explicit left/right split models for asymmetric paired footwear */
+  shoeLeftModel?: WearableModelSpec;
+  shoeRightModel?: WearableModelSpec;
   price: 0;
 }
 
@@ -153,7 +126,7 @@ export interface OutfitPackItem {
 }
 
 // ---------------------------------------------------------------------------
-// 53 Real Scanned Bip01 Avatars (verified against index.json)
+// 53 Real Scanned Bip01 Avatars & Heads
 // ---------------------------------------------------------------------------
 export const ALL_PED_AVATAR_IDS: ReadonlyArray<{ id: string; g: PedGender; role: string }> = [
   { id: 'male_adult_08', g: 'm', role: 'Street Driver' },
@@ -223,7 +196,7 @@ export const PED_HEAD_CATALOG: readonly PedHeadCatalogItem[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// 24 Real-Time Skin Tones (Faces to Deep Black -> Rich Brown -> Olive -> Fair)
+// 24 Real-Time Skin Tones (Deep Onyx Black -> Fair) applied directly on real skin texels
 // ---------------------------------------------------------------------------
 export const SKIN_TONE_PRESETS: readonly SkinTonePreset[] = [
   { id: '__original__', label: 'Original Skin', hex: '#d8b094', group: 'original', targetLuma: 0.65 },
@@ -271,38 +244,6 @@ export const HAIR_COLOR_SWATCHES: readonly HairColorSwatch[] = [
   { id: 'violet', label: 'Royal Violet', hex: '#5f3296' },
 ];
 
-export const HAIR_STYLE_RECIPES: readonly HairStyleRecipe[] = [
-  { id: '__original__', label: 'Model Default', silhouette: 'original' },
-  { id: 'ponytail', label: 'High Ponytail', silhouette: 'ponytail' },
-  { id: 'fade', label: 'Taper Fade', silhouette: 'fade' },
-  { id: 'afro', label: 'Textured Fro', silhouette: 'afro' },
-  { id: 'braids', label: 'Cornrow Braids', silhouette: 'braids' },
-  { id: 'dreads', label: 'Street Dreads', silhouette: 'dreads' },
-  { id: 'buzz', label: 'Clean Buzz', silhouette: 'buzz' },
-  { id: 'waves', label: 'Long Waves', silhouette: 'waves' },
-  { id: 'sidepart', label: 'Exec Side-Part', silhouette: 'sidepart' },
-  { id: 'pompadour', label: 'Pompadour', silhouette: 'pompadour' },
-  { id: 'twins', label: 'Space Buns', silhouette: 'twins' },
-  { id: 'mohawk', label: 'Street Mohawk', silhouette: 'mohawk' },
-  { id: 'wolf', label: 'Layered Wolf Cut', silhouette: 'wolf' },
-  { id: 'bob', label: 'Sleek Bob', silhouette: 'bob' },
-];
-
-export const FACIAL_STYLE_ITEMS: readonly FacialStyleItem[] = [
-  { id: 'none', label: 'Clean / Natural', kind: 'none', color: '#1b1715' },
-  { id: 'stubble_black', label: 'Light Stubble Black', kind: 'stubble', color: '#1a1716' },
-  { id: 'stubble_brown', label: 'Light Stubble Brown', kind: 'stubble', color: '#3b2920' },
-  { id: 'beard_black', label: 'Full Beard Black', kind: 'beard', color: '#141212' },
-  { id: 'beard_brown', label: 'Full Beard Chestnut', kind: 'beard', color: '#452b1e' },
-  { id: 'beard_silver', label: 'Full Beard Silver', kind: 'beard', color: '#8d929c' },
-  { id: 'goatee_black', label: 'Precision Goatee Black', kind: 'goatee', color: '#161414' },
-  { id: 'goatee_brown', label: 'Precision Goatee Brown', kind: 'goatee', color: '#43281d' },
-  { id: 'mustache_black', label: 'Driver Mustache', kind: 'mustache', color: '#181414' },
-  { id: 'mustache_silver', label: 'Silver Mustache', kind: 'mustache', color: '#8c929c' },
-  { id: 'brows_bold', label: 'Bold Groomed Brows', kind: 'brows', color: '#181414' },
-  { id: 'facepaint_drift', label: 'Racing Eye-Black', kind: 'facepaint', color: '#16181c' },
-];
-
 export const BODY_BUILD_ITEMS: readonly BodyBuildItem[] = [
   { id: 'standard', label: 'Standard Fit', shoulderScale: 1.0, chestDepth: 1.0, waistScale: 1.0, heightScale: 1.0 },
   { id: 'slim', label: 'Slim Track', shoulderScale: 0.94, chestDepth: 0.94, waistScale: 0.92, heightScale: 1.0 },
@@ -313,186 +254,914 @@ export const BODY_BUILD_ITEMS: readonly BodyBuildItem[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// 1,150+ Procedural Style x Colorway Wardrobe Generator (All Price = 0)
+// Verified Real 3D .glb/.gltf Wardrobe Assets (Zero Procedural Primitives)
 // ---------------------------------------------------------------------------
-interface ColorwaySpec {
-  id: string;
-  label: string;
-  p: string;
-  s: string;
-  a: string;
+const URLS = {
+  // Eyewear
+  khronosShades: 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/SunglassesKhronos/glTF-Binary/SunglassesKhronos.glb',
+  wrGlasses1: 'https://raw.githubusercontent.com/WebAR-rocks/WebAR.rocks.face/master/demos/VTOGlasses/assets/models3D/glasses1.glb',
+  wrGlasses2: 'https://raw.githubusercontent.com/WebAR-rocks/WebAR.rocks.face/master/demos/VTOGlasses/assets/models3D/glasses2.glb',
+  mClassicBlack: 'https://raw.githubusercontent.com/mahdichouchen/glasses-3d-models/main/classic_black_oval.glb',
+  mYellow: 'https://raw.githubusercontent.com/mahdichouchen/glasses-3d-models/main/glasses_yellow.glb',
+  mAviator: 'https://raw.githubusercontent.com/mahdichouchen/glasses-3d-models/main/sunglasses_aviator_round.glb',
+  mHeart: 'https://raw.githubusercontent.com/mahdichouchen/glasses-3d-models/main/sunglasses_square.glb',
+  emSunGlasses: 'https://raw.githubusercontent.com/EMTIAZ-RUET/face-filter-app/main/models/sun_glasses_fbx_346kb.glb',
+  br01: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-01/scene.gltf',
+  br02: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-02/scene.gltf',
+  br03: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-03/scene.gltf',
+  br04: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-04/scene.gltf',
+  br05: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-05/scene.gltf',
+  br06: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-06/scene.gltf',
+  br07: 'https://raw.githubusercontent.com/bensonruan/Virtual-Glasses-Try-on/main/3dmodel/glasses-07/scene.gltf',
+
+  // Headwear
+  wrMotoHelm: 'https://raw.githubusercontent.com/WebAR-rocks/WebAR.rocks.face/master/demos/VTOHelmet/assets/models3D/motorcycleHelmet.glb',
+  pfSkateHelm: 'https://polyfork.dev/cdn/skate-helmet-cf1e6e.glb',
+  pfSteelHelm: 'https://polyfork.dev/cdn/steel-helmet-f5aa7d.glb',
+  pfFlightHelm: 'https://polyfork.dev/cdn/flight-helmet-56f390.glb',
+  pfRideCap: 'https://polyfork.dev/cdn/fur-trimmed-felt-riding-c69cda.glb',
+  sbFedora: 'https://raw.githubusercontent.com/ukkas234/sandbox-hat/main/sandbox-fedora.glb',
+  wrHatGltf: 'https://raw.githubusercontent.com/WebAR-rocks/WebAR.rocks.face/master/demos/VTOHat/dev/hat3DModel/GLTF/scene.gltf',
+  emLuffyHat: 'https://raw.githubusercontent.com/EMTIAZ-RUET/face-filter-app/main/models/luffy_hat.glb',
+  pfCrown: 'https://polyfork.dev/cdn/crown-a294ce.glb',
+
+  // Audio / Headgear
+  wrHeadphones: 'https://raw.githubusercontent.com/WebAR-rocks/WebAR.rocks.face/master/demos/VTOHelmet/assets/models3D/headphones.glb',
+  pfHeadphones: 'https://polyfork.dev/cdn/headphones-d3e940.glb',
+
+  // Bags & School Backpacks
+  pfPupilBag: 'https://polyfork.dev/cdn/pupil-backpack-d9b5fb.glb',
+  pfAdvBag: 'https://polyfork.dev/cdn/adventurer-s-backpack-b1365c.glb',
+  pfSatchel: 'https://polyfork.dev/cdn/leather-belt-satchel-5bb107.glb',
+  pfKitBag: 'https://polyfork.dev/cdn/kit-bag-7d617f.glb',
+  pfFirstAidBag: 'https://polyfork.dev/cdn/first-aid-bag-8a7f09.glb',
+
+  // Footwear
+  svNike: 'https://raw.githubusercontent.com/varathamani06/SneakerVerse/main/src/components/models/NikeShoe.glb',
+  svAdidas: 'https://raw.githubusercontent.com/varathamani06/SneakerVerse/main/src/components/models/Adidas.glb',
+  svPuma: 'https://raw.githubusercontent.com/varathamani06/SneakerVerse/main/src/components/models/Puma.glb',
+  svNb: 'https://raw.githubusercontent.com/varathamani06/SneakerVerse/main/src/components/models/Nbshoe.glb',
+  svSneakers: 'https://raw.githubusercontent.com/varathamani06/SneakerVerse/main/src/components/models/Sneakers.glb',
+  khronosShoe: 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/MaterialsVariantsShoe/glTF-Binary/MaterialsVariantsShoe.glb',
+
+  // Wristwear
+  khronosWatch: 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/ChronographWatch/glTF-Binary/ChronographWatch.glb',
+  pfPocketWatch: 'https://polyfork.dev/cdn/pocket-watch-mount-f8ec49.glb',
+} as const;
+
+function noneItem(category: WardrobeCategory, label: string): WardrobeItem {
+  return {
+    id: 'none',
+    category,
+    label,
+    shortLabel: 'Default',
+    style: 'none',
+    primaryColor: '#252830',
+    secondaryColor: '#1a1c22',
+    accentColor: '#9ca3af',
+    pattern: 'solid',
+    price: 0,
+  };
 }
 
-const PRO_COLORS: readonly ColorwaySpec[] = [
-  { id: 'obsidian', label: 'Obsidian Black', p: '#181a1f', s: '#2c3038', a: '#d4af37' },
-  { id: 'white', label: 'Chalk White', p: '#eceef2', s: '#cfd5de', a: '#1b1d24' },
-  { id: 'crimson', label: 'Crimson Red', p: '#b82028', s: '#1c1d21', a: '#f2f4f7' },
-  { id: 'drift_green', label: 'Drift Green', p: '#177542', s: '#114729', a: '#e9ecef' },
-  { id: 'cobalt', label: 'Cobalt Blue', p: '#1d4da8', s: '#15274e', a: '#f5c400' },
-  { id: 'navy', label: 'Midnight Navy', p: '#1b263b', s: '#324363', a: '#d8dee9' },
-  { id: 'wheat', label: 'Wheat Nubuck', p: '#c68a3e', s: '#5c3419', a: '#2b1c12' },
-  { id: 'olive', label: 'Tactical Olive', p: '#485436', s: '#2d3621', a: '#c4b898' },
-  { id: 'khaki', label: 'Sand Khaki', p: '#b9a684', s: '#7d6b52', a: '#2a241d' },
-  { id: 'charcoal', label: 'Graphite Slate', p: '#3d434d', s: '#22262c', a: '#9aa4b2' },
-  { id: 'burgundy', label: 'Burgundy Wine', p: '#6e1e2e', s: '#331118', a: '#e5c17d' },
-  { id: 'orange', label: 'Track Orange', p: '#d95b1e', s: '#23262c', a: '#f5d90a' },
-  { id: 'yellow', label: 'Race Yellow', p: '#e3b819', s: '#1f2126', a: '#ffffff' },
-  { id: 'purple', label: 'Midnight Violet', p: '#5c2c8c', s: '#221833', a: '#e2d4f0' },
-  { id: 'teal', label: 'Iridium Teal', p: '#167d87', s: '#112c33', a: '#b8f2f5' },
-  { id: 'silver', label: 'Liquid Silver', p: '#b6bec9', s: '#5f6773', a: '#1b1f26' },
-  { id: 'gold', label: 'Brushed Gold', p: '#c79b2c', s: '#221e16', a: '#fff0c2' },
-  { id: 'espresso', label: 'Dark Espresso', p: '#472c1e', s: '#241710', a: '#c89b63' },
-  { id: 'rose', label: 'Dusty Rose', p: '#b85c72', s: '#472630', a: '#f7dfe5' },
-  { id: 'ice_blue', label: 'Glacier Blue', p: '#6ba5d6', s: '#274766', a: '#f0f7ff' },
+const HATS_LIST: WardrobeItem[] = [
+  noneItem('hats', 'No Hat'),
+  {
+    id: 'hat_moto_agv',
+    category: 'hats',
+    label: 'AGV Racing Helmet',
+    shortLabel: 'AGV Helmet',
+    style: 'full_helmet',
+    primaryColor: '#b82028',
+    secondaryColor: '#181a1f',
+    accentColor: '#f2f4f7',
+    pattern: 'carbon',
+    model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012 },
+    price: 0,
+  },
+  {
+    id: 'hat_moto_stealth',
+    category: 'hats',
+    label: 'Stealth Black Helmet',
+    shortLabel: 'Stealth Helm',
+    style: 'full_helmet',
+    primaryColor: '#1c1e24',
+    secondaryColor: '#111216',
+    accentColor: '#d4af37',
+    pattern: 'carbon',
+    model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#24272f' },
+    price: 0,
+  },
+  {
+    id: 'hat_moto_white',
+    category: 'hats',
+    label: 'Pearl Track Helmet',
+    shortLabel: 'Pearl Helmet',
+    style: 'full_helmet',
+    primaryColor: '#eceef2',
+    secondaryColor: '#22262e',
+    accentColor: '#e11d48',
+    pattern: 'stripe',
+    model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#f1f5f9' },
+    price: 0,
+  },
+  {
+    id: 'hat_skate_cobalt',
+    category: 'hats',
+    label: 'Street Skate Helmet',
+    shortLabel: 'Skate Helmet',
+    style: 'open_helmet',
+    primaryColor: '#1d4da8',
+    secondaryColor: '#151820',
+    accentColor: '#f5c400',
+    pattern: 'solid',
+    model: { url: URLS.pfSkateHelm, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.42 },
+    price: 0,
+  },
+  {
+    id: 'hat_skate_obsidian',
+    category: 'hats',
+    label: 'Matte Black Skate Helmet',
+    shortLabel: 'Black Skate',
+    style: 'open_helmet',
+    primaryColor: '#1c1e24',
+    secondaryColor: '#14161a',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.pfSkateHelm, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.42, tintPrimary: '#23262e' },
+    price: 0,
+  },
+  {
+    id: 'hat_skate_crimson',
+    category: 'hats',
+    label: 'Crimson Skate Helmet',
+    shortLabel: 'Red Skate',
+    style: 'open_helmet',
+    primaryColor: '#b82028',
+    secondaryColor: '#181a1f',
+    accentColor: '#ffffff',
+    pattern: 'solid',
+    model: { url: URLS.pfSkateHelm, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.42, tintPrimary: '#c62828' },
+    price: 0,
+  },
+  {
+    id: 'hat_tactical_olive',
+    category: 'hats',
+    label: 'Tactical Steel Helmet',
+    shortLabel: 'Tactical Helm',
+    style: 'tactical_helmet',
+    primaryColor: '#485436',
+    secondaryColor: '#2d3621',
+    accentColor: '#c4b898',
+    pattern: 'camo',
+    model: { url: URLS.pfSteelHelm, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.34 },
+    price: 0,
+  },
+  {
+    id: 'hat_tactical_black',
+    category: 'hats',
+    label: 'Night Ops Helmet',
+    shortLabel: 'Night Ops',
+    style: 'tactical_helmet',
+    primaryColor: '#1d2026',
+    secondaryColor: '#14161a',
+    accentColor: '#9ca3af',
+    pattern: 'carbon',
+    model: { url: URLS.pfSteelHelm, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.34, tintPrimary: '#232730' },
+    price: 0,
+  },
+  {
+    id: 'hat_flight_pilot',
+    category: 'hats',
+    label: 'Fighter Flight Helmet',
+    shortLabel: 'Flight Helm',
+    style: 'flight_helmet',
+    primaryColor: '#3a4236',
+    secondaryColor: '#1b1d21',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.pfFlightHelm, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.46 },
+    price: 0,
+  },
+  {
+    id: 'hat_riding_cap',
+    category: 'hats',
+    label: 'Officer Fur-Trim Cap',
+    shortLabel: 'Officer Cap',
+    style: 'cap',
+    primaryColor: '#3b2c23',
+    secondaryColor: '#1a1512',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.pfRideCap, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.25 },
+    price: 0,
+  },
+  {
+    id: 'hat_fedora_charcoal',
+    category: 'hats',
+    label: 'Executive Charcoal Fedora',
+    shortLabel: 'Fedora Black',
+    style: 'fedora',
+    primaryColor: '#24262b',
+    secondaryColor: '#141518',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.sbFedora, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.24 },
+    price: 0,
+  },
+  {
+    id: 'hat_wide_brim',
+    category: 'hats',
+    label: 'Classic Wide-Brim Hat',
+    shortLabel: 'Wide Brim',
+    style: 'fedora',
+    primaryColor: '#3a2b20',
+    secondaryColor: '#201811',
+    accentColor: '#c9a326',
+    pattern: 'solid',
+    model: { url: URLS.wrHatGltf, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.24 },
+    price: 0,
+  },
+  {
+    id: 'hat_straw_cruiser',
+    category: 'hats',
+    label: 'Woven Straw Cruiser',
+    shortLabel: 'Straw Hat',
+    style: 'straw',
+    primaryColor: '#d8b467',
+    secondaryColor: '#b82028',
+    accentColor: '#f5d90a',
+    pattern: 'solid',
+    model: { url: URLS.emLuffyHat, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.22 },
+    price: 0,
+  },
+  {
+    id: 'hat_crown_gold',
+    category: 'hats',
+    label: 'Royal Gold Crown',
+    shortLabel: 'Gold Crown',
+    style: 'crown',
+    primaryColor: '#d4af37',
+    secondaryColor: '#8c6b10',
+    accentColor: '#ffffff',
+    pattern: 'solid',
+    model: { url: URLS.pfCrown, rotYDeg: 0, fitScale: 0.94, seatBiasY: 0.14 },
+    price: 0,
+  },
 ];
 
-interface StyleRecipe {
-  style: string;
-  label: string;
-  pattern: WardrobePattern;
-  badge?: string;
-}
-
-function buildCategoryItems(
-  category: WardrobeCategory,
-  noneLabel: string,
-  styles: readonly StyleRecipe[],
-  colors: readonly ColorwaySpec[],
-): WardrobeItem[] {
-  const items: WardrobeItem[] = [
-    {
-      id: 'none',
-      category,
-      label: noneLabel,
-      shortLabel: 'Default',
-      style: 'none',
-      primaryColor: '#252830',
-      secondaryColor: '#1a1c22',
-      accentColor: '#9ca3af',
-      pattern: 'solid',
-      price: 0,
-    },
-  ];
-  for (const st of styles) {
-    for (const col of colors) {
-      items.push({
-        id: `${category}_${st.style}_${col.id}`,
-        category,
-        label: `${col.label} ${st.label}`,
-        shortLabel: `${st.label}`,
-        style: st.style,
-        primaryColor: col.p,
-        secondaryColor: col.s,
-        accentColor: col.a,
-        pattern: st.pattern,
-        badgeText: st.badge,
-        price: 0,
-      });
-    }
-  }
-  return items;
-}
-
-const HAT_STYLES: readonly StyleRecipe[] = [
-  { style: 'cap', label: 'Snapback Cap', pattern: 'solid', badge: 'GT' },
-  { style: 'cap_back', label: 'Backwards Cap', pattern: 'stripe' },
-  { style: 'trucker', label: 'Trucker Cap', pattern: 'drift', badge: 'DRIFT' },
-  { style: 'mx_open', label: 'Open-Face Helmet', pattern: 'stripe', badge: '76' },
-  { style: 'full_helmet', label: 'Full-Face Racing Helmet', pattern: 'carbon', badge: 'PRO' },
-  { style: 'hardhat', label: 'Crew Hard Hat', pattern: 'hivis' },
-  { style: 'police_cap', label: 'Officer Cap', pattern: 'solid', badge: 'PD' },
-  { style: 'cowboy', label: 'Outlaw Cowboy Hat', pattern: 'solid' },
-  { style: 'beanie', label: 'Cuffed Knit Beanie', pattern: 'stripe' },
-  { style: 'keffiyeh', label: 'Desert Keffiyeh', pattern: 'checkered' },
+const GLASSES_LIST: WardrobeItem[] = [
+  noneItem('glasses', 'No Eyewear'),
+  {
+    id: 'gls_khronos_obsidian',
+    category: 'glasses',
+    label: 'Khronos Polarized Black',
+    shortLabel: 'Studio Black',
+    style: 'wayfarer',
+    primaryColor: '#181a1f',
+    secondaryColor: '#0f1014',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.khronosShades, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_aviator_gold',
+    category: 'glasses',
+    label: 'Classic Gold Aviators',
+    shortLabel: 'Gold Aviator',
+    style: 'aviator',
+    primaryColor: '#c9a227',
+    secondaryColor: '#161b22',
+    accentColor: '#facc15',
+    pattern: 'solid',
+    model: { url: URLS.br05, rotYDeg: 180, fitScale: 0.98 },
+    price: 0,
+  },
+  {
+    id: 'gls_vto_wayfarer',
+    category: 'glasses',
+    label: 'Midnight Wayfarer Shades',
+    shortLabel: 'Wayfarer',
+    style: 'wayfarer',
+    primaryColor: '#15171c',
+    secondaryColor: '#252830',
+    accentColor: '#9ca3af',
+    pattern: 'solid',
+    model: { url: URLS.wrGlasses1, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_vto_goldrim',
+    category: 'glasses',
+    label: 'Gold-Bridge Noir Shades',
+    shortLabel: 'Noir Gold',
+    style: 'wayfarer',
+    primaryColor: '#22242a',
+    secondaryColor: '#c8a034',
+    accentColor: '#f5d90a',
+    pattern: 'solid',
+    model: { url: URLS.wrGlasses2, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_oval_black',
+    category: 'glasses',
+    label: 'Retro Oval Blacks',
+    shortLabel: 'Oval Black',
+    style: 'oval',
+    primaryColor: '#141518',
+    secondaryColor: '#26282e',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.mClassicBlack, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_amber_yellow',
+    category: 'glasses',
+    label: 'Solar Amber Street',
+    shortLabel: 'Amber Shade',
+    style: 'square',
+    primaryColor: '#e3b819',
+    secondaryColor: '#22252b',
+    accentColor: '#f59e0b',
+    pattern: 'solid',
+    model: { url: URLS.mYellow, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_round_aviator',
+    category: 'glasses',
+    label: 'Wire Round Sunglasses',
+    shortLabel: 'Wire Round',
+    style: 'round',
+    primaryColor: '#485460',
+    secondaryColor: '#161a1f',
+    accentColor: '#cbd5e1',
+    pattern: 'solid',
+    model: { url: URLS.mAviator, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_heart_frames',
+    category: 'glasses',
+    label: 'Heart Designer Shades',
+    shortLabel: 'Heart Frames',
+    style: 'heart',
+    primaryColor: '#cc3b66',
+    secondaryColor: '#2e1620',
+    accentColor: '#fda4af',
+    pattern: 'solid',
+    model: { url: URLS.mHeart, rotYDeg: 180, fitScale: 0.95 },
+    price: 0,
+  },
+  {
+    id: 'gls_sport_shield',
+    category: 'glasses',
+    label: 'Dark Track Wrap Shades',
+    shortLabel: 'Track Wrap',
+    style: 'biker',
+    primaryColor: '#181b20',
+    secondaryColor: '#0e1116',
+    accentColor: '#38bdf8',
+    pattern: 'carbon',
+    model: { url: URLS.emSunGlasses, rotYDeg: 0, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_clubmaster_01',
+    category: 'glasses',
+    label: 'Clubmaster Dark',
+    shortLabel: 'Clubmaster',
+    style: 'wayfarer',
+    primaryColor: '#1b1d22',
+    secondaryColor: '#8d6e4e',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.br01, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_navigator_02',
+    category: 'glasses',
+    label: 'Navigator Tint',
+    shortLabel: 'Navigator',
+    style: 'square',
+    primaryColor: '#2c3038',
+    secondaryColor: '#1a1d24',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.br02, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_racer_03',
+    category: 'glasses',
+    label: 'Aero Racer Frames',
+    shortLabel: 'Aero Racer',
+    style: 'biker',
+    primaryColor: '#1d4da8',
+    secondaryColor: '#151820',
+    accentColor: '#93c5fd',
+    pattern: 'solid',
+    model: { url: URLS.br03, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_optical_04',
+    category: 'glasses',
+    label: 'Studio Optical Tortoise',
+    shortLabel: 'Optical Pro',
+    style: 'optical',
+    primaryColor: '#5c3c24',
+    secondaryColor: '#241810',
+    accentColor: '#f3f4f6',
+    pattern: 'solid',
+    model: { url: URLS.br04, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_round_06',
+    category: 'glasses',
+    label: 'Vintage Gold Round',
+    shortLabel: 'Vintage Round',
+    style: 'round',
+    primaryColor: '#b58d34',
+    secondaryColor: '#221d14',
+    accentColor: '#fef08a',
+    pattern: 'solid',
+    model: { url: URLS.br06, rotYDeg: 180, fitScale: 0.96 },
+    price: 0,
+  },
+  {
+    id: 'gls_oversized_07',
+    category: 'glasses',
+    label: 'Oversized Cruise Shades',
+    shortLabel: 'Cruise Shade',
+    style: 'square',
+    primaryColor: '#262328',
+    secondaryColor: '#141215',
+    accentColor: '#f5d90a',
+    pattern: 'solid',
+    model: { url: URLS.br07, rotYDeg: 180, fitScale: 0.98 },
+    price: 0,
+  },
 ];
 
-const GLASSES_STYLES: readonly StyleRecipe[] = [
-  { style: 'aviator', label: 'Classic Aviators', pattern: 'solid' },
-  { style: 'wayfarer', label: 'Wayfarer Shades', pattern: 'solid' },
-  { style: 'round', label: 'Round Wireframe', pattern: 'solid' },
-  { style: 'biker', label: 'Sport Wraparound', pattern: 'carbon' },
-  { style: 'cateye', label: 'Cat-Eye Frames', pattern: 'solid' },
-  { style: 'heart', label: 'Heart Frames', pattern: 'solid' },
-  { style: 'shutter', label: 'Shutter Shades', pattern: 'stripe' },
-  { style: 'goggles', label: 'MX Racing Goggles', pattern: 'stripe' },
-  { style: 'rimless', label: 'Rimless Driver', pattern: 'solid' },
+const MASKS_LIST: WardrobeItem[] = [
+  noneItem('masks', 'No Headphone / Gear'),
+  {
+    id: 'mask_studio_headphones',
+    category: 'masks',
+    label: 'Pro Studio Headphones',
+    shortLabel: 'Studio Cans',
+    style: 'headphones',
+    primaryColor: '#262930',
+    secondaryColor: '#15171c',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.wrHeadphones, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.5 },
+    price: 0,
+  },
+  {
+    id: 'mask_studio_crimson',
+    category: 'masks',
+    label: 'Crimson DJ Headphones',
+    shortLabel: 'Crimson DJ',
+    style: 'headphones',
+    primaryColor: '#b82028',
+    secondaryColor: '#181a1f',
+    accentColor: '#ffffff',
+    pattern: 'solid',
+    model: { url: URLS.wrHeadphones, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.5, tintPrimary: '#c62828' },
+    price: 0,
+  },
+  {
+    id: 'mask_compact_phones',
+    category: 'masks',
+    label: 'Wireless Street Headphones',
+    shortLabel: 'Street Phones',
+    style: 'headphones',
+    primaryColor: '#2a2e38',
+    secondaryColor: '#17191f',
+    accentColor: '#38bdf8',
+    pattern: 'solid',
+    model: { url: URLS.pfHeadphones, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.55 },
+    price: 0,
+  },
+  {
+    id: 'mask_compact_white',
+    category: 'masks',
+    label: 'Chalk White Headphones',
+    shortLabel: 'White Phones',
+    style: 'headphones',
+    primaryColor: '#eceef2',
+    secondaryColor: '#9ca3af',
+    accentColor: '#111827',
+    pattern: 'solid',
+    model: { url: URLS.pfHeadphones, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.55, tintPrimary: '#eef1f6' },
+    price: 0,
+  },
 ];
 
-const MASK_STYLES: readonly StyleRecipe[] = [
-  { style: 'bandana', label: 'Paisley Biker Bandana', pattern: 'paisley' },
-  { style: 'scarf', label: 'Silk Neck Scarf', pattern: 'stripe' },
-  { style: 'surgical', label: 'Street Nose Mask', pattern: 'solid' },
-  { style: 'respirator', label: 'Half-Face Respirator', pattern: 'carbon' },
-  { style: 'balaclava', label: 'Full Racing Balaclava', pattern: 'carbon' },
-  { style: 'chain', label: 'Heavy Cuban Chain', pattern: 'solid' },
-  { style: 'neck_phones', label: 'Studio Neck Headphones', pattern: 'stripe' },
+const BAGS_LIST: WardrobeItem[] = [
+  noneItem('bags', 'No Backpack'),
+  {
+    id: 'bag_school_navy',
+    category: 'bags',
+    label: 'School Daypack Navy',
+    shortLabel: 'School Navy',
+    style: 'school_bag',
+    primaryColor: '#1b2b4b',
+    secondaryColor: '#101829',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0 },
+    price: 0,
+  },
+  {
+    id: 'bag_school_obsidian',
+    category: 'bags',
+    label: 'School Daypack Obsidian',
+    shortLabel: 'School Black',
+    style: 'school_bag',
+    primaryColor: '#1e2026',
+    secondaryColor: '#121318',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#242730', tintSecondary: '#16181e' },
+    price: 0,
+  },
+  {
+    id: 'bag_school_crimson',
+    category: 'bags',
+    label: 'School Daypack Crimson',
+    shortLabel: 'School Red',
+    style: 'school_bag',
+    primaryColor: '#b82028',
+    secondaryColor: '#221518',
+    accentColor: '#f3f4f6',
+    pattern: 'solid',
+    model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#b82028', tintSecondary: '#20181a' },
+    price: 0,
+  },
+  {
+    id: 'bag_school_green',
+    category: 'bags',
+    label: 'School Daypack Emerald',
+    shortLabel: 'School Green',
+    style: 'school_bag',
+    primaryColor: '#177542',
+    secondaryColor: '#142a1d',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#1b7a46', tintSecondary: '#15221a' },
+    price: 0,
+  },
+  {
+    id: 'bag_adv_olive',
+    category: 'bags',
+    label: 'Expedition Rucksack',
+    shortLabel: 'Rucksack',
+    style: 'rucksack',
+    primaryColor: '#485436',
+    secondaryColor: '#2d3621',
+    accentColor: '#c4b898',
+    pattern: 'camo',
+    model: { url: URLS.pfAdvBag, rotYDeg: 0, fitScale: 1.05 },
+    price: 0,
+  },
+  {
+    id: 'bag_adv_obsidian',
+    category: 'bags',
+    label: 'Tactical Black Pack',
+    shortLabel: 'Tactical Pack',
+    style: 'rucksack',
+    primaryColor: '#23262e',
+    secondaryColor: '#16181d',
+    accentColor: '#9ca3af',
+    pattern: 'carbon',
+    model: { url: URLS.pfAdvBag, rotYDeg: 0, fitScale: 1.05, tintPrimary: '#24272f' },
+    price: 0,
+  },
+  {
+    id: 'bag_satchel_leather',
+    category: 'bags',
+    label: 'Brown Leather Satchel',
+    shortLabel: 'Satchel',
+    style: 'satchel',
+    primaryColor: '#5c3822',
+    secondaryColor: '#362012',
+    accentColor: '#d4af37',
+    pattern: 'solid',
+    model: { url: URLS.pfSatchel, rotYDeg: 0, fitScale: 0.92 },
+    price: 0,
+  },
+  {
+    id: 'bag_kit_duffel',
+    category: 'bags',
+    label: 'Canvas Track Duffel',
+    shortLabel: 'Track Duffel',
+    style: 'duffel',
+    primaryColor: '#50564d',
+    secondaryColor: '#292d27',
+    accentColor: '#d4c39c',
+    pattern: 'solid',
+    model: { url: URLS.pfKitBag, rotYDeg: 0, fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'bag_medic_pack',
+    category: 'bags',
+    label: 'Crew First-Aid Pack',
+    shortLabel: 'Medic Pack',
+    style: 'medic',
+    primaryColor: '#9c2327',
+    secondaryColor: '#f3f4f6',
+    accentColor: '#ffffff',
+    pattern: 'solid',
+    model: { url: URLS.pfFirstAidBag, rotYDeg: 180, fitScale: 0.98 },
+    price: 0,
+  },
 ];
 
-const SHIRT_STYLES: readonly StyleRecipe[] = [
-  { style: 'tee', label: 'Street Crew Tee', pattern: 'solid' },
-  { style: 'drift_tee', label: 'Drift King Tee', pattern: 'drift', badge: 'DRIFT KING' },
-  { style: 'raglan', label: 'Two-Tone Raglan Longsleeve', pattern: 'raglan' },
-  { style: 'hoodie', label: 'Heavyweight Street Hoodie', pattern: 'solid' },
-  { style: 'leather', label: 'Padded Moto Leather Jacket', pattern: 'carbon' },
-  { style: 'varsity', label: 'Varsity Bomber Jacket', pattern: 'raglan', badge: '08' },
-  { style: 'flannel', label: 'Plaid Overshirt', pattern: 'plaid' },
-  { style: 'polo', label: 'Paddock Polo', pattern: 'stripe', badge: 'M' },
-  { style: 'blazer', label: 'Tailored Suit Jacket', pattern: 'solid' },
-  { style: 'hivis', label: 'Safety Crew Vest', pattern: 'hivis' },
-  { style: 'tactical', label: 'Tactical Armored Top', pattern: 'camo' },
-  { style: 'race_suit', label: 'Pro Race Jacket', pattern: 'stripe', badge: '22' },
+const SHOES_LIST: WardrobeItem[] = [
+  noneItem('shoes', 'Original Shoes'),
+  {
+    id: 'shoe_nike_classic',
+    category: 'shoes',
+    label: 'Nike Air Street',
+    shortLabel: 'Nike Air',
+    style: 'sneaker',
+    primaryColor: '#e5e7eb',
+    secondaryColor: '#181a1f',
+    accentColor: '#ef4444',
+    pattern: 'solid',
+    model: { url: URLS.svNike, rotYDeg: 180, fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'shoe_nike_obsidian',
+    category: 'shoes',
+    label: 'Nike Air Obsidian',
+    shortLabel: 'Nike Black',
+    style: 'sneaker',
+    primaryColor: '#20242c',
+    secondaryColor: '#111318',
+    accentColor: '#f5f5f5',
+    pattern: 'solid',
+    model: { url: URLS.svNike, rotYDeg: 180, fitScale: 1.08, tintPrimary: '#2a2e38' },
+    price: 0,
+  },
+  {
+    id: 'shoe_nike_crimson',
+    category: 'shoes',
+    label: 'Nike Air Crimson',
+    shortLabel: 'Nike Red',
+    style: 'sneaker',
+    primaryColor: '#b82028',
+    secondaryColor: '#181a1f',
+    accentColor: '#ffffff',
+    pattern: 'solid',
+    model: { url: URLS.svNike, rotYDeg: 180, fitScale: 1.08, tintPrimary: '#c62828' },
+    price: 0,
+  },
+  {
+    id: 'shoe_adidas_white',
+    category: 'shoes',
+    label: 'Adidas Court Pro',
+    shortLabel: 'Adidas Court',
+    style: 'sneaker',
+    primaryColor: '#f3f4f6',
+    secondaryColor: '#1d4da8',
+    accentColor: '#181a1f',
+    pattern: 'stripe',
+    model: { url: URLS.svAdidas, rotYDeg: 180, fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'shoe_adidas_obsidian',
+    category: 'shoes',
+    label: 'Adidas Stealth Black',
+    shortLabel: 'Adidas Black',
+    style: 'sneaker',
+    primaryColor: '#1f232b',
+    secondaryColor: '#111318',
+    accentColor: '#e5e7eb',
+    pattern: 'stripe',
+    model: { url: URLS.svAdidas, rotYDeg: 180, fitScale: 1.08, tintPrimary: '#2a2e36' },
+    price: 0,
+  },
+  {
+    id: 'shoe_puma_runner',
+    category: 'shoes',
+    label: 'Puma RS Runner',
+    shortLabel: 'Puma RS',
+    style: 'runner',
+    primaryColor: '#d4d8df',
+    secondaryColor: '#22262e',
+    accentColor: '#f59e0b',
+    pattern: 'solid',
+    model: { url: URLS.svPuma, rotYDeg: 180, fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'shoe_puma_cobalt',
+    category: 'shoes',
+    label: 'Puma RS Cobalt',
+    shortLabel: 'Puma Blue',
+    style: 'runner',
+    primaryColor: '#1d4da8',
+    secondaryColor: '#152038',
+    accentColor: '#f3f4f6',
+    pattern: 'solid',
+    model: { url: URLS.svPuma, rotYDeg: 180, fitScale: 1.08, tintPrimary: '#2d63c8' },
+    price: 0,
+  },
+  {
+    id: 'shoe_nb_slate',
+    category: 'shoes',
+    label: 'New Balance 574',
+    shortLabel: 'NB 574',
+    style: 'runner',
+    primaryColor: '#6b7280',
+    secondaryColor: '#e5e7eb',
+    accentColor: '#1e293b',
+    pattern: 'solid',
+    model: { url: URLS.svNb, rotYDeg: 180, fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'shoe_nb_wheat',
+    category: 'shoes',
+    label: 'NB 574 Wheat Tan',
+    shortLabel: 'NB Wheat',
+    style: 'runner',
+    primaryColor: '#c68a3e',
+    secondaryColor: '#5c3419',
+    accentColor: '#f3f4f6',
+    pattern: 'solid',
+    model: { url: URLS.svNb, rotYDeg: 180, fitScale: 1.08, tintPrimary: '#d1984a' },
+    price: 0,
+  },
+  {
+    id: 'shoe_converse_hi',
+    category: 'shoes',
+    label: 'Converse Chuck Hi-Top',
+    shortLabel: 'Chuck Hi-Top',
+    style: 'hightop',
+    primaryColor: '#242730',
+    secondaryColor: '#eceef2',
+    accentColor: '#d1d5db',
+    pattern: 'solid',
+    model: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.08 },
+    shoeLeftModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'lConv', fitScale: 1.08 },
+    shoeRightModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'shoe_converse_crimson',
+    category: 'shoes',
+    label: 'Converse Chuck Crimson',
+    shortLabel: 'Chuck Red',
+    style: 'hightop',
+    primaryColor: '#b82028',
+    secondaryColor: '#eceef2',
+    accentColor: '#ffffff',
+    pattern: 'solid',
+    model: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.08, tintPrimary: '#c92a2a' },
+    shoeLeftModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'lConv', fitScale: 1.08, tintPrimary: '#c92a2a' },
+    shoeRightModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.08, tintPrimary: '#c92a2a' },
+    price: 0,
+  },
+  {
+    id: 'shoe_khronos_street',
+    category: 'shoes',
+    label: 'Street Trainer Pro',
+    shortLabel: 'Trainer Pro',
+    style: 'sneaker',
+    primaryColor: '#9ca3af',
+    secondaryColor: '#1f232b',
+    accentColor: '#38bdf8',
+    pattern: 'solid',
+    model: { url: URLS.khronosShoe, rotYDeg: 90, fitScale: 1.08 },
+    price: 0,
+  },
+  {
+    id: 'shoe_khronos_dark',
+    category: 'shoes',
+    label: 'Trainer Pro Midnight',
+    shortLabel: 'Trainer Black',
+    style: 'sneaker',
+    primaryColor: '#1f242d',
+    secondaryColor: '#111318',
+    accentColor: '#f5d90a',
+    pattern: 'solid',
+    model: { url: URLS.khronosShoe, rotYDeg: 90, fitScale: 1.08, tintPrimary: '#2a2f3a' },
+    price: 0,
+  },
 ];
 
-const GLOVE_STYLES: readonly StyleRecipe[] = [
-  { style: 'fingerless', label: 'Fingerless Biker Gloves', pattern: 'solid' },
-  { style: 'moto_carbon', label: 'Carbon-Knuckle Moto Gloves', pattern: 'carbon' },
-  { style: 'nomex_race', label: 'Pro Racing Gloves', pattern: 'stripe' },
-  { style: 'watch_chrono', label: 'Sport Chrono Watch', pattern: 'solid' },
-  { style: 'watch_gold', label: 'Luxury Dress Watch', pattern: 'solid' },
-  { style: 'combo_watch_glove', label: 'Gloves + Wrist Watch', pattern: 'carbon' },
+const GLOVES_LIST: WardrobeItem[] = [
+  noneItem('gloves', 'Bare Hands'),
+  {
+    id: 'glv_watch_chrono',
+    category: 'gloves',
+    label: 'Khronos Steel Watch',
+    shortLabel: 'Steel Watch',
+    style: 'watch_chrono',
+    primaryColor: '#b6bec9',
+    secondaryColor: '#1b1f26',
+    accentColor: '#e5e7eb',
+    pattern: 'solid',
+    model: { url: URLS.khronosWatch, rotYDeg: 0, fitScale: 1.0 },
+    price: 0,
+  },
+  {
+    id: 'glv_watch_gold',
+    category: 'gloves',
+    label: 'Gold Chronograph Watch',
+    shortLabel: 'Gold Watch',
+    style: 'watch_gold',
+    primaryColor: '#d4af37',
+    secondaryColor: '#181a1f',
+    accentColor: '#fff0c2',
+    pattern: 'solid',
+    model: { url: URLS.khronosWatch, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#d4af37' },
+    price: 0,
+  },
+  {
+    id: 'glv_wrist_dial',
+    category: 'gloves',
+    label: 'Heritage Brass Watch',
+    shortLabel: 'Brass Watch',
+    style: 'watch_vintage',
+    primaryColor: '#c79b2c',
+    secondaryColor: '#241710',
+    accentColor: '#f5e1a4',
+    pattern: 'solid',
+    model: { url: URLS.pfPocketWatch, rotYDeg: 0, fitScale: 0.9 },
+    price: 0,
+  },
+  {
+    id: 'glv_driver_black',
+    category: 'gloves',
+    label: 'Black Leather Driving Gloves',
+    shortLabel: 'Leather Gloves',
+    style: 'leather_gloves',
+    primaryColor: '#1b1d22',
+    secondaryColor: '#2c3038',
+    accentColor: '#d4af37',
+    pattern: 'carbon',
+    price: 0,
+  },
+  {
+    id: 'glv_driver_crimson',
+    category: 'gloves',
+    label: 'Crimson Nomex Race Gloves',
+    shortLabel: 'Race Gloves',
+    style: 'nomex_gloves',
+    primaryColor: '#b82028',
+    secondaryColor: '#181a1f',
+    accentColor: '#ffffff',
+    pattern: 'stripe',
+    price: 0,
+  },
 ];
 
-const BAG_STYLES: readonly StyleRecipe[] = [
-  { style: 'backpack', label: 'Daypack Backpack', pattern: 'solid' },
-  { style: 'tactical_pack', label: 'Molle Tactical Pack', pattern: 'camo' },
-  { style: 'moto_shell', label: 'Aero Moto Hardshell', pattern: 'carbon' },
-  { style: 'sling', label: 'Crossbody Street Sling', pattern: 'stripe' },
-  { style: 'duffel', label: 'Shoulder Duffel Bag', pattern: 'solid' },
-  { style: 'chest_rig', label: 'Tactical Chest Rig', pattern: 'carbon' },
+// Curated Garment Finishes driven directly on skinned Bip01 vertices (fit never clips!)
+const SHIRTS_LIST: WardrobeItem[] = [
+  noneItem('shirts', 'Original Model Top'),
+  { id: 'shirt_hoodie_obsidian', category: 'shirts', label: 'Obsidian Heavy Hoodie', shortLabel: 'Black Hoodie', style: 'hoodie', primaryColor: '#181a1f', secondaryColor: '#252830', accentColor: '#e5e7eb', pattern: 'solid', price: 0 },
+  { id: 'shirt_hoodie_white', category: 'shirts', label: 'Chalk White Hoodie', shortLabel: 'White Hoodie', style: 'hoodie', primaryColor: '#e6e8ec', secondaryColor: '#c5cad3', accentColor: '#181a1f', pattern: 'solid', price: 0 },
+  { id: 'shirt_drift_green', category: 'shirts', label: 'Drift King Tee', shortLabel: 'Drift King', style: 'drift_tee', primaryColor: '#177542', secondaryColor: '#114729', accentColor: '#f3f4f6', pattern: 'drift', badgeText: 'DRIFT', price: 0 },
+  { id: 'shirt_raglan_crimson', category: 'shirts', label: 'Crimson Raglan Longsleeve', shortLabel: 'Red Raglan', style: 'raglan', primaryColor: '#3a3f48', secondaryColor: '#b82028', accentColor: '#ffffff', pattern: 'raglan', price: 0 },
+  { id: 'shirt_varsity_cobalt', category: 'shirts', label: 'Cobalt Varsity Jacket', shortLabel: 'Cobalt Varsity', style: 'varsity', primaryColor: '#1d4da8', secondaryColor: '#e5e7eb', accentColor: '#f5c400', pattern: 'raglan', price: 0 },
+  { id: 'shirt_leather_moto', category: 'shirts', label: 'Carbon Moto Leather', shortLabel: 'Moto Leather', style: 'leather', primaryColor: '#1b1d22', secondaryColor: '#2d313a', accentColor: '#d4af37', pattern: 'carbon', price: 0 },
+  { id: 'shirt_flannel_red', category: 'shirts', label: 'Crimson Plaid Flannel', shortLabel: 'Red Flannel', style: 'flannel', primaryColor: '#8e1b22', secondaryColor: '#1a1c22', accentColor: '#e5e7eb', pattern: 'plaid', price: 0 },
+  { id: 'shirt_flannel_olive', category: 'shirts', label: 'Olive Plaid Overshirt', shortLabel: 'Olive Flannel', style: 'flannel', primaryColor: '#485436', secondaryColor: '#1f2618', accentColor: '#c4b898', pattern: 'plaid', price: 0 },
+  { id: 'shirt_racing_pro', category: 'shirts', label: 'Racing Team Jacket', shortLabel: 'Race Team', style: 'race_suit', primaryColor: '#152038', secondaryColor: '#b82028', accentColor: '#f5d90a', pattern: 'stripe', badgeText: 'PRO', price: 0 },
+  { id: 'shirt_blazer_vip', category: 'shirts', label: 'Tailored Suit Jacket', shortLabel: 'Suit Jacket', style: 'blazer', primaryColor: '#1c1f26', secondaryColor: '#2a2e38', accentColor: '#d4af37', pattern: 'solid', price: 0 },
+  { id: 'shirt_tactical_camo', category: 'shirts', label: 'Urban Camo Top', shortLabel: 'Camo Top', style: 'tactical', primaryColor: '#485436', secondaryColor: '#2b3320', accentColor: '#181a1f', pattern: 'camo', price: 0 },
+  { id: 'shirt_hivis_crew', category: 'shirts', label: 'Pit Crew Hi-Vis Vest', shortLabel: 'Hi-Vis Vest', style: 'hivis', primaryColor: '#d95b1e', secondaryColor: '#22252b', accentColor: '#eef6ff', pattern: 'hivis', price: 0 },
+  { id: 'shirt_tee_burgundy', category: 'shirts', label: 'Burgundy Street Tee', shortLabel: 'Wine Tee', style: 'tee', primaryColor: '#6e1e2e', secondaryColor: '#331118', accentColor: '#e5c17d', pattern: 'solid', price: 0 },
 ];
 
-const PANTS_STYLES: readonly StyleRecipe[] = [
-  { style: 'jeans', label: 'Slim Denim Jeans', pattern: 'solid' },
-  { style: 'ripped', label: 'Distressed Ripped Jeans', pattern: 'ripped' },
-  { style: 'joggers22', label: 'Track Joggers #22', pattern: 'number22', badge: '22' },
-  { style: 'cargo', label: 'Cargo Tactical Pants', pattern: 'camo' },
-  { style: 'chinos', label: 'Tailored Chinos', pattern: 'solid' },
-  { style: 'moto_pants', label: 'Armored Moto Pants', pattern: 'carbon' },
-  { style: 'shorts', label: 'Athletic Short Knickers', pattern: 'stripe' },
-  { style: 'cargo_shorts', label: 'Knee-Length Knickers', pattern: 'solid' },
-  { style: 'skirt', label: 'Pleated Skirt', pattern: 'stripe' },
+const PANTS_LIST: WardrobeItem[] = [
+  noneItem('pants', 'Original Model Bottoms'),
+  { id: 'pants_jeans_indigo', category: 'pants', label: 'Classic Indigo Denim', shortLabel: 'Indigo Denim', style: 'jeans', primaryColor: '#213f73', secondaryColor: '#152645', accentColor: '#d4af37', pattern: 'solid', price: 0 },
+  { id: 'pants_jeans_black', category: 'pants', label: 'Obsidian Slim Denim', shortLabel: 'Black Denim', style: 'jeans', primaryColor: '#181a1f', secondaryColor: '#252830', accentColor: '#9ca3af', pattern: 'solid', price: 0 },
+  { id: 'pants_ripped_blue', category: 'pants', label: 'Distressed Ripped Jeans', shortLabel: 'Ripped Jeans', style: 'ripped', primaryColor: '#244a8a', secondaryColor: '#162b52', accentColor: '#ffffff', pattern: 'ripped', price: 0 },
+  { id: 'pants_joggers22_black', category: 'pants', label: 'Track Joggers #22 Black', shortLabel: '#22 Black', style: 'joggers22', primaryColor: '#181a1f', secondaryColor: '#2a2e38', accentColor: '#ffffff', pattern: 'number22', badgeText: '22', price: 0 },
+  { id: 'pants_joggers22_red', category: 'pants', label: 'Track Joggers #22 Crimson', shortLabel: '#22 Crimson', style: 'joggers22', primaryColor: '#9e1b24', secondaryColor: '#181a1f', accentColor: '#ffffff', pattern: 'number22', badgeText: '22', price: 0 },
+  { id: 'pants_cargo_olive', category: 'pants', label: 'Tactical Cargo Olive', shortLabel: 'Cargo Olive', style: 'cargo', primaryColor: '#485436', secondaryColor: '#2d3621', accentColor: '#c4b898', pattern: 'camo', price: 0 },
+  { id: 'pants_cargo_khaki', category: 'pants', label: 'Sand Khaki Cargo', shortLabel: 'Cargo Khaki', style: 'chinos', primaryColor: '#b9a684', secondaryColor: '#7d6b52', accentColor: '#1f232b', pattern: 'solid', price: 0 },
+  { id: 'pants_moto_carbon', category: 'pants', label: 'Armored Moto Pants', shortLabel: 'Moto Pants', style: 'moto_pants', primaryColor: '#1b1d22', secondaryColor: '#2c3038', accentColor: '#d4af37', pattern: 'carbon', price: 0 },
+  { id: 'pants_shorts_khaki', category: 'pants', label: 'Knee-Length Knickers', shortLabel: 'Knickers', style: 'cargo_shorts', primaryColor: '#b9a684', secondaryColor: '#7d6b52', accentColor: '#181a1f', pattern: 'solid', price: 0 },
+  { id: 'pants_shorts_black', category: 'pants', label: 'Athletic Short Knickers', shortLabel: 'Shorts', style: 'shorts', primaryColor: '#1b1e24', secondaryColor: '#2c3038', accentColor: '#ffffff', pattern: 'stripe', price: 0 },
+  { id: 'pants_skirt_pleated', category: 'pants', label: 'Track Pleated Skirt', shortLabel: 'Track Skirt', style: 'skirt', primaryColor: '#1b1d22', secondaryColor: '#b82028', accentColor: '#ffffff', pattern: 'stripe', price: 0 },
 ];
-
-const SHOE_STYLES: readonly StyleRecipe[] = [
-  { style: 'timb', label: 'Timberland-Style Work Boots', pattern: 'timberland' },
-  { style: 'hightop', label: 'High-Top Court Sneakers', pattern: 'stripe' },
-  { style: 'low_skate', label: 'Low Skate Shoes', pattern: 'stripe' },
-  { style: 'canvas_hi', label: 'Canvas High-Tops', pattern: 'solid' },
-  { style: 'runner', label: 'Mesh Street Runners', pattern: 'stripe' },
-  { style: 'slides', label: 'Cushioned Slide Slippers', pattern: 'solid' },
-  { style: 'sandals', label: 'Cross-Strap Sandals', pattern: 'solid' },
-  { style: 'platform_boot', label: 'Chunky Lug Boots', pattern: 'carbon' },
-  { style: 'race_boot', label: 'Pro Driving Boots', pattern: 'carbon' },
-];
-
-const HATS_LIST = buildCategoryItems('hats', 'No Hat', HAT_STYLES, PRO_COLORS.slice(0, 14));
-const GLASSES_LIST = buildCategoryItems('glasses', 'No Glasses', GLASSES_STYLES, PRO_COLORS.slice(0, 16));
-const MASKS_LIST = buildCategoryItems('masks', 'No Mask / Neckwear', MASK_STYLES, PRO_COLORS.slice(0, 17));
-const SHIRTS_LIST = buildCategoryItems('shirts', 'Original Model Top', SHIRT_STYLES, PRO_COLORS);
-const GLOVES_LIST = buildCategoryItems('gloves', 'Bare Hands', GLOVE_STYLES, PRO_COLORS.slice(0, 18));
-const BAGS_LIST = buildCategoryItems('bags', 'No Backpack', BAG_STYLES, PRO_COLORS.slice(0, 17));
-const PANTS_LIST = buildCategoryItems('pants', 'Original Model Bottoms', PANTS_STYLES, PRO_COLORS.slice(0, 16));
-const SHOES_LIST = buildCategoryItems('shoes', 'Original Shoes', SHOE_STYLES, PRO_COLORS.slice(0, 17));
 
 export const WARDROBE_CATALOG: Readonly<Record<WardrobeCategory, readonly WardrobeItem[]>> = {
   hats: HATS_LIST,
@@ -528,9 +1197,9 @@ export function getTotalWardrobeItemCount(): number {
     count += WARDROBE_CATALOG[cat].length - 1;
   }
   count += PED_HEAD_CATALOG.length - 1;
-  count += (HAIR_STYLE_RECIPES.length - 1) * HAIR_COLOR_SWATCHES.length;
+  count += HAIR_COLOR_SWATCHES.length;
   count += SKIN_TONE_PRESETS.length - 1;
-  count += FACIAL_STYLE_ITEMS.length - 1;
+  count += BODY_BUILD_ITEMS.length;
   return count;
 }
 
@@ -538,7 +1207,6 @@ export function getTotalWardrobeItemCount(): number {
 // Real Mocap Animations Catalog (directly backed by clips.json / clips.bin)
 // ---------------------------------------------------------------------------
 export const ANIMATION_CATALOG: readonly AnimationCatalogItem[] = [
-  // IDLE / STAND
   { id: 'anim_idle_neutral_01', clipBase: 'idle_neutral_01', category: 'idle', label: 'Neutral Stand', slotTarget: 'idle' },
   { id: 'anim_idle_breathe_01', clipBase: 'idle_breathe_01', category: 'idle', label: 'Relaxed Breathe', slotTarget: 'idle' },
   { id: 'anim_idle_look_01', clipBase: 'idle_look_around_01', category: 'idle', label: 'Look Around 1', slotTarget: 'idle' },
@@ -551,7 +1219,6 @@ export const ANIMATION_CATALOG: readonly AnimationCatalogItem[] = [
   { id: 'anim_idle_hair', clipBase: 'idle_touch_hair_01', category: 'idle', label: 'Check Hair', slotTarget: 'idle' },
   { id: 'anim_idle_scratch', clipBase: 'idle_scratch_head_01', category: 'idle', label: 'Think / Scratch', slotTarget: 'idle' },
 
-  // WALK (persists into Open-World On-Foot mode)
   { id: 'anim_walk_neutral', clipBase: 'walk_neutral', category: 'walk', label: 'Standard Walk', slotTarget: 'walk' },
   { id: 'anim_walk_cool', clipBase: 'walk_cool_01', category: 'walk', label: 'Cool Swag Walk', slotTarget: 'walk' },
   { id: 'anim_walk_assured', clipBase: 'walk_self-assured', category: 'walk', label: 'Confident Stride', slotTarget: 'walk' },
@@ -564,14 +1231,12 @@ export const ANIMATION_CATALOG: readonly AnimationCatalogItem[] = [
   { id: 'anim_walk_n02', clipBase: 'walk_neutral_02', category: 'walk', label: 'Natural Stride 2', slotTarget: 'walk' },
   { id: 'anim_walk_n03', clipBase: 'walk_neutral_03', category: 'walk', label: 'Natural Stride 3', slotTarget: 'walk' },
 
-  // RUN (persists into Open-World On-Foot sprint)
   { id: 'anim_run_neutral', clipBase: 'run_neutral', category: 'run', label: 'Standard Run', slotTarget: 'run' },
   { id: 'anim_run_fast_01', clipBase: 'run_fast_01', category: 'run', label: 'Full Sprint', slotTarget: 'run' },
   { id: 'anim_run_fast_02', clipBase: 'run_fast_02', category: 'run', label: 'Track Sprint', slotTarget: 'run' },
   { id: 'anim_run_slow_01', clipBase: 'run_slow_01', category: 'run', label: 'Easy Jog', slotTarget: 'run' },
   { id: 'anim_run_n01', clipBase: 'run_neutral_01', category: 'run', label: 'Street Run', slotTarget: 'run' },
 
-  // EMOTES / GESTURES
   { id: 'anim_wave_01', clipBase: 'wave_01', category: 'emote', label: 'Friendly Wave', slotTarget: 'emote' },
   { id: 'anim_wave_02', clipBase: 'wave_02', category: 'emote', label: 'Big Shoutout Wave', slotTarget: 'emote' },
   { id: 'anim_talk_01', clipBase: 'gestic_talk_neutral_01', category: 'emote', label: 'Crew Chat 1', slotTarget: 'emote' },
@@ -581,7 +1246,6 @@ export const ANIMATION_CATALOG: readonly AnimationCatalogItem[] = [
   { id: 'anim_door_try', clipBase: 'try_door_outwards', category: 'emote', label: 'Car Door Reach', slotTarget: 'emote' },
   { id: 'anim_crouch', clipBase: 'crouch_in', category: 'emote', label: 'Low Crouch', slotTarget: 'emote' },
 
-  // PHONE / PROPS
   { id: 'anim_phone_talk1', clipBase: 'cell_phone_talk_01', category: 'phone', label: 'Phone Call 1', slotTarget: 'emote' },
   { id: 'anim_phone_talk2', clipBase: 'cell_phone_talk_02', category: 'phone', label: 'Phone Call 2', slotTarget: 'emote' },
   { id: 'anim_phone_text', clipBase: 'cell_phone_textmessage', category: 'phone', label: 'Texting Phone', slotTarget: 'emote' },
@@ -591,14 +1255,13 @@ export const ANIMATION_CATALOG: readonly AnimationCatalogItem[] = [
   { id: 'anim_bag_hold', clipBase: 'hold_bag_idle_01', category: 'phone', label: 'Carry Bag Stance', slotTarget: 'idle' },
   { id: 'anim_umbrella', clipBase: 'umbrella_idle_01', category: 'phone', label: 'Rain Stance', slotTarget: 'idle' },
 
-  // SIT POSES
   { id: 'anim_sit_neutral', clipBase: 'sit_chair_idle_neutral_01', category: 'sit', label: 'Sit Upright', slotTarget: 'sit' },
   { id: 'anim_sit_relaxed', clipBase: 'sit_chair_idle_relaxed_01', category: 'sit', label: 'Sit Chilled', slotTarget: 'sit' },
   { id: 'anim_sit_look', clipBase: 'sit_chair_idle_look_around', category: 'sit', label: 'Sit Look Around', slotTarget: 'sit' },
 ];
 
 // ---------------------------------------------------------------------------
-// 16 Complete Curated Outfit Packs (1-tap equip, zero fake money)
+// Complete Real-3D Outfit Packs (1-tap equip, zero fake prices)
 // ---------------------------------------------------------------------------
 export const OUTFIT_PACKS: readonly OutfitPackItem[] = [
   {
@@ -623,227 +1286,118 @@ export const OUTFIT_PACKS: readonly OutfitPackItem[] = [
     },
   },
   {
-    id: 'pack_drift_king',
-    label: 'Drift King Pro',
-    subtitle: 'Green tee, #22 joggers, helmet & bandana',
-    accent: '#22c55e',
-    config: {
-      hatId: 'hats_mx_open_drift_green',
-      glassesId: 'glasses_biker_obsidian',
-      maskId: 'masks_bandana_purple',
-      shirtId: 'shirts_drift_tee_drift_green',
-      glovesId: 'gloves_fingerless_obsidian',
-      pantsId: 'pants_joggers22_crimson',
-      shoesId: 'shoes_race_boot_obsidian',
-    },
-  },
-  {
-    id: 'pack_timb_street',
-    label: 'Wheat Timb Street',
-    subtitle: 'Nubuck Timberland boots, hoodie, chain & fades',
-    accent: '#d97706',
-    config: {
-      skinToneId: 'skin_cocoa',
-      hairStyleId: 'fade',
-      hairColor: '#141418',
-      hatId: 'hats_cap_back_obsidian',
-      glassesId: 'glasses_wayfarer_obsidian',
-      maskId: 'masks_chain_gold',
-      shirtId: 'shirts_hoodie_obsidian',
-      glovesId: 'gloves_watch_gold_gold',
-      pantsId: 'pants_ripped_cobalt',
-      shoesId: 'shoes_timb_wheat',
-    },
-  },
-  {
-    id: 'pack_moto_rider',
-    label: 'Superbike Rider',
-    subtitle: 'Full-face helmet, padded leather, carbon gloves',
+    id: 'pack_superbike',
+    label: 'Superbike Racer',
+    subtitle: 'AGV full-face helmet, carbon moto gear, sneakers',
     accent: '#ef4444',
     config: {
-      hatId: 'hats_full_helmet_crimson',
+      hatId: 'hat_moto_agv',
       glassesId: 'none',
-      maskId: 'masks_balaclava_obsidian',
-      shirtId: 'shirts_leather_obsidian',
-      glovesId: 'gloves_moto_carbon_crimson',
-      bagId: 'bags_moto_shell_obsidian',
-      pantsId: 'pants_moto_pants_obsidian',
-      shoesId: 'shoes_race_boot_crimson',
+      maskId: 'none',
+      shirtId: 'shirt_leather_moto',
+      glovesId: 'glv_driver_crimson',
+      bagId: 'none',
+      pantsId: 'pants_moto_carbon',
+      shoesId: 'shoe_nike_crimson',
     },
   },
   {
-    id: 'pack_summer_slides',
-    label: 'Cruiser Slides & Knickers',
-    subtitle: 'Relaxed shorts, tee & cushioned slippers',
-    accent: '#38bdf8',
+    id: 'pack_street_school',
+    label: 'Street School Fit',
+    subtitle: 'School backpack, polarized shades, Converse hi-tops',
+    accent: '#3b82f6',
     config: {
-      hatId: 'hats_trucker_cobalt',
-      glassesId: 'glasses_aviator_gold',
-      shirtId: 'shirts_tee_white',
-      pantsId: 'pants_cargo_shorts_khaki',
-      shoesId: 'shoes_slides_obsidian',
-      walkClipId: 'walk_cool_01',
+      hatId: 'hat_skate_cobalt',
+      glassesId: 'gls_khronos_obsidian',
+      maskId: 'none',
+      shirtId: 'shirt_varsity_cobalt',
+      glovesId: 'glv_watch_chrono',
+      bagId: 'bag_school_navy',
+      pantsId: 'pants_ripped_blue',
+      shoesId: 'shoe_converse_hi',
     },
   },
   {
-    id: 'pack_exec_vip',
-    label: 'VIP Executive',
-    subtitle: 'Tailored suit, luxury gold watch, aviators',
+    id: 'pack_drift_king',
+    label: 'Drift King Pro',
+    subtitle: 'Drift tee, #22 joggers, studio shades & Pumas',
+    accent: '#22c55e',
+    config: {
+      hatId: 'hat_skate_obsidian',
+      glassesId: 'gls_sport_shield',
+      maskId: 'none',
+      shirtId: 'shirt_drift_green',
+      glovesId: 'glv_driver_black',
+      bagId: 'none',
+      pantsId: 'pants_joggers22_black',
+      shoesId: 'shoe_puma_runner',
+    },
+  },
+  {
+    id: 'pack_ebony_exec',
+    label: 'Ebony VIP Cruiser',
+    subtitle: 'Deep ebony skin, gold aviators, suit & gold watch',
     accent: '#eab308',
     config: {
+      skinToneId: 'skin_ebony',
       hatId: 'none',
-      glassesId: 'glasses_rimless_gold',
+      glassesId: 'gls_aviator_gold',
       maskId: 'none',
-      shirtId: 'shirts_blazer_obsidian',
-      glovesId: 'gloves_watch_gold_gold',
-      pantsId: 'pants_chinos_obsidian',
-      shoesId: 'shoes_low_skate_obsidian',
+      shirtId: 'shirt_blazer_vip',
+      glovesId: 'glv_watch_gold',
+      bagId: 'none',
+      pantsId: 'pants_jeans_black',
+      shoesId: 'shoe_adidas_obsidian',
       walkClipId: 'walk_self-assured',
     },
   },
   {
-    id: 'pack_desert_sheikh',
-    label: 'Desert Cruiser',
-    subtitle: 'Keffiyeh headwrap, dark shades, crisp polo',
-    accent: '#f59e0b',
-    config: {
-      hatId: 'hats_keffiyeh_crimson',
-      glassesId: 'glasses_aviator_gold',
-      shirtId: 'shirts_polo_white',
-      glovesId: 'gloves_watch_gold_gold',
-      pantsId: 'pants_chinos_khaki',
-      shoesId: 'shoes_sandals_espresso',
-    },
-  },
-  {
-    id: 'pack_police_patrol',
-    label: 'Highway Patrol',
-    subtitle: 'Officer cap, aviators, navy uniform',
-    accent: '#3b82f6',
-    config: {
-      hatId: 'hats_police_cap_navy',
-      glassesId: 'glasses_aviator_silver',
-      shirtId: 'shirts_tactical_navy',
-      glovesId: 'gloves_fingerless_obsidian',
-      pantsId: 'pants_cargo_navy',
-      shoesId: 'shoes_platform_boot_obsidian',
-    },
-  },
-  {
-    id: 'pack_crew_builder',
-    label: 'Pit Crew & Builder',
-    subtitle: 'Hard hat, hi-vis vest, work boots',
-    accent: '#facc15',
-    config: {
-      hatId: 'hats_hardhat_yellow',
-      glassesId: 'glasses_biker_orange',
-      shirtId: 'shirts_hivis_orange',
-      glovesId: 'gloves_moto_carbon_charcoal',
-      pantsId: 'pants_cargo_charcoal',
-      shoesId: 'shoes_timb_espresso',
-    },
-  },
-  {
-    id: 'pack_night_biker',
-    label: 'Midnight Red Raglan',
-    subtitle: 'Signature bandana, red raglan, fingerless gloves',
-    accent: '#dc2626',
+    id: 'pack_night_dj',
+    label: 'Nightlife DJ',
+    subtitle: 'Studio headphones, crimson flannel, Chucks',
+    accent: '#f43f5e',
     config: {
       hatId: 'none',
-      glassesId: 'glasses_cateye_obsidian',
-      maskId: 'masks_bandana_crimson',
-      shirtId: 'shirts_raglan_charcoal',
-      glovesId: 'gloves_fingerless_obsidian',
-      pantsId: 'pants_jeans_olive',
-      shoesId: 'shoes_canvas_hi_crimson',
+      glassesId: 'gls_amber_yellow',
+      maskId: 'mask_studio_crimson',
+      shirtId: 'shirt_flannel_red',
+      glovesId: 'glv_watch_chrono',
+      bagId: 'bag_school_obsidian',
+      pantsId: 'pants_jeans_black',
+      shoesId: 'shoe_converse_crimson',
     },
   },
   {
-    id: 'pack_tactician',
-    label: 'Night Ops',
-    subtitle: 'Respirator mask, camo chest rig, cargo pants',
+    id: 'pack_tactical_ops',
+    label: 'Tactical Night Ops',
+    subtitle: 'Steel helmet, rucksack, urban camo, midnight Nikes',
     accent: '#64748b',
     config: {
-      hatId: 'hats_beanie_obsidian',
-      glassesId: 'glasses_goggles_obsidian',
-      maskId: 'masks_respirator_obsidian',
-      shirtId: 'shirts_tactical_obsidian',
-      glovesId: 'gloves_moto_carbon_obsidian',
-      bagId: 'bags_tactical_pack_olive',
+      hatId: 'hat_tactical_olive',
+      glassesId: 'gls_racer_03',
+      maskId: 'none',
+      shirtId: 'shirt_tactical_camo',
+      glovesId: 'glv_driver_black',
+      bagId: 'bag_adv_olive',
       pantsId: 'pants_cargo_olive',
-      shoesId: 'shoes_platform_boot_obsidian',
+      shoesId: 'shoe_nike_obsidian',
     },
   },
   {
-    id: 'pack_outlaw',
-    label: 'Outlaw Ranch',
-    subtitle: 'Cowboy hat, flannel overshirt, wheat Timbs',
-    accent: '#b45309',
+    id: 'pack_summer_cruise',
+    label: 'Coastline Cruiser',
+    subtitle: 'Straw hat, vintage round shades, shorts & NB 574',
+    accent: '#38bdf8',
     config: {
-      hatId: 'hats_cowboy_espresso',
-      facialStyleId: 'beard_brown',
-      shirtId: 'shirts_flannel_crimson',
-      pantsId: 'pants_jeans_cobalt',
-      shoesId: 'shoes_timb_wheat',
-    },
-  },
-  {
-    id: 'pack_skater_90s',
-    label: '90s Street Skater',
-    subtitle: 'Beanie, plaid flannel, baggy cargos, canvas hi-tops',
-    accent: '#a855f7',
-    config: {
-      hatId: 'hats_beanie_burgundy',
-      glassesId: 'glasses_round_silver',
-      maskId: 'masks_neck_phones_obsidian',
-      shirtId: 'shirts_varsity_purple',
-      bagId: 'bags_backpack_obsidian',
-      pantsId: 'pants_cargo_khaki',
-      shoesId: 'shoes_canvas_hi_purple',
-    },
-  },
-  {
-    id: 'pack_ebony_boss',
-    label: 'Ebony Track Boss',
-    subtitle: 'Deep ebony skin, dreads, gold chrono, varsity',
-    accent: '#f59e0b',
-    config: {
-      skinToneId: 'skin_ebony',
-      hairStyleId: 'dreads',
-      hairColor: '#141418',
-      facialStyleId: 'goatee_black',
-      glassesId: 'glasses_aviator_gold',
-      maskId: 'masks_chain_gold',
-      shirtId: 'shirts_varsity_crimson',
-      glovesId: 'gloves_watch_gold_gold',
-      pantsId: 'pants_joggers22_obsidian',
-      shoesId: 'shoes_hightop_crimson',
-    },
-  },
-  {
-    id: 'pack_cobalt_sprint',
-    label: 'Cobalt Track Runner',
-    subtitle: 'Aero runners, blue court hi-tops, sporty knit',
-    accent: '#2563eb',
-    config: {
-      hatId: 'hats_cap_cobalt',
-      glassesId: 'glasses_shutter_ice_blue',
-      shirtId: 'shirts_race_suit_cobalt',
-      bagId: 'bags_sling_cobalt',
-      pantsId: 'pants_joggers22_navy',
-      shoesId: 'shoes_hightop_ice_blue',
-    },
-  },
-  {
-    id: 'pack_flannel_sand',
-    label: 'Weekend Lounge',
-    subtitle: 'Beanie, flannel, short knickers & comfy slides',
-    accent: '#10b981',
-    config: {
-      hatId: 'hats_beanie_olive',
-      shirtId: 'shirts_flannel_olive',
-      pantsId: 'pants_shorts_obsidian',
-      shoesId: 'shoes_slides_white',
+      hatId: 'hat_straw_cruiser',
+      glassesId: 'gls_round_06',
+      maskId: 'none',
+      shirtId: 'shirt_hoodie_white',
+      glovesId: 'glv_wrist_dial',
+      bagId: 'bag_satchel_leather',
+      pantsId: 'pants_shorts_khaki',
+      shoesId: 'shoe_nb_wheat',
+      walkClipId: 'walk_cool_01',
     },
   },
 ];
@@ -910,8 +1464,4 @@ export function getSkinTonePreset(id: string): SkinTonePreset {
 
 export function getBodyBuildPreset(id: string): BodyBuildItem {
   return BODY_BUILD_ITEMS.find((b) => b.id === id) ?? BODY_BUILD_ITEMS[0];
-}
-
-export function getFacialStylePreset(id: string): FacialStyleItem {
-  return FACIAL_STYLE_ITEMS.find((f) => f.id === id) ?? FACIAL_STYLE_ITEMS[0];
 }

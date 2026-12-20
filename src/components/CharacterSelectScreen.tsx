@@ -42,9 +42,7 @@ import {
 import {
   ANIMATION_CATALOG,
   BODY_BUILD_ITEMS,
-  FACIAL_STYLE_ITEMS,
   HAIR_COLOR_SWATCHES,
-  HAIR_STYLE_RECIPES,
   OUTFIT_PACKS,
   PED_HEAD_CATALOG,
   SKIN_TONE_PRESETS,
@@ -72,8 +70,6 @@ import {
 import {
   AnimationThumb,
   BuildThumb,
-  FacialThumb,
-  HairThumb,
   HeadThumb,
   PackThumb,
   SkinThumb,
@@ -123,9 +119,8 @@ const APPEARANCE_RAILS: ReadonlyArray<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'head', label: 'Head Swap', focus: 'head', icon: UserRound },
-  { id: 'hair', label: 'Hairstyles', focus: 'head', icon: Scissors },
+  { id: 'hair', label: 'Hair Color', focus: 'head', icon: Scissors },
   { id: 'skin', label: 'Skin Tone', focus: 'head', icon: Palette },
-  { id: 'facial', label: 'Beard & Face', focus: 'head', icon: Smile },
   { id: 'build', label: 'Body Build', focus: 'full', icon: PersonStanding },
 ];
 
@@ -372,10 +367,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
       tags.push({ key: 'skin', label: 'Skin Tone', clearPatch: { skinToneId: '__original__' } });
     }
     if (wardrobe.hairStyleId !== '__original__') {
-      tags.push({ key: 'hair', label: 'Hairstyle', clearPatch: { hairStyleId: '__original__' } });
-    }
-    if (wardrobe.facialStyleId !== 'none') {
-      tags.push({ key: 'facial', label: 'Facial Style', clearPatch: { facialStyleId: 'none' } });
+      tags.push({ key: 'hair', label: 'Hair Color', clearPatch: { hairStyleId: '__original__' } });
     }
     (Object.keys(WARDROBE_FIELD_BY_CAT) as WardrobeCategory[]).forEach((cat) => {
       const field = WARDROBE_FIELD_BY_CAT[cat];
@@ -665,7 +657,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                 onClick={() => setEditingName(true)}
                 className="pointer-events-auto border border-white/20 bg-black/50 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/90 hover:border-[#f5d90a]"
               >
-                {nameDraft} · {totalCatalogCount}+ Items
+                {nameDraft} · {totalCatalogCount} Real Items
               </button>
             )}
 
@@ -884,42 +876,39 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
                     {appearanceCat === 'hair' && (
                       <div className="space-y-1.5">
-                        {/* Hair Color Swatches */}
-                        <div className="grid grid-cols-8 gap-1 border border-white/15 bg-black/58 p-1">
+                        <button
+                          type="button"
+                          onClick={() => patchWardrobe({ hairStyleId: '__original__' })}
+                          className={`w-full border px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                            wardrobe.hairStyleId === '__original__'
+                              ? 'border-[#f5d90a] bg-[#f5d90a] text-[#0c0c0e]'
+                              : 'border-white/20 bg-black/58 text-white hover:border-white/60'
+                          }`}
+                        >
+                          Model Original Hair Color
+                        </button>
+                        <div className="grid grid-cols-3 gap-1">
                           {HAIR_COLOR_SWATCHES.map((sw) => {
-                            const active = wardrobe.hairColor.toLowerCase() === sw.hex.toLowerCase();
+                            const active =
+                              wardrobe.hairStyleId !== '__original__' &&
+                              wardrobe.hairColor.toLowerCase() === sw.hex.toLowerCase();
                             return (
                               <button
                                 key={sw.id}
                                 type="button"
-                                title={sw.label}
-                                onClick={() => patchWardrobe({ hairColor: sw.hex })}
-                                className={`h-5 w-full rounded-sm border ${
-                                  active ? 'border-[#f5d90a] scale-105' : 'border-white/30'
-                                }`}
-                                style={{ backgroundColor: sw.hex }}
-                              />
-                            );
-                          })}
-                        </div>
-                        {/* Hairstyle Cards */}
-                        <div className="grid grid-cols-3 gap-1">
-                          {HAIR_STYLE_RECIPES.map((hr) => {
-                            const active = wardrobe.hairStyleId === hr.id;
-                            return (
-                              <button
-                                key={hr.id}
-                                type="button"
-                                onClick={() => patchWardrobe({ hairStyleId: hr.id })}
+                                onClick={() => patchWardrobe({ hairStyleId: 'custom', hairColor: sw.hex })}
                                 className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
                                   active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
                                 }`}
                               >
-                                <div className="flex h-12 items-center justify-center">
-                                  <HairThumb item={hr} colorHex={wardrobe.hairColor} />
+                                <div className="flex h-11 items-center justify-center">
+                                  <span
+                                    className="h-8 w-8 rounded-full border-2 border-white/60 shadow-inner"
+                                    style={{ backgroundColor: sw.hex }}
+                                  />
                                 </div>
                                 <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
-                                  {hr.label}
+                                  {sw.label}
                                 </div>
                               </button>
                             );
@@ -946,31 +935,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                               </div>
                               <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
                                 {sk.label}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {appearanceCat === 'facial' && (
-                      <div className="grid grid-cols-3 gap-1">
-                        {FACIAL_STYLE_ITEMS.map((fc) => {
-                          const active = wardrobe.facialStyleId === fc.id;
-                          return (
-                            <button
-                              key={fc.id}
-                              type="button"
-                              onClick={() => patchWardrobe({ facialStyleId: fc.id })}
-                              className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                                active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
-                              }`}
-                            >
-                              <div className="flex h-12 items-center justify-center">
-                                <FacialThumb item={fc} />
-                              </div>
-                              <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
-                                {fc.label}
                               </div>
                             </button>
                           );

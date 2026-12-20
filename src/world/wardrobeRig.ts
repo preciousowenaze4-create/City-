@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import {
   getBodyBuildPreset,
-  getFacialStylePreset,
   getSkinTonePreset,
   getWardrobeItem,
-  HAIR_STYLE_RECIPES,
+  type WardrobeCategory,
   type WardrobeConfig,
   type WardrobeItem,
 } from './wardrobeCatalog';
+import {
+  buildAlignedWearableFromGltf,
+  disposeWearableBranch,
+  loadWearableGltfCached,
+  type AlignedWearableInstance,
+  type WearableModelSpec,
+} from './wearableAssetLoader';
 import {
   loadPedGltfCached,
   loadPedIndex,
@@ -15,15 +21,23 @@ import {
   type PedGender,
 } from './pedAssetLibrary';
 
+export interface FootAnchorBox {
+  center: THREE.Vector3;
+  size: THREE.Vector3;
+  minY: number;
+  yawRad: number;
+}
+
 export interface MeasuredPedAnchors {
   headPivotY: number;
   headCenter: THREE.Vector3;
   headRadius: THREE.Vector3;
+  skullCenterX: number;
+  skullCenterZ: number;
+  skullWidth: number;
   crownY: number;
-  faceFrontZ: number;
   eyeY: number;
-  noseY: number;
-  mouthY: number;
+  noseTipZ: number;
   neckY: number;
   torsoTopY: number;
   torsoMidY: number;
@@ -35,6 +49,10 @@ export interface MeasuredPedAnchors {
   chestFrontZ: number;
   footLen: number;
   footWidth: number;
+  lFootBox: FootAnchorBox;
+  rFootBox: FootAnchorBox;
+  lWristPos: THREE.Vector3;
+  lArmDir: THREE.Vector3;
 }
 
 export interface AppliedWardrobeHandle {
@@ -44,7 +62,7 @@ export interface AppliedWardrobeHandle {
 }
 
 // ---------------------------------------------------------------------------
-// Bind-Normalized Bone Mounts (+X right, +Y up, -Z face-forward in ped space)
+// Exact Bind-Space Bone Mounts (mount local coords === bind-pose Model coords)
 // ---------------------------------------------------------------------------
 const _mBind = new THREE.Matrix4();
 const _mInv = new THREE.Matrix4();
@@ -74,12 +92,24 @@ function findSkinnedMeshAndBones(root: THREE.Object3D): {
   return { lod0Mesh, bonesByName };
 }
 
+function getBindBonePos(mesh: THREE.SkinnedMesh, idx: number, out: THREE.Vector3): boolean {
+  if (idx < 0 || !mesh.skeleton || idx >= mesh.skeleton.boneInverses.length) return false;
+  _mInv.copy(mesh.skeleton.boneInverses[idx]).invert();
+  out.setFromMatrixPosition(_mInv);
+  return true;
+}
+
+/**
+ * Mounts inside `bone` with local matrix = `boneInverse * bindMatrix`, so child coordinates
+ * inside `mount` match bind-pose Model space `(x, y, z)` millimeter-accurately while animating
+ * rigidly alongside vertex skinning on that bone.
+ */
 function createNormalizedBoneMount(
   mesh: THREE.SkinnedMesh,
   boneName: string,
   bonesByName: Map<string, THREE.Object3D>,
   mountName: string,
-): { mount: THREE.Group; bindOriginModel: THREE.Vector3 } | null {
+): THREE.Group | null {
   const san = THREE.PropertyBinding.sanitizeNodeName(boneName);
   const bone = bonesByName.get(boneName) ?? bonesByName.get(san);
   if (!bone || !mesh.skeleton) return null;
@@ -92,21 +122,16 @@ function createNormalizedBoneMount(
   );
   const mount = new THREE.Group();
   mount.name = mountName;
-
-  const bindOriginModel = new THREE.Vector3();
   if (idx >= 0 && idx < mesh.skeleton.boneInverses.length) {
-    _mBind.copy(mesh.skeleton.boneInverses[idx]).invert();
-    _mBind.decompose(_pos, _quat, _scl);
-    bindOriginModel.copy(_pos);
-    // Align mount inside bone so mount's local axes = (+X right, +Y up, +Z back / -Z forward)
-    mount.quaternion.copy(_quat).invert();
+    mount.matrixAutoUpdate = false;
+    mount.matrix.copy(mesh.skeleton.boneInverses[idx]).multiply(mesh.bindMatrix);
   }
   bone.add(mount);
-  return { mount, bindOriginModel };
+  return mount;
 }
 
 // ---------------------------------------------------------------------------
-// Vertex Region Classifier & Model Measurement (runs once per unique geometry)
+// Vertex Landmark Measurement & Shader Region Classification
 // ---------------------------------------------------------------------------
 const classifiedGeomCache = new WeakMap<THREE.BufferGeometry, MeasuredPedAnchors>();
 
@@ -175,14 +200,19 @@ export function measureAndTagPedGeometry(
     return sum;
   };
 
-  // Pass 1: measure true skull, torso, and foot extremes
+  let headBoneY = gender === 'f' ? 1.527 : 1.588;
+  const headBonePos = new THREE.Vector3();
+  if (getBindBonePos(mesh, idxHead, headBonePos)) {
+    headBoneY = headBonePos.y;
+  }
+
   let headMinX = 9, headMaxX = -9;
   let headMinY = 9, headMaxY = -9;
   let headMinZ = 9, headMaxZ = -9;
   let torsoMinX = 9, torsoMaxX = -9;
   let torsoMinZ = 9, torsoMaxZ = -9;
-  let footMinX = 9, footMaxX = -9;
-  let footMinZ = 9, footMaxZ = -9;
+  let lfMinX = 9, lfMaxX = -9, lfMinY = 9, lfMaxY = -9, lfMinZ = 9, lfMaxZ = -9;
+  let rfMinX = 9, rfMaxX = -9, rfMinY = 9, rfMaxY = -9, rfMinZ = 9, rfMaxZ = -9;
   let maxArmY = 0;
   let minY = 9, maxY = -9;
 
@@ -193,8 +223,7 @@ export function measureAndTagPedGeometry(
     minY = Math.min(minY, y);
     maxY = Math.max(maxY, y);
 
-    const wHead = getBoneWeight(i, (b) => b === idxHead);
-    if (wHead > 0.55) {
+    if (getBoneWeight(i, (b) => b === idxHead) > 0.55) {
       headMinX = Math.min(headMinX, x);
       headMaxX = Math.max(headMaxX, x);
       headMinY = Math.min(headMinY, y);
@@ -203,31 +232,25 @@ export function measureAndTagPedGeometry(
       headMaxZ = Math.max(headMaxZ, z);
     }
 
-    const wTorso = getBoneWeight(i, isTorsoBone);
-    if (wTorso > 0.55 && Math.abs(x) < 0.25) {
+    if (getBoneWeight(i, isTorsoBone) > 0.55 && Math.abs(x) < 0.26) {
       torsoMinX = Math.min(torsoMinX, x);
       torsoMaxX = Math.max(torsoMaxX, x);
       torsoMinZ = Math.min(torsoMinZ, z);
       torsoMaxZ = Math.max(torsoMaxZ, z);
     }
 
-    const wUpper = getBoneWeight(i, isUpperArmBone);
-    if (wUpper > 0.5) maxArmY = Math.max(maxArmY, y);
+    if (getBoneWeight(i, isUpperArmBone) > 0.5) maxArmY = Math.max(maxArmY, y);
 
-    const wFoot = getBoneWeight(i, (b) => b === idxLFoot || b === idxLToe);
-    if (wFoot > 0.55) {
-      footMinX = Math.min(footMinX, x);
-      footMaxX = Math.max(footMaxX, x);
-      footMinZ = Math.min(footMinZ, z);
-      footMaxZ = Math.max(footMaxZ, z);
+    if (getBoneWeight(i, (b) => b === idxLFoot || b === idxLToe) > 0.55) {
+      lfMinX = Math.min(lfMinX, x); lfMaxX = Math.max(lfMaxX, x);
+      lfMinY = Math.min(lfMinY, y); lfMaxY = Math.max(lfMaxY, y);
+      lfMinZ = Math.min(lfMinZ, z); lfMaxZ = Math.max(lfMaxZ, z);
     }
-  }
-
-  let headBoneY = gender === 'f' ? 1.527 : 1.588;
-  if (idxHead >= 0 && mesh.skeleton.boneInverses[idxHead]) {
-    _mInv.copy(mesh.skeleton.boneInverses[idxHead]).invert();
-    _mInv.decompose(_pos, _quat, _scl);
-    headBoneY = _pos.y;
+    if (getBoneWeight(i, (b) => b === idxRFoot || b === idxRToe) > 0.55) {
+      rfMinX = Math.min(rfMinX, x); rfMaxX = Math.max(rfMaxX, x);
+      rfMinY = Math.min(rfMinY, y); rfMaxY = Math.max(rfMaxY, y);
+      rfMinZ = Math.min(rfMinZ, z); rfMaxZ = Math.max(rfMaxZ, z);
+    }
   }
 
   if (headMaxY < 1.0) {
@@ -239,9 +262,11 @@ export function measureAndTagPedGeometry(
     torsoMinX = -0.19; torsoMaxX = 0.19;
     torsoMinZ = -0.13; torsoMaxZ = 0.11;
   }
-  if (footMaxZ < -0.5 || footMinZ > 1.0) {
-    footMinX = -0.18; footMaxX = -0.06;
-    footMinZ = -0.15; footMaxZ = 0.12;
+  if (lfMaxZ < -0.5 || lfMinZ > 1.0) {
+    lfMinX = -0.19; lfMaxX = -0.06; lfMinY = 0; lfMaxY = 0.12; lfMinZ = -0.16; lfMaxZ = 0.12;
+  }
+  if (rfMaxZ < -0.5 || rfMinZ > 1.0) {
+    rfMinX = 0.06; rfMaxX = 0.19; rfMinY = 0; rfMaxY = 0.12; rfMinZ = -0.16; rfMaxZ = 0.12;
   }
 
   const headCenter = new THREE.Vector3(
@@ -250,46 +275,106 @@ export function measureAndTagPedGeometry(
     (headMinZ + headMaxZ) * 0.5,
   );
   const headRadius = new THREE.Vector3(
-    Math.max(0.078, (headMaxX - headMinX) * 0.5),
-    Math.max(0.10, (headMaxY - headMinY) * 0.5),
-    Math.max(0.095, (headMaxZ - headMinZ) * 0.5),
+    Math.max(0.076, (headMaxX - headMinX) * 0.5),
+    Math.max(0.095, (headMaxY - headMinY) * 0.5),
+    Math.max(0.090, (headMaxZ - headMinZ) * 0.5),
   );
+
+  const eyeY = headBoneY + (headMaxY - headBoneY) * 0.34;
+
+  // Pass 1b: measure exact front nose bridge Z & cranium core (excluding rear ponytails/buns)
+  let noseBandMinZ = 9;
+  let skullMinX = 9, skullMaxX = -9, skullMinZ = 9, skullMaxZ = -9;
+  for (let i = 0; i < count; i++) {
+    if (getBoneWeight(i, (b) => b === idxHead) <= 0.55) continue;
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    if (Math.abs(y - eyeY) <= 0.036 && Math.abs(x - headCenter.x) <= 0.042) {
+      noseBandMinZ = Math.min(noseBandMinZ, z);
+    }
+    if (y >= eyeY + 0.015) {
+      skullMinX = Math.min(skullMinX, x);
+      skullMaxX = Math.max(skullMaxX, x);
+      skullMinZ = Math.min(skullMinZ, z);
+      skullMaxZ = Math.max(skullMaxZ, z);
+    }
+  }
+  const noseTipZ = noseBandMinZ < 5 ? noseBandMinZ : headMinZ;
+  // Clamp posterior skull depth to ~0.21m from forehead so rear ponytails do not slide hats backward
+  const cappedSkullMaxZ = skullMinZ < 5 ? Math.min(skullMaxZ, skullMinZ + 0.215) : headMaxZ;
+  const skullCenterX = skullMaxX > skullMinX ? (skullMinX + skullMaxX) * 0.5 : headCenter.x;
+  const skullCenterZ = skullMinZ < 5 ? (skullMinZ + cappedSkullMaxZ) * 0.5 : headCenter.z;
+  const skullWidth = skullMaxX > skullMinX
+    ? Math.max(0.16, Math.min(0.22, skullMaxX - skullMinX))
+    : Math.max(0.16, headRadius.x * 2);
+
+  // Measure left/right natural foot splay yaw angle from bone pivot -> toe tip
+  const computeFootYaw = (footIdx: number, toeIdx: number, fallback: number) => {
+    const fPos = new THREE.Vector3();
+    const tPos = new THREE.Vector3();
+    if (!getBindBonePos(mesh, footIdx, fPos) || !getBindBonePos(mesh, toeIdx, tPos)) return fallback;
+    const dx = tPos.x - fPos.x;
+    const dz = tPos.z - fPos.z;
+    if (dx * dx + dz * dz < 1e-4) return fallback;
+    // Aligned sneaker toe points -Z. Rotating by yawRad around +Y sends (0, 0, -1) -> (-sin(yaw), 0, -cos(yaw))
+    return Math.atan2(-dx, -dz);
+  };
 
   const torsoTopY = Math.max(headBoneY - 0.08, maxArmY > 1.0 ? maxArmY + 0.04 : headBoneY - 0.11);
   const waistY = minY + (maxY - minY) * 0.52;
   const kneeY = minY + (maxY - minY) * 0.27;
   const ankleY = minY + (maxY - minY) * 0.078;
 
+  const lWristPos = new THREE.Vector3(-0.58, 1.04, -0.08);
+  const lForePos = new THREE.Vector3(-0.42, 1.23, 0.02);
+  getBindBonePos(mesh, idxLHand, lWristPos);
+  getBindBonePos(mesh, idxLFArm, lForePos);
+  const lArmDir = new THREE.Vector3().subVectors(lWristPos, lForePos);
+  if (lArmDir.lengthSq() < 1e-5) lArmDir.set(-0.6, -0.7, -0.35);
+  lArmDir.normalize();
+
   const anchors: MeasuredPedAnchors = {
     headPivotY: headBoneY,
     headCenter,
     headRadius,
+    skullCenterX,
+    skullCenterZ,
+    skullWidth,
     crownY: headMaxY,
-    faceFrontZ: headMinZ,
-    eyeY: headBoneY + (headMaxY - headBoneY) * 0.34,
-    noseY: headBoneY + (headMaxY - headBoneY) * 0.22,
-    mouthY: headBoneY + (headMaxY - headBoneY) * 0.06,
+    eyeY,
+    noseTipZ,
     neckY: headBoneY - 0.055,
     torsoTopY,
     torsoMidY: (torsoTopY + waistY) * 0.52,
     waistY,
     kneeY,
     ankleY,
-    chestHalfW: Math.max(0.16, (torsoMaxX - torsoMinX) * 0.5),
+    chestHalfW: Math.max(0.14, (torsoMaxX - torsoMinX) * 0.5),
     chestFrontZ: torsoMinZ,
     chestBackZ: torsoMaxZ,
-    footLen: Math.max(0.22, footMaxZ - footMinZ),
-    footWidth: Math.max(0.095, footMaxX - footMinX),
+    footLen: Math.max(0.22, lfMaxZ - lfMinZ),
+    footWidth: Math.max(0.095, lfMaxX - lfMinX),
+    lFootBox: {
+      center: new THREE.Vector3((lfMinX + lfMaxX) * 0.5, (lfMinY + lfMaxY) * 0.5, (lfMinZ + lfMaxZ) * 0.5),
+      size: new THREE.Vector3(Math.max(0.09, lfMaxX - lfMinX), Math.max(0.08, lfMaxY - lfMinY), Math.max(0.22, lfMaxZ - lfMinZ)),
+      minY: lfMinY,
+      yawRad: computeFootYaw(idxLFoot, idxLToe, 0.22),
+    },
+    rFootBox: {
+      center: new THREE.Vector3((rfMinX + rfMaxX) * 0.5, (rfMinY + rfMaxY) * 0.5, (rfMinZ + rfMaxZ) * 0.5),
+      size: new THREE.Vector3(Math.max(0.09, rfMaxX - rfMinX), Math.max(0.08, rfMaxY - rfMinY), Math.max(0.22, rfMaxZ - rfMinZ)),
+      minY: rfMinY,
+      yawRad: computeFootYaw(idxRFoot, idxRToe, -0.22),
+    },
+    lWristPos,
+    lArmDir,
   };
 
-  // Pass 2: Build packed vertex attributes for real-time clothing/skin/hair/head-swap shader
-  // aPedMask0: (headFaceSkin, bodyExposedSkin, hairMask, eyeKeepMask)
-  // aPedMask1: (shirtMask, pantsMask, shoeMask, sleeveArmFlag)
-  // aPedMeta : (x, y_norm, z, isHeadRegion)
+  // Pass 2: Build packed vertex attributes for real-time garment/skin/hair/head-swap/shoe shader
   const mask0 = new Float32Array(count * 4);
   const mask1 = new Float32Array(count * 4);
   const meta = new Float32Array(count * 4);
-
   const heightSpan = Math.max(1.2, maxY - minY);
 
   for (let i = 0; i < count; i++) {
@@ -307,26 +392,21 @@ export function measureAndTagPedGeometry(
 
     const isHeadGeo = wHead + wNeck * 0.65 > 0.52 || y > headBoneY - 0.03;
 
-    // Detect hair vertices on head: crown, back of head, sides above ear
     const onCrown = y > anchors.eyeY + 0.055;
     const onBackSkull = z > headCenter.z - 0.01 && y > headBoneY - 0.01;
     const onSideBurn = Math.abs(x) > headRadius.x * 0.72 && y > anchors.eyeY - 0.015;
     const hairW = isHeadGeo && (onCrown || onBackSkull || onSideBurn) ? Math.min(1, wHead + wNeck * 0.3) : 0;
 
-    // Face / Neck skin region
     const headSkinW = isHeadGeo ? Math.max(0, 1 - hairW) * Math.min(1, wHead + wNeck) : 0;
 
-    // Eye & lip protection box (front face near nose/eyes/mouth)
     const nearFrontFace = isHeadGeo && z < headCenter.z - headRadius.z * 0.35;
     const nearEyeBand =
       nearFrontFace && Math.abs(y - anchors.eyeY) < 0.032 && Math.abs(x) < headRadius.x * 0.62;
     const eyeKeep = nearEyeBand ? 1.0 : 0.0;
 
-    // Exposed hands/forearms + lower calves (for shorts/knickers skin conversion)
     const bodySkinW = wArm > 0.45 ? 1.0 : 0.0;
     const legSkinCandidate = wLeg > 0.5 && y < kneeY + 0.03 && y > ankleY ? 1.0 : 0.0;
 
-    // Garment assignments
     let shirtW = 0;
     let pantsW = 0;
     let shoeW = 0;
@@ -341,7 +421,6 @@ export function measureAndTagPedGeometry(
         shirtW = 1.0;
         if (wUArm > 0.4) armFlag = 1.0;
       } else if (wArm > 0.45 && y >= waistY - 0.15) {
-        // Forearms: tagged so long-sleeve hoodies/jackets cover forearm, tees leave skin!
         armFlag = 0.5;
       }
     }
@@ -372,7 +451,7 @@ export function measureAndTagPedGeometry(
 }
 
 // ---------------------------------------------------------------------------
-// Real-Time PBR Shader Material for Clothing, Skin-to-Black, Hair & Head Cut
+// Real-Time PBR Shader Material (Clothing, Skin-to-Black, Hair, Head-Swap, Shoe-Tuck)
 // ---------------------------------------------------------------------------
 interface PedShaderUniforms {
   uSkinColor: { value: THREE.Color };
@@ -390,14 +469,12 @@ interface PedShaderUniforms {
   uPantsSec: { value: THREE.Color };
   uPantsAcc: { value: THREE.Color };
   uPantsPattern: { value: number };
-  uPantsCutY: { value: number }; // 0=full pants, 0.28=knee knickers, 0.37=shorts
+  uPantsCutY: { value: number };
   uPantsActive: { value: number };
-  uShoeColor: { value: THREE.Color };
-  uShoeSec: { value: THREE.Color };
-  uShoeActive: { value: number };
+  uShoeHidden: { value: number };
   uGloveColor: { value: THREE.Color };
   uGloveActive: { value: number };
-  uHeadClipMode: { value: number }; // 0 = show all, 1 = hide head (body), 2 = show ONLY head (swapped head)
+  uHeadClipMode: { value: number };
 }
 
 function createUniformSet(): PedShaderUniforms {
@@ -419,9 +496,7 @@ function createUniformSet(): PedShaderUniforms {
     uPantsPattern: { value: 0 },
     uPantsCutY: { value: 0 },
     uPantsActive: { value: 0 },
-    uShoeColor: { value: new THREE.Color('#181a1f') },
-    uShoeSec: { value: new THREE.Color('#eceef2') },
-    uShoeActive: { value: 0 },
+    uShoeHidden: { value: 0 },
     uGloveColor: { value: new THREE.Color('#181a1f') },
     uGloveActive: { value: 0 },
     uHeadClipMode: { value: 0 },
@@ -451,7 +526,7 @@ export function createCustomizedPedMaterial(
   mat.name = `${baseMat.name || 'ped'}_wardrobe_${cacheSuffix}`;
   const uniforms = createUniformSet();
   (mat.userData as { pedUniforms?: PedShaderUniforms }).pedUniforms = uniforms;
-  mat.customProgramCacheKey = () => 'ped_wardrobe_shader_v1';
+  mat.customProgramCacheKey = () => 'ped_wardrobe_shader_v2';
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -464,14 +539,20 @@ export function createCustomizedPedMaterial(
         attribute vec4 aPedMeta;
         varying vec4 vPedMask0;
         varying vec4 vPedMask1;
-        varying vec4 vPedMeta;`,
+        varying vec4 vPedMeta;
+        uniform float uShoeHidden;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vPedMask0 = aPedMask0;
         vPedMask1 = aPedMask1;
-        vPedMeta = aPedMeta;`,
+        vPedMeta = aPedMeta;
+        if (uShoeHidden > 0.5 && aPedMask1.z > 0.5 && aPedMeta.y < 0.068) {
+          // Tuck painted model shoes cleanly inside 3D sneaker meshes to eliminate toe/heel poke-through
+          vec3 footCore = vec3(sign(aPedMeta.x) * 0.132, 0.055, -0.025);
+          transformed = mix(transformed, footCore, 0.42);
+        }`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -498,9 +579,7 @@ export function createCustomizedPedMaterial(
         uniform float uPantsPattern;
         uniform float uPantsCutY;
         uniform float uPantsActive;
-        uniform vec3 uShoeColor;
-        uniform vec3 uShoeSec;
-        uniform float uShoeActive;
+        uniform float uShoeHidden;
         uniform vec3 uGloveColor;
         uniform float uGloveActive;
         uniform float uHeadClipMode;`,
@@ -514,34 +593,26 @@ export function createCustomizedPedMaterial(
         float texLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
 
-        // Preserve whites of eyes & dark iris/lashes cleanly on face skin
         float isEyeDetail = vPedMask0.w * (step(0.68, texLuma) * (1.0 - smoothstep(0.05, 0.22, sat)) + (1.0 - smoothstep(0.06, 0.18, texLuma)));
-
-        // Skin tone detection: warm skin hue in head/arms/shorts calves
         float isWarmSkinHue = step(diffuseColor.b, diffuseColor.r + 0.02) * smoothstep(0.03, 0.14, diffuseColor.r - diffuseColor.b * 0.85);
         float isSkinTexel = max(vPedMask0.x * (1.0 - isEyeDetail), vPedMask0.y * isWarmSkinHue);
 
-        // Hair pigment transform
         if (uHairActive > 0.5 && vPedMask0.z > 0.25) {
           float hShade = clamp(texLuma * 1.45 + 0.25, 0.25, 1.35);
           diffuseColor.rgb = mix(diffuseColor.rgb, uHairColor * hShade, vPedMask0.z);
         }
 
-        // Skin tone transform (including deep ebony/onyx black!) preserving shadows & lips
         if (uSkinActive > 0.5 && isSkinTexel > 0.2) {
           float relShade = clamp(texLuma / 0.56, 0.28, 1.32);
-          // Darker tones get richer warm specular roll-off without washing out
           vec3 recoloredSkin = uSkinColor * pow(relShade, mix(1.05, 0.72, 1.0 - uSkinLuma));
           diffuseColor.rgb = mix(diffuseColor.rgb, recoloredSkin, clamp(isSkinTexel, 0.0, 1.0));
         }
 
-        // Forearm gloves / wristwear
         if (uGloveActive > 0.5 && vPedMask1.w > 0.35 && vPedMask1.w < 0.75 && vPedMeta.y < 0.58) {
           float gShade = clamp(texLuma * 1.1 + 0.25, 0.35, 1.15);
           diffuseColor.rgb = mix(diffuseColor.rgb, uGloveColor * gShade, 0.88);
         }
 
-        // Shirt / Jacket / Hoodie / Raglan / Plaid / Hi-Vis
         float effectiveShirt = vPedMask1.x;
         if (uShirtLongSleeve > 0.5 && vPedMask1.w > 0.35 && vPedMask1.w < 0.75 && vPedMeta.y >= 0.54) {
           effectiveShirt = max(effectiveShirt, 0.92);
@@ -550,33 +621,26 @@ export function createCustomizedPedMaterial(
           float cShade = clamp(texLuma * 1.18 + 0.30, 0.38, 1.25);
           vec3 garment = uShirtColor;
           if (uShirtPattern > 0.5 && uShirtPattern < 1.5) {
-            // Raglan sleeves
             if (vPedMask1.w > 0.35 || abs(vPedMeta.x) > 0.145) garment = uShirtSec;
           } else if (uShirtPattern > 1.5 && uShirtPattern < 2.5) {
-            // Center racing stripes
             float stripe = step(abs(vPedMeta.x), 0.032) * step(vPedMeta.z, 0.04);
             garment = mix(uShirtColor, uShirtAcc, stripe * 0.9);
           } else if (uShirtPattern > 2.5 && uShirtPattern < 3.5) {
-            // Drift King chest emblem band
             float emblem = step(abs(vPedMeta.x), 0.09) * step(0.69, vPedMeta.y) * step(vPedMeta.y, 0.76) * step(vPedMeta.z, 0.02);
             float chk = step(0.5, fract(vPedMeta.x * 26.0 + floor(vPedMeta.y * 42.0) * 0.5));
             garment = mix(uShirtColor, uShirtAcc, emblem * (0.45 + 0.55 * chk));
           } else if (uShirtPattern > 3.5 && uShirtPattern < 4.5) {
-            // Plaid weave
             float gx = step(0.65, fract(vPedMeta.x * 18.0));
             float gy = step(0.65, fract(vPedMeta.y * 28.0));
             garment = mix(uShirtColor, uShirtSec, max(gx, gy) * 0.7);
             garment = mix(garment, uShirtAcc, gx * gy * 0.65);
           } else if (uShirtPattern > 4.5 && uShirtPattern < 5.5) {
-            // Camo
             float n = fract(sin(dot(floor(vPedMeta.xy * vec2(22.0, 28.0)), vec2(12.9898, 78.233))) * 43758.5453);
             garment = n > 0.64 ? uShirtSec : (n < 0.25 ? uShirtAcc * 0.65 : uShirtColor);
           } else if (uShirtPattern > 5.5 && uShirtPattern < 6.5) {
-            // Hi-Vis reflective bands
             float band = step(abs(vPedMeta.y - 0.64), 0.018) + step(abs(vPedMeta.y - 0.74), 0.016);
             garment = mix(uShirtColor, vec3(0.92, 0.96, 1.0), clamp(band, 0.0, 1.0));
           } else if (uShirtPattern > 8.5 && uShirtPattern < 9.5) {
-            // Carbon moto weave + chest rib accent
             float weave = fract(vPedMeta.x * 42.0 + vPedMeta.y * 42.0);
             garment = mix(uShirtColor, uShirtSec, step(0.5, weave) * 0.45);
             float pad = step(abs(vPedMeta.x), 0.12) * step(0.76, vPedMeta.y) * step(abs(vPedMeta.x) - 0.09, 0.025);
@@ -585,30 +649,25 @@ export function createCustomizedPedMaterial(
           diffuseColor.rgb = mix(diffuseColor.rgb, garment * cShade, effectiveShirt);
         }
 
-        // Pants / Joggers #22 / Cargo / Ripped Denim / Shorts & Knickers
         if (uPantsActive > 0.5 && vPedMask1.y > 0.35) {
           float pShade = clamp(texLuma * 1.15 + 0.30, 0.36, 1.25);
           if (uPantsCutY > 0.01 && vPedMeta.y < uPantsCutY) {
-            // Lower legs revealed for knickers / shorts / skirts!
             vec3 bareLeg = uSkinActive > 0.5 ? uSkinColor : vec3(0.76, 0.58, 0.46);
             float hem = 1.0 - smoothstep(0.0, 0.014, uPantsCutY - vPedMeta.y);
             diffuseColor.rgb = mix(bareLeg * clamp(texLuma * 1.3 + 0.25, 0.35, 1.15), uPantsColor * 0.45, hem * 0.65);
           } else {
             vec3 legCol = uPantsColor;
             if (uPantsPattern > 1.5 && uPantsPattern < 2.5) {
-              // Side track stripe
               float sideStripe = step(0.11, abs(vPedMeta.x)) * step(abs(vPedMeta.z), 0.025);
               legCol = mix(legCol, uPantsAcc, sideStripe);
             } else if (uPantsPattern > 4.5 && uPantsPattern < 5.5) {
               float n = fract(sin(dot(floor(vPedMeta.xy * vec2(18.0, 24.0)), vec2(19.1, 71.7))) * 19381.1);
               legCol = n > 0.62 ? uPantsSec : uPantsColor;
             } else if (uPantsPattern > 6.5 && uPantsPattern < 7.5) {
-              // Ripped denim slashes near knees & thighs
               vec3 kneeSkin = uSkinActive > 0.5 ? uSkinColor : vec3(0.78, 0.60, 0.48);
               float slash = (step(abs(vPedMeta.y - 0.29), 0.016) + step(abs(vPedMeta.y - 0.38), 0.012)) * step(vPedMeta.z, 0.0) * step(0.035, abs(vPedMeta.x));
               legCol = mix(legCol, kneeSkin, clamp(slash, 0.0, 1.0));
             } else if (uPantsPattern > 7.5 && uPantsPattern < 8.5) {
-              // #22 Joggers white stripe + thigh patch
               float patch22 = step(0.04, -vPedMeta.x) * step(-vPedMeta.x, 0.13) * step(0.36, vPedMeta.y) * step(vPedMeta.y, 0.40) * step(vPedMeta.z, 0.0);
               float side = step(0.125, abs(vPedMeta.x)) * step(abs(vPedMeta.z), 0.018);
               legCol = mix(legCol, uPantsAcc, clamp(patch22 + side * 0.7, 0.0, 1.0));
@@ -617,11 +676,8 @@ export function createCustomizedPedMaterial(
           }
         }
 
-        // Base Shoes tint (paired with smooth 3D shoe/boot/slipper overlays)
-        if (uShoeActive > 0.5 && vPedMask1.z > 0.35) {
-          float sShade = clamp(texLuma * 1.15 + 0.28, 0.35, 1.2);
-          vec3 sCol = vPedMeta.y < 0.018 ? uShoeSec : uShoeColor;
-          diffuseColor.rgb = mix(diffuseColor.rgb, sCol * sShade, vPedMask1.z);
+        if (uShoeHidden > 0.5 && vPedMask1.z > 0.5) {
+          diffuseColor.rgb = vec3(0.10, 0.11, 0.13);
         }`,
       );
   };
@@ -629,587 +685,177 @@ export function createCustomizedPedMaterial(
 }
 
 // ---------------------------------------------------------------------------
-// High-Detail Smooth Curved 3D Accessories (Never blocky low-poly)
+// Exact Anatomical Alignment Math (in bind-pose Model space inside bone mounts)
 // ---------------------------------------------------------------------------
-function makeArtworkCanvasTex(
-  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
-  w = 256,
-  h = 256,
-): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-  draw(ctx, w, h);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+export interface PlacementTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: THREE.Vector3;
 }
 
-function addLocalDisposable(group: THREE.Object3D, disp: { dispose: () => void }) {
-  const arr = (group.userData._disposables as Array<{ dispose: () => void }> | undefined) ?? [];
-  arr.push(disp);
-  group.userData._disposables = arr;
-}
+/**
+ * Computes exact position, orientation, and uniform/proportional scale so that
+ * any oriented real 3D wearable asset (-Z front, +Z back, +Y up) fits tightly on
+ * a measured Bip01 skeleton without floating, shrinking, rotating backwards, or clipping.
+ */
+export function computeWearablePlacement(
+  category: WardrobeCategory,
+  item: WardrobeItem,
+  bounds: THREE.Box3,
+  size: THREE.Vector3,
+  center: THREE.Vector3,
+  anchors: MeasuredPedAnchors,
+  isLeft = true,
+): PlacementTransform {
+  const spec = (isLeft ? item.shoeLeftModel : item.shoeRightModel) ?? item.model;
+  const fit = spec?.fitScale ?? 1.0;
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3(1, 1, 1);
 
-export function disposeAccessoryGroup(group: THREE.Object3D | null | undefined) {
-  if (!group) return;
-  group.traverse((obj) => {
-    const arr = obj.userData?._disposables as Array<{ dispose: () => void }> | undefined;
-    if (arr) {
-      for (const d of arr) {
-        try { d.dispose(); } catch { /* ignore */ }
-      }
-      arr.length = 0;
-    }
-    const m = obj as THREE.Mesh;
-    if (m.geometry) m.geometry.dispose();
-    if (m.material) {
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mt of mats) mt.dispose();
-    }
-  });
-}
+  const safeW = Math.max(1e-5, size.x);
+  const safeH = Math.max(1e-5, size.y);
+  const safeD = Math.max(1e-5, size.z);
 
-function buildHatMesh(item: WardrobeItem, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const rX = a.headRadius.x * 1.12;
-  const rY = a.headRadius.y * 0.62;
-  const rZ = a.headRadius.z * 1.12;
-  const crownTop = a.crownY - a.headPivotY;
-
-  const pMat = new THREE.MeshStandardMaterial({
-    color: item.primaryColor,
-    roughness: item.pattern === 'carbon' ? 0.3 : 0.62,
-    metalness: item.pattern === 'carbon' ? 0.35 : 0.04,
-  });
-  const sMat = new THREE.MeshStandardMaterial({
-    color: item.secondaryColor,
-    roughness: 0.58,
-    metalness: 0.06,
-  });
-  const accMat = new THREE.MeshStandardMaterial({
-    color: item.accentColor,
-    roughness: 0.35,
-    metalness: 0.45,
-  });
-
-  if (item.style === 'full_helmet' || item.style === 'mx_open') {
-    const isFull = item.style === 'full_helmet';
-    const shell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.132, 32, 24),
-      new THREE.MeshStandardMaterial({
-        color: item.primaryColor,
-        roughness: 0.16,
-        metalness: 0.42,
-        clearcoat: 1.0,
-      } as THREE.MeshStandardMaterialParameters),
+  if (category === 'glasses') {
+    // Scale width cleanly across skull ear-to-ear width (~0.172m)
+    const s = (anchors.skullWidth * fit) / safeW;
+    scale.setScalar(s);
+    const frontTargetZ = anchors.noseTipZ - 0.011 + (spec?.seatBiasZ ?? 0);
+    pos.set(
+      anchors.skullCenterX - center.x * s,
+      anchors.eyeY - center.y * s + 0.004,
+      frontTargetZ - bounds.min.z * s,
     );
-    shell.scale.set(0.95, isFull ? 1.14 : 0.92, 1.08);
-    shell.position.set(0, crownTop - 0.085, 0.005);
-    g.add(shell);
+    return { position: pos, quaternion: quat, scale };
+  }
 
-    // Visor shield
-    const visorGeo = new THREE.SphereGeometry(0.136, 28, 16, -0.92, 1.84, 0.95, 0.72);
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: isFull ? '#0f1624' : '#182436',
-      roughness: 0.08,
-      metalness: 0.85,
-      transparent: true,
-      opacity: isFull ? 0.92 : 0.72,
-    });
-    const visor = new THREE.Mesh(visorGeo, visorMat);
-    visor.rotation.y = Math.PI * 0.5;
-    visor.scale.set(1.02, 1.02, 1.05);
-    visor.position.set(0, crownTop - 0.082, -0.005);
-    g.add(visor);
+  if (category === 'hats') {
+    let targetW = anchors.skullWidth * 1.18 * fit;
+    if (item.style === 'full_helmet') {
+      targetW = anchors.skullWidth * 1.38 * fit;
+    } else if (item.style === 'open_helmet' || item.style === 'tactical_helmet' || item.style === 'flight_helmet') {
+      targetW = anchors.skullWidth * 1.24 * fit;
+    } else if (item.style === 'fedora' || item.style === 'straw') {
+      // Wide-brim silhouette spans ~1.85x skull width so the inner crown hugs the head natively
+      targetW = anchors.skullWidth * 1.85 * fit;
+    } else if (item.style === 'crown') {
+      targetW = anchors.skullWidth * 0.92 * fit;
+    }
 
-    // Racing center stripe
-    const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.131, 0.011, 10, 32, Math.PI * 1.15), accMat);
-    stripe.rotation.y = Math.PI * 0.5;
-    stripe.rotation.z = -0.15;
-    stripe.position.set(0, crownTop - 0.085, 0.005);
-    g.add(stripe);
-  } else if (item.style === 'hardhat') {
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.125, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.54), pMat);
-    dome.scale.set(0.96, 1.0, 1.08);
-    dome.position.set(0, crownTop - 0.068, 0);
-    g.add(dome);
-    const ridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.14, 8, 16), pMat);
-    ridge.rotation.x = Math.PI * 0.5;
-    ridge.position.set(0, crownTop - 0.005, 0);
-    g.add(ridge);
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.138, 0.012, 32), pMat);
-    brim.scale.set(1.0, 1, 1.2);
-    brim.position.set(0, crownTop - 0.068, -0.02);
-    g.add(brim);
-  } else if (item.style === 'cowboy') {
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.112, 0.11, 28), pMat);
-    crown.position.set(0, crownTop - 0.015, 0.004);
-    g.add(crown);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.009, 10, 32), accMat);
-    band.rotation.x = Math.PI * 0.5;
-    band.position.set(0, crownTop - 0.06, 0.004);
-    g.add(band);
-    const brim = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.048, 12, 36), pMat);
-    brim.rotation.x = Math.PI * 0.5;
-    brim.scale.set(1.02, 1.18, 0.22);
-    brim.position.set(0, crownTop - 0.066, -0.004);
-    g.add(brim);
-  } else if (item.style === 'keffiyeh') {
-    // Draped desert keffiyeh + black agal cord
-    const tex = makeArtworkCanvasTex((ctx, w, h) => {
-      ctx.fillStyle = '#f3f1ed';
-      ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = item.primaryColor;
-      for (let y = 0; y < h; y += 16) {
-        for (let x = 0; x < w; x += 16) {
-          if (((x + y) / 16) % 2 === 0) ctx.fillRect(x, y, 8, 8);
-        }
-      }
-    });
-    addLocalDisposable(g, tex);
-    const kMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78 });
-    const drape = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.165, 0.28, 28, 1, false, -0.5, Math.PI + 1.0), kMat);
-    drape.rotation.y = Math.PI;
-    drape.position.set(0, crownTop - 0.145, 0.015);
-    g.add(drape);
-    const topCap = new THREE.Mesh(new THREE.SphereGeometry(0.116, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), kMat);
-    topCap.position.set(0, crownTop - 0.06, 0.005);
-    g.add(topCap);
-    const agal = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.013, 12, 32), new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.4 }));
-    agal.rotation.x = Math.PI * 0.5 + 0.08;
-    agal.position.set(0, crownTop - 0.025, 0.004);
-    g.add(agal);
-  } else if (item.style === 'beanie') {
-    const knit = new THREE.Mesh(new THREE.SphereGeometry(0.116, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.58), pMat);
-    knit.scale.set(0.95, 1.15, 1.08);
-    knit.position.set(0, crownTop - 0.068, 0.008);
-    g.add(knit);
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.022, 12, 32), sMat);
-    cuff.rotation.x = Math.PI * 0.5 + 0.12;
-    cuff.scale.set(0.96, 1.1, 1.25);
-    cuff.position.set(0, crownTop - 0.068, 0.006);
-    g.add(cuff);
-  } else {
-    // Baseball / Trucker / Backwards / Police Cap
-    const isBack = item.style === 'cap_back';
-    const isPolice = item.style === 'police_cap';
-    const crown = new THREE.Mesh(
-      new THREE.SphereGeometry(Math.max(rX, 0.108), 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.54),
-      pMat,
+    const s = targetW / safeW;
+    scale.setScalar(s);
+    const scaledH = safeH * s;
+    const sinkFrac = spec?.seatBiasY ?? 0.3;
+    const targetTopY = anchors.crownY + scaledH * (1 - sinkFrac);
+    pos.set(
+      anchors.skullCenterX - center.x * s,
+      targetTopY - bounds.max.y * s,
+      anchors.skullCenterZ - center.z * s + (spec?.seatBiasZ ?? 0),
     );
-    crown.scale.set(0.96, Math.max(0.92, rY / 0.095), Math.max(1.06, rZ / 0.105));
-    crown.position.set(0, crownTop - 0.066, 0.006);
-    g.add(crown);
-
-    const visorShape = new THREE.Shape();
-    visorShape.absarc(0, 0, 0.104, 0, Math.PI, false);
-    visorShape.absarc(0, -0.02, 0.088, Math.PI, 0, true);
-    const visorGeo = new THREE.ExtrudeGeometry(visorShape, {
-      depth: 0.008,
-      bevelEnabled: true,
-      bevelThickness: 0.003,
-      bevelSize: 0.003,
-      bevelSegments: 3,
-      curveSegments: 24,
-    });
-    const visor = new THREE.Mesh(visorGeo, isPolice ? accMat : sMat);
-    visor.rotation.x = Math.PI * 0.5 + 0.12;
-    visor.rotation.z = isBack ? Math.PI : 0;
-    visor.position.set(0, crownTop - 0.068, isBack ? 0.075 : -0.068);
-    g.add(visor);
-
-    if (item.badgeText) {
-      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.028, 0.01), accMat);
-      badge.position.set(0, crownTop - 0.028, isBack ? 0.108 : -0.106);
-      g.add(badge);
-    }
+    return { position: pos, quaternion: quat, scale };
   }
-  return g;
+
+  if (category === 'masks') {
+    // Over-ear studio headphones hugging crown + ears cleanly
+    const s = (anchors.skullWidth * 1.18 * fit) / safeW;
+    scale.setScalar(s);
+    const targetTopY = anchors.crownY + 0.022;
+    pos.set(
+      anchors.skullCenterX - center.x * s,
+      targetTopY - bounds.max.y * s,
+      anchors.skullCenterZ - center.z * s,
+    );
+    return { position: pos, quaternion: quat, scale };
+  }
+
+  if (category === 'bags') {
+    // True ergonomic school backpack / daypack (~27-30cm wide) sitting flush on upper back
+    const targetW = anchors.chestHalfW * 1.54 * fit;
+    const sW = targetW / safeW;
+    const maxPackH = Math.max(0.28, (anchors.torsoTopY - anchors.waistY) * 1.05);
+    const s = Math.min(sW, maxPackH / safeH);
+    scale.setScalar(s);
+
+    const targetTopY = anchors.torsoTopY - 0.025;
+    const targetStrapFrontZ = anchors.chestBackZ - 0.018;
+    pos.set(
+      -center.x * s,
+      targetTopY - bounds.max.y * s,
+      targetStrapFrontZ - bounds.min.z * s,
+    );
+    return { position: pos, quaternion: quat, scale };
+  }
+
+  if (category === 'shoes') {
+    const footBox = isLeft ? anchors.lFootBox : anchors.rFootBox;
+    const targetLen = footBox.size.z * fit;
+    const sLen = targetLen / safeD;
+    // Preserve realistic shoe width while preventing giant clown-shoe horizontal inflation
+    const maxSWidth = (Math.max(0.11, footBox.size.x) * 1.15) / safeW;
+    const s = Math.min(sLen, maxSWidth * 1.06);
+    scale.setScalar(s);
+
+    quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), footBox.yawRad);
+
+    // Compute center & min.y offset after rotating around Y by footBox.yawRad
+    const rotatedCenter = center.clone().multiplyScalar(s).applyQuaternion(quat);
+    const floorY = Math.max(0, footBox.minY);
+    pos.set(
+      footBox.center.x - rotatedCenter.x,
+      floorY - bounds.min.y * s,
+      footBox.center.z - rotatedCenter.z,
+    );
+    return { position: pos, quaternion: quat, scale };
+  }
+
+  if (category === 'gloves') {
+    // Wristwatch aligned perpendicular to left forearm axis right at wrist joint
+    const wristDiameter = 0.072 * fit;
+    const s = wristDiameter / Math.max(safeW, safeH);
+    scale.setScalar(s);
+
+    // Rotate X axis (band loop axis) onto forearm direction
+    const xAxis = new THREE.Vector3(1, 0, 0);
+    quat.setFromUnitVectors(xAxis, anchors.lArmDir);
+    const shiftedCenter = center.clone().multiplyScalar(s).applyQuaternion(quat);
+    const wristPos = anchors.lWristPos.clone().addScaledVector(anchors.lArmDir, -0.025);
+    pos.copy(wristPos).sub(shiftedCenter);
+    return { position: pos, quaternion: quat, scale };
+  }
+
+  return { position: pos, quaternion: quat, scale };
 }
 
-function buildGlassesMesh(item: WardrobeItem, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const eyeLocalY = a.eyeY - a.headPivotY;
-  const frontZ = a.faceFrontZ - 0.012;
-  const eyeSep = Math.max(0.031, a.headRadius.x * 0.34);
-
-  const frameMat = new THREE.MeshStandardMaterial({
-    color: item.accentColor,
-    roughness: 0.25,
-    metalness: 0.85,
-  });
-  const lensMat = new THREE.MeshStandardMaterial({
-    color: item.primaryColor,
-    roughness: 0.06,
-    metalness: 0.65,
-    transparent: true,
-    opacity: 0.84,
-  });
-
-  const makeLens = (side: -1 | 1) => {
-    let geo: THREE.BufferGeometry;
-    if (item.style === 'round') {
-      geo = new THREE.CylinderGeometry(0.023, 0.023, 0.005, 24);
-      geo.rotateX(Math.PI * 0.5);
-    } else if (item.style === 'goggles') {
-      geo = new THREE.BoxGeometry(0.068, 0.036, 0.014);
-    } else {
-      geo = new THREE.BoxGeometry(0.046, 0.032, 0.005);
-    }
-    const lens = new THREE.Mesh(geo, lensMat);
-    if (item.style === 'goggles' && side === -1) {
-      lens.position.set(0, eyeLocalY, frontZ - 0.008);
-      return lens;
-    }
-    if (item.style === 'goggles') return null;
-    lens.position.set(side * eyeSep, eyeLocalY, frontZ);
-    lens.rotation.y = side * -0.14;
-    return lens;
-  };
-
-  const l1 = makeLens(-1);
-  const l2 = makeLens(1);
-  if (l1) g.add(l1);
-  if (l2) g.add(l2);
-
-  // Nose bridge
-  const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, eyeSep * 1.4, 10), frameMat);
-  bridge.rotation.z = Math.PI * 0.5;
-  bridge.position.set(0, eyeLocalY + 0.006, frontZ - 0.002);
-  g.add(bridge);
-
-  // Smooth curved side temples back to ears
-  for (const side of [-1, 1] as const) {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * (eyeSep + 0.024), eyeLocalY + 0.004, frontZ),
-      new THREE.Vector3(side * (a.headRadius.x + 0.006), eyeLocalY + 0.005, frontZ + 0.05),
-      new THREE.Vector3(side * (a.headRadius.x + 0.004), eyeLocalY - 0.008, 0.015),
-    ]);
-    const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.0026, 8, false), frameMat);
-    g.add(arm);
-  }
-  return g;
-}
-
-function buildMaskOrNeckwearMesh(item: WardrobeItem, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const mouthY = a.mouthY - a.headPivotY;
-  const neckY = a.neckY - a.headPivotY;
-  const frontZ = a.faceFrontZ - 0.008;
-
-  const mat = new THREE.MeshStandardMaterial({
-    color: item.primaryColor,
-    roughness: item.style === 'chain' ? 0.18 : 0.72,
-    metalness: item.style === 'chain' ? 0.92 : 0.05,
-  });
-
-  if (item.style === 'chain') {
-    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.011, 12, 36), mat);
-    chain.rotation.x = Math.PI * 0.42;
-    chain.position.set(0, neckY - 0.025, -0.02);
-    g.add(chain);
-  } else if (item.style === 'neck_phones') {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.01, 10, 28, Math.PI * 1.25), mat);
-    band.rotation.x = Math.PI * 0.48;
-    band.rotation.z = -Math.PI * 0.12;
-    band.position.set(0, neckY - 0.01, 0);
-    g.add(band);
-    for (const s of [-1, 1]) {
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.022, 18), mat);
-      cup.rotation.z = Math.PI * 0.5;
-      cup.position.set(s * 0.088, neckY - 0.015, -0.045);
-      g.add(cup);
-    }
-  } else if (item.style === 'bandana' || item.style === 'scarf') {
-    const tex = makeArtworkCanvasTex((ctx, w, h) => {
-      ctx.fillStyle = item.primaryColor;
-      ctx.fillRect(0, 0, w, h);
-      if (item.pattern === 'paisley') {
-        ctx.fillStyle = item.accentColor;
-        for (let y = 16; y < h; y += 36) {
-          for (let x = 16; x < w; x += 36) {
-            ctx.beginPath();
-            ctx.arc(x, y, 5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-    });
-    addLocalDisposable(g, tex);
-    const bMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78 });
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.105, 0.09, 24), bMat);
-    collar.position.set(0, neckY + 0.005, -0.005);
-    g.add(collar);
-    const bib = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.145, 4), bMat);
-    bib.rotation.x = Math.PI;
-    bib.rotation.y = Math.PI * 0.25;
-    bib.scale.set(1.1, 1.0, 0.45);
-    bib.position.set(0, neckY - 0.055, -0.052);
-    g.add(bib);
-  } else if (item.style === 'balaclava') {
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.118, 28, 20), mat);
-    hood.scale.set(0.95, 1.15, 1.04);
-    hood.position.set(0, mouthY + 0.045, 0.002);
-    g.add(hood);
-  } else {
-    // Surgical mask / carbon respirator
-    const curve = new THREE.CylinderGeometry(0.085, 0.072, 0.072, 20, 1, false, -0.95, 1.9);
-    const mask = new THREE.Mesh(curve, mat);
-    mask.rotation.y = Math.PI;
-    mask.position.set(0, mouthY + 0.008, frontZ + 0.058);
-    g.add(mask);
-    if (item.style === 'respirator') {
-      for (const s of [-1, 1]) {
-        const pod = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.022, 0.022, 0.02, 16),
-          new THREE.MeshStandardMaterial({ color: item.accentColor, roughness: 0.3, metalness: 0.6 }),
-        );
-        pod.rotation.x = Math.PI * 0.5;
-        pod.position.set(s * 0.045, mouthY - 0.002, frontZ - 0.015);
-        g.add(pod);
-      }
-    }
-  }
-  return g;
-}
-
-function buildHairMesh(styleId: string, colorHex: string, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const crownTop = a.crownY - a.headPivotY;
-  const mat = new THREE.MeshStandardMaterial({
-    color: colorHex,
-    roughness: 0.62,
-    metalness: 0.05,
-  });
-
-  // Base skull cap covering scalp cleanly
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.104, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    mat,
+/**
+ * Mounts an aligned 3D wearable onto a bind-pose mount Group with exact anatomical fit.
+ */
+export function placeWearableIntoMount(
+  mount: THREE.Group,
+  aligned: AlignedWearableInstance,
+  category: WardrobeCategory,
+  item: WardrobeItem,
+  anchors: MeasuredPedAnchors,
+  isLeft = true,
+): THREE.Group {
+  const xform = computeWearablePlacement(
+    category,
+    item,
+    aligned.bounds,
+    aligned.size,
+    aligned.center,
+    anchors,
+    isLeft,
   );
-  cap.scale.set(0.92, 1.0, 1.04);
-  cap.position.set(0, crownTop - 0.072, 0.006);
-  g.add(cap);
-
-  if (styleId === 'ponytail') {
-    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.14, 10, 18), mat);
-    tail.rotation.x = 0.52;
-    tail.position.set(0, crownTop - 0.025, 0.105);
-    g.add(tail);
-  } else if (styleId === 'afro') {
-    const fro = new THREE.Mesh(new THREE.SphereGeometry(0.142, 30, 22), mat);
-    fro.scale.set(1.06, 0.96, 1.04);
-    fro.position.set(0, crownTop - 0.055, 0.015);
-    g.add(fro);
-  } else if (styleId === 'twins') {
-    for (const s of [-1, 1]) {
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.052, 20, 16), mat);
-      bun.position.set(s * 0.088, crownTop - 0.005, 0.025);
-      g.add(bun);
-    }
-  } else if (styleId === 'pompadour') {
-    const puff = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.095, 10, 18), mat);
-    puff.rotation.x = Math.PI * 0.44;
-    puff.position.set(0, crownTop - 0.015, -0.028);
-    g.add(puff);
-  } else if (styleId === 'mohawk') {
-    for (let i = 0; i < 6; i++) {
-      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.07, 12), mat);
-      fin.rotation.x = -0.3 + i * 0.24;
-      fin.position.set(0, crownTop - 0.005 - i * 0.012, -0.05 + i * 0.032);
-      g.add(fin);
-    }
-  } else if (styleId === 'dreads' || styleId === 'waves' || styleId === 'wolf' || styleId === 'bob') {
-    const len = styleId === 'bob' ? 0.14 : 0.22;
-    const strands = styleId === 'dreads' ? 12 : 9;
-    for (let i = 0; i < strands; i++) {
-      const ang = -0.55 + (i / Math.max(1, strands - 1)) * (Math.PI + 1.1);
-      const r = 0.096;
-      const sx = Math.sin(ang) * r;
-      const sz = Math.cos(ang) * r + 0.012;
-      if (sz < -0.04) continue;
-      const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.019, len, 6, 10), mat);
-      lock.position.set(sx, crownTop - 0.07 - len * 0.42, sz);
-      lock.rotation.z = -sx * 0.55;
-      g.add(lock);
-    }
-  }
-  return g;
-}
-
-function buildFacialHairMesh(kind: string, colorHex: string, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const mouthY = a.mouthY - a.headPivotY;
-  const frontZ = a.faceFrontZ - 0.002;
-  const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.85 });
-
-  if (kind === 'beard' || kind === 'stubble') {
-    const jaw = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.068, 0.05, 0.068, 20, 1, false, -1.0, 2.0),
-      mat,
-    );
-    jaw.rotation.y = Math.PI;
-    jaw.position.set(0, mouthY - 0.015, frontZ + 0.055);
-    g.add(jaw);
-  }
-  if (kind === 'goatee' || kind === 'beard') {
-    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.028, 16, 12), mat);
-    chin.scale.set(1.0, 1.35, 0.7);
-    chin.position.set(0, mouthY - 0.032, frontZ + 0.005);
-    g.add(chin);
-  }
-  if (kind === 'mustache' || kind === 'beard' || kind === 'goatee') {
-    const stache = new THREE.Mesh(new THREE.CapsuleGeometry(0.0065, 0.036, 6, 12), mat);
-    stache.rotation.z = Math.PI * 0.5;
-    stache.position.set(0, mouthY + 0.011, frontZ - 0.002);
-    g.add(stache);
-  }
-  return g;
-}
-
-function buildBagMesh(item: WardrobeItem, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const backZ = a.chestBackZ + 0.045;
-  const mat = new THREE.MeshStandardMaterial({
-    color: item.primaryColor,
-    roughness: item.pattern === 'carbon' ? 0.28 : 0.74,
-    metalness: item.pattern === 'carbon' ? 0.3 : 0.05,
-  });
-  const accMat = new THREE.MeshStandardMaterial({ color: item.accentColor, roughness: 0.45 });
-
-  if (item.style === 'chest_rig') {
-    const rig = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.042), mat);
-    rig.position.set(0, -0.06, a.chestFrontZ - 0.025);
-    g.add(rig);
-    return g;
-  }
-
-  // Smooth rounded hardshell / daypack contour on back
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.17, 10, 20), mat);
-  body.scale.set(1.12, 1.0, 0.55);
-  body.position.set(0, -0.08, backZ + 0.03);
-  g.add(body);
-
-  const pocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.09, 8, 16), accMat);
-  pocket.scale.set(1.0, 0.8, 0.4);
-  pocket.position.set(0, -0.12, backZ + 0.072);
-  g.add(pocket);
-
-  // Straps over shoulders
-  for (const s of [-1, 1]) {
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.015, 8, 22, Math.PI * 1.1), mat);
-    strap.rotation.y = Math.PI * 0.5;
-    strap.position.set(s * 0.092, -0.05, 0.02);
-    g.add(strap);
-  }
-  return g;
-}
-
-function buildFootwearMesh(item: WardrobeItem, isLeft: boolean, a: MeasuredPedAnchors): THREE.Group {
-  const g = new THREE.Group();
-  const sign = isLeft ? -1 : 1;
-  const upperMat = new THREE.MeshStandardMaterial({
-    color: item.primaryColor,
-    roughness: item.pattern === 'timberland' ? 0.82 : item.pattern === 'carbon' ? 0.35 : 0.62,
-    metalness: item.pattern === 'carbon' ? 0.25 : 0.04,
-  });
-  const soleMat = new THREE.MeshStandardMaterial({
-    color: item.secondaryColor,
-    roughness: 0.78,
-  });
-  const accMat = new THREE.MeshStandardMaterial({
-    color: item.accentColor,
-    roughness: 0.6,
-  });
-
-  if (item.style === 'slides' || item.style === 'sandals') {
-    // Open cushioned slide slipper / sandal base + top strap
-    const footbed = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.145, 8, 16), soleMat);
-    footbed.rotation.x = Math.PI * 0.5;
-    footbed.scale.set(1.0, 1.0, 0.34);
-    footbed.position.set(sign * 0.004, -0.082, -0.045);
-    g.add(footbed);
-    const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.05, 0.068, 18, 1, true, -Math.PI * 0.48, Math.PI * 0.96), upperMat);
-    strap.rotation.x = Math.PI * 0.5;
-    strap.position.set(sign * 0.004, -0.062, -0.058);
-    g.add(strap);
-    return g;
-  }
-
-  const isBoot = item.style === 'timb' || item.style === 'platform_boot' || item.style === 'race_boot';
-  const shaftH = isBoot ? 0.13 : item.style === 'hightop' || item.style === 'canvas_hi' ? 0.095 : 0.055;
-
-  // Lugged sole
-  const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.049, 0.155, 8, 18), soleMat);
-  sole.rotation.x = Math.PI * 0.5;
-  sole.scale.set(1.02, 1.0, 0.42);
-  sole.position.set(sign * 0.004, -0.082, -0.046);
-  g.add(sole);
-
-  // Vamp toe box
-  const vamp = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.13, 10, 18), upperMat);
-  vamp.rotation.x = Math.PI * 0.5;
-  vamp.scale.set(1.0, 1.0, 0.72);
-  vamp.position.set(sign * 0.004, -0.056, -0.048);
-  g.add(vamp);
-
-  // Ankle collar shaft
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.049, shaftH, 20), upperMat);
-  shaft.position.set(sign * 0.004, -0.056 + shaftH * 0.45, 0.015);
-  g.add(shaft);
-
-  // Padded dark Timberland collar ring
-  if (isBoot) {
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.013, 10, 22), accMat);
-    collar.rotation.x = Math.PI * 0.5;
-    collar.position.set(sign * 0.004, -0.056 + shaftH * 0.9, 0.015);
-    g.add(collar);
-  }
-  return g;
-}
-
-function buildHandGearMesh(item: WardrobeItem, isLeft: boolean): THREE.Group {
-  const g = new THREE.Group();
-  const s = isLeft ? -1 : 1;
-  const hasWatch = item.style.includes('watch');
-  const hasGlove = !item.style.startsWith('watch_');
-
-  if (hasWatch && isLeft) {
-    const band = new THREE.Mesh(
-      new THREE.TorusGeometry(0.036, 0.0055, 8, 22),
-      new THREE.MeshStandardMaterial({ color: item.secondaryColor, metalness: 0.7, roughness: 0.25 }),
-    );
-    band.rotation.x = Math.PI * 0.5;
-    band.position.set(0, 0.025, 0);
-    g.add(band);
-    const dial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.018, 0.018, 0.009, 20),
-      new THREE.MeshStandardMaterial({ color: item.accentColor, metalness: 0.85, roughness: 0.18 }),
-    );
-    dial.rotation.z = Math.PI * 0.5;
-    dial.position.set(-0.036, 0.025, 0);
-    g.add(dial);
-  }
-
-  if (hasGlove) {
-    const gMat = new THREE.MeshStandardMaterial({
-      color: item.primaryColor,
-      roughness: item.pattern === 'carbon' ? 0.35 : 0.72,
-      metalness: item.pattern === 'carbon' ? 0.25 : 0.05,
-    });
-    const wrap = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.048, 8, 16), gMat);
-    wrap.scale.set(0.65, 1.0, 1.15);
-    wrap.position.set(s * 0.004, -0.04, 0);
-    g.add(wrap);
-  }
-  return g;
+  aligned.root.position.copy(xform.position);
+  aligned.root.quaternion.copy(xform.quaternion);
+  aligned.root.scale.copy(xform.scale);
+  mount.add(aligned.root);
+  return aligned.root;
 }
 
 // ---------------------------------------------------------------------------
-// Unified Wardrobe Rig Controller (Dressing Room + Seated Driver + On-Foot)
+// Unified Async-Safe Wardrobe Rig Controller
 // ---------------------------------------------------------------------------
 export function attachWardrobeRig(
   pedRoot: THREE.Object3D,
@@ -1229,12 +875,11 @@ export function attachWardrobeRig(
   );
   lod0Mesh.material = customMat;
 
-  const headMountInfo = createNormalizedBoneMount(lod0Mesh, 'Bip01 Head', bonesByName, 'WardrobeHeadMount');
-  const torsoMountInfo = createNormalizedBoneMount(lod0Mesh, 'Bip01 Spine2', bonesByName, 'WardrobeTorsoMount');
-  const lFootMountInfo = createNormalizedBoneMount(lod0Mesh, 'Bip01 L Foot', bonesByName, 'WardrobeLFootMount');
-  const rFootMountInfo = createNormalizedBoneMount(lod0Mesh, 'Bip01 R Foot', bonesByName, 'WardrobeRFootMount');
-  const lHandMountInfo = createNormalizedBoneMount(lod0Mesh, 'Bip01 L Hand', bonesByName, 'WardrobeLHandMount');
-  const rHandMountInfo = createNormalizedBoneMount(lod0Mesh, 'Bip01 R Hand', bonesByName, 'WardrobeRHandMount');
+  const headMount = createNormalizedBoneMount(lod0Mesh, 'Bip01 Head', bonesByName, 'WardrobeHeadMount');
+  const torsoMount = createNormalizedBoneMount(lod0Mesh, 'Bip01 Spine2', bonesByName, 'WardrobeTorsoMount');
+  const lFootMount = createNormalizedBoneMount(lod0Mesh, 'Bip01 L Foot', bonesByName, 'WardrobeLFootMount');
+  const rFootMount = createNormalizedBoneMount(lod0Mesh, 'Bip01 R Foot', bonesByName, 'WardrobeRFootMount');
+  const lHandMount = createNormalizedBoneMount(lod0Mesh, 'Bip01 L Hand', bonesByName, 'WardrobeLHandMount');
 
   let activeCfg = initialConfig;
   let hoverPatch: Partial<WardrobeConfig> | null = null;
@@ -1244,13 +889,55 @@ export function attachWardrobeRig(
   let headSwapSeq = 0;
   let disposed = false;
 
-  const clearChildren = (group?: THREE.Group) => {
-    if (!group) return;
-    while (group.children.length > 0) {
-      const c = group.children[0];
-      group.remove(c);
-      disposeAccessoryGroup(c);
+  // Slot sequence guards prevent stale async GLB fetches from colliding with quick taps
+  const slotSeq: Record<string, number> = {};
+  const activeWearables: Partial<Record<string, THREE.Group>> = {};
+
+  const clearSlot = (slotKey: string) => {
+    const existing = activeWearables[slotKey];
+    if (existing) {
+      existing.parent?.remove(existing);
+      disposeWearableBranch(existing);
+      delete activeWearables[slotKey];
     }
+  };
+
+  const syncWearableSlot = (
+    slotKey: string,
+    mount: THREE.Group | null,
+    category: WardrobeCategory,
+    item: WardrobeItem,
+    modelSpec: WearableModelSpec | undefined,
+    isLeft = true,
+  ) => {
+    const seq = (slotSeq[slotKey] = (slotSeq[slotKey] ?? 0) + 1);
+    if (!mount || item.id === 'none' || !modelSpec) {
+      clearSlot(slotKey);
+      return;
+    }
+
+    const currentGroup = activeWearables[slotKey];
+    if (currentGroup && currentGroup.userData._itemId === item.id && currentGroup.userData._url === modelSpec.url) {
+      return;
+    }
+
+    void (async () => {
+      try {
+        const gltf = await loadWearableGltfCached(modelSpec.url);
+        if (disposed || slotSeq[slotKey] !== seq) return;
+
+        clearSlot(slotKey);
+        const aligned = buildAlignedWearableFromGltf(gltf, modelSpec);
+        aligned.root.userData._itemId = item.id;
+        aligned.root.userData._url = modelSpec.url;
+        placeWearableIntoMount(mount, aligned, category, item, anchors, isLeft);
+        activeWearables[slotKey] = aligned.root;
+      } catch {
+        if (!disposed && slotSeq[slotKey] === seq) {
+          clearSlot(slotKey);
+        }
+      }
+    })();
   };
 
   const applyUniformSync = (cfg: WardrobeConfig, targetU: PedShaderUniforms) => {
@@ -1286,12 +973,10 @@ export function attachWardrobeRig(
           : 0.0;
 
     const shoes = getWardrobeItem('shoes', cfg.shoesId);
-    targetU.uShoeActive.value = shoes.id === 'none' ? 0 : 1;
-    targetU.uShoeColor.value.set(shoes.primaryColor);
-    targetU.uShoeSec.value.set(shoes.secondaryColor);
+    targetU.uShoeHidden.value = shoes.id !== 'none' && Boolean(shoes.model) ? 1 : 0;
 
     const gloves = getWardrobeItem('gloves', cfg.glovesId);
-    targetU.uGloveActive.value = gloves.id !== 'none' && !gloves.style.startsWith('watch_') ? 1 : 0;
+    targetU.uGloveActive.value = gloves.id !== 'none' && !gloves.model ? 1 : 0;
     targetU.uGloveColor.value.set(gloves.primaryColor);
   };
 
@@ -1345,12 +1030,9 @@ export function attachWardrobeRig(
         headMesh.castShadow = lod0Mesh.castShadow;
         headMesh.receiveShadow = lod0Mesh.receiveShadow;
 
-        // Tag head geometry using head's skeleton, then bind directly to active body skeleton
-        // so all 34 Bip01 bones (Bip01 Head, Neck) animate the swapped head seamlessly!
         headMesh.bind((srcSkinned as THREE.SkinnedMesh).skeleton, lod0Mesh.bindMatrix);
         const headAnchors = measureAndTagPedGeometry(headMesh, headMeta.g);
 
-        // Compensate cross-gender neck height offset cleanly in cloned vertices
         const dy = anchors.headPivotY - headAnchors.headPivotY;
         if (Math.abs(dy) > 0.002) {
           clonedGeom.translate(0, dy, 0);
@@ -1359,14 +1041,14 @@ export function attachWardrobeRig(
         headMesh.bind(lod0Mesh.skeleton, lod0Mesh.bindMatrix);
 
         const { material: hMat, uniforms: hUniforms } = createCustomizedPedMaterial(headBaseMat, `swap_${resolvedHead}`);
-        hUniforms.uHeadClipMode.value = 2; // Render ONLY head region of swapped mesh
+        hUniforms.uHeadClipMode.value = 2;
         applyUniformSync(effectiveCfg, hUniforms);
         headMesh.material = hMat;
 
         lod0Mesh.parent?.add(headMesh);
         swappedHeadMesh = headMesh;
         swappedHeadUniforms = hUniforms;
-        uniforms.uHeadClipMode.value = 1; // Hide body's native head
+        uniforms.uHeadClipMode.value = 1;
       } catch {
         uniforms.uHeadClipMode.value = 0;
       }
@@ -1376,57 +1058,30 @@ export function attachWardrobeRig(
   const applyEffective = (cfg: WardrobeConfig) => {
     if (disposed) return;
 
-    // Body build scaling safely around Bip01 Pelvis/Spine
     const build = getBodyBuildPreset(cfg.bodyBuildId);
     pedRoot.scale.set(build.shoulderScale, build.heightScale, build.chestDepth);
 
     applyUniformSync(cfg, uniforms);
     syncHeadSwap(cfg.headId, cfg);
 
-    // Rebuild 3D attachments cleanly
-    clearChildren(headMountInfo?.mount);
-    if (headMountInfo) {
-      if (cfg.hairStyleId !== '__original__' && cfg.hatId === 'none') {
-        const recipe = HAIR_STYLE_RECIPES.find((h) => h.id === cfg.hairStyleId);
-        if (recipe && recipe.silhouette !== 'original') {
-          headMountInfo.mount.add(buildHairMesh(recipe.silhouette, cfg.hairColor, anchors));
-        }
-      }
-      const facial = getFacialStylePreset(cfg.facialStyleId);
-      if (facial.kind !== 'none') {
-        headMountInfo.mount.add(buildFacialHairMesh(facial.kind, facial.color, anchors));
-      }
-      if (cfg.hatId !== 'none') {
-        headMountInfo.mount.add(buildHatMesh(getWardrobeItem('hats', cfg.hatId), anchors));
-      }
-      if (cfg.glassesId !== 'none') {
-        headMountInfo.mount.add(buildGlassesMesh(getWardrobeItem('glasses', cfg.glassesId), anchors));
-      }
-      if (cfg.maskId !== 'none') {
-        headMountInfo.mount.add(buildMaskOrNeckwearMesh(getWardrobeItem('masks', cfg.maskId), anchors));
-      }
-    }
+    const hat = getWardrobeItem('hats', cfg.hatId);
+    syncWearableSlot('hat', headMount, 'hats', hat, hat.model);
 
-    clearChildren(torsoMountInfo?.mount);
-    if (torsoMountInfo && cfg.bagId !== 'none') {
-      torsoMountInfo.mount.add(buildBagMesh(getWardrobeItem('bags', cfg.bagId), anchors));
-    }
+    const glasses = getWardrobeItem('glasses', cfg.glassesId);
+    syncWearableSlot('glasses', headMount, 'glasses', glasses, glasses.model);
 
-    clearChildren(lFootMountInfo?.mount);
-    clearChildren(rFootMountInfo?.mount);
-    if (cfg.shoesId !== 'none') {
-      const shoes = getWardrobeItem('shoes', cfg.shoesId);
-      if (lFootMountInfo) lFootMountInfo.mount.add(buildFootwearMesh(shoes, true, anchors));
-      if (rFootMountInfo) rFootMountInfo.mount.add(buildFootwearMesh(shoes, false, anchors));
-    }
+    const mask = getWardrobeItem('masks', cfg.maskId);
+    syncWearableSlot('mask', headMount, 'masks', mask, mask.model);
 
-    clearChildren(lHandMountInfo?.mount);
-    clearChildren(rHandMountInfo?.mount);
-    if (cfg.glovesId !== 'none') {
-      const gloves = getWardrobeItem('gloves', cfg.glovesId);
-      if (lHandMountInfo) lHandMountInfo.mount.add(buildHandGearMesh(gloves, true));
-      if (rHandMountInfo) rHandMountInfo.mount.add(buildHandGearMesh(gloves, false));
-    }
+    const bag = getWardrobeItem('bags', cfg.bagId);
+    syncWearableSlot('bag', torsoMount, 'bags', bag, bag.model);
+
+    const shoes = getWardrobeItem('shoes', cfg.shoesId);
+    syncWearableSlot('shoeL', lFootMount, 'shoes', shoes, shoes.shoeLeftModel ?? shoes.model, true);
+    syncWearableSlot('shoeR', rFootMount, 'shoes', shoes, shoes.shoeRightModel ?? shoes.model, false);
+
+    const gloves = getWardrobeItem('gloves', cfg.glovesId);
+    syncWearableSlot('watch', lHandMount, 'gloves', gloves, gloves.model, true);
   };
 
   applyEffective(activeCfg);
@@ -1444,12 +1099,8 @@ export function attachWardrobeRig(
       if (disposed) return;
       disposed = true;
       headSwapSeq++;
-      clearChildren(headMountInfo?.mount);
-      clearChildren(torsoMountInfo?.mount);
-      clearChildren(lFootMountInfo?.mount);
-      clearChildren(rFootMountInfo?.mount);
-      clearChildren(lHandMountInfo?.mount);
-      clearChildren(rHandMountInfo?.mount);
+      Object.keys(slotSeq).forEach((k) => { slotSeq[k]++; });
+      Object.keys(activeWearables).forEach(clearSlot);
       if (swappedHeadMesh) {
         swappedHeadMesh.parent?.remove(swappedHeadMesh);
         swappedHeadMesh.geometry.dispose();
