@@ -140,6 +140,15 @@ export interface LocalCarBroadcastInput {
   paintHex?: string;
 }
 
+export interface VoiceSignalPayload {
+  from: string;
+  to: string; // target playerId or '*' for talk state broadcast
+  kind: 'offer' | 'answer' | 'ice' | 'talk';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+  talking?: boolean;
+}
+
 export interface OnlineSnapshot {
   status: OnlineConnectionStatus;
   errorMessage: string | null;
@@ -461,6 +470,8 @@ class OnlineMultiplayerService {
   private client: SupabaseClient | null = null;
   private lobbyChannel: RealtimeChannel | null = null;
   private roomChannel: RealtimeChannel | null = null;
+  private voiceSignalListeners = new Set<(msg: VoiceSignalPayload) => void>();
+  private roomLeaveListeners = new Set<() => void>();
   private lobbyActiveUsers = 0;
   private appPresenceUsers = 0;
   private inLobbyScreen = false;
@@ -564,6 +575,44 @@ class OnlineMultiplayerService {
 
   public getRemotePlayersMap(): ReadonlyMap<string, RemotePlayerRecord> {
     return this.remotePlayers;
+  }
+
+  public getLocalPlayerPosition(): { x: number; z: number; yaw: number } | null {
+    return this.lastLocalPos;
+  }
+
+  public getRemotePlayerDistanceMeters(playerId: string): number | null {
+    if (!this.lastLocalPos) return null;
+    const rec = this.remotePlayers.get(playerId);
+    if (!rec) return null;
+    return Math.hypot(rec.state.x - this.lastLocalPos.x, rec.state.z - this.lastLocalPos.z);
+  }
+
+  public onVoiceSignal(listener: (msg: VoiceSignalPayload) => void): () => void {
+    this.voiceSignalListeners.add(listener);
+    return () => {
+      this.voiceSignalListeners.delete(listener);
+    };
+  }
+
+  public onRoomLeave(listener: () => void): () => void {
+    this.roomLeaveListeners.add(listener);
+    return () => {
+      this.roomLeaveListeners.delete(listener);
+    };
+  }
+
+  public sendVoiceSignal(msg: Omit<VoiceSignalPayload, 'from'>): void {
+    if (!this.roomChannel || !this.roomConnected || isBrowserOffline()) return;
+    const payload: VoiceSignalPayload = {
+      ...msg,
+      from: getMyOnlinePlayerId(),
+    };
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'voice_sig',
+      payload,
+    });
   }
 
   public getFriendStatuses(): FriendWithLiveStatus[] {
@@ -1061,6 +1110,32 @@ class OnlineMultiplayerService {
       });
     });
 
+    ch.on('broadcast', { event: 'voice_sig' }, (msg) => {
+      if (this.roomChannel !== ch) return;
+      const raw = msg?.payload as Partial<VoiceSignalPayload> | undefined;
+      if (!raw || typeof raw.from !== 'string' || typeof raw.to !== 'string' || typeof raw.kind !== 'string') {
+        return;
+      }
+      const selfId = getMyOnlinePlayerId();
+      if (raw.from === selfId) return;
+      if (raw.to !== '*' && raw.to !== selfId) return;
+      const signal: VoiceSignalPayload = {
+        from: raw.from,
+        to: raw.to,
+        kind: raw.kind as VoiceSignalPayload['kind'],
+        sdp: raw.sdp,
+        candidate: raw.candidate,
+        talking: raw.talking,
+      };
+      for (const listener of this.voiceSignalListeners) {
+        try {
+          listener(signal);
+        } catch {
+          // Isolate listener errors
+        }
+      }
+    });
+
     const ok = await new Promise<boolean>((resolve) => {
       let done = false;
       const finish = (val: boolean) => {
@@ -1152,6 +1227,13 @@ class OnlineMultiplayerService {
     this.remotePlayers.clear();
     this.lastLocalPos = null;
     this.lastCarPayload = null;
+    for (const listener of this.roomLeaveListeners) {
+      try {
+        listener();
+      } catch {
+        // Isolate cleanup errors
+      }
+    }
     if (ch && this.client) {
       await ch.untrack().catch(() => {});
       await this.client.removeChannel(ch).catch(() => {});

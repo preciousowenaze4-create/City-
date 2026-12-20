@@ -498,7 +498,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   if (!mapOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none">
-        <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[max(env(safe-area-inset-left),10px)]">
+        <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[max(calc(env(safe-area-inset-left)*0.18),4px)]">
           <button
             type="button"
             onClick={() => setMapOpen(true)}

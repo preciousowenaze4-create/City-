@@ -380,8 +380,21 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   }
 
   // =========================================================================
-  // PART 2A: AUTOMATIC P-R-N-D SWIPE COLUMN (Image 5 right column)
+  // PART 2A: AUTOMATIC P-R-N-D SWIPE-TO-REVEAL SHIFTER (Car Parking style)
+  // Rest state shows ONLY the active gear (e.g. D); holding & dragging reveals P/R/N/D.
   // =========================================================================
+  const activeAutoSlot: GearMode = gear === 'M' ? 'D' : gear;
+  const activeIndex = Math.max(0, AUTO_SLOTS.indexOf(activeAutoSlot));
+  // Each slot occupies 44px step (36/40px button + 6/8px gap)
+  const slotStepPx = 46;
+  const computeSlotFromPointerY = (clientY: number): GearMode => {
+    const rect = autoColRef.current?.getBoundingClientRect();
+    if (!rect || rect.height < 8) return activeAutoSlot;
+    const relY = Math.max(0, Math.min(0.999, (clientY - rect.top) / rect.height));
+    const idx = Math.floor(relY * AUTO_SLOTS.length);
+    return AUTO_SLOTS[idx] ?? 'D';
+  };
+
   const handleAutoPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -392,22 +405,10 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
     }
     autoPointerIdRef.current = e.pointerId;
     autoStartRef.current = { x: e.clientX, y: e.clientY };
+    autoStartSlotRef.current = activeAutoSlot;
     enteredSeqDuringDragRef.current = false;
     setAutoDragging(true);
-
-    const rect = autoColRef.current?.getBoundingClientRect();
-    if (rect && rect.height > 8) {
-      const relY = Math.max(0, Math.min(0.999, (e.clientY - rect.top) / rect.height));
-      const idx = Math.floor(relY * AUTO_SLOTS.length);
-      const chosen = AUTO_SLOTS[idx] ?? 'D';
-      autoStartSlotRef.current = chosen;
-      setHoverAutoSlot(chosen);
-      if (chosen !== gear) {
-        onSelectGear(chosen, undefined, `Gear: ${chosen}`);
-      }
-    } else {
-      autoStartSlotRef.current = gear === 'M' ? 'D' : gear;
-    }
+    setHoverAutoSlot(activeAutoSlot);
   };
 
   const handleAutoPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -416,7 +417,6 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
 
     const dx = e.clientX - autoStartRef.current.x;
     const dy = e.clientY - autoStartRef.current.y;
-    const rect = autoColRef.current?.getBoundingClientRect();
 
     // Swiping left deliberately from D onto M engages Sequential Manual (+/-) and collapses P-R-N-D
     if (
@@ -433,67 +433,93 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       return;
     }
 
-    if (rect && rect.height > 8) {
-      const relY = Math.max(0, Math.min(0.999, (e.clientY - rect.top) / rect.height));
-      const idx = Math.floor(relY * AUTO_SLOTS.length);
-      const chosen = AUTO_SLOTS[idx] ?? 'D';
-      if (chosen !== hoverAutoSlot) {
-        setHoverAutoSlot(chosen);
-      }
-      if (chosen !== gear) {
-        onSelectGear(chosen, undefined, `Gear: ${chosen}`);
-      }
+    const chosen = computeSlotFromPointerY(e.clientY);
+    if (chosen !== hoverAutoSlot) {
+      setHoverAutoSlot(chosen);
+    }
+    if (chosen !== gear) {
+      onSelectGear(chosen, undefined, `Gear: ${chosen}`);
     }
   };
 
   const handleAutoPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (autoPointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
+    const distMoved = Math.hypot(
+      e.clientX - autoStartRef.current.x,
+      e.clientY - autoStartRef.current.y,
+    );
+    if (distMoved > 6 && !enteredSeqDuringDragRef.current) {
+      const chosen = computeSlotFromPointerY(e.clientY);
+      if (chosen !== gear) {
+        onSelectGear(chosen, undefined, `Gear: ${chosen}`);
+      }
+    }
     autoPointerIdRef.current = null;
     setAutoDragging(false);
     setHoverAutoSlot(null);
   };
 
-  const activeAutoSlot = hoverAutoSlot ?? (gear === 'M' ? 'D' : gear);
+  const displayAutoSlot = hoverAutoSlot ?? activeAutoSlot;
+  // Anchor the expanded rail to the slot where the press began so it never jumps mid-drag
+  const anchorSlot: GearMode = autoDragging ? autoStartSlotRef.current : activeAutoSlot;
+  const anchorIndex = Math.max(0, AUTO_SLOTS.indexOf(anchorSlot));
+  const bottomOffsetPx = -(AUTO_SLOTS.length - 1 - anchorIndex) * slotStepPx;
 
   return (
-    <div className="relative flex items-end justify-end">
-      {/* Swipe-Left Manual (M) Hint Target beside D while holding P-R-N-D */}
-      {autoDragging && (
+    <div
+      className="relative flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-end touch-none select-none"
+      onPointerDown={handleAutoPointerDown}
+      onPointerMove={handleAutoPointerMove}
+      onPointerUp={handleAutoPointerUp}
+      onPointerCancel={handleAutoPointerUp}
+      onLostPointerCapture={handleAutoPointerUp}
+      role="listbox"
+      aria-label={`Gear shifter, current gear ${activeAutoSlot}. Hold and drag vertically to shift P R N D, swipe left for manual M`}
+    >
+      {/* Collapsed rest state: ONLY the active gear button is visible */}
+      {!autoDragging && (
         <div
-          className={`pointer-events-none mr-2.5 mb-0.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 border-dashed border-sky-300/85 font-display text-sm font-black text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.6)] ${
-            darkButtons ? 'bg-black/45' : 'bg-transparent'
-          } ${textShadowClass}`}
+          className={`flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border-2 font-display text-lg sm:text-xl font-black transition-all ${textShadowClass} ${baseCircleSurface} ${activeCircleGlow}`}
         >
-          M
+          {activeAutoSlot}
         </div>
       )}
 
-      <div
-        ref={autoColRef}
-        role="listbox"
-        aria-label="Automatic gear shifter P R N D. Hold and drag vertically to shift, swipe left for manual M"
-        onPointerDown={handleAutoPointerDown}
-        onPointerMove={handleAutoPointerMove}
-        onPointerUp={handleAutoPointerUp}
-        onPointerCancel={handleAutoPointerUp}
-        onLostPointerCapture={handleAutoPointerUp}
-        className="flex flex-col items-center gap-1.5 sm:gap-2 touch-none select-none"
-      >
-        {AUTO_SLOTS.map((slot) => {
-          const isCurrent = activeAutoSlot === slot;
-          return (
-            <div
-              key={slot}
-              className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-black transition-all ${textShadowClass} ${baseCircleSurface} ${
-                isCurrent ? activeCircleGlow : 'opacity-90'
-              }`}
-            >
-              {slot}
-            </div>
-          );
-        })}
-      </div>
+      {/* Expanded drag state: reveal P-R-N-D rail + optional M swipe-left target */}
+      {autoDragging && (
+        <div
+          className="pointer-events-none absolute right-0 z-30 flex items-end justify-end"
+          style={{ bottom: `${Math.min(0, bottomOffsetPx)}px` }}
+        >
+          <div
+            className={`mr-2.5 mb-0.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 border-dashed border-sky-300/85 font-display text-sm font-black text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.6)] ${
+              darkButtons ? 'bg-black/45' : 'bg-slate-950/30'
+            } ${textShadowClass}`}
+          >
+            M
+          </div>
+
+          <div
+            ref={autoColRef}
+            className="flex flex-col items-center gap-1.5 sm:gap-2 rounded-full border border-white/25 bg-slate-950/55 p-1 shadow-2xl"
+          >
+            {AUTO_SLOTS.map((slot) => {
+              const isCurrent = displayAutoSlot === slot;
+              return (
+                <div
+                  key={slot}
+                  className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 font-display text-sm sm:text-base font-black transition-all ${textShadowClass} ${baseCircleSurface} ${
+                    isCurrent ? activeCircleGlow : 'opacity-85'
+                  }`}
+                >
+                  {slot}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

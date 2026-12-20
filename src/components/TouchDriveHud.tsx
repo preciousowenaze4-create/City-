@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Mic,
   Play,
   RotateCcw,
   Volume2,
@@ -17,6 +18,8 @@ import {
   type GameSettings,
   type HudWidgetKey,
 } from '../world/gameSettings';
+import { onlineMultiplayer, type OnlineSnapshot } from '../world/onlineMultiplayer';
+import { proximityVoice, type ProximityVoiceSnapshot } from '../world/proximityVoice';
 import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { TouchControlInput } from '../world/openWorldActors';
 import {
@@ -183,6 +186,29 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
   // Modals, Edit HUD & Interactive Presses
   const [hudModal, setHudModal] = useState<'menu' | 'settings' | 'phone' | null>(null);
+  const [onlineSnap, setOnlineSnap] = useState<OnlineSnapshot>(() =>
+    onlineMultiplayer.getSnapshot(),
+  );
+  const [voiceSnap, setVoiceSnap] = useState<ProximityVoiceSnapshot>(() =>
+    proximityVoice.getSnapshot(),
+  );
+  const voicePointerIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    proximityVoice.start();
+    const unsubOnline = onlineMultiplayer.subscribe(setOnlineSnap);
+    const unsubVoice = proximityVoice.subscribe(setVoiceSnap);
+    return () => {
+      unsubOnline();
+      unsubVoice();
+      void proximityVoice.setTalking(false);
+    };
+  }, []);
+
+  const isOnlineInRoom =
+    onlineSnap.activeRoom !== null &&
+    onlineSnap.roomConnected &&
+    onlineSnap.status !== 'offline';
   const [editHudMode, setEditHudMode] = useState(false);
   const [selectedHudWidget, setSelectedHudWidget] = useState<HudWidgetKey>('steer');
   const [hudNotice, setHudNotice] = useState<string | null>(null);
@@ -948,11 +974,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         </div>
       )}
       {/* =========================================================================
-          TOP-LEFT UTILITY ICONS (Beside Compact Circular Mini-Map)
+          TOP-LEFT UTILITY ICONS (Beside Shifted Circular Mini-Map + Online PTT Voice)
          ========================================================================= */}
-      <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[calc(max(env(safe-area-inset-left),10px)+70px)] sm:left-[calc(max(env(safe-area-inset-left),10px)+78px)] md:left-[calc(max(env(safe-area-inset-left),10px)+90px)] flex flex-col gap-1.5 sm:gap-2">
+      <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[calc(max(calc(env(safe-area-inset-left)*0.18),4px)+66px)] sm:left-[calc(max(calc(env(safe-area-inset-left)*0.18),4px)+76px)] md:left-[calc(max(calc(env(safe-area-inset-left)*0.18),4px)+88px)] flex flex-col gap-2 sm:gap-2.5">
         {/* Row 1: Road/Lane View | Racing Flags | Menu */}
-        <div className="flex items-center gap-2.5 sm:gap-3.5">
+        <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
             aria-label="Road and lane assist"
@@ -962,12 +988,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               onTouchChange({ cruiseControl: next });
               showNotice(next ? 'Lane / Cruise Assist On' : 'Lane / Cruise Assist Off');
             }}
-            className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               cruiseControl ? 'text-sky-300' : 'text-white/90 hover:text-white'
             }`}
           >
             {/* / A \ Highway lane icon */}
-            <svg viewBox="0 0 28 24" className="h-5 w-5" fill="none">
+            <svg viewBox="0 0 28 24" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
               <path d="M7.5 3.5L3 20.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
               <path d="M20.5 3.5L25 20.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
               <path d="M14 4.5V7.5M14 10.5V13.8M14 16.8V20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -994,12 +1020,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 showNotice('Street Mode');
               }
             }}
-            className={`flex h-6 w-7 sm:h-7 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+            className={`flex h-7 w-8 sm:h-8 sm:w-9 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               raceMode ? 'text-amber-300' : 'text-white/90 hover:text-white'
             }`}
           >
             {/* Crossed checkered racing flags */}
-            <svg viewBox="0 0 32 24" className="h-5 w-6" fill="none">
+            <svg viewBox="0 0 32 24" className="h-[22px] w-[26px] sm:h-6 sm:w-7" fill="none">
               <path d="M12.5 21L17.5 4.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
               <path d="M19.5 21L14.5 4.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
               <path
@@ -1027,10 +1053,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             type="button"
             aria-label="Session menu"
             onClick={() => setHudModal((m) => (m === 'menu' ? null : 'menu'))}
-            className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
           >
             {/* 3-dot list menu */}
-            <svg viewBox="0 0 26 22" className="h-5 w-5" fill="none">
+            <svg viewBox="0 0 26 22" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
               <circle cx="4.5" cy="5" r="1.7" fill="currentColor" />
               <line x1="9" y1="5" x2="22.5" y2="5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
               <circle cx="4.5" cy="11" r="1.7" fill="currentColor" />
@@ -1042,16 +1068,16 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         </div>
 
         {/* Row 2: Headlight / Beam Toggle | Lane / Drift Assist */}
-        <div className="flex items-center gap-2.5 sm:gap-3.5">
+        <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
             aria-label="Toggle headlights"
             onClick={handleToggleLowBeam}
-            className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               lowBeam ? 'text-emerald-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <svg viewBox="0 0 28 24" className="h-5 w-5" fill="none">
+            <svg viewBox="0 0 28 24" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
               <path
                 d="M12 6C7.5 6 5 8.5 5 12C5 15.5 7.5 18 12 18V6Z"
                 fill="currentColor"
@@ -1075,11 +1101,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               onTouchChange({ driftAssist: next });
               showNotice(next ? 'Drift Assist On' : 'Raw Unassisted Drift');
             }}
-            className={`flex h-6 w-7 sm:h-7 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+            className={`flex h-7 w-8 sm:h-8 sm:w-9 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               driftAssist ? 'text-amber-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <svg viewBox="0 0 30 24" className="h-5 w-6" fill="none">
+            <svg viewBox="0 0 30 24" className="h-[22px] w-[26px] sm:h-6 sm:w-7" fill="none">
               <path d="M10.5 4.5L5.5 19.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
               <path d="M19.5 4.5L24.5 19.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
               <path d="M15 4.8V8.5M15 11.5V15.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
@@ -1088,8 +1114,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           </button>
         </div>
 
-        {/* Row 3: Circular Speed / Timer Gauge Icon */}
-        <div className="flex items-center">
+        {/* Row 3: Circular Speed / Timer Gauge Icon | Online-Only Proximity Voice Push-to-Talk */}
+        <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
             aria-label="Speed gauge and cruise"
@@ -1099,11 +1125,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               onTouchChange({ cruiseControl: next });
               showNotice(next ? 'Cruise Speed Lock On' : 'Cruise Speed Lock Off');
             }}
-            className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
               cruiseControl ? 'text-sky-300' : 'text-white/90 hover:text-white'
             }`}
           >
-            <svg viewBox="0 0 26 26" className="h-5 w-5" fill="none">
+            <svg viewBox="0 0 26 26" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
               <circle cx="13" cy="13" r="10" stroke="currentColor" strokeWidth="1.7" />
               <path
                 d="M7.2 17.6A7 7 0 1 1 18.8 17.6"
@@ -1116,6 +1142,77 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               <circle cx="13" cy="13" r="1.7" fill="currentColor" />
             </svg>
           </button>
+
+          {isOnlineInRoom && (
+            <button
+              type="button"
+              aria-label="Hold to talk to nearby online friends"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore if unsupported
+                }
+                voicePointerIdRef.current = e.pointerId;
+                void proximityVoice.setTalking(true).then(() => {
+                  const err = proximityVoice.getSnapshot().micError;
+                  if (err) showNotice(err);
+                });
+              }}
+              onPointerUp={(e) => {
+                if (voicePointerIdRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                voicePointerIdRef.current = null;
+                void proximityVoice.setTalking(false);
+              }}
+              onPointerCancel={(e) => {
+                if (voicePointerIdRef.current !== e.pointerId) return;
+                voicePointerIdRef.current = null;
+                void proximityVoice.setTalking(false);
+              }}
+              onLostPointerCapture={(e) => {
+                if (voicePointerIdRef.current !== e.pointerId) return;
+                voicePointerIdRef.current = null;
+                void proximityVoice.setTalking(false);
+              }}
+              className={`relative flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full touch-none select-none transition-transform active:scale-95 ${iconBtnShadow} ${
+                voiceSnap.talking
+                  ? 'text-white'
+                  : voiceSnap.remoteSpeakingIds.length > 0
+                    ? 'text-sky-300'
+                    : 'text-white/90 hover:text-white'
+              }`}
+            >
+              {/* Compact blue & red active ring when holding to talk */}
+              {voiceSnap.talking && (
+                <svg
+                  viewBox="0 0 36 36"
+                  className="pointer-events-none absolute -inset-1 h-[calc(100%+8px)] w-[calc(100%+8px)]"
+                  fill="none"
+                >
+                  <path
+                    d="M18 3 A15 15 0 0 1 18 33"
+                    stroke="#38bdf8"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M18 33 A15 15 0 0 1 18 3"
+                    stroke="#ef4444"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+              {/* Subtle pulsing blue ring when a nearby friend is talking */}
+              {!voiceSnap.talking && voiceSnap.remoteSpeakingIds.length > 0 && (
+                <span className="pointer-events-none absolute -inset-0.5 rounded-full border-2 border-sky-400 animate-pulse" />
+              )}
+              <Mic className="h-[19px] w-[19px] sm:h-[21px] sm:w-[21px]" strokeWidth={2.2} />
+            </button>
+          )}
         </div>
       </div>
 

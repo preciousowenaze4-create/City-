@@ -80,3 +80,16 @@ test('computeSpawnOffsetNearFriend places joining car ~7.2m beside friend withou
   assert.equal(off.z, 20);
   assert.equal(off.yaw, 0);
 });
+
+test('computeProximityVoiceVolume attenuates smoothly by distance and mutes beyond max range', async () => {
+  const { computeProximityVoiceVolume, VOICE_FULL_VOLUME_M, VOICE_MAX_DISTANCE_M } = await import(
+    './proximityVoice'
+  );
+  assert.equal(computeProximityVoiceVolume(null), 0);
+  assert.equal(computeProximityVoiceVolume(0), 1);
+  assert.equal(computeProximityVoiceVolume(VOICE_FULL_VOLUME_M), 1);
+  const mid = computeProximityVoiceVolume((VOICE_FULL_VOLUME_M + VOICE_MAX_DISTANCE_M) / 2);
+  assert.ok(mid > 0.1 && mid < 0.9, `Expected smooth mid-range attenuation, got ${mid}`);
+  assert.equal(computeProximityVoiceVolume(VOICE_MAX_DISTANCE_M), 0);
+  assert.equal(computeProximityVoiceVolume(VOICE_MAX_DISTANCE_M + 20), 0);
+});
