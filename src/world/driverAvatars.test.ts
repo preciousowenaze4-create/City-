@@ -396,3 +396,25 @@ test('applySeatedPassenger rests hands naturally on lap and feet forward in foot
   assert.ok(lFoot.z > 0.25 && lFoot.y >= floorY - 0.05);
 });
 
+test('wardrobe catalog contains 1,000+ real named items with zero fake prices, 53 heads, and black-to-fair skin tones', async () => {
+  const cat = await import('./wardrobeCatalog');
+  const total = cat.getTotalWardrobeItemCount();
+  assert.ok(total >= 1100, `Expected >= 1100 catalog entries, got ${total}`);
+  assert.equal(cat.PED_HEAD_CATALOG.length - 1, 53, 'All 53 real scanned Bip01 heads included');
+  assert.ok(
+    cat.SKIN_TONE_PRESETS.some((s) => s.group === 'black' && s.targetLuma <= 0.2),
+    'Includes deep black / ebony skin tones',
+  );
+  assert.ok(
+    cat.WARDROBE_CATALOG.shoes.some((s) => s.style === 'timb') &&
+      cat.WARDROBE_CATALOG.shoes.some((s) => s.style === 'slides'),
+    'Includes Timberland-style work boots and slide slippers',
+  );
+  for (const list of Object.values(cat.WARDROBE_CATALOG)) {
+    for (const item of list) {
+      assert.equal(item.price, 0, `Wardrobe item ${item.id} must have zero fake price`);
+    }
+  }
+});
+
+

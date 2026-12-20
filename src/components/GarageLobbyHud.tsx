@@ -461,10 +461,13 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             </span>
           </button>
 
-          {/* 3. DRIVER (bottom, curved back left -> opens Garage & Driver bay details) */}
+          {/* 3. DRIVER (bottom, curved back left -> opens upgraded 3D Driver Dressing Room directly) */}
           <button
             type="button"
-            onClick={() => setActivePanel('driver')}
+            onClick={() => {
+              setActivePanel(null);
+              onOpenCharacterScreen('select');
+            }}
             className="pointer-events-auto ml-5 sm:ml-10 md:ml-12 flex flex-col items-center gap-0.5 transition-transform hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-white"
           >
             <DriverHelmetIcon />

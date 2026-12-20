@@ -59,6 +59,12 @@ export interface PedClipsMeta {
   clips: Record<string, PedClipMeta>;
 }
 
+export interface PedClipsBundle {
+  meta: PedClipsMeta;
+  data: Int16Array;
+  baseUrl?: string;
+}
+
 export interface ResolvedPedSource {
   baseUrl: string;
   index: PedIndexData;
@@ -99,7 +105,6 @@ export function resolveSixPersonLineup(
     else if (a.g === 'f') allFemales.push(a.id);
   }
 
-  // Prioritize requested IDs first, then sporty/adult casual models, then the rest
   const prioritize = (
     requested: readonly string[],
     pool: string[],
@@ -205,7 +210,6 @@ export function sampleBinaryClipFrame(
     return false;
   }
 
-  // Pelvis position in millimeters -> meters
   const p0x = data[off0] * 0.001;
   const p0y = data[off0 + 1] * 0.001;
   const p0z = data[off0 + 2] * 0.001;
@@ -235,11 +239,14 @@ export function sampleBinaryClipFrame(
 }
 
 // ---------------------------------------------------------------------------
-// Cached fetchers & loaders (browser runtime)
+// Persistent Cache API + in-memory cache (zero slow reloading)
 // ---------------------------------------------------------------------------
+const PED_CACHE_NAME = 'driver-ped-cache-v1';
+
 let resolvedSourcePromise: Promise<ResolvedPedSource> | null = null;
 let clipsPromise: Promise<{ meta: PedClipsMeta; data: Int16Array; baseUrl: string } | null> | null =
   null;
+let resolvedClipsImmediate: { meta: PedClipsMeta; data: Int16Array; baseUrl: string } | null = null;
 
 let sharedLoader: GLTFLoader | null = null;
 let sharedTexLoader: THREE.TextureLoader | null = null;
@@ -264,15 +271,47 @@ function getTexLoader(): THREE.TextureLoader {
   return sharedTexLoader;
 }
 
+async function fetchWithPersistentCache(url: string): Promise<Response | null> {
+  try {
+    if (typeof caches !== 'undefined') {
+      const cache = await caches.open(PED_CACHE_NAME);
+      const hit = await cache.match(url);
+      if (hit && hit.ok) {
+        return hit;
+      }
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('text/html') && !url.endsWith('.html')) return null;
+      try {
+        await cache.put(url, res.clone());
+      } catch {
+        // Ignore quota limits
+      }
+      return res;
+    }
+  } catch {
+    // Fallback to plain fetch if Cache API is blocked in sandboxed iframe
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('text/html') && !url.endsWith('.html')) return null;
+    return res;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchJsonWithFallback(path: string): Promise<{ baseUrl: string; data: unknown }> {
   const candidates = [LOCAL_PEDS_BASE, REMOTE_PEDS_BASE];
   let lastErr: unknown = null;
   for (const base of candidates) {
     try {
-      const res = await fetch(`${base}${path}`);
-      if (!res.ok) continue;
+      const res = await fetchWithPersistentCache(`${base}${path}`);
+      if (!res) continue;
       const text = await res.text();
-      // Guard against SPA index.html fallback returning 200 HTML for missing local /assets/peds/
       if (text.trimStart().startsWith('<')) continue;
       return { baseUrl: base, data: JSON.parse(text) };
     } catch (err) {
@@ -308,6 +347,14 @@ export function loadPedIndex(): Promise<ResolvedPedSource> {
   return resolvedSourcePromise;
 }
 
+export function getLoadedPedClipsImmediate(): {
+  meta: PedClipsMeta;
+  data: Int16Array;
+  baseUrl: string;
+} | null {
+  return resolvedClipsImmediate;
+}
+
 export function loadPedClipsBinary(): Promise<{
   meta: PedClipsMeta;
   data: Int16Array;
@@ -323,26 +370,26 @@ export function loadPedClipsBinary(): Promise<{
           : [REMOTE_PEDS_BASE];
       for (const base of bases) {
         try {
-          const metaRes = await fetch(`${base}clips.json`);
-          if (!metaRes.ok) continue;
+          const metaRes = await fetchWithPersistentCache(`${base}clips.json`);
+          if (!metaRes) continue;
           const metaText = await metaRes.text();
           if (metaText.trimStart().startsWith('<')) continue;
           const meta = JSON.parse(metaText) as PedClipsMeta;
           if (!meta || meta.stride !== CLIP_STRIDE_INT16 || !Array.isArray(meta.bones)) {
             continue;
           }
-          const binRes = await fetch(`${base}clips.bin`);
-          if (!binRes.ok) continue;
-          const contentType = binRes.headers.get('content-type') || '';
-          if (contentType.includes('text/html')) continue;
+          const binRes = await fetchWithPersistentCache(`${base}clips.bin`);
+          if (!binRes) continue;
           const buf = await binRes.arrayBuffer();
           if (buf.byteLength < CLIP_FRAME_BYTES) continue;
           const evenLen = buf.byteLength - (buf.byteLength % 2);
-          return {
+          const bundle = {
             meta,
             data: new Int16Array(buf, 0, evenLen / 2),
             baseUrl: base,
           };
+          resolvedClipsImmediate = bundle;
+          return bundle;
         } catch {
           // Try next base URL
         }
@@ -355,10 +402,38 @@ export function loadPedClipsBinary(): Promise<{
   return clipsPromise;
 }
 
-function loadTextureOptional(
+async function loadTextureCached(
   url: string,
   colorSpace: THREE.ColorSpace,
 ): Promise<THREE.Texture | null> {
+  try {
+    const res = await fetchWithPersistentCache(url);
+    if (res) {
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      return await new Promise<THREE.Texture | null>((resolve) => {
+        getTexLoader().load(
+          objUrl,
+          (tex) => {
+            URL.revokeObjectURL(objUrl);
+            tex.colorSpace = colorSpace;
+            tex.flipY = false;
+            tex.needsUpdate = true;
+            textureDisposables.push(tex);
+            resolve(tex);
+          },
+          undefined,
+          () => {
+            URL.revokeObjectURL(objUrl);
+            resolve(null);
+          },
+        );
+      });
+    }
+  } catch {
+    // Fall back to direct TextureLoader
+  }
+
   return new Promise((resolve) => {
     getTexLoader().load(
       url,
@@ -375,6 +450,10 @@ function loadTextureOptional(
   });
 }
 
+/**
+ * Resolves immediately once albedo (<id>_alb.webp) finishes loading and hot-attaches
+ * normal map (<id>_nrm.png) in the background so characters appear ~2x faster.
+ */
 export function loadPedMaterialCached(
   id: string,
   baseUrl: string,
@@ -384,14 +463,10 @@ export function loadPedMaterialCached(
   if (existing) return existing;
 
   const task = (async () => {
-    const [alb, nrm] = await Promise.all([
-      loadTextureOptional(`${baseUrl}${id}_alb.webp`, THREE.SRGBColorSpace),
-      loadTextureOptional(`${baseUrl}${id}_nrm.png`, THREE.NoColorSpace),
-    ]);
+    const alb = await loadTextureCached(`${baseUrl}${id}_alb.webp`, THREE.SRGBColorSpace);
     const mat = new THREE.MeshStandardMaterial({
       name: `ped_${id}`,
       map: alb ?? undefined,
-      normalMap: nrm ?? undefined,
       transparent: false,
       opacity: 1.0,
       depthWrite: true,
@@ -404,11 +479,18 @@ export function loadPedMaterialCached(
       alb.flipY = false;
       alb.needsUpdate = true;
     }
-    if (nrm) {
-      nrm.colorSpace = THREE.NoColorSpace;
-      nrm.flipY = false;
-      nrm.needsUpdate = true;
-    }
+
+    // Stream normal map non-blocking so UI renders without waiting for an extra 310 KB texture
+    void loadTextureCached(`${baseUrl}${id}_nrm.png`, THREE.NoColorSpace).then((nrm) => {
+      if (nrm) {
+        nrm.colorSpace = THREE.NoColorSpace;
+        nrm.flipY = false;
+        nrm.needsUpdate = true;
+        mat.normalMap = nrm;
+        mat.needsUpdate = true;
+      }
+    });
+
     return mat;
   })();
 
@@ -424,12 +506,60 @@ export function loadPedGltfCached(id: string, baseUrl: string): Promise<GLTF> {
   const existing = gltfCache.get(key);
   if (existing) return existing;
 
-  const task = getLoader().loadAsync(`${baseUrl}${id}.glb`);
+  const url = `${baseUrl}${id}.glb`;
+  const task = (async () => {
+    const res = await fetchWithPersistentCache(url);
+    if (res) {
+      const buf = await res.arrayBuffer();
+      return await getLoader().parseAsync(buf, baseUrl);
+    }
+    return await getLoader().loadAsync(url);
+  })();
+
   task.catch(() => {
     gltfCache.delete(key);
   });
   gltfCache.set(key, task);
   return task;
+}
+
+/**
+ * Silent background prefetch so entering the Dressing Room or stepping out of the car
+ * renders with zero wait time. Safe to call repeatedly.
+ */
+let prefetchStarted = false;
+export function prefetchDriverAssets(avatarId?: string): void {
+  if (typeof window === 'undefined') return;
+  const run = () => {
+    void (async () => {
+      try {
+        const src = await loadPedIndex();
+        const targetId =
+          avatarId && src.byId.has(avatarId)
+            ? avatarId
+            : (src.malePool[0] ?? src.femalePool[0]);
+        if (targetId) {
+          void loadPedGltfCached(targetId, src.baseUrl);
+          void loadPedMaterialCached(targetId, src.baseUrl);
+        }
+        if (!prefetchStarted) {
+          prefetchStarted = true;
+          // Stagger clips.bin download slightly after initial scene settle
+          window.setTimeout(() => {
+            void loadPedClipsBinary();
+          }, 900);
+        }
+      } catch {
+        // Silent background warmup
+      }
+    })();
+  };
+
+  if (typeof (window as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback === 'function') {
+    (window as { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(run);
+  } else {
+    window.setTimeout(run, 180);
+  }
 }
 
 /**
@@ -470,18 +600,57 @@ const _qProc = new THREE.Quaternion();
 const _vPelvis = new THREE.Vector3();
 const _eTmp = new THREE.Euler(0, 0, 0, 'XYZ');
 
-export type PedAnimState = 'walk' | 'run' | 'stand' | 'sit';
+export type PedAnimState = 'walk' | 'run' | 'stand' | 'sit' | 'emote';
+
+export interface PedCustomClipSelection {
+  idleClipId?: string | null;
+  walkClipId?: string | null;
+  runClipId?: string | null;
+  sitClipId?: string | null;
+  emoteClipId?: string | null;
+}
 
 export interface PedAnimator {
   update: (state: PedAnimState, elapsedSec: number, dt: number, speedScale?: number) => void;
+  setClipsBundle: (bundle: PedClipsBundle | null) => void;
+  setCustomClips: (sel: PedCustomClipSelection) => void;
+  resetClipTime: () => void;
   getBoneBySanitizedName: (name: string) => THREE.Object3D | undefined;
   usingBinaryClips: boolean;
+}
+
+export function resolveBinaryClip(
+  meta: PedClipsMeta,
+  gender: PedGender,
+  requestedBase: string | null | undefined,
+  fallbacks: readonly string[],
+): PedClipMeta | null {
+  const prefix = gender === 'f' ? 'f' : 'm';
+  const oppPrefix = gender === 'f' ? 'm' : 'f';
+  const tryLookup = (raw: string): PedClipMeta | null => {
+    const clean = raw.replace(/^(f|m)_/, '');
+    return (
+      meta.clips[`${prefix}_${clean}`] ??
+      meta.clips[raw] ??
+      meta.clips[`${oppPrefix}_${clean}`] ??
+      null
+    );
+  };
+  if (requestedBase) {
+    const hit = tryLookup(requestedBase);
+    if (hit) return hit;
+  }
+  for (const fb of fallbacks) {
+    const hit = tryLookup(fb);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function createPedAnimator(
   root: THREE.Object3D,
   gender: PedGender,
-  clipsBundle: { meta: PedClipsMeta; data: Int16Array } | null,
+  initialClipsBundle: PedClipsBundle | null,
   phaseOffset = 0,
 ): PedAnimator {
   const bySanitized = new Map<string, THREE.Object3D>();
@@ -519,44 +688,71 @@ export function createPedAnimator(
 
   const mappedBones: Array<THREE.Object3D | null> = [];
   const sampledQuats: THREE.Quaternion[] = [];
+
+  let clipsBundle: PedClipsBundle | null = null;
+  let customSel: PedCustomClipSelection = {};
   let walkClip: PedClipMeta | null = null;
   let runClip: PedClipMeta | null = null;
   let idleClip: PedClipMeta | null = null;
   let sitClip: PedClipMeta | null = null;
+  let emoteClip: PedClipMeta | null = null;
+  let hasBinary = false;
+  const pelvisRestY = pelvisBone ? pelvisBone.position.y : gender === 'f' ? 0.92 : 0.896;
+  let hipScale = 1;
 
-  if (clipsBundle) {
+  const rebuildClips = () => {
+    mappedBones.length = 0;
+    sampledQuats.length = 0;
+    walkClip = null;
+    runClip = null;
+    idleClip = null;
+    sitClip = null;
+    emoteClip = null;
+    hasBinary = false;
+    hipScale = 1;
+
+    if (!clipsBundle) return;
     const { meta } = clipsBundle;
     for (const rawBoneName of meta.bones) {
-      const san = sanName(rawBoneName);
-      mappedBones.push(bySanitized.get(san) ?? null);
+      mappedBones.push(bySanitized.get(sanName(rawBoneName)) ?? null);
       sampledQuats.push(new THREE.Quaternion());
     }
-    const prefix = gender === 'f' ? 'f' : 'm';
-    walkClip =
-      meta.clips[`${prefix}_walk_neutral`] ??
-      meta.clips[`${prefix}_walk_neutral_01`] ??
-      meta.clips[`${prefix}_walk_stroll_01`] ??
-      null;
-    runClip =
-      meta.clips[`${prefix}_run_neutral`] ??
-      meta.clips[`${prefix}_run_neutral_01`] ??
-      meta.clips[`${prefix}_run_fast_01`] ??
-      walkClip;
-    idleClip =
-      meta.clips[`${prefix}_idle_neutral_01`] ??
-      meta.clips[`${prefix}_idle_breathe_01`] ??
-      meta.clips[`${prefix}_idle_waiting_01`] ??
-      null;
-    sitClip =
-      meta.clips[`${prefix}_sit_chair_idle_neutral_01`] ??
-      meta.clips[`${prefix}_sit_chair_idle_relaxed_01`] ??
-      idleClip;
-  }
 
-  const hasBinary = Boolean(clipsBundle && walkClip && idleClip && mappedBones.length > 0);
-  const pelvisRestY = pelvisBone ? pelvisBone.position.y : gender === 'f' ? 0.92 : 0.896;
-  const hip0 = clipsBundle?.meta.hip0?.[gender] ?? pelvisRestY;
-  const hipScale = hip0 > 0.2 ? pelvisRestY / hip0 : 1;
+    walkClip = resolveBinaryClip(meta, gender, customSel.walkClipId, [
+      'walk_neutral',
+      'walk_neutral_01',
+      'walk_stroll_01',
+      'walk_cool_01',
+    ]);
+    runClip =
+      resolveBinaryClip(meta, gender, customSel.runClipId, [
+        'run_neutral',
+        'run_neutral_01',
+        'run_fast_01',
+      ]) ?? walkClip;
+    idleClip = resolveBinaryClip(meta, gender, customSel.idleClipId, [
+      'idle_neutral_01',
+      'idle_breathe_01',
+      'idle_waiting_01',
+    ]);
+    sitClip =
+      resolveBinaryClip(meta, gender, customSel.sitClipId, [
+        'sit_chair_idle_neutral_01',
+        'sit_chair_idle_relaxed_01',
+      ]) ?? idleClip;
+    emoteClip =
+      resolveBinaryClip(meta, gender, customSel.emoteClipId, [
+        'wave_01',
+        'idle_neutral_01',
+      ]) ?? idleClip;
+
+    hasBinary = Boolean(walkClip && idleClip && mappedBones.length > 0);
+    const hip0 = meta.hip0?.[gender] ?? pelvisRestY;
+    hipScale = hip0 > 0.2 ? pelvisRestY / hip0 : 1;
+  };
+
+  clipsBundle = initialClipsBundle;
+  rebuildClips();
 
   const applyProceduralFallback = (state: PedAnimState, t: number) => {
     const restoreBone = (b: THREE.Object3D | undefined) => {
@@ -584,25 +780,20 @@ export function createPedAnimator(
     const breath = Math.sin(t * 1.9 + phaseOffset);
     if (spineBone) {
       _eTmp.set(breath * 0.014, 0, 0);
-      _qProc.setFromEuler(_eTmp);
-      spineBone.quaternion.multiply(_qProc);
+      spineBone.quaternion.multiply(_qProc.setFromEuler(_eTmp));
     }
     if (spine1Bone) {
       _eTmp.set(breath * 0.02, 0, 0);
-      _qProc.setFromEuler(_eTmp);
-      spine1Bone.quaternion.multiply(_qProc);
+      spine1Bone.quaternion.multiply(_qProc.setFromEuler(_eTmp));
     }
 
-    // Drop arms naturally from rest T/A pose
     if (lUpperArm) {
       _eTmp.set(0, 0, -1.05);
-      _qProc.setFromEuler(_eTmp);
-      lUpperArm.quaternion.multiply(_qProc);
+      lUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp));
     }
     if (rUpperArm) {
       _eTmp.set(0, 0, 1.05);
-      _qProc.setFromEuler(_eTmp);
-      rUpperArm.quaternion.multiply(_qProc);
+      rUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp));
     }
 
     if (state === 'walk' || state === 'run') {
@@ -612,30 +803,12 @@ export function createPedAnimator(
       const swing = Math.sin(cycle) * amp;
       const kneeL = Math.max(0, -Math.cos(cycle)) * (isRun ? 0.95 : 0.55);
       const kneeR = Math.max(0, Math.cos(cycle)) * (isRun ? 0.95 : 0.55);
-      if (lThigh) {
-        _eTmp.set(0, 0, swing);
-        lThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp));
-      }
-      if (rThigh) {
-        _eTmp.set(0, 0, -swing);
-        rThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp));
-      }
-      if (lCalf) {
-        _eTmp.set(0, 0, -kneeL);
-        lCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp));
-      }
-      if (rCalf) {
-        _eTmp.set(0, 0, -kneeR);
-        rCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp));
-      }
-      if (lUpperArm) {
-        _eTmp.set(0, 0, -swing * 0.65);
-        lUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp));
-      }
-      if (rUpperArm) {
-        _eTmp.set(0, 0, swing * 0.65);
-        rUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp));
-      }
+      if (lThigh) lThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, swing)));
+      if (rThigh) rThigh.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, -swing)));
+      if (lCalf) lCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, -kneeL)));
+      if (rCalf) rCalf.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, -kneeR)));
+      if (lUpperArm) lUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, -swing * 0.65)));
+      if (rUpperArm) rUpperArm.quaternion.multiply(_qProc.setFromEuler(_eTmp.set(0, 0, swing * 0.65)));
       if (pelvisBone) {
         const rp = restPos.get(sanName(pelvisBone.name));
         pelvisBone.position.set(
@@ -676,7 +849,9 @@ export function createPedAnimator(
             ? walkClip
             : state === 'sit'
               ? (sitClip ?? idleClip)
-              : idleClip;
+              : state === 'emote'
+                ? (emoteClip ?? idleClip)
+                : idleClip;
       const ok = sampleBinaryClipFrame(
         clipsBundle.data,
         activeClip,
@@ -720,11 +895,24 @@ export function createPedAnimator(
     }
   };
 
-  return {
+  const api: PedAnimator = {
     update,
+    setClipsBundle: (bundle) => {
+      clipsBundle = bundle;
+      rebuildClips();
+      api.usingBinaryClips = hasBinary;
+    },
+    setCustomClips: (sel) => {
+      customSel = { ...customSel, ...sel };
+      rebuildClips();
+    },
+    resetClipTime: () => {
+      blendTime = 0;
+    },
     getBoneBySanitizedName: (name: string) => bySanitized.get(sanName(name)),
     usingBinaryClips: hasBinary,
   };
+  return api;
 }
 
 export interface LoadedPedInstance {
@@ -736,6 +924,10 @@ export interface LoadedPedInstance {
   baseUrl: string;
 }
 
+/**
+ * Spawns a real Bip01 ped fast: awaits only the single GLB + primary albedo texture,
+ * and hot-upgrades the animator cleanly once clips.bin resolves in the background.
+ */
 export async function spawnRealPedInstance(
   id: string,
   options?: {
@@ -743,6 +935,7 @@ export async function spawnRealPedInstance(
     castShadow?: boolean;
     receiveShadow?: boolean;
     phaseOffset?: number;
+    customClips?: PedCustomClipSelection;
   },
 ): Promise<LoadedPedInstance | null> {
   const src = await loadPedIndex();
@@ -750,10 +943,11 @@ export async function spawnRealPedInstance(
   if (!meta) return null; // Never fake missing IDs
   const baseUrl = options?.baseUrl ?? src.baseUrl;
 
-  const [gltf, mat, clips] = await Promise.all([
+  // Kick off binary clips non-blocking, use immediately if already cached
+  const clipsPromiseBg = loadPedClipsBinary();
+  const [gltf, mat] = await Promise.all([
     loadPedGltfCached(id, baseUrl),
     loadPedMaterialCached(id, baseUrl),
-    loadPedClipsBinary(),
   ]);
 
   const cloned = cloneSkeleton(gltf.scene);
@@ -766,10 +960,21 @@ export async function spawnRealPedInstance(
   const animator = createPedAnimator(
     cloned,
     meta.g,
-    clips ? { meta: clips.meta, data: clips.data } : null,
+    resolvedClipsImmediate ? { meta: resolvedClipsImmediate.meta, data: resolvedClipsImmediate.data } : null,
     options?.phaseOffset ?? 0,
   );
+  if (options?.customClips) {
+    animator.setCustomClips(options.customClips);
+  }
   animator.update('stand', 0, 0);
+
+  if (!resolvedClipsImmediate) {
+    void clipsPromiseBg.then((clips) => {
+      if (clips) {
+        animator.setClipsBundle({ meta: clips.meta, data: clips.data });
+      }
+    });
+  }
 
   return {
     id,

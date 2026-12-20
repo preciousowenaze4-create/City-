@@ -8,6 +8,12 @@ import {
   loadPedIndex,
   loadPedMaterialCached,
 } from './pedAssetLibrary';
+import {
+  createDefaultWardrobeConfig,
+  normalizeWardrobeConfig,
+  type WardrobeConfig,
+} from './wardrobeCatalog';
+import { attachWardrobeRig, type AppliedWardrobeHandle } from './wardrobeRig';
 
 export type AvatarGender = 'male' | 'female';
 
@@ -145,6 +151,7 @@ export function normalizeAvatarId(id: string | null | undefined): string {
 export interface DriverProfileState {
   avatarId: string;
   displayName: string;
+  wardrobe: WardrobeConfig;
 }
 
 const PROFILE_STORAGE_KEY = 'cpm_garage_driver_profile_v1';
@@ -184,6 +191,7 @@ export function markOnboardingCompleted(): void {
 let profileState: DriverProfileState = {
   avatarId: DEFAULT_AVATAR_ID,
   displayName: 'Driver',
+  wardrobe: createDefaultWardrobeConfig(),
 };
 let profileHydrated = false;
 const profileListeners = new Set<(state: DriverProfileState) => void>();
@@ -216,7 +224,8 @@ function hydrateProfile(): void {
       typeof parsed.displayName === 'string' && parsed.displayName.trim().length > 0
         ? parsed.displayName.trim().slice(0, 28)
         : 'Driver';
-    profileState = { avatarId: validAvatar, displayName: validName };
+    const validWardrobe = normalizeWardrobeConfig(parsed.wardrobe);
+    profileState = { avatarId: validAvatar, displayName: validName, wardrobe: validWardrobe };
     if (parsed.avatarId !== validAvatar) {
       window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profileState));
     }
@@ -239,8 +248,13 @@ export function getDriverProfile(): DriverProfileState {
   return profileState;
 }
 
+export function getDriverWardrobe(): WardrobeConfig {
+  hydrateProfile();
+  return profileState.wardrobe;
+}
+
 export function setDriverProfile(
-  patch: Partial<DriverProfileState>,
+  patch: Partial<Omit<DriverProfileState, 'wardrobe'>> & { wardrobe?: Partial<WardrobeConfig> },
   silent = false,
 ): DriverProfileState {
   hydrateProfile();
@@ -252,15 +266,37 @@ export function setDriverProfile(
     typeof patch.displayName === 'string'
       ? (patch.displayName.trim().slice(0, 28) || 'Driver')
       : profileState.displayName;
-  if (nextAvatar === profileState.avatarId && nextName === profileState.displayName) {
+  const nextWardrobe = patch.wardrobe
+    ? normalizeWardrobeConfig({ ...profileState.wardrobe, ...patch.wardrobe })
+    : profileState.wardrobe;
+  if (
+    nextAvatar === profileState.avatarId &&
+    nextName === profileState.displayName &&
+    nextWardrobe === profileState.wardrobe
+  ) {
     return profileState;
   }
-  profileState = { avatarId: nextAvatar, displayName: nextName };
+  profileState = { avatarId: nextAvatar, displayName: nextName, wardrobe: nextWardrobe };
   persistProfile();
   if (!silent) {
     profileListeners.forEach((cb) => cb(profileState));
   }
   return profileState;
+}
+
+export function setDriverWardrobe(
+  patch: Partial<WardrobeConfig>,
+  silent = false,
+): WardrobeConfig {
+  return setDriverProfile({ wardrobe: patch }, silent).wardrobe;
+}
+
+export function resetDriverWardrobe(): WardrobeConfig {
+  hydrateProfile();
+  profileState = { ...profileState, wardrobe: createDefaultWardrobeConfig() };
+  persistProfile();
+  profileListeners.forEach((cb) => cb(profileState));
+  return profileState.wardrobe;
 }
 
 export function subscribeDriverProfile(cb: (state: DriverProfileState) => void): () => void {
@@ -1916,6 +1952,7 @@ export function createSeatedDriverMount(options: {
   let activeAvatarId = getDriverProfile().avatarId;
   let activeRig: AvatarRigController | null = null;
   let activeClone: THREE.Object3D | null = null;
+  let activeWardrobe: AppliedWardrobeHandle | null = null;
   let loadSeq = 0;
   let disposed = false;
   let lastSteppedElapsed = -1;
@@ -2031,6 +2068,10 @@ export function createSeatedDriverMount(options: {
           loadPedMaterialCached(resolvedId, src.baseUrl),
         ]);
         if (disposed || seq !== loadSeq) return;
+        if (activeWardrobe) {
+          activeWardrobe.dispose();
+          activeWardrobe = null;
+        }
         if (activeClone) {
           group.remove(activeClone);
           activeClone = null;
@@ -2039,6 +2080,13 @@ export function createSeatedDriverMount(options: {
         const clone = SkeletonUtils.clone(gltf.scene);
         applyPedLod0AndMaterial(clone, mat, castShadow, false);
         const wrapper = wrapPedForDriverRig(clone);
+        const pedMeta = src.byId.get(resolvedId);
+        activeWardrobe = attachWardrobeRig(
+          clone,
+          resolvedId,
+          pedMeta?.g ?? (preset.gender === 'female' ? 'f' : 'm'),
+          getDriverWardrobe(),
+        );
         group.add(wrapper);
         activeClone = wrapper;
         activeRig = createAvatarRigController(wrapper);
@@ -2055,6 +2103,8 @@ export function createSeatedDriverMount(options: {
     if (disposed) return;
     if (next.avatarId !== activeAvatarId) {
       mountAvatar(next.avatarId);
+    } else if (activeWardrobe) {
+      activeWardrobe.updateConfig(next.wardrobe);
     }
   });
 
@@ -2135,6 +2185,10 @@ export function createSeatedDriverMount(options: {
       disposed = true;
       loadSeq++;
       unsubscribe();
+      if (activeWardrobe) {
+        activeWardrobe.dispose();
+        activeWardrobe = null;
+      }
       if (activeClone) {
         group.remove(activeClone);
         activeClone = null;

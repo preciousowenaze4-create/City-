@@ -19,9 +19,11 @@ import { WorldMapHud } from './components/WorldMapHud';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { resolveAppGateState } from './lib/pwaEnvironment';
 import {
+  getDriverProfile,
   hasCompletedOnboarding,
   markOnboardingCompleted,
 } from './world/driverAvatars';
+import { prefetchDriverAssets } from './world/pedAssetLibrary';
 import {
   getGameSettings,
   subscribeGameSettings,
@@ -106,6 +108,7 @@ function GameApp() {
   useEffect(() => {
     initSupabaseAuth();
     void onlineMultiplayer.acquireAppPresence();
+    prefetchDriverAssets(getDriverProfile().avatarId);
     const unsubSettings = subscribeGameSettings(setGameSettings);
     const unsubAuth = subscribeAuthSession(setAuthSession);
     return () => {
@@ -384,10 +387,9 @@ function GameApp() {
   const [loadingDismissed, setLoadingDismissed] = useState(
     () => isAutostart || hasPendingOAuthCallbackInUrl(),
   );
-  // First-time players only: returning guests and signed-in players go straight into the garage
-  const [characterScreenOpen, setCharacterScreenOpen] = useState(
-    () => !isAutostart && !hasPendingOAuthCallbackInUrl() && !hasCompletedOnboarding(),
-  );
+  // Launch directly into the Garage without forcing slow multi-character download;
+  // users open the upgraded 3D Driver Dressing Room anytime via bottom-left DRIVER.
+  const [characterScreenOpen, setCharacterScreenOpen] = useState(false);
   const [characterScreenManual, setCharacterScreenManual] = useState(false);
   const [characterScreenMode, setCharacterScreenMode] = useState<CharacterScreenMode>('select');
   const [characterAuthTab, setCharacterAuthTab] = useState<AuthTab>('signin');

@@ -32,8 +32,9 @@ import { getGameSettings } from './gameSettings';
 import { shouldHoldVehicleStandstill, stepBicycleSubstep } from './vehicleStability';
 import { parktronicAudio } from './vehicleCapabilities';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
-import { getDriverProfile, subscribeDriverProfile } from './driverAvatars';
+import { getDriverProfile, getDriverWardrobe, subscribeDriverProfile } from './driverAvatars';
 import { spawnRealPedInstance, type LoadedPedInstance } from './pedAssetLibrary';
+import { attachWardrobeRig, type AppliedWardrobeHandle } from './wardrobeRig';
 
 export type PlayerMode =
   | 'driving'
@@ -3027,6 +3028,7 @@ export async function createOpenWorldActors(options: {
   root.add(footGroup);
 
   let footPed: LoadedPedInstance | null = null;
+  let footPedWardrobe: AppliedWardrobeHandle | null = null;
   let footPedAvatarId = '';
   let footPedLoading = false;
   let actorsDisposed = false;
@@ -3036,7 +3038,18 @@ export async function createOpenWorldActors(options: {
 
   const ensureFootPedLoaded = () => {
     const wantId = getDriverProfile().avatarId;
-    if (footPed && footPedAvatarId === wantId) return;
+    const w = getDriverWardrobe();
+    if (footPed && footPedAvatarId === wantId) {
+      footPedWardrobe?.updateConfig(w);
+      footPed.animator.setCustomClips({
+        idleClipId: w.idleClipId,
+        walkClipId: w.walkClipId,
+        runClipId: w.runClipId,
+        sitClipId: w.sitClipId,
+        emoteClipId: w.emoteClipId,
+      });
+      return;
+    }
     if (footPedLoading) return;
     footPedLoading = true;
     void (async () => {
@@ -3044,13 +3057,25 @@ export async function createOpenWorldActors(options: {
         const inst = await spawnRealPedInstance(wantId, {
           castShadow: getGameSettings().graphics.shadows !== 'off',
           receiveShadow: false,
+          customClips: {
+            idleClipId: w.idleClipId,
+            walkClipId: w.walkClipId,
+            runClipId: w.runClipId,
+            sitClipId: w.sitClipId,
+            emoteClipId: w.emoteClipId,
+          },
         });
         if (!inst || actorsDisposed) return;
+        if (footPedWardrobe) {
+          footPedWardrobe.dispose();
+          footPedWardrobe = null;
+        }
         if (footPed) {
           footGroup.remove(footPed.root);
         }
         footPed = inst;
         footPedAvatarId = wantId;
+        footPedWardrobe = attachWardrobeRig(inst.root, inst.id, inst.gender, getDriverWardrobe());
         footGroup.add(inst.root);
         inst.animator.update('stand', 0, 0);
       } catch (err) {
@@ -3061,10 +3086,23 @@ export async function createOpenWorldActors(options: {
     })();
   };
 
-  const unsubProfile = subscribeDriverProfile(() => {
-    if (playerMode === 'on_foot' || footPed) {
-      footPedAvatarId = '';
-      ensureFootPedLoaded();
+  const unsubProfile = subscribeDriverProfile((next) => {
+    if (next.avatarId !== footPedAvatarId) {
+      if (playerMode === 'on_foot' || footPed) {
+        footPedAvatarId = '';
+        ensureFootPedLoaded();
+      }
+      return;
+    }
+    if (footPed) {
+      footPedWardrobe?.updateConfig(next.wardrobe);
+      footPed.animator.setCustomClips({
+        idleClipId: next.wardrobe.idleClipId,
+        walkClipId: next.wardrobe.walkClipId,
+        runClipId: next.wardrobe.runClipId,
+        sitClipId: next.wardrobe.sitClipId,
+        emoteClipId: next.wardrobe.emoteClipId,
+      });
     }
   });
 
@@ -3463,6 +3501,10 @@ export async function createOpenWorldActors(options: {
     dispose: () => {
       actorsDisposed = true;
       unsubProfile();
+      if (footPedWardrobe) {
+        footPedWardrobe.dispose();
+        footPedWardrobe = null;
+      }
       domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
