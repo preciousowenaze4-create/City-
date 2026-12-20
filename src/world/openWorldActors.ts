@@ -1617,6 +1617,8 @@ export async function createOpenWorldActors(options: {
             ? 0.94
             : 0.92;
 
+    const frontStiffScale = clamp(upg.suspensionStiffnessFront / 40000, 0.45, 2.0);
+    const rearStiffScale = clamp(upg.suspensionStiffnessRear / 40000, 0.45, 2.0);
     const stiffnessScale = clamp(avgSuspStiffness / 40000, 0.45, 2.0);
     const travelMax = clamp((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5, 0.10, 0.38);
     const safeDt = clamp(dt, 0.001, 0.033);
@@ -1638,8 +1640,8 @@ export async function createOpenWorldActors(options: {
     const effSag = 0.085 / Math.sqrt(stiffnessScale);
     const kWheel = (9.82 * 0.25) / effSag;
     const cWheel = 0.68 * Math.sqrt(kWheel);
-    const maxCompress = clamp(travelMax * 1.05, 0.16, 0.34);
-    const maxDroop = clamp(travelMax * 0.95, 0.12, 0.26);
+    const maxCompress = clamp(travelMax * 1.05, 0.115, 0.34);
+    const maxDroop = clamp(travelMax * 0.95, 0.10, 0.26);
 
     if (standstillHold) {
       carState.velX = 0;
@@ -1985,8 +1987,13 @@ export async function createOpenWorldActors(options: {
       dt,
     );
 
-    // 7. Subtle Local Squat/Dive/Roll Chassis Offset (terrain slope & tumbles live in bodyPitch/bodyRoll)
+    // 7. Real-life Squat/Dive/Roll Chassis Offset (soft front drag springs allow natural launch lift; stiff track springs stay planted)
     const suspSoftness = clamp(mass / 1650, 0.85, 1.35) / Math.pow(stiffnessScale, 0.55);
+    const pitchStiffMix =
+      carState.lonAccelSmoothed >= 0
+        ? frontStiffScale * 0.58 + rearStiffScale * 0.42
+        : frontStiffScale * 0.68 + rearStiffScale * 0.32;
+    const pitchSoftness = clamp(mass / 1650, 0.85, 1.35) / Math.pow(pitchStiffMix, 0.62);
     const cogHeightNorm = clamp(((upg.cogHeight ?? 0.42) - 0.15) / 0.7, 0, 1);
     const cogHeightPitchMul = 0.75 + cogHeightNorm * 0.85;
     const cogRearBias = clamp((0.52 - frontStaticFrac) / 0.22, -0.8, 1.0);
@@ -1994,9 +2001,9 @@ export async function createOpenWorldActors(options: {
     const localDynamicsActive = !carState.airborne && !carState.isFlipped;
     const targetLocalPitch = localDynamicsActive
       ? clamp(
-          carState.lonAccelSmoothed * 0.0042 * suspSoftness * cogPitchMul,
-          -0.065,
-          0.085,
+          carState.lonAccelSmoothed * 0.0044 * pitchSoftness * cogPitchMul,
+          -0.068,
+          0.092,
         )
       : 0;
     const targetLocalRoll = localDynamicsActive

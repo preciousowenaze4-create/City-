@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  acquireGarageVehicle,
   addCustomVehicleByUrl,
   ENGINE_SWAP_CATALOG,
   getCatalogVehicles,
@@ -209,6 +210,7 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
 });
 
 test('per-vehicle customization and paint are strictly isolated between BMW M2 CS and Honda Civic Type R', () => {
+  acquireGarageVehicle('bmw_m2_cs_2026');
   const owned = getOwnedVehicles();
   const bmw = owned.find((c) => c.id === 'bmw_m2_cs_2026');
   const honda = owned.find((c) => c.id === 'honda_civic_type_r_fd2');
@@ -650,6 +652,113 @@ test('car-specific engine upgrades have distinct names, shapes, and sound profil
 
   const flyCaps = inspectModelCapabilities(null, ['rotor_blade_spin'], {}, { brand: 'Aero', name: 'Flying Car eVTOL' });
   assert.equal(flyCaps.hasFlyingWings, true);
+});
+
+test('Dodge Demon supercharger scales aggressively with engine/pulley upgrades and is zero on NA/TT/EV swaps', async () => {
+  const {
+    computeSuperchargerAggression,
+    getEffectiveVehicleSpecs,
+    getFactorySuspensionDefaults,
+    UPLOADED_GARAGE_CARS,
+  } = await import('./garageVehicles');
+
+  const demon = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_demon_2018');
+  const bmw = UPLOADED_GARAGE_CARS.find((c) => c.id === 'bmw_m2_cs_2026');
+  const honda = UPLOADED_GARAGE_CARS.find((c) => c.id === 'honda_civic_type_r_fd2');
+  assert.ok(demon && bmw && honda);
+
+  resetVehicleUpgradeCategory(demon, 'tuning');
+  const stockAgg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'stock',
+    turboTier: 0,
+    ecuStage: 0,
+  });
+  const hellcatAgg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'v6_30_twinturbo',
+    turboTier: 0,
+    ecuStage: 0,
+  });
+  const redeyeAgg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'v6_38_supercharged',
+    turboTier: 0,
+    ecuStage: 0,
+  });
+  const crateAgg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'v8_50_hemi',
+    turboTier: 0,
+    ecuStage: 0,
+  });
+  const demon170Agg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'v8_40_biturbo',
+    turboTier: 0,
+    ecuStage: 0,
+  });
+  const hellephantAgg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'v10_50_racing',
+    turboTier: 0,
+    ecuStage: 0,
+  });
+  const maxStageAgg = computeSuperchargerAggression({
+    profile: demon.physics.engineProfile,
+    engineId: 'v10_50_racing',
+    turboTier: 3,
+    ecuStage: 2,
+  });
+
+  assert.equal(stockAgg, 1.0);
+  assert.ok(hellcatAgg > 0 && hellcatAgg < stockAgg);
+  assert.ok(redeyeAgg > stockAgg);
+  assert.ok(crateAgg > redeyeAgg);
+  assert.ok(demon170Agg > crateAgg);
+  assert.ok(hellephantAgg > demon170Agg);
+  assert.ok(maxStageAgg > hellephantAgg);
+
+  // NA & Twin-Turbo swaps silence the supercharger
+  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'i4_20_turbo', turboTier: 2, ecuStage: 2 }), 0);
+  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'i6_25_twincam', turboTier: 2, ecuStage: 2 }), 0);
+  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'v10_52_exotic', turboTier: 2, ecuStage: 2 }), 0);
+  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'v12_60_twinturbo', turboTier: 3, ecuStage: 2 }), 0);
+
+  // BMW / Honda stock turbo/NA cars stay 0 unless supercharged V6 swap is equipped
+  assert.equal(computeSuperchargerAggression({ profile: bmw.physics.engineProfile, engineId: 'stock', turboTier: 3, ecuStage: 2 }), 0);
+  assert.equal(computeSuperchargerAggression({ profile: honda.physics.engineProfile, engineId: 'stock', turboTier: 2, ecuStage: 2 }), 0);
+  assert.ok(computeSuperchargerAggression({ profile: honda.physics.engineProfile, engineId: 'v6_38_supercharged', turboTier: 0, ecuStage: 0 }) > 0);
+
+  const demonMaxEff = getEffectiveVehicleSpecs(demon, {
+    engineId: 'v10_50_racing',
+    turboTier: 3,
+    ecuStage: 2,
+  });
+  assert.ok(demonMaxEff.superchargerAggression > 1.8);
+  assert.ok(demonMaxEff.aspiration.includes('SUPERCHARGER'));
+
+  // Per-car authentic factory suspension defaults & zero fake struts
+  const demonSusp = getFactorySuspensionDefaults(demon);
+  const bmwSusp = getFactorySuspensionDefaults(bmw);
+  const hondaSusp = getFactorySuspensionDefaults(honda);
+  assert.equal(demonSusp.travelFront, 0.17);
+  assert.equal(demonSusp.travelRear, 0.15);
+  assert.equal(demonSusp.stiffnessFront, 30000);
+  assert.equal(demonSusp.stiffnessRear, 35000);
+  assert.equal(bmwSusp.travelFront, 0.13);
+  assert.equal(bmwSusp.stiffnessFront, 54000);
+  assert.equal(hondaSusp.travelFront, 0.12);
+  assert.equal(hondaSusp.stiffnessFront, 48000);
+
+  resetVehicleUpgradeCategory(demon, 'suspension');
+  const demonUpg = getVehicleUpgradeConfig(demon);
+  assert.equal(demonUpg.suspensionTravelFront, 0.17);
+  assert.equal(demonUpg.suspensionStiffnessFront, 30000);
+  assert.equal(demonUpg.showSuspensionStruts, false);
+
+  const playerMgrSrc = fs.readFileSync(path.resolve('src/world/playerVehicleManager.ts'), 'utf8');
+  assert.ok(!playerMgrSrc.includes('CoiloverStrut_'), 'Fake CoiloverStrut_ cylinders must be removed');
 });
 
 

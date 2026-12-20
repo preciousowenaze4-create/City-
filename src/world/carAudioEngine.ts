@@ -5,6 +5,8 @@ import {
   equalPowerCrossfade,
 } from './carAudioMath';
 import {
+  computeSuperchargerAggression,
+  DODGE_SUPERCHARGER_CLIP_URL,
   ENGINE_SOUND_PACKS,
   getEngineAggressionTier,
   type EngineSwapId,
@@ -664,6 +666,7 @@ interface ActiveLoopVoiceSet {
   on: LoopVoice[];
   off: LoopVoice[];
   limiter: LoopVoice | null;
+  supercharger: LoopVoice | null;
 }
 
 function resolveLoopClips(clips: VehicleAudioClips): {
@@ -691,7 +694,7 @@ function resolveLoopClips(clips: VehicleAudioClips): {
 
 function buildClipKey(profile: EngineSoundProfile, clips: VehicleAudioClips): string {
   const { onLoops, offLoops } = resolveLoopClips(clips);
-  return `${profile}|${clips.start}|${clips.idle}|${clips.limiter ?? ''}|${onLoops.map((l) => l.url).join(',')}|${offLoops.map((l) => l.url).join(',')}`;
+  return `${profile}|${clips.start}|${clips.idle}|${clips.limiter ?? ''}|${clips.supercharger ?? ''}|${onLoops.map((l) => l.url).join(',')}|${offLoops.map((l) => l.url).join(',')}`;
 }
 
 /**
@@ -721,6 +724,9 @@ export class CarAudioEngine {
   private engineExhDrive: WaveShaperNode | null = null;
   private engineLowpass: BiquadFilterNode | null = null;
   private engineOutGain: GainNode | null = null;
+  private superchargerFilter: BiquadFilterNode | null = null;
+  private superchargerPresence: BiquadFilterNode | null = null;
+  private superchargerBusGain: GainNode | null = null;
   private eventsBus: GainNode | null = null;
   private masterVolume: GainNode | null = null;
   private mixerNodes: AudioNode[] = [];
@@ -728,6 +734,7 @@ export class CarAudioEngine {
   // Active tuning state
   private tuningEngineId: EngineSwapId = 'stock';
   private tuningExhaustTier = 0;
+  private tuningTurboTier = 0;
   private tuningEcuStage = 0;
   private tuningExhaustBurble = false;
   private tuningExhaustShot = false;
@@ -792,12 +799,29 @@ export class CarAudioEngine {
     }
   }
 
+  private getSuperchargerAggression(): number {
+    return computeSuperchargerAggression({
+      profile: this.profile,
+      engineId: this.tuningEngineId,
+      turboTier: this.tuningTurboTier,
+      ecuStage: this.tuningEcuStage,
+    });
+  }
+
+  private getSuperchargerClipUrl(): string | null {
+    if (this.clips.supercharger) return this.clips.supercharger;
+    if (this.getSuperchargerAggression() > 0) return DODGE_SUPERCHARGER_CLIP_URL;
+    return null;
+  }
+
   private getActiveClipUrls(): string[] {
     const clipsSnapshot = this.clips;
     const { onLoops, offLoops } = resolveLoopClips(clipsSnapshot);
     const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
     if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
     if (clipsSnapshot.limiter) urls.add(clipsSnapshot.limiter);
+    const scUrl = this.getSuperchargerClipUrl();
+    if (scUrl) urls.add(scUrl);
     for (const l of onLoops) urls.add(l.url);
     for (const l of offLoops) urls.add(l.url);
     return Array.from(urls);
@@ -993,6 +1017,26 @@ export class CarAudioEngine {
     const startGain = ctx.createGain();
     startGain.gain.value = 1.0;
 
+    // Dedicated crystal-clear highpass + resonant presence bus for real twin-screw supercharger whine
+    const superchargerFilter = ctx.createBiquadFilter();
+    superchargerFilter.type = 'highpass';
+    superchargerFilter.frequency.value = 1150;
+    superchargerFilter.Q.value = 0.72;
+
+    const superchargerPresence = ctx.createBiquadFilter();
+    superchargerPresence.type = 'peaking';
+    superchargerPresence.frequency.value = 2350;
+    superchargerPresence.Q.value = 1.05;
+    superchargerPresence.gain.value = 2.0;
+
+    const superchargerBusGain = ctx.createGain();
+    superchargerBusGain.gain.value = 1.0;
+
+    superchargerFilter
+      .connect(superchargerPresence)
+      .connect(superchargerBusGain)
+      .connect(engineOutGain);
+
     engineBus
       .connect(engineCutGain)
       .connect(engineHighpass)
@@ -1040,6 +1084,9 @@ export class CarAudioEngine {
     this.engineExhDrive = engineExhDrive;
     this.engineLowpass = engineLowpass;
     this.engineOutGain = engineOutGain;
+    this.superchargerFilter = superchargerFilter;
+    this.superchargerPresence = superchargerPresence;
+    this.superchargerBusGain = superchargerBusGain;
     this.startGain = startGain;
     this.eventsBus = eventsBus;
     this.masterVolume = masterVolume;
@@ -1053,6 +1100,9 @@ export class CarAudioEngine {
       engineExhDrive,
       engineLowpass,
       engineOutGain,
+      superchargerFilter,
+      superchargerPresence,
+      superchargerBusGain,
       startGain,
       eventsBus,
       comp,
@@ -1139,6 +1189,33 @@ export class CarAudioEngine {
     if (this.engineOutGain) {
       this.engineOutGain.gain.setTargetAtTime(this.computeEngineOutputGain(), now, 0.04);
     }
+    this.applySuperchargerToneProfile(now);
+  }
+
+  private applySuperchargerToneProfile(nowOverride?: number): void {
+    if (!this.ctx || !this.superchargerPresence || !this.superchargerFilter) return;
+    const now = nowOverride ?? this.ctx.currentTime;
+    const agg = this.getSuperchargerAggression();
+    if (agg <= 0) {
+      this.superchargerPresence.gain.setTargetAtTime(0, now, 0.04);
+      return;
+    }
+    const extraAgg = Math.max(0, agg - 0.9);
+    this.superchargerFilter.frequency.setTargetAtTime(
+      clamp(1180 - extraAgg * 120, 920, 1280),
+      now,
+      0.04,
+    );
+    this.superchargerPresence.frequency.setTargetAtTime(
+      clamp(2250 + extraAgg * 480, 2100, 3150),
+      now,
+      0.04,
+    );
+    this.superchargerPresence.gain.setTargetAtTime(
+      clamp(2.0 + extraAgg * 3.1, 1.5, 5.8),
+      now,
+      0.04,
+    );
   }
 
   public setTuningCharacteristics(opts: {
@@ -1151,10 +1228,30 @@ export class CarAudioEngine {
   }): void {
     if (opts.engineId !== undefined) this.tuningEngineId = opts.engineId;
     if (opts.exhaustTier !== undefined) this.tuningExhaustTier = opts.exhaustTier;
+    if (opts.turboTier !== undefined) this.tuningTurboTier = opts.turboTier;
     if (opts.ecuStage !== undefined) this.tuningEcuStage = opts.ecuStage;
     if (opts.exhaustBurble !== undefined) this.tuningExhaustBurble = opts.exhaustBurble;
     if (opts.exhaustShot !== undefined) this.tuningExhaustShot = opts.exhaustShot;
     this.applyExhaustToneProfile();
+    this.applySuperchargerToneProfile();
+
+    const scUrl = this.getSuperchargerClipUrl();
+    if (scUrl) {
+      void this.fetchRawBytes(scUrl);
+      if (this.ctx) {
+        if (this.bufferCache.has(scUrl)) {
+          if (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive) {
+            this.mountLoopVoices();
+          }
+        } else {
+          void this.fetchAndDecode(scUrl).then((buf) => {
+            if (buf && (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive)) {
+              this.mountLoopVoices();
+            }
+          });
+        }
+      }
+    }
   }
 
   private buildTireNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -1300,6 +1397,7 @@ export class CarAudioEngine {
       ...this.voiceSet.on,
       ...this.voiceSet.off,
       ...(this.voiceSet.limiter ? [this.voiceSet.limiter] : []),
+      ...(this.voiceSet.supercharger ? [this.voiceSet.supercharger] : []),
     ];
     for (const v of allVoices) {
       try {
@@ -1339,8 +1437,10 @@ export class CarAudioEngine {
     url: string,
     rpm: number,
     offsetFraction: number,
+    destination?: AudioNode | null,
   ): LoopVoice | null {
-    if (!this.ctx || !this.engineBus) return null;
+    const dest = destination ?? this.engineBus;
+    if (!this.ctx || !dest) return null;
     const buf = this.bufferCache.get(url);
     if (!buf) return null;
 
@@ -1353,7 +1453,7 @@ export class CarAudioEngine {
     gain.gain.setValueAtTime(0, now);
 
     src.connect(gain);
-    gain.connect(this.engineBus);
+    gain.connect(dest);
 
     const startOffset =
       buf.duration > 0.05 ? (offsetFraction * buf.duration) % buf.duration : 0;
@@ -1372,6 +1472,7 @@ export class CarAudioEngine {
   private mountLoopVoices(): void {
     if (!this.ctx || !this.engineBus) return;
     const { onLoops, offLoops, idleRpm } = resolveLoopClips(this.clips);
+    const scUrl = this.getSuperchargerClipUrl();
 
     // Only tear down voices when switching to a different vehicle sound pack
     if (this.voiceSet && this.voiceSet.clipKey !== this.activeClipKey) {
@@ -1422,6 +1523,14 @@ export class CarAudioEngine {
           0.11,
         );
       }
+      if (!this.voiceSet.supercharger && scUrl) {
+        this.voiceSet.supercharger = this.createLoopVoice(
+          scUrl,
+          4000,
+          0.07,
+          this.superchargerFilter ?? this.engineBus,
+        );
+      }
       return;
     }
 
@@ -1439,6 +1548,9 @@ export class CarAudioEngine {
     const limiter = this.clips.limiter
       ? this.createLoopVoice(this.clips.limiter, Math.max(5000, this.redlineRpm - 100), 0.11)
       : null;
+    const supercharger = scUrl
+      ? this.createLoopVoice(scUrl, 4000, 0.07, this.superchargerFilter ?? this.engineBus)
+      : null;
 
     if (!idle && on.length === 0 && off.length === 0) return;
 
@@ -1448,6 +1560,7 @@ export class CarAudioEngine {
       on,
       off,
       limiter,
+      supercharger,
     };
   }
 
@@ -1557,6 +1670,7 @@ export class CarAudioEngine {
         ...this.voiceSet.on,
         ...this.voiceSet.off,
         ...(this.voiceSet.limiter ? [this.voiceSet.limiter] : []),
+        ...(this.voiceSet.supercharger ? [this.voiceSet.supercharger] : []),
       ];
       for (const v of all) {
         if (!v.dormant || v.lastGain > 0) {
@@ -1687,6 +1801,7 @@ export class CarAudioEngine {
         ...this.voiceSet.on,
         ...this.voiceSet.off,
         ...(this.voiceSet.limiter ? [this.voiceSet.limiter] : []),
+        ...(this.voiceSet.supercharger ? [this.voiceSet.supercharger] : []),
       ];
       for (const v of all) {
         if (!v.dormant || v.lastGain > 0) {
@@ -1951,6 +2066,7 @@ export class CarAudioEngine {
           for (const v of this.voiceSet.on) this.applyVoiceTarget(v, 0, 1, now);
           for (const v of this.voiceSet.off) this.applyVoiceTarget(v, 0, 1, now);
           this.applyVoiceTarget(this.voiceSet.limiter, 0, 1, now);
+          this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now);
         }
         if (this.engineLowpass) {
           this.engineLowpass.frequency.setTargetAtTime(isEv ? 5200 : 12000, now, 0.06);
@@ -2053,6 +2169,37 @@ export class CarAudioEngine {
           1.06,
         );
         this.applyVoiceTarget(this.voiceSet.limiter, limiterWeight, limRate, now, 0.02);
+      }
+    }
+
+    // Real-recorded twin-screw supercharger whine (tracks live RPM, boost/throttle, and scales aggression on engine/pulley upgrades)
+    if (this.voiceSet.supercharger) {
+      const scAgg = isEv ? 0 : this.getSuperchargerAggression();
+      if (scAgg <= 0) {
+        this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now, 0.03);
+      } else {
+        const rpmNorm = clampNumber(
+          (safeRpm - baseIdle * 0.95) / Math.max(1200, this.redlineRpm - baseIdle),
+          0,
+          1,
+        );
+        const pulleyPitchScale =
+          0.94 + clampNumber((scAgg - 0.85) * 0.20, 0, 0.30);
+        const scRate = clampNumber((0.36 + rpmNorm * 1.08) * pulleyPitchScale, 0.36, 1.85);
+        const boostDrive = clampNumber(
+          this.smoothedLoad * 0.78 + (loadInput > 0.06 ? 0.16 : 0),
+          0,
+          1,
+        );
+        const aggScale = 0.86 + (scAgg - 1.0) * 0.54;
+        const scGain = clampNumber(
+          (0.022 + Math.pow(rpmNorm, 0.70) * (0.14 + boostDrive * 0.44)) *
+            aggScale *
+            (sportMode ? 1.12 : 1.0),
+          0,
+          0.78,
+        );
+        this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, 0.022);
       }
     }
 
@@ -2573,6 +2720,9 @@ export class CarAudioEngine {
     this.engineExhDrive = null;
     this.engineLowpass = null;
     this.engineOutGain = null;
+    this.superchargerFilter = null;
+    this.superchargerPresence = null;
+    this.superchargerBusGain = null;
     this.startGain = null;
     this.masterVolume = null;
     this.eventsBus = null;

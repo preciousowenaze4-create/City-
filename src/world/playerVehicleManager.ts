@@ -4,7 +4,9 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
+  DEFAULT_STIFFNESS,
   DEFAULT_TRAVEL_M,
+  getFactorySuspensionDefaults,
   type EngineSwapId,
   type GarageVehicleSpec,
   type TyreCompound,
@@ -2248,15 +2250,6 @@ const EXTERIOR_FINISH_PRESETS: Record<
   'Alpine White': { hex: 0xf1f5f9, roughness: 0.16, metalness: 0.15, clearcoat: 0.92, clearcoatRoughness: 0.1 },
 };
 
-interface SharedCoiloverGeometries {
-  springGeo: THREE.TubeGeometry;
-  topCapGeo: THREE.CylinderGeometry;
-  damperTubeGeo: THREE.CylinderGeometry;
-  pistonRodGeo: THREE.CylinderGeometry;
-  clevisGeo: THREE.CylinderGeometry;
-}
-
-let sharedCoiloverGeos: SharedCoiloverGeometries | null = null;
 let sharedEmptyVinylTex: THREE.DataTexture | null = null;
 let sharedWhitePaintMap: THREE.DataTexture | null = null;
 
@@ -2268,29 +2261,6 @@ export function getWhitePaintMap(): THREE.DataTexture {
     sharedWhitePaintMap.needsUpdate = true;
   }
   return sharedWhitePaintMap;
-}
-
-function getSharedCoiloverGeometries(): SharedCoiloverGeometries {
-  if (!sharedCoiloverGeos) {
-    const pts: THREE.Vector3[] = [];
-    const turns = 6.5;
-    const steps = 64;
-    const radius = 0.044;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const ang = t * turns * Math.PI * 2;
-      pts.push(new THREE.Vector3(Math.cos(ang) * radius, t, Math.sin(ang) * radius));
-    }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    sharedCoiloverGeos = {
-      springGeo: new THREE.TubeGeometry(curve, 64, 0.0085, 7, false),
-      topCapGeo: new THREE.CylinderGeometry(0.062, 0.068, 0.024, 12),
-      damperTubeGeo: new THREE.CylinderGeometry(0.024, 0.024, 0.22, 10),
-      pistonRodGeo: new THREE.CylinderGeometry(0.013, 0.013, 0.22, 8),
-      clevisGeo: new THREE.CylinderGeometry(0.030, 0.034, 0.036, 10),
-    };
-  }
-  return sharedCoiloverGeos;
 }
 
 function getEmptyVinylAtlasTexture(): THREE.DataTexture {
@@ -2857,97 +2827,16 @@ export function createVehicleTuningController(params: {
     }
   };
 
-  // 2. Procedural 4-corner 3D coilover strut assemblies inside chassisGroup wheel arches (shared geometry)
-  const { springGeo, topCapGeo, damperTubeGeo, pistonRodGeo, clevisGeo } =
-    getSharedCoiloverGeometries();
-
-  const strutCapMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.35,
-    metalness: 0.78,
-  });
-  const strutChromeMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.14,
-    metalness: 0.94,
-  });
-  const strutSpringFrontMat = new THREE.MeshStandardMaterial({
-    color: 0x0ea5e9,
-    roughness: 0.26,
-    metalness: 0.68,
-  });
-  const strutSpringRearMat = new THREE.MeshStandardMaterial({
-    color: 0x0ea5e9,
-    roughness: 0.26,
-    metalness: 0.68,
-  });
-
-  interface StrutRig {
-    label: 'fl' | 'fr' | 'rl' | 'rr';
-    group: THREE.Group;
-    springMesh: THREE.Mesh;
-    damperMesh: THREE.Mesh;
-    pistonMesh: THREE.Mesh;
-    clevisMesh: THREE.Mesh;
-    topX: number;
-    topY: number;
-    topZ: number;
-    sideSign: number;
-  }
-
-  const struts: StrutRig[] = [];
-  const wheelKeys: Array<'fl' | 'fr' | 'rl' | 'rr'> = ['fl', 'fr', 'rl', 'rr'];
-  for (const key of wheelKeys) {
-    const unit = wheels[key];
-    if (!unit) continue;
-    const isFront = key === 'fl' || key === 'fr';
-    const sideSign = unit.basePos.x >= 0 ? 1 : -1;
-    const hubChassisY = unit.basePos.y - bottomOffsetY;
-    const topX = unit.basePos.x * 0.84;
-    const topY = hubChassisY + 0.42;
-    const topZ = unit.basePos.z;
-
-    const grp = new THREE.Group();
-    grp.name = `CoiloverStrut_${key}`;
-    grp.position.set(topX, topY, topZ);
-
-    const cap = new THREE.Mesh(topCapGeo, strutCapMat);
-    cap.position.set(0, -0.012, 0);
-    grp.add(cap);
-
-    const damperMesh = new THREE.Mesh(damperTubeGeo, strutCapMat);
-    damperMesh.position.set(0, -0.12, 0);
-    grp.add(damperMesh);
-
-    const pistonMesh = new THREE.Mesh(pistonRodGeo, strutChromeMat);
-    pistonMesh.position.set(0, -0.22, 0);
-    grp.add(pistonMesh);
-
-    const springMesh = new THREE.Mesh(
-      springGeo,
-      isFront ? strutSpringFrontMat : strutSpringRearMat,
-    );
-    springMesh.position.set(0, -0.03, 0);
-    grp.add(springMesh);
-
-    const clevisMesh = new THREE.Mesh(clevisGeo, strutCapMat);
-    clevisMesh.position.set(0, -0.32, 0);
-    grp.add(clevisMesh);
-
-    chassisGroup.add(grp);
-    struts.push({
-      label: key,
-      group: grp,
-      springMesh,
-      damperMesh,
-      pistonMesh,
-      clevisMesh,
-      topX,
-      topY,
-      topZ,
-      sideSign,
-    });
-  }
+  // 2. Real-life factory suspension baseline (no fake procedural cylinder struts inside wheel arches)
+  const factorySusp = params.vehicleSpec
+    ? getFactorySuspensionDefaults(params.vehicleSpec)
+    : null;
+  const factoryTravelFront = factorySusp?.travelFront ?? DEFAULT_TRAVEL_M;
+  const factoryTravelRear = factorySusp?.travelRear ?? DEFAULT_TRAVEL_M;
+  const factoryAvgTravel = (factoryTravelFront + factoryTravelRear) * 0.5;
+  const factoryTravelRake = factoryTravelRear - factoryTravelFront;
+  const factoryStiffFront = factorySusp?.stiffnessFront ?? DEFAULT_STIFFNESS;
+  const factoryStiffRear = factorySusp?.stiffnessRear ?? DEFAULT_STIFFNESS;
 
   // 2B. Real-time tri-planar vinyl decal projection (lazy 2D atlas allocated only when vinyls > 0)
   const isMobileEnv =
@@ -3336,6 +3225,7 @@ export function createVehicleTuningController(params: {
 
   const cornerMounts: CornerWheelMount[] = [];
   const rootOriginWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(root.matrixWorld);
+  const wheelKeys = ['fl', 'fr', 'rl', 'rr'] as const;
   for (const key of wheelKeys) {
     const unit = wheels[key];
     if (!unit) continue;
@@ -3404,19 +3294,7 @@ export function createVehicleTuningController(params: {
   let lastVinylSignature = '';
   let lastTireTextSignature = '';
   let lastCharApplied = 1;
-  const _softCol = new THREE.Color(0x06b6d4);
-  const _midCol = new THREE.Color(0x2563eb);
-  const _stiffCol = new THREE.Color(0xf59e0b);
   const _tmpCol = new THREE.Color();
-
-  const applyStiffnessColor = (mat: THREE.MeshStandardMaterial, stiffness: number) => {
-    const t = Math.max(0, Math.min(1, (stiffness - 15000) / (80000 - 15000)));
-    if (t < 0.5) {
-      mat.color.copy(_softCol).lerp(_midCol, t * 2);
-    } else {
-      mat.color.copy(_midCol).lerp(_stiffCol, (t - 0.5) * 2);
-    }
-  };
 
   const applyFinish = (finish: string, charFactor = 1, customHex = '') => {
     lastCharApplied = charFactor;
@@ -3545,48 +3423,8 @@ export function createVehicleTuningController(params: {
     applyPaintColorsOnly(finish, paintHex, windowHex, wheelHex, caliperHex);
   };
 
-  const updateStruts = (shockOffsets?: readonly number[]) => {
-    const upg = currentUpgrade;
-    const visible = upg ? upg.showSuspensionStruts : true;
-    const frontTravel = upg?.suspensionTravelFront ?? DEFAULT_TRAVEL_M;
-    const rearTravel = upg?.suspensionTravelRear ?? DEFAULT_TRAVEL_M;
-    const frontStiff = upg?.suspensionStiffnessFront ?? 40000;
-    const rearStiff = upg?.suspensionStiffnessRear ?? 40000;
-    const frontOffset = upg?.offsetFront ?? 0;
-    const rearOffset = upg?.offsetRear ?? 0;
-
-    applyStiffnessColor(strutSpringFrontMat, frontStiff);
-    applyStiffnessColor(strutSpringRearMat, rearStiff);
-
-    for (let i = 0; i < struts.length; i++) {
-      const s = struts[i];
-      s.group.visible = visible;
-      if (!visible) continue;
-
-      const isFront = s.label === 'fl' || s.label === 'fr';
-      const travel = isFront ? frontTravel : rearTravel;
-      const stiff = isFront ? frontStiff : rearStiff;
-      const offset = isFront ? frontOffset : rearOffset;
-      const shock = shockOffsets?.[i] ?? 0;
-
-      // Length tracks ride travel + live dynamic shock compression
-      const length = Math.max(
-        0.16,
-        Math.min(0.56, 0.34 + (travel - DEFAULT_TRAVEL_M) * 0.72 - shock * 0.85),
-      );
-      const springLen = Math.max(0.11, length - 0.06);
-      const coilScaleXZ = 0.88 + Math.max(0, Math.min(1, (stiff - 15000) / 65000)) * 0.28;
-
-      // Shift strut slightly toward wheel hub as offset pushes wheel out/in
-      s.group.position.x = s.topX + s.sideSign * offset * 0.55;
-      s.group.rotation.z = -s.sideSign * (0.09 + offset * 0.45);
-
-      s.springMesh.position.y = -0.028 - springLen;
-      s.springMesh.scale.set(coilScaleXZ, springLen, coilScaleXZ);
-      s.damperMesh.position.y = -0.11;
-      s.pistonMesh.position.y = -Math.max(0.14, length - 0.11);
-      s.clevisMesh.position.y = -length;
-    }
+  const updateStruts = (_shockOffsets?: readonly number[]) => {
+    // Fake procedural coilover strut cylinders removed; each vehicle uses its real-life suspension physics & GLB wheel well geometry.
   };
 
   const applyUpgrade = (upgrade: VehicleUpgradeConfig) => {
@@ -3774,7 +3612,7 @@ export function createVehicleTuningController(params: {
       if (!currentUpgrade) return 0;
       const avgTravel =
         (currentUpgrade.suspensionTravelFront + currentUpgrade.suspensionTravelRear) * 0.5;
-      return Math.max(-0.09, Math.min(0.11, (avgTravel - DEFAULT_TRAVEL_M) * 0.58));
+      return Math.max(-0.09, Math.min(0.11, (avgTravel - factoryAvgTravel) * 0.58));
     },
     getRakePitchOffset: () => {
       if (!currentUpgrade) return 0;
@@ -3782,7 +3620,7 @@ export function createVehicleTuningController(params: {
         -0.035,
         Math.min(
           0.035,
-          (currentUpgrade.suspensionTravelRear - currentUpgrade.suspensionTravelFront) * 0.10,
+          ((currentUpgrade.suspensionTravelRear - currentUpgrade.suspensionTravelFront) - factoryTravelRake) * 0.10,
         ),
       );
       const wheelSizeRake =
@@ -3798,7 +3636,12 @@ export function createVehicleTuningController(params: {
     getCornerTuning: (label) => {
       const isFront = label === 'fl' || label === 'fr';
       if (!currentUpgrade) {
-        return { camberDeg: 0, offsetM: 0, travelM: DEFAULT_TRAVEL_M, stiffness: 40000 };
+        return {
+          camberDeg: 0,
+          offsetM: 0,
+          travelM: isFront ? factoryTravelFront : factoryTravelRear,
+          stiffness: isFront ? factoryStiffFront : factoryStiffRear,
+        };
       }
       return {
         camberDeg: isFront ? currentUpgrade.camberFront : currentUpgrade.camberRear,
@@ -3833,10 +3676,6 @@ export function createVehicleTuningController(params: {
       for (const g of exhaustPipeGeos) g.dispose();
       for (const m of exhaustPipeMats) m.dispose();
       for (const t of exhaustPipeTexs) t.dispose();
-      strutCapMat.dispose();
-      strutChromeMat.dispose();
-      strutSpringFrontMat.dispose();
-      strutSpringRearMat.dispose();
       vinylTexture?.dispose();
       for (const g of bayGeos) g.dispose();
       for (const m of bayMats) m.dispose();

@@ -27,6 +27,7 @@ import {
   ENGINE_SOUND_PACKS,
   getCatalogVehicles,
   getEffectiveVehicleSpecs,
+  getFactorySuspensionDefaults,
   getGarageInventoryState,
   getOwnedVehicles,
   removeOwnedVehicle,
@@ -1586,7 +1587,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                       </div>
                     </div>
 
-                    {/* STEERING MAX ANGLE & STRUTS VISIBILITY */}
+                    {/* STEERING MAX ANGLE & REAL FACTORY SUSPENSION SPEC */}
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-2">
                       <div className="flex flex-1 min-w-[230px] items-center gap-2.5">
                         <span className="font-display text-[11px] sm:text-xs font-extrabold uppercase leading-tight">
@@ -1610,21 +1611,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateVehicleUpgrade(selectedOwnedCar.id, {
-                            showSuspensionStruts: !upg.showSuspensionStruts,
-                          })
-                        }
-                        className={`rounded-sm border px-3 py-1 font-display text-[11px] font-extrabold uppercase tracking-wider transition-colors ${
-                          upg.showSuspensionStruts
-                            ? 'border-[#38bdf8] bg-[#135b8d] text-white'
-                            : 'border-white/40 bg-white/10 text-white/80 hover:bg-white/20'
-                        }`}
-                      >
-                        STRUTS: {upg.showSuspensionStruts ? 'VISIBLE' : 'HIDDEN'}
-                      </button>
+                      <div className="rounded-sm border border-[#38bdf8]/40 bg-[#0d3b5c]/60 px-3 py-1 font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-sky-100">
+                        {getFactorySuspensionDefaults(selectedOwnedCar).specLabel}
+                      </div>
                     </div>
                   </div>
 

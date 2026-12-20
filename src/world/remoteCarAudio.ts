@@ -5,6 +5,7 @@ import type { RemotePlayerRecord } from './onlineMultiplayer';
 interface DecodedCarClips {
   idle: AudioBuffer | null;
   high: AudioBuffer | null;
+  supercharger: AudioBuffer | null;
 }
 
 interface RemoteVoice {
@@ -16,6 +17,8 @@ interface RemoteVoice {
   idleGain: GainNode;
   highSrc: AudioBufferSourceNode | null;
   highGain: GainNode;
+  scSrc: AudioBufferSourceNode | null;
+  scGain: GainNode | null;
   smoothRpm: number;
   smoothThr: number;
   disposed: boolean;
@@ -84,13 +87,16 @@ export class RemoteCarAudioEngine {
       const spec = findSpec(carId);
       const idleUrl = spec.physics?.audioClips?.idle ?? '';
       const highUrl = spec.physics?.audioClips?.onHigh || spec.physics?.audioClips?.onLow || '';
-      const task = Promise.all([this.fetchBuffer(idleUrl), this.fetchBuffer(highUrl)]).then(
-        ([idle, high]) => {
-          const pack: DecodedCarClips = { idle, high };
-          this.decodedClips.set(carId, pack);
-          return pack;
-        },
-      );
+      const scUrl = spec.physics?.audioClips?.supercharger ?? '';
+      const task = Promise.all([
+        this.fetchBuffer(idleUrl),
+        this.fetchBuffer(highUrl),
+        scUrl ? this.fetchBuffer(scUrl) : Promise.resolve(null),
+      ]).then(([idle, high, supercharger]) => {
+        const pack: DecodedCarClips = { idle, high, supercharger };
+        this.decodedClips.set(carId, pack);
+        return pack;
+      });
       this.clipCache.set(carId, task);
     }
     return null;
@@ -109,10 +115,17 @@ export class RemoteCarAudioEngine {
       // Already stopped
     }
     try {
+      voice.scSrc?.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
       voice.idleSrc?.disconnect();
       voice.highSrc?.disconnect();
+      voice.scSrc?.disconnect();
       voice.idleGain.disconnect();
       voice.highGain.disconnect();
+      voice.scGain?.disconnect();
       voice.panner?.disconnect();
       voice.masterGain.disconnect();
     } catch {
@@ -160,6 +173,23 @@ export class RemoteCarAudioEngine {
       highSrc.start();
     }
 
+    let scSrc: AudioBufferSourceNode | null = null;
+    let scGain: GainNode | null = null;
+    if (clips.supercharger) {
+      scGain = this.ctx.createGain();
+      scGain.gain.value = 0;
+      const scFilter = this.ctx.createBiquadFilter();
+      scFilter.type = 'highpass';
+      scFilter.frequency.value = 1200;
+      scSrc = this.ctx.createBufferSource();
+      scSrc.buffer = clips.supercharger;
+      scSrc.loop = true;
+      scSrc.connect(scFilter);
+      scFilter.connect(scGain);
+      scGain.connect(masterGain);
+      scSrc.start();
+    }
+
     return {
       playerId,
       carId,
@@ -169,6 +199,8 @@ export class RemoteCarAudioEngine {
       idleGain,
       highSrc,
       highGain,
+      scSrc,
+      scGain,
       smoothRpm: 900,
       smoothThr: 0,
       disposed: false,
@@ -291,6 +323,12 @@ export class RemoteCarAudioEngine {
       const idleMix = clamp(1 - highMix * 0.72, 0.12, 1);
       voice.idleGain.gain.setTargetAtTime(idleMix, now, 0.05);
       voice.highGain.gain.setTargetAtTime(highMix * 0.95, now, 0.05);
+
+      if (voice.scSrc && voice.scGain) {
+        voice.scSrc.playbackRate.setTargetAtTime(0.42 + rpmNorm * 1.02, now, 0.06);
+        const scMix = clamp(0.02 + Math.pow(rpmNorm, 0.75) * (0.14 + voice.smoothThr * 0.42), 0, 0.52);
+        voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
+      }
     }
   }
 

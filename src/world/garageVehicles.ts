@@ -872,11 +872,40 @@ export function getOtherUpgradeCatalogForVehicle(
   scannedExhaustCount?: number | null,
 ): OtherTuningItem[] {
   const tipCount = getVehicleExhaustTipCount(car, scannedExhaustCount);
+  const key = `${car.brand ?? ''} ${car.name ?? ''} ${car.modelUrl ?? ''}`.toLowerCase();
+  const isSuperchargedMuscle =
+    car.physics.engineProfile === 'dodge_demon_hemi_v8' ||
+    (/dodge|challenger|charger|hellcat|demon|redeye|trackhawk/.test(key) && !/viper/.test(key));
+
+  const mapTurboItem = (item: OtherTuningItem): OtherTuningItem => {
+    if (!isSuperchargedMuscle || item.category !== 'turbo') return item;
+    if (item.id === 'turbo_1') {
+      return {
+        ...item,
+        summaryLine: '+110 HP · 2.85" OVERDRIVE BLOWER PULLEY & STRONGER SC WHINE',
+      };
+    }
+    if (item.id === 'turbo_2') {
+      return {
+        ...item,
+        summaryLine: '+215 HP · HIGH-FLOW PORTED SNOUT & AGGRESSIVE SC SCREAM',
+      };
+    }
+    if (item.id === 'turbo_3') {
+      return {
+        ...item,
+        summaryLine: '+360 HP · BILLET RACE BLOWER & EXTREME SUPERCHARGER WHINE',
+      };
+    }
+    return item;
+  };
+
   if (tipCount <= 0) {
-    return OTHER_UPGRADE_CATALOG.filter((item) => item.category !== 'exhaust');
+    return OTHER_UPGRADE_CATALOG.filter((item) => item.category !== 'exhaust').map(mapTurboItem);
   }
   const layout = getExhaustLayoutLabel(tipCount);
-  return OTHER_UPGRADE_CATALOG.map((item) => {
+  return OTHER_UPGRADE_CATALOG.map((rawItem) => {
+    const item = mapTurboItem(rawItem);
     if (item.category !== 'exhaust') return item;
     if (item.id === 'exhaust_1') {
       return {
@@ -1040,11 +1069,14 @@ export interface EngineSoundPackMeta {
   clips: VehicleAudioClips;
 }
 
+export const DODGE_SUPERCHARGER_CLIP_URL = '/audio/vehicles/dodge_challenger_srt_demon/supercharger.wav';
+
 function makeClipSet(
   folder: string,
   stemRpms: VehicleAudioClips['stemRpms'],
   onRpms: readonly number[],
   offRpms: readonly number[],
+  superchargerUrl?: string,
 ): VehicleAudioClips {
   const base = `/audio/vehicles/${folder}`;
   return {
@@ -1056,6 +1088,7 @@ function makeClipSet(
     offHigh: `${base}/off_high.wav`,
     limiter: `${base}/limiter.wav`,
     pop: `${base}/pop.wav`,
+    ...(superchargerUrl ? { supercharger: superchargerUrl } : {}),
     onLoops: onRpms.map((rpm) => ({ rpm, url: `${base}/on_${rpm}.wav` })),
     offLoops: offRpms.map((rpm) => ({ rpm, url: `${base}/off_${rpm}.wav` })),
     stemRpms,
@@ -1142,7 +1175,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   dodge_demon_hemi_v8: {
     id: 'dodge_demon_hemi_v8',
     label: 'Dodge Challenger SRT Demon (6.2L SC HEMI V8)',
-    shortDesc: 'Balanced Aggressive 6.2L Cross-Plane V8 Roar & Crisp Ignition Bark',
+    shortDesc: 'Real 6.2L Supercharged HEMI V8 Roar & Twin-Screw Blower Whine',
     idleRpm: 680,
     redlineRpm: 6500,
     clips: makeClipSet(
@@ -1156,6 +1189,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       },
       [1500, 2100, 2900, 3800, 4800, 5800, 6600],
       [1600, 2400, 3400, 4600, 5800],
+      DODGE_SUPERCHARGER_CLIP_URL,
     ),
   },
   american_v8_muscle: {
@@ -2417,7 +2451,150 @@ export function removeOwnedVehicle(id: string): void {
   emit();
 }
 
+export interface FactorySuspensionSpec {
+  travelFront: number;
+  travelRear: number;
+  stiffnessFront: number;
+  stiffnessRear: number;
+  specLabel: string;
+}
+
+/**
+ * Real-life factory suspension setups per vehicle (replaces generic 0.22m / 40,000 N/m defaults).
+ * Travel is kept on 0.01m steps and stiffness on 1000 N/m steps to align cleanly with workshop sliders.
+ */
+export function getFactorySuspensionDefaults(
+  car: Pick<GarageVehicleSpec, 'id' | 'brand' | 'name' | 'modelUrl' | 'bodyType' | 'physics' | 'aspiration'>,
+): FactorySuspensionSpec {
+  const key = `${car.id ?? ''} ${car.brand ?? ''} ${car.name ?? ''} ${car.modelUrl ?? ''}`.toLowerCase();
+
+  // 2018 Dodge Challenger SRT Demon / Hellcat / Redeye — Bilstein Drag Adaptive Damping
+  // Factory-tuned with softer front springs for weight transfer on launch & firmer rear drag springs.
+  if (/challenger|charger|demon|hellcat|redeye|trackhawk/.test(key) && !/viper/.test(key)) {
+    return {
+      travelFront: 0.17,
+      travelRear: 0.15,
+      stiffnessFront: 30000,
+      stiffnessRear: 35000,
+      specLabel: 'BILSTEIN DRAG ADAPTIVE',
+    };
+  }
+
+  // BMW M2 CS / M Cars — Adaptive M Track Suspension
+  if (/\bbmw\b|m2|m3|m4|m5|m8/.test(key)) {
+    return {
+      travelFront: 0.13,
+      travelRear: 0.12,
+      stiffnessFront: 54000,
+      stiffnessRear: 49000,
+      specLabel: 'ADAPTIVE M TRACK',
+    };
+  }
+
+  // Honda Civic Type R (FD2 / FK8 / FL5) — Firm Factory Track Suspension
+  if (/honda|civic|type[_\s-]*r|fd2|fk8|fl5|s2000|integra/.test(key)) {
+    return {
+      travelFront: 0.12,
+      travelRear: 0.12,
+      stiffnessFront: 48000,
+      stiffnessRear: 44000,
+      specLabel: 'TYPE R FACTORY COILOVER',
+    };
+  }
+
+  // Offroad / Trucks / SUVs
+  if (car.bodyType === 'OFFROAD' || /offroad|truck|pickup|ford[\s_-]*f|ram[\s_-]|g63|urus/.test(key)) {
+    return {
+      travelFront: 0.23,
+      travelRear: 0.24,
+      stiffnessFront: 32000,
+      stiffnessRear: 36000,
+      specLabel: 'HEAVY-DUTY OFFROAD',
+    };
+  }
+
+  // Exotic Supercars & Track GT
+  if (
+    car.physics?.engineProfile === 'exotic_v10_supercar' ||
+    /ferrari|lamborghini|mclaren|porsche|gt3|gt2|viper|bugatti|koenigsegg|pagani/.test(key)
+  ) {
+    return {
+      travelFront: 0.11,
+      travelRear: 0.12,
+      stiffnessFront: 62000,
+      stiffnessRear: 66000,
+      specLabel: 'TRACK PUSHROD / AERO',
+    };
+  }
+
+  return {
+    travelFront: 0.14,
+    travelRear: 0.14,
+    stiffnessFront: 40000,
+    stiffnessRear: 40000,
+    specLabel: 'FACTORY SPORT',
+  };
+}
+
+export function computeSuperchargerAggression(opts: {
+  profile: EngineSoundProfile;
+  engineId?: EngineSwapId;
+  turboTier?: number;
+  ecuStage?: number;
+  aspiration?: string;
+}): number {
+  const engineId = opts.engineId ?? 'stock';
+  const turboTier = opts.turboTier ?? 0;
+  const ecuStage = opts.ecuStage ?? 0;
+
+  if (opts.profile === 'polestar_4_ev') return 0;
+
+  const isDemonProfile = opts.profile === 'dodge_demon_hemi_v8';
+  let base = 0;
+
+  if (isDemonProfile) {
+    if (
+      engineId === 'i4_20_turbo' ||
+      engineId === 'i6_25_twincam' ||
+      engineId === 'v10_52_exotic' ||
+      engineId === 'v12_60_twinturbo'
+    ) {
+      // Naturally aspirated 5.7/6.4 HEMI, NA Viper V10, or Billet Twin-Turbo drag swap
+      base = 0;
+    } else if (engineId === 'v6_30_twinturbo') {
+      // 6.2L Hellcat 2.4L Blower
+      base = 0.88;
+    } else if (engineId === 'v6_38_supercharged') {
+      // 6.2L Redeye 2.7L Blower
+      base = 1.06;
+    } else if (engineId === 'v8_50_hemi') {
+      // 6.2L Demon 840HP Crate
+      base = 1.22;
+    } else if (engineId === 'v8_40_biturbo') {
+      // 6.2L Demon 170 E85 1025HP 3.0L Blower
+      base = 1.42;
+    } else if (engineId === 'v10_50_racing') {
+      // 7.0L 426 Hellephant Supercharged Crate
+      base = 1.56;
+    } else {
+      // Stock 2018 Dodge Challenger SRT Demon 2.7L Supercharger
+      base = 1.0;
+    }
+  } else if (engineId === 'v6_38_supercharged' && opts.profile !== 'bmw_m2_cs_s58_i6') {
+    base = 0.90;
+  } else if (opts.aspiration && /supercharg|blower|blown/i.test(opts.aspiration)) {
+    base = 0.95;
+  }
+
+  if (base <= 0) return 0;
+
+  const pulleyBoost = turboTier * 0.18;
+  const ecuBoost = ecuStage >= 2 ? 0.14 : ecuStage === 1 ? 0.07 : 0;
+  return Math.min(2.15, Number((base + pulleyBoost + ecuBoost).toFixed(3)));
+}
+
 export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
+  const susp = getFactorySuspensionDefaults(car);
   return {
     engineId: 'stock',
     turboTier: 0,
@@ -2441,16 +2618,16 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
       return DEFAULT_GEAR_RATIOS[i];
     }),
     brakeForce: car.brakeForce ?? 1400,
-    suspensionTravelFront: DEFAULT_TRAVEL_M,
-    suspensionTravelRear: DEFAULT_TRAVEL_M,
-    suspensionStiffnessFront: DEFAULT_STIFFNESS,
-    suspensionStiffnessRear: DEFAULT_STIFFNESS,
+    suspensionTravelFront: susp.travelFront,
+    suspensionTravelRear: susp.travelRear,
+    suspensionStiffnessFront: susp.stiffnessFront,
+    suspensionStiffnessRear: susp.stiffnessRear,
     camberFront: 0,
     camberRear: 0,
     offsetFront: 0,
     offsetRear: 0,
     steeringMaxAngle: car.physics.maxSteerDeg ?? DEFAULT_STEER_DEG,
-    showSuspensionStruts: true,
+    showSuspensionStruts: false,
     cogLongitudinal: car.physics.weightDistributionFront ?? 0.52,
     cogHeight: 0.42,
     tyreCompound: car.tyreType ?? 'SPORT',
@@ -2484,6 +2661,19 @@ function isLegacyDefaultGearRatios(ratios: readonly number[]): boolean {
   return true;
 }
 
+function isLegacyGenericSuspension(saved: Partial<VehicleUpgradeConfig>): boolean {
+  return (
+    typeof saved.suspensionTravelFront === 'number' &&
+    typeof saved.suspensionTravelRear === 'number' &&
+    typeof saved.suspensionStiffnessFront === 'number' &&
+    typeof saved.suspensionStiffnessRear === 'number' &&
+    Math.abs(saved.suspensionTravelFront - DEFAULT_TRAVEL_M) < 0.002 &&
+    Math.abs(saved.suspensionTravelRear - DEFAULT_TRAVEL_M) < 0.002 &&
+    Math.abs(saved.suspensionStiffnessFront - DEFAULT_STIFFNESS) < 50 &&
+    Math.abs(saved.suspensionStiffnessRear - DEFAULT_STIFFNESS) < 50
+  );
+}
+
 export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeConfig {
   hydrateState();
   const defaults = createDefaultVehicleUpgradeConfig(car);
@@ -2500,6 +2690,7 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
     !(usingLegacyRatios && Math.abs(saved.finalDrive - LEGACY_DEFAULT_FINAL_DRIVE) < 0.005)
       ? clampNum(saved.finalDrive, 2.2, 6.5)
       : defaults.finalDrive;
+  const useFactorySusp = isLegacyGenericSuspension(saved);
   const savedVinyls = Array.isArray(saved.vinyls)
     ? saved.vinyls
         .filter((v): v is VehicleVinylLayer => Boolean(v && typeof v.id === 'string' && typeof v.shapeId === 'string'))
@@ -2510,6 +2701,18 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
   return {
     ...defaults,
     ...saved,
+    suspensionTravelFront: useFactorySusp
+      ? defaults.suspensionTravelFront
+      : safeNum(saved.suspensionTravelFront, defaults.suspensionTravelFront, 0.08, 0.38),
+    suspensionTravelRear: useFactorySusp
+      ? defaults.suspensionTravelRear
+      : safeNum(saved.suspensionTravelRear, defaults.suspensionTravelRear, 0.08, 0.38),
+    suspensionStiffnessFront: useFactorySusp
+      ? defaults.suspensionStiffnessFront
+      : safeNum(saved.suspensionStiffnessFront, defaults.suspensionStiffnessFront, 15000, 80000),
+    suspensionStiffnessRear: useFactorySusp
+      ? defaults.suspensionStiffnessRear
+      : safeNum(saved.suspensionStiffnessRear, defaults.suspensionStiffnessRear, 15000, 80000),
     finalDrive: savedFinalDrive,
     engineId:
       typeof saved.engineId === 'string' &&
@@ -2555,10 +2758,7 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
         ? saved.tireTextColorHex.toUpperCase()
         : '#FFFFFF',
     tireTextSize: safeNum(saved.tireTextSize, 1.0, 0.65, 1.35),
-    showSuspensionStruts:
-      typeof saved.showSuspensionStruts === 'boolean'
-        ? saved.showSuspensionStruts
-        : defaults.showSuspensionStruts,
+    showSuspensionStruts: false,
   };
 }
 
@@ -2623,8 +2823,10 @@ export function getEffectiveVehicleSpecs(
     clampNum((car.physics.zeroToHundredSec || carReal.zeroToHundredSec) / Math.pow(powerRatio, 0.32), 1.6, 8.5).toFixed(1),
   );
 
+  const factorySusp = getFactorySuspensionDefaults(car);
+  const factoryAvgTravel = (factorySusp.travelFront + factorySusp.travelRear) * 0.5;
   const avgTravelDelta =
-    ((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5 - DEFAULT_TRAVEL_M);
+    ((upg.suspensionTravelFront + upg.suspensionTravelRear) * 0.5 - factoryAvgTravel);
   const dragCoeff = Number(
     clampNum((car.dragCoeff ?? 0.34) + avgTravelDelta * 0.08, 0.28, 0.42).toFixed(4),
   );
@@ -2703,18 +2905,29 @@ export function getEffectiveVehicleSpecs(
     0.72,
   );
 
+  const baseAspiration = swapMeta ? swapMeta.aspiration : (car.aspiration ?? carReal.aspiration);
+  const superchargerAggression = computeSuperchargerAggression({
+    profile: swapMeta ? swapMeta.soundProfile : car.physics.engineProfile,
+    engineId: upg.engineId,
+    turboTier: upg.turboTier,
+    ecuStage: upg.ecuStage,
+    aspiration: baseAspiration,
+  });
+
   const aspiration =
-    upg.turboTier === 3
-      ? 'TRIPLE TURBO'
-      : upg.turboTier === 2
-        ? 'TWIN TURBO'
-        : upg.turboTier === 1
-          ? 'TURBOCHARGED'
-          : swapMeta
-            ? swapMeta.aspiration
-            : upg.engineStage >= 2
-              ? 'HIGH BOOST TURBO'
-              : (car.aspiration ?? carReal.aspiration);
+    superchargerAggression > 0 && upg.turboTier > 0
+      ? `STAGE ${upg.turboTier} SUPERCHARGER`
+      : upg.turboTier === 3
+        ? 'TRIPLE TURBO'
+        : upg.turboTier === 2
+          ? 'TWIN TURBO'
+          : upg.turboTier === 1
+            ? 'TURBOCHARGED'
+            : swapMeta
+              ? swapMeta.aspiration
+              : upg.engineStage >= 2
+                ? 'HIGH BOOST TURBO'
+                : (car.aspiration ?? carReal.aspiration);
 
   const engineSoundProfile: EngineSoundProfile = car.physics.engineProfile;
 
@@ -2800,6 +3013,7 @@ export function getEffectiveVehicleSpecs(
     engineSoundProfile,
     swapSoundProfile,
     swapAudioClips,
+    superchargerAggression,
     effectiveEngineLayout,
     effectiveEngineCoverHex,
     effectiveEngineAccentHex,

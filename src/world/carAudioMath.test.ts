@@ -114,9 +114,17 @@ test('All 7 vehicle real-recording WAV packs exist, are 44.1kHz PCM, have seamle
       clips.offLow,
       clips.offHigh,
       ...(clips.limiter ? [clips.limiter] : []),
+      ...(clips.supercharger ? [clips.supercharger] : []),
       ...clips.onLoops.map((l) => l.url),
       ...clips.offLoops.map((l) => l.url),
     ];
+
+    if (profile === 'dodge_demon_hemi_v8') {
+      assert.ok(
+        clips.supercharger && clips.supercharger.includes('/dodge_challenger_srt_demon/'),
+        `${profile} must expose real Dodge supercharger.wav clip`,
+      );
+    }
 
     for (const url of loopUrls) {
       const { sr, samples } = readWav(url);

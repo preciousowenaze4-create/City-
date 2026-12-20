@@ -29,6 +29,7 @@ export interface VehicleAudioClips {
   offHigh: string;
   limiter?: string;
   pop?: string;
+  supercharger?: string;
   onLoops?: readonly EngineRpmLoopClip[];
   offLoops?: readonly EngineRpmLoopClip[];
   stemRpms?: {
