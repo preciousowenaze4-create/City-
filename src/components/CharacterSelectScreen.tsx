@@ -1,29 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
-  Compass,
   Eye,
   EyeOff,
   Loader2,
   Play,
-  Shirt,
+  RefreshCw,
   SlidersHorizontal,
-  Sparkles,
-  Star,
-  Sun,
-  Zap,
 } from 'lucide-react';
 import {
   mountCharacterRoomScene,
   type CharacterRoomHandle,
+  type LineupStatusInfo,
 } from '../world/characterRoomScene';
 import {
-  DRIVER_AVATAR_PRESETS,
+  formatPedLabel,
   getDriverProfile,
   setDriverProfile,
   subscribeDriverProfile,
-  type DriverAvatarPreset,
 } from '../world/driverAvatars';
+import { type PedLineupMode } from '../world/pedAssetLibrary';
 import { playUiClickSound } from '../world/gameSettings';
 import {
   clearOAuthError,
@@ -38,7 +34,6 @@ import {
 
 export type CharacterScreenMode = 'select' | 'auth';
 export type AuthTab = 'signin' | 'signup';
-type GenderFilter = 'all' | 'male' | 'female';
 
 interface CharacterSelectScreenProps {
   initialMode?: CharacterScreenMode;
@@ -50,23 +45,11 @@ interface CharacterSelectScreenProps {
   onCancel?: () => void;
 }
 
-function PresetBadgeIcon({ icon }: { icon: DriverAvatarPreset['icon'] }) {
-  const cls = 'h-2.5 w-2.5 tall-sm:h-3 tall-sm:w-3 text-[#18181b]';
-  switch (icon) {
-    case 'shirt':
-      return <Shirt className={cls} strokeWidth={2.4} />;
-    case 'sparkles':
-      return <Sparkles className={cls} strokeWidth={2.4} />;
-    case 'compass':
-      return <Compass className={cls} strokeWidth={2.4} />;
-    case 'sun':
-      return <Sun className={cls} strokeWidth={2.4} />;
-    case 'zap':
-      return <Zap className={cls} strokeWidth={2.4} />;
-    case 'star':
-      return <Star className={cls} strokeWidth={2.4} />;
-  }
-}
+const MODE_OPTIONS: ReadonlyArray<{ id: PedLineupMode; label: string }> = [
+  { id: 'mixed', label: 'Mixed (3W/3S)' },
+  { id: 'walk', label: 'Walk' },
+  { id: 'stand', label: 'Stand / Idle' },
+];
 
 export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   initialMode = 'select',
@@ -86,12 +69,19 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   });
 
   const [selectedAvatarId, setSelectedAvatarId] = useState(() => getDriverProfile().avatarId);
-  const [loadingAvatarId, setLoadingAvatarId] = useState<string | null>(null);
+  const [lineupMode, setLineupMode] = useState<PedLineupMode>('mixed');
+  const [lineupStatus, setLineupStatus] = useState<LineupStatusInfo>({
+    slots: [],
+    missingRequested: [],
+    usingBinaryClips: false,
+    baseUrl: '',
+    loading: true,
+    error: null,
+  });
   const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
   const [mode, setMode] = useState<CharacterScreenMode>(initialMode);
   const [authTab, setAuthTab] = useState<AuthTab>(initialAuthTab);
   const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [genderFilter, setGenderFilter] = useState<GenderFilter>('all');
   const [nameDraft, setNameDraft] = useState(() => getDriverProfile().displayName);
 
   const [email, setEmail] = useState('');
@@ -154,7 +144,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     const host = canvasHostRef.current;
     if (!host) return;
     const handle = mountCharacterRoomScene(host, getDriverProfile().avatarId, {
-      onLoadingChange: setLoadingAvatarId,
+      onLineupChange: setLineupStatus,
     });
     roomRef.current = handle;
     return () => {
@@ -167,7 +157,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     roomRef.current?.setDimmed(mode === 'auth');
   }, [mode]);
 
-  // Keep the auth overlay sized exactly to the visible viewport above mobile keyboards (especially iOS landscape)
   useEffect(() => {
     if (mode !== 'auth') return;
     const el = authOverlayRef.current;
@@ -209,11 +198,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     }, 180);
   }, []);
 
-  const visiblePresets = useMemo(() => {
-    if (genderFilter === 'all') return DRIVER_AVATAR_PRESETS;
-    return DRIVER_AVATAR_PRESETS.filter((p) => p.gender === genderFilter);
-  }, [genderFilter]);
-
   const commitSelection = () => {
     const trimmed = nameDraft.trim().slice(0, 28);
     setDriverProfile({
@@ -222,11 +206,21 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     });
   };
 
-  const handleSelectPreset = (presetId: string) => {
+  const handleSelectSlot = (pedId: string) => {
     playUiClickSound();
-    setSelectedAvatarId(presetId);
-    roomRef.current?.setAvatarId(presetId);
-    roomRef.current?.resetYaw();
+    setSelectedAvatarId(pedId);
+    roomRef.current?.setAvatarId(pedId);
+  };
+
+  const handleSetMode = (nextMode: PedLineupMode) => {
+    playUiClickSound();
+    setLineupMode(nextMode);
+    roomRef.current?.setMode(nextMode);
+  };
+
+  const handleSwapMales = () => {
+    playUiClickSound();
+    roomRef.current?.swapMales();
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -240,7 +234,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     if (!ds.active || ds.pointerId !== e.pointerId) return;
     const dx = e.clientX - ds.lastX;
     ds.lastX = e.clientX;
-    roomRef.current?.addDragYaw(dx * 0.011);
+    roomRef.current?.addDragYaw(dx * 0.009);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -393,8 +387,8 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     'select-text h-9 short:h-8 tall-sm:h-10 w-full rounded-[3px] border border-white/80 bg-black/60 px-2.5 short:px-2.5 text-[13px] short:text-xs tall-sm:text-sm text-white placeholder:text-white/55 outline-none focus:border-[#f5d90a] disabled:opacity-60';
 
   return (
-    <div className="fixed inset-0 z-30 overflow-hidden bg-[#16110d] font-sans">
-      {/* Live 3D loft dressing room (drag horizontally to rotate character) */}
+    <div className="fixed inset-0 z-30 overflow-hidden bg-[#d8dde5] font-sans">
+      {/* Full-viewport 3D studio with 6-person real ped lineup (3 men / 3 women) */}
       <div
         ref={canvasHostRef}
         onPointerDown={handlePointerDown}
@@ -410,78 +404,51 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
       {mode === 'select' ? (
         <>
-          {/* Left vertical PRESETS rail — expands by safe-area-inset-left so iPhone landscape Dynamic Island never squishes cards */}
-          <aside
-            aria-label="Character presets"
-            className="absolute inset-y-0 left-0 z-10 flex w-[calc(92px+env(safe-area-inset-left))] short:w-[calc(82px+env(safe-area-inset-left))] tall-sm:w-[calc(116px+env(safe-area-inset-left))] flex-col border-r border-white/25 bg-black/56 pl-[max(0.5rem,env(safe-area-inset-left))] pr-2 pt-2 short:pt-1.5 pb-2 short:pb-1.5 select-none"
-          >
-            <div className="shrink-0 border-b border-white/45 pb-1 text-center">
-              <span className="font-display text-[11px] short:text-[10px] tall-sm:text-xs font-semibold uppercase tracking-[0.12em] text-white/95">
-                PRESETS
-              </span>
+          {/* Compact top-left studio label */}
+          <div className="pointer-events-none absolute top-2.5 short:top-2 left-[max(0.75rem,env(safe-area-inset-left))] z-10 select-none">
+            <div className="border-l-[3px] border-[#f5c400] bg-black/72 px-2.5 py-1 text-white">
+              <div className="font-display text-[11px] short:text-[10px] font-bold uppercase tracking-[0.12em]">
+                6-Person Lineup
+              </div>
+              <div className="text-[10px] short:text-[9px] text-white/75">
+                3 Men · 3 Women · Drag to rotate
+              </div>
             </div>
+            {lineupStatus.loading && (
+              <div className="mt-1 inline-flex items-center gap-1.5 bg-black/70 px-2 py-0.5 text-[10px] text-white/90">
+                <Loader2 className="h-3 w-3 animate-spin text-[#f5c400]" />
+                <span>Loading models...</span>
+              </div>
+            )}
+            {lineupStatus.error && (
+              <div className="mt-1 max-w-[260px] border border-red-400/50 bg-red-950/85 px-2 py-1 text-[10px] text-red-100">
+                {lineupStatus.error}
+              </div>
+            )}
+            {!lineupStatus.loading && lineupStatus.missingRequested.length > 0 && (
+              <div className="mt-1 max-w-[290px] bg-black/68 px-2 py-1 text-[9px] leading-snug text-white/80">
+                Skipped missing in index.json: {lineupStatus.missingRequested.join(', ')}
+              </div>
+            )}
+          </div>
 
-            <div className="mt-1.5 flex-1 overflow-y-auto overscroll-contain touch-pan-y space-y-1.5 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {visiblePresets.map((preset) => {
-                const active = preset.id === selectedAvatarId;
-                const isLoading = loadingAvatarId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handleSelectPreset(preset.id)}
-                    aria-pressed={active}
-                    className={`group relative block w-full aspect-[1/0.88] overflow-hidden bg-[#27201a] text-left transition-transform active:scale-[0.97] ${
-                      active
-                        ? 'border-2 border-[#f5d90a] shadow-[0_0_10px_rgba(245,217,10,0.38)]'
-                        : 'border border-white/45 hover:border-white/85'
-                    }`}
-                  >
-                    <img
-                      src={preset.thumbnailUrl}
-                      alt={preset.label}
-                      draggable={false}
-                      className="h-full w-full object-cover object-[50%_14%] scale-125"
-                    />
-                    {isLoading && (
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/55">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f5d90a]" />
-                      </span>
-                    )}
-                    <span className="absolute top-0 right-0 flex h-[14px] w-[16px] tall-sm:h-[17px] tall-sm:w-[20px] items-center justify-center bg-[#f1f2f4]/95 shadow-sm">
-                      <PresetBadgeIcon icon={preset.icon} />
-                    </span>
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/72 to-transparent px-1 pt-2.5 pb-0.5 text-center">
-                      <span className="block truncate font-display text-[8px] tall-sm:text-[10px] font-bold uppercase tracking-wider text-white">
-                        {preset.label}
-                      </span>
-                    </div>
-                    {active && (
-                      <span className="absolute inset-x-0 bottom-0 h-[3px] bg-[#f5d90a]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
-
-          {/* Top-right Log in button — shown ONLY for guests (never show Log out here; Log out lives in Settings) */}
+          {/* Top-right Log in button — shown ONLY for guests */}
           {!isSignedIn && (
             <div className="absolute top-2.5 short:top-2 right-[max(0.75rem,env(safe-area-inset-right))] z-10 flex items-center gap-1.5 select-none">
               <button
                 type="button"
                 onClick={handleOpenAuth}
-                className="flex h-8 short:h-7 tall-sm:h-10 min-w-[84px] short:min-w-[74px] tall-sm:min-w-[116px] items-center justify-center bg-[#f5d90a] px-3.5 short:px-3 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98]"
+                className="flex h-8 short:h-7 tall-sm:h-9 min-w-[80px] items-center justify-center bg-[#f5d90a] px-3.5 font-display text-xs short:text-[11px] font-bold text-[#0c0c0e] shadow-md transition-colors hover:bg-[#ffe424] active:scale-[0.98]"
               >
                 Log in
               </button>
             </div>
           )}
 
-          {/* Bottom-center Customize drawer + button */}
-          <div className="pointer-events-none absolute left-[calc(100px+env(safe-area-inset-left))] short:left-[calc(90px+env(safe-area-inset-left))] tall-sm:left-0 right-[calc(108px+env(safe-area-inset-right))] short:right-[calc(100px+env(safe-area-inset-right))] tall-sm:right-0 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center">
+          {/* Compact bottom lineup dock (keeps all 6 people clear from head to toe) */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.6rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center gap-1.5 px-[max(0.6rem,env(safe-area-inset-left))] pr-[max(0.6rem,env(safe-area-inset-right))]">
             {customizeOpen && (
-              <div className="pointer-events-auto mb-2 w-full max-w-[232px] short:max-w-[220px] tall-sm:max-w-[270px] max-h-[65vh] overflow-y-auto border border-white/25 bg-[#12100e]/95 p-2.5 short:p-2 text-white shadow-2xl">
+              <div className="pointer-events-auto w-full max-w-[248px] border border-white/25 bg-[#12100e]/95 p-2.5 text-white shadow-2xl">
                 <label className="block text-[9px] font-bold uppercase tracking-[0.14em] text-white/70">
                   Driver Name
                 </label>
@@ -492,35 +459,11 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   onChange={(e) => setNameDraft(e.target.value)}
                   onFocus={handleInputFocus}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      setCustomizeOpen(false);
-                    }
+                    if (e.key === 'Enter') setCustomizeOpen(false);
                   }}
                   placeholder="Enter driver name"
                   className="select-text mt-1 h-8 short:h-7 w-full border border-white/40 bg-black/65 px-2 text-xs text-white outline-none focus:border-[#f5d90a]"
                 />
-                <div className="mt-2 flex items-center justify-between gap-1">
-                  {(['all', 'male', 'female'] as const).map((g) => {
-                    const selected = genderFilter === g;
-                    return (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => {
-                          playUiClickSound();
-                          setGenderFilter(g);
-                        }}
-                        className={`flex-1 h-7 short:h-6 text-[10px] font-bold uppercase tracking-wider transition-colors ${
-                          selected
-                            ? 'bg-[#f5d90a] text-[#0c0c0e]'
-                            : 'border border-white/25 bg-black/50 text-white/80 hover:text-white'
-                        }`}
-                      >
-                        {g === 'all' ? 'All (6)' : g === 'male' ? 'Men' : 'Women'}
-                      </button>
-                    );
-                  })}
-                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -534,38 +477,98 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                playUiClickSound();
-                setCustomizeOpen((v) => !v);
-              }}
-              className="pointer-events-auto flex h-8 short:h-7 tall-sm:h-10 tall-sm:min-w-[152px] items-center justify-center gap-1.5 bg-black/72 px-3 short:px-2.5 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-semibold text-white transition-colors hover:bg-black/86 active:scale-[0.98]"
-            >
-              <SlidersHorizontal className="h-3 w-3 tall-sm:h-4 tall-sm:w-4 text-white" strokeWidth={2.2} />
-              <span>Customize</span>
-            </button>
-          </div>
+            {/* 6 clickable real slots (3 men left, 3 women right) */}
+            {lineupStatus.slots.length > 0 && (
+              <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {lineupStatus.slots.map((slot) => {
+                  const active = slot.id === selectedAvatarId;
+                  return (
+                    <button
+                      key={`${slot.slotIndex}_${slot.id}`}
+                      type="button"
+                      onClick={() => handleSelectSlot(slot.id)}
+                      aria-pressed={active}
+                      className={`shrink-0 border px-2 py-1 text-left transition-colors ${
+                        active
+                          ? 'border-[#f5d90a] bg-black/88 text-white'
+                          : 'border-white/25 bg-black/68 text-white/80 hover:border-white/60 hover:text-white'
+                      }`}
+                    >
+                      <div className="font-display text-[9px] font-bold uppercase tracking-wider leading-tight">
+                        {formatPedLabel(slot.id)}
+                      </div>
+                      <div className="text-[8px] uppercase tracking-wider text-white/65">
+                        {slot.g === 'm' ? 'Male' : 'Female'} · {slot.state === 'walk' ? 'Walk' : 'Stand'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-          {/* Bottom-right Continue (first-time guest only) or Done (when manually changing driver) */}
-          <div className="absolute right-[max(0.65rem,env(safe-area-inset-right))] bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-20 select-none">
-            <button
-              type="button"
-              onClick={handleContinueClick}
-              className="flex h-8 short:h-7 tall-sm:h-10 tall-sm:min-w-[132px] items-center justify-center gap-1.5 border-b-[3px] border-[#f5d90a] bg-black/78 px-3 short:px-2.5 tall-sm:px-5 font-display text-xs short:text-[11px] tall-sm:text-sm font-semibold text-white transition-colors hover:bg-black/92 active:scale-[0.98]"
-            >
-              {openedManually || isSignedIn ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[#f5d90a]" strokeWidth={2.8} />
-                  <span>Done</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 tall-sm:h-3.5 tall-sm:w-3.5 fill-white text-white" />
-                  <span>Continue</span>
-                </>
-              )}
-            </button>
+            {/* Primary controls row: Mode toggles, Swap Males, Customize, Continue/Done */}
+            <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5">
+              <div className="flex items-center border border-white/25 bg-black/78">
+                {MODE_OPTIONS.map((opt) => {
+                  const active = lineupMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSetMode(opt.id)}
+                      aria-pressed={active}
+                      className={`h-8 short:h-7 px-2.5 short:px-2 font-display text-[10px] short:text-[9px] font-bold uppercase tracking-wider transition-colors ${
+                        active
+                          ? 'bg-[#f5d90a] text-[#0c0c0e]'
+                          : 'text-white/80 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                disabled={lineupStatus.loading}
+                onClick={handleSwapMales}
+                className="flex h-8 short:h-7 items-center gap-1.5 border border-white/30 bg-black/78 px-2.5 font-display text-[10px] short:text-[9px] font-bold uppercase tracking-wider text-white transition-colors hover:border-[#f5d90a] hover:text-[#f5d90a] disabled:opacity-50"
+              >
+                <RefreshCw className="h-3 w-3" strokeWidth={2.3} />
+                <span>Swap Males</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playUiClickSound();
+                  setCustomizeOpen((v) => !v);
+                }}
+                className="flex h-8 short:h-7 items-center gap-1.5 border border-white/25 bg-black/78 px-2.5 font-display text-[10px] short:text-[9px] font-semibold uppercase tracking-wider text-white transition-colors hover:bg-black/92"
+              >
+                <SlidersHorizontal className="h-3 w-3" strokeWidth={2.2} />
+                <span>Customize</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleContinueClick}
+                className="flex h-8 short:h-7 min-w-[98px] items-center justify-center gap-1.5 border-b-[3px] border-[#f5d90a] bg-black/84 px-3.5 font-display text-[11px] short:text-[10px] font-bold uppercase tracking-wider text-white transition-colors hover:bg-black/95"
+              >
+                {openedManually || isSignedIn ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#f5d90a]" strokeWidth={2.8} />
+                    <span>Done</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 fill-white text-white" />
+                    <span>Continue</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </>
       ) : (
@@ -574,7 +577,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           ref={authOverlayRef}
           className="fixed inset-x-0 top-0 z-20 flex h-full flex-col overflow-hidden bg-black/58"
         >
-          {/* Single compact header bar: BACK on left, SIGN IN / SIGN UP tabs centered on short landscape */}
           <header className="relative flex shrink-0 items-center justify-between px-3 py-2 short:py-1.5 tall-sm:px-5 tall-sm:py-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] select-none">
             <button
               type="button"
@@ -628,7 +630,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             <span className="w-12" aria-hidden="true" />
           </header>
 
-          {/* Scrollable content area using my-auto (never justify-center on a scroll container) */}
           {authLoadingText ? (
             <div className="flex flex-1 flex-col items-center justify-center pb-8 select-none">
               <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/78 px-6 py-6 short:py-4">
@@ -649,239 +650,235 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
               </div>
             </div>
           ) : (
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y">
-            <form
-              onSubmit={handleSubmitAuth}
-              className="flex min-h-full w-full flex-col items-center pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-            >
-              <div className="my-auto flex w-full flex-col items-center py-1 short:py-0.5">
-                {/* Tab bar above yellow band on portrait/desktop (moved into header on short landscape) */}
-                <div className="flex short:hidden w-full items-center justify-center gap-7 bg-black/45 py-1.5 mb-2 select-none">
-                  <button
-                    type="button"
-                    disabled={anyBusy}
-                    onClick={() => handleSwitchTab('signin')}
-                    className={`font-display text-xs tall-sm:text-sm font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
-                      authTab === 'signin'
-                        ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
-                        : 'text-white/65 hover:text-white'
-                    }`}
-                  >
-                    SIGN IN
-                  </button>
-                  <button
-                    type="button"
-                    disabled={anyBusy}
-                    onClick={() => handleSwitchTab('signup')}
-                    className={`font-display text-xs tall-sm:text-sm font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
-                      authTab === 'signup'
-                        ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
-                        : 'text-white/65 hover:text-white'
-                    }`}
-                  >
-                    SIGN UP
-                  </button>
-                </div>
-
-                {/* Full-width dark band bounded by crisp thin yellow horizontal lines */}
-                <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/72 px-4 py-3.5 short:py-2 tall-sm:py-5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
-                  <div className="mx-auto w-full max-w-[320px] short:max-w-[460px] space-y-2 short:space-y-1.5">
-                    {authSession.ready && !authSession.configured && (
-                      <div className="border border-amber-400/50 bg-amber-950/65 px-2.5 py-1.5 text-[11px] short:text-[10px] leading-snug text-amber-100">
-                        Cloud sign-in is not connected yet. Save{' '}
-                        <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_URL</span>{' '}
-                        and{' '}
-                        <span className="font-mono font-semibold text-[#f5d90a]">
-                          SUPABASE_ANON_KEY
-                        </span>{' '}
-                        in Vercel and redeploy, or tap BACK to play offline.
-                      </div>
-                    )}
-
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y">
+              <form
+                onSubmit={handleSubmitAuth}
+                className="flex min-h-full w-full flex-col items-center pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+              >
+                <div className="my-auto flex w-full flex-col items-center py-1 short:py-0.5">
+                  <div className="flex short:hidden w-full items-center justify-center gap-7 bg-black/45 py-1.5 mb-2 select-none">
                     <button
                       type="button"
-                      disabled={anyBusy || !authSession.configured}
-                      onClick={handleGoogleSignIn}
-                      className="flex h-9 short:h-8 tall-sm:h-10 w-full items-center justify-center gap-2 rounded-[3px] bg-white px-3 text-xs tall-sm:text-sm font-bold text-[#111827] shadow-md transition-colors hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-55"
+                      disabled={anyBusy}
+                      onClick={() => handleSwitchTab('signin')}
+                      className={`font-display text-xs tall-sm:text-sm font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
+                        authTab === 'signin'
+                          ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
+                          : 'text-white/65 hover:text-white'
+                      }`}
                     >
-                      {googleBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#111827]" />
-                      ) : (
-                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 tall-sm:h-4 tall-sm:w-4 shrink-0" aria-hidden="true">
-                          <path
-                            fill="#4285F4"
-                            d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.65z"
-                          />
-                          <path
-                            fill="#34A853"
-                            d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3a7.17 7.17 0 0 1-10.69-3.77H1.4v3.09A12 12 0 0 0 12 24z"
-                          />
-                          <path
-                            fill="#FBBC05"
-                            d="M5.39 14.32A7.2 7.2 0 0 1 5 12c0-.81.14-1.6.39-2.32V6.59H1.4A12 12 0 0 0 0 12c0 1.94.46 3.77 1.4 5.41l3.99-3.09z"
-                          />
-                          <path
-                            fill="#EA4335"
-                            d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.59l3.99 3.09A7.16 7.16 0 0 1 12 4.77z"
-                          />
-                        </svg>
-                      )}
-                      <span>Continue with Google</span>
+                      SIGN IN
                     </button>
+                    <button
+                      type="button"
+                      disabled={anyBusy}
+                      onClick={() => handleSwitchTab('signup')}
+                      className={`font-display text-xs tall-sm:text-sm font-bold uppercase tracking-[0.14em] pb-0.5 transition-colors ${
+                        authTab === 'signup'
+                          ? 'text-[#f5d90a] border-b-2 border-[#f5d90a]'
+                          : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      SIGN UP
+                    </button>
+                  </div>
 
-                    {googleOAuthUrl && googleOAuthUrl.startsWith('https://') && (
-                      <a
-                        href={googleOAuthUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex h-8 w-full items-center justify-center rounded-[3px] border border-[#f5d90a] bg-[#f5d90a]/15 px-3 font-display text-[11px] font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
+                  <div className="w-full border-y-[1.5px] border-[#f5d90a] bg-black/72 px-4 py-3.5 short:py-2 tall-sm:py-5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+                    <div className="mx-auto w-full max-w-[320px] short:max-w-[460px] space-y-2 short:space-y-1.5">
+                      {authSession.ready && !authSession.configured && (
+                        <div className="border border-amber-400/50 bg-amber-950/65 px-2.5 py-1.5 text-[11px] short:text-[10px] leading-snug text-amber-100">
+                          Cloud sign-in is not connected yet. Save{' '}
+                          <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_URL</span>{' '}
+                          and{' '}
+                          <span className="font-mono font-semibold text-[#f5d90a]">
+                            SUPABASE_ANON_KEY
+                          </span>{' '}
+                          in Vercel and redeploy, or tap BACK to play offline.
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={anyBusy || !authSession.configured}
+                        onClick={handleGoogleSignIn}
+                        className="flex h-9 short:h-8 tall-sm:h-10 w-full items-center justify-center gap-2 rounded-[3px] bg-white px-3 text-xs tall-sm:text-sm font-bold text-[#111827] shadow-md transition-colors hover:bg-neutral-100 active:scale-[0.99] disabled:opacity-55"
                       >
-                        Open Google Sign-In
-                      </a>
-                    )}
+                        {googleBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#111827]" />
+                        ) : (
+                          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 tall-sm:h-4 tall-sm:w-4 shrink-0" aria-hidden="true">
+                            <path
+                              fill="#4285F4"
+                              d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.65z"
+                            />
+                            <path
+                              fill="#34A853"
+                              d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3a7.17 7.17 0 0 1-10.69-3.77H1.4v3.09A12 12 0 0 0 12 24z"
+                            />
+                            <path
+                              fill="#FBBC05"
+                              d="M5.39 14.32A7.2 7.2 0 0 1 5 12c0-.81.14-1.6.39-2.32V6.59H1.4A12 12 0 0 0 0 12c0 1.94.46 3.77 1.4 5.41l3.99-3.09z"
+                            />
+                            <path
+                              fill="#EA4335"
+                              d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.59l3.99 3.09A7.16 7.16 0 0 1 12 4.77z"
+                            />
+                          </svg>
+                        )}
+                        <span>Continue with Google</span>
+                      </button>
 
-                    <div className="flex items-center gap-2.5 select-none">
-                      <span className="h-px flex-1 bg-white/25" />
-                      <span className="font-display text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
-                        OR
-                      </span>
-                      <span className="h-px flex-1 bg-white/25" />
-                    </div>
+                      {googleOAuthUrl && googleOAuthUrl.startsWith('https://') && (
+                        <a
+                          href={googleOAuthUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-8 w-full items-center justify-center rounded-[3px] border border-[#f5d90a] bg-[#f5d90a]/15 px-3 font-display text-[11px] font-bold uppercase tracking-wider text-[#f5d90a] hover:bg-[#f5d90a]/25"
+                        >
+                          Open Google Sign-In
+                        </a>
+                      )}
 
-                    {/* Responsive field grid: single column in portrait/desktop, 2-column compact in landscape */}
-                    <div className="grid grid-cols-1 short:grid-cols-2 gap-2 short:gap-1.5">
-                      <input
-                        type="email"
-                        inputMode="email"
-                        autoComplete="email"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        enterKeyHint="next"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        onFocus={handleInputFocus}
-                        placeholder="Email"
-                        disabled={anyBusy}
-                        className={`${inputBaseClass} ${authTab === 'signup' ? 'short:col-span-2' : ''}`}
-                      />
+                      <div className="flex items-center gap-2.5 select-none">
+                        <span className="h-px flex-1 bg-white/25" />
+                        <span className="font-display text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
+                          OR
+                        </span>
+                        <span className="h-px flex-1 bg-white/25" />
+                      </div>
 
-                      <div className="relative">
+                      <div className="grid grid-cols-1 short:grid-cols-2 gap-2 short:gap-1.5">
                         <input
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
+                          type="email"
+                          inputMode="email"
+                          autoComplete="email"
                           autoCapitalize="none"
                           autoCorrect="off"
                           spellCheck={false}
-                          enterKeyHint={authTab === 'signup' ? 'next' : 'done'}
+                          enterKeyHint="next"
                           required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
                           onFocus={handleInputFocus}
-                          placeholder="Password"
+                          placeholder="Email"
                           disabled={anyBusy}
-                          className={`${inputBaseClass} pr-8`}
+                          className={`${inputBaseClass} ${authTab === 'signup' ? 'short:col-span-2' : ''}`}
                         />
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-white/65 hover:text-white"
-                        >
-                          {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
 
-                      {authTab === 'signup' && (
                         <div className="relative">
                           <input
-                            type={showConfirm ? 'text' : 'password'}
-                            autoComplete="new-password"
+                            type={showPassword ? 'text' : 'password'}
+                            autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
                             autoCapitalize="none"
                             autoCorrect="off"
                             spellCheck={false}
-                            enterKeyHint="done"
+                            enterKeyHint={authTab === 'signup' ? 'next' : 'done'}
                             required
-                            value={confirmPassword}
-                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
                             onFocus={handleInputFocus}
-                            placeholder="Confirm Password"
+                            placeholder="Password"
                             disabled={anyBusy}
                             className={`${inputBaseClass} pr-8`}
                           />
                           <button
                             type="button"
                             tabIndex={-1}
-                            onClick={() => setShowConfirm((v) => !v)}
-                            aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
                             className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-white/65 hover:text-white"
                           >
-                            {showConfirm ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+
+                        {authTab === 'signup' && (
+                          <div className="relative">
+                            <input
+                              type={showConfirm ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
+                              enterKeyHint="done"
+                              required
+                              value={confirmPassword}
+                              onChange={(e) => setConfirmPassword(e.target.value)}
+                              onFocus={handleInputFocus}
+                              placeholder="Confirm Password"
+                              disabled={anyBusy}
+                              className={`${inputBaseClass} pr-8`}
+                            />
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              onClick={() => setShowConfirm((v) => !v)}
+                              aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-white/65 hover:text-white"
+                            >
+                              {showConfirm ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {authTab === 'signin' && (
+                        <div className="text-center short:text-right">
+                          <button
+                            type="button"
+                            disabled={anyBusy || !authSession.configured}
+                            onClick={handleForgotPassword}
+                            className="font-display text-[10px] font-bold uppercase tracking-[0.12em] text-white/90 hover:text-[#f5d90a] disabled:opacity-45"
+                          >
+                            FORGOT YOUR PASSWORD?
                           </button>
                         </div>
                       )}
-                    </div>
 
-                    {authTab === 'signin' && (
-                      <div className="text-center short:text-right">
-                        <button
-                          type="button"
-                          disabled={anyBusy || !authSession.configured}
-                          onClick={handleForgotPassword}
-                          className="font-display text-[10px] font-bold uppercase tracking-[0.12em] text-white/90 hover:text-[#f5d90a] disabled:opacity-45"
+                      {errorMsg && (
+                        <p
+                          role="alert"
+                          className="border border-red-400/55 bg-red-950/75 px-2.5 py-1.5 text-center text-[11px] short:text-[10px] font-medium leading-snug text-red-100"
                         >
-                          FORGOT YOUR PASSWORD?
-                        </button>
-                      </div>
-                    )}
+                          {errorMsg}
+                        </p>
+                      )}
 
-                    {errorMsg && (
-                      <p
-                        role="alert"
-                        className="border border-red-400/55 bg-red-950/75 px-2.5 py-1.5 text-center text-[11px] short:text-[10px] font-medium leading-snug text-red-100"
-                      >
-                        {errorMsg}
-                      </p>
-                    )}
+                      {infoMsg && (
+                        <p
+                          role="status"
+                          className="border border-emerald-400/55 bg-emerald-950/75 px-2.5 py-1.5 text-center text-[11px] short:text-[10px] font-medium leading-snug text-emerald-100"
+                        >
+                          {infoMsg}
+                        </p>
+                      )}
+                    </div>
+                  </div>
 
-                    {infoMsg && (
-                      <p
-                        role="status"
-                        className="border border-emerald-400/55 bg-emerald-950/75 px-2.5 py-1.5 text-center text-[11px] short:text-[10px] font-medium leading-snug text-emerald-100"
-                      >
-                        {infoMsg}
-                      </p>
-                    )}
+                  <div className="mt-3 short:mt-2 flex flex-col short:flex-row items-center justify-center gap-2 short:gap-4 px-4 select-none">
+                    <button
+                      type="submit"
+                      disabled={anyBusy || !authSession.configured}
+                      className="flex h-9 short:h-8 tall-sm:h-10 min-w-[148px] short:min-w-[128px] items-center justify-center gap-1.5 bg-[#f5d90a] px-6 font-display text-xs tall-sm:text-sm font-bold text-[#0c0c0e] shadow-lg transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-55"
+                    >
+                      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{authTab === 'signup' ? 'Sign up' : 'Log in'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={anyBusy}
+                      onClick={() => handleSwitchTab(authTab === 'signin' ? 'signup' : 'signin')}
+                      className="text-[11px] font-medium text-white/85 hover:text-[#f5d90a] disabled:opacity-50"
+                    >
+                      {authTab === 'signin'
+                        ? "Don't have an account? Sign up"
+                        : 'Already have an account? Sign in'}
+                    </button>
                   </div>
                 </div>
-
-                {/* Primary yellow CTA below bottom yellow line — compact row on landscape */}
-                <div className="mt-3 short:mt-2 flex flex-col short:flex-row items-center justify-center gap-2 short:gap-4 px-4 select-none">
-                  <button
-                    type="submit"
-                    disabled={anyBusy || !authSession.configured}
-                    className="flex h-9 short:h-8 tall-sm:h-10 min-w-[148px] short:min-w-[128px] items-center justify-center gap-1.5 bg-[#f5d90a] px-6 font-display text-xs tall-sm:text-sm font-bold text-[#0c0c0e] shadow-lg transition-colors hover:bg-[#ffe424] active:scale-[0.98] disabled:opacity-55"
-                  >
-                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{authTab === 'signup' ? 'Sign up' : 'Log in'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={anyBusy}
-                    onClick={() => handleSwitchTab(authTab === 'signin' ? 'signup' : 'signin')}
-                    className="text-[11px] font-medium text-white/85 hover:text-[#f5d90a] disabled:opacity-50"
-                  >
-                    {authTab === 'signin'
-                      ? "Don't have an account? Sign up"
-                      : 'Already have an account? Sign in'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
+              </form>
+            </div>
           )}
         </div>
       )}

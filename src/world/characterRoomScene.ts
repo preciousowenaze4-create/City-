@@ -1,16 +1,40 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import {
-  DRIVER_AVATAR_PRESETS,
-  createAvatarRigController,
-  getAvatarPresetById,
-  loadAvatarGltfCached,
-  type AvatarRigController,
-} from './driverAvatars';
+  applyPedLod0AndMaterial,
+  createPedAnimator,
+  loadPedClipsBinary,
+  loadPedGltfCached,
+  loadPedIndex,
+  loadPedMaterialCached,
+  resolveSixPersonLineup,
+  type PedAnimator,
+  type PedClipsMeta,
+  type PedGender,
+  type PedLineupMode,
+} from './pedAssetLibrary';
+
+export interface LineupSlotInfo {
+  id: string;
+  g: PedGender;
+  slotIndex: number;
+  state: 'walk' | 'stand';
+}
+
+export interface LineupStatusInfo {
+  slots: LineupSlotInfo[];
+  missingRequested: string[];
+  usingBinaryClips: boolean;
+  baseUrl: string;
+  loading: boolean;
+  error: string | null;
+}
 
 export interface CharacterRoomHandle {
   setAvatarId: (avatarId: string) => void;
+  setMode: (mode: PedLineupMode) => void;
+  swapMales: () => void;
   setDimmed: (dimmed: boolean) => void;
   addDragYaw: (deltaRad: number) => void;
   resetYaw: () => void;
@@ -20,6 +44,7 @@ export interface CharacterRoomHandle {
 
 export interface CharacterRoomOptions {
   onLoadingChange?: (loadingAvatarId: string | null) => void;
+  onLineupChange?: (info: LineupStatusInfo) => void;
 }
 
 function detectSoftwareGl(): boolean {
@@ -36,179 +61,6 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-function seededRandom(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-function createBrickTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRandom(4109);
-
-  ctx.fillStyle = '#241a15';
-  ctx.fillRect(0, 0, size, size);
-
-  const rows = 12;
-  const cols = 6;
-  const brickH = size / rows;
-  const brickW = size / cols;
-  const mortar = 2;
-
-  const palette = [
-    [102, 52, 38],
-    [88, 44, 33],
-    [116, 61, 43],
-    [72, 38, 29],
-    [56, 33, 27],
-    [126, 68, 48],
-    [94, 49, 36],
-  ];
-
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (brickW * 0.5);
-    for (let c = -1; c <= cols; c++) {
-      const base = palette[Math.floor(rand() * palette.length)];
-      const jitter = (rand() - 0.5) * 18;
-      const cr = Math.max(24, Math.min(165, Math.round(base[0] + jitter)));
-      const cg = Math.max(16, Math.min(115, Math.round(base[1] + jitter * 0.6)));
-      const cb = Math.max(12, Math.min(95, Math.round(base[2] + jitter * 0.5)));
-
-      const x = c * brickW + offset + mortar * 0.5;
-      const y = r * brickH + mortar * 0.5;
-      const w = brickW - mortar;
-      const h = brickH - mortar;
-
-      ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
-      ctx.fillRect(x, y, w, h);
-
-      ctx.fillStyle = 'rgba(255,215,180,0.06)';
-      ctx.fillRect(x, y, w, 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      ctx.fillRect(x, y + h - 3, w, 3);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2.4, 2.2);
-  return tex;
-}
-
-function createWoodPlankTexture(opts: {
-  vertical: boolean;
-  seed: number;
-  baseRgb: [number, number, number];
-  planks: number;
-  repeatX: number;
-  repeatY: number;
-}): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRandom(opts.seed);
-  const [br, bg, bb] = opts.baseRgb;
-
-  const plankSpan = size / opts.planks;
-  for (let i = 0; i < opts.planks; i++) {
-    const shift = (rand() - 0.5) * 26;
-    const r = Math.max(18, Math.min(235, Math.round(br + shift)));
-    const g = Math.max(14, Math.min(200, Math.round(bg + shift * 0.8)));
-    const b = Math.max(10, Math.min(165, Math.round(bb + shift * 0.6)));
-    ctx.fillStyle = `rgb(${r},${g},${b})`;
-    if (opts.vertical) {
-      ctx.fillRect(i * plankSpan, 0, plankSpan, size);
-    } else {
-      ctx.fillRect(0, i * plankSpan, size, plankSpan);
-    }
-
-    for (let s = 0; s < 8; s++) {
-      const alpha = 0.03 + rand() * 0.06;
-      ctx.fillStyle = rand() > 0.45 ? `rgba(28,14,4,${alpha})` : `rgba(255,220,170,${alpha * 0.55})`;
-      const pos = i * plankSpan + rand() * plankSpan;
-      const thick = 0.8 + rand() * 1.8;
-      if (opts.vertical) {
-        ctx.fillRect(pos, 0, thick, size);
-      } else {
-        ctx.fillRect(0, pos, size, thick);
-      }
-    }
-
-    ctx.fillStyle = 'rgba(20,10,4,0.42)';
-    if (opts.vertical) {
-      ctx.fillRect(i * plankSpan, 0, 1.5, size);
-    } else {
-      ctx.fillRect(0, i * plankSpan, size, 1.5);
-      const jointX = (i * 89 + Math.floor(rand() * 48)) % size;
-      ctx.fillRect(jointX, i * plankSpan, 1.5, plankSpan);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(opts.repeatX, opts.repeatY);
-  return tex;
-}
-
-function createNebulaArtTexture(): THREE.CanvasTexture {
-  const w = 256;
-  const h = 160;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  const rand = seededRandom(8821);
-
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#070812');
-  bg.addColorStop(0.5, '#100c1a');
-  bg.addColorStop(1, '#06070f');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  const clouds: Array<[number, number, number, string]> = [
-    [84, 66, 69, 'rgba(186,88,62,0.55)'],
-    [74, 59, 46, 'rgba(240,152,104,0.55)'],
-    [96, 76, 54, 'rgba(128,74,142,0.48)'],
-    [83, 67, 24, 'rgba(255,214,176,0.68)'],
-    [196, 99, 36, 'rgba(130,118,176,0.42)'],
-    [197, 99, 14, 'rgba(232,206,245,0.62)'],
-  ];
-  for (const [cx, cy, rad, color] of clouds) {
-    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, rad);
-    g.addColorStop(0, color);
-    g.addColorStop(0.55, color.replace(/0\.\d+\)$/, '0.18)'));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  for (let i = 0; i < 90; i++) {
-    ctx.fillStyle = `rgba(255,250,245,${0.35 + rand() * 0.65})`;
-    ctx.beginPath();
-    ctx.arc(rand() * w, rand() * h, 0.4 + rand() * 0.9, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 function createContactShadowTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -216,14 +68,66 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const g = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(0,0,0,0.58)');
-  g.addColorStop(0.45, 'rgba(0,0,0,0.28)');
-  g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(0, 'rgba(18, 20, 26, 0.38)');
+  g.addColorStop(0.5, 'rgba(18, 20, 26, 0.14)');
+  g.addColorStop(1, 'rgba(18, 20, 26, 0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function createCycloramaBackdropTexture(): THREE.CanvasTexture {
+  const w = 64;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#c8ced8');
+  grad.addColorStop(0.45, '#dde2ea');
+  grad.addColorStop(0.76, '#e6eaf0');
+  grad.addColorStop(1.0, '#d0d6df');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+interface SlotPlacement {
+  x: number;
+  z: number;
+  yawOffset: number;
+}
+
+// 3 men left, 3 women right, slight studio arc facing the camera
+const LINEUP_SLOTS: readonly SlotPlacement[] = [
+  { x: -2.28, z: 0.24, yawOffset: 0.16 },
+  { x: -1.38, z: 0.06, yawOffset: 0.08 },
+  { x: -0.50, z: -0.06, yawOffset: 0.02 },
+  { x: 0.50, z: -0.06, yawOffset: -0.02 },
+  { x: 1.38, z: 0.06, yawOffset: -0.08 },
+  { x: 2.28, z: 0.24, yawOffset: -0.16 },
+];
+
+function slotAnimState(mode: PedLineupMode, slotIndex: number): 'walk' | 'stand' {
+  if (mode === 'walk') return 'walk';
+  if (mode === 'stand') return 'stand';
+  // Mixed (3 Walk / 3 Stand): alternating across men & women
+  return slotIndex % 2 === 0 ? 'walk' : 'stand';
+}
+
+interface MountedSlotEntry {
+  slotIndex: number;
+  id: string;
+  g: PedGender;
+  wrapper: THREE.Group;
+  modelRoot: THREE.Object3D;
+  animator: PedAnimator;
+  shadowDisc: THREE.Mesh;
 }
 
 export function mountCharacterRoomScene(
@@ -242,7 +146,7 @@ export function mountCharacterRoomScene(
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 0.94;
   renderer.shadowMap.enabled = useShadows;
   if (useShadows) {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -252,9 +156,11 @@ export function mountCharacterRoomScene(
   renderer.domElement.style.height = '100%';
   container.appendChild(renderer.domElement);
 
-  const maxAniso = isSoftwareGl || isMobile ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x16110d);
+  // Explicit rule: disable fog completely for crisp studio identity checks
+  scene.fog = null;
+  const backdropTex = createCycloramaBackdropTexture();
+  scene.background = backdropTex;
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new RoomEnvironment();
@@ -262,413 +168,312 @@ export function mountCharacterRoomScene(
   envScene.dispose();
   scene.environment = envTarget.texture;
 
-  const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 35);
+  const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 40);
 
-  const disposables: Array<{ dispose: () => void }> = [];
+  const disposables: Array<{ dispose: () => void }> = [backdropTex];
   const track = <T extends { dispose: () => void }>(item: T): T => {
     disposables.push(item);
     return item;
   };
 
-  // Lightweight procedural loft materials (256px textures for fast startup & crisp framing)
-  const brickTex = track(createBrickTexture());
-  brickTex.anisotropy = maxAniso;
-  const oakTex = track(
-    createWoodPlankTexture({
-      vertical: true,
-      seed: 1207,
-      baseRgb: [164, 108, 58],
-      planks: 14,
-      repeatX: 2.2,
-      repeatY: 1.0,
-    }),
-  );
-  oakTex.anisotropy = maxAniso;
-  const floorTex = track(
-    createWoodPlankTexture({
-      vertical: false,
-      seed: 3391,
-      baseRgb: [108, 72, 44],
-      planks: 10,
-      repeatX: 3.0,
-      repeatY: 3.0,
-    }),
-  );
-  floorTex.anisotropy = maxAniso;
-  const artTex = track(createNebulaArtTexture());
-  artTex.anisotropy = maxAniso;
-  const shadowTex = track(createContactShadowTexture());
-
-  const brickMat = track(
-    new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.25 }),
-  );
-  const oakMat = track(
-    new THREE.MeshStandardMaterial({ map: oakTex, roughness: 0.72, metalness: 0.02, envMapIntensity: 0.35 }),
-  );
+  // Seamless studio cyclorama floor & subtle grid markings for grounded scale
   const floorMat = track(
-    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.56, metalness: 0.04, envMapIntensity: 0.42 }),
+    new THREE.MeshStandardMaterial({
+      color: 0xd8dde5,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.35,
+    }),
   );
-  const darkWoodMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x3a2314, roughness: 0.74, metalness: 0.04, envMapIntensity: 0.3 }),
-  );
-  const blackMetalMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.42, metalness: 0.65, envMapIntensity: 0.55 }),
-  );
-  const ledStripMat = track(new THREE.MeshBasicMaterial({ color: 0xfff4d4 }));
-
-  const bayHalfW = 1.68;
-  const backZ = -1.72;
-  const wallH = 3.5;
-
-  const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(11, 10)), floorMat);
+  const floor = new THREE.Mesh(track(new THREE.CircleGeometry(14, 48)), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = useShadows;
   scene.add(floor);
 
-  const ceiling = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(11, 10)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1e1813, roughness: 0.95 })),
+  const floorArcMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xadb6c4,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    }),
   );
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.y = wallH;
-  scene.add(ceiling);
+  const floorArc = new THREE.Mesh(track(new THREE.RingGeometry(3.15, 3.18, 64)), floorArcMat);
+  floorArc.rotation.x = -Math.PI / 2;
+  floorArc.position.y = 0.002;
+  scene.add(floorArc);
 
-  const backWall = new THREE.Mesh(track(new THREE.PlaneGeometry(bayHalfW * 2 + 0.1, wallH)), brickMat);
-  backWall.position.set(0, wallH * 0.5, backZ);
-  backWall.receiveShadow = useShadows;
-  scene.add(backWall);
-
-  const sideWallDepth = 3.6;
-  const sideWallGeo = track(new THREE.BoxGeometry(0.12, wallH, sideWallDepth));
-  const leftWoodWall = new THREE.Mesh(sideWallGeo, oakMat);
-  leftWoodWall.position.set(-bayHalfW - 0.04, wallH * 0.5, backZ + sideWallDepth * 0.5);
-  leftWoodWall.receiveShadow = useShadows;
-  scene.add(leftWoodWall);
-
-  const rightWoodWall = new THREE.Mesh(sideWallGeo, oakMat);
-  rightWoodWall.position.set(bayHalfW + 0.04, wallH * 0.5, backZ + sideWallDepth * 0.5);
-  rightWoodWall.receiveShadow = useShadows;
-  scene.add(rightWoodWall);
-
-  const outerBrickGeo = track(new THREE.PlaneGeometry(3.2, wallH));
-  const rightOuterBrick = new THREE.Mesh(outerBrickGeo, brickMat);
-  rightOuterBrick.position.set(bayHalfW + 1.65, wallH * 0.5, backZ + sideWallDepth - 0.02);
-  scene.add(rightOuterBrick);
-
-  const leftOuterBrick = new THREE.Mesh(outerBrickGeo, brickMat);
-  leftOuterBrick.position.set(-bayHalfW - 1.65, wallH * 0.5, backZ + sideWallDepth - 0.02);
-  scene.add(leftOuterBrick);
-
-  const ledGeo = track(new THREE.BoxGeometry(0.032, wallH, 0.032));
-  const leftLed = new THREE.Mesh(ledGeo, ledStripMat);
-  leftLed.position.set(-bayHalfW + 0.02, wallH * 0.5, backZ + 0.02);
-  scene.add(leftLed);
-
-  const rightLed = new THREE.Mesh(ledGeo, ledStripMat);
-  rightLed.position.set(bayHalfW - 0.02, wallH * 0.5, backZ + 0.02);
-  scene.add(rightLed);
-
-  const artFrame = new THREE.Mesh(track(new THREE.BoxGeometry(1.56, 0.96, 0.04)), blackMetalMat);
-  artFrame.position.set(-0.22, 2.28, backZ + 0.03);
-  scene.add(artFrame);
-
-  const artCanvas = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(1.48, 0.88)),
-    track(new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.48, metalness: 0.05 })),
-  );
-  artCanvas.position.set(-0.22, 2.28, backZ + 0.052);
-  scene.add(artCanvas);
-
-  const mirrorFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.54, 1.56, 0.04)), blackMetalMat);
-  mirrorFrame.position.set(0.24, 0.78, backZ + 0.04);
-  scene.add(mirrorFrame);
-  const mirrorFace = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(0.50, 1.52)),
+  const dividerLine = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(0.018, 1.5)),
     track(
-      new THREE.MeshStandardMaterial({
-        color: 0xe9e6df,
-        roughness: 0.22,
-        metalness: 0.12,
-        envMapIntensity: 0.65,
+      new THREE.MeshBasicMaterial({
+        color: 0x9aa4b5,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
       }),
     ),
   );
-  mirrorFace.position.set(0.24, 0.78, backZ + 0.062);
-  scene.add(mirrorFace);
+  dividerLine.rotation.x = -Math.PI / 2;
+  dividerLine.position.set(0, 0.003, 0.05);
+  scene.add(dividerLine);
 
-  const shelfGeo = track(new THREE.BoxGeometry(0.28, 0.045, 2.2));
-  for (const sy of [0.68, 1.24, 1.78]) {
-    const shelf = new THREE.Mesh(shelfGeo, darkWoodMat);
-    shelf.position.set(-bayHalfW + 0.16, sy, -0.35);
-    scene.add(shelf);
-  }
-  const bookMats = [0x2c423f, 0x3b2f2f, 0x222731, 0x4b3b2c].map((c) =>
-    track(new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 })),
+  // Clean floor selection ring under active player avatar (never tints character materials)
+  const selectionRingGeo = track(new THREE.RingGeometry(0.32, 0.365, 48));
+  const selectionRingMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xf5c400,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
   );
-  const bookSpecs: Array<[number, number, number, number, number, number]> = [
-    [0.72, 0.28, 0.18, 0.04, 0.28, 0],
-    [0.76, 0.25, 0.16, 0.036, 0.24, 1],
-    [1.28, -0.52, 0.19, 0.038, 0.28, 2],
-    [1.38, 0.42, 0.15, 0.22, 0.05, 3],
-    [1.38, 0.49, 0.15, 0.20, 0.045, 0],
-  ];
-  for (const [by, bz, bw, bh, bd, ci] of bookSpecs) {
-    const book = new THREE.Mesh(track(new THREE.BoxGeometry(bw, bh, bd)), bookMats[ci]);
-    book.position.set(-bayHalfW + 0.16, by, bz);
-    scene.add(book);
-  }
+  const selectionRing = new THREE.Mesh(selectionRingGeo, selectionRingMat);
+  selectionRing.rotation.x = -Math.PI / 2;
+  selectionRing.position.y = 0.006;
+  selectionRing.visible = false;
+  scene.add(selectionRing);
 
-  // Right wall clothing rack
-  const rack = new THREE.Group();
-  rack.position.set(bayHalfW - 0.36, 0, -0.38);
-  rack.rotation.y = -Math.PI / 2;
-  scene.add(rack);
+  // Balanced neutral studio lighting (key + fill + cool rim + hemisphere)
+  const hemiLight = new THREE.HemisphereLight(0xf6f8fc, 0x9ea6b4, isMobile ? 1.05 : 0.92);
+  scene.add(hemiLight);
 
-  const rackW = 1.48;
-  const rackH = 1.44;
-  const cornerR = 0.09;
-  const tubeR = 0.022;
-
-  const postGeo = track(new THREE.CylinderGeometry(tubeR, tubeR, rackH - cornerR, 8));
-  const leftPost = new THREE.Mesh(postGeo, blackMetalMat);
-  leftPost.position.set(-rackW * 0.5, (rackH - cornerR) * 0.5 + 0.04, 0);
-  rack.add(leftPost);
-  const rightPost = new THREE.Mesh(postGeo, blackMetalMat);
-  rightPost.position.set(rackW * 0.5, (rackH - cornerR) * 0.5 + 0.04, 0);
-  rack.add(rightPost);
-
-  const topBar = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(tubeR, tubeR, rackW - cornerR * 2, 8)),
-    blackMetalMat,
-  );
-  topBar.rotation.z = Math.PI / 2;
-  topBar.position.set(0, rackH + 0.04, 0);
-  rack.add(topBar);
-
-  const elbowGeo = track(new THREE.TorusGeometry(cornerR, tubeR, 8, 10, Math.PI / 2));
-  const elbowR = new THREE.Mesh(elbowGeo, blackMetalMat);
-  elbowR.position.set(rackW * 0.5 - cornerR, rackH - cornerR + 0.04, 0);
-  rack.add(elbowR);
-  const elbowL = new THREE.Mesh(elbowGeo, blackMetalMat);
-  elbowL.rotation.z = Math.PI / 2;
-  elbowL.position.set(-rackW * 0.5 + cornerR, rackH - cornerR + 0.04, 0);
-  rack.add(elbowL);
-
-  const bottomBar = new THREE.Mesh(
-    track(new THREE.BoxGeometry(rackW + 0.08, 0.045, 0.24)),
-    blackMetalMat,
-  );
-  bottomBar.position.set(0, 0.06, 0);
-  rack.add(bottomBar);
-
-  const footGeo = track(new THREE.BoxGeometry(0.055, 0.08, 0.42));
-  const footL = new THREE.Mesh(footGeo, blackMetalMat);
-  footL.position.set(-rackW * 0.5 - 0.02, 0.04, 0);
-  rack.add(footL);
-  const footR = new THREE.Mesh(footGeo, blackMetalMat);
-  footR.position.set(rackW * 0.5 + 0.02, 0.04, 0);
-  rack.add(footR);
-
-  const hangerArmGeo = track(new THREE.BoxGeometry(0.22, 0.018, 0.014));
-  const hangerHookGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.06, 6));
-  for (const hx of [-0.46, -0.17, 0.16, 0.48]) {
-    const hook = new THREE.Mesh(hangerHookGeo, blackMetalMat);
-    hook.position.set(hx, rackH + 0.01, 0);
-    rack.add(hook);
-    const armL = new THREE.Mesh(hangerArmGeo, blackMetalMat);
-    armL.position.set(hx - 0.08, rackH - 0.045, 0);
-    armL.rotation.z = 0.42;
-    rack.add(armL);
-    const armR = new THREE.Mesh(hangerArmGeo, blackMetalMat);
-    armR.position.set(hx + 0.08, rackH - 0.045, 0);
-    armR.rotation.z = -0.42;
-    rack.add(armR);
-  }
-
-  const garmentSpecs: Array<[number, number, number, number, number, number]> = [
-    [-0.46, rackH - 0.34, 0.14, 0.48, 0.08, 0x2f4356],
-    [-0.17, rackH - 0.42, 0.25, 0.72, 0.10, 0x555b63],
-    [0.16, rackH - 0.43, 0.26, 0.74, 0.11, 0x1d2530],
-  ];
-  for (const [gx, gy, gw, gh, gd, color] of garmentSpecs) {
-    const gMat = track(
-      new THREE.MeshStandardMaterial({ color, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.3 }),
-    );
-    const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(gw, gh, gd)), gMat);
-    mesh.position.set(gx, gy, 0);
-    rack.add(mesh);
-  }
-
-  const boxBottom = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.46, 0.12, 0.28)),
-    track(new THREE.MeshStandardMaterial({ color: 0x3f4e3d, roughness: 0.82 })),
-  );
-  boxBottom.position.set(0.10, 0.145, 0);
-  rack.add(boxBottom);
-
-  const boxTop = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.42, 0.10, 0.26)),
-    track(new THREE.MeshStandardMaterial({ color: 0x767a80, roughness: 0.78 })),
-  );
-  boxTop.position.set(0.08, 0.255, 0);
-  boxTop.rotation.y = 0.06;
-  rack.add(boxTop);
-
-  // Soft contact shadow directly under character's feet (fast & looks clean without mobile shadow maps)
-  const contactShadow = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(1.18, 1.18)),
-    track(new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })),
-  );
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.004;
-  scene.add(contactShadow);
-
-  // Fast 3-light studio rig (keeps mobile GPU load minimal while staying warm & crisp)
-  const hemi = new THREE.HemisphereLight(0xffe9cc, 0x3b2c20, isMobile ? 1.05 : 0.82);
-  scene.add(hemi);
-
-  const keyLight = new THREE.DirectionalLight(0xfff1dc, isMobile ? 2.15 : 1.95);
-  keyLight.position.set(-1.6, 3.0, 2.8);
+  const keyLight = new THREE.DirectionalLight(0xfff9f0, isMobile ? 1.9 : 1.75);
+  keyLight.position.set(3.2, 5.2, 4.8);
   if (useShadows) {
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 0.5;
-    keyLight.shadow.camera.far = 10;
-    keyLight.shadow.camera.left = -2.0;
-    keyLight.shadow.camera.right = 2.0;
-    keyLight.shadow.camera.top = 2.4;
-    keyLight.shadow.camera.bottom = -0.4;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.camera.far = 16;
+    keyLight.shadow.camera.left = -4.2;
+    keyLight.shadow.camera.right = 4.2;
+    keyLight.shadow.camera.top = 2.8;
+    keyLight.shadow.camera.bottom = -1.2;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.025;
   }
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0xcbe0ff, 0.68);
-  rimLight.position.set(1.5, 2.4, -1.4);
+  const fillLight = new THREE.DirectionalLight(0xe6eefc, 0.85);
+  fillLight.position.set(-4.0, 2.8, 3.2);
+  scene.add(fillLight);
+
+  const rimLight = new THREE.DirectionalLight(0xdce8ff, 0.72);
+  rimLight.position.set(0.0, 3.6, -4.4);
   scene.add(rimLight);
 
-  if (!isMobile) {
-    const leftGlow = new THREE.PointLight(0xffcf84, 2.2, 4.2, 1.4);
-    leftGlow.position.set(-bayHalfW + 0.35, 1.55, backZ + 0.35);
-    scene.add(leftGlow);
+  const shadowTex = track(createContactShadowTexture());
+  const shadowGeo = track(new THREE.PlaneGeometry(0.92, 0.92));
+  const shadowMat = track(
+    new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
 
-    const rightGlow = new THREE.PointLight(0xffcf84, 2.2, 4.2, 1.4);
-    rightGlow.position.set(bayHalfW - 0.35, 1.55, backZ + 0.35);
-    scene.add(rightGlow);
-  }
+  // Lineup pivot so horizontal drag turns the whole 6-person showcase smoothly
+  const lineupPivot = new THREE.Group();
+  scene.add(lineupPivot);
 
-  // Character pivot with cached mounted clones so switching avatars is instant (0 ms, no re-clone)
-  const avatarPivot = new THREE.Group();
-  avatarPivot.position.set(-0.04, 0, 0);
-  scene.add(avatarPivot);
+  const slotEntries: Array<MountedSlotEntry | null> = [null, null, null, null, null, null];
 
-  interface MountedAvatarEntry {
-    clone: THREE.Object3D;
-    rig: AvatarRigController;
-  }
-  const mountedCache = new Map<string, MountedAvatarEntry>();
+  let lineupMode: PedLineupMode = 'mixed';
+  let maleSwapOffset = 0;
+  let activeAvatarId = initialAvatarId;
+  let missingRequested: string[] = [];
+  let usingBinaryClips = false;
+  let resolvedBaseUrl = '';
+  let lastError: string | null = null;
+  let isLoading = true;
+  let malePoolLen = 3;
 
-  const DEFAULT_YAW = 0.16;
+  const DEFAULT_YAW = 0;
   let targetYaw = DEFAULT_YAW;
   let currentYaw = DEFAULT_YAW;
   let dimmedTarget = false;
-  let exposureCurrent = 1.08;
-
-  let activeAvatarId: string | null = null;
-  let activeRig: AvatarRigController | null = null;
+  let exposureCurrent = 0.94;
+  let needsStaticRender = true;
   let loadSeq = 0;
   let disposed = false;
-  let preloadTimer: number | null = null;
-  let needsDimmedStaticRender = true;
 
-  const showMountedEntry = (presetId: string, entry: MountedAvatarEntry) => {
-    mountedCache.forEach((other, id) => {
-      other.clone.visible = id === presetId;
+  const emitLineupInfo = () => {
+    const slots: LineupSlotInfo[] = [];
+    for (let i = 0; i < 6; i++) {
+      const entry = slotEntries[i];
+      if (!entry) continue;
+      slots.push({
+        id: entry.id,
+        g: entry.g,
+        slotIndex: i,
+        state: slotAnimState(lineupMode, i),
+      });
+    }
+    options?.onLineupChange?.({
+      slots,
+      missingRequested: [...missingRequested],
+      usingBinaryClips,
+      baseUrl: resolvedBaseUrl,
+      loading: isLoading,
+      error: lastError,
     });
-    activeAvatarId = presetId;
-    activeRig = entry.rig;
-    entry.rig.applyStandingIdle(clock.getElapsedTime());
-    needsDimmedStaticRender = true;
   };
 
-  const ensureMountedEntry = async (presetId: string): Promise<MountedAvatarEntry | null> => {
-    const cached = mountedCache.get(presetId);
-    if (cached) return cached;
-    const gltf = await loadAvatarGltfCached(presetId);
-    if (disposed) return null;
-    const doubleCheck = mountedCache.get(presetId);
-    if (doubleCheck) return doubleCheck;
-    const clone = SkeletonUtils.clone(gltf.scene);
-    clone.visible = false;
-    clone.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = useShadows;
-        mesh.receiveShadow = useShadows;
-        mesh.frustumCulled = false;
+  const syncSelectionRing = () => {
+    let found: MountedSlotEntry | null = null;
+    for (const entry of slotEntries) {
+      if (entry && entry.id === activeAvatarId) {
+        found = entry;
+        break;
       }
-    });
-    avatarPivot.add(clone);
-    const rig = createAvatarRigController(clone);
-    rig.applyStandingIdle(0);
-    const entry: MountedAvatarEntry = { clone, rig };
-    mountedCache.set(presetId, entry);
-    return entry;
+    }
+    if (!found) {
+      found = slotEntries.find((e): e is MountedSlotEntry => e !== null) ?? null;
+    }
+    if (found) {
+      const p = LINEUP_SLOTS[found.slotIndex];
+      selectionRing.position.set(p.x, 0.006, p.z);
+      // Reparent inside lineupPivot if not already so it rotates with the group
+      if (selectionRing.parent !== lineupPivot) {
+        scene.remove(selectionRing);
+        lineupPivot.add(selectionRing);
+      }
+      selectionRing.visible = true;
+    } else {
+      selectionRing.visible = false;
+    }
+  };
+
+  const clearSlot = (slotIndex: number) => {
+    const prev = slotEntries[slotIndex];
+    if (!prev) return;
+    lineupPivot.remove(prev.wrapper);
+    lineupPivot.remove(prev.shadowDisc);
+    slotEntries[slotIndex] = null;
+  };
+
+  const mountSlot = async (
+    slotIndex: number,
+    id: string,
+    gender: PedGender,
+    baseUrl: string,
+    clipsBundle: { meta: PedClipsMeta; data: Int16Array } | null,
+    seq: number,
+  ): Promise<boolean> => {
+    const [gltf, mat] = await Promise.all([
+      loadPedGltfCached(id, baseUrl),
+      loadPedMaterialCached(id, baseUrl),
+    ]);
+    if (disposed || seq !== loadSeq) return false;
+
+    clearSlot(slotIndex);
+
+    const cloned = cloneSkeleton(gltf.scene);
+    applyPedLod0AndMaterial(cloned, mat, useShadows, useShadows);
+
+    const placement = LINEUP_SLOTS[slotIndex];
+    const wrapper = new THREE.Group();
+    wrapper.name = `PedSlot_${slotIndex}_${id}`;
+    wrapper.position.set(placement.x, 0, placement.z);
+    // Bip01 peds face native -Z, so rotate PI around Y to face the camera (+Z)
+    wrapper.rotation.y = Math.PI + placement.yawOffset;
+    wrapper.add(cloned);
+
+    const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.set(placement.x, 0.004, placement.z);
+
+    const animator = createPedAnimator(cloned, gender, clipsBundle, slotIndex * 0.43);
+    animator.update(slotAnimState(lineupMode, slotIndex), clock.getElapsedTime(), 0);
+    if (animator.usingBinaryClips) {
+      usingBinaryClips = true;
+    }
+
+    lineupPivot.add(shadowDisc);
+    lineupPivot.add(wrapper);
+    slotEntries[slotIndex] = {
+      slotIndex,
+      id,
+      g: gender,
+      wrapper,
+      modelRoot: cloned,
+      animator,
+      shadowDisc,
+    };
+    return true;
+  };
+
+  const loadLineup = async (onlyMales: boolean) => {
+    const seq = ++loadSeq;
+    isLoading = true;
+    lastError = null;
+    options?.onLoadingChange?.('lineup');
+    emitLineupInfo();
+
+    try {
+      const [src, clips] = await Promise.all([loadPedIndex(), loadPedClipsBinary()]);
+      if (disposed || seq !== loadSeq) return;
+
+      resolvedBaseUrl = src.baseUrl;
+      malePoolLen = Math.max(1, src.malePool.length);
+
+      const resolved = resolveSixPersonLineup(src.index, maleSwapOffset);
+      missingRequested = resolved.missingRequested;
+      const clipsBundle = clips ? { meta: clips.meta, data: clips.data } : null;
+      usingBinaryClips = Boolean(clipsBundle);
+
+      const indicesToLoad = onlyMales ? [0, 1, 2] : [0, 1, 2, 3, 4, 5];
+      const tasks = indicesToLoad.map(async (slotIndex) => {
+        const spec = resolved.ordered[slotIndex];
+        if (!spec) {
+          clearSlot(slotIndex);
+          return;
+        }
+        // Keep exact same already-mounted woman/man untouched if identical ID
+        if (slotEntries[slotIndex]?.id === spec.id) return;
+        await mountSlot(slotIndex, spec.id, spec.g, src.baseUrl, clipsBundle, seq);
+      });
+
+      await Promise.all(tasks);
+      if (disposed || seq !== loadSeq) return;
+
+      isLoading = false;
+      syncSelectionRing();
+      needsStaticRender = true;
+      options?.onLoadingChange?.(null);
+      emitLineupInfo();
+    } catch (err) {
+      if (disposed || seq !== loadSeq) return;
+      isLoading = false;
+      lastError = err instanceof Error ? err.message : 'Could not load ped assets';
+      options?.onLoadingChange?.(null);
+      emitLineupInfo();
+    }
   };
 
   const setAvatarId = (avatarId: string) => {
-    const preset = getAvatarPresetById(avatarId);
-    if (preset.id === activeAvatarId && mountedCache.has(preset.id)) {
-      options?.onLoadingChange?.(null);
-      return;
-    }
-
-    const cached = mountedCache.get(preset.id);
-    if (cached) {
-      loadSeq++;
-      showMountedEntry(preset.id, cached);
-      options?.onLoadingChange?.(null);
-      return;
-    }
-
-    const seq = ++loadSeq;
-    options?.onLoadingChange?.(preset.id);
-    void ensureMountedEntry(preset.id)
-      .then((entry) => {
-        if (disposed || seq !== loadSeq || !entry) return;
-        showMountedEntry(preset.id, entry);
-        options?.onLoadingChange?.(null);
-      })
-      .catch(() => {
-        if (!disposed && seq === loadSeq) {
-          options?.onLoadingChange?.(null);
-        }
-      });
+    activeAvatarId = avatarId;
+    syncSelectionRing();
+    needsStaticRender = true;
   };
 
-  // Gently preload remaining avatars one-by-one during idle time so tapping them feels instant
-  const scheduleBackgroundPreload = (startId: string) => {
-    if (isSoftwareGl) return;
-    const queue = DRIVER_AVATAR_PRESETS.map((p) => p.id).filter((id) => id !== startId);
-    let idx = 0;
-    const step = () => {
-      if (disposed || idx >= queue.length) return;
-      const nextId = queue[idx++];
-      if (mountedCache.has(nextId)) {
-        preloadTimer = window.setTimeout(step, 120);
-        return;
+  const setMode = (mode: PedLineupMode) => {
+    if (lineupMode === mode) return;
+    lineupMode = mode;
+    const elapsed = clock.getElapsedTime();
+    for (let i = 0; i < slotEntries.length; i++) {
+      const e = slotEntries[i];
+      if (e) {
+        e.animator.update(slotAnimState(lineupMode, i), elapsed, 0);
       }
-      // Only fetch/parse the GLB into cache (do not clone/upload on main thread until selected on mobile)
-      void loadAvatarGltfCached(nextId)
-        .then(() => (isMobile ? null : ensureMountedEntry(nextId)))
-        .catch(() => null)
-        .finally(() => {
-          if (!disposed) {
-            preloadTimer = window.setTimeout(step, isMobile ? 900 : 450);
-          }
-        });
-    };
-    preloadTimer = window.setTimeout(step, isMobile ? 1600 : 800);
+    }
+    needsStaticRender = true;
+    emitLineupInfo();
+  };
+
+  const swapMales = () => {
+    if (malePoolLen <= 3) return;
+    maleSwapOffset = (maleSwapOffset + 3) % malePoolLen;
+    void loadLineup(true);
   };
 
   const resize = () => {
@@ -676,23 +481,25 @@ export function mountCharacterRoomScene(
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     const aspect = width / height;
-    const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.5);
+    const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.75);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
     camera.aspect = aspect;
 
-    if (aspect < 1.0) {
-      camera.fov = 44;
-      const dist = 3.95 / Math.max(0.62, aspect);
-      camera.position.set(0.18, 1.06, Math.min(5.2, dist));
-      camera.lookAt(-0.14, 0.88, 0);
-    } else {
-      camera.fov = 38;
-      camera.position.set(-0.36, 1.12, aspect > 1.9 ? 3.55 : 3.85);
-      camera.lookAt(0.06, 0.89, -0.05);
-    }
+    // Fit full 5.3m-wide x 1.9m-tall lineup comfortably inside any viewport aspect
+    const halfLineupW = 2.95;
+    const vFovDeg = aspect < 1.0 ? 44 : 34;
+    camera.fov = vFovDeg;
+    const vFovRad = THREE.MathUtils.degToRad(vFovDeg);
+    const tanHalfH = Math.tan(vFovRad * 0.5) * Math.max(0.45, aspect);
+    const distForWidth = halfLineupW / tanHalfH;
+    const distForHeight = 1.28 / Math.tan(vFovRad * 0.5);
+    const camDist = Math.max(4.6, Math.min(13.5, Math.max(distForWidth, distForHeight)));
+
+    camera.position.set(0, aspect < 1.0 ? 1.38 : 1.26, camDist);
+    camera.lookAt(0, aspect < 1.0 ? 0.80 : 0.88, 0.02);
     camera.updateProjectionMatrix();
-    needsDimmedStaticRender = true;
+    needsStaticRender = true;
   };
 
   const clock = new THREE.Clock();
@@ -700,9 +507,7 @@ export function mountCharacterRoomScene(
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
   }
-  const initialPreset = getAvatarPresetById(initialAvatarId);
-  setAvatarId(initialPreset.id);
-  scheduleBackgroundPreload(initialPreset.id);
+  void loadLineup(false);
 
   const onWindowResize = () => resize();
   window.addEventListener('resize', onWindowResize);
@@ -752,25 +557,29 @@ export function mountCharacterRoomScene(
     const prevYaw = currentYaw;
     const prevExp = exposureCurrent;
     currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 10, dt);
-    avatarPivot.rotation.y = currentYaw;
+    lineupPivot.rotation.y = currentYaw;
 
-    const targetExp = dimmedTarget ? 0.62 : 1.08;
+    const targetExp = dimmedTarget ? 0.58 : 0.94;
     exposureCurrent = THREE.MathUtils.damp(exposureCurrent, targetExp, 8, dt);
     renderer.toneMappingExposure = exposureCurrent;
 
-    // While the Sign In / Sign Up overlay is open and faded, avoid churning GPU every frame
     const settledDimmed =
       dimmedTarget &&
-      !needsDimmedStaticRender &&
+      !needsStaticRender &&
       Math.abs(exposureCurrent - prevExp) < 0.002 &&
       Math.abs(currentYaw - prevYaw) < 0.001;
 
     if (!settledDimmed) {
-      if (activeRig && !dimmedTarget) {
-        activeRig.applyStandingIdle(elapsed);
+      if (!dimmedTarget) {
+        for (let i = 0; i < slotEntries.length; i++) {
+          const entry = slotEntries[i];
+          if (entry) {
+            entry.animator.update(slotAnimState(lineupMode, i), elapsed, dt);
+          }
+        }
       }
       renderer.render(scene, camera);
-      needsDimmedStaticRender = false;
+      needsStaticRender = false;
     }
 
     if (settledDimmed) {
@@ -778,8 +587,7 @@ export function mountCharacterRoomScene(
     } else if (isSoftwareGl) {
       scheduleAfterDraw(tick);
     } else if (isMobile) {
-      // Smooth 30fps cap on mobile dressing room leaves plenty of CPU/GPU headroom for instant taps
-      scheduleNext(30);
+      scheduleNext(28);
     } else {
       scheduleNext();
     }
@@ -789,19 +597,21 @@ export function mountCharacterRoomScene(
 
   return {
     setAvatarId,
+    setMode,
+    swapMales,
     setDimmed: (dimmed: boolean) => {
       if (dimmedTarget !== dimmed) {
         dimmedTarget = dimmed;
-        needsDimmedStaticRender = true;
+        needsStaticRender = true;
       }
     },
     addDragYaw: (deltaRad: number) => {
-      targetYaw += deltaRad;
-      needsDimmedStaticRender = true;
+      targetYaw = THREE.MathUtils.clamp(targetYaw + deltaRad, -1.1, 1.1);
+      needsStaticRender = true;
     },
     resetYaw: () => {
       targetYaw = DEFAULT_YAW;
-      needsDimmedStaticRender = true;
+      needsStaticRender = true;
     },
     resize,
     dispose: () => {
@@ -809,25 +619,12 @@ export function mountCharacterRoomScene(
       disposed = true;
       loadSeq++;
       window.removeEventListener('resize', onWindowResize);
-      if (preloadTimer !== null) {
-        window.clearTimeout(preloadTimer);
-        preloadTimer = null;
-      }
       if (frameId !== null) {
-        if (isTimeout) {
-          window.clearTimeout(frameId);
-        } else {
-          window.cancelAnimationFrame(frameId);
-        }
+        if (isTimeout) window.clearTimeout(frameId);
+        else window.cancelAnimationFrame(frameId);
         frameId = null;
       }
-      // Detach all shared cached avatar clones BEFORE disposing room GPU resources
-      mountedCache.forEach((entry) => {
-        avatarPivot.remove(entry.clone);
-      });
-      mountedCache.clear();
-      activeRig = null;
-      activeAvatarId = null;
+      for (let i = 0; i < 6; i++) clearSlot(i);
       for (const item of disposables) {
         try {
           item.dispose();

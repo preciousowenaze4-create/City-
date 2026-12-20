@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import type { TrafficDotInfo } from './openWorldActors';
 import type { OpenWorldStateHandle } from './openWorldState';
+import {
+  loadPedIndex,
+  resolveSixPersonLineup,
+  spawnRealPedInstance,
+  type PedAnimator,
+} from './pedAssetLibrary';
 
 const MAX_TRAFFIC = 16;
-const MAX_PEDS = 24;
+const MAX_PEDS = 12;
 
 interface TrafficUnit {
   group: THREE.Group;
@@ -22,18 +28,17 @@ interface TrafficUnit {
 
 interface PedUnit {
   group: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
+  modelRoot: THREE.Object3D | null;
+  animator: PedAnimator | null;
+  pedId: string | null;
   x: number;
   y: number;
   z: number;
   yaw: number;
   speed: number;
-  walkPhase: number;
   turnTimer: number;
   active: boolean;
+  loaded: boolean;
 }
 
 export interface AmbientTrafficAndPedsHandle {
@@ -65,17 +70,6 @@ const CAR_PALETTE = [
   0xf8fafc,
 ];
 
-const SHIRT_PALETTE = [
-  0x3b82f6,
-  0xef4444,
-  0x10b981,
-  0xf59e0b,
-  0x8b5cf6,
-  0xf8fafc,
-  0x334155,
-  0xec4899,
-];
-
 export function createAmbientTrafficAndPeds(
   worldState: OpenWorldStateHandle,
 ): AmbientTrafficAndPedsHandle {
@@ -84,7 +78,7 @@ export function createAmbientTrafficAndPeds(
 
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // Shared Geometries & Materials for ultra-low draw calls
+  // Shared traffic geometries & materials for ultra-low draw calls
   const bodyGeo = new THREE.BoxGeometry(1.9, 0.72, 4.35);
   const cabinGeo = new THREE.BoxGeometry(1.62, 0.58, 2.25);
   const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 10);
@@ -212,67 +206,65 @@ export function createAmbientTrafficAndPeds(
     });
   }
 
-  // Pedestrian rig geometries
-  const torsoGeo = new THREE.BoxGeometry(0.42, 0.62, 0.24);
-  const headGeo = new THREE.SphereGeometry(0.16, 8, 8);
-  const limbGeo = new THREE.BoxGeometry(0.14, 0.58, 0.14);
-  limbGeo.translate(0, -0.29, 0);
-
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe5b899, roughness: 0.75 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
-  const shirtMats = SHIRT_PALETTE.map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }),
-  );
-  disposables.push(torsoGeo, headGeo, limbGeo, skinMat, pantsMat, ...shirtMats);
-
+  // Real LOD0 pedestrian pool (ZERO fake box/sphere dummies; slots stay hidden until real GLB loads)
   const pedPool: PedUnit[] = [];
   for (let i = 0; i < MAX_PEDS; i++) {
     const g = new THREE.Group();
-    const sMat = shirtMats[i % shirtMats.length];
-
-    const torso = new THREE.Mesh(torsoGeo, sMat);
-    torso.position.y = 1.05;
-    g.add(torso);
-
-    const head = new THREE.Mesh(headGeo, skinMat);
-    head.position.y = 1.54;
-    g.add(head);
-
-    const leftLeg = new THREE.Mesh(limbGeo, pantsMat);
-    leftLeg.position.set(-0.11, 0.74, 0);
-    g.add(leftLeg);
-
-    const rightLeg = new THREE.Mesh(limbGeo, pantsMat);
-    rightLeg.position.set(0.11, 0.74, 0);
-    g.add(rightLeg);
-
-    const leftArm = new THREE.Mesh(limbGeo, sMat);
-    leftArm.position.set(-0.29, 1.32, 0);
-    g.add(leftArm);
-
-    const rightArm = new THREE.Mesh(limbGeo, sMat);
-    rightArm.position.set(0.29, 1.32, 0);
-    g.add(rightArm);
-
     g.visible = false;
     root.add(g);
 
     pedPool.push({
       group: g,
-      leftLeg,
-      rightLeg,
-      leftArm,
-      rightArm,
+      modelRoot: null,
+      animator: null,
+      pedId: null,
       x: 0,
       y: 0,
       z: 0,
       yaw: (i * 1.13) % (Math.PI * 2),
-      speed: 1.35 + (i % 4) * 0.2,
-      walkPhase: i * 0.9,
+      speed: 1.25 + (i % 4) * 0.16,
       turnTimer: 5 + (i % 5) * 3,
       active: false,
+      loaded: false,
     });
   }
+
+  let disposed = false;
+
+  // Populate real pedestrians asynchronously from the resolved 6-person lineup (3 men + 3 women)
+  void (async () => {
+    try {
+      const src = await loadPedIndex();
+      if (disposed) return;
+      const lineup = resolveSixPersonLineup(src.index, 0);
+      if (lineup.ordered.length === 0) return;
+
+      await Promise.all(
+        pedPool.map(async (unit, i) => {
+          const entry = lineup.ordered[i % lineup.ordered.length];
+          if (!entry) return;
+          try {
+            const inst = await spawnRealPedInstance(entry.id, {
+              baseUrl: src.baseUrl,
+              castShadow: false,
+              receiveShadow: false,
+              phaseOffset: i * 0.57,
+            });
+            if (disposed || !inst) return;
+            unit.group.add(inst.root);
+            unit.modelRoot = inst.root;
+            unit.animator = inst.animator;
+            unit.pedId = inst.id;
+            unit.loaded = true;
+          } catch {
+            // Skip failed ped file silently — never spawn a fake dummy
+          }
+        }),
+      );
+    } catch {
+      // Offline / index unreachable — zero fake dummies spawned
+    }
+  })();
 
   const respawnAroundPlayer = (
     idx: number,
@@ -282,7 +274,7 @@ export function createAmbientTrafficAndPeds(
     maxR: number,
     clearRadius: number,
   ): [number, number, number] => {
-    const angle = ((idx * 2.39996 + Math.random() * 0.8) % (Math.PI * 2));
+    const angle = (idx * 2.39996 + Math.random() * 0.8) % (Math.PI * 2);
     const dist = minR + Math.random() * (maxR - minR);
     const tx = px + Math.cos(angle) * dist;
     const tz = pz + Math.sin(angle) * dist;
@@ -294,6 +286,7 @@ export function createAmbientTrafficAndPeds(
   const trafficDots: TrafficDotInfo[] = [];
   let activePedCount = 0;
   let frameCounter = 0;
+  let elapsedSec = 0;
 
   return {
     root,
@@ -310,11 +303,16 @@ export function createAmbientTrafficAndPeds(
     ) => {
       frameCounter = (frameCounter + 1) & 1023;
       const safeDt = Math.min(dt, 0.05);
+      elapsedSec += safeDt;
       const maxRange = Math.max(48, Math.min(360, propsDistance * 1.25));
       const detailSq = Math.max(10, carDetailsDistance) ** 2;
       const nearPhysicsSq = 48 * 48;
-      const targetTraffic = Math.round((Math.max(0, Math.min(100, trafficDensityPct)) / 100) * MAX_TRAFFIC);
-      const targetPeds = Math.round((Math.max(0, Math.min(100, pedDensityPct)) / 100) * MAX_PEDS);
+      const targetTraffic = Math.round(
+        (Math.max(0, Math.min(100, trafficDensityPct)) / 100) * MAX_TRAFFIC,
+      );
+      const targetPeds = Math.round(
+        (Math.max(0, Math.min(100, pedDensityPct)) / 100) * MAX_PEDS,
+      );
 
       trafficDots.length = 0;
       for (let i = 0; i < MAX_TRAFFIC; i++) {
@@ -328,7 +326,14 @@ export function createAmbientTrafficAndPeds(
         const dzP = u.z - playerZ;
         const distSq = dxP * dxP + dzP * dzP;
         if (!u.active || distSq > maxRange * maxRange) {
-          const [rx, ry, rz] = respawnAroundPlayer(i, playerX, playerZ, Math.min(28, maxRange * 0.35), maxRange * 0.85, 2.4);
+          const [rx, ry, rz] = respawnAroundPlayer(
+            i,
+            playerX,
+            playerZ,
+            Math.min(28, maxRange * 0.35),
+            maxRange * 0.85,
+            2.4,
+          );
           u.x = rx;
           u.y = ry;
           u.z = rz;
@@ -340,7 +345,6 @@ export function createAmbientTrafficAndPeds(
         const nx = u.x + fwdX * u.speed * safeDt;
         const nz = u.z + fwdZ * u.speed * safeDt;
 
-        // Stagger heavy spatial queries for distant traffic cars to eliminate frame spikes
         const runHeavyQuery = distSq <= nearPhysicsSq || ((i + frameCounter) & 1) === 0;
         if (runHeavyQuery) {
           const [rx, rz] = worldState.resolveCircle(nx, nz, 1.5);
@@ -372,7 +376,6 @@ export function createAmbientTrafficAndPeds(
           }
         }
 
-        // Real-time Car Details Distance LOD & Ambient Occlusion ground shadow
         const showDetails = curDistSq <= detailSq;
         for (let m = 0; m < u.detailMeshes.length; m++) {
           if (u.detailMeshes[m].visible !== showDetails) {
@@ -398,7 +401,7 @@ export function createAmbientTrafficAndPeds(
       const pedRangeSq = pedRange * pedRange;
       for (let i = 0; i < MAX_PEDS; i++) {
         const p = pedPool[i];
-        if (i >= targetPeds) {
+        if (i >= targetPeds || !p.loaded || !p.animator) {
           p.active = false;
           p.group.visible = false;
           continue;
@@ -407,7 +410,14 @@ export function createAmbientTrafficAndPeds(
         const dzP = p.z - playerZ;
         const distSq = dxP * dxP + dzP * dzP;
         if (!p.active || distSq > pedRangeSq) {
-          const [rx, ry, rz] = respawnAroundPlayer(i + 37, playerX, playerZ, Math.min(14, pedRange * 0.3), pedRange * 0.85, 0.7);
+          const [rx, ry, rz] = respawnAroundPlayer(
+            i + 37,
+            playerX,
+            playerZ,
+            Math.min(14, pedRange * 0.3),
+            pedRange * 0.85,
+            0.7,
+          );
           p.x = rx;
           p.y = ry;
           p.z = rz;
@@ -415,6 +425,7 @@ export function createAmbientTrafficAndPeds(
           p.active = true;
         }
 
+        // Bip01 real peds natively face -Z, matching fwdX = -sin(yaw), fwdZ = -cos(yaw)
         const fwdX = -Math.sin(p.yaw);
         const fwdZ = -Math.cos(p.yaw);
         const nx = p.x + fwdX * p.speed * safeDt;
@@ -444,17 +455,9 @@ export function createAmbientTrafficAndPeds(
         p.group.rotation.y = p.yaw;
 
         if (pairAnimations && distSq <= 75 * 75) {
-          p.walkPhase += safeDt * p.speed * 4.4;
-          const swing = Math.sin(p.walkPhase) * 0.45;
-          p.leftLeg.rotation.x = swing;
-          p.rightLeg.rotation.x = -swing;
-          p.leftArm.rotation.x = -swing * 0.7;
-          p.rightArm.rotation.x = swing * 0.7;
-        } else if (!pairAnimations) {
-          p.leftLeg.rotation.x = 0;
-          p.rightLeg.rotation.x = 0;
-          p.leftArm.rotation.x = 0;
-          p.rightArm.rotation.x = 0;
+          p.animator.update('walk', elapsedSec, safeDt);
+        } else {
+          p.animator.update('stand', elapsedSec, safeDt);
         }
 
         p.group.visible = true;
@@ -464,6 +467,14 @@ export function createAmbientTrafficAndPeds(
     getTrafficDots: () => trafficDots,
     getActivePedCount: () => activePedCount,
     dispose: () => {
+      disposed = true;
+      for (const p of pedPool) {
+        if (p.modelRoot) {
+          p.group.remove(p.modelRoot);
+          p.modelRoot = null;
+        }
+        p.animator = null;
+      }
       disposables.forEach((d) => d.dispose());
     },
   };

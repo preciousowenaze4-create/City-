@@ -1,7 +1,13 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import {
+  REMOTE_PEDS_BASE,
+  applyPedLod0AndMaterial,
+  loadPedGltfCached,
+  loadPedIndex,
+  loadPedMaterialCached,
+} from './pedAssetLibrary';
 
 export type AvatarGender = 'male' | 'female';
 
@@ -17,83 +23,123 @@ export interface DriverAvatarPreset {
   thumbnailUrl: string;
 }
 
+function makeInitialsAvatarSvg(initials: string, bg: string, accent: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="${bg}"/><circle cx="48" cy="34" r="16" fill="${accent}" opacity="0.9"/><path d="M18 88c2-20 14-30 30-30s28 10 30 30" fill="${accent}" opacity="0.82"/><text x="48" y="84" font-family="system-ui,sans-serif" font-size="18" font-weight="700" text-anchor="middle" fill="${bg}">${initials}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function formatPedLabel(id: string): string {
+  return id.replace(/_/g, ' ').toUpperCase();
+}
+
+export function inferPedGenderFromId(id: string): AvatarGender {
+  return /female/i.test(id) ? 'female' : 'male';
+}
+
+export function getPedThumbnailDataUri(id: string): string {
+  const gender = inferPedGenderFromId(id);
+  const parts = id.split('_').filter(Boolean);
+  const num = parts[parts.length - 1] ?? '';
+  const tag = `${gender === 'female' ? 'F' : 'M'}${/^\d+$/.test(num) ? num : ''}`;
+  return gender === 'female'
+    ? makeInitialsAvatarSvg(tag, '#2c1d24', '#f4c6d7')
+    : makeInitialsAvatarSvg(tag, '#1b2330', '#c9dcf5');
+}
+
 /**
- * Six rigged human drivers in everyday casual clothes (shirts, polos, t-shirts, jeans).
- * New filenames (`driver_m1..3`, `driver_f1..3`) bypass older PWA CacheFirst entries cleanly.
+ * Default 6-person lineup metadata (3 men + 3 women) referencing real /assets/peds/ IDs
+ * present in https://raw.githubusercontent.com/Aarymanv/hillbomb-sf/main/public/assets/peds/index.json.
+ * Runtime lineup resolution prioritizes requested IDs (sports_male_01, sports_male_02,
+ * male_adult_08, sports_female_02, female_adult_12, female_adult_16) and skips any missing files.
  */
 export const DRIVER_AVATAR_PRESETS: readonly DriverAvatarPreset[] = [
   {
-    id: 'driver_m1',
-    label: 'CLASSIC',
-    role: 'Grey Polo & Jeans',
+    id: 'male_adult_08',
+    label: 'MALE ADULT 08',
+    role: 'Real Ped · LOD0',
     gender: 'male',
     icon: 'shirt',
-    modelUrl: '/models/avatars/driver_m1.glb',
-    thumbnailUrl: '/models/avatars/driver_m1.jpg',
+    modelUrl: `${REMOTE_PEDS_BASE}male_adult_08.glb`,
+    thumbnailUrl: getPedThumbnailDataUri('male_adult_08'),
   },
   {
-    id: 'driver_f1',
-    label: 'URBAN',
-    role: 'Fitted Top & Braids',
-    gender: 'female',
-    icon: 'sparkles',
-    modelUrl: '/models/avatars/driver_f1.glb',
-    thumbnailUrl: '/models/avatars/driver_f1.jpg',
-  },
-  {
-    id: 'driver_m2',
-    label: 'STREET STYLE',
-    role: 'Black Tee & Joggers',
-    gender: 'male',
-    icon: 'compass',
-    modelUrl: '/models/avatars/driver_m2.glb',
-    thumbnailUrl: '/models/avatars/driver_m2.jpg',
-  },
-  {
-    id: 'driver_f2',
-    label: 'DAILY',
-    role: 'Blue Tee & Pants',
-    gender: 'female',
-    icon: 'sun',
-    modelUrl: '/models/avatars/driver_f2.glb',
-    thumbnailUrl: '/models/avatars/driver_f2.jpg',
-  },
-  {
-    id: 'driver_m3',
-    label: 'NIGHT RIDE',
-    role: 'Black Polo & Jeans',
+    id: 'sports_male_04',
+    label: 'SPORTS MALE 04',
+    role: 'Real Ped · LOD0',
     gender: 'male',
     icon: 'zap',
-    modelUrl: '/models/avatars/driver_m3.glb',
-    thumbnailUrl: '/models/avatars/driver_m3.jpg',
+    modelUrl: `${REMOTE_PEDS_BASE}sports_male_04.glb`,
+    thumbnailUrl: getPedThumbnailDataUri('sports_male_04'),
   },
   {
-    id: 'driver_f3',
-    label: 'CLEAN FIT',
-    role: 'White Shirt',
+    id: 'male_adult_01',
+    label: 'MALE ADULT 01',
+    role: 'Real Ped · LOD0',
+    gender: 'male',
+    icon: 'compass',
+    modelUrl: `${REMOTE_PEDS_BASE}male_adult_01.glb`,
+    thumbnailUrl: getPedThumbnailDataUri('male_adult_01'),
+  },
+  {
+    id: 'sports_female_02',
+    label: 'SPORTS FEMALE 02',
+    role: 'Real Ped · LOD0',
+    gender: 'female',
+    icon: 'sparkles',
+    modelUrl: `${REMOTE_PEDS_BASE}sports_female_02.glb`,
+    thumbnailUrl: getPedThumbnailDataUri('sports_female_02'),
+  },
+  {
+    id: 'female_adult_12',
+    label: 'FEMALE ADULT 12',
+    role: 'Real Ped · LOD0',
+    gender: 'female',
+    icon: 'sun',
+    modelUrl: `${REMOTE_PEDS_BASE}female_adult_12.glb`,
+    thumbnailUrl: getPedThumbnailDataUri('female_adult_12'),
+  },
+  {
+    id: 'female_adult_01',
+    label: 'FEMALE ADULT 01',
+    role: 'Real Ped · LOD0',
     gender: 'female',
     icon: 'star',
-    modelUrl: '/models/avatars/driver_f3.glb',
-    thumbnailUrl: '/models/avatars/driver_f3.jpg',
+    modelUrl: `${REMOTE_PEDS_BASE}female_adult_01.glb`,
+    thumbnailUrl: getPedThumbnailDataUri('female_adult_01'),
   },
 ] as const;
 
 export const DEFAULT_AVATAR_ID = DRIVER_AVATAR_PRESETS[0].id;
 
-/** Maps earlier saved avatar IDs seamlessly to their matching casual preset. */
+/** Maps earlier saved avatar IDs seamlessly to real /assets/peds/ IDs. */
 const LEGACY_AVATAR_ID_MAP: Readonly<Record<string, string>> = {
-  exec_male: 'driver_m1',
-  exec_female: 'driver_f1',
-  street_male: 'driver_m2',
-  street_female: 'driver_f2',
-  mech_male: 'driver_m3',
-  pro_female: 'driver_f3',
+  driver_m1: 'male_adult_08',
+  driver_m2: 'sports_male_04',
+  driver_m3: 'male_adult_01',
+  driver_f1: 'sports_female_02',
+  driver_f2: 'female_adult_12',
+  driver_f3: 'female_adult_01',
+  exec_male: 'male_adult_08',
+  exec_female: 'sports_female_02',
+  street_male: 'sports_male_04',
+  street_female: 'female_adult_12',
+  mech_male: 'male_adult_01',
+  pro_female: 'female_adult_01',
 };
+
+const VALID_PED_ID_RE = /^[a-z]+_[a-z0-9_]+$/i;
 
 export function normalizeAvatarId(id: string | null | undefined): string {
   if (!id || typeof id !== 'string') return DEFAULT_AVATAR_ID;
-  const mapped = LEGACY_AVATAR_ID_MAP[id] ?? id;
-  return DRIVER_AVATAR_PRESETS.some((p) => p.id === mapped) ? mapped : DEFAULT_AVATAR_ID;
+  const trimmed = id.trim();
+  if (!trimmed) return DEFAULT_AVATAR_ID;
+  const mapped = LEGACY_AVATAR_ID_MAP[trimmed] ?? trimmed;
+  if (DRIVER_AVATAR_PRESETS.some((p) => p.id === mapped)) return mapped;
+  // Allow real ped IDs from index.json (e.g. swapped males or locally hosted requested IDs)
+  if (VALID_PED_ID_RE.test(mapped) && !/^(driver_|exec_|street_|mech_|pro_)/i.test(mapped)) {
+    return mapped;
+  }
+  return DEFAULT_AVATAR_ID;
 }
 
 export interface DriverProfileState {
@@ -144,9 +190,18 @@ const profileListeners = new Set<(state: DriverProfileState) => void>();
 
 export function getAvatarPresetById(id: string | null | undefined): DriverAvatarPreset {
   const normalized = normalizeAvatarId(id);
-  return (
-    DRIVER_AVATAR_PRESETS.find((p) => p.id === normalized) ?? DRIVER_AVATAR_PRESETS[0]
-  );
+  const found = DRIVER_AVATAR_PRESETS.find((p) => p.id === normalized);
+  if (found) return found;
+  const gender = inferPedGenderFromId(normalized);
+  return {
+    id: normalized,
+    label: formatPedLabel(normalized),
+    role: 'Real Ped · LOD0',
+    gender,
+    icon: gender === 'female' ? 'sparkles' : 'shirt',
+    modelUrl: `${REMOTE_PEDS_BASE}${normalized}.glb`,
+    thumbnailUrl: getPedThumbnailDataUri(normalized),
+  };
 }
 
 function hydrateProfile(): void {
@@ -410,51 +465,37 @@ export function inspectSteeringWheelRig(options: {
 }
 
 // ---------------------------------------------------------------------------
-// Cached GLB loader (Meshopt + WebP compatible)
+// Cached real ped GLB loader (local /assets/peds/ with GitHub raw fallback)
 // ---------------------------------------------------------------------------
-const avatarGltfCache = new Map<string, Promise<GLTF>>();
-let sharedAvatarLoader: GLTFLoader | null = null;
-
-function getAvatarLoader(): GLTFLoader {
-  if (!sharedAvatarLoader) {
-    sharedAvatarLoader = new GLTFLoader();
-    sharedAvatarLoader.setMeshoptDecoder(MeshoptDecoder);
-  }
-  return sharedAvatarLoader;
+export async function loadAvatarGltfCached(avatarId: string): Promise<GLTF> {
+  const preset = getAvatarPresetById(avatarId);
+  const src = await loadPedIndex();
+  const targetId = src.byId.has(preset.id)
+    ? preset.id
+    : (src.malePool[0] ?? src.femalePool[0] ?? preset.id);
+  const [gltf, mat] = await Promise.all([
+    loadPedGltfCached(targetId, src.baseUrl),
+    loadPedMaterialCached(targetId, src.baseUrl),
+  ]);
+  applyPedLod0AndMaterial(gltf.scene, mat, false, false);
+  return gltf;
 }
 
-export function loadAvatarGltfCached(avatarId: string): Promise<GLTF> {
-  const preset = getAvatarPresetById(avatarId);
-  const existing = avatarGltfCache.get(preset.id);
-  if (existing) return existing;
-  const loader = getAvatarLoader();
-  const promise = loader.loadAsync(preset.modelUrl).then((gltf) => {
-    gltf.scene.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh && mesh.material) {
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
-          const std = m as THREE.MeshStandardMaterial;
-          if (std.isMeshStandardMaterial) {
-            // Keep natural photorealistic skin & cloth sheen (never shiny plastic; never tint albedo)
-            std.roughness = Math.max(std.roughness ?? 0.78, 0.74);
-            std.metalness = Math.min(std.metalness ?? 0.04, 0.06);
-            std.envMapIntensity = 0.55;
-            if (std.map) {
-              std.map.colorSpace = THREE.SRGBColorSpace;
-              std.map.needsUpdate = true;
-            }
-          }
-        }
-      }
-    });
-    return gltf;
+/** Wraps a cloned Bip01 ped so its native -Z forward aligns with standard +Z avatar space. */
+export function wrapPedForDriverRig(clonedPed: THREE.Object3D): THREE.Group {
+  const wrapper = new THREE.Group();
+  wrapper.name = 'PedDriverWrapper';
+  let hasBip01 = false;
+  clonedPed.traverse((obj) => {
+    if (!hasBip01 && obj.name && /^Bip01(\b|_|\s)/i.test(obj.name)) {
+      hasBip01 = true;
+    }
   });
-  promise.catch(() => {
-    avatarGltfCache.delete(preset.id);
-  });
-  avatarGltfCache.set(preset.id, promise);
-  return promise;
+  if (hasBip01) {
+    clonedPed.rotation.y = Math.PI;
+  }
+  wrapper.add(clonedPed);
+  return wrapper;
 }
 
 // ---------------------------------------------------------------------------
@@ -647,8 +688,8 @@ export function solveTwoBoneMidpoint(
 }
 
 /**
- * Creates a bone-frame-independent controller for any VALID/Mixamo-style
- * rigged human facing +Z with +Y up and +X left (standard glTF coordinates).
+ * Creates a bone-frame-independent controller for both 34-bone Bip01 real ped rigs
+ * (via sanitized names) and Mixamo-style rigs facing +Z with +Y up and +X left.
  */
 export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRigController {
   // Temporarily sample at origin/identity so captured rest poses are strictly in avatarRoot space
@@ -667,6 +708,10 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
   avatarRoot.traverse((obj) => {
     if (obj.name) {
       byName.set(obj.name, obj);
+      const san = THREE.PropertyBinding.sanitizeNodeName(obj.name);
+      if (san && !byName.has(san)) {
+        byName.set(san, obj);
+      }
       const stripped = obj.name.replace(/^mixamorig:?/i, '');
       if (stripped && !byName.has(stripped)) {
         byName.set(stripped, obj);
@@ -678,6 +723,44 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
       skinnedMeshes.push(sm);
     }
   });
+
+  // Alias Bip01 sanitized names to canonical bone names so IK and queries work seamlessly
+  const isBip01 =
+    byName.has('Bip01_Pelvis') || byName.has('Bip01 Pelvis');
+  if (isBip01) {
+    const bipAliases: ReadonlyArray<readonly [string, string]> = [
+      ['Hips', 'Bip01_Pelvis'],
+      ['Spine', 'Bip01_Spine'],
+      ['Spine1', 'Bip01_Spine1'],
+      ['Spine2', 'Bip01_Spine2'],
+      ['Neck', 'Bip01_Neck'],
+      ['Head', 'Bip01_Head'],
+      ['LeftShoulder', 'Bip01_L_Clavicle'],
+      ['LeftArm', 'Bip01_L_UpperArm'],
+      ['LeftForeArm', 'Bip01_L_Forearm'],
+      ['LeftHand', 'Bip01_L_Hand'],
+      ['LeftHandMiddle1', 'Bip01_L_Finger1'],
+      ['RightShoulder', 'Bip01_R_Clavicle'],
+      ['RightArm', 'Bip01_R_UpperArm'],
+      ['RightForeArm', 'Bip01_R_Forearm'],
+      ['RightHand', 'Bip01_R_Hand'],
+      ['RightHandMiddle1', 'Bip01_R_Finger1'],
+      ['LeftUpLeg', 'Bip01_L_Thigh'],
+      ['LeftLeg', 'Bip01_L_Calf'],
+      ['LeftFoot', 'Bip01_L_Foot'],
+      ['LeftToeEnd', 'Bip01_L_Toe0'],
+      ['RightUpLeg', 'Bip01_R_Thigh'],
+      ['RightLeg', 'Bip01_R_Calf'],
+      ['RightFoot', 'Bip01_R_Foot'],
+      ['RightToeEnd', 'Bip01_R_Toe0'],
+    ];
+    for (const [canon, bip] of bipAliases) {
+      const node = byName.get(bip);
+      if (node && !byName.has(canon)) {
+        byName.set(canon, node);
+      }
+    }
+  }
 
   const hips = captureBone(byName, 'Hips', 'Spine');
   const spine = captureBone(byName, 'Spine', 'Spine1');
@@ -707,14 +790,23 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
   const rLeg = captureBone(byName, 'RightLeg', 'RightFoot');
   const rFoot = captureBone(byName, 'RightFoot', 'RightToeEnd');
 
-  // Rest palm normal in model space (local +Z on VALID hand bones points down toward -Y palm side)
+  // Rest palm normal in model space
   const lHandRestPalm = new THREE.Vector3(0, -1, 0);
   const rHandRestPalm = new THREE.Vector3(0, -1, 0);
   if (lHand) {
-    lHandRestPalm.set(0, 0, 1).applyQuaternion(lHand.restWorldQuat).normalize();
+    if (isBip01) {
+      // In Bip01 A-pose (+Z wrapper), left hand is on +X so palm faces inward (-X, slight -Y)
+      lHandRestPalm.set(-1, -0.25, 0).normalize();
+    } else {
+      lHandRestPalm.set(0, 0, 1).applyQuaternion(lHand.restWorldQuat).normalize();
+    }
   }
   if (rHand) {
-    rHandRestPalm.set(0, 0, 1).applyQuaternion(rHand.restWorldQuat).normalize();
+    if (isBip01) {
+      rHandRestPalm.set(1, -0.25, 0).normalize();
+    } else {
+      rHandRestPalm.set(0, 0, 1).applyQuaternion(rHand.restWorldQuat).normalize();
+    }
   }
 
   const lPalmOffset = (lHand?.length ?? 0.088) * 0.55;
@@ -723,31 +815,60 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
   const rArmLen = (rArm?.length ?? 0.255) + (rForeArm?.length ?? 0.235);
   const armReachM = Math.min(lArmLen, rArmLen);
 
-  // Proximal/intermediate/distal finger joints (curl around local +X moves fingertip toward palm)
-  const proximalNames = ['Index1', 'Middle1', 'Ring1', 'Pinky1'];
-  const distalNames = ['Index2', 'Middle2', 'Ring2', 'Pinky2', 'Index3', 'Middle3', 'Ring3', 'Pinky3'];
+  // Finger bones for rim wrap (supports both Bip01 Finger0..21 and Mixamo Index..Pinky)
+  const proximalNames = isBip01
+    ? ['Bip01_L_Finger1', 'Bip01_L_Finger2']
+    : ['LeftHandIndex1', 'LeftHandMiddle1', 'LeftHandRing1', 'LeftHandPinky1'];
+  const distalNames = isBip01
+    ? ['Bip01_L_Finger11', 'Bip01_L_Finger21']
+    : [
+        'LeftHandIndex2',
+        'LeftHandMiddle2',
+        'LeftHandRing2',
+        'LeftHandPinky2',
+        'LeftHandIndex3',
+        'LeftHandMiddle3',
+        'LeftHandRing3',
+        'LeftHandPinky3',
+      ];
+  const rProxNames = isBip01
+    ? ['Bip01_R_Finger1', 'Bip01_R_Finger2']
+    : ['RightHandIndex1', 'RightHandMiddle1', 'RightHandRing1', 'RightHandPinky1'];
+  const rDistNames = isBip01
+    ? ['Bip01_R_Finger11', 'Bip01_R_Finger21']
+    : [
+        'RightHandIndex2',
+        'RightHandMiddle2',
+        'RightHandRing2',
+        'RightHandPinky2',
+        'RightHandIndex3',
+        'RightHandMiddle3',
+        'RightHandRing3',
+        'RightHandPinky3',
+      ];
+
   const leftProx = proximalNames
-    .map((f) => captureBone(byName, `LeftHand${f}`))
+    .map((f) => captureBone(byName, f))
     .filter((b): b is BoneRestInfo => Boolean(b));
   const leftDist = distalNames
-    .map((f) => captureBone(byName, `LeftHand${f}`))
+    .map((f) => captureBone(byName, f))
     .filter((b): b is BoneRestInfo => Boolean(b));
-  const rightProx = proximalNames
-    .map((f) => captureBone(byName, `RightHand${f}`))
+  const rightProx = rProxNames
+    .map((f) => captureBone(byName, f))
     .filter((b): b is BoneRestInfo => Boolean(b));
-  const rightDist = distalNames
-    .map((f) => captureBone(byName, `RightHand${f}`))
-    .filter((b): b is BoneRestInfo => Boolean(b));
-
-  const leftThumbs = ['Thumb2', 'Thumb3']
-    .map((f) => captureBone(byName, `LeftHand${f}`))
-    .filter((b): b is BoneRestInfo => Boolean(b));
-  const rightThumbs = ['Thumb2', 'Thumb3']
-    .map((f) => captureBone(byName, `RightHand${f}`))
+  const rightDist = rDistNames
+    .map((f) => captureBone(byName, f))
     .filter((b): b is BoneRestInfo => Boolean(b));
 
-  const heightM = headEnd?.restWorldPos.y ?? 1.76;
-  const hipsHeightM = hips?.restWorldPos.y ?? 0.98;
+  const leftThumbs = (isBip01 ? ['Bip01_L_Finger01'] : ['LeftHandThumb2', 'LeftHandThumb3'])
+    .map((f) => captureBone(byName, f))
+    .filter((b): b is BoneRestInfo => Boolean(b));
+  const rightThumbs = (isBip01 ? ['Bip01_R_Finger01'] : ['RightHandThumb2', 'RightHandThumb3'])
+    .map((f) => captureBone(byName, f))
+    .filter((b): b is BoneRestInfo => Boolean(b));
+
+  const heightM = headEnd?.restWorldPos.y ?? (head ? head.restWorldPos.y + 0.22 : 1.76);
+  const hipsHeightM = hips?.restWorldPos.y ?? 0.92;
 
   // Restore original parent/transform
   avatarRoot.position.copy(savedPos);
@@ -864,6 +985,7 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
    * +Z pointing toward the palm (-Y in T-pose), and +X such that X x Y = Z.
    * Positive rotation around local +X curls all fingers cleanly inward toward the palm.
    */
+  const curlAxis = isBip01 ? _axisY : _axisX;
   const setFingerCurl = (
     prox: BoneRestInfo[],
     dist: BoneRestInfo[],
@@ -872,20 +994,21 @@ export function createAvatarRigController(avatarRoot: THREE.Object3D): AvatarRig
     distRad: number,
     thumbRad: number,
   ) => {
+    const sign = isBip01 ? 0.6 : 1;
     if (prox.length > 0) {
-      _qDelta.setFromAxisAngle(_axisX, proxRad);
+      _qDelta.setFromAxisAngle(curlAxis, proxRad * sign);
       for (let i = 0; i < prox.length; i++) {
         prox[i].bone.quaternion.copy(prox[i].restLocalQuat).multiply(_qDelta);
       }
     }
     if (dist.length > 0) {
-      _qDelta.setFromAxisAngle(_axisX, distRad);
+      _qDelta.setFromAxisAngle(curlAxis, distRad * sign);
       for (let i = 0; i < dist.length; i++) {
         dist[i].bone.quaternion.copy(dist[i].restLocalQuat).multiply(_qDelta);
       }
     }
     if (thumbs.length > 0) {
-      _qDelta.setFromAxisAngle(_axisX, thumbRad);
+      _qDelta.setFromAxisAngle(curlAxis, thumbRad * sign);
       for (let i = 0; i < thumbs.length; i++) {
         thumbs[i].bone.quaternion.copy(thumbs[i].restLocalQuat).multiply(_qDelta);
       }
@@ -1758,8 +1881,17 @@ export function createSeatedDriverMount(options: {
     const preset = getAvatarPresetById(avatarId);
     activeAvatarId = preset.id;
     const seq = ++loadSeq;
-    void loadAvatarGltfCached(preset.id)
-      .then((gltf) => {
+    void (async () => {
+      try {
+        const src = await loadPedIndex();
+        const resolvedId = src.byId.has(preset.id)
+          ? preset.id
+          : (src.malePool[0] ?? src.femalePool[0] ?? null);
+        if (!resolvedId) return; // Never fake missing characters
+        const [gltf, mat] = await Promise.all([
+          loadPedGltfCached(resolvedId, src.baseUrl),
+          loadPedMaterialCached(resolvedId, src.baseUrl),
+        ]);
         if (disposed || seq !== loadSeq) return;
         if (activeClone) {
           group.remove(activeClone);
@@ -1767,22 +1899,16 @@ export function createSeatedDriverMount(options: {
           activeRig = null;
         }
         const clone = SkeletonUtils.clone(gltf.scene);
-        clone.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (mesh.isMesh) {
-            mesh.castShadow = castShadow;
-            mesh.receiveShadow = false;
-            mesh.frustumCulled = false;
-          }
-        });
-        group.add(clone);
-        activeClone = clone;
-        activeRig = createAvatarRigController(clone);
+        applyPedLod0AndMaterial(clone, mat, castShadow, false);
+        const wrapper = wrapPedForDriverRig(clone);
+        group.add(wrapper);
+        activeClone = wrapper;
+        activeRig = createAvatarRigController(wrapper);
         applyCurrentPose();
-      })
-      .catch((err) => {
+      } catch (err) {
         console.warn('[SeatedDriverMount] Could not load avatar:', preset.id, err);
-      });
+      }
+    })();
   };
 
   mountAvatar(activeAvatarId);
