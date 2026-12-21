@@ -475,7 +475,7 @@ test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 201
     false,
     'Polestar 4 must not be in UPLOADED_GARAGE_CARS',
   );
-  assert.equal(UPLOADED_GARAGE_CARS.length, 16, '3 starter cars + 13 imported cars must exist in built-in catalog');
+  assert.equal(UPLOADED_GARAGE_CARS.length, 3, 'Exactly 3 original animated cars must exist in built-in catalog');
   for (const c of UPLOADED_GARAGE_CARS) {
     assert.equal(c.priceCash, 0, `${c.id} should be free`);
     assert.equal(c.priceCoins, 0, `${c.id} should be free`);

@@ -140,7 +140,7 @@ const EXPECTED_BYTES: Record<string, number> = {
   ronan_sketchup: 627_552,
   walnut_gallery: 1_068_504,
   cpm_garage: 461_276,
-  metropolis: 4_500_000,
+  metropolis: 1_620_296,
 };
 
 // Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly

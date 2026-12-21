@@ -9,6 +9,11 @@ import {
   type CitiesAndNatureHandle,
 } from './buildCitiesAndStation';
 import {
+  buildGarageSurroundings,
+  sampleGarageArrivalPath,
+  type GarageSurroundingsHandle,
+} from './buildGarageSurroundings';
+import {
   buildRoadAndTerrain,
   type RoadAndTerrainHandle,
 } from './buildRoadAndTerrain';
@@ -225,6 +230,7 @@ export class OpenWorldEngine {
   private textures: WorldTextureSet;
   private atmosphere: AtmosphereHandle;
   private roads: RoadAndTerrainHandle;
+  private garageSurroundings: GarageSurroundingsHandle;
   private voices: AmbientVoicesEngine;
   private maxAnisotropy: number;
   private cities: CitiesAndNatureHandle | null = null;
@@ -436,7 +442,7 @@ export class OpenWorldEngine {
     }
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile && !this.isIOS,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -456,7 +462,10 @@ export class OpenWorldEngine {
     this.renderer.domElement.style.imageRendering = 'auto';
     container.appendChild(this.renderer.domElement);
 
-    const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAnisotropy = Math.min(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      this.isMobile || this.isIOS ? 4 : 8,
+    );
     this.maxAnisotropy = maxAnisotropy;
 
     this.scene = new THREE.Scene();
@@ -511,6 +520,12 @@ export class OpenWorldEngine {
     this.roads.root.visible = true;
     this.scene.add(this.roads.root);
 
+    this.garageSurroundings = buildGarageSurroundings(
+      this.maxAnisotropy,
+      this.isMobile || this.isIOS || this.isSoftwareGl,
+    );
+    this.scene.add(this.garageSurroundings.root);
+
     this.bindEvents();
     this.applyGameSettings(this.currentSettings, true);
     this.unsubscribeSettings = subscribeGameSettings((next) => {
@@ -535,14 +550,14 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxAaDpr = this.garageLocked
       ? this.isMobile || this.isIOS
-        ? 1.5
-        : 2.25
+        ? 1.25
+        : 2.0
       : this.isMobile || this.isIOS
-        ? 1.35
-        : 2.0;
+        ? 1.1
+        : 1.75;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
-      : Math.min(dpr, 1.25);
+      : Math.min(dpr, 1.0);
     const resScale = Math.max(0.5, Math.min(1, this.currentSettings.graphics.resolution / 100));
     return Math.max(0.85, baseDpr * resScale);
   }
@@ -2719,6 +2734,10 @@ export class OpenWorldEngine {
     this.showroomArrival.elapsed = 0;
     this.showroomArrival.wheelRollAngle = 0;
     this.showroomArrival.steerRad = 0;
+    const startSample = sampleGarageArrivalPath(0);
+    this.showroomArrival.lastX = startSample.x;
+    this.showroomArrival.lastZ = startSample.z;
+    this.showroomArrival.lastYaw = startSample.yaw;
     this.showroomArrival.applyPose(0, 0, 0, 0, 0, false, false);
     this.arrivalSoundPlayed = carAudioEngine.playGarageArrivalSound(
       this.showroomArrival.duration,
@@ -2734,81 +2753,63 @@ export class OpenWorldEngine {
 
     arr.elapsed += dt;
     const rawS = THREE.MathUtils.clamp(arr.elapsed / arr.duration, 0, 1);
-    // Smooth CPM drive-in easing: brisk roll-in along road -> smooth curve & brake into bay
-    const u = 1 - Math.pow(1 - rawS, 1.9);
+    // Smooth drive-in easing: brisk cruise down the tree-lined avenue, steady curved turn-in, gentle brake into the bay
+    const u = 1 - Math.pow(1 - rawS, 1.75);
 
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
-    const p0x = bay.x - 30.0;
-    const p0z = bay.z - 9.6;
-    const p1x = bay.x - 19.5;
-    const p1z = bay.z - 8.0;
-    const p2x = bay.x - 8.8;
-    const p2z = bay.z - 1.2;
-    const p3x = bay.x;
-    const p3z = bay.z;
+    const sample = sampleGarageArrivalPath(u);
+    const { x, z, yaw, curvature } = sample;
 
-    const inv = 1 - u;
-    const x =
-      inv * inv * inv * p0x +
-      3 * inv * inv * u * p1x +
-      3 * inv * u * u * p2x +
-      u * u * u * p3x;
-    const z =
-      inv * inv * inv * p0z +
-      3 * inv * inv * u * p1z +
-      3 * inv * u * u * p2z +
-      u * u * u * p3z;
-
-    const tx =
-      3 * inv * inv * (p1x - p0x) +
-      6 * inv * u * (p2x - p1x) +
-      3 * u * u * (p3x - p2x);
-    const tz =
-      3 * inv * inv * (p1z - p0z) +
-      6 * inv * u * (p2z - p1z) +
-      3 * u * u * (p3z - p2z);
-
-    // -Z forward in wrapper space: yaw = atan2(-dx, -dz) -> -PI/2 when pointing +X (left)
-    const yaw = Math.atan2(-tx, -tz);
     const stepDist = Math.hypot(x - arr.lastX, z - arr.lastZ);
     const speedMs = dt > 0.0001 ? stepDist / dt : 0;
     arr.wheelRollAngle += stepDist / 0.36;
 
-    const yawDiff =
-      Math.atan2(Math.sin(yaw - arr.lastYaw), Math.cos(yaw - arr.lastYaw));
-    const targetSteer =
-      rawS > 0.92 ? 0 : THREE.MathUtils.clamp((yawDiff / Math.max(dt, 0.01)) * 0.65, -0.34, 0.34);
-    arr.steerRad = THREE.MathUtils.damp(arr.steerRad, targetSteer, 12, dt);
+    // Physical Ackermann-style front wheel angle (delta ~= atan(wheelbase * curvature)),
+    // driving BOTH front tires AND the cabin steering wheel + driver hands smoothly!
+    const wheelbaseM = 2.7;
+    const rawSteer =
+      u > 0.86 || rawS > 0.9
+        ? 0
+        : THREE.MathUtils.clamp(Math.atan(wheelbaseM * curvature) * 2.15, -0.46, 0.46);
+    arr.steerRad = THREE.MathUtils.damp(arr.steerRad, rawSteer, 10, dt);
 
     arr.lastX = x;
     arr.lastZ = z;
     arr.lastYaw = yaw;
 
-    // Gentle nose dip during braking (0.56 -> 0.985) then smooth suspension settle
-    const braking = rawS >= 0.56 && rawS < 0.985;
+    // Gentle nose dip during braking into the marked slot (0.64 -> 0.985) then smooth settle
+    const braking = rawS >= 0.64 && rawS < 0.985;
     let brakePitch = 0;
-    if (rawS >= 0.56 && rawS < 1.0) {
-      const bp = (rawS - 0.56) / 0.44;
-      brakePitch = Math.sin(bp * Math.PI) * 0.024;
+    if (rawS >= 0.64 && rawS < 1.0) {
+      const bp = (rawS - 0.64) / 0.36;
+      brakePitch = Math.sin(bp * Math.PI) * 0.026;
     }
 
     const finished = rawS >= 1;
-    arr.applyPose(u, speedMs, arr.wheelRollAngle, finished ? 0 : arr.steerRad, finished ? 0 : brakePitch, braking, finished);
+    arr.applyPose(
+      u,
+      speedMs,
+      arr.wheelRollAngle,
+      finished ? 0 : arr.steerRad,
+      finished ? 0 : brakePitch,
+      braking,
+      finished,
+    );
 
-    // Smoothly follow the arriving car along the road & curve, converging onto closer showcase preset
+    // Smoothly track the car from the tree-lined avenue through the turn-in, then glide into the showcase angle
     if (!this.isUserInteracting) {
       const finalView = getGarageShowcaseView(0, this.camera.aspect);
-      const trackCamX = x + 3.8 + (1 - rawS) * 2.2;
-      const trackCamY = bay.y + 1.48 + (1 - rawS) * 0.28;
-      const trackCamZ = z - 5.4 - (1 - rawS) * 1.6;
+      const trackCamX = x + 6.4 - rawS * 2.2;
+      const trackCamY = bay.y + 1.92 - rawS * 0.38;
+      const trackCamZ = z - 6.8 + rawS * 1.1;
 
-      const camBlend = Math.pow(rawS, 1.45);
+      const camBlend = THREE.MathUtils.smoothstep(rawS, 0.34, 1.0);
       const targetCamX = THREE.MathUtils.lerp(trackCamX, finalView.position.x, camBlend);
       const targetCamY = THREE.MathUtils.lerp(trackCamY, finalView.position.y, camBlend);
       const targetCamZ = THREE.MathUtils.lerp(trackCamZ, finalView.position.z, camBlend);
 
-      const targetLookX = THREE.MathUtils.lerp(x, finalView.target.x, camBlend);
-      const targetLookY = THREE.MathUtils.lerp(bay.y + 0.95, finalView.target.y, camBlend);
+      const targetLookX = THREE.MathUtils.lerp(x + 0.6, finalView.target.x, camBlend);
+      const targetLookY = THREE.MathUtils.lerp(bay.y + 0.96, finalView.target.y, camBlend);
       const targetLookZ = THREE.MathUtils.lerp(z, finalView.target.z, camBlend);
 
       this.camera.position.set(targetCamX, targetCamY, targetCamZ);
@@ -3215,14 +3216,7 @@ export class OpenWorldEngine {
       wrapper.add(showroomFill);
 
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
-      const p0x = bay.x - 30.0;
-      const p0z = bay.z - 9.6;
-      const p1x = bay.x - 19.5;
-      const p1z = bay.z - 8.0;
-      const p2x = bay.x - 8.8;
-      const p2z = bay.z - 1.2;
-      const p3x = bay.x;
-      const p3z = bay.z;
+      const arrivalStart = sampleGarageArrivalPath(0);
 
       const _qDelta = new THREE.Quaternion();
       const _qCamber = new THREE.Quaternion();
@@ -3448,37 +3442,18 @@ export class OpenWorldEngine {
         braking: boolean,
         _parked: boolean,
       ) => {
-        const inv = 1 - u;
-        const px =
-          inv * inv * inv * p0x +
-          3 * inv * inv * u * p1x +
-          3 * inv * u * u * p2x +
-          u * u * u * p3x;
-        const pz =
-          inv * inv * inv * p0z +
-          3 * inv * inv * u * p1z +
-          3 * inv * u * u * p2z +
-          u * u * u * p3z;
-        const tx =
-          3 * inv * inv * (p1x - p0x) +
-          6 * inv * u * (p2x - p1x) +
-          3 * u * u * (p3x - p2x);
-        const tz =
-          3 * inv * inv * (p1z - p0z) +
-          6 * inv * u * (p2z - p1z) +
-          3 * u * u * (p3z - p2z);
-        const yaw = u >= 0.999 ? -Math.PI * 0.5 : Math.atan2(-tx, -tz);
-        setWorldPose(px, pz, yaw, rollAngle, steerRad, brakePitch, braking);
+        const s = sampleGarageArrivalPath(u);
+        const yaw = u >= 0.999 ? -Math.PI * 0.5 : s.yaw;
+        setWorldPose(s.x, s.z, yaw, rollAngle, steerRad, brakePitch, braking);
       };
 
-      const startYaw = Math.atan2(-(p1x - p0x), -(p1z - p0z));
       const arrivalObj: CachedShowroomRig['arrival'] = {
         active: false,
         elapsed: 0,
-        duration: 2.9,
-        lastX: p0x,
-        lastZ: p0z,
-        lastYaw: startYaw,
+        duration: 4.1,
+        lastX: arrivalStart.x,
+        lastZ: arrivalStart.z,
+        lastYaw: arrivalStart.yaw,
         wheelRollAngle: 0,
         steerRad: 0,
         applyPose: applyArrivalPose,
@@ -5216,6 +5191,7 @@ export class OpenWorldEngine {
     this.controls.dispose();
     this.atmosphere.dispose();
     this.roads.dispose();
+    this.garageSurroundings.dispose();
     this.cities?.dispose();
     this.streetParkedCars?.dispose();
     this.streetParkedCars = null;
