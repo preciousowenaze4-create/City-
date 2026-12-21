@@ -34,12 +34,58 @@ export const ModularGarmentThumb: React.FC<{ item: ModularGarmentOption }> = ({ 
   if (uri) {
     return <img src={uri} alt={item.shortLabel} className="w-full h-full object-contain p-1 drop-shadow" />;
   }
+  const stroke = 'rgba(255,255,255,0.28)';
   return (
     <div className="w-full h-full flex items-center justify-center">
-      <div
-        className="w-9 h-9 rounded-md border border-white/15 shadow-inner"
-        style={{ background: item.secondaryColor ? `linear-gradient(135deg, ${item.primaryColor} 60%, ${item.secondaryColor})` : item.primaryColor }}
-      />
+      <svg viewBox="0 0 64 64" className="w-11 h-11 opacity-90 drop-shadow">
+        {item.category === 'shoes' ? (
+          <path
+            d={item.ccId === 'boots'
+              ? 'M18 14h14v22l14 6c4 2 5 6 4 10H14V40l4-4V14z'
+              : 'M12 36l8-12 8 6c5 3 13 3 22 7 3 1 5 4 4 8H10v-5l2-4z'}
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : item.category === 'bottoms' ? (
+          <path
+            d={item.ccId === 'skirt'
+              ? 'M18 12h28l8 38H10L18 12z'
+              : item.ccId === 'shorts'
+                ? 'M16 12h32l4 24H36l-4-12-4 12H12l4-24z'
+                : 'M18 10h28l4 44H36l-4-26-4 26H14l4-44z'}
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : item.ccId === 'dress' ? (
+          <path
+            d="M22 10h20l6 18 6 24H10l6-24 6-18z"
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : item.category === 'outerwear' ? (
+          <path
+            d="M18 10l-12 10 6 12 6-4v26h28V28l6 4 6-12-12-10-8 6-6 20-6-20-8-6z"
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <path
+            d="M20 10L6 20l6 12 8-5v27h24V27l8 5 6-12-14-10c-3 4-9 6-12 6s-9-2-12-6z"
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        )}
+      </svg>
     </div>
   );
 };
@@ -62,12 +108,46 @@ export const ModularAccessoryThumb: React.FC<{ item: ModularAccessoryOption }> =
   if (uri) {
     return <img src={uri} alt={item.shortLabel} className="w-full h-full object-contain p-1 drop-shadow" />;
   }
+  const stroke = 'rgba(255,255,255,0.32)';
   return (
     <div className="w-full h-full flex items-center justify-center">
-      <div
-        className="w-8 h-8 rounded-full border border-white/20"
-        style={{ background: item.primaryColor }}
-      />
+      <svg viewBox="0 0 64 64" className="w-10 h-10 opacity-90 drop-shadow">
+        {item.category === 'hats' ? (
+          <path
+            d={item.style === 'full_helmet' || item.style === 'flight_helmet'
+              ? 'M12 34c0-13 9-22 20-22s20 9 20 22c0 8-5 14-14 16l-6-10h14c-1-6-6-10-14-10-8 0-14 5-16 14-3-3-4-6-4-10z'
+              : 'M14 34c0-12 8-18 18-18s18 6 18 18l8 4v4H6v-4l8-4z'}
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : item.category === 'glasses' ? (
+          <path
+            d="M8 26h19v10c0 5-4 8-9 8s-10-3-10-8V26zm29 0h19v10c0 5-5 8-10 8s-9-3-9-8V26zm-10 2h10"
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : item.category === 'bags' ? (
+          <path
+            d="M24 14h16v6H24v-6zm-8 6h32a4 4 0 014 4v26a4 4 0 01-4 4H16a4 4 0 01-4-4V24a4 4 0 014-4zm6 14h20"
+            fill={item.primaryColor}
+            stroke={stroke}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        ) : item.category === 'watches' ? (
+          <>
+            <rect x="25" y="6" width="14" height="52" rx="3" fill="#2c3038" stroke={stroke} strokeWidth="2" />
+            <circle cx="32" cy="32" r="13" fill={item.primaryColor} stroke={stroke} strokeWidth="2" />
+            <path d="M32 24v8l5 4" stroke="#111" strokeWidth="2" fill="none" strokeLinecap="round" />
+          </>
+        ) : (
+          <circle cx="32" cy="32" r="18" fill={item.primaryColor} stroke={stroke} strokeWidth="2" />
+        )}
+      </svg>
     </div>
   );
 };

@@ -407,7 +407,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
       case 'masks': return { maskId: id };
       case 'tops': return id.startsWith('top_dress_') ? { topId: id, bottomId: 'none' } : { topId: id };
       case 'outerwear': return { outerwearId: id };
-      case 'bottoms': return config.topId.startsWith('top_dress_') && id !== 'none' ? { topId: 'top_tshirt_white', bottomId: id } : { bottomId: id };
+      case 'bottoms':
+        return config.topId.startsWith('top_dress_') && id !== 'none'
+          ? { topId: config.sex === 'female' ? 'top_f_tee_white' : 'top_m_tee_white', bottomId: id }
+          : { bottomId: id };
       case 'shoes': return { footwearId: id };
       case 'bags': return { bagId: id };
       case 'watches': return { watchId: id };
@@ -525,21 +528,13 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
         }`}
       />
 
-      {/* Initial 3D modular character download progress strip */}
+      {/* Subtle non-blocking top hairline while initial 3D bundle warms up (all UI stays immediately active!) */}
       {mode === 'select' && roomStatus.loading && (
-        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center bg-black/30">
-          <div className="w-60 border border-[#f5d90a]/60 bg-black/80 px-4 py-3 text-center backdrop-blur-sm">
-            <div className="flex items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-wider text-white">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f5d90a]" />
-              <span>{roomStatus.loadStage}</span>
-            </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden bg-white/15">
-              <div
-                className="h-full bg-[#f5d90a] transition-[width] duration-150"
-                style={{ width: `${Math.max(4, Math.min(100, roomStatus.loadProgress))}%` }}
-              />
-            </div>
-          </div>
+        <div className="pointer-events-none fixed left-0 right-0 top-0 z-30 h-[2px] bg-white/10">
+          <div
+            className="h-full bg-[#f5d90a] transition-[width] duration-150"
+            style={{ width: `${Math.max(6, Math.min(100, roomStatus.loadProgress))}%` }}
+          />
         </div>
       )}
 
@@ -678,6 +673,22 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
           {/* RIGHT SIDEBAR */}
           <div className="pointer-events-auto fixed bottom-0 right-0 top-2 z-20 flex w-[238px] sm:w-[270px] flex-col pr-[max(0.25rem,env(safe-area-inset-right))] pb-[max(0.35rem,env(safe-area-inset-bottom))] select-none">
+            {/* TOP-RIGHT CPM Balance Row (honest ₦ 0 & 0 coins matching reference layout) */}
+            <div className="mr-10 mb-1.5 flex items-center justify-end gap-1.5">
+              <div className="flex h-6 items-center gap-1.5 border border-white/20 bg-black/62 pl-1 pr-2">
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#5cb85c] text-[10px] font-black text-white">
+                  ₦
+                </span>
+                <span className="text-[11px] font-bold tabular-nums text-white">0</span>
+              </div>
+              <div className="flex h-6 items-center gap-1.5 border border-white/20 bg-black/62 pl-1 pr-2">
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#f5c518] text-[9px] font-black text-[#181408]">
+                  C
+                </span>
+                <span className="text-[11px] font-bold tabular-nums text-white">0</span>
+              </div>
+            </div>
+
             {/* < PERSON > & < MALE / FEMALE > */}
             <div className="mr-10 space-y-1 pb-1.5">
               <div className="flex h-7 items-center justify-between border border-white/18 bg-black/58 px-1">

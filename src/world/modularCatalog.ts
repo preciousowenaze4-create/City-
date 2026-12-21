@@ -469,85 +469,128 @@ export const MODULAR_BUILD_PRESETS: readonly ModularBuildPreset[] = [
 // Real 3D Separate Removable Clothing (kblood/CharacterCreator GLBs)
 // ---------------------------------------------------------------------------
 export const MODULAR_TOPS: readonly ModularGarmentOption[] = [
-  { id: 'none', category: 'tops', label: 'No Top', shortLabel: 'Remove Top', gender: 'unisex', kind: 'none', primaryColor: '#252830', price: 0 },
-  // T-Shirts
-  { id: 'top_tshirt_white', category: 'tops', label: 'Crisp White T-Shirt', shortLabel: 'White Tee', gender: 'unisex', kind: 'cc', ccId: 'tshirt', primaryColor: '#e8e9ec', secondaryColor: '#d2d4d9', price: 0 },
-  { id: 'top_tshirt_black', category: 'tops', label: 'Obsidian T-Shirt', shortLabel: 'Black Tee', gender: 'unisex', kind: 'cc', ccId: 'tshirt', primaryColor: '#22242a', secondaryColor: '#363942', price: 0 },
-  { id: 'top_tshirt_navy', category: 'tops', label: 'Royal Navy T-Shirt', shortLabel: 'Navy Tee', gender: 'unisex', kind: 'cc', ccId: 'tshirt', primaryColor: '#274d84', secondaryColor: '#d9912d', price: 0 },
-  { id: 'top_tshirt_crimson', category: 'tops', label: 'Crimson Sport Tee', shortLabel: 'Red Tee', gender: 'unisex', kind: 'cc', ccId: 'tshirt', primaryColor: '#9e202a', secondaryColor: '#1d1f24', price: 0 },
-  { id: 'top_tshirt_emerald', category: 'tops', label: 'Emerald Drift Tee', shortLabel: 'Green Tee', gender: 'unisex', kind: 'cc', ccId: 'tshirt', primaryColor: '#1b6d43', secondaryColor: '#e8e9ec', price: 0 },
-  { id: 'top_tshirt_rose', category: 'tops', label: 'Blush Rose Tee', shortLabel: 'Rose Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#c46c88', secondaryColor: '#f5dce5', price: 0 },
-  // Hoodies
-  { id: 'top_hoodie_charcoal', category: 'tops', label: 'Charcoal Street Hoodie', shortLabel: 'Dark Hoodie', gender: 'unisex', kind: 'cc', ccId: 'hoodie', primaryColor: '#2c313b', secondaryColor: '#1b1d24', price: 0 },
-  { id: 'top_hoodie_grey', category: 'tops', label: 'Heather Grey Hoodie', shortLabel: 'Grey Hoodie', gender: 'unisex', kind: 'cc', ccId: 'hoodie', primaryColor: '#8d949e', secondaryColor: '#555c66', price: 0 },
-  { id: 'top_hoodie_cream', category: 'tops', label: 'Cream Heavy Hoodie', shortLabel: 'Cream Hoodie', gender: 'unisex', kind: 'cc', ccId: 'hoodie', primaryColor: '#ded8ce', secondaryColor: '#a89f92', price: 0 },
-  { id: 'top_hoodie_burgundy', category: 'tops', label: 'Wine Red Hoodie', shortLabel: 'Wine Hoodie', gender: 'unisex', kind: 'cc', ccId: 'hoodie', primaryColor: '#6d2332', secondaryColor: '#3d151d', price: 0 },
-  { id: 'top_hoodie_olive', category: 'tops', label: 'Olive Cargo Hoodie', shortLabel: 'Olive Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#48543a', secondaryColor: '#2b3322', price: 0 },
-  { id: 'top_hoodie_lilac', category: 'tops', label: 'Soft Lilac Hoodie', shortLabel: 'Lilac Hoodie', gender: 'f', kind: 'cc', ccId: 'hoodie', primaryColor: '#8c74a8', secondaryColor: '#5a496f', price: 0 },
-  // Collared Long-Sleeve Shirts
-  { id: 'top_shirt_sky', category: 'tops', label: 'Sky Oxford Shirt', shortLabel: 'Sky Shirt', gender: 'unisex', kind: 'cc', ccId: 'shirt', primaryColor: '#8eaac9', secondaryColor: '#f0f2f5', price: 0 },
-  { id: 'top_shirt_white', category: 'tops', label: 'Tailored White Shirt', shortLabel: 'White Shirt', gender: 'unisex', kind: 'cc', ccId: 'shirt', primaryColor: '#eceeef', secondaryColor: '#d0d3d8', price: 0 },
-  { id: 'top_shirt_black', category: 'tops', label: 'Noir Dress Shirt', shortLabel: 'Black Shirt', gender: 'unisex', kind: 'cc', ccId: 'shirt', primaryColor: '#1f2228', secondaryColor: '#383d47', price: 0 },
-  { id: 'top_shirt_sand', category: 'tops', label: 'Warm Sand Shirt', shortLabel: 'Sand Shirt', gender: 'm', kind: 'cc', ccId: 'shirt', primaryColor: '#b99f7d', secondaryColor: '#f2ece2', price: 0 },
-  // Real 3D Dresses (Female only — occupies top+bottom cleanly!)
-  { id: 'top_dress_burgundy', category: 'tops', label: 'Velvet Wine Dress', shortLabel: 'Wine Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#782234', secondaryColor: '#22181a', price: 0 },
-  { id: 'top_dress_noir', category: 'tops', label: 'Little Black Dress', shortLabel: 'Black Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#1f2026', secondaryColor: '#121318', price: 0 },
-  { id: 'top_dress_emerald', category: 'tops', label: 'Emerald Evening Dress', shortLabel: 'Green Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#1e5c45', secondaryColor: '#123326', price: 0 },
-  { id: 'top_dress_rose', category: 'tops', label: 'Blush Satin Dress', shortLabel: 'Rose Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#be647e', secondaryColor: '#692d3e', price: 0 },
-  { id: 'top_dress_cobalt', category: 'tops', label: 'Royal Blue Dress', shortLabel: 'Blue Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#224782', secondaryColor: '#122647', price: 0 },
+  { id: 'none', category: 'tops', label: 'No Top', shortLabel: 'Remove Top', gender: 'unisex', kind: 'none', primaryColor: '#2c303a', price: 0 },
+  // --- MEN'S TOPS (strictly male) ---
+  { id: 'top_m_tee_white', category: 'tops', label: 'Men White Crew Tee', shortLabel: 'White Tee', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#e8eaee', secondaryColor: '#c9ccd4', price: 0 },
+  { id: 'top_m_tee_charcoal', category: 'tops', label: 'Men Charcoal Drift Tee', shortLabel: 'Black Tee', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#363a45', secondaryColor: '#565c6b', price: 0 },
+  { id: 'top_m_tee_navy', category: 'tops', label: 'Men Royal Navy Tee', shortLabel: 'Navy Tee', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#28528d', secondaryColor: '#df942e', price: 0 },
+  { id: 'top_m_tee_red', category: 'tops', label: 'Men Superbike Red Tee', shortLabel: 'Moto Red', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#b0242f', secondaryColor: '#f0f1f4', price: 0 },
+  { id: 'top_m_tee_green', category: 'tops', label: 'Men Emerald Drift Tee', shortLabel: 'Drift Green', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#1e7a4b', secondaryColor: '#e8eaee', price: 0 },
+  { id: 'top_m_tee_gold', category: 'tops', label: 'Men Amber Street Tee', shortLabel: 'Amber Tee', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#c9882a', secondaryColor: '#2e323c', price: 0 },
+  { id: 'top_m_tee_slate', category: 'tops', label: 'Men Steel Blue Tee', shortLabel: 'Steel Tee', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#4d6580', secondaryColor: '#d0d7e0', price: 0 },
+  { id: 'top_m_tee_sand', category: 'tops', label: 'Men Desert Sand Tee', shortLabel: 'Sand Tee', gender: 'm', kind: 'cc', ccId: 'tshirt', primaryColor: '#bfa482', secondaryColor: '#363a45', price: 0 },
+  { id: 'top_m_hoodie_dark', category: 'tops', label: 'Men Carbon Moto Hoodie', shortLabel: 'Moto Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#343944', secondaryColor: '#c62828', price: 0 },
+  { id: 'top_m_hoodie_grey', category: 'tops', label: 'Men Heather Grey Hoodie', shortLabel: 'Grey Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#8d949e', secondaryColor: '#4b525c', price: 0 },
+  { id: 'top_m_hoodie_olive', category: 'tops', label: 'Men Olive Cargo Hoodie', shortLabel: 'Olive Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#4f5d3f', secondaryColor: '#2f3825', price: 0 },
+  { id: 'top_m_hoodie_navy', category: 'tops', label: 'Men Racing Blue Hoodie', shortLabel: 'Blue Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#274d84', secondaryColor: '#e8eaee', price: 0 },
+  { id: 'top_m_hoodie_wine', category: 'tops', label: 'Men Burgundy Hoodie', shortLabel: 'Wine Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#7a2839', secondaryColor: '#3d161f', price: 0 },
+  { id: 'top_m_hoodie_cream', category: 'tops', label: 'Men Stone Cream Hoodie', shortLabel: 'Cream Hoodie', gender: 'm', kind: 'cc', ccId: 'hoodie', primaryColor: '#dcd6cb', secondaryColor: '#8f8679', price: 0 },
+  { id: 'top_m_shirt_white', category: 'tops', label: 'Men Tailored White Shirt', shortLabel: 'White Shirt', gender: 'm', kind: 'cc', ccId: 'shirt', primaryColor: '#eceeef', secondaryColor: '#c9cdd4', price: 0 },
+  { id: 'top_m_shirt_sky', category: 'tops', label: 'Men Sky Oxford Shirt', shortLabel: 'Sky Shirt', gender: 'm', kind: 'cc', ccId: 'shirt', primaryColor: '#8aa9cc', secondaryColor: '#f0f2f5', price: 0 },
+  { id: 'top_m_shirt_dark', category: 'tops', label: 'Men Charcoal Dress Shirt', shortLabel: 'Dark Shirt', gender: 'm', kind: 'cc', ccId: 'shirt', primaryColor: '#323742', secondaryColor: '#5c6373', price: 0 },
+  { id: 'top_m_shirt_sand', category: 'tops', label: 'Men Warm Sand Shirt', shortLabel: 'Sand Shirt', gender: 'm', kind: 'cc', ccId: 'shirt', primaryColor: '#b99f7d', secondaryColor: '#f2ece2', price: 0 },
+  { id: 'top_m_shirt_forest', category: 'tops', label: 'Men Forest Linen Shirt', shortLabel: 'Green Shirt', gender: 'm', kind: 'cc', ccId: 'shirt', primaryColor: '#2d5742', secondaryColor: '#dce3de', price: 0 },
+
+  // --- WOMEN'S TOPS, BLOUSES & DRESSES (strictly female) ---
+  { id: 'top_f_tee_white', category: 'tops', label: 'Women Fitted White Tee', shortLabel: 'White Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#f0f1f4', secondaryColor: '#e0c6cf', price: 0 },
+  { id: 'top_f_tee_rose', category: 'tops', label: 'Women Blush Rose Tee', shortLabel: 'Rose Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#cc6e8b', secondaryColor: '#f7dde6', price: 0 },
+  { id: 'top_f_tee_lilac', category: 'tops', label: 'Women Soft Lilac Tee', shortLabel: 'Lilac Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#9c7eb8', secondaryColor: '#ede4f5', price: 0 },
+  { id: 'top_f_tee_coral', category: 'tops', label: 'Women Sunset Coral Tee', shortLabel: 'Coral Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#d96c5a', secondaryColor: '#f9e2dc', price: 0 },
+  { id: 'top_f_tee_mint', category: 'tops', label: 'Women Fresh Mint Tee', shortLabel: 'Mint Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#69b09a', secondaryColor: '#e5f5ef', price: 0 },
+  { id: 'top_f_tee_charcoal', category: 'tops', label: 'Women Noir Fitted Tee', shortLabel: 'Black Tee', gender: 'f', kind: 'cc', ccId: 'tshirt', primaryColor: '#363a45', secondaryColor: '#b56e85', price: 0 },
+  { id: 'top_f_hoodie_lilac', category: 'tops', label: 'Women Pastel Lilac Hoodie', shortLabel: 'Lilac Hoodie', gender: 'f', kind: 'cc', ccId: 'hoodie', primaryColor: '#947ab0', secondaryColor: '#614d75', price: 0 },
+  { id: 'top_f_hoodie_rose', category: 'tops', label: 'Women Rose Track Hoodie', shortLabel: 'Rose Hoodie', gender: 'f', kind: 'cc', ccId: 'hoodie', primaryColor: '#c76885', secondaryColor: '#7a3449', price: 0 },
+  { id: 'top_f_hoodie_cream', category: 'tops', label: 'Women Ivory Cozy Hoodie', shortLabel: 'Ivory Hoodie', gender: 'f', kind: 'cc', ccId: 'hoodie', primaryColor: '#e6dfd5', secondaryColor: '#b0a597', price: 0 },
+  { id: 'top_f_hoodie_sage', category: 'tops', label: 'Women Sage Street Hoodie', shortLabel: 'Sage Hoodie', gender: 'f', kind: 'cc', ccId: 'hoodie', primaryColor: '#7c9484', secondaryColor: '#485c4f', price: 0 },
+  { id: 'top_f_shirt_ivory', category: 'tops', label: 'Women Silk Ivory Blouse', shortLabel: 'Ivory Blouse', gender: 'f', kind: 'cc', ccId: 'shirt', primaryColor: '#f2ece4', secondaryColor: '#d9d0c5', price: 0 },
+  { id: 'top_f_shirt_blush', category: 'tops', label: 'Women Satin Blush Blouse', shortLabel: 'Blush Blouse', gender: 'f', kind: 'cc', ccId: 'shirt', primaryColor: '#d898a8', secondaryColor: '#f7e6ea', price: 0 },
+  { id: 'top_f_shirt_sky', category: 'tops', label: 'Women Sky Chic Shirt', shortLabel: 'Sky Shirt', gender: 'f', kind: 'cc', ccId: 'shirt', primaryColor: '#8eb2d4', secondaryColor: '#f2f6fa', price: 0 },
+  { id: 'top_f_shirt_plum', category: 'tops', label: 'Women Berry Wine Blouse', shortLabel: 'Berry Blouse', gender: 'f', kind: 'cc', ccId: 'shirt', primaryColor: '#7d3451', secondaryColor: '#e6cfd8', price: 0 },
+  // Real 3D Dresses (Female ONLY — occupies top+bottom cleanly!)
+  { id: 'top_dress_burgundy', category: 'tops', label: 'Velvet Wine Dress', shortLabel: 'Wine Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#842639', secondaryColor: '#361b21', price: 0 },
+  { id: 'top_dress_noir', category: 'tops', label: 'Little Black Dress', shortLabel: 'Black Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#333640', secondaryColor: '#525663', price: 0 },
+  { id: 'top_dress_emerald', category: 'tops', label: 'Emerald Evening Dress', shortLabel: 'Green Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#21694e', secondaryColor: '#164030', price: 0 },
+  { id: 'top_dress_rose', category: 'tops', label: 'Blush Satin Dress', shortLabel: 'Rose Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#c76984', secondaryColor: '#783447', price: 0 },
+  { id: 'top_dress_cobalt', category: 'tops', label: 'Royal Blue Dress', shortLabel: 'Blue Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#295396', secondaryColor: '#18325c', price: 0 },
+  { id: 'top_dress_gold', category: 'tops', label: 'Champagne Gold Dress', shortLabel: 'Gold Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#c9a66b', secondaryColor: '#735a33', price: 0 },
+  { id: 'top_dress_crimson', category: 'tops', label: 'Scarlet Runway Dress', shortLabel: 'Red Dress', gender: 'f', kind: 'cc', ccId: 'dress', primaryColor: '#ab2632', secondaryColor: '#4f1218', price: 0 },
 ];
 
 export const MODULAR_OUTERWEAR: readonly ModularGarmentOption[] = [
-  { id: 'none', category: 'outerwear', label: 'No Jacket / Coat', shortLabel: 'Remove Coat', gender: 'unisex', kind: 'none', primaryColor: '#252830', price: 0 },
-  { id: 'out_jacket_camel', category: 'outerwear', label: 'Camel Street Jacket', shortLabel: 'Camel Jacket', gender: 'unisex', kind: 'cc', ccId: 'jacket', primaryColor: '#8d7350', secondaryColor: '#483424', price: 0 },
-  { id: 'out_jacket_black', category: 'outerwear', label: 'Noir Leather Jacket', shortLabel: 'Black Jacket', gender: 'unisex', kind: 'cc', ccId: 'jacket', primaryColor: '#202229', secondaryColor: '#121418', price: 0 },
-  { id: 'out_jacket_navy', category: 'outerwear', label: 'Tailored Navy Blazer', shortLabel: 'Navy Blazer', gender: 'unisex', kind: 'cc', ccId: 'jacket', primaryColor: '#20314d', secondaryColor: '#121b2c', price: 0 },
-  { id: 'out_jacket_burgundy', category: 'outerwear', label: 'Crimson Moto Blazer', shortLabel: 'Wine Jacket', gender: 'f', kind: 'cc', ccId: 'jacket', primaryColor: '#732432', secondaryColor: '#2e1218', price: 0 },
-  { id: 'out_trench_black', category: 'outerwear', label: 'Midnight Trench Coat', shortLabel: 'Black Coat', gender: 'unisex', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#24262b', secondaryColor: '#16161a', price: 0 },
-  { id: 'out_trench_beige', category: 'outerwear', label: 'Classic Beige Trench', shortLabel: 'Beige Coat', gender: 'unisex', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#b39a79', secondaryColor: '#5c4935', price: 0 },
-  { id: 'out_trench_olive', category: 'outerwear', label: 'Olive Long Coat', shortLabel: 'Olive Coat', gender: 'm', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#444e39', secondaryColor: '#22281c', price: 0 },
-  { id: 'out_trench_plum', category: 'outerwear', label: 'Plum Runway Trench', shortLabel: 'Plum Coat', gender: 'f', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#573145', secondaryColor: '#26151e', price: 0 },
+  { id: 'none', category: 'outerwear', label: 'No Jacket / Coat', shortLabel: 'Remove Coat', gender: 'unisex', kind: 'none', primaryColor: '#2c303a', price: 0 },
+  // --- MEN'S OUTERWEAR (Biker / Moto / Street / Trench) ---
+  { id: 'out_m_moto_red', category: 'outerwear', label: 'Superbike Red Moto Jacket', shortLabel: 'Red Moto', gender: 'm', kind: 'cc', ccId: 'jacket', primaryColor: '#a62630', secondaryColor: '#30343d', price: 0 },
+  { id: 'out_m_moto_stealth', category: 'outerwear', label: 'Carbon Rider Jacket', shortLabel: 'Rider Black', gender: 'm', kind: 'cc', ccId: 'jacket', primaryColor: '#343842', secondaryColor: '#565c6b', price: 0 },
+  { id: 'out_m_moto_blue', category: 'outerwear', label: 'GP Racing Blue Jacket', shortLabel: 'GP Blue', gender: 'm', kind: 'cc', ccId: 'jacket', primaryColor: '#234a87', secondaryColor: '#eceef2', price: 0 },
+  { id: 'out_m_moto_lime', category: 'outerwear', label: 'Kawasaki Lime Moto', shortLabel: 'Lime Moto', gender: 'm', kind: 'cc', ccId: 'jacket', primaryColor: '#4c993b', secondaryColor: '#2d3138', price: 0 },
+  { id: 'out_m_jacket_camel', category: 'outerwear', label: 'Camel Street Jacket', shortLabel: 'Camel Jacket', gender: 'm', kind: 'cc', ccId: 'jacket', primaryColor: '#9c7f58', secondaryColor: '#543c29', price: 0 },
+  { id: 'out_m_jacket_navy', category: 'outerwear', label: 'Tailored Navy Blazer', shortLabel: 'Navy Blazer', gender: 'm', kind: 'cc', ccId: 'jacket', primaryColor: '#283d5e', secondaryColor: '#19263c', price: 0 },
+  { id: 'out_m_trench_charcoal', category: 'outerwear', label: 'Charcoal Trench Coat', shortLabel: 'Dark Coat', gender: 'm', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#383c47', secondaryColor: '#252830', price: 0 },
+  { id: 'out_m_trench_olive', category: 'outerwear', label: 'Olive Long Coat', shortLabel: 'Olive Coat', gender: 'm', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#4f5a42', secondaryColor: '#2a3023', price: 0 },
+  { id: 'out_m_trench_beige', category: 'outerwear', label: 'Classic Camel Trench', shortLabel: 'Beige Coat', gender: 'm', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#b89f7d', secondaryColor: '#66503a', price: 0 },
+  // --- WOMEN'S OUTERWEAR (Moto / Blazers / Parisian Trench) ---
+  { id: 'out_f_moto_rose', category: 'outerwear', label: 'Rose Track Moto Jacket', shortLabel: 'Rose Moto', gender: 'f', kind: 'cc', ccId: 'jacket', primaryColor: '#c46c88', secondaryColor: '#3b242c', price: 0 },
+  { id: 'out_f_moto_wine', category: 'outerwear', label: 'Crimson Moto Blazer', shortLabel: 'Wine Jacket', gender: 'f', kind: 'cc', ccId: 'jacket', primaryColor: '#822839', secondaryColor: '#3d161e', price: 0 },
+  { id: 'out_f_jacket_ivory', category: 'outerwear', label: 'Ivory Chic Blazer', shortLabel: 'Ivory Blazer', gender: 'f', kind: 'cc', ccId: 'jacket', primaryColor: '#e6dfd5', secondaryColor: '#9e9589', price: 0 },
+  { id: 'out_f_jacket_noir', category: 'outerwear', label: 'Noir Leather Biker', shortLabel: 'Biker Black', gender: 'f', kind: 'cc', ccId: 'jacket', primaryColor: '#353842', secondaryColor: '#7a3345', price: 0 },
+  { id: 'out_f_jacket_camel', category: 'outerwear', label: 'Warm Tan Blazer', shortLabel: 'Tan Blazer', gender: 'f', kind: 'cc', ccId: 'jacket', primaryColor: '#a6875e', secondaryColor: '#5c452d', price: 0 },
+  { id: 'out_f_trench_beige', category: 'outerwear', label: 'Parisian Beige Trench', shortLabel: 'Beige Coat', gender: 'f', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#bf9f7b', secondaryColor: '#6b5139', price: 0 },
+  { id: 'out_f_trench_plum', category: 'outerwear', label: 'Plum Runway Trench', shortLabel: 'Plum Coat', gender: 'f', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#693852', secondaryColor: '#361c2a', price: 0 },
+  { id: 'out_f_trench_charcoal', category: 'outerwear', label: 'Midnight Chic Trench', shortLabel: 'Dark Coat', gender: 'f', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#3a3d47', secondaryColor: '#262830', price: 0 },
+  { id: 'out_f_trench_cream', category: 'outerwear', label: 'Pearl Long Coat', shortLabel: 'Pearl Coat', gender: 'f', kind: 'cc', ccId: 'trenchcoat', primaryColor: '#e3dcd3', secondaryColor: '#a69c8f', price: 0 },
 ];
 
 export const MODULAR_BOTTOMS: readonly ModularGarmentOption[] = [
-  { id: 'none', category: 'bottoms', label: 'No Bottoms', shortLabel: 'Remove', gender: 'unisex', kind: 'none', primaryColor: '#252830', price: 0 },
-  // Real 3D Jeans
-  { id: 'bot_jeans_indigo', category: 'bottoms', label: 'Classic Indigo Jeans', shortLabel: 'Indigo Jeans', gender: 'unisex', kind: 'cc', ccId: 'jeans', primaryColor: '#365887', price: 0 },
-  { id: 'bot_jeans_black', category: 'bottoms', label: 'Obsidian Slim Jeans', shortLabel: 'Black Jeans', gender: 'unisex', kind: 'cc', ccId: 'jeans', primaryColor: '#1e2128', price: 0 },
-  { id: 'bot_jeans_light', category: 'bottoms', label: 'Ice Wash Denim', shortLabel: 'Light Denim', gender: 'unisex', kind: 'cc', ccId: 'jeans', primaryColor: '#7b9bc0', price: 0 },
-  { id: 'bot_jeans_slate', category: 'bottoms', label: 'Charcoal Cargo Denim', shortLabel: 'Grey Jeans', gender: 'unisex', kind: 'cc', ccId: 'jeans', primaryColor: '#474c54', price: 0 },
-  { id: 'bot_jeans_sand', category: 'bottoms', label: 'Sand Chino Trousers', shortLabel: 'Sand Chinos', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#a89270', price: 0 },
-  // Real 3D Shorts / Knickers
-  { id: 'bot_shorts_khaki', category: 'bottoms', label: 'Khaki Street Shorts', shortLabel: 'Khaki Shorts', gender: 'unisex', kind: 'cc', ccId: 'shorts', primaryColor: '#9f8b67', price: 0 },
-  { id: 'bot_shorts_black', category: 'bottoms', label: 'Obsidian Sport Shorts', shortLabel: 'Black Shorts', gender: 'unisex', kind: 'cc', ccId: 'shorts', primaryColor: '#1f2228', price: 0 },
-  { id: 'bot_shorts_denim', category: 'bottoms', label: 'Blue Denim Shorts', shortLabel: 'Denim Shorts', gender: 'unisex', kind: 'cc', ccId: 'shorts', primaryColor: '#416596', price: 0 },
-  { id: 'bot_shorts_olive', category: 'bottoms', label: 'Olive Cargo Knickers', shortLabel: 'Olive Shorts', gender: 'm', kind: 'cc', ccId: 'shorts', primaryColor: '#4a5539', price: 0 },
-  // Real 3D Flared A-Line Skirts (Female only!)
-  { id: 'bot_skirt_charcoal', category: 'bottoms', label: 'Charcoal Pleated Skirt', shortLabel: 'Black Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#292b32', price: 0 },
-  { id: 'bot_skirt_rose', category: 'bottoms', label: 'Rose Street Skirt', shortLabel: 'Rose Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#b35975', price: 0 },
-  { id: 'bot_skirt_cream', category: 'bottoms', label: 'Ivory Chic Skirt', shortLabel: 'Ivory Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#dfd8cd', price: 0 },
-  { id: 'bot_skirt_burgundy', category: 'bottoms', label: 'Burgundy A-Line Skirt', shortLabel: 'Wine Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#722334', price: 0 },
-  { id: 'bot_skirt_navy', category: 'bottoms', label: 'Royal Navy Skirt', shortLabel: 'Navy Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#233b66', price: 0 },
-  { id: 'bot_skirt_camel', category: 'bottoms', label: 'Warm Camel Skirt', shortLabel: 'Camel Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#9c7852', price: 0 },
+  { id: 'none', category: 'bottoms', label: 'No Bottoms', shortLabel: 'Remove', gender: 'unisex', kind: 'none', primaryColor: '#2c303a', price: 0 },
+  // --- MEN'S PANTS & SHORTS (ZERO skirts!) ---
+  { id: 'bot_m_jeans_indigo', category: 'bottoms', label: 'Men Classic Indigo Jeans', shortLabel: 'Indigo Jeans', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#3a6094', price: 0 },
+  { id: 'bot_m_jeans_charcoal', category: 'bottoms', label: 'Men Moto Rider Jeans', shortLabel: 'Rider Jeans', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#323640', price: 0 },
+  { id: 'bot_m_jeans_slate', category: 'bottoms', label: 'Men Charcoal Cargo Denim', shortLabel: 'Grey Jeans', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#525864', price: 0 },
+  { id: 'bot_m_jeans_light', category: 'bottoms', label: 'Men Ice Wash Denim', shortLabel: 'Light Denim', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#7b9bc0', price: 0 },
+  { id: 'bot_m_jeans_sand', category: 'bottoms', label: 'Men Sand Chino Trousers', shortLabel: 'Sand Chinos', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#b09976', price: 0 },
+  { id: 'bot_m_jeans_olive', category: 'bottoms', label: 'Men Olive Tactical Pants', shortLabel: 'Olive Pants', gender: 'm', kind: 'cc', ccId: 'jeans', primaryColor: '#4c573f', price: 0 },
+  { id: 'bot_m_shorts_khaki', category: 'bottoms', label: 'Men Khaki Street Shorts', shortLabel: 'Khaki Shorts', gender: 'm', kind: 'cc', ccId: 'shorts', primaryColor: '#a6916d', price: 0 },
+  { id: 'bot_m_shorts_dark', category: 'bottoms', label: 'Men Charcoal Sport Shorts', shortLabel: 'Dark Shorts', gender: 'm', kind: 'cc', ccId: 'shorts', primaryColor: '#353944', price: 0 },
+  { id: 'bot_m_shorts_denim', category: 'bottoms', label: 'Men Blue Denim Shorts', shortLabel: 'Denim Shorts', gender: 'm', kind: 'cc', ccId: 'shorts', primaryColor: '#416596', price: 0 },
+  { id: 'bot_m_shorts_olive', category: 'bottoms', label: 'Men Olive Cargo Knickers', shortLabel: 'Olive Shorts', gender: 'm', kind: 'cc', ccId: 'shorts', primaryColor: '#525e3f', price: 0 },
+  { id: 'bot_m_shorts_red', category: 'bottoms', label: 'Men Track Red Shorts', shortLabel: 'Red Shorts', gender: 'm', kind: 'cc', ccId: 'shorts', primaryColor: '#992832', price: 0 },
+
+  // --- WOMEN'S SKIRTS, JEANS & SHORTS ---
+  { id: 'bot_skirt_charcoal', category: 'bottoms', label: 'Charcoal Pleated Skirt', shortLabel: 'Black Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#383b45', price: 0 },
+  { id: 'bot_skirt_rose', category: 'bottoms', label: 'Rose Street Skirt', shortLabel: 'Rose Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#bf607d', price: 0 },
+  { id: 'bot_skirt_cream', category: 'bottoms', label: 'Ivory Chic Skirt', shortLabel: 'Ivory Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#e3dcd1', price: 0 },
+  { id: 'bot_skirt_burgundy', category: 'bottoms', label: 'Burgundy A-Line Skirt', shortLabel: 'Wine Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#80273a', price: 0 },
+  { id: 'bot_skirt_navy', category: 'bottoms', label: 'Royal Navy Skirt', shortLabel: 'Navy Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#2a4575', price: 0 },
+  { id: 'bot_skirt_camel', category: 'bottoms', label: 'Warm Camel Skirt', shortLabel: 'Camel Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#a88259', price: 0 },
+  { id: 'bot_skirt_emerald', category: 'bottoms', label: 'Emerald Pleated Skirt', shortLabel: 'Green Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#23664c', price: 0 },
+  { id: 'bot_skirt_lilac', category: 'bottoms', label: 'Lilac Summer Skirt', shortLabel: 'Lilac Skirt', gender: 'f', kind: 'cc', ccId: 'skirt', primaryColor: '#967ab3', price: 0 },
+  { id: 'bot_f_jeans_light', category: 'bottoms', label: 'Women Ice Wash Jeans', shortLabel: 'Light Jeans', gender: 'f', kind: 'cc', ccId: 'jeans', primaryColor: '#86a6cc', price: 0 },
+  { id: 'bot_f_jeans_indigo', category: 'bottoms', label: 'Women Slim Indigo Jeans', shortLabel: 'Indigo Jeans', gender: 'f', kind: 'cc', ccId: 'jeans', primaryColor: '#3d6396', price: 0 },
+  { id: 'bot_f_jeans_charcoal', category: 'bottoms', label: 'Women Noir Slim Jeans', shortLabel: 'Dark Jeans', gender: 'f', kind: 'cc', ccId: 'jeans', primaryColor: '#363a45', price: 0 },
+  { id: 'bot_f_jeans_cream', category: 'bottoms', label: 'Women Ivory High Jeans', shortLabel: 'Ivory Jeans', gender: 'f', kind: 'cc', ccId: 'jeans', primaryColor: '#e3dcd2', price: 0 },
+  { id: 'bot_f_shorts_denim', category: 'bottoms', label: 'Women Denim Shorts', shortLabel: 'Denim Shorts', gender: 'f', kind: 'cc', ccId: 'shorts', primaryColor: '#5c82b0', price: 0 },
+  { id: 'bot_f_shorts_cream', category: 'bottoms', label: 'Women Cream Chic Shorts', shortLabel: 'Cream Shorts', gender: 'f', kind: 'cc', ccId: 'shorts', primaryColor: '#e3dbd0', price: 0 },
+  { id: 'bot_f_shorts_rose', category: 'bottoms', label: 'Women Rose Lounge Shorts', shortLabel: 'Rose Shorts', gender: 'f', kind: 'cc', ccId: 'shorts', primaryColor: '#c26d87', price: 0 },
 ];
 
 export const MODULAR_SHOES: readonly ModularGarmentOption[] = [
-  { id: 'none', category: 'shoes', label: 'Barefoot', shortLabel: 'Barefoot', gender: 'unisex', kind: 'none', primaryColor: '#252830', price: 0 },
-  // Real 3D Modular Skinned Shoes & Boots (fit morphs & sit/walk cleanly with 0 clipping!)
-  { id: 'shoe_cc_leather_brown', category: 'shoes', label: 'Chestnut Classic Shoes', shortLabel: 'Brown Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#6b3f24', secondaryColor: '#e2e2e2', price: 0 },
-  { id: 'shoe_cc_obsidian', category: 'shoes', label: 'Jet Black Classic Shoes', shortLabel: 'Black Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#1f2127', secondaryColor: '#d4d6dc', price: 0 },
+  { id: 'none', category: 'shoes', label: 'Barefoot', shortLabel: 'Barefoot', gender: 'unisex', kind: 'none', primaryColor: '#2c303a', price: 0 },
+  // Real 3D Modular Skinned Shoes & Boots (fit morphs & sit/walk seamlessly!)
+  { id: 'shoe_cc_leather_brown', category: 'shoes', label: 'Chestnut Classic Shoes', shortLabel: 'Brown Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#754629', secondaryColor: '#e5e7eb', price: 0 },
+  { id: 'shoe_cc_obsidian', category: 'shoes', label: 'Charcoal Classic Shoes', shortLabel: 'Dark Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#343842', secondaryColor: '#d4d6dc', price: 0 },
   { id: 'shoe_cc_white', category: 'shoes', label: 'Crisp White Low Shoes', shortLabel: 'White Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#eceef2', secondaryColor: '#b8bcc4', price: 0 },
-  { id: 'shoe_cc_crimson', category: 'shoes', label: 'Crimson Street Shoes', shortLabel: 'Red Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#9c232d', secondaryColor: '#e8e9ec', price: 0 },
-  { id: 'shoe_cc_boots_timber', category: 'shoes', label: 'Timberland Wheat Boots', shortLabel: 'Timber Boots', gender: 'unisex', kind: 'cc', ccId: 'boots', primaryColor: '#b9823c', secondaryColor: '#4e3319', price: 0 },
-  { id: 'shoe_cc_boots_black', category: 'shoes', label: 'Stealth Leather Boots', shortLabel: 'Black Boots', gender: 'unisex', kind: 'cc', ccId: 'boots', primaryColor: '#202127', secondaryColor: '#141519', price: 0 },
-  { id: 'shoe_cc_boots_brown', category: 'shoes', label: 'Espresso Ankle Boots', shortLabel: 'Brown Boots', gender: 'unisex', kind: 'cc', ccId: 'boots', primaryColor: '#4c3222', secondaryColor: '#261a12', price: 0 },
-  { id: 'shoe_cc_boots_burgundy', category: 'shoes', label: 'Wine Combat Boots', shortLabel: 'Wine Boots', gender: 'f', kind: 'cc', ccId: 'boots', primaryColor: '#5c1f2d', secondaryColor: '#1f1518', price: 0 },
-  // Real 3D Fitted Sneaker GLBs
+  { id: 'shoe_cc_crimson', category: 'shoes', label: 'Crimson Moto Shoes', shortLabel: 'Red Shoes', gender: 'unisex', kind: 'cc', ccId: 'shoes', primaryColor: '#a82732', secondaryColor: '#eceef2', price: 0 },
+  { id: 'shoe_cc_boots_timber', category: 'shoes', label: 'Timberland Wheat Boots', shortLabel: 'Timber Boots', gender: 'unisex', kind: 'cc', ccId: 'boots', primaryColor: '#c28a40', secondaryColor: '#54381d', price: 0 },
+  { id: 'shoe_cc_boots_black', category: 'shoes', label: 'Rider Leather Boots', shortLabel: 'Rider Boots', gender: 'unisex', kind: 'cc', ccId: 'boots', primaryColor: '#343740', secondaryColor: '#1f2128', price: 0 },
+  { id: 'shoe_cc_boots_brown', category: 'shoes', label: 'Espresso Ankle Boots', shortLabel: 'Brown Boots', gender: 'unisex', kind: 'cc', ccId: 'boots', primaryColor: '#593b28', secondaryColor: '#2e1f16', price: 0 },
+  { id: 'shoe_cc_boots_burgundy', category: 'shoes', label: 'Wine Combat Boots', shortLabel: 'Wine Boots', gender: 'f', kind: 'cc', ccId: 'boots', primaryColor: '#75273a', secondaryColor: '#2b191e', price: 0 },
+  { id: 'shoe_cc_boots_cream', category: 'shoes', label: 'Ivory Fashion Boots', shortLabel: 'Ivory Boots', gender: 'f', kind: 'cc', ccId: 'boots', primaryColor: '#e3dcd2', secondaryColor: '#7a6f62', price: 0 },
+  // Real 3D Fitted Sneaker GLBs (ankles extend seamlessly into collars!)
   { id: 'shoe_glb_nike', category: 'shoes', label: 'Nike Air Street', shortLabel: 'Nike Air', gender: 'unisex', kind: 'glb', primaryColor: '#e5e7eb', model: { url: URLS.svNike, rotYDeg: 180, fitScale: 1.06 }, price: 0 },
   { id: 'shoe_glb_adidas', category: 'shoes', label: 'Adidas Court Pro', shortLabel: 'Adidas', gender: 'unisex', kind: 'glb', primaryColor: '#eef0f4', model: { url: URLS.svAdidas, rotYDeg: 180, fitScale: 1.06 }, price: 0 },
   { id: 'shoe_glb_puma', category: 'shoes', label: 'Puma RS Runner', shortLabel: 'Puma RS', gender: 'unisex', kind: 'glb', primaryColor: '#cfd4dc', model: { url: URLS.svPuma, rotYDeg: 180, fitScale: 1.06 }, price: 0 },
   { id: 'shoe_glb_nb', category: 'shoes', label: 'New Balance 574', shortLabel: 'NB 574', gender: 'unisex', kind: 'glb', primaryColor: '#6f7782', model: { url: URLS.svNb, rotYDeg: 180, fitScale: 1.06 }, price: 0 },
-  { id: 'shoe_glb_converse', category: 'shoes', label: 'Converse Chuck Hi', shortLabel: 'Converse', gender: 'unisex', kind: 'glb', primaryColor: '#242730', model: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.06 }, shoeLeftModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'lConv', fitScale: 1.06 }, shoeRightModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.06 }, price: 0 },
+  { id: 'shoe_glb_converse', category: 'shoes', label: 'Converse Chuck Hi', shortLabel: 'Converse', gender: 'unisex', kind: 'glb', primaryColor: '#363a45', model: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.06 }, shoeLeftModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'lConv', fitScale: 1.06 }, shoeRightModel: { url: URLS.svSneakers, rotYDeg: 135, meshIncludePattern: 'rConv', fitScale: 1.06 }, price: 0 },
   { id: 'shoe_glb_trainer', category: 'shoes', label: 'Street Trainer Pro', shortLabel: 'Trainer Pro', gender: 'unisex', kind: 'glb', primaryColor: '#8d949e', model: { url: URLS.khronosShoe, rotYDeg: 90, fitScale: 1.06 }, price: 0 },
 ];
 
@@ -555,61 +598,62 @@ export const MODULAR_SHOES: readonly ModularGarmentOption[] = [
 // Real 3D High-Detail Accessories (Zero low-poly junk!)
 // ---------------------------------------------------------------------------
 export const MODULAR_HATS: readonly ModularAccessoryOption[] = [
-  { id: 'none', category: 'hats', label: 'No Hat', shortLabel: 'No Hat', style: 'none', gender: 'unisex', primaryColor: '#252830', price: 0 },
+  { id: 'none', category: 'hats', label: 'No Hat', shortLabel: 'No Hat', style: 'none', gender: 'unisex', primaryColor: '#2c303a', price: 0 },
   { id: 'hat_moto_agv', category: 'hats', label: 'AGV Racing Helmet', shortLabel: 'AGV Helmet', style: 'full_helmet', gender: 'unisex', primaryColor: '#b82028', model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012 }, price: 0 },
-  { id: 'hat_moto_stealth', category: 'hats', label: 'Stealth Black Helmet', shortLabel: 'Stealth Helm', style: 'full_helmet', gender: 'm', primaryColor: '#1f2228', model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#242830' }, price: 0 },
+  { id: 'hat_moto_stealth', category: 'hats', label: 'Carbon Moto Helmet', shortLabel: 'Carbon Helm', style: 'full_helmet', gender: 'm', primaryColor: '#323640', model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#363b47' }, price: 0 },
+  { id: 'hat_moto_gp_blue', category: 'hats', label: 'GP Blue Helmet', shortLabel: 'GP Blue', style: 'full_helmet', gender: 'm', primaryColor: '#255299', model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#255299' }, price: 0 },
   { id: 'hat_moto_pearl', category: 'hats', label: 'Pearl White Helmet', shortLabel: 'Pearl Helmet', style: 'full_helmet', gender: 'unisex', primaryColor: '#eceef2', model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#eef1f6' }, price: 0 },
   { id: 'hat_moto_rose', category: 'hats', label: 'Rose Gold Helmet', shortLabel: 'Rose Helmet', style: 'full_helmet', gender: 'f', primaryColor: '#cf748a', model: { url: URLS.wrMotoHelm, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.56, seatBiasZ: -0.012, tintPrimary: '#cc6e84' }, price: 0 },
-  { id: 'hat_flight_aviator', category: 'hats', label: 'Leather Aviator Helmet', shortLabel: 'Aviator Helm', style: 'flight_helmet', gender: 'unisex', primaryColor: '#5c3c24', model: { url: URLS.khrFlightHelm, rotYDeg: 180, meshIncludePattern: 'LeatherParts_low|GlassPlastic_low|Lenses_low', fitScale: 1.0, seatBiasY: 0.58, seatBiasZ: -0.01 }, price: 0 },
-  { id: 'hat_fedora_charcoal', category: 'hats', label: 'Charcoal Fedora', shortLabel: 'Fedora', style: 'fedora', gender: 'm', primaryColor: '#24262b', model: { url: URLS.sbFedora, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.24 }, price: 0 },
-  { id: 'hat_wide_brim', category: 'hats', label: 'Wide-Brim Sun Hat', shortLabel: 'Wide Brim', style: 'fedora', gender: 'f', primaryColor: '#2b231d', model: { url: URLS.wrHatGltf, rotYDeg: 180, fitScale: 1.02, seatBiasY: 0.22 }, price: 0 },
+  { id: 'hat_flight_aviator', category: 'hats', label: 'Leather Aviator Helmet', shortLabel: 'Aviator Helm', style: 'flight_helmet', gender: 'unisex', primaryColor: '#69452a', model: { url: URLS.khrFlightHelm, rotYDeg: 180, meshIncludePattern: 'LeatherParts_low|GlassPlastic_low|Lenses_low', fitScale: 1.0, seatBiasY: 0.58, seatBiasZ: -0.01 }, price: 0 },
+  { id: 'hat_fedora_charcoal', category: 'hats', label: 'Charcoal Fedora', shortLabel: 'Fedora', style: 'fedora', gender: 'm', primaryColor: '#353842', model: { url: URLS.sbFedora, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.24 }, price: 0 },
+  { id: 'hat_wide_brim', category: 'hats', label: 'Wide-Brim Sun Hat', shortLabel: 'Wide Brim', style: 'fedora', gender: 'f', primaryColor: '#45382e', model: { url: URLS.wrHatGltf, rotYDeg: 180, fitScale: 1.02, seatBiasY: 0.22 }, price: 0 },
   { id: 'hat_straw_cruiser', category: 'hats', label: 'Woven Straw Hat', shortLabel: 'Straw Hat', style: 'straw', gender: 'f', primaryColor: '#d8b467', model: { url: URLS.emLuffyHat, rotYDeg: 0, fitScale: 1.0, seatBiasY: 0.22 }, price: 0 },
   { id: 'hat_crown_gold', category: 'hats', label: 'Royal Gold Crown', shortLabel: 'Gold Crown', style: 'crown', gender: 'f', primaryColor: '#d4af37', model: { url: URLS.pfCrown, rotYDeg: 0, fitScale: 0.96, seatBiasY: 0.14 }, price: 0 },
 ];
 
 export const MODULAR_GLASSES: readonly ModularAccessoryOption[] = [
-  { id: 'none', category: 'glasses', label: 'No Glasses', shortLabel: 'None', style: 'none', gender: 'unisex', primaryColor: '#252830', price: 0 },
-  { id: 'gls_khronos', category: 'glasses', label: 'Studio Black Shades', shortLabel: 'Studio Black', style: 'wayfarer', gender: 'unisex', primaryColor: '#181a1f', model: { url: URLS.khronosShades, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'none', category: 'glasses', label: 'No Glasses', shortLabel: 'None', style: 'none', gender: 'unisex', primaryColor: '#2c303a', price: 0 },
+  { id: 'gls_khronos', category: 'glasses', label: 'Studio Black Shades', shortLabel: 'Studio Black', style: 'wayfarer', gender: 'unisex', primaryColor: '#323640', model: { url: URLS.khronosShades, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
   { id: 'gls_aviator_gold', category: 'glasses', label: 'Gold Aviators', shortLabel: 'Gold Aviator', style: 'aviator', gender: 'unisex', primaryColor: '#c9a227', model: { url: URLS.br05, rotYDeg: 180, fitScale: 1.0 }, price: 0 },
-  { id: 'gls_wayfarer', category: 'glasses', label: 'Midnight Wayfarer', shortLabel: 'Wayfarer', style: 'wayfarer', gender: 'unisex', primaryColor: '#181a1f', model: { url: URLS.wrGlasses1, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_noir_gold', category: 'glasses', label: 'Gold-Bridge Noir', shortLabel: 'Noir Gold', style: 'wayfarer', gender: 'unisex', primaryColor: '#22242a', model: { url: URLS.wrGlasses2, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_oval_black', category: 'glasses', label: 'Retro Oval Blacks', shortLabel: 'Oval Black', style: 'oval', gender: 'unisex', primaryColor: '#141518', model: { url: URLS.mClassicBlack, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_wayfarer', category: 'glasses', label: 'Midnight Wayfarer', shortLabel: 'Wayfarer', style: 'wayfarer', gender: 'unisex', primaryColor: '#30343d', model: { url: URLS.wrGlasses1, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_noir_gold', category: 'glasses', label: 'Gold-Bridge Noir', shortLabel: 'Noir Gold', style: 'wayfarer', gender: 'unisex', primaryColor: '#343842', model: { url: URLS.wrGlasses2, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_oval_black', category: 'glasses', label: 'Retro Oval Blacks', shortLabel: 'Oval Black', style: 'oval', gender: 'unisex', primaryColor: '#2e313b', model: { url: URLS.mClassicBlack, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
   { id: 'gls_amber', category: 'glasses', label: 'Solar Amber Street', shortLabel: 'Amber Shade', style: 'square', gender: 'unisex', primaryColor: '#e3b819', model: { url: URLS.mYellow, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_round', category: 'glasses', label: 'Wire Round Shades', shortLabel: 'Wire Round', style: 'round', gender: 'unisex', primaryColor: '#485460', model: { url: URLS.mAviator, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_round', category: 'glasses', label: 'Wire Round Shades', shortLabel: 'Wire Round', style: 'round', gender: 'unisex', primaryColor: '#566370', model: { url: URLS.mAviator, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
   { id: 'gls_square', category: 'glasses', label: 'Chic Square Frames', shortLabel: 'Square Frame', style: 'square', gender: 'f', primaryColor: '#cc3b66', model: { url: URLS.mSquare, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_shield', category: 'glasses', label: 'Sport Track Wrap', shortLabel: 'Track Wrap', style: 'biker', gender: 'm', primaryColor: '#181b20', model: { url: URLS.emSunGlasses, rotYDeg: 0, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_clubmaster', category: 'glasses', label: 'Clubmaster Dark', shortLabel: 'Clubmaster', style: 'wayfarer', gender: 'unisex', primaryColor: '#1b1d22', model: { url: URLS.br01, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_navigator', category: 'glasses', label: 'Navigator Tint', shortLabel: 'Navigator', style: 'square', gender: 'unisex', primaryColor: '#2c3038', model: { url: URLS.br02, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_optical', category: 'glasses', label: 'Tortoise Optical', shortLabel: 'Optical Pro', style: 'optical', gender: 'unisex', primaryColor: '#5c3c24', model: { url: URLS.br04, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_vintage_gold', category: 'glasses', label: 'Vintage Gold Round', shortLabel: 'Vintage Gold', style: 'round', gender: 'unisex', primaryColor: '#b58d34', model: { url: URLS.br06, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
-  { id: 'gls_oversized', category: 'glasses', label: 'Oversized Cruise', shortLabel: 'Oversized', style: 'square', gender: 'f', primaryColor: '#262328', model: { url: URLS.br07, rotYDeg: 180, fitScale: 1.0 }, price: 0 },
+  { id: 'gls_shield', category: 'glasses', label: 'Sport Track Wrap', shortLabel: 'Track Wrap', style: 'biker', gender: 'm', primaryColor: '#2e323d', model: { url: URLS.emSunGlasses, rotYDeg: 0, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_clubmaster', category: 'glasses', label: 'Clubmaster Dark', shortLabel: 'Clubmaster', style: 'wayfarer', gender: 'unisex', primaryColor: '#323640', model: { url: URLS.br01, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_navigator', category: 'glasses', label: 'Navigator Tint', shortLabel: 'Navigator', style: 'square', gender: 'unisex', primaryColor: '#393e48', model: { url: URLS.br02, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_optical', category: 'glasses', label: 'Tortoise Optical', shortLabel: 'Optical Pro', style: 'optical', gender: 'unisex', primaryColor: '#69452a', model: { url: URLS.br04, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_vintage_gold', category: 'glasses', label: 'Vintage Gold Round', shortLabel: 'Vintage Gold', style: 'round', gender: 'unisex', primaryColor: '#c2993a', model: { url: URLS.br06, rotYDeg: 180, fitScale: 0.98 }, price: 0 },
+  { id: 'gls_oversized', category: 'glasses', label: 'Oversized Cruise', shortLabel: 'Oversized', style: 'square', gender: 'f', primaryColor: '#3d3740', model: { url: URLS.br07, rotYDeg: 180, fitScale: 1.0 }, price: 0 },
 ];
 
 export const MODULAR_MASKS: readonly ModularAccessoryOption[] = [
-  { id: 'none', category: 'masks', label: 'None', shortLabel: 'None', style: 'none', gender: 'unisex', primaryColor: '#252830', price: 0 },
+  { id: 'none', category: 'masks', label: 'None', shortLabel: 'None', style: 'none', gender: 'unisex', primaryColor: '#2c303a', price: 0 },
   { id: 'mask_panther_chain', category: 'masks', label: 'Silver Claw Necklace', shortLabel: 'Claw Chain', style: 'necklace', gender: 'unisex', primaryColor: '#cbd5e1', model: { url: URLS.wrPantherChain, rotYDeg: 180, fitScale: 1.0 }, price: 0 },
-  { id: 'mask_studio_cans', category: 'masks', label: 'Pro Studio Headphones', shortLabel: 'Studio Cans', style: 'headphones', gender: 'unisex', primaryColor: '#262930', model: { url: URLS.wrHeadphones, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.48 }, price: 0 },
+  { id: 'mask_studio_cans', category: 'masks', label: 'Pro Studio Headphones', shortLabel: 'Studio Cans', style: 'headphones', gender: 'unisex', primaryColor: '#363a45', model: { url: URLS.wrHeadphones, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.48 }, price: 0 },
   { id: 'mask_crimson_dj', category: 'masks', label: 'Crimson DJ Headphones', shortLabel: 'Crimson DJ', style: 'headphones', gender: 'm', primaryColor: '#b82028', model: { url: URLS.wrHeadphones, rotYDeg: 180, fitScale: 1.0, seatBiasY: 0.48, tintPrimary: '#b82028' }, price: 0 },
-  { id: 'mask_street_phones', category: 'masks', label: 'Wireless Street Phones', shortLabel: 'Street Phones', style: 'headphones', gender: 'unisex', primaryColor: '#2a2e38', model: { url: URLS.pfHeadphones, rotYDeg: 0, fitScale: 1.02, seatBiasY: 0.5 }, price: 0 },
+  { id: 'mask_street_phones', category: 'masks', label: 'Wireless Street Phones', shortLabel: 'Street Phones', style: 'headphones', gender: 'unisex', primaryColor: '#3a404d', model: { url: URLS.pfHeadphones, rotYDeg: 0, fitScale: 1.02, seatBiasY: 0.5 }, price: 0 },
   { id: 'mask_pearl_phones', category: 'masks', label: 'Pearl Headphones', shortLabel: 'Pearl Phones', style: 'headphones', gender: 'f', primaryColor: '#eceef2', model: { url: URLS.pfHeadphones, rotYDeg: 0, fitScale: 1.02, seatBiasY: 0.5, tintPrimary: '#eef1f6' }, price: 0 },
   { id: 'mask_joker', category: 'masks', label: 'Street Joker Mask', shortLabel: 'Joker Mask', style: 'face_mask', gender: 'm', primaryColor: '#eceef2', model: { url: URLS.wrJokerMask, rotYDeg: 180, fitScale: 1.0 }, price: 0 },
   { id: 'mask_tiger', category: 'masks', label: 'Bengal Tiger Mask', shortLabel: 'Tiger Mask', style: 'face_mask', gender: 'unisex', primaryColor: '#d97724', model: { url: URLS.wrTigerMask, rotYDeg: 180, fitScale: 1.0 }, price: 0 },
 ];
 
 export const MODULAR_BAGS: readonly ModularAccessoryOption[] = [
-  { id: 'none', category: 'bags', label: 'No Bag', shortLabel: 'No Bag', style: 'none', gender: 'unisex', primaryColor: '#252830', price: 0 },
-  { id: 'bag_canvas_navy', category: 'bags', label: 'Classic School Pack', shortLabel: 'School Pack', style: 'school_bag', gender: 'unisex', primaryColor: '#25334a', model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0 }, price: 0 },
-  { id: 'bag_canvas_black', category: 'bags', label: 'Obsidian Street Pack', shortLabel: 'Black Pack', style: 'school_bag', gender: 'm', primaryColor: '#1f2228', model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#242730', tintSecondary: '#14161b' }, price: 0 },
-  { id: 'bag_canvas_wine', category: 'bags', label: 'Burgundy Daypack', shortLabel: 'Wine Pack', style: 'school_bag', gender: 'f', primaryColor: '#752432', model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#7d2431', tintSecondary: '#1e181b' }, price: 0 },
-  { id: 'bag_adv_olive', category: 'bags', label: 'Expedition Rucksack', shortLabel: 'Rucksack', style: 'rucksack', gender: 'm', primaryColor: '#485436', model: { url: URLS.pfAdvBag, rotYDeg: 0, fitScale: 1.0 }, price: 0 },
-  { id: 'bag_adv_black', category: 'bags', label: 'Tactical Black Pack', shortLabel: 'Tactical Pack', style: 'rucksack', gender: 'm', primaryColor: '#23262e', model: { url: URLS.pfAdvBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#262932' }, price: 0 },
-  { id: 'bag_satchel', category: 'bags', label: 'Leather Satchel', shortLabel: 'Satchel', style: 'satchel', gender: 'f', primaryColor: '#5c3822', model: { url: URLS.pfSatchel, rotYDeg: 0, fitScale: 0.96 }, price: 0 },
-  { id: 'bag_duffel', category: 'bags', label: 'Track Duffel Bag', shortLabel: 'Track Duffel', style: 'duffel', gender: 'unisex', primaryColor: '#50564d', model: { url: URLS.pfKitBag, rotYDeg: 0, fitScale: 1.02 }, price: 0 },
-  { id: 'bag_jetpack', category: 'bags', label: 'Aero Thruster Pack', shortLabel: 'Jetpack', style: 'jetpack', gender: 'm', primaryColor: '#3c4654', model: { url: URLS.waJetpack, rotYDeg: 180, fitScale: 1.02 }, price: 0 },
+  { id: 'none', category: 'bags', label: 'No Bag', shortLabel: 'No Bag', style: 'none', gender: 'unisex', primaryColor: '#2c303a', price: 0 },
+  { id: 'bag_canvas_navy', category: 'bags', label: 'Classic School Pack', shortLabel: 'School Pack', style: 'school_bag', gender: 'unisex', primaryColor: '#2b4061', model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0 }, price: 0 },
+  { id: 'bag_canvas_black', category: 'bags', label: 'Charcoal Street Pack', shortLabel: 'Black Pack', style: 'school_bag', gender: 'm', primaryColor: '#363b45', model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#363b45', tintSecondary: '#1f2229' }, price: 0 },
+  { id: 'bag_canvas_wine', category: 'bags', label: 'Burgundy Daypack', shortLabel: 'Wine Pack', style: 'school_bag', gender: 'f', primaryColor: '#822939', model: { url: URLS.pfPupilBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#822939', tintSecondary: '#291f22' }, price: 0 },
+  { id: 'bag_adv_olive', category: 'bags', label: 'Expedition Rucksack', shortLabel: 'Rucksack', style: 'rucksack', gender: 'm', primaryColor: '#52613e', model: { url: URLS.pfAdvBag, rotYDeg: 0, fitScale: 1.0 }, price: 0 },
+  { id: 'bag_adv_black', category: 'bags', label: 'Tactical Rider Pack', shortLabel: 'Rider Pack', style: 'rucksack', gender: 'm', primaryColor: '#343842', model: { url: URLS.pfAdvBag, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#363b47' }, price: 0 },
+  { id: 'bag_satchel', category: 'bags', label: 'Leather Satchel', shortLabel: 'Satchel', style: 'satchel', gender: 'f', primaryColor: '#6b4228', model: { url: URLS.pfSatchel, rotYDeg: 0, fitScale: 0.96 }, price: 0 },
+  { id: 'bag_duffel', category: 'bags', label: 'Track Duffel Bag', shortLabel: 'Track Duffel', style: 'duffel', gender: 'unisex', primaryColor: '#5c6358', model: { url: URLS.pfKitBag, rotYDeg: 0, fitScale: 1.02 }, price: 0 },
+  { id: 'bag_jetpack', category: 'bags', label: 'Aero Thruster Pack', shortLabel: 'Jetpack', style: 'jetpack', gender: 'm', primaryColor: '#434f61', model: { url: URLS.waJetpack, rotYDeg: 180, fitScale: 1.02 }, price: 0 },
 ];
 
 export const MODULAR_WATCHES: readonly ModularAccessoryOption[] = [
-  { id: 'none', category: 'watches', label: 'Bare Wrist', shortLabel: 'None', style: 'none', gender: 'unisex', primaryColor: '#252830', price: 0 },
+  { id: 'none', category: 'watches', label: 'Bare Wrist', shortLabel: 'None', style: 'none', gender: 'unisex', primaryColor: '#2c303a', price: 0 },
   { id: 'watch_steel', category: 'watches', label: 'Khronos Steel Watch', shortLabel: 'Steel Watch', style: 'watch', gender: 'unisex', primaryColor: '#b6bec9', model: { url: URLS.khronosWatch, rotYDeg: 0, fitScale: 1.0 }, price: 0 },
   { id: 'watch_gold', category: 'watches', label: 'Gold Chronograph', shortLabel: 'Gold Watch', style: 'watch', gender: 'unisex', primaryColor: '#d4af37', model: { url: URLS.khronosWatch, rotYDeg: 0, fitScale: 1.0, tintPrimary: '#d4af37' }, price: 0 },
   { id: 'watch_brass', category: 'watches', label: 'Heritage Brass Watch', shortLabel: 'Brass Watch', style: 'watch', gender: 'unisex', primaryColor: '#c79b2c', model: { url: URLS.pfPocketWatch, rotYDeg: 0, fitScale: 0.92 }, price: 0 },
@@ -644,90 +688,111 @@ export const MODULAR_ANIMS: readonly ModularAnimOption[] = [
   // Phone
   { id: 'anim_phone_call', category: 'phone', label: 'Phone Call', shortLabel: 'Call', kind: 'pose', clipName: 'phone_call', thumbTint: 'red' },
   { id: 'anim_phone_text', category: 'phone', label: 'Check Phone', shortLabel: 'Texting', kind: 'pose', clipName: 'phone_text', thumbTint: 'red' },
-  // Sit (shows character sitting cleanly on a dark studio chair/stool matching IMG_6483!)
+  // Sit
   { id: 'anim_sit', category: 'sit', label: 'Sit Down', shortLabel: 'Sit Down', kind: 'pose', clipName: 'sit', seatVisible: true, thumbTint: 'white' },
   { id: 'anim_sit_relax', category: 'sit', label: 'Relaxed Lounge', shortLabel: 'Lounge', kind: 'pose', clipName: 'sit_relax', seatVisible: true, thumbTint: 'white' },
   { id: 'anim_sit_lean', category: 'sit', label: 'Lean Forward', shortLabel: 'Lean Fwd', kind: 'pose', clipName: 'sit_lean', seatVisible: true, thumbTint: 'red' },
 ];
 
 // ---------------------------------------------------------------------------
-// Complete Modular Outfit Packs (100% real 3D clothing + hair + accessories)
+// Complete Modular Outfit Packs (Power-Bike Riders, Street, Evening, Trench)
 // ---------------------------------------------------------------------------
 export const MODULAR_OUTFIT_PACKS: readonly ModularOutfitPack[] = [
+  {
+    id: 'pack_superbike_m',
+    label: 'Superbike Racer',
+    subtitle: 'AGV helmet, red moto jacket, rider boots',
+    gender: 'm',
+    config: { topId: 'top_m_tee_charcoal', outerwearId: 'out_m_moto_red', bottomId: 'bot_m_jeans_charcoal', footwearId: 'shoe_cc_boots_black', hatId: 'hat_moto_agv', glassesId: 'none', bagId: 'bag_adv_black', maskId: 'none', watchId: 'watch_steel' },
+  },
+  {
+    id: 'pack_gp_blue_m',
+    label: 'GP Track Rider',
+    subtitle: 'GP blue helmet, racing jacket, dark denim',
+    gender: 'm',
+    config: { topId: 'top_m_tee_white', outerwearId: 'out_m_moto_blue', bottomId: 'bot_m_jeans_indigo', footwearId: 'shoe_cc_boots_black', hatId: 'hat_moto_gp_blue', glassesId: 'none', bagId: 'bag_canvas_black', maskId: 'none', watchId: 'watch_steel' },
+  },
+  {
+    id: 'pack_stealth_biker_m',
+    label: 'Midnight Biker',
+    subtitle: 'Carbon helmet, rider jacket, black pack',
+    gender: 'm',
+    config: { topId: 'top_m_hoodie_dark', outerwearId: 'out_m_moto_stealth', bottomId: 'bot_m_jeans_charcoal', footwearId: 'shoe_cc_boots_black', hatId: 'hat_moto_stealth', glassesId: 'none', bagId: 'bag_adv_black', maskId: 'none', watchId: 'watch_gold' },
+  },
   {
     id: 'pack_clean_male',
     label: 'Urban Street',
     subtitle: 'White tee, indigo jeans, sneakers',
     gender: 'm',
-    config: { topId: 'top_tshirt_white', outerwearId: 'none', bottomId: 'bot_jeans_indigo', footwearId: 'shoe_cc_obsidian', hatId: 'none', glassesId: 'none', bagId: 'none', maskId: 'none', watchId: 'watch_steel' },
+    config: { topId: 'top_m_tee_white', outerwearId: 'none', bottomId: 'bot_m_jeans_indigo', footwearId: 'shoe_cc_obsidian', hatId: 'none', glassesId: 'gls_khronos', bagId: 'none', maskId: 'none', watchId: 'watch_steel' },
   },
   {
     id: 'pack_trench_male',
     label: 'Executive Noir',
-    subtitle: 'Black coat, crisp shirt, dark denim',
+    subtitle: 'Charcoal coat, crisp shirt, fedora',
     gender: 'm',
-    config: { topId: 'top_shirt_white', outerwearId: 'out_trench_black', bottomId: 'bot_jeans_black', footwearId: 'shoe_cc_boots_black', hatId: 'hat_fedora_charcoal', glassesId: 'gls_khronos', bagId: 'none', maskId: 'none', watchId: 'watch_gold' },
-  },
-  {
-    id: 'pack_racer_male',
-    label: 'Superbike Racer',
-    subtitle: 'AGV helmet, hoodie, black jeans',
-    gender: 'm',
-    config: { topId: 'top_hoodie_charcoal', outerwearId: 'none', bottomId: 'bot_jeans_black', footwearId: 'shoe_cc_crimson', hatId: 'hat_moto_agv', glassesId: 'none', bagId: 'bag_canvas_black', maskId: 'none', watchId: 'watch_steel' },
+    config: { topId: 'top_m_shirt_white', outerwearId: 'out_m_trench_charcoal', bottomId: 'bot_m_jeans_charcoal', footwearId: 'shoe_cc_boots_black', hatId: 'hat_fedora_charcoal', glassesId: 'gls_khronos', bagId: 'none', maskId: 'none', watchId: 'watch_gold' },
   },
   {
     id: 'pack_timber_male',
     label: 'Autumn Street',
-    subtitle: 'Camel jacket, hoodie, Timberland boots',
+    subtitle: 'Camel jacket, sand chinos, Timberlands',
     gender: 'm',
-    config: { topId: 'top_tshirt_black', outerwearId: 'out_jacket_camel', bottomId: 'bot_jeans_sand', footwearId: 'shoe_cc_boots_timber', hatId: 'none', glassesId: 'gls_aviator_gold', bagId: 'bag_adv_olive', maskId: 'mask_panther_chain', watchId: 'watch_gold' },
+    config: { topId: 'top_m_tee_charcoal', outerwearId: 'out_m_jacket_camel', bottomId: 'bot_m_jeans_sand', footwearId: 'shoe_cc_boots_timber', hatId: 'none', glassesId: 'gls_aviator_gold', bagId: 'bag_adv_olive', maskId: 'mask_panther_chain', watchId: 'watch_gold' },
   },
   {
     id: 'pack_summer_male',
     label: 'Coastline Casual',
     subtitle: 'Emerald tee, khaki shorts, low shoes',
     gender: 'm',
-    config: { topId: 'top_tshirt_emerald', outerwearId: 'none', bottomId: 'bot_shorts_khaki', footwearId: 'shoe_cc_white', hatId: 'none', glassesId: 'gls_wayfarer', bagId: 'none', maskId: 'mask_studio_cans', watchId: 'watch_steel' },
+    config: { topId: 'top_m_tee_green', outerwearId: 'none', bottomId: 'bot_m_shorts_khaki', footwearId: 'shoe_cc_white', hatId: 'none', glassesId: 'gls_wayfarer', bagId: 'none', maskId: 'mask_studio_cans', watchId: 'watch_steel' },
+  },
+  {
+    id: 'pack_rose_racer_f',
+    label: 'Rose Track Queen',
+    subtitle: 'Rose helmet, moto jacket, light denim',
+    gender: 'f',
+    config: { topId: 'top_f_tee_white', outerwearId: 'out_f_moto_rose', bottomId: 'bot_f_jeans_light', footwearId: 'shoe_cc_boots_black', hatId: 'hat_moto_rose', glassesId: 'none', bagId: 'bag_canvas_wine', maskId: 'none', watchId: 'watch_gold' },
   },
   {
     id: 'pack_chic_female',
     label: 'City Chic Skirt',
     subtitle: 'White tee, black skirt, ankle boots',
     gender: 'f',
-    config: { topId: 'top_tshirt_white', outerwearId: 'none', bottomId: 'bot_skirt_charcoal', footwearId: 'shoe_cc_boots_black', hatId: 'none', glassesId: 'gls_oversized', bagId: 'bag_satchel', maskId: 'none', watchId: 'watch_gold' },
+    config: { topId: 'top_f_tee_white', outerwearId: 'none', bottomId: 'bot_skirt_charcoal', footwearId: 'shoe_cc_boots_black', hatId: 'none', glassesId: 'gls_oversized', bagId: 'bag_satchel', maskId: 'none', watchId: 'watch_gold' },
   },
   {
     id: 'pack_wine_dress',
     label: 'Evening Velvet',
-    subtitle: 'Wine dress, pearl phones, heels/boots',
+    subtitle: 'Wine dress, claw chain, dark boots',
     gender: 'f',
     config: { topId: 'top_dress_burgundy', outerwearId: 'none', bottomId: 'none', footwearId: 'shoe_cc_boots_black', hatId: 'none', glassesId: 'gls_square', bagId: 'none', maskId: 'mask_panther_chain', watchId: 'watch_gold' },
   },
   {
     id: 'pack_beige_coat_f',
     label: 'Parisian Trench',
-    subtitle: 'Beige trench coat, rose skirt, boots',
+    subtitle: 'Beige trench, rose skirt, sun hat',
     gender: 'f',
-    config: { topId: 'top_shirt_white', outerwearId: 'out_trench_beige', bottomId: 'bot_skirt_rose', footwearId: 'shoe_cc_boots_brown', hatId: 'hat_wide_brim', glassesId: 'gls_vintage_gold', bagId: 'bag_satchel', maskId: 'none', watchId: 'watch_gold' },
+    config: { topId: 'top_f_shirt_ivory', outerwearId: 'out_f_trench_beige', bottomId: 'bot_skirt_rose', footwearId: 'shoe_cc_boots_brown', hatId: 'hat_wide_brim', glassesId: 'gls_vintage_gold', bagId: 'bag_satchel', maskId: 'none', watchId: 'watch_gold' },
   },
   {
-    id: 'pack_rose_racer_f',
-    label: 'Rose Track Queen',
-    subtitle: 'Rose helmet, lilac hoodie, denim',
+    id: 'pack_pearl_moto_f',
+    label: 'Pearl Superbike',
+    subtitle: 'Pearl helmet, wine moto blazer, boots',
     gender: 'f',
-    config: { topId: 'top_hoodie_lilac', outerwearId: 'none', bottomId: 'bot_jeans_light', footwearId: 'shoe_cc_white', hatId: 'hat_moto_rose', glassesId: 'none', bagId: 'bag_canvas_wine', maskId: 'none', watchId: 'watch_gold' },
+    config: { topId: 'top_f_tee_white', outerwearId: 'out_f_moto_wine', bottomId: 'bot_f_jeans_charcoal', footwearId: 'shoe_cc_boots_burgundy', hatId: 'hat_moto_pearl', glassesId: 'none', bagId: 'bag_canvas_wine', maskId: 'none', watchId: 'watch_gold' },
   },
   {
     id: 'pack_sun_female',
     label: 'Summer Cruise',
     subtitle: 'Blush tee, ivory skirt, straw hat',
     gender: 'f',
-    config: { topId: 'top_tshirt_rose', outerwearId: 'none', bottomId: 'bot_skirt_cream', footwearId: 'shoe_cc_white', hatId: 'hat_straw_cruiser', glassesId: 'gls_aviator_gold', bagId: 'bag_satchel', maskId: 'mask_pearl_phones', watchId: 'watch_gold' },
+    config: { topId: 'top_f_tee_rose', outerwearId: 'none', bottomId: 'bot_skirt_cream', footwearId: 'shoe_cc_white', hatId: 'hat_straw_cruiser', glassesId: 'gls_aviator_gold', bagId: 'bag_satchel', maskId: 'mask_pearl_phones', watchId: 'watch_gold' },
   },
   {
     id: 'pack_minimal_bare',
-    label: 'Underwear Only',
-    subtitle: 'Strip outer clothes to base layer',
+    label: 'Base Layer',
+    subtitle: 'Remove outer clothing',
     gender: 'unisex',
     config: { topId: 'none', outerwearId: 'none', bottomId: 'none', footwearId: 'none', hatId: 'none', glassesId: 'none', maskId: 'none', bagId: 'none', watchId: 'none', underwearOn: true },
   },
@@ -815,10 +880,10 @@ export function createDefaultModularConfig(sex: ModularSex = 'male'): ModularCha
     hairStyleId: face.hairStyleId,
     hairColor: face.hairColor,
     buildId: 'build_standard',
-    topId: 'top_tshirt_white',
-    outerwearId: sex === 'male' ? 'none' : 'none',
-    bottomId: sex === 'male' ? 'bot_jeans_indigo' : 'bot_skirt_charcoal',
-    footwearId: sex === 'male' ? 'shoe_cc_obsidian' : 'shoe_cc_boots_black',
+    topId: sex === 'female' ? 'top_f_tee_white' : 'top_m_tee_white',
+    outerwearId: 'none',
+    bottomId: sex === 'female' ? 'bot_skirt_charcoal' : 'bot_m_jeans_indigo',
+    footwearId: sex === 'female' ? 'shoe_cc_boots_black' : 'shoe_cc_obsidian',
     underwearOn: true,
     hatId: 'none',
     glassesId: 'none',
@@ -850,19 +915,23 @@ export function sanitizeModularConfigForSex(
   }
   const top = getModularGarment('tops', next.topId);
   if (top.id !== 'none' && !isAllowedForSex(top.gender, sex)) {
-    next.topId = 'top_tshirt_white';
+    next.topId = sex === 'female' ? 'top_f_tee_white' : 'top_m_tee_white';
   }
-  const outer = getModularGarment('outerwear', next.outerwearId);
-  if (outer.id !== 'none' && !isAllowedForSex(outer.gender, sex)) {
+  // Ensure stale legacy IDs swap cleanly
+  if (next.topId !== 'none' && !MODULAR_TOPS.some((t) => t.id === next.topId)) {
+    next.topId = sex === 'female' ? 'top_f_tee_white' : 'top_m_tee_white';
+  }
+  const outerValid = MODULAR_OUTERWEAR.some((o) => o.id === next.outerwearId && isAllowedForSex(o.gender, sex));
+  if (next.outerwearId !== 'none' && !outerValid) {
     next.outerwearId = 'none';
   }
-  const bot = getModularGarment('bottoms', next.bottomId);
-  if (bot.id !== 'none' && !isAllowedForSex(bot.gender, sex)) {
-    next.bottomId = sex === 'female' ? 'bot_skirt_charcoal' : 'bot_jeans_indigo';
+  const botValid = MODULAR_BOTTOMS.some((b) => b.id === next.bottomId && isAllowedForSex(b.gender, sex));
+  if (next.bottomId !== 'none' && !botValid) {
+    next.bottomId = sex === 'female' ? 'bot_skirt_charcoal' : 'bot_m_jeans_indigo';
   }
-  const shoe = getModularGarment('shoes', next.footwearId);
-  if (shoe.id !== 'none' && !isAllowedForSex(shoe.gender, sex)) {
-    next.footwearId = 'shoe_cc_obsidian';
+  const shoeValid = MODULAR_SHOES.some((s) => s.id === next.footwearId && isAllowedForSex(s.gender, sex));
+  if (next.footwearId !== 'none' && !shoeValid) {
+    next.footwearId = sex === 'female' ? 'shoe_cc_boots_black' : 'shoe_cc_obsidian';
   }
   const hat = getModularAccessory('hats', next.hatId);
   if (hat.id !== 'none' && !isAllowedForSex(hat.gender, sex)) next.hatId = 'none';

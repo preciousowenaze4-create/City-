@@ -189,6 +189,7 @@ function upgradeClothMaterial(mat: THREE.MeshStandardMaterial, maskTex: THREE.Te
     mat.customProgramCacheKey = () => 'ccClothMaskModular';
   }
   mat.side = THREE.DoubleSide;
+  if (mat.roughness < 0.35) mat.roughness = 0.58;
   mat.needsUpdate = true;
   return mat;
 }
@@ -495,9 +496,12 @@ export function mountModularCharacter(
   initialConfig: ModularCharacterConfig,
   useShadows: boolean,
   onBusyChange?: (busy: boolean) => void,
+  onInitialReady?: () => void,
 ): ModularCharacterHandle {
   const root = new THREE.Group();
   root.name = 'ModularCharacterRoot';
+  // Stay hidden until the first complete outfit, hair, and morphs are bound (zero bare/skeleton flash!)
+  root.visible = false;
 
   const clonedScene = cloneSkeleton(bundle.bodyGltf.scene);
   root.add(clonedScene);
@@ -529,6 +533,17 @@ export function mountModularCharacter(
   const fullBodyIndex = body.geometry.index ? body.geometry.index.array.slice() : null;
   const skeleton = body.skeleton;
   const bones = skeleton.bones;
+
+  // Keep skin softly lit (no harsh black self-shadow cutouts)
+  const bodyMats = Array.isArray(body.material) ? body.material : [body.material];
+  bodyMats.forEach((bm) => {
+    const std = bm as THREE.MeshStandardMaterial;
+    if (std?.name === 'Skin') {
+      std.roughness = 0.62;
+      std.metalness = 0.0;
+      std.envMapIntensity = 1.05;
+    }
+  });
 
   // Map bones by raw + sanitized name
   const byName = new Map<string, THREE.Object3D>();
@@ -621,6 +636,7 @@ export function mountModularCharacter(
   let activeClipData: ModularAnimationClipData | null = null;
   let activeAnimTime = 0;
   let syncSeq = 0;
+  let initialReadyFired = false;
   let disposed = false;
 
   // Blink state
@@ -756,6 +772,15 @@ export function mountModularCharacter(
         Array.isArray(src.material) ? src.material.slice() : src.material,
       );
       m.name = src.name;
+      // CRITICAL: new THREE.SkinnedMesh() resets morphTargetDictionary to numeric keys ('0','1'...)
+      // because GLTFLoader puts morph names on the mesh, not BufferAttribute.name. Restore them so
+      // every garment morphs identically to Body for gender, age, height, build, and breast shape!
+      if (src.morphTargetDictionary) {
+        m.morphTargetDictionary = { ...src.morphTargetDictionary };
+      }
+      if (src.morphTargetInfluences) {
+        m.morphTargetInfluences = src.morphTargetInfluences.slice();
+      }
       m.position.copy(body.position);
       m.quaternion.copy(body.quaternion);
       m.scale.copy(body.scale);
@@ -810,6 +835,13 @@ export function mountModularCharacter(
         Array.isArray(src.material) ? src.material.slice() : src.material,
       );
       m.name = src.name;
+      // CRITICAL: preserve morphTargetDictionary names so hair tracks head height, gender, age & face morphs!
+      if (src.morphTargetDictionary) {
+        m.morphTargetDictionary = { ...src.morphTargetDictionary };
+      }
+      if (src.morphTargetInfluences) {
+        m.morphTargetInfluences = src.morphTargetInfluences.slice();
+      }
       m.position.copy(body.position);
       m.quaternion.copy(body.quaternion);
       m.scale.copy(body.scale);
@@ -833,14 +865,42 @@ export function mountModularCharacter(
     return out;
   };
 
+  const filterExternalShoeTriangles = (
+    idxArray: THREE.TypedArray,
+    zoneAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+    feetBit: number,
+  ): THREE.TypedArray => {
+    const pos = body.geometry.attributes.position as THREE.BufferAttribute;
+    const z = zoneAttr.array;
+    const ctor = idxArray.constructor as new (len: number) => THREE.TypedArray;
+    const out = new ctor(idxArray.length);
+    let n = 0;
+    // Only hide the lower foot inside the low-top sneaker cavity (y < 0.088m unmorphed -> ankle stays solid!)
+    const footCutY = 0.088;
+    for (let i = 0; i < idxArray.length; i += 3) {
+      const a = idxArray[i];
+      const b = idxArray[i + 1];
+      const c = idxArray[i + 2];
+      const inFeet = (z[a] & feetBit) && (z[b] & feetBit) && (z[c] & feetBit);
+      if (inFeet && pos.getY(a) < footCutY && pos.getY(b) < footCutY && pos.getY(c) < footCutY) {
+        continue;
+      }
+      out[n++] = a;
+      out[n++] = b;
+      out[n++] = c;
+    }
+    return out.slice(0, n);
+  };
+
   const applyGarmentZones = (wornIds: string[], hideFeetForExternalShoes: boolean) => {
     const cat = bundle.clothingCatalog;
     if (fullBodyIndex && body.geometry.attributes._cczone) {
-      let mask = hiddenZoneMask(cat, wornIds);
+      const mask = hiddenZoneMask(cat, wornIds);
+      const zoneAttr = body.geometry.attributes._cczone as THREE.BufferAttribute;
+      let filtered = filterZoneIndex(fullBodyIndex, zoneAttr, mask);
       if (hideFeetForExternalShoes) {
-        mask |= cat.bodyZones.feet ?? 1;
+        filtered = filterExternalShoeTriangles(filtered, zoneAttr, cat.bodyZones.feet ?? 1);
       }
-      const filtered = filterZoneIndex(fullBodyIndex, body.geometry.attributes._cczone as THREE.BufferAttribute, mask);
       body.geometry.setIndex(new THREE.BufferAttribute(filtered, 1));
     }
     for (const [id, rec] of garmentCache) {
@@ -984,10 +1044,13 @@ export function mountModularCharacter(
       obj.position.set(0, 0.01, 0.015);
     } else if (slot === 'shoesL' || slot === 'shoesR') {
       obj.rotation.set(0, Math.PI, 0);
-      const sc = (lm.footLen * 1.08) / Math.max(0.01, s0.z);
+      const sc = (lm.footLen * 1.12) / Math.max(0.01, s0.z);
       inner.scale.setScalar(sc);
       inner.position.set(-c0.x * sc, -b0.min.y * sc, -c0.z * sc);
-      obj.position.set(0, -0.068, 0.075);
+      // Plant sneaker sole right at y = 0 in root space (foot_l bone sits ~0.068m above floor)
+      const footBone = slot === 'shoesL' ? byName.get('foot_l') : byName.get('foot_r');
+      const soleDrop = footBone ? -(footBone.getWorldPosition(_localVert).y - root.position.y) : -0.068;
+      obj.position.set(0, Math.max(-0.085, Math.min(-0.052, soleDrop)), 0.062);
     }
   };
 
@@ -1161,6 +1224,11 @@ export function mountModularCharacter(
       ]);
       if (disposed || seq !== syncSeq) return;
       refitAccessories();
+      if (!initialReadyFired) {
+        initialReadyFired = true;
+        root.visible = true;
+        onInitialReady?.();
+      }
     } finally {
       if (!disposed && seq === syncSeq) {
         onBusyChange?.(false);

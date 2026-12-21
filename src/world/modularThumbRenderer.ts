@@ -17,13 +17,25 @@ import type { ModularAccessoryOption, ModularGarmentOption } from './modularCata
 const thumbCache = new Map<string, string>();
 const listeners = new Map<string, Set<(uri: string) => void>>();
 const queued = new Set<string>();
-const queue: Array<() => Promise<void>> = [];
-let draining = false;
+const failed = new Set<string>();
+const queue: Array<{ key: string; task: () => Promise<string | null> }> = [];
+let activeWorkers = 0;
+const MAX_WORKERS = 3;
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let envTarget: THREE.WebGLRenderTarget | null = null;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error('thumb-timeout')), ms);
+    promise.then(
+      (v) => { window.clearTimeout(t); resolve(v); },
+      (e) => { window.clearTimeout(t); reject(e); },
+    );
+  });
+}
 
 function ensureStudio(): boolean {
   if (typeof document === 'undefined') return false;
@@ -39,7 +51,7 @@ function ensureStudio(): boolean {
     r.setPixelRatio(1);
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
+    r.toneMappingExposure = 1.12;
 
     const s = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(r);
@@ -49,10 +61,10 @@ function ensureStudio(): boolean {
     pmrem.dispose();
     s.environment = target.texture;
 
-    const hemi = new THREE.HemisphereLight('#fff7eb', '#3b322b', 0.9);
-    const key = new THREE.DirectionalLight('#ffffff', 1.65);
+    const hemi = new THREE.HemisphereLight('#fff7eb', '#4b4036', 1.15);
+    const key = new THREE.DirectionalLight('#ffffff', 1.85);
     key.position.set(1.6, 2.4, 2.2);
-    const fill = new THREE.DirectionalLight('#dbeafe', 0.72);
+    const fill = new THREE.DirectionalLight('#dbeafe', 0.9);
     fill.position.set(-1.8, 1.1, 1.4);
     s.add(hemi, key, fill);
 
@@ -68,10 +80,53 @@ function ensureStudio(): boolean {
   }
 }
 
+function pumpQueue(): void {
+  while (activeWorkers < MAX_WORKERS && queue.length > 0) {
+    // Prefer items that still have active mounted listeners (newest tab renders FIRST!)
+    const nextIdx = queue.findIndex((item) => (listeners.get(item.key)?.size ?? 0) > 0);
+    if (nextIdx === -1) {
+      queue.length = 0;
+      queued.clear();
+      return;
+    }
+    const job = queue.splice(nextIdx, 1)[0];
+    // Skip any unmounted items
+    if ((listeners.get(job.key)?.size ?? 0) === 0) {
+      queued.delete(job.key);
+      continue;
+    }
+    activeWorkers++;
+    void (async () => {
+      try {
+        const uri = await withTimeout(job.task(), 8500);
+        if (uri) {
+          thumbCache.set(job.key, uri);
+          const subs = listeners.get(job.key);
+          if (subs) {
+            subs.forEach((fn) => fn(uri));
+            listeners.delete(job.key);
+          }
+        } else {
+          failed.add(job.key);
+        }
+      } catch {
+        failed.add(job.key);
+      } finally {
+        queued.delete(job.key);
+        activeWorkers--;
+        window.setTimeout(pumpQueue, 8);
+      }
+    })();
+  }
+}
+
 function enqueue(key: string, task: () => Promise<string | null>, cb: (uri: string) => void): () => void {
   const cached = thumbCache.get(key);
   if (cached) {
     cb(cached);
+    return () => {};
+  }
+  if (failed.has(key)) {
     return () => {};
   }
   let set = listeners.get(key);
@@ -83,28 +138,9 @@ function enqueue(key: string, task: () => Promise<string | null>, cb: (uri: stri
 
   if (!queued.has(key)) {
     queued.add(key);
-    queue.push(async () => {
-      const uri = await task().catch(() => null);
-      if (uri) {
-        thumbCache.set(key, uri);
-        const subs = listeners.get(key);
-        if (subs) {
-          subs.forEach((fn) => fn(uri));
-          listeners.delete(key);
-        }
-      }
-    });
-    if (!draining) {
-      draining = true;
-      void (async () => {
-        while (queue.length > 0) {
-          const run = queue.shift()!;
-          await run();
-          await new Promise<void>((r) => window.setTimeout(r, 14));
-        }
-        draining = false;
-      })();
-    }
+    // Unshift so the currently viewed tab renders before older queued tabs!
+    queue.unshift({ key, task });
+    pumpQueue();
   }
 
   return () => {
@@ -123,7 +159,6 @@ function renderNormalizedObject(
   zoom = 1.38,
 ): string | null {
   if (!ensureStudio() || !renderer || !scene || !camera) return null;
-  // Clone without skeleton binding distortion: compute vertex bounds from rest geometry
   const box = new THREE.Box3();
   obj.updateMatrixWorld(true);
   const v = new THREE.Vector3();
@@ -147,7 +182,7 @@ function renderNormalizedObject(
   obj.position.set(-center.x * inv, -center.y * inv, -center.z * inv);
   pivot.add(obj);
 
-  const dist = zoom * 2.08;
+  const dist = zoom * 2.02;
   camera.position.set(
     Math.sin(azimuth) * Math.cos(elevation) * dist,
     Math.sin(elevation) * dist,
@@ -163,7 +198,7 @@ function renderNormalizedObject(
   return renderer.domElement.toDataURL('image/png');
 }
 
-function buildStaticMeshCopy(srcScene: THREE.Object3D, primaryHex: string, secondaryHex?: string): THREE.Group {
+function buildStaticMeshCopy(srcScene: THREE.Object3D, primaryHex: string): THREE.Group {
   const g = new THREE.Group();
   srcScene.traverse((o) => {
     const sm = o as THREE.SkinnedMesh;
@@ -175,8 +210,7 @@ function buildStaticMeshCopy(srcScene: THREE.Object3D, primaryHex: string, secon
     const gg = gain > 0 ? gain : 1;
     mat.color.set(primaryHex).multiplyScalar(gg);
     mat.side = THREE.DoubleSide;
-    // Apply static secondary color subtle blend if needed via simple base mesh
-    void secondaryHex;
+    if (mat.roughness < 0.35) mat.roughness = 0.55;
     const staticMesh = new THREE.Mesh(geo, mat);
     g.add(staticMesh);
   });
@@ -200,10 +234,10 @@ export function subscribeModularGarmentThumb(
       const entry = cat.items.find((x) => x.id === item.ccId);
       if (!entry) return null;
       const gltf = await loadModularGarmentGltf(entry.file, entry.bytes ?? 650_000);
-      const copy = buildStaticMeshCopy(gltf.scene, item.primaryColor, item.secondaryColor);
-      const az = item.category === 'shoes' ? 0.85 : 0.25;
-      const el = item.category === 'shoes' ? 0.34 : 0.14;
-      const zoom = item.category === 'tops' || item.category === 'bottoms' ? 1.25 : 1.32;
+      const copy = buildStaticMeshCopy(gltf.scene, item.primaryColor);
+      const az = item.category === 'shoes' ? 0.92 : 0.25;
+      const el = item.category === 'shoes' ? 0.32 : 0.14;
+      const zoom = item.category === 'tops' || item.category === 'bottoms' ? 1.24 : 1.3;
       const uri = renderNormalizedObject(copy, az, el, zoom);
       disposeWearableBranch(copy);
       return uri;
@@ -227,7 +261,7 @@ export function subscribeModularHairThumb(
       if (!entry) return null;
       const gltf = await loadModularHairGltf(entry.file, entry.bytes ?? 1_500_000);
       const copy = buildStaticMeshCopy(gltf.scene, hairColor);
-      const uri = renderNormalizedObject(copy, 0.32, 0.22, 1.32);
+      const uri = renderNormalizedObject(copy, 0.32, 0.22, 1.3);
       disposeWearableBranch(copy);
       return uri;
     },
@@ -254,8 +288,8 @@ export function subscribeModularExternalThumb(
         : category === 'bags' ? Math.PI * 0.82
         : category === 'glasses' ? -Math.PI * 0.14
         : -Math.PI * 0.22;
-      const el = category === 'shoes' ? 0.34 : category === 'glasses' ? 0.22 : 0.26;
-      const uri = renderNormalizedObject(inner, az, el, 1.38);
+      const el = category === 'shoes' ? 0.32 : category === 'glasses' ? 0.22 : 0.26;
+      const uri = renderNormalizedObject(inner, az, el, 1.34);
       disposeWearableBranch(inner);
       return uri;
     },

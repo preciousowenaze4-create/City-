@@ -443,11 +443,12 @@ export function mountCharacterRoomScene(
     keyLight.shadow.camera.right = 2.2;
     keyLight.shadow.camera.top = 2.4;
     keyLight.shadow.camera.bottom = -0.8;
-    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.bias = -0.0006;
+    keyLight.shadow.normalBias = 0.032;
   }
   scene.add(keyLight);
 
-  const fillLight = new THREE.DirectionalLight('#ffdfb8', 0.82);
+  const fillLight = new THREE.DirectionalLight('#ffdfb8', 0.96);
   fillLight.position.set(-2.5, 2.1, 2.3);
   scene.add(fillLight);
 
@@ -524,16 +525,27 @@ export function mountCharacterRoomScene(
       });
       if (disposed) return;
 
-      const handle = mountModularCharacter(bundle, activeConfig, useShadows, (busy) => {
-        if (disposed) return;
-        garmentBusy = busy;
-        emitStatus();
-      });
+      const handle = mountModularCharacter(
+        bundle,
+        activeConfig,
+        useShadows,
+        (busy) => {
+          if (disposed) return;
+          garmentBusy = busy;
+          emitStatus();
+        },
+        () => {
+          if (disposed) return;
+          isLoading = false;
+          loadProgress = 100;
+          loadStage = 'Ready';
+          emitStatus();
+        },
+      );
       heroPivot.add(handle.root);
       heroHandle = handle;
-      isLoading = false;
-      loadProgress = 100;
-      loadStage = 'Ready';
+      loadProgress = 92;
+      loadStage = 'Fitting outfit...';
       emitStatus();
     } catch (err) {
       if (disposed) return;
