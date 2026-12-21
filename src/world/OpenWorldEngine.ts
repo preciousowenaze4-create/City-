@@ -831,11 +831,33 @@ export class OpenWorldEngine {
       groundAt: (x, z, hintY) => {
         const roadH = roadsProvider.groundAt(x, z, hintY);
         if (roadH !== null) return roadH;
+        const districts = this.customDistricts;
+        if (districts && districts.root.visible) {
+          const districtH = districts.groundAt(x, z, hintY);
+          if (districtH !== null) return districtH;
+        }
         return citiesProvider ? citiesProvider.groundAt(x, z, hintY) : null;
       },
-      resolveCircle: (x, z, r) => {
+      surfaceAt: (x, z, hintY) => {
+        const districts = this.customDistricts;
+        if (districts && districts.root.visible) {
+          const ds = districts.surfaceAt(x, z, hintY);
+          if (ds !== null) return ds;
+        }
+        return null;
+      },
+      resolveCircle: (x, z, r, carY) => {
         const [rx, rz] = roadsProvider.resolveCircle(x, z, r);
-        return citiesProvider ? citiesProvider.resolveCircle(rx, rz, r) : [rx, rz];
+        let cx = rx;
+        let cz = rz;
+        if (citiesProvider) {
+          [cx, cz] = citiesProvider.resolveCircle(cx, cz, r);
+        }
+        const districts = this.customDistricts;
+        if (districts && districts.root.visible) {
+          [cx, cz] = districts.resolveCircle(cx, cz, r, carY);
+        }
+        return [cx, cz];
       },
     });
 
@@ -4461,12 +4483,12 @@ export class OpenWorldEngine {
     this.renderer.shadowMap.needsUpdate = true;
     if (this.openWorldActors) {
       this.openWorldState?.warmAt?.(x, z, this.isMobile || this.isIOS ? 8 : 20);
-      this.openWorldActors.teleportPlayer(x, z, yaw);
-      this.openWorldActors.resetDriveCamera(this.camera);
-      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       if (this.customDistricts?.root.visible) {
         this.customDistricts.updateStreaming(x, z);
       }
+      this.openWorldActors.teleportPlayer(x, z, yaw);
+      this.openWorldActors.resetDriveCamera(this.camera);
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
       this.syncAtmosphereImmediate(0.016);
       this.renderImmediateFrame();

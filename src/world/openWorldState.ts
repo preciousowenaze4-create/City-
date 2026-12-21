@@ -86,7 +86,8 @@ export interface DynamicObstacleProvider {
 
 export interface ExtraTerrainProvider {
   groundAt: (x: number, z: number, hintY?: number) => number | null;
-  resolveCircle: (x: number, z: number, r: number) => [number, number];
+  surfaceAt?: (x: number, z: number, hintY?: number) => GroundSurface | null;
+  resolveCircle: (x: number, z: number, r: number, carY?: number) => [number, number];
 }
 
 export interface OpenWorldMapData {
@@ -226,6 +227,8 @@ export async function createOpenWorldState(options: {
   };
 
   const surfaceAt = (x: number, z: number, hintY?: number): GroundSurface => {
+    const extraSurface = extraTerrain?.surfaceAt?.(x, z, hintY);
+    if (extraSurface) return extraSurface;
     const extraH = extraTerrain?.groundAt(x, z, hintY);
     if (extraH !== null && extraH !== undefined) return 'road';
     if (isInsideCpmGarageBay(x, z, 12)) return 'road';
@@ -274,7 +277,7 @@ export async function createOpenWorldState(options: {
       }
 
       if (extraTerrain) {
-        const [ex, ez] = extraTerrain.resolveCircle(cx, cz, r);
+        const [ex, ez] = extraTerrain.resolveCircle(cx, cz, r, carY);
         if (ex !== cx || ez !== cz) {
           cx = ex;
           cz = ez;

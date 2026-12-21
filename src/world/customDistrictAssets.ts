@@ -4,6 +4,15 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  applyDistrictOutlierTrim,
+  computeAutoNormalizationScale,
+  DistrictSurfaceSampler,
+  DistrictWallSampler,
+  isGeometricSkyShellCandidate,
+  isSkyDomeOrBackdropName,
+  type SkyShellPieceInfo,
+} from './districtGeometryHelpers';
 import { fetchGlbWithProgress, hasCachedGlb } from './glbCache';
 import type { WorldTextureSet } from './proceduralTextures';
 import {
@@ -11,6 +20,8 @@ import {
   type CustomDistrictSpec,
   type WorldZoneId,
 } from './worldLayout';
+
+export type DistrictSurfaceTag = 'road' | 'sidewalk' | 'grass' | 'gravel' | 'water';
 
 export interface CustomDistrictsHandle {
   root: THREE.Group;
@@ -22,6 +33,9 @@ export interface CustomDistrictsHandle {
   setMiddleGarageDoorClosed: (closed: boolean, immediate?: boolean) => void;
   isMiddleGarageDoorClosed: () => boolean;
   withZoneMountedForSnapshot: (id: WorldZoneId, fn: () => void) => boolean;
+  groundAt: (x: number, z: number, hintY?: number) => number | null;
+  surfaceAt: (x: number, z: number, hintY?: number) => DistrictSurfaceTag | null;
+  resolveCircle: (x: number, z: number, r: number, carY?: number) => [number, number];
   dispose: () => void;
 }
 
@@ -48,12 +62,16 @@ interface PreparedDistrictTemplate {
   }>;
   animatedScene?: THREE.Object3D;
   animations?: THREE.AnimationClip[];
+  surfaceSampler?: DistrictSurfaceSampler;
+  wallSampler?: DistrictWallSampler;
   disposables: Set<{ dispose: () => void }>;
 }
 
 interface ActiveDistrictInstance {
   spec: CustomDistrictSpec;
   group: THREE.Group;
+  surfaceSampler?: DistrictSurfaceSampler;
+  wallSampler?: DistrictWallSampler;
   localDisposables: Set<{ dispose: () => void }>;
   updateAnimation?: (dt: number) => void;
   setMiddleDoorClosed?: (closed: boolean, immediate?: boolean) => void;
@@ -120,6 +138,8 @@ const EXPECTED_BYTES: Record<string, number> = {
   ronan_sketchup: 627_552,
   walnut_gallery: 1_068_504,
   cpm_garage: 461_276,
+  miami_saints_city: 1_850_000,
+  nurburgring_gp: 1_600_000,
 };
 
 // Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly
@@ -197,10 +217,17 @@ function shouldSkipMesh(
   dedupeKey: string,
   worldBox: THREE.Box3,
   matNames: string,
+  stripSkyDomes = true,
 ): boolean {
   const fullName = getHierarchicalName(mesh);
-  if (/background/i.test(fullName)) {
+  if (isSkyDomeOrBackdropName(fullName, matNames, stripSkyDomes)) {
     return true;
+  }
+
+  if (dedupeKey === 'old_highway_cpm') {
+    if (/tree_fon|tree_low___shadow/i.test(fullName) || /tree_fon|tree_low___shadow/i.test(matNames)) {
+      return true;
+    }
   }
 
   if (dedupeKey === 'san_francisco') {
@@ -239,73 +266,6 @@ function shouldSkipMesh(
   }
 
   return false;
-}
-
-function stripTriangleOutliersByBounds(
-  geo: THREE.BufferGeometry,
-  isOutlier: (x: number, y: number, z: number) => boolean,
-): THREE.BufferGeometry {
-  const pos = geo.attributes.position;
-  if (!pos || pos.count < 3) return geo;
-
-  const norm = geo.attributes.normal;
-  const uv = geo.attributes.uv;
-  const color = geo.attributes.color;
-
-  const outPos: number[] = [];
-  const outNorm: number[] = [];
-  const outUv: number[] = [];
-  const outCol: number[] = [];
-  let stripped = false;
-
-  for (let i = 0; i + 2 < pos.count; i += 3) {
-    let keep = true;
-    for (let k = 0; k < 3; k++) {
-      if (isOutlier(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k))) {
-        keep = false;
-        break;
-      }
-    }
-    if (!keep) {
-      stripped = true;
-      continue;
-    }
-    for (let k = 0; k < 3; k++) {
-      const idx = i + k;
-      outPos.push(pos.getX(idx), pos.getY(idx), pos.getZ(idx));
-      if (norm) outNorm.push(norm.getX(idx), norm.getY(idx), norm.getZ(idx));
-      if (uv) outUv.push(uv.getX(idx), uv.getY(idx));
-      if (color) {
-        outCol.push(color.getX(idx), color.getY(idx), color.getZ(idx));
-        if (color.itemSize === 4) outCol.push(color.getW(idx));
-      }
-    }
-  }
-
-  if (!stripped) return geo;
-  geo.dispose();
-  const clean = new THREE.BufferGeometry();
-  clean.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
-  if (norm && outNorm.length > 0) clean.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
-  if (uv && outUv.length > 0) clean.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
-  if (color && outCol.length > 0) {
-    clean.setAttribute('color', new THREE.Float32BufferAttribute(outCol, color.itemSize));
-  }
-  return clean;
-}
-
-function stripLondonOutlierTriangles(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  return stripTriangleOutliersByBounds(
-    geo,
-    (vx, vy, vz) => vy < -28 || vy > 340 || vx < -440 || vx > 440 || vz < -1220 || vz > 180,
-  );
-}
-
-function stripRussianApartmentOutliers(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  return stripTriangleOutliersByBounds(
-    geo,
-    (vx, _vy, vz) => vx < -12 || vx > 44 || vz < -18 || vz > 18,
-  );
 }
 
 function sanitizeAndCollectMaterial(
@@ -669,9 +629,38 @@ async function parseDistrictScene(
   return { scene: gltf.scene, animations: gltf.animations ?? [] };
 }
 
+async function fetchDistrictGlbWithFallback(
+  spec: CustomDistrictSpec,
+  expectedBytes: number,
+  signal: AbortSignal,
+  onProgress?: (loadedBytes: number, totalBytes: number) => void,
+): Promise<{ buf: ArrayBuffer | null; usedUrl: string }> {
+  const primary = await fetchGlbWithProgress(spec.url, {
+    expectedBytes,
+    signal,
+    allowOfflineSkip: true,
+    onProgress,
+  }).catch(() => null);
+  if (primary) {
+    return { buf: primary, usedUrl: spec.url };
+  }
+  if (spec.fallbackUrl && !signal.aborted) {
+    const fallback = await fetchGlbWithProgress(spec.fallbackUrl, {
+      expectedBytes,
+      signal,
+      allowOfflineSkip: true,
+      onProgress,
+    }).catch(() => null);
+    if (fallback) {
+      return { buf: fallback, usedUrl: spec.fallbackUrl };
+    }
+  }
+  return { buf: null, usedUrl: spec.url };
+}
+
 async function parseAndBakeTemplate(
   spec: CustomDistrictSpec,
-  bufferHolder: { buf: ArrayBuffer | null },
+  bufferHolder: { buf: ArrayBuffer | null; url?: string },
   gltfLoader: GLTFLoader,
   fbxLoader: FBXLoader,
   objLoader: OBJLoader,
@@ -682,15 +671,18 @@ async function parseAndBakeTemplate(
 ): Promise<PreparedDistrictTemplate> {
   const disposables = new Set<{ dispose: () => void }>();
   let raw = bufferHolder.buf;
+  const resolvedUrl = bufferHolder.url ?? spec.url;
   bufferHolder.buf = null;
   if (!raw) {
     throw new Error(`Missing model buffer for ${spec.label}`);
   }
-  const parsed = await parseDistrictScene(spec.url, raw, gltfLoader, fbxLoader, objLoader);
+  const parsed = await parseDistrictScene(resolvedUrl, raw, gltfLoader, fbxLoader, objLoader);
   const rawScene = parsed.scene;
   const animations = parsed.animations;
   raw = null;
   rawScene.updateMatrixWorld(true);
+
+  const stripSkies = spec.stripSkyDomes !== false;
 
   // Preserve unmerged animated node hierarchy when the GLB contains animations (e.g. CPM Garage doors)
   if (animations.length > 0) {
@@ -717,6 +709,7 @@ async function parseAndBakeTemplate(
           fullName,
         ) ||
           /grime|mulch|tiremarks|oil|cracks|dumpster|cardboard|drum_/i.test(matNames));
+      const isSkyBackdrop = isSkyDomeOrBackdropName(fullName, matNames, stripSkies);
 
       for (let i = 0; i < mats.length; i++) {
         if (mats[i]) {
@@ -735,15 +728,15 @@ async function parseAndBakeTemplate(
         fullName,
       );
       const maxHoriz = Math.max(size.x, size.z);
-      mesh.visible = !isGarageClutterOrDirt;
+      mesh.visible = !isGarageClutterOrDirt && !isSkyBackdrop;
       mesh.castShadow =
-        !isGarageClutterOrDirt &&
+        mesh.visible &&
         !isSoftwareGl &&
         !isMobile &&
         !isGroundOrRoad &&
         size.y >= 1.8 &&
         maxHoriz < 140;
-      mesh.receiveShadow = !isGarageClutterOrDirt;
+      mesh.receiveShadow = mesh.visible;
     });
 
     return {
@@ -755,20 +748,17 @@ async function parseAndBakeTemplate(
     };
   }
 
-  const buckets = new Map<
-    string,
-    {
-      material: THREE.Material;
-      geos: THREE.BufferGeometry[];
-      isGroundOrRoad: boolean;
-    }
-  >();
+  interface CandidatePiece extends SkyShellPieceInfo {
+    geo: THREE.BufferGeometry;
+    material: THREE.Material;
+    uvSize: number;
+    colorSize: number;
+    fullName: string;
+    matNames: string;
+  }
 
+  const candidatePieces: CandidatePiece[] = [];
   const meshBox = new THREE.Box3();
-  const overallBox = new THREE.Box3();
-  const sfCoreBox = new THREE.Box3();
-  const londonCoreBox = new THREE.Box3();
-  const russianCoreBox = new THREE.Box3();
   const meshes: THREE.Mesh[] = [];
   const sourceGeos = new Set<THREE.BufferGeometry>();
 
@@ -778,26 +768,44 @@ async function parseAndBakeTemplate(
     }
   });
 
-  const recordBoundingBoxes = (baked: THREE.BufferGeometry, fullName: string, matNames: string) => {
-    baked.computeBoundingBox();
-    if (!baked.boundingBox) return;
-    overallBox.union(baked.boundingBox);
-    if (
-      spec.centerMode === 'sfCore' &&
-      /road|building|pavement|house|park/i.test(fullName) &&
-      !/bridge/i.test(fullName)
-    ) {
-      sfCoreBox.union(baked.boundingBox);
+  const pushCandidate = (
+    bakedRaw: THREE.BufferGeometry,
+    mat: THREE.Material,
+    uvSize: number,
+    colorSize: number,
+    fullName: string,
+    matNames: string,
+    isGroundOrRoad: boolean,
+  ) => {
+    const trimmed = applyDistrictOutlierTrim(bakedRaw, spec.dedupeKey);
+    if (!trimmed.attributes.position || trimmed.attributes.position.count === 0) {
+      trimmed.dispose();
+      return;
     }
-    if (spec.centerMode === 'londonCore' && /WorldCityBuildings/i.test(matNames)) {
-      londonCoreBox.union(baked.boundingBox);
+    trimmed.computeBoundingBox();
+    if (!trimmed.boundingBox || trimmed.boundingBox.isEmpty()) {
+      trimmed.dispose();
+      return;
     }
-    if (
-      spec.centerMode === 'russianCore' &&
-      /Warm_Limestone|Weathered_Zinc_Roof|Granite_Plinth/i.test(matNames)
-    ) {
-      russianCoreBox.union(baked.boundingBox);
-    }
+    const pieceBox = trimmed.boundingBox.clone();
+    const pieceSize = pieceBox.getSize(new THREE.Vector3());
+    const pieceCenter = pieceBox.getCenter(new THREE.Vector3());
+    candidatePieces.push({
+      id: candidatePieces.length,
+      geo: trimmed,
+      material: mat,
+      uvSize,
+      colorSize,
+      isGroundOrRoad,
+      fullName,
+      matNames,
+      box: pieceBox,
+      size: pieceSize,
+      center: pieceCenter,
+      isBackSide: mat.side === THREE.BackSide,
+      isUnlitBasic: Boolean((mat as THREE.MeshBasicMaterial).isMeshBasicMaterial),
+      posAttr: trimmed.attributes.position,
+    });
   };
 
   const needMeshBox = spec.dedupeKey === 'trailer_park';
@@ -815,15 +823,15 @@ async function parseAndBakeTemplate(
     const matNames = mats.map((m) => m?.name || '').join('|');
     if (needMeshBox) {
       meshBox.setFromObject(mesh);
-      if (meshBox.isEmpty() || shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames)) {
+      if (meshBox.isEmpty() || shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames, stripSkies)) {
         continue;
       }
-    } else if (shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames)) {
+    } else if (shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames, stripSkies)) {
       continue;
     }
 
     const fullName = getHierarchicalName(mesh);
-    const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement/i.test(
+    const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement|track|course/i.test(
       fullName,
     );
 
@@ -840,6 +848,10 @@ async function parseAndBakeTemplate(
       for (let g = 0; g < geo.groups.length; g++) {
         const grp = geo.groups[g];
         const mat = mats[grp.materialIndex ?? 0] ?? primaryMat;
+        const singleMatName = mat?.name || '';
+        if (stripSkies && isSkyDomeOrBackdropName(fullName, singleMatName, true)) {
+          continue;
+        }
         sanitizeAndCollectMaterial(
           mat,
           maxAnisotropy,
@@ -876,31 +888,10 @@ async function parseAndBakeTemplate(
             toFloat32Attribute(nonIdxFull.attributes.color, colorSize, start, end),
           );
         }
-        let baked = prepareBakedGeometry(subGeo, mesh.matrixWorld, uvSize, colorSize);
+        const baked = prepareBakedGeometry(subGeo, mesh.matrixWorld, uvSize, colorSize);
         subGeo.dispose();
         if (!baked) continue;
-        if (spec.dedupeKey === 'london_city') {
-          baked = stripLondonOutlierTriangles(baked);
-          if (baked.attributes.position.count === 0) {
-            baked.dispose();
-            continue;
-          }
-        } else if (spec.dedupeKey === 'russian_apt') {
-          baked = stripRussianApartmentOutliers(baked);
-          if (baked.attributes.position.count === 0) {
-            baked.dispose();
-            continue;
-          }
-        }
-
-        recordBoundingBoxes(baked, fullName, matNames);
-        const key = `${mat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
-        let bucket = buckets.get(key);
-        if (!bucket) {
-          bucket = { material: mat, geos: [], isGroundOrRoad };
-          buckets.set(key, bucket);
-        }
-        bucket.geos.push(baked);
+        pushCandidate(baked, mat, uvSize, colorSize, fullName, singleMatName, isGroundOrRoad);
       }
       nonIdxFull.dispose();
     } else {
@@ -913,30 +904,9 @@ async function parseAndBakeTemplate(
         disposables,
         spec.dedupeKey === 'cpm_garage',
       );
-      let baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
+      const baked = prepareBakedGeometry(geo, mesh.matrixWorld, uvSize, colorSize);
       if (!baked) continue;
-      if (spec.dedupeKey === 'london_city') {
-        baked = stripLondonOutlierTriangles(baked);
-        if (baked.attributes.position.count === 0) {
-          baked.dispose();
-          continue;
-        }
-      } else if (spec.dedupeKey === 'russian_apt') {
-        baked = stripRussianApartmentOutliers(baked);
-        if (baked.attributes.position.count === 0) {
-          baked.dispose();
-          continue;
-        }
-      }
-
-      recordBoundingBoxes(baked, fullName, matNames);
-      const key = `${primaryMat.uuid}|${uvSize}|${colorSize}|${isGroundOrRoad ? 1 : 0}`;
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        bucket = { material: primaryMat, geos: [], isGroundOrRoad };
-        buckets.set(key, bucket);
-      }
-      bucket.geos.push(baked);
+      pushCandidate(baked, primaryMat, uvSize, colorSize, fullName, matNames, isGroundOrRoad);
     }
   }
 
@@ -973,6 +943,78 @@ async function parseAndBakeTemplate(
       }
     }
   });
+
+  // Geometric sky dome / enclosing backdrop shell removal pass
+  const keptPieces: CandidatePiece[] = [];
+  for (let i = 0; i < candidatePieces.length; i++) {
+    const piece = candidatePieces[i];
+    if (stripSkies && isGeometricSkyShellCandidate(piece, candidatePieces)) {
+      piece.geo.dispose();
+      continue;
+    }
+    keptPieces.push(piece);
+  }
+
+  // Dynamic toy / megascale normalization when spec specifies autoTargetSpan or minBuildHeight
+  const preNormBox = new THREE.Box3();
+  for (let i = 0; i < keptPieces.length; i++) {
+    preNormBox.union(keptPieces[i].box);
+  }
+  const dynScale =
+    spec.autoTargetSpan || spec.minBuildHeight
+      ? computeAutoNormalizationScale(preNormBox, spec.autoTargetSpan, spec.minBuildHeight)
+      : 1;
+  if (Math.abs(dynScale - 1) > 1e-3) {
+    for (let i = 0; i < keptPieces.length; i++) {
+      const p = keptPieces[i];
+      p.geo.scale(dynScale, dynScale, dynScale);
+      p.geo.computeBoundingBox();
+      if (p.geo.boundingBox) p.box.copy(p.geo.boundingBox);
+    }
+  }
+
+  // Collect bounding boxes & populate merged material buckets
+  const overallBox = new THREE.Box3();
+  const sfCoreBox = new THREE.Box3();
+  const londonCoreBox = new THREE.Box3();
+  const russianCoreBox = new THREE.Box3();
+  const buckets = new Map<
+    string,
+    {
+      material: THREE.Material;
+      geos: THREE.BufferGeometry[];
+      isGroundOrRoad: boolean;
+    }
+  >();
+
+  for (let i = 0; i < keptPieces.length; i++) {
+    const p = keptPieces[i];
+    overallBox.union(p.box);
+    if (
+      spec.centerMode === 'sfCore' &&
+      /road|building|pavement|house|park/i.test(p.fullName) &&
+      !/bridge/i.test(p.fullName)
+    ) {
+      sfCoreBox.union(p.box);
+    }
+    if (spec.centerMode === 'londonCore' && /WorldCityBuildings/i.test(p.matNames)) {
+      londonCoreBox.union(p.box);
+    }
+    if (
+      spec.centerMode === 'russianCore' &&
+      /Warm_Limestone|Weathered_Zinc_Roof|Granite_Plinth/i.test(p.matNames)
+    ) {
+      russianCoreBox.union(p.box);
+    }
+
+    const key = `${p.material.uuid}|${p.uvSize}|${p.colorSize}|${p.isGroundOrRoad ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { material: p.material, geos: [], isGroundOrRoad: p.isGroundOrRoad };
+      buckets.set(key, bucket);
+    }
+    bucket.geos.push(p.geo);
+  }
 
   let offsetX = 0;
   let offsetY = 0;
@@ -1087,6 +1129,7 @@ async function parseAndBakeTemplate(
     totalNonGroundVerts > MAX_DISTRICT_VERTS ? MAX_DISTRICT_VERTS / totalNonGroundVerts : 1;
 
   const parts: PreparedDistrictTemplate['parts'] = [];
+  const samplerInputs: Array<{ geometry: THREE.BufferGeometry; isRoadSurface: boolean }> = [];
   const box = new THREE.Box3();
   const size = new THREE.Vector3();
 
@@ -1132,10 +1175,34 @@ async function parseAndBakeTemplate(
         castShadow,
         receiveShadow: true,
       });
+      samplerInputs.push({
+        geometry: partGeo,
+        isRoadSurface: Boolean(entry.isGroundOrRoad || spec.isCircuitOrHighway),
+      });
     }
   }
 
-  return { dedupeKey: spec.dedupeKey, parts, disposables };
+  const plotSpan = Math.max(
+    40,
+    spec.clearMaxX - spec.clearMinX,
+    spec.clearMaxZ - spec.clearMinZ,
+  ) / Math.max(spec.scale, 0.05);
+  const surfaceSampler = new DistrictSurfaceSampler(samplerInputs, plotSpan);
+  const wallSampler = spec.skipAutoWallColliders
+    ? undefined
+    : new DistrictWallSampler(
+        samplerInputs,
+        0.55 / Math.max(spec.scale, 0.05),
+        plotSpan,
+      );
+
+  return {
+    dedupeKey: spec.dedupeKey,
+    parts,
+    surfaceSampler,
+    wallSampler,
+    disposables,
+  };
 }
 
 function addLocalEdgeCompletionProps(
@@ -1350,6 +1417,7 @@ function createSkylineLodGroup(
 
   const isTerrain = spec.dedupeKey === 'terrain' || spec.dedupeKey === 'forest_mountains';
   const isRoad =
+    Boolean(spec.isCircuitOrHighway) ||
     spec.dedupeKey === 'road_hub' ||
     spec.dedupeKey === 'road_1' ||
     spec.dedupeKey === 'tunnel_road' ||
@@ -1359,6 +1427,7 @@ function createSkylineLodGroup(
     spec.dedupeKey === 'arizona_driving' ||
     spec.dedupeKey === 'bahrain_circuit' ||
     spec.dedupeKey === 'spa_circuit' ||
+    spec.dedupeKey === 'nurburgring_gp' ||
     spec.dedupeKey === 'army_menu_map' ||
     spec.dedupeKey === 'old_highway_cpm' ||
     spec.dedupeKey === 'old_parking_cpm';
@@ -1378,7 +1447,8 @@ function createSkylineLodGroup(
     spec.dedupeKey === 'tower_building' ||
     spec.dedupeKey === 'walnut_gallery' ||
     spec.dedupeKey === 'onyx_gallery' ||
-    spec.dedupeKey === 'ronan_sketchup';
+    spec.dedupeKey === 'ronan_sketchup' ||
+    spec.dedupeKey === 'miami_saints_city';
 
   if (isTerrain) {
     addBox(spanX * 0.72, 26, spanZ * 0.68, 0, 13, 0, kit.mountainMat);
@@ -1608,6 +1678,8 @@ function instantiateDistrictGroup(
   return {
     spec,
     group,
+    surfaceSampler: template.surfaceSampler,
+    wallSampler: template.wallSampler,
     localDisposables,
     updateAnimation,
     setMiddleDoorClosed,
@@ -1657,9 +1729,9 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 520 : isMobile || isSoftwareGl ? 700 : 1050;
-  const UNLOAD_RADIUS = isIOS ? 700 : isMobile || isSoftwareGl ? 950 : 1400;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
+  const MOUNT_RADIUS = isIOS ? 700 : isMobile || isSoftwareGl ? 980 : 1650;
+  const UNLOAD_RADIUS = isIOS ? 950 : isMobile || isSoftwareGl ? 1300 : 2100;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 3 : isMobile || isSoftwareGl ? 4 : 7;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();
@@ -1808,19 +1880,17 @@ export function streamCustomDistricts(
         if (!preloadedBuffer && retryAt > performance.now()) return;
         inFlight = (async (): Promise<PreparedDistrictTemplate | null> => {
           try {
-            const expected = EXPECTED_BYTES[key] ?? 650_000;
-            const bufferHolder: { buf: ArrayBuffer | null } = {
-              buf:
-                preloadedBuffer ??
-                (await fetchGlbWithProgress(spec.url, {
-                  expectedBytes: expected,
-                  signal: abortController.signal,
-                  allowOfflineSkip: true,
-                })),
+            const expected = EXPECTED_BYTES[key] ?? 1_200_000;
+            const fetched = preloadedBuffer
+              ? { buf: preloadedBuffer, usedUrl: spec.url }
+              : await fetchDistrictGlbWithFallback(spec, expected, abortController.signal);
+            const bufferHolder: { buf: ArrayBuffer | null; url?: string } = {
+              buf: fetched.buf,
+              url: fetched.usedUrl,
             };
             if (!bufferHolder.buf || disposed) {
               if (!disposed) {
-                failedUrls.set(spec.url, performance.now() + 12_000);
+                failedUrls.set(spec.url, performance.now() + 18_000);
               }
               return null;
             }
@@ -1980,23 +2050,25 @@ export function streamCustomDistricts(
       const expected = bootTotalBytesByKey.get(key) ?? 650_000;
 
       try {
-        const bufferHolder: { buf: ArrayBuffer | null } = {
-          buf: await fetchGlbWithProgress(primarySpec.url, {
-            expectedBytes: expected,
-            signal: abortController.signal,
-            allowOfflineSkip: true,
-            onProgress: (loaded, total) => {
-              if (disposed) return;
-              const totalForKey = total > 0 ? total : expected;
-              bootTotalBytesByKey.set(key, totalForKey);
-              const nextLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
-              const prev = bootLoadedBytesByKey.get(key) ?? 0;
-              if (nextLoaded > prev) {
-                bootLoadedBytesByKey.set(key, nextLoaded);
-                emitBootBytes();
-              }
-            },
-          }),
+        const fetched = await fetchDistrictGlbWithFallback(
+          primarySpec,
+          expected,
+          abortController.signal,
+          (loaded, total) => {
+            if (disposed) return;
+            const totalForKey = total > 0 ? total : expected;
+            bootTotalBytesByKey.set(key, totalForKey);
+            const nextLoaded = Math.min(totalForKey * 0.92, loaded * 0.92);
+            const prev = bootLoadedBytesByKey.get(key) ?? 0;
+            if (nextLoaded > prev) {
+              bootLoadedBytesByKey.set(key, nextLoaded);
+              emitBootBytes();
+            }
+          },
+        );
+        const bufferHolder: { buf: ArrayBuffer | null; url?: string } = {
+          buf: fetched.buf,
+          url: fetched.usedUrl,
         };
         if (disposed) return;
 
@@ -2134,6 +2206,129 @@ export function streamCustomDistricts(
     return inst?.isMiddleDoorClosed?.() ?? false;
   };
 
+  const groundAt = (x: number, z: number, hintY?: number): number | null => {
+    if (disposed) return null;
+    for (const inst of activeInstances.values()) {
+      const s = inst.spec;
+      if (s.dedupeKey === 'cpm_garage' || !inst.surfaceSampler) continue;
+      if (
+        x < s.clearMinX - 8 ||
+        x > s.clearMaxX + 8 ||
+        z < s.clearMinZ - 8 ||
+        z > s.clearMaxZ + 8
+      ) {
+        continue;
+      }
+      const scale = Math.max(s.scale, 0.05);
+      const cos = Math.cos(s.rotY);
+      const sin = Math.sin(s.rotY);
+      const dx = x - s.centerX;
+      const dz = z - s.centerZ;
+      const lx = (dx * cos - dz * sin) / scale;
+      const lz = (dx * sin + dz * cos) / scale;
+      const lHintY =
+        typeof hintY === 'number' && Number.isFinite(hintY)
+          ? (hintY - s.centerY) / scale
+          : undefined;
+      const hit = inst.surfaceSampler.sampleAt(
+        lx,
+        lz,
+        lHintY,
+        1.85 / scale,
+        3.5 / scale,
+      );
+      if (hit) {
+        return s.centerY + hit.y * scale;
+      }
+    }
+    return null;
+  };
+
+  const surfaceAt = (x: number, z: number, hintY?: number): DistrictSurfaceTag | null => {
+    if (disposed) return null;
+    for (const inst of activeInstances.values()) {
+      const s = inst.spec;
+      if (s.dedupeKey === 'cpm_garage' || !inst.surfaceSampler) continue;
+      if (
+        x < s.clearMinX - 8 ||
+        x > s.clearMaxX + 8 ||
+        z < s.clearMinZ - 8 ||
+        z > s.clearMaxZ + 8
+      ) {
+        continue;
+      }
+      const scale = Math.max(s.scale, 0.05);
+      const cos = Math.cos(s.rotY);
+      const sin = Math.sin(s.rotY);
+      const dx = x - s.centerX;
+      const dz = z - s.centerZ;
+      const lx = (dx * cos - dz * sin) / scale;
+      const lz = (dx * sin + dz * cos) / scale;
+      const lHintY =
+        typeof hintY === 'number' && Number.isFinite(hintY)
+          ? (hintY - s.centerY) / scale
+          : undefined;
+      const hit = inst.surfaceSampler.sampleAt(
+        lx,
+        lz,
+        lHintY,
+        1.85 / scale,
+        3.5 / scale,
+      );
+      if (hit) {
+        return hit.isRoad ? 'road' : 'sidewalk';
+      }
+    }
+    return null;
+  };
+
+  const resolveCircle = (
+    x: number,
+    z: number,
+    r: number,
+    carY?: number,
+  ): [number, number] => {
+    if (disposed) return [x, z];
+    let wx = x;
+    let wz = z;
+    for (const inst of activeInstances.values()) {
+      const s = inst.spec;
+      if (s.skipAutoWallColliders || !inst.wallSampler) continue;
+      if (
+        wx + r < s.clearMinX - 4 ||
+        wx - r > s.clearMaxX + 4 ||
+        wz + r < s.clearMinZ - 4 ||
+        wz - r > s.clearMaxZ + 4
+      ) {
+        continue;
+      }
+      const scale = Math.max(s.scale, 0.05);
+      const cos = Math.cos(s.rotY);
+      const sin = Math.sin(s.rotY);
+      const dx = wx - s.centerX;
+      const dz = wz - s.centerZ;
+      const lx = (dx * cos - dz * sin) / scale;
+      const lz = (dx * sin + dz * cos) / scale;
+      const lCarY =
+        typeof carY === 'number' && Number.isFinite(carY)
+          ? (carY - s.centerY) / scale
+          : undefined;
+      const [rx, rz] = inst.wallSampler.resolveCircle(
+        lx,
+        lz,
+        r / scale,
+        lCarY,
+        1.55 / scale,
+        0.35 / scale,
+      );
+      if (rx !== lx || rz !== lz) {
+        wx = s.centerX + scale * (rx * cos + rz * sin);
+        wz = s.centerZ + scale * (-rx * sin + rz * cos);
+      }
+    }
+    return [wx, wz];
+  };
+
   return {
     root,
     waitUntilReady,
@@ -2144,6 +2339,9 @@ export function streamCustomDistricts(
     setMiddleGarageDoorClosed,
     isMiddleGarageDoorClosed,
     withZoneMountedForSnapshot,
+    groundAt,
+    surfaceAt,
+    resolveCircle,
     dispose: () => {
       disposed = true;
       abortController.abort();

@@ -132,7 +132,7 @@ export function buildRoadAndTerrain(
 
       void main() {
         vec2 xz = vWorldPos.xz;
-        if (xz.x > -1600.0 && xz.x < 6800.0 && abs(xz.y) < 2800.0) {
+        if (xz.x > -3900.0 && xz.x < 3480.0 && xz.y > -3100.0 && xz.y < 3600.0) {
           discard;
         }
         float coastR = sanAndreasRadius(xz);

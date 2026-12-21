@@ -8,7 +8,13 @@ import { preloadCars } from './samples/ocean-drive/world/cars-glb.js';
 import { streetPlan } from './samples/ocean-drive/world/hotels.js';
 import { CROSS, CROSS_STREETS } from './samples/ocean-drive/world/layout.js';
 import { mulberry32 } from './samples/ocean-drive/textures/noise.js';
-import { SAVED_GARAGE_CONFIG } from '../world/worldLayout';
+import {
+  CUSTOM_DISTRICTS,
+  describeCameraContext,
+  DISTRICT_CONNECTING_ROADS,
+  EXPANDED_WORLD_FOOTPRINT,
+  SAVED_GARAGE_CONFIG,
+} from '../world/worldLayout';
 import { carAudioEngine } from '../world/carAudioEngine';
 import { makeFurnitureGeometry } from './engine/world/Furniture.js';
 
@@ -80,12 +86,7 @@ export interface AllWorldHandle {
 }
 
 // Bounding rectangle enclosing a single loaded standalone city world
-export const ALL_WORLD_FOOTPRINT = {
-  minX: -2600,
-  maxX: 3600,
-  minZ: -2800,
-  maxZ: 2800,
-} as const;
+export const ALL_WORLD_FOOTPRINT = EXPANDED_WORLD_FOOTPRINT;
 
 export function isInsideAllWorldFootprint(x: number, z: number): boolean {
   return (
@@ -164,10 +165,12 @@ function polyOverlapsWorldBox(
   return !(pMaxX < box.minX || pMinX > box.maxX || pMaxZ < box.minZ || pMinZ > box.maxZ);
 }
 
-function clearAndConnectGarageZone(
+function clearAndConnectExpandedCity(
   map: {
     buildings: Array<{ p?: Array<[number, number]> }>;
     roads: Array<{ p?: Array<[number, number]>; c?: string; l?: number; n?: string; _district?: string }>;
+    land?: Array<{ p?: Array<[number, number]> }>;
+    outer?: number;
     parks: Array<{ p?: Array<[number, number]> }>;
     water: Array<{ p?: Array<[number, number]> }>;
     piers: Array<{ p?: Array<[number, number]> }>;
@@ -184,13 +187,23 @@ function clearAndConnectGarageZone(
   const g = SAVED_GARAGE_CONFIG.clearBounds;
   const so = SAVED_GARAGE_CONFIG.spawnOutside;
 
+  const extraBoxes = CUSTOM_DISTRICTS.filter((d) => d.id !== 'cpm_garage').map((d) => ({
+    minX: d.clearMinX,
+    maxX: d.clearMaxX,
+    minZ: d.clearMinZ,
+    maxZ: d.clearMaxZ,
+  }));
+
   const buildingClearBox = {
     minX: g.minX - 10,
     maxX: g.maxX + 8,
     minZ: Math.min(g.minZ, so.z - 16),
     maxZ: g.maxZ + 8,
   };
-  map.buildings = map.buildings.filter((b) => !polyOverlapsWorldBox(b?.p, sx, sz, buildingClearBox));
+  const allBuildingClearBoxes = [buildingClearBox, ...extraBoxes];
+  map.buildings = map.buildings.filter(
+    (b) => !allBuildingClearBoxes.some((box) => polyOverlapsWorldBox(b?.p, sx, sz, box)),
+  );
 
   const surfaceClearBox = {
     minX: g.minX - 4,
@@ -198,36 +211,65 @@ function clearAndConnectGarageZone(
     minZ: g.minZ - 4,
     maxZ: g.maxZ + 4,
   };
-  map.parks = map.parks.filter((p) => !polyOverlapsWorldBox(p?.p, sx, sz, surfaceClearBox));
-  map.water = map.water.filter((w) => !polyOverlapsWorldBox(w?.p, sx, sz, surfaceClearBox));
-  map.piers = map.piers.filter((p) => !polyOverlapsWorldBox(p?.p, sx, sz, surfaceClearBox));
-  map.parking = map.parking.filter((p) => !polyOverlapsWorldBox(p?.p, sx, sz, surfaceClearBox));
-  map.plazas = map.plazas.filter((p) => !polyOverlapsWorldBox(p?.p, sx, sz, surfaceClearBox));
+  const allSurfaceClearBoxes = [surfaceClearBox, ...extraBoxes];
+  const overlapsAnySurface = (p: { p?: Array<[number, number]> } | undefined) =>
+    allSurfaceClearBoxes.some((box) => polyOverlapsWorldBox(p?.p, sx, sz, box));
+  map.parks = map.parks.filter((p) => !overlapsAnySurface(p));
+  map.water = map.water.filter((w) => !overlapsAnySurface(w));
+  map.piers = map.piers.filter((p) => !overlapsAnySurface(p));
+  map.parking = map.parking.filter((p) => !overlapsAnySurface(p));
+  map.plazas = map.plazas.filter((p) => !overlapsAnySurface(p));
 
   const isPropBlocked = (pt: [number, number]): boolean => {
     const wx = pt[0] - sx;
     const wz = pt[1] - sz;
     const inBay = wx >= g.minX - 5 && wx <= g.maxX + 5 && wz >= g.minZ - 5 && wz <= g.maxZ + 5;
     const inDriveway = wx >= so.x - 16 && wx <= so.x + 16 && wz >= so.z - 16 && wz <= g.minZ + 6;
-    return inBay || inDriveway;
+    if (inBay || inDriveway) return true;
+    for (let i = 0; i < extraBoxes.length; i++) {
+      const b = extraBoxes[i];
+      if (wx >= b.minX - 3 && wx <= b.maxX + 3 && wz >= b.minZ - 3 && wz <= b.maxZ + 3) {
+        return true;
+      }
+    }
+    return false;
   };
   map.trees = map.trees.filter((t) => !isPropBlocked(t));
   map.signals = map.signals.filter((s) => !isPropBlocked(s));
   map.lamps = map.lamps.filter((l) => !isPropBlocked(l));
 
+  const roadClearBoxes = [g, ...extraBoxes];
   map.roads = map.roads.filter((r) => {
     if (!r?.p || r.p.length < 2) return false;
-    let allInside = true;
-    for (let i = 0; i < r.p.length; i++) {
-      const wx = r.p[i][0] - sx;
-      const wz = r.p[i][1] - sz;
-      if (wx < g.minX + 3 || wx > g.maxX - 3 || wz < g.minZ + 3 || wz > g.maxZ - 3) {
-        allInside = false;
-        break;
+    for (let bIdx = 0; bIdx < roadClearBoxes.length; bIdx++) {
+      const box = roadClearBoxes[bIdx];
+      let allInside = true;
+      for (let i = 0; i < r.p.length; i++) {
+        const wx = r.p[i][0] - sx;
+        const wz = r.p[i][1] - sz;
+        if (wx < box.minX + 3 || wx > box.maxX - 3 || wz < box.minZ + 3 || wz > box.maxZ - 3) {
+          allInside = false;
+          break;
+        }
       }
+      if (allInside) return false;
     }
-    return !allInside;
+    return true;
   });
+
+  // Expand MapWorld landmass so all outer neighborhoods, connecting roads, and GP circuits sit on dry land
+  const fp = EXPANDED_WORLD_FOOTPRINT;
+  map.land = [
+    {
+      p: [
+        [fp.minX + sx, fp.minZ + sz],
+        [fp.maxX + sx, fp.minZ + sz],
+        [fp.maxX + sx, fp.maxZ + sz],
+        [fp.minX + sx, fp.maxZ + sz],
+      ],
+    },
+  ];
+  map.outer = Math.max(Number(map.outer) || 9000, 9600);
 
   let nearestPt: [number, number] | null = null;
   let bestDist = Infinity;
@@ -251,6 +293,17 @@ function clearAndConnectGarageZone(
       c: 'secondary',
       l: 2,
       n: 'Garage Access Road',
+      _district: 'nyc',
+    });
+  }
+
+  for (const seg of DISTRICT_CONNECTING_ROADS) {
+    if (!seg.points || seg.points.length < 2) continue;
+    map.roads.push({
+      p: seg.points.map(([wx, wz]): [number, number] => [wx + sx, wz + sz]),
+      c: seg.roadClass,
+      l: seg.lanes,
+      n: seg.name,
       _district: 'nyc',
     });
   }
@@ -842,7 +895,7 @@ export async function mountAllWorld(options: {
   const districtCenter = activeDistrict ? activeDistrict.center : { x: 0, z: 0 };
 
   if (hasGarage) {
-    clearAndConnectGarageZone(map, districtCenter);
+    clearAndConnectExpandedCity(map, districtCenter);
   }
   groundFloatingBuildingParts(map);
 
@@ -1049,6 +1102,10 @@ export async function mountAllWorld(options: {
 
   const describeLocation = (x: number, z: number): string => {
     if (isInsideCpmPad(x, z, 10)) return 'Garage · Midtown NYC';
+    if (hasGarage) {
+      const ctxLabel = describeCameraContext(x, z);
+      if (ctxLabel) return ctxLabel;
+    }
     if (cityId === 'miami') return 'Miami Beach';
     if (isInsideAllWorldFootprint(x, z)) return 'Midtown NYC';
     return 'Open Ocean';
@@ -1066,6 +1123,20 @@ export async function mountAllWorld(options: {
       district: lm.district,
     }),
   );
+  if (hasGarage) {
+    for (const d of CUSTOM_DISTRICTS) {
+      if (d.id === 'cpm_garage') continue;
+      worldLandmarks.push({
+        name: d.label,
+        x: d.centerX,
+        z: d.centerZ,
+        h: d.isCircuitOrHighway ? 20 : 35,
+        color: d.pinColor,
+        group: 'district',
+        district: d.id,
+      });
+    }
+  }
 
   // Breakable iron street poles, lamp posts, bollards, signs, and hydrants physics pool
   interface FallingIronProp {

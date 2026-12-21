@@ -363,18 +363,27 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               }
             }
 
-            // Landmarks from active city
+            // Landmarks from active city (districts highlighted early for fast travel)
             if (awSnap) {
               for (let i = 0; i < awSnap.landmarks.length; i++) {
                 const lm = awSnap.landmarks[i];
+                const isDistrictPin = lm.group === 'district';
                 const lx = originX + (lm.x - v.centerX) * pxPerMeter;
                 const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
                 if (lx < -40 || lx > cssW + 40 || ly < -40 || ly > cssH + 40) continue;
-                drawMapIconBadge(ctx, 'city', lx, ly, v.zoom >= 0.9 ? 4.5 : 3.2, lm.color || '#38bdf8', false);
-                if (v.zoom >= 0.85) {
-                  ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
-                  ctx.font = '600 10px system-ui, sans-serif';
-                  ctx.fillText(lm.name, lx + 7, ly + 3.5);
+                const radius = isDistrictPin ? (v.zoom >= 0.75 ? 5.2 : 4.2) : v.zoom >= 0.9 ? 4.5 : 3.2;
+                drawMapIconBadge(ctx, isDistrictPin ? 'district' : 'city', lx, ly, radius, lm.color || '#38bdf8', false);
+                if (isDistrictPin) {
+                  ctx.beginPath();
+                  ctx.arc(lx, ly, radius + 0.8, 0, Math.PI * 2);
+                  ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+                  ctx.lineWidth = 1.1;
+                  ctx.stroke();
+                }
+                if (isDistrictPin ? v.zoom >= 0.45 : v.zoom >= 0.85) {
+                  ctx.fillStyle = isDistrictPin ? '#f8fafc' : 'rgba(241, 245, 249, 0.9)';
+                  ctx.font = isDistrictPin ? '600 10.5px system-ui, sans-serif' : '600 10px system-ui, sans-serif';
+                  ctx.fillText(lm.name, lx + 7.5, ly + 3.5);
                 }
               }
             }
@@ -406,11 +415,17 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     activePointers: Map<number, { x: number; y: number }>;
     lastPanX: number;
     lastPanY: number;
+    downX: number;
+    downY: number;
+    movedDist: number;
     lastPinchDist: number | null;
   }>({
     activePointers: new Map(),
     lastPanX: 0,
     lastPanY: 0,
+    downX: 0,
+    downY: 0,
+    movedDist: 0,
     lastPinchDist: null,
   });
 
@@ -420,6 +435,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     ds.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     ds.lastPanX = e.clientX;
     ds.lastPanY = e.clientY;
+    if (ds.activePointers.size === 1) {
+      ds.downX = e.clientX;
+      ds.downY = e.clientY;
+      ds.movedDist = 0;
+    } else {
+      ds.movedDist = 999;
+    }
     viewRef.current.dragging = true;
 
     if (ds.activePointers.size === 2) {
@@ -440,6 +462,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const basePxPerMeter = Math.min(cssW, cssH) / 4800;
 
     if (ds.activePointers.size === 2) {
+      ds.movedDist = 999;
       const pts = Array.from(ds.activePointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       if (ds.lastPinchDist && ds.lastPinchDist > 4) {
@@ -458,6 +481,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const dy = e.clientY - ds.lastPanY;
     ds.lastPanX = e.clientX;
     ds.lastPanY = e.clientY;
+    ds.movedDist = Math.max(ds.movedDist, Math.hypot(e.clientX - ds.downX, e.clientY - ds.downY));
 
     const pxPerMeter = basePxPerMeter * viewRef.current.zoom;
     const nx = Math.max(
@@ -477,10 +501,62 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const ds = dragStateRef.current;
+    const wasSingleTap = e.type === 'pointerup' && ds.activePointers.size === 1 && ds.movedDist < 6;
     ds.activePointers.delete(e.pointerId);
     if (ds.activePointers.size < 2) ds.lastPinchDist = null;
     if (ds.activePointers.size === 0) {
       viewRef.current.dragging = false;
+    }
+
+    if (wasSingleTap) {
+      const canvas = fullCanvasRef.current;
+      const awSnap = allWorldSnapRef.current;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const cssW = canvas.clientWidth || rect.width || window.innerWidth;
+        const cssH = canvas.clientHeight || rect.height || window.innerHeight;
+        const clickX = e.clientX - rect.left;
+        const clickY = e.clientY - rect.top;
+        const v = viewRef.current;
+        const pxPerMeter = (Math.min(cssW, cssH) / 4800) * v.zoom;
+        const originX = cssW * 0.5;
+        const originY = cssH * 0.5;
+
+        let bestTarget: { x: number; z: number; score: number } | null = null;
+        const showGaragePin = !awSnap?.cityId || awSnap.cityId === 'garage' || awSnap.cityId === 'nyc';
+        if (showGaragePin) {
+          const gx = originX + (SAVED_GARAGE_CONFIG.spawnOutside.x - v.centerX) * pxPerMeter;
+          const gz = originY + (SAVED_GARAGE_CONFIG.spawnOutside.z - v.centerZ) * pxPerMeter;
+          const d = Math.hypot(clickX - gx, clickY - gz);
+          if (d <= 18) {
+            bestTarget = {
+              x: SAVED_GARAGE_CONFIG.spawnOutside.x,
+              z: SAVED_GARAGE_CONFIG.spawnOutside.z,
+              score: d,
+            };
+          }
+        }
+
+        if (awSnap) {
+          for (let i = 0; i < awSnap.landmarks.length; i++) {
+            const lm = awSnap.landmarks[i];
+            const lx = originX + (lm.x - v.centerX) * pxPerMeter;
+            const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
+            const d = Math.hypot(clickX - lx, clickY - ly);
+            if (d <= 18) {
+              const score = d - (lm.group === 'district' ? 4 : 0);
+              if (!bestTarget || score < bestTarget.score) {
+                bestTarget = { x: lm.x, z: lm.z, score };
+              }
+            }
+          }
+        }
+
+        if (bestTarget) {
+          setMapOpen(false);
+          onSelectCoordinates(bestTarget.x, bestTarget.z);
+        }
+      }
     }
   };
 
