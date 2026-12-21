@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import type { TrafficDotInfo } from './openWorldActors';
 import type { OpenWorldStateHandle } from './openWorldState';
 import {
-  loadPedIndex,
-  resolveSixPersonLineup,
-  spawnRealPedInstance,
-  type PedAnimator,
-} from './pedAssetLibrary';
+  createDefaultModularConfig,
+  type ModularCharacterConfig,
+} from './modularCatalog';
+import { loadModularBaseBundle } from './modularCharacterLoader';
+import {
+  mountModularCharacter,
+  type ModularCharacterHandle,
+} from './modularCharacterRig';
 
 const MAX_TRAFFIC = 16;
 const MAX_PEDS = 12;
@@ -29,7 +32,7 @@ interface TrafficUnit {
 interface PedUnit {
   group: THREE.Group;
   modelRoot: THREE.Object3D | null;
-  animator: PedAnimator | null;
+  handle: ModularCharacterHandle | null;
   pedId: string | null;
   x: number;
   y: number;
@@ -37,6 +40,7 @@ interface PedUnit {
   yaw: number;
   speed: number;
   turnTimer: number;
+  phaseOffset: number;
   active: boolean;
   loaded: boolean;
 }
@@ -206,7 +210,7 @@ export function createAmbientTrafficAndPeds(
     });
   }
 
-  // Real LOD0 pedestrian pool (ZERO fake box/sphere dummies; slots stay hidden until real GLB loads)
+  // Real 53-bone modular pedestrian pool (ZERO legacy ped GLBs, ZERO fake box dummies)
   const pedPool: PedUnit[] = [];
   for (let i = 0; i < MAX_PEDS; i++) {
     const g = new THREE.Group();
@@ -216,7 +220,7 @@ export function createAmbientTrafficAndPeds(
     pedPool.push({
       group: g,
       modelRoot: null,
-      animator: null,
+      handle: null,
       pedId: null,
       x: 0,
       y: 0,
@@ -224,6 +228,7 @@ export function createAmbientTrafficAndPeds(
       yaw: (i * 1.13) % (Math.PI * 2),
       speed: 1.25 + (i % 4) * 0.16,
       turnTimer: 5 + (i % 5) * 3,
+      phaseOffset: i * 0.57,
       active: false,
       loaded: false,
     });
@@ -231,38 +236,43 @@ export function createAmbientTrafficAndPeds(
 
   let disposed = false;
 
-  // Populate real pedestrians asynchronously from the resolved 6-person lineup (3 men + 3 women)
+  // Populate modular street pedestrians asynchronously from the shared 53-bone base bundle
   void (async () => {
     try {
-      const src = await loadPedIndex();
+      const bundle = await loadModularBaseBundle();
       if (disposed) return;
-      const lineup = resolveSixPersonLineup(src.index, 0);
-      if (lineup.ordered.length === 0) return;
 
-      await Promise.all(
-        pedPool.map(async (unit, i) => {
-          const entry = lineup.ordered[i % lineup.ordered.length];
-          if (!entry) return;
-          try {
-            const inst = await spawnRealPedInstance(entry.id, {
-              baseUrl: src.baseUrl,
-              castShadow: false,
-              receiveShadow: false,
-              phaseOffset: i * 0.57,
-            });
-            if (disposed || !inst) return;
-            unit.group.add(inst.root);
-            unit.modelRoot = inst.root;
-            unit.animator = inst.animator;
-            unit.pedId = inst.id;
-            unit.loaded = true;
-          } catch {
-            // Skip failed ped file silently — never spawn a fake dummy
-          }
-        }),
-      );
+      const skinTones = ['#d8a98a', '#c9936e', '#8e5a3c', '#e6be9e', '#6f442b', '#b87c54'];
+      const shirtIdsM = ['top_m_tee_white', 'top_m_tee_black', 'top_m_tee_navy', 'top_m_tee_red', 'top_m_tee_green', 'top_m_hoodie_grey'];
+      const shirtIdsF = ['top_f_tee_white', 'top_f_tee_black', 'top_f_tee_rose', 'top_f_tee_navy', 'top_f_hoodie_grey', 'top_f_blazer_ivory'];
+      const hairM = ['hair_m_short', 'hair_m_fade', 'hair_m_fade', 'hair_m_short', 'hair_m_afro', 'hair_m_locs'];
+      const hairF = ['hair_f_bun', 'hair_f_bob', 'hair_f_long', 'hair_f_ponytail', 'hair_f_bob', 'hair_f_long'];
+
+      for (let i = 0; i < pedPool.length; i++) {
+        if (disposed) break;
+        const unit = pedPool[i];
+        const isFemale = i % 2 === 1;
+        const sex = isFemale ? 'female' : 'male';
+        const baseCfg = createDefaultModularConfig(sex);
+        const cfg: ModularCharacterConfig = {
+          ...baseCfg,
+          skinHex: skinTones[i % skinTones.length],
+          topId: isFemale ? shirtIdsF[i % shirtIdsF.length] : shirtIdsM[i % shirtIdsM.length],
+          hairStyleId: isFemale ? hairF[i % hairF.length] : hairM[i % hairM.length],
+        };
+        const inst = mountModularCharacter(bundle, cfg, false);
+        if (disposed) {
+          inst.dispose();
+          break;
+        }
+        unit.group.add(inst.root);
+        unit.modelRoot = inst.root;
+        unit.handle = inst;
+        unit.pedId = `modular_${sex}_${i + 1}`;
+        unit.loaded = true;
+      }
     } catch {
-      // Offline / index unreachable — zero fake dummies spawned
+      // Bundle unavailable — zero fake dummies spawned
     }
   })();
 
@@ -401,7 +411,7 @@ export function createAmbientTrafficAndPeds(
       const pedRangeSq = pedRange * pedRange;
       for (let i = 0; i < MAX_PEDS; i++) {
         const p = pedPool[i];
-        if (i >= targetPeds || !p.loaded || !p.animator) {
+        if (i >= targetPeds || !p.loaded || !p.handle) {
           p.active = false;
           p.group.visible = false;
           continue;
@@ -425,9 +435,9 @@ export function createAmbientTrafficAndPeds(
           p.active = true;
         }
 
-        // Bip01 real peds natively face -Z, matching fwdX = -sin(yaw), fwdZ = -cos(yaw)
-        const fwdX = -Math.sin(p.yaw);
-        const fwdZ = -Math.cos(p.yaw);
+        // Modular character faces +Z; set movement forward along +Z of group
+        const fwdX = Math.sin(p.yaw);
+        const fwdZ = Math.cos(p.yaw);
         const nx = p.x + fwdX * p.speed * safeDt;
         const nz = p.z + fwdZ * p.speed * safeDt;
 
@@ -455,10 +465,15 @@ export function createAmbientTrafficAndPeds(
         p.group.rotation.y = p.yaw;
 
         if (pairAnimations && distSq <= 75 * 75) {
-          p.animator.update('walk', elapsedSec, safeDt);
+          p.handle.setLocomotionPose(
+            'walk',
+            Math.min(1, Math.max(0.3, p.speed / 1.4)),
+            elapsedSec + p.phaseOffset,
+          );
         } else {
-          p.animator.update('stand', elapsedSec, safeDt);
+          p.handle.setLocomotionPose('idle', 0, elapsedSec + p.phaseOffset);
         }
+        p.handle.update(elapsedSec + p.phaseOffset, safeDt);
 
         p.group.visible = true;
         activePedCount += 1;
@@ -473,7 +488,10 @@ export function createAmbientTrafficAndPeds(
           p.group.remove(p.modelRoot);
           p.modelRoot = null;
         }
-        p.animator = null;
+        if (p.handle) {
+          p.handle.dispose();
+          p.handle = null;
+        }
       }
       disposables.forEach((d) => d.dispose());
     },

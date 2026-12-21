@@ -72,11 +72,11 @@ import { computeWheelGroundShock } from './vehicleStability';
 import {
   computeCabinSeatSpec,
   computeSteeringWheelSpinRad,
-  createSeatedDriverMount,
   inspectSteeringWheelRig,
   type DriverDynamicsState,
   type SeatedDriverMount,
 } from './driverAvatars';
+import { createModularSeatedDriverMount } from './modularWorldDriver';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
 import {
@@ -3099,7 +3099,7 @@ export class OpenWorldEngine {
         frontAxleZ: showroomWheels.fl?.basePos.z ?? -1.35 * showroomUnitScale,
         rearAxleZ: showroomWheels.rl?.basePos.z ?? 1.32 * showroomUnitScale,
       });
-      const driverMount = createSeatedDriverMount({
+      const driverMount = createModularSeatedDriverMount({
         chassisGroup,
         seatSpec: showroomSeatSpec,
         castShadow: !this.isMobile && !this.isIOS && !this.isSoftwareGl,
@@ -4579,7 +4579,11 @@ export class OpenWorldEngine {
 
   private stepSimulation(dt: number, elapsed: number, arrivalDt = dt): void {
     if (this.timeMode === 'auto') {
-      this.timeOfDay = (this.timeOfDay + dt * 0.14) % 24;
+      // Sweep smoothly across crisp morning -> noon -> warm golden hour without going pitch black
+      this.timeOfDay += dt * 0.08;
+      if (this.timeOfDay > 18.2 || this.timeOfDay < 7.2) {
+        this.timeOfDay = 7.2;
+      }
     }
 
     const mode: 'garage' | 'play' | 'freecam' = this.garageLocked

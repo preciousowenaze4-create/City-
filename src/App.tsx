@@ -19,11 +19,10 @@ import { WorldMapHud } from './components/WorldMapHud';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { resolveAppGateState } from './lib/pwaEnvironment';
 import {
-  getDriverProfile,
   hasCompletedOnboarding,
   markOnboardingCompleted,
 } from './world/driverAvatars';
-import { prefetchDriverAssets } from './world/pedAssetLibrary';
+import { loadModularBaseBundle } from './world/modularCharacterLoader';
 import {
   getGameSettings,
   subscribeGameSettings,
@@ -108,7 +107,7 @@ function GameApp() {
   useEffect(() => {
     initSupabaseAuth();
     void onlineMultiplayer.acquireAppPresence();
-    prefetchDriverAssets(getDriverProfile().avatarId);
+    void loadModularBaseBundle();
     const unsubSettings = subscribeGameSettings(setGameSettings);
     const unsubAuth = subscribeAuthSession(setAuthSession);
     return () => {
@@ -187,7 +186,11 @@ function GameApp() {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
-      const res = await engine.travelToOpenGeoWorldCity(city);
+      const res = await Promise.race([
+        engine.travelToOpenGeoWorldCity(city),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 16000)),
+      ]);
+      engine.setOverlayVisible(false);
       engine.renderImmediateFrame();
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
@@ -203,7 +206,12 @@ function GameApp() {
     if (!engine) return;
     setSpawnLoadingVisible(true);
     try {
-      await engine.prepareWorldSpawn();
+      await Promise.race([
+        engine.prepareWorldSpawn(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 16000)),
+      ]);
+      engine.setOverlayVisible(false);
+      engine.renderImmediateFrame();
       setInGarageLobby(false);
     } finally {
       setSpawnLoadingVisible(false);
@@ -216,23 +224,28 @@ function GameApp() {
 
     try {
       if (engine) {
-        await engine.prepareWorldSpawn(
-          dest.kind === 'zone'
-            ? {
-                kind: 'zone',
-                zoneId: dest.zoneId,
-                cityId: dest.cityId,
-                areaLabel: dest.areaLabel,
-              }
-            : {
-                kind: 'coords',
-                x: dest.x,
-                z: dest.z,
-                yaw: dest.yaw,
-                areaLabel: dest.areaLabel,
-                cityId: dest.cityId,
-              },
-        );
+        await Promise.race([
+          engine.prepareWorldSpawn(
+            dest.kind === 'zone'
+              ? {
+                  kind: 'zone',
+                  zoneId: dest.zoneId,
+                  cityId: dest.cityId,
+                  areaLabel: dest.areaLabel,
+                }
+              : {
+                  kind: 'coords',
+                  x: dest.x,
+                  z: dest.z,
+                  yaw: dest.yaw,
+                  areaLabel: dest.areaLabel,
+                  cityId: dest.cityId,
+                },
+          ),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 16000)),
+        ]);
+        engine.setOverlayVisible(false);
+        engine.renderImmediateFrame();
       }
       setInGarageLobby(false);
     } finally {
@@ -332,7 +345,12 @@ function GameApp() {
     engine.unlockAudioOnGesture();
     setSpawnLoadingVisible(true);
     try {
-      await engine.returnToGarage();
+      await Promise.race([
+        engine.returnToGarage(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 12000)),
+      ]);
+      engine.setOverlayVisible(false);
+      engine.renderImmediateFrame();
       setInGarageLobby(true);
     } finally {
       setSpawnLoadingVisible(false);

@@ -2798,14 +2798,19 @@ export function getEffectiveVehicleSpecs(
 
   const stockHp = Math.max(car.horsepower, carReal.horsepower);
   const stockNm = Math.max(car.torqueNm ?? 0, carReal.torqueNm);
+  const swapTier = getEngineAggressionTier(upg.engineId);
   // Real-world high-tier chassis scaling: keeps BMW M2 CS (523 HP) exact at 850 HP for V8 4.0L Biturbo,
-  // while scaling exotic/muscle flagships (e.g. Dodge Demon 170, AMG GT Black, McLaren 765LT/P1) up cleanly.
+  // while guaranteeing every single swap tier (1..9) delivers a real progressive increase over stock.
   const chassisScale = stockHp > 560 ? 1 + (stockHp - 523) / 1150 : 1;
+  const tierFloorHp =
+    swapTier > 0 ? Math.round(stockHp + swapTier * Math.max(42, stockHp * 0.075)) : stockHp;
+  const tierFloorNm =
+    swapTier > 0 ? Math.round(stockNm + swapTier * Math.max(52, stockNm * 0.075)) : stockNm;
   const baseHp = swapMeta
-    ? Math.max(Math.round(swapMeta.baseHp * chassisScale), stockHp)
+    ? Math.max(Math.round(swapMeta.baseHp * chassisScale), tierFloorHp)
     : stockHp;
   const baseNm = swapMeta
-    ? Math.max(Math.round(swapMeta.baseNm * chassisScale), stockNm)
+    ? Math.max(Math.round(swapMeta.baseNm * chassisScale), tierFloorNm)
     : stockNm;
   const baseRpm = swapMeta
     ? Math.max(swapMeta.redlineRpm, car.physics.redlineRpm >= 8400 ? car.physics.redlineRpm : swapMeta.redlineRpm)
@@ -2829,10 +2834,10 @@ export function getEffectiveVehicleSpecs(
   const stockSpeed = car.physics.topSpeedKmh || carReal.topSpeedKmh;
   const powerRatio = hp / Math.max(120, stockHp);
   const topSpeedKmh = Math.round(
-    clampNum(stockSpeed * Math.pow(powerRatio, 0.24) + upg.exhaustTier * 4 + upg.turboTier * 6, 220, 445),
+    clampNum(stockSpeed * Math.pow(powerRatio, 0.28) + upg.exhaustTier * 5 + upg.turboTier * 7 + swapTier * 2, 220, 485),
   );
   const zeroToHundredSec = Number(
-    clampNum((car.physics.zeroToHundredSec || carReal.zeroToHundredSec) / Math.pow(powerRatio, 0.32), 1.6, 8.5).toFixed(1),
+    clampNum((car.physics.zeroToHundredSec || carReal.zeroToHundredSec) / Math.pow(powerRatio, 0.36), 1.4, 8.5).toFixed(1),
   );
 
   const factorySusp = getFactorySuspensionDefaults(car);

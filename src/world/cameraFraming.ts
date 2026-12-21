@@ -128,6 +128,7 @@ export function computeChaseCameraFraming(params: {
   camMode: number;
   aspect: number;
   groundAt: (x: number, z: number) => number;
+  resolveObstacle?: (x: number, z: number, radius: number) => [number, number];
 }): {
   lookTarget: Vec3Tuple;
   camPos: Vec3Tuple;
@@ -142,6 +143,7 @@ export function computeChaseCameraFraming(params: {
     camMode,
     aspect,
     groundAt,
+    resolveObstacle,
   } = params;
   const lookTarget: Vec3Tuple = {
     x: carX,
@@ -158,10 +160,35 @@ export function computeChaseCameraFraming(params: {
   const clampedPitch = Math.max(0.12, Math.min(0.76, camPitch));
   const cp = Math.cos(clampedPitch);
   const sp = Math.sin(clampedPitch);
-  const camX = lookTarget.x + Math.sin(camYaw) * cp * effectiveDist;
-  const camZ = lookTarget.z + Math.cos(camYaw) * cp * effectiveDist;
+  const dirX = Math.sin(camYaw) * cp;
+  const dirZ = Math.cos(camYaw) * cp;
+
+  let pullDist = effectiveDist;
+  if (resolveObstacle) {
+    const camRad = 0.45;
+    const steps = 8;
+    let lastClearDist = 0.55;
+    for (let i = 1; i <= steps; i++) {
+      const testDist = (effectiveDist * i) / steps;
+      if (testDist <= 0.6) {
+        lastClearDist = testDist;
+        continue;
+      }
+      const px = lookTarget.x + dirX * testDist;
+      const pz = lookTarget.z + dirZ * testDist;
+      const [rx, rz] = resolveObstacle(px, pz, camRad);
+      if (Math.hypot(rx - px, rz - pz) > 0.05) {
+        pullDist = Math.max(1.35, lastClearDist);
+        break;
+      }
+      lastClearDist = testDist;
+    }
+  }
+
+  const camX = lookTarget.x + dirX * pullDist;
+  const camZ = lookTarget.z + dirZ * pullDist;
   const camY = Math.max(
-    lookTarget.y + sp * effectiveDist,
+    lookTarget.y + sp * pullDist,
     groundAt(camX, camZ) + 0.65,
   );
   return {

@@ -6,6 +6,8 @@ import { loadAndMergeCities } from './samples/city/merge.js';
 import { loadOceanDriveDistrict } from './samples/city/ocean-drive.js';
 import { preloadCars } from './samples/ocean-drive/world/cars-glb.js';
 import { streetPlan } from './samples/ocean-drive/world/hotels.js';
+import { CROSS, CROSS_STREETS } from './samples/ocean-drive/world/layout.js';
+import { mulberry32 } from './samples/ocean-drive/textures/noise.js';
 import { SAVED_GARAGE_CONFIG } from '../world/worldLayout';
 import { carAudioEngine } from '../world/carAudioEngine';
 import { makeFurnitureGeometry } from './engine/world/Furniture.js';
@@ -279,30 +281,205 @@ function groundFloatingBuildingParts(map: {
   map.buildings = kept;
 }
 
-function buildOceanDriveHotelColliders(odOffsetX: number): Array<{
+interface OdColliderBox {
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
-}> {
-  const boxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  minY?: number;
+  maxY?: number;
+  obb?: {
+    cx: number;
+    cz: number;
+    hx: number;
+    hz: number;
+    cos: number;
+    sin: number;
+  };
+}
+
+function buildOceanDriveColliders(
+  odOffsetX: number,
+  beachColliders?: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }>,
+): OdColliderBox[] {
+  const boxes: OdColliderBox[] = [];
   try {
-    const specs = streetPlan() as Array<{ fx?: number; z0?: number; z1?: number; depth?: number }>;
+    const specs = streetPlan() as Array<{
+      fx?: number;
+      z0?: number;
+      z1?: number;
+      depth?: number;
+      floors?: number;
+    }>;
     for (const s of specs) {
       if (!s || typeof s.z0 !== 'number' || typeof s.z1 !== 'number') continue;
-      const fx = typeof s.fx === 'number' ? s.fx : -11.6;
+      const fx = typeof s.fx === 'number' ? s.fx : -30;
       const depth = typeof s.depth === 'number' ? s.depth : 22;
+      const maxY = Math.max(4, (Number(s.floors) || 3) * 3.5 + 1.5);
       boxes.push({
         minX: odOffsetX + fx - depth,
         maxX: odOffsetX + fx,
         minZ: Math.min(s.z0, s.z1),
         maxZ: Math.max(s.z0, s.z1),
+        minY: -1,
+        maxY,
       });
     }
   } catch {
     // Ignore optional hotel collider parse
   }
+
+  // Background condo towers, back-row buildings, and cross-street pastel houses (matching placeholders.js)
+  try {
+    const rnd = mulberry32(1234);
+    const bgSpecs: Array<{ x0: number; x1: number; z0: number; w: number; h: number; rot: number; kind: number }> = [];
+    for (let i = 0; i < 90; i++) {
+      const x1 = -62 - rnd() * 140;
+      const w = 14 + rnd() * 30;
+      const h = 14 + rnd() * rnd() * 55;
+      const x0 = x1 - (12 + rnd() * 25);
+      const z0 = -1000 + rnd() * 2000;
+      const rot = (rnd() - 0.5) * 0.9;
+      const kind = h > 24 ? (rnd() < 0.75 ? 0 : 2) : 1;
+      bgSpecs.push({ x0, x1, z0, w, h, rot, kind });
+      if (h > 30 && rnd() < 0.55) {
+        rnd();
+        if (rnd() < 0.5) rnd();
+      }
+      if (h > 26 && rnd() < 0.35) {
+        // consume no extra rnd
+      }
+      const rooftopCount = h > 20 ? 1 + Math.floor(rnd() * 2) : 0;
+      for (let k = 0; k < rooftopCount; k++) {
+        rnd(); rnd(); rnd(); rnd(); rnd();
+      }
+    }
+    for (let z = -1000; z < 1000;) {
+      const w = 12 + rnd() * 22;
+      const x1 = -58 - rnd() * 4;
+      const d = 14 + rnd() * 16;
+      const h = 7 + rnd() * rnd() * 16;
+      bgSpecs.push({ x0: x1 - d, x1, z0: z, w, h, rot: 0, kind: 1 });
+      z += w + 1 + rnd() * 5;
+    }
+    const r2 = mulberry32(4321);
+    const pastelLen = 8;
+    for (const c of (CROSS_STREETS as Array<{ z: number; far?: boolean }>).filter((q) => !q.far)) {
+      for (const s of [-1, 1]) {
+        for (let x1 = -94 - r2() * 3; x1 > -300;) {
+          const len = 11 + r2() * 15;
+          const depth = 12 + r2() * 10;
+          const h = 7 + r2() * r2() * 15;
+          const zEdge = c.z + s * (CROSS.hw + 3.6 + r2() * 0.6);
+          Math.floor(r2() * pastelLen);
+          bgSpecs.push({
+            x0: x1 - len,
+            x1,
+            z0: s > 0 ? zEdge : zEdge - depth,
+            w: depth,
+            h,
+            rot: 0,
+            kind: 1,
+          });
+          x1 -= len + (r2() < 0.25 ? 2 + r2() * 5 : 0.3);
+        }
+      }
+    }
+
+    for (const b of bgSpecs) {
+      const backRow = b.kind === 1 && b.x1 > -64;
+      const dx = b.x1 - b.x0;
+      const slack = Math.abs(Math.sin(b.rot)) * dx;
+      const hidden = (CROSS_STREETS as Array<{ z: number; far?: boolean }>).some(
+        (c) =>
+          (c.far ? backRow : true) &&
+          b.z0 - slack < c.z + CROSS.hw + 1 &&
+          b.z0 + b.w + slack > c.z - CROSS.hw - 1,
+      );
+      if (hidden) continue;
+      if (Math.abs(b.rot) < 1e-4) {
+        boxes.push({
+          minX: odOffsetX + b.x0,
+          maxX: odOffsetX + b.x1,
+          minZ: b.z0,
+          maxZ: b.z0 + b.w,
+          minY: -1,
+          maxY: b.h,
+        });
+      } else {
+        const hx = dx * 0.5;
+        const hz = b.w * 0.5;
+        const cos = Math.cos(b.rot);
+        const sin = Math.sin(b.rot);
+        const cx = odOffsetX + b.x0 + hx * cos + hz * sin;
+        const cz = b.z0 - hx * sin + hz * cos;
+        const boundHalfX = Math.abs(hx * cos) + Math.abs(hz * sin);
+        const boundHalfZ = Math.abs(hx * sin) + Math.abs(hz * cos);
+        boxes.push({
+          minX: cx - boundHalfX,
+          maxX: cx + boundHalfX,
+          minZ: cz - boundHalfZ,
+          maxZ: cz + boundHalfZ,
+          minY: -1,
+          maxY: b.h,
+          obb: { cx, cz, hx, hz, cos, sin },
+        });
+      }
+    }
+  } catch {
+    // Ignore optional background collider parse
+  }
+
+  // Beach seawall, ramp cheek walls, and lifeguard towers
+  if (Array.isArray(beachColliders)) {
+    for (let i = 0; i < beachColliders.length; i++) {
+      const bc = beachColliders[i];
+      if (!bc?.min || !bc?.max) continue;
+      if (bc.max.y <= 0.4) continue;
+      if (bc.max.x - bc.min.x < 0.08 && bc.max.z - bc.min.z < 0.08) continue;
+      boxes.push({
+        minX: odOffsetX + Math.min(bc.min.x, bc.max.x),
+        maxX: odOffsetX + Math.max(bc.min.x, bc.max.x),
+        minZ: Math.min(bc.min.z, bc.max.z),
+        maxZ: Math.max(bc.min.z, bc.max.z),
+        minY: bc.min.y,
+        maxY: bc.max.y,
+      });
+    }
+  }
+
   return boxes;
+}
+
+function buildCpmGarageWallColliders(): Array<{
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY: number;
+  maxY: number;
+}> {
+  const { center, scale } = SAVED_GARAGE_CONFIG;
+  // Garage rotates Math.PI around Y and translates to center: (wx, wz) = (center.x - scale * lx, center.z - scale * lz)
+  const toWorld = (lx0: number, lx1: number, lz0: number, lz1: number) => ({
+    minX: center.x - scale * Math.max(lx0, lx1),
+    maxX: center.x - scale * Math.min(lx0, lx1),
+    minZ: center.z - scale * Math.max(lz0, lz1),
+    maxZ: center.z - scale * Math.min(lz0, lz1),
+    minY: -0.5,
+    maxY: 10.5,
+  });
+  return [
+    // East, West, and Rear structural garage walls
+    toWorld(-23.68, -23.09, -32.24, 0.05),
+    toWorld(23.09, 23.68, -32.24, 0.05),
+    toWorld(-23.68, 23.68, -32.24, -31.74),
+    // Front structural piers framing the 3 open drive-in bay doors (Door1/Door2/Door3 stay clear)
+    toWorld(-23.68, -14.94, -0.65, 0.05),
+    toWorld(-6.06, -4.44, -0.65, 0.05),
+    toWorld(4.44, 6.06, -0.65, 0.05),
+    toWorld(14.94, 23.68, -0.65, 0.05),
+  ];
 }
 
 const MATERIAL_TEX_KEYS = [
@@ -455,6 +632,23 @@ function pushCircleOutAabb(
   return [cx, maxZ + r];
 }
 
+function pushCircleOutObb(
+  cx: number,
+  cz: number,
+  r: number,
+  obb: NonNullable<OdColliderBox['obb']>,
+): [number, number] {
+  const dx = cx - obb.cx;
+  const dz = cz - obb.cz;
+  const lx = dx * obb.cos - dz * obb.sin;
+  const lz = dx * obb.sin + dz * obb.cos;
+  const [px, pz] = pushCircleOutAabb(lx, lz, r, -obb.hx, obb.hx, -obb.hz, obb.hz);
+  if (px === lx && pz === lz) return [cx, cz];
+  const dlx = px - lx;
+  const dlz = pz - lz;
+  return [cx + dlx * obb.cos + dlz * obb.sin, cz - dlx * obb.sin + dlz * obb.cos];
+}
+
 export async function mountAllWorld(options: {
   scene: THREE.Scene;
   renderer: THREE.WebGLRenderer;
@@ -520,7 +714,10 @@ export async function mountAllWorld(options: {
     oceanDrive.update(0.016, 0, camera);
     onProgress?.(1, 'Ocean Drive ready');
 
-    const odHotelBoxes = buildOceanDriveHotelColliders(odOffsetX);
+    const odHotelBoxes = buildOceanDriveColliders(
+      odOffsetX,
+      (oceanDrive as { beachColliders?: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> }).beachColliders,
+    );
 
     const groundAt = (x: number, z: number): number | null => {
       if (!isInsideAllWorldFootprint(x, z)) return null;
@@ -544,14 +741,7 @@ export async function mountAllWorld(options: {
       let cz = z;
       for (let iter = 0; iter < 2; iter++) {
         for (let i = 0; i < odHotelBoxes.length; i++) {
-          const hb = odHotelBoxes[i] as {
-            minX: number;
-            maxX: number;
-            minZ: number;
-            maxZ: number;
-            minY?: number;
-            maxY?: number;
-          };
+          const hb = odHotelBoxes[i];
           if (typeof carY === 'number' && Number.isFinite(carY)) {
             if (typeof hb.maxY === 'number' && carY > hb.maxY - 0.25) continue;
             if (typeof hb.minY === 'number' && carY + 1.6 < hb.minY) continue;
@@ -559,7 +749,11 @@ export async function mountAllWorld(options: {
           if (cx + r < hb.minX || cx - r > hb.maxX || cz + r < hb.minZ || cz - r > hb.maxZ) {
             continue;
           }
-          [cx, cz] = pushCircleOutAabb(cx, cz, r, hb.minX, hb.maxX, hb.minZ, hb.maxZ);
+          if (hb.obb) {
+            [cx, cz] = pushCircleOutObb(cx, cz, r, hb.obb);
+          } else {
+            [cx, cz] = pushCircleOutAabb(cx, cz, r, hb.minX, hb.maxX, hb.minZ, hb.maxZ);
+          }
         }
       }
       return [cx, cz];
@@ -722,9 +916,6 @@ export async function mountAllWorld(options: {
   scene.environment = prevEnv;
   scene.environmentIntensity = prevEnvIntensity;
 
-  if (typeof world.trimMemory === 'function') {
-    world.trimMemory(renderer);
-  }
 
   const worldOffsetX = world.offset?.x ?? 0;
   const worldOffsetZ = world.offset?.z ?? 0;
@@ -808,14 +999,29 @@ export async function mountAllWorld(options: {
     return 'gravel';
   };
 
+  const cpmGarageWallBoxes = hasGarage ? buildCpmGarageWallColliders() : [];
+
   const resolveCircle = (x: number, z: number, r: number, carY?: number): [number, number] => {
     if (!isInsideAllWorldFootprint(x, z) || !world.colliders) return [x, z];
     let cx = x;
     let cz = z;
-    if (isInsideCpmPad(cx, cz, 4)) return [cx, cz];
     const hasCarY = typeof carY === 'number' && Number.isFinite(carY);
 
     for (let iter = 0; iter < 2; iter++) {
+      if (hasGarage && cpmGarageWallBoxes.length > 0 && isInsideCpmPad(cx, cz, 4)) {
+        for (let i = 0; i < cpmGarageWallBoxes.length; i++) {
+          const gw = cpmGarageWallBoxes[i];
+          if (hasCarY && ((carY as number) > gw.maxY - 0.25 || (carY as number) + 1.6 < gw.minY)) {
+            continue;
+          }
+          if (cx + r < gw.minX || cx - r > gw.maxX || cz + r < gw.minZ || cz - r > gw.maxZ) {
+            continue;
+          }
+          [cx, cz] = pushCircleOutAabb(cx, cz, r, gw.minX, gw.maxX, gw.minZ, gw.maxZ);
+        }
+        continue;
+      }
+
       colliderScratch.length = 0;
       const hits = world.colliders.query(cx, cz, r + 2.0, colliderScratch);
       for (let i = 0; i < hits.length; i++) {

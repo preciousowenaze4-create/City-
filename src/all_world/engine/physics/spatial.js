@@ -100,7 +100,7 @@ export class ColliderGrid {
 }
 
 /** Decompose a polygon footprint (with holes) into axis-aligned boxes (scanline strips, merged). */
-export function polygonToBoxes(outer, holes, strip = 1.5) {
+export function polygonToBoxes(outer, holes, strip = 0.55) {
   let minZ = Infinity, maxZ = -Infinity, minX = Infinity, maxX = -Infinity;
   for (const [x, z] of outer) { if (z < minZ) minZ = z; if (z > maxZ) maxZ = z; if (x < minX) minX = x; if (x > maxX) maxX = x; }
   if (!(maxZ > minZ) || !(maxX > minX)) return [];
@@ -120,7 +120,7 @@ export function polygonToBoxes(outer, holes, strip = 1.5) {
   const xs = [];
   for (let s = 0; s < n; s++) {
     const z0 = minZ + s * h, z1 = z0 + h;
-    const intervals = scan(rings, z0 + h * 0.5, xs); // mid scanline: +-strip/2*slope error on slanted walls
+    const intervals = scan(rings, z0 + h * 0.5, xs); // fine scanline strip limits slanted-wall error to <= strip/2*slope
     rows.push({ z0, z1, iv: intervals });
   }
   // merge vertically
@@ -129,7 +129,7 @@ export function polygonToBoxes(outer, holes, strip = 1.5) {
   for (const row of rows) {
     const next = [];
     for (const iv of row.iv) {
-      const m = open.find((o) => Math.abs(o[0] - iv[0]) < 0.35 && Math.abs(o[2] - iv[1]) < 0.35 && !o.used);
+      const m = open.find((o) => Math.abs(o[0] - iv[0]) < 0.14 && Math.abs(o[2] - iv[1]) < 0.14 && !o.used);
       if (m) { m.used = true; m[3] = row.z1; next.push(m); }
       else next.push(Object.assign([iv[0], row.z0, iv[1], row.z1], { used: true }));
     }

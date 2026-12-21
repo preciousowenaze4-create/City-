@@ -387,6 +387,7 @@ export async function createOpenWorldActors(options: {
     wheelShockVels: [0, 0, 0, 0] as [number, number, number, number],
     slipRatio: 0,
     lastImpactAt: -10,
+    lastWallContactAt: -10,
     doorsOpen: false,
     hoodOpen: false,
     bootOpen: false,
@@ -986,25 +987,43 @@ export async function createOpenWorldActors(options: {
   };
 
   const resolveHullCollisions = (elapsed: number): void => {
-    // Tight body-hugging collision hull matched to real car wheelbase & track (zero invisible wall gap!)
-    const halfLenOffset = Math.max(1.18, Math.min(1.44, (activeWheelbase || 2.79) * 0.51));
-    const hullOffsets = [halfLenOffset, 0.0, -halfLenOffset];
-    const hullRadius = Math.max(0.76, Math.min(0.84, (activeTrackWidth || 1.52) * 0.54));
+    // 8-point full-bumper & corner collision envelope matching real car length/width (prevents corner/nose wall clipping)
+    const halfLen = clamp((activeWheelbase || 2.79) * 0.72, 1.85, 2.55);
+    const halfWidth = clamp((activeTrackWidth || 1.52) * 0.56, 0.84, 1.04);
+    const cornerR = 0.44;
+    const endR = 0.48;
+    const sideR = 0.46;
+    const fwdCorner = halfLen - cornerR;
+    const latCorner = halfWidth - cornerR;
+    const endFwd = halfLen - endR;
+    const sideLat = halfWidth - sideR;
+    const hullPoints: ReadonlyArray<[number, number, number]> = [
+      [endFwd, 0, endR],             // front bumper center
+      [-endFwd, 0, endR],            // rear bumper center
+      [fwdCorner, -latCorner, cornerR], // front-left corner
+      [fwdCorner, latCorner, cornerR],  // front-right corner
+      [-fwdCorner, -latCorner, cornerR],// rear-left corner
+      [-fwdCorner, latCorner, cornerR], // rear-right corner
+      [0, -sideLat, sideR],          // left door mid
+      [0, sideLat, sideR],           // right door mid
+    ];
     const fwdX = -Math.sin(carState.yaw);
     const fwdZ = -Math.cos(carState.yaw);
+    const rightX = Math.cos(carState.yaw);
+    const rightZ = -Math.sin(carState.yaw);
 
     // Check breakable road poles / lamp posts / bollards / hydrants BEFORE solid wall pushout
     if (worldState?.tryKnockPropAt) {
       const carSpd = Math.hypot(carState.velX, carState.velZ);
       if (carSpd >= 2.2) {
-        for (let i = 0; i < hullOffsets.length; i++) {
-          const offset = hullOffsets[i];
-          const px = carState.x + fwdX * offset;
-          const pz = carState.z + fwdZ * offset;
+        for (let i = 0; i < hullPoints.length; i++) {
+          const [fOff, rOff, pRad] = hullPoints[i];
+          const px = carState.x + fwdX * fOff + rightX * rOff;
+          const pz = carState.z + fwdZ * fOff + rightZ * rOff;
           const knocked = worldState.tryKnockPropAt(
             px,
             pz,
-            hullRadius + 0.04,
+            pRad + 0.04,
             carState.velX,
             carState.velZ,
             carState.y,
@@ -1055,11 +1074,11 @@ export async function createOpenWorldActors(options: {
     let hitOffsetSum = 0;
 
     for (let iter = 0; iter < 2; iter++) {
-      for (let i = 0; i < hullOffsets.length; i++) {
-        const offset = hullOffsets[i];
-        const px = carState.x + fwdX * offset;
-        const pz = carState.z + fwdZ * offset;
-        const [rx, rz] = resolveCircleSafe(px, pz, hullRadius, null, carState.y);
+      for (let i = 0; i < hullPoints.length; i++) {
+        const [fOff, rOff, pRad] = hullPoints[i];
+        const px = carState.x + fwdX * fOff + rightX * rOff;
+        const pz = carState.z + fwdZ * fOff + rightZ * rOff;
+        const [rx, rz] = resolveCircleSafe(px, pz, pRad, null, carState.y);
         const dx = rx - px;
         const dz = rz - pz;
         const pushLen = Math.hypot(dx, dz);
@@ -1071,11 +1090,15 @@ export async function createOpenWorldActors(options: {
           maxPush = Math.max(maxPush, pushLen);
           const w = pushLen;
           hitWeightSum += w;
-          hitSumX += (px - (dx / pushLen) * hullRadius) * w;
-          hitSumZ += (pz - (dz / pushLen) * hullRadius) * w;
-          hitOffsetSum += offset * w;
+          hitSumX += (px - (dx / pushLen) * pRad) * w;
+          hitSumZ += (pz - (dz / pushLen) * pRad) * w;
+          hitOffsetSum += fOff * w;
         }
       }
+    }
+
+    if (maxPush > 0.0004) {
+      carState.lastWallContactAt = elapsed;
     }
 
     if (maxPush > 0.001) {
@@ -1089,12 +1112,17 @@ export async function createOpenWorldActors(options: {
       if (vn < -0.5) {
         const impactSpeed = -vn;
         const mass = activeSpec.physics.weightKg || 1700;
-        // Restitution bounce + tangential slide friction
-        const cancelVn = 1.18 * impactSpeed;
+        // Zero inward velocity cleanly on gentle wall-push burnouts; bounce realistically on true crashes
+        const cancelVn = impactSpeed <= 1.35 ? impactSpeed : 1.16 * impactSpeed;
         carState.velX += nx * cancelVn;
         carState.velZ += nz * cancelVn;
-        carState.velX *= 0.86;
-        carState.velZ *= 0.86;
+        if (impactSpeed > 1.35) {
+          carState.velX *= 0.86;
+          carState.velZ *= 0.86;
+        } else {
+          carState.velX *= 0.96;
+          carState.velZ *= 0.96;
+        }
 
         onWorldImpact?.(hitX, hitZ, -nx * impactSpeed, -nz * impactSpeed);
 
@@ -1459,12 +1487,24 @@ export async function createOpenWorldActors(options: {
       driveAxleFrac *
       tyreGripEarly *
       (touch.boost ? 1.12 : 1.0);
-    const baseMaxAccel = Math.min(rawWheelForceN / mass, tractionLimitAccel);
+    const rawAccel = rawWheelForceN / mass;
+    const torqueSurplusRatio = rawAccel / Math.max(4.5, tractionLimitAccel);
+    const effectiveSurplusMul =
+      torqueSurplusRatio > 1.0
+        ? 1.0 + Math.min(1.75, (torqueSurplusRatio - 1.0) * 0.68)
+        : torqueSurplusRatio;
+    const baseMaxAccel =
+      torqueSurplusRatio > 1.0 ? tractionLimitAccel * effectiveSurplusMul : rawAccel;
 
     const massBrakeFactor = clamp(Math.sqrt(1700 / mass), 0.80, 1.18);
     const brakeUpgradeMul = clamp((eff.brakeForce || upg.brakeForce || 1400) / 1400, 0.72, 1.80);
     const maxFootBrakeDecel = 9.8 * massBrakeFactor * brakeUpgradeMul;
-    const clutchEngage = clamp(0.55 + absSpeed / 2.0, 0.55, 1.0);
+    const isOpposingShift =
+      ((activeGear === 'D' || activeGear === 'M') && carState.speed < -0.35) ||
+      (activeGear === 'R' && carState.speed > 0.35);
+    const clutchEngage = isOpposingShift
+      ? clamp(0.92 + absSpeed * 0.08, 0.92, 1.18)
+      : clamp(0.64 + absSpeed / 2.2, 0.64, 1.0);
 
     const clutchDisengaged =
       settings.interface.analogClutch && activeGear === 'M'
@@ -1494,7 +1534,8 @@ export async function createOpenWorldActors(options: {
         brakeDecel = maxFootBrakeDecel * carState.brakePressure;
       } else if (throttleInput > 0.02) {
         const revFrac = clamp(Math.max(0, -carState.speed) / topReverseSpeedMs, 0, 1);
-        driveAccel = -baseMaxAccel * 0.72 * clutchEngage * throttleInput * (1 - revFrac * 0.88);
+        const reversePullMul = isOpposingShift ? 1.28 : 0.88;
+        driveAccel = -baseMaxAccel * reversePullMul * clutchEngage * throttleInput * (1 - revFrac * 0.85);
       } else {
         coastingFree = true;
       }
@@ -1519,8 +1560,9 @@ export async function createOpenWorldActors(options: {
         const overSpeed = Math.max(0, carState.speed) - effectiveTopMs;
         const speedCutoff =
           overSpeed > 0 ? Math.max(0, 1 - overSpeed / 2.2) : 1.0;
+        const forwardPullMul = isOpposingShift ? 1.24 : 1.0;
         driveAccel =
-          baseMaxAccel * clutchEngage * clutchDriveScale * throttleInput * speedCutoff;
+          baseMaxAccel * forwardPullMul * clutchEngage * clutchDriveScale * throttleInput * speedCutoff;
         if (touch.cruiseControl) {
           carState.cruiseTargetSpeed = Math.max(0, carState.speed);
         }
@@ -1590,43 +1632,63 @@ export async function createOpenWorldActors(options: {
     const isFwdOnly = !driftRwdMode && !isAllWheel && settings.car.drivetrain === 'FWD';
     const steerAngle = carState.wheelSteerRad; // +right, -left
 
-    const gearTorqueSpin = clamp(gearRatio / 1.85, 0.42, 1.38);
+    const gearTorqueSpin = clamp(gearRatio / 1.85, 0.48, 1.45);
     const inForwardOrRevGear = activeGear === 'D' || activeGear === 'M' || activeGear === 'R';
     const steerMagInput = Math.abs(rawSteerInput);
     const lateralSlideNow = Math.abs(carState.lateralSpeed) > 1.25 && absSpeed > 2.2;
     const cornerPowerSlide = steerMagInput > 0.20 && throttleInput > 0.42 && absSpeed > 2.6;
-    const hardLaunchChirp =
-      absSpeed < 5.0 &&
-      throttleInput > 0.90 &&
-      (!settings.car.tcs || driftRwdMode) &&
+    const pushingAgainstWall =
+      elapsed - carState.lastWallContactAt < 0.16 &&
+      absSpeed < 2.2 &&
+      throttleInput > 0.14 &&
+      !brakeInput &&
+      !handbrakeInput;
+    const torqueSlipPotential = clamp(0.72 + (torqueSurplusRatio - 0.85) * 0.45, 0.55, 1.38);
+    const powerLaunchSpin =
+      absSpeed < 12.0 &&
+      throttleInput > 0.46 &&
+      (torqueSurplusRatio > 1.06 || !settings.car.tcs || driftRwdMode) &&
       !brakeInput &&
       !handbrakeInput;
     const rawWheelSpinTarget =
       engineRunning &&
       inForwardOrRevGear &&
-      throttleInput > 0.14 &&
+      throttleInput > 0.12 &&
       clutchDriveScale > 0.15 &&
-      !handbrakeInput
-        ? driftRwdMode
-          ? lateralSlideNow || cornerPowerSlide
-            ? clamp(throttleInput * (0.58 + 0.38 * gearTorqueSpin), 0, 1)
-            : hardLaunchChirp
-              ? clamp((1 - absSpeed / 5.0) * 0.46, 0, 0.46)
-              : 0
-          : !isFwdOnly && !isAllWheel
-            ? lateralSlideNow || (cornerPowerSlide && !settings.car.tcs && throttleInput > 0.70)
-              ? clamp(throttleInput * 0.72 * clamp(gearTorqueSpin, 0.45, 1.1), 0, 0.82)
-              : hardLaunchChirp && !settings.car.tcs
-                ? clamp((1 - absSpeed / 4.5) * 0.40, 0, 0.40)
-                : 0
-            : isFwdOnly && hardLaunchChirp && !settings.car.tcs
-              ? clamp((1 - absSpeed / 4.5) * 0.44, 0, 0.44)
-              : 0
+      !handbrakeInput &&
+      !brakeInput
+        ? pushingAgainstWall
+          ? clamp(throttleInput * 0.88 * torqueSlipPotential, 0.35, 1.0)
+          : isOpposingShift
+            ? clamp(throttleInput * 0.94 * torqueSlipPotential, 0.42, 1.0)
+            : driftRwdMode
+              ? lateralSlideNow || cornerPowerSlide
+                ? clamp(throttleInput * (0.62 + 0.38 * gearTorqueSpin), 0, 1)
+                : powerLaunchSpin
+                  ? clamp((1 - absSpeed / 12.0) * 0.62 * torqueSlipPotential, 0, 0.85)
+                  : 0
+              : !isFwdOnly && !isAllWheel
+                ? lateralSlideNow || (cornerPowerSlide && (!settings.car.tcs || torqueSurplusRatio > 1.15) && throttleInput > 0.58)
+                  ? clamp(throttleInput * 0.78 * gearTorqueSpin * torqueSlipPotential, 0, 0.94)
+                  : powerLaunchSpin
+                    ? clamp((1 - absSpeed / 11.0) * throttleInput * 0.58 * torqueSlipPotential, 0, 0.82)
+                    : 0
+                : isFwdOnly
+                  ? powerLaunchSpin
+                    ? clamp((1 - absSpeed / 10.5) * throttleInput * 0.60 * torqueSlipPotential, 0, 0.78)
+                    : cornerPowerSlide && !settings.car.tcs
+                      ? clamp(throttleInput * 0.42, 0, 0.55)
+                      : 0
+                  : powerLaunchSpin && (torqueSurplusRatio > 1.18 || !settings.car.tcs)
+                    ? clamp((1 - absSpeed / 9.0) * throttleInput * 0.48 * torqueSlipPotential, 0, 0.68)
+                    : lateralSlideNow && throttleInput > 0.5
+                      ? clamp(throttleInput * 0.52, 0, 0.68)
+                      : 0
         : 0;
     carState.rearWheelSpinSlip = damp(
       carState.rearWheelSpinSlip,
       rawWheelSpinTarget,
-      rawWheelSpinTarget > carState.rearWheelSpinSlip ? 9.5 : 7.0,
+      rawWheelSpinTarget > carState.rearWheelSpinSlip ? 10.5 : 7.0,
       dt,
     );
 
@@ -1661,13 +1723,15 @@ export async function createOpenWorldActors(options: {
       [-halfTrack, 0, halfWB],
       [halfTrack, 0, halfWB],
     ];
-    const Ipitch = (activeWheelbase * activeWheelbase + 1.44) / 10;
-    const Iroll = (activeTrackWidth * activeTrackWidth + 1.44) / 10;
-    const Iyaw = (activeWheelbase * activeWheelbase + activeTrackWidth * activeTrackWidth) / 10;
-    const cgY = 0.56;
-    const effSag = 0.085 / Math.sqrt(stiffnessScale);
+    const massRatio = clamp(mass / 1650, 0.62, 1.85);
+    const Ipitch = ((activeWheelbase * activeWheelbase + 1.44) / 10) * massRatio;
+    const Iroll = ((activeTrackWidth * activeTrackWidth + 1.44) / 10) * massRatio;
+    const Iyaw = ((activeWheelbase * activeWheelbase + activeTrackWidth * activeTrackWidth) / 10) * massRatio;
+    const cgY = clamp(eff.cgHeightM ?? upg.cogHeight ?? 0.52, 0.32, 0.78);
+    const wheelStaticLoadN = mass * 9.82 * 0.25;
+    const effSag = clamp(wheelStaticLoadN / Math.max(15000, avgSuspStiffness), 0.048, 0.165);
     const kWheel = (9.82 * 0.25) / effSag;
-    const cWheel = 0.68 * Math.sqrt(kWheel);
+    const cWheel = (0.64 + 0.10 * Math.sqrt(massRatio)) * Math.sqrt(kWheel);
     const maxCompress = clamp(travelMax * 1.05, 0.115, 0.34);
     const maxDroop = clamp(travelMax * 0.95, 0.10, 0.26);
 
@@ -1765,10 +1829,10 @@ export async function createOpenWorldActors(options: {
           carState.x += carState.velX * subDt;
           carState.z += carState.velZ * subDt;
           carState.yaw += carState.yawRate * subDt;
-          const dragDecay = Math.exp(-0.08 * subDt);
+          const dragDecay = Math.exp((-0.075 / Math.sqrt(massRatio)) * subDt);
           carState.velX *= dragDecay;
           carState.velZ *= dragDecay;
-          carState.yawRate *= Math.exp(-0.22 * subDt);
+          carState.yawRate *= Math.exp((-0.22 / Math.sqrt(massRatio)) * subDt);
         }
 
         // Gravity & 4-wheel suspension spring-damper + 8-point chassis/roof contact solver
@@ -1833,10 +1897,10 @@ export async function createOpenWorldActors(options: {
           carState.y += maxBumpPen;
           if (carState.velY < 0) {
             const slamSpeed = -carState.velY;
-            carState.velY = slamSpeed * 0.14;
+            carState.velY = slamSpeed * clamp(0.16 / Math.sqrt(massRatio), 0.08, 0.18);
             if (slamSpeed > 6.5 && elapsed - carState.lastGroundSlamAt > 0.30) {
               carState.lastGroundSlamAt = elapsed;
-              const sev = clamp((slamSpeed - 5.5) / 18.0, 0.14, 0.9);
+              const sev = clamp(((slamSpeed - 5.5) / 18.0) * Math.sqrt(massRatio), 0.14, 0.95);
               carState.camShake = Math.max(carState.camShake, sev * 0.35);
               carAudioEngine.triggerImpact(sev * 0.85, mass);
               if (slamSpeed > 10.5) {
@@ -1953,9 +2017,9 @@ export async function createOpenWorldActors(options: {
         carState.bodyPitch = angleDelta(0, carState.bodyPitch + carState.bodyPitchVel * subDt);
         carState.bodyRoll = angleDelta(0, carState.bodyRoll + carState.bodyRollVel * subDt);
         carState.velY = clamp(carState.velY, -55, 40);
+        // Sweep 8-point vehicle hull collision inside every physics substep to prevent high-speed tunneling
+        resolveHullCollisions(elapsed);
       }
-
-      resolveHullCollisions(elapsed);
 
       // Final orientation & surface check
       _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
@@ -2225,22 +2289,29 @@ export async function createOpenWorldActors(options: {
         const revFrac = clamp(liveSpeedKmh / 65, 0, 1);
         targetRpm = phys.idleRpm + revFrac * (liveRedlineRpm - phys.idleRpm) * 0.45;
       } else if (activeGear === 'R') {
-        const revSpinKmh = throttleInput > 0.15 ? 42 * throttleInput * carState.rearWheelSpinSlip : 0;
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, revSpinKmh), 8.5, dt);
-        const launchSlip = throttleInput * 520;
+        const revSpinKmh =
+          throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.06
+            ? 64 * throttleInput * Math.max(0.35, carState.rearWheelSpinSlip)
+            : 0;
+        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, revSpinKmh), 9.5, dt);
+        const launchSlip = throttleInput * (580 + carState.rearWheelSpinSlip * 1250);
         const revFrac = clamp(Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh) / 62, 0, 1);
         const revCalmTarget =
-          throttleInput > 0.03 ? revFrac * 4600 + launchSlip : revFrac * 2600;
+          throttleInput > 0.03 ? revFrac * 4800 + launchSlip : revFrac * 2600;
         targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
       } else if (isElectric) {
-        // Single-speed EV motor RPM proportional smoothly to wheel speed with no parked throttle surge
+        // Single-speed EV motor RPM proportional to wheel speed + driven tire spin during burnouts
+        const evBurnoutKmh =
+          throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.08
+            ? 78 * throttleInput * carState.rearWheelSpinSlip
+            : 0;
         const evFrac = clamp(
-          liveSpeedKmh / Math.max(120, eff.topSpeedKmh || 200),
+          Math.max(liveSpeedKmh, evBurnoutKmh) / Math.max(120, eff.topSpeedKmh || 200),
           0,
           1,
         );
-        const movingCue = clamp(liveSpeedKmh / 8, 0, 1) * throttleInput * 30;
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
+        const movingCue = clamp(Math.max(liveSpeedKmh, evBurnoutKmh) / 8, 0, 1) * throttleInput * 30;
+        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, evBurnoutKmh), 12, dt);
         targetRpm =
           phys.idleRpm +
           evFrac * (liveRedlineRpm - phys.idleRpm) * 0.94 +
@@ -2259,8 +2330,8 @@ export async function createOpenWorldActors(options: {
           clutchDriveScale > 0.15 &&
           carState.rearWheelSpinSlip > 0.08
             ? gearTopKmh *
-              clamp(throttleInput * (driftRwdMode ? 0.98 : 0.78), 0, 0.99) *
-              carState.rearWheelSpinSlip
+              clamp(throttleInput * (driftRwdMode ? 0.98 : 0.88), 0, 0.99) *
+              Math.max(0.32, carState.rearWheelSpinSlip)
             : 0;
         const targetRearWheelKmh = Math.max(liveSpeedKmh, wheelSpinTargetKmh, freeAirRevKmh);
         carState.rearWheelSpeedKmh = damp(
@@ -2389,21 +2460,38 @@ export async function createOpenWorldActors(options: {
     }
     carState.prevThrottleInput = throttleInput;
 
-    // 10. Sync Visual 3D Car + Independent Front/Rear Rolling Tires + Exhaust Heat/Flames + Smoke/Stone/Grass FX
+    // 10. Sync Visual 3D Car + Independent Front/Rear Rolling Tires (exact FWD/RWD/AWD spin!) + Smoke/FX
     const wheelR = activeWheelRadius || 0.36;
-    const rearVisualSpeedMs =
-      !isFwdOnly && carState.rearWheelSpeedKmh > liveSpeedKmh + 2
-        ? (carState.rearWheelSpeedKmh / 3.6) * (activeGear === 'R' ? -1 : 1)
+    const spinDir = activeGear === 'R' ? -1 : 1;
+    const drivenSpinActive =
+      engineRunning &&
+      throttleInput > 0.12 &&
+      !handbrakeInput &&
+      !brakeInput &&
+      carState.rearWheelSpinSlip > 0.08 &&
+      (activeGear === 'D' || activeGear === 'M' || activeGear === 'R');
+    const burnoutSpeedMs = drivenSpinActive
+      ? Math.max(
+          absSpeed,
+          (Math.max(28, carState.rearWheelSpeedKmh) / 3.6) * clamp(carState.rearWheelSpinSlip * 1.15, 0.32, 1.25),
+        )
+      : absSpeed;
+    const drivenFront = isFwdOnly || isAllWheel;
+    const drivenRear = !isFwdOnly || isAllWheel;
+    const frontVisualSpeedMs =
+      drivenFront && drivenSpinActive && burnoutSpeedMs > absSpeed + 0.35
+        ? burnoutSpeedMs * spinDir
         : carState.speed;
-    const isForwardLaunchSpin =
-      throttleInput > 0.45 && (carState.slipRatio > 0.20 || absSpeed < 10) && activeGear !== 'P' && activeGear !== 'N';
-    const fwdSpinFactor =
-      isFwdOnly && isForwardLaunchSpin ? 1.0 + throttleInput * 0.95 : 1.0;
+    const rearVisualSpeedMs = handbrakeInput
+      ? 0
+      : drivenRear && drivenSpinActive && burnoutSpeedMs > absSpeed + 0.35
+        ? burnoutSpeedMs * spinDir
+        : carState.speed;
 
-    const frontSpinDelta = clamp(((carState.speed * fwdSpinFactor) * frameDt) / wheelR, -0.65, 0.65);
+    const frontSpinDelta = clamp((frontVisualSpeedMs * frameDt) / wheelR, -1.35, 1.35);
     const rearSpinDelta = handbrakeInput
       ? 0
-      : clamp((rearVisualSpeedMs * frameDt) / wheelR, -0.85, 0.85);
+      : clamp((rearVisualSpeedMs * frameDt) / wheelR, -1.35, 1.35);
     carState.wheelRollAngle = (carState.wheelRollAngle + frontSpinDelta) % (Math.PI * 200);
     carState.rearWheelRollAngle = (carState.rearWheelRollAngle + rearSpinDelta) % (Math.PI * 200);
 
@@ -2499,7 +2587,7 @@ export async function createOpenWorldActors(options: {
       const isLooseSurface = groundSurface === 'grass' || groundSurface === 'gravel';
       const shouldLeaveSkid = isLooseSurface
         ? carState.slipRatio > 0.08 || liveSpeedKmh > 10
-        : (carState.slipRatio > 0.18 && (liveSpeedKmh > 3 || carState.rearWheelSpinSlip > 0.35)) ||
+        : (carState.slipRatio > 0.14 && (liveSpeedKmh > 3 || carState.rearWheelSpinSlip > 0.18)) ||
           (!settings.car.abs && brakeDecel > 6.5 && liveSpeedKmh > 12);
       const trackInterval = isLooseSurface ? 0.028 : 0.018;
       if (shouldLeaveSkid && skidSpawnAccum >= trackInterval) {
@@ -2542,8 +2630,8 @@ export async function createOpenWorldActors(options: {
         if (!carState.airborne && !carState.isFlipped) {
           if (
             groundSurface === 'road' &&
-            carState.slipRatio > 0.18 &&
-            (liveSpeedKmh > 4 || carState.rearWheelSpinSlip > 0.25)
+            carState.slipRatio > 0.14 &&
+            (liveSpeedKmh > 4 || carState.rearWheelSpinSlip > 0.18)
           ) {
             const smokeWheels =
               handbrakeInput || driftRwdMode
@@ -2788,11 +2876,26 @@ export async function createOpenWorldActors(options: {
       const sinYawF = Math.sin(footState.camYaw);
       const cosYawF = Math.cos(footState.camYaw);
       const horizF = Math.cos(pitchFoot) * camDistFoot;
-      const desiredX = footState.x + sinYawF * horizF;
-      const desiredZ = footState.z + cosYawF * horizF;
+      let desiredX = footState.x + sinYawF * horizF;
+      let desiredZ = footState.z + cosYawF * horizF;
+      // Raymarch walking camera against building colliders so it never clips into dark interiors
+      const camRaySteps = 8;
+      let safeT = 1.0;
+      for (let i = 1; i <= camRaySteps; i++) {
+        const t = i / camRaySteps;
+        const sx = footState.x + (desiredX - footState.x) * t;
+        const sz = footState.z + (desiredZ - footState.z) * t;
+        const [rx, rz] = resolveCircleSafe(sx, sz, 0.34, null, footState.y);
+        if ((rx - sx) * (rx - sx) + (rz - sz) * (rz - sz) > 0.002) {
+          safeT = Math.max(0.24, (i - 0.5) / camRaySteps);
+          break;
+        }
+      }
+      desiredX = footState.x + (desiredX - footState.x) * safeT;
+      desiredZ = footState.z + (desiredZ - footState.z) * safeT;
       const desiredY = Math.max(
         groundAtSafe(desiredX, desiredZ, footState.y) + 0.35,
-        footState.y + 1.48 + Math.sin(pitchFoot) * camDistFoot,
+        footState.y + 1.48 + Math.sin(pitchFoot) * camDistFoot * safeT,
       );
       _camTargetPos.set(desiredX + shakeX * 0.25, desiredY + shakeY * 0.25, desiredZ + shakeZ * 0.25);
       camera.position.lerp(_camTargetPos, 1 - Math.exp(-12 * dt));
@@ -2845,6 +2948,7 @@ export async function createOpenWorldActors(options: {
       camMode: camMode === 2 ? 0 : camMode,
       aspect,
       groundAt: (x, z) => groundAtSafe(x, z, carState.y),
+      resolveObstacle: (x, z, r) => resolveCircleSafe(x, z, r, null, carState.y),
     });
 
     // Subtle speed-based FOV kick scaled by CAMERA EFFECTS

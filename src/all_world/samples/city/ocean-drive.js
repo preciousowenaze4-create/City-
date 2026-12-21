@@ -160,6 +160,7 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
     roads,
     roadClasses,
     landmarks,
+    beachColliders: beach.colliders || [],
     startVantage: {
       pos: new THREE.Vector3(offsetX + 19, 10.5, 48),
       target: new THREE.Vector3(offsetX + CAR.x - 10, 4.8, -14),

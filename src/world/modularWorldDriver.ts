@@ -1,11 +1,8 @@
 import * as THREE from 'three';
-import {
-  createDriverSecondaryMotionState,
-  stepDriverSecondaryMotion,
-  type CabinSeatSpec,
-  type DriverDynamicsState,
-  type DriverSecondaryMotionSnapshot,
-  type SeatedDriverMount,
+import type {
+  CabinSeatSpec,
+  DriverDynamicsState,
+  SeatedDriverMount,
 } from './driverAvatars';
 import {
   loadSavedModularConfig,
@@ -21,7 +18,8 @@ import {
  * Mounts the user's customized 53-bone MPFB modular character inside the car cabin
  * as the real seated driver. Updates live whenever the user saves edits in the
  * Dressing Room (clothes, hair, face, skin, sex, glasses, hats, bags, watches),
- * and locks both hands tightly onto the rotating steering wheel rim via 2-bone IK.
+ * stays planted firmly in the seat without wave/bob motion, and locks both hands
+ * tightly onto the rotating steering wheel rim via 2-bone IK.
  */
 export function createModularSeatedDriverMount(options: {
   chassisGroup: THREE.Group;
@@ -42,16 +40,6 @@ export function createModularSeatedDriverMount(options: {
   let disposed = false;
   let wantVisible = true;
   let lastSteppedElapsed = -1;
-
-  const motionState = createDriverSecondaryMotionState();
-  const motionSnap: DriverSecondaryMotionSnapshot = {
-    bounceY: 0,
-    torsoPitch: 0,
-    torsoRoll: 0,
-    headPitch: 0,
-    headRoll: 0,
-    revVibe: 0,
-  };
 
   const lastDyn: DriverDynamicsState = {
     steerRad: 0,
@@ -79,7 +67,7 @@ export function createModularSeatedDriverMount(options: {
     // Place pelvis firmly on seat cushion, tucked slightly back so legs stay inside footwell
     group.position.set(
       seatSpec.hipPos.x,
-      seatSpec.hipPos.y - hipsH * cabinScale + motionSnap.bounceY * 0.12 * cabinScale,
+      seatSpec.hipPos.y - hipsH * cabinScale,
       seatSpec.hipPos.z + 0.04,
     );
     let gL: THREE.Vector3 | null = null;
@@ -97,10 +85,10 @@ export function createModularSeatedDriverMount(options: {
       gripRightLocal: gR,
       throttle: lastDyn.throttle ?? 0,
       isBraking: Boolean(lastDyn.isBraking),
-      torsoPitch: motionSnap.torsoPitch * 0.55,
-      torsoRoll: motionSnap.torsoRoll * 0.55,
-      headPitch: motionSnap.headPitch * 0.55,
-      headRoll: motionSnap.headRoll * 0.55,
+      torsoPitch: 0,
+      torsoRoll: 0,
+      headPitch: 0,
+      headRoll: 0,
       isReversing: Boolean(lastDyn.isReversing),
       isRhd: seatSpec.isRhd,
     });
@@ -185,7 +173,6 @@ export function createModularSeatedDriverMount(options: {
             ? Math.max(0, lastDyn.elapsed - lastSteppedElapsed)
             : 0.016;
       lastSteppedElapsed = lastDyn.elapsed;
-      stepDriverSecondaryMotion(motionState, lastDyn, rawDt, motionSnap);
 
       if (handle) {
         applyPose();
