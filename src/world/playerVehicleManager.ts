@@ -4164,8 +4164,9 @@ export async function createPlayerVehicleInstance(
     options?.isMobile ?? false,
     options?.isSoftwareGl ?? false,
   );
-  // Standard Sketchfab/Blender cars point +Z forward; rotate PI so -Z points forward along yaw
-  model.rotation.y = Math.PI;
+  // Standard Sketchfab/Blender cars point +Z forward; rotate PI so -Z points forward along yaw.
+  // jeep_grand_cherokee_srt8_2013 is exported reversed (source repo applies an extra Math.PI yaw offset).
+  model.rotation.y = spec.id === 'jeep_grand_cherokee_srt8_2013' ? 0 : Math.PI;
   chassisGroup.add(model);
   root.updateMatrixWorld(true);
   model.traverse((node) => {

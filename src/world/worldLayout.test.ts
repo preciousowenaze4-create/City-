@@ -60,8 +60,8 @@ function segmentToBoxDist(
   return Math.sqrt(bestSq);
 }
 
-test('all 26 districts have unique IDs, valid scales, non-overlapping bounds, and fit inside continent footprint', () => {
-  assert.equal(CUSTOM_DISTRICTS.length, 26);
+test('all active districts (cpm_garage and metropolis) have unique IDs, valid scales, non-overlapping bounds, and fit inside continent footprint', () => {
+  assert.equal(CUSTOM_DISTRICTS.length, 2);
 
   const ids = new Set<string>();
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
@@ -125,12 +125,12 @@ test('every expanded district connects to Midtown NYC via DISTRICT_CONNECTING_RO
     assert.ok(minDist <= 8, `District ${d.id} is disconnected from roads (nearest ${minDist.toFixed(1)}m)`);
   }
 
-  // Verify road endpoints join cleanly without dangling islands except intentional short street spurs
+  // Verify road endpoints join cleanly to Metropolis
   const endpoints = DISTRICT_CONNECTING_ROADS.flatMap((s) => [s.points[0], s.points[s.points.length - 1]]);
   assert.ok(endpoints.length > 0);
-  const p = DISTRICT_CONNECTING_ROADS.find((s) => s.name === 'Nurburgring West Interchange');
-  assert.ok(p);
-  assert.ok(pointToSegmentDistSq(970, -1720, 540, -1720, 970, -1720) === 0);
+  const metro = CUSTOM_DISTRICTS.find((d) => d.id === 'metropolis');
+  assert.ok(metro);
+  assert.ok(pointToSegmentDistSq(840, 0, 740, 0, 920, 0) === 0);
 });
 
 test('sky dome detector removes Sketchfab skies without stripping skyscraper/skyline buildings', () => {
@@ -316,39 +316,20 @@ test('DistrictSurfaceSampler and DistrictWallSampler route giant full-plot primi
   giantWall.dispose();
 });
 
-test('SPAWN_LOCATIONS exposes major expanded districts and circuits directly for exact-city launch', async () => {
+test('SPAWN_LOCATIONS exposes exactly 6 connected cities including garage and metropolis', async () => {
   const { SPAWN_LOCATIONS } = await import('./spawnCatalog');
-  const expectedZones = [
-    'arizona_driving',
-    'bahrain_circuit',
-    'spa_circuit',
-    'nurburgring_gp',
-    'old_highway_cpm',
-    'old_parking_cpm',
-    'miami_saints_city',
-    'army_menu_map',
-    'diner',
-    'tacos',
-    'laundry',
-    'burgerpiz',
-    'trailer_park',
-    'gas_station_lowpoly',
-    'tower_building',
-    'basalt_house',
-    'canopy_conservatory',
-    'onyx_gallery',
-    'walnut_gallery',
-    'rawlings_conservatory',
-    'copperleaf_cottage',
-    'ribbon_valley',
-    'ronan_sketchup',
-    'model_pack',
+  assert.equal(SPAWN_LOCATIONS.length, 6);
+  const expectedIds = [
+    'garage',
+    'nyc',
+    'metropolis',
+    'ocean-drive',
+    'miami',
+    'portofino',
   ];
-  const zoneIds = new Set(
-    SPAWN_LOCATIONS.map((s) => (s.destination.kind === 'zone' ? s.destination.zoneId : s.id)),
-  );
-  for (const id of expectedZones) {
-    assert.ok(zoneIds.has(id), `Missing spawn location for expanded district: ${id}`);
-  }
+  const ids = SPAWN_LOCATIONS.map((s) => s.id);
+  assert.deepEqual(ids, expectedIds);
+  const metroSpawn = SPAWN_LOCATIONS.find((s) => s.id === 'metropolis');
+  assert.ok(metroSpawn && metroSpawn.destination.kind === 'zone' && metroSpawn.destination.zoneId === 'metropolis');
 });
 

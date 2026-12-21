@@ -116,12 +116,6 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
   const [previewTick, setPreviewTick] = useState(0);
 
   const stripRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const draggingTrackRef = useRef(false);
-  const [scrollMetrics, setScrollMetrics] = useState<{ leftPct: number; widthPct: number }>({
-    leftPct: 0,
-    widthPct: 60,
-  });
 
   useEffect(() => subscribeStreetPreviews(() => setPreviewTick((n) => n + 1)), []);
 
@@ -139,63 +133,6 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
     () => LEVEL_CHALLENGES.find((l) => l.id === selectedLevelId) ?? LEVEL_CHALLENGES[0],
     [selectedLevelId],
   );
-
-  const updateScrollMetrics = useCallback(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    const { scrollLeft, scrollWidth, clientWidth } = el;
-    if (scrollWidth <= clientWidth + 2) {
-      setScrollMetrics({ leftPct: 0, widthPct: 100 });
-      return;
-    }
-    const widthPct = Math.max(10, Math.min(92, (clientWidth / scrollWidth) * 100));
-    const maxScroll = Math.max(1, scrollWidth - clientWidth);
-    const leftPct = (scrollLeft / maxScroll) * (100 - widthPct);
-    setScrollMetrics({ leftPct, widthPct });
-  }, []);
-
-  useEffect(() => {
-    if (screen === 'mode') return;
-    const el = stripRef.current;
-    if (el) el.scrollLeft = 0;
-    const raf = window.requestAnimationFrame(updateScrollMetrics);
-    window.addEventListener('resize', updateScrollMetrics);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener('resize', updateScrollMetrics);
-    };
-  }, [screen, updateScrollMetrics]);
-
-  const scrollStripFromPointer = useCallback((clientX: number) => {
-    const track = trackRef.current;
-    const strip = stripRef.current;
-    if (!track || !strip) return;
-    const rect = track.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
-    if (maxScroll <= 0) return;
-    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    strip.scrollLeft = frac * maxScroll;
-  }, []);
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (draggingTrackRef.current) {
-        scrollStripFromPointer(e.clientX);
-      }
-    };
-    const onUp = () => {
-      draggingTrackRef.current = false;
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-  }, [scrollStripFromPointer]);
 
   const launchDestination = useCallback(
     async (dest: SpawnDestination) => {
@@ -381,40 +318,11 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
         </main>
       ) : (
         <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 sm:px-6 md:px-10 py-2 sm:py-4">
-          {/* Top Synced Blue Horizontal Scrollbar Track (matching CPM) */}
-          <div className="w-full max-w-[1220px] mb-2.5 sm:mb-4 [@media(max-height:480px)]:mb-2">
-            <div
-              ref={trackRef}
-              role="scrollbar"
-              aria-label="Scroll locations"
-              aria-controls="spawn-card-strip"
-              aria-valuenow={Math.round(scrollMetrics.leftPct)}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              tabIndex={0}
-              onPointerDown={(e) => {
-                draggingTrackRef.current = true;
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                scrollStripFromPointer(e.clientX);
-              }}
-              className="relative h-3 sm:h-3.5 [@media(max-height:480px)]:h-2.5 w-full cursor-pointer touch-none rounded-[2px] border border-white/55 bg-[#08111b]/78 overflow-hidden shadow-inner"
-            >
-              <div
-                className="absolute top-0 bottom-0 bg-gradient-to-b from-[#1787b5] via-[#107099] to-[#0a5170] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]"
-                style={{
-                  left: `${scrollMetrics.leftPct}%`,
-                  width: `${scrollMetrics.widthPct}%`,
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Horizontal Row of Tall Portrait Spawn Point / Level Cards */}
+          {/* Clean 6-Card Grid showing all 6 cities / levels together without horizontal sprawl */}
           <div
             id="spawn-card-strip"
             ref={stripRef}
-            onScroll={updateScrollMetrics}
-            className="flex w-full max-w-[1220px] items-stretch gap-2 sm:gap-3 md:gap-3.5 overflow-x-auto no-scrollbar py-1"
+            className="grid w-full max-w-[1160px] grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3 md:gap-4 py-1"
           >
             {screen === 'spawn'
               ? SPAWN_LOCATIONS.map((loc) => {
@@ -431,7 +339,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
                         scrollCardIntoView(e.currentTarget);
                       }}
                       onDoubleClick={() => void launchDestination(loc.destination)}
-                      className={`group relative flex h-[min(56dvh,325px)] [@media(max-height:480px)]:h-[min(54dvh,205px)] w-[108px] sm:w-[128px] md:w-[144px] [@media(max-height:480px)]:w-[94px] shrink-0 flex-col overflow-hidden rounded-[4px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#38bdf8] disabled:opacity-70 ${
+                      className={`group relative flex h-[min(28dvh,200px)] sm:h-[min(56dvh,340px)] [@media(max-height:480px)]:h-[min(58dvh,215px)] w-full flex-col overflow-hidden rounded-[4px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#38bdf8] disabled:opacity-70 ${
                         selected
                           ? 'border-[3px] border-[#0da3d6] bg-[#0da3d6] shadow-[0_0_22px_rgba(13,163,214,0.65),0_12px_26px_rgba(0,0,0,0.6)]'
                           : 'border-[2.5px] border-white bg-white shadow-[0_12px_26px_rgba(0,0,0,0.58)] hover:border-[#38bdf8]'
@@ -445,11 +353,11 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
                         />
                       </div>
                       <div
-                        className={`flex h-10 sm:h-12 [@media(max-height:480px)]:h-8 w-full shrink-0 items-center justify-center px-1.5 text-center transition-colors ${
+                        className={`flex h-9 sm:h-12 [@media(max-height:480px)]:h-8 w-full shrink-0 items-center justify-center px-1.5 text-center transition-colors ${
                           selected ? 'bg-[#0da3d6] text-white' : 'bg-white text-[#0b1118]'
                         }`}
                       >
-                        <span className="max-w-full truncate font-display text-xs sm:text-sm md:text-[15px] [@media(max-height:480px)]:text-[11px] font-bold tracking-tight uppercase">
+                        <span className="max-w-full truncate font-display text-[11px] sm:text-sm md:text-[15px] [@media(max-height:480px)]:text-[11px] font-bold tracking-tight uppercase">
                           {loc.shortTitle}
                         </span>
                       </div>
@@ -474,7 +382,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
                         setCompletedLevelIds(markLevelCompleted(lvl.id));
                         void launchDestination(lvl.destination);
                       }}
-                      className={`group relative flex h-[min(56dvh,325px)] [@media(max-height:480px)]:h-[min(54dvh,205px)] w-[114px] sm:w-[136px] md:w-[152px] [@media(max-height:480px)]:w-[100px] shrink-0 flex-col overflow-hidden rounded-[4px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#38bdf8] disabled:opacity-70 ${
+                      className={`group relative flex h-[min(28dvh,200px)] sm:h-[min(56dvh,340px)] [@media(max-height:480px)]:h-[min(58dvh,215px)] w-full flex-col overflow-hidden rounded-[4px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#38bdf8] disabled:opacity-70 ${
                         selected
                           ? 'border-[3px] border-[#0da3d6] bg-[#0da3d6] shadow-[0_0_22px_rgba(13,163,214,0.65),0_12px_26px_rgba(0,0,0,0.6)]'
                           : 'border-[2.5px] border-white bg-white shadow-[0_12px_26px_rgba(0,0,0,0.58)] hover:border-[#38bdf8]'
@@ -496,7 +404,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
                         )}
                       </div>
                       <div
-                        className={`flex h-10 sm:h-12 [@media(max-height:480px)]:h-8 w-full shrink-0 items-center justify-center px-1.5 text-center transition-colors ${
+                        className={`flex h-9 sm:h-12 [@media(max-height:480px)]:h-8 w-full shrink-0 items-center justify-center px-1.5 text-center transition-colors ${
                           selected ? 'bg-[#0da3d6] text-white' : 'bg-white text-[#0b1118]'
                         }`}
                       >

@@ -140,8 +140,7 @@ const EXPECTED_BYTES: Record<string, number> = {
   ronan_sketchup: 627_552,
   walnut_gallery: 1_068_504,
   cpm_garage: 461_276,
-  miami_saints_city: 1_850_000,
-  nurburgring_gp: 1_600_000,
+  metropolis: 4_500_000,
 };
 
 // Priority boot zone loads on 1%..100% so app opens fast; all other districts mount seamlessly
@@ -240,6 +239,12 @@ function shouldSkipMesh(
 
   if (dedupeKey === 'london_city') {
     if (/CollisionTrafficMat|WorldCityInvisibleWallMat|InvisibleWall|Collision/i.test(matNames)) {
+      return true;
+    }
+  }
+
+  if (dedupeKey === 'metropolis') {
+    if (/^DC_met_(?:A|B|C|SA|SB)\d+(?:\.\d+)?_/i.test(mesh.name)) {
       return true;
     }
   }
