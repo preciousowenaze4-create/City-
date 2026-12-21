@@ -20,7 +20,7 @@ const queued = new Set<string>();
 const failed = new Set<string>();
 const queue: Array<{ key: string; task: () => Promise<string | null> }> = [];
 let activeWorkers = 0;
-const MAX_WORKERS = 3;
+const MAX_WORKERS = 1;
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
@@ -298,12 +298,20 @@ export function subscribeModularExternalThumb(
 }
 
 export function disposeModularThumbStudio(): void {
+  queue.length = 0;
+  queued.clear();
+  listeners.clear();
   if (envTarget) {
     envTarget.dispose();
     envTarget = null;
   }
   if (renderer) {
     renderer.dispose();
+    try {
+      renderer.forceContextLoss?.();
+    } catch {
+      // ignore if already lost
+    }
     renderer = null;
   }
   scene = null;

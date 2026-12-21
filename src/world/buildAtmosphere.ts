@@ -48,7 +48,7 @@ const _cNightZenith = new THREE.Color(0x040914);
 const _cDayZenith = new THREE.Color(0x1656c4);
 const _cTwilightZenith = new THREE.Color(0x22437d);
 const _cStormZenith = new THREE.Color(0x3a4b63);
-const _cNightHorizon = new THREE.Color(0x0d1526);
+const _cNightHorizon = new THREE.Color(0x162238);
 const _cDayHorizon = new THREE.Color(0x7cb8f2);
 const _cGoldenHorizon = new THREE.Color(0xf6b96d);
 const _cTwilightHorizon = new THREE.Color(0xf47a38);
@@ -59,8 +59,8 @@ const _cGoldenSun = new THREE.Color(0xffcf7a);
 const _cSunsetSun = new THREE.Color(0xfb8b38);
 const _cHemiDaySky = new THREE.Color(0x7db7f2);
 const _cHemiDayGround = new THREE.Color(0x353f34);
-const _cHemiNightSky = new THREE.Color(0x1e293b);
-const _cHemiNightGround = new THREE.Color(0x0f172a);
+const _cHemiNightSky = new THREE.Color(0x334155);
+const _cHemiNightGround = new THREE.Color(0x1e293b);
 
 export function buildAtmosphere(
   scene: THREE.Scene,
@@ -393,19 +393,19 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.48 + solar.daylight * 3.0) * (1 - storm * 0.35) * (aoEnabled ? 1.06 : 1);
+    sunLight.intensity = (0.85 + solar.daylight * 2.65) * (1 - storm * 0.30) * (aoEnabled ? 1.06 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
     if (aoEnabled) {
-      // Deepen underside ground bounce for unmistakable dark shadows beneath cars & buildings
-      _hemiGround.multiplyScalar(0.62);
+      // Deepen underside ground bounce for unmistakable shadows beneath cars & buildings
+      _hemiGround.multiplyScalar(0.68);
     }
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = (0.30 + solar.daylight * 0.34) * (aoEnabled ? 0.86 : 1);
+    hemiLight.intensity = (0.56 + solar.daylight * 0.24) * (aoEnabled ? 0.90 : 1);
 
-    rimLight.intensity = (0.14 + solar.daylight * 0.18) * (aoEnabled ? 0.82 : 1);
+    rimLight.intensity = (0.20 + solar.daylight * 0.16) * (aoEnabled ? 0.86 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;

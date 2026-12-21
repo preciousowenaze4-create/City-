@@ -561,7 +561,7 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = this.isMobile || this.isIOS ? 3 : 1;
+      const cadence = this.isMobile || this.isIOS ? 4 : 2;
       if (this.shadowFrameCount % cadence === 0 || dirty) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -1097,6 +1097,11 @@ export class OpenWorldEngine {
       this.currentArea = dest.areaLabel.trim();
     }
 
+    // Keep the city bright daylight unless the user explicitly selected night lighting
+    if (this.currentSettings.graphics.timePreset !== 'night' && this.timeMode === 'auto') {
+      this.timeMode = 'day';
+      this.timeOfDay = 12.5;
+    }
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.openWorldActors?.resetDriveCamera(this.camera);
@@ -4370,9 +4375,15 @@ export class OpenWorldEngine {
   private handleContextRestored = (): void => {
     this.isContextLost = false;
     this.listeners.onContextLost(false);
-    if (!this.disposed && !this.isPageHidden && !this.frameId) {
-      this.clock.getDelta();
-      this.startLoop();
+    if (!this.disposed) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.syncViewportDimensions(this.garageLocked);
+      this.syncAtmosphereImmediate(0.016);
+      this.renderImmediateFrame();
+      if (!this.isPageHidden && !this.frameId) {
+        this.clock.getDelta();
+        this.startLoop();
+      }
     }
   };
 

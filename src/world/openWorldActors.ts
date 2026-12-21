@@ -32,9 +32,9 @@ import { getGameSettings } from './gameSettings';
 import { shouldHoldVehicleStandstill, stepBicycleSubstep } from './vehicleStability';
 import { parktronicAudio } from './vehicleCapabilities';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
-import { getDriverProfile, getDriverWardrobe, subscribeDriverProfile } from './driverAvatars';
-import { spawnRealPedInstance, type LoadedPedInstance } from './pedAssetLibrary';
-import { attachWardrobeRig, type AppliedWardrobeHandle } from './wardrobeRig';
+import { loadSavedModularConfig, subscribeModularConfig } from './modularCatalog';
+import { loadModularBaseBundle } from './modularCharacterLoader';
+import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
 
 export type PlayerMode =
   | 'driving'
@@ -2999,12 +2999,12 @@ export async function createOpenWorldActors(options: {
     camera.lookAt(_lookVec);
   };
 
-  // --- Real Bip01 On-Foot Player + Single-Door Exit/Enter + Proximity Actions ---
+  // --- Real Customized 53-Bone Modular On-Foot Player + Single-Door Exit/Enter + Proximity Actions ---
   let playerMode: PlayerMode = 'driving';
   let doorAnimT = 0;
   let doorAnimSide: 'left' | 'right' = 'left';
   let doorCloseDelay = 0;
-  const DOOR_TRANSITION_SEC = 0.65;
+  const DOOR_TRANSITION_SEC = 0.85;
   const footState = {
     x: carState.x,
     y: carState.y,
@@ -3027,82 +3027,52 @@ export async function createOpenWorldActors(options: {
   footGroup.visible = false;
   root.add(footGroup);
 
-  let footPed: LoadedPedInstance | null = null;
-  let footPedWardrobe: AppliedWardrobeHandle | null = null;
-  let footPedAvatarId = '';
-  let footPedLoading = false;
+  let footHandle: ModularCharacterHandle | null = null;
+  let footLoading = false;
   let actorsDisposed = false;
   const _ptWorld = new THREE.Vector3();
   const _doorStartPos = new THREE.Vector3();
   const _doorEndPos = new THREE.Vector3();
 
   const ensureFootPedLoaded = () => {
-    const wantId = getDriverProfile().avatarId;
-    const w = getDriverWardrobe();
-    if (footPed && footPedAvatarId === wantId) {
-      footPedWardrobe?.updateConfig(w);
-      footPed.animator.setCustomClips({
-        idleClipId: w.idleClipId,
-        walkClipId: w.walkClipId,
-        runClipId: w.runClipId,
-        sitClipId: w.sitClipId,
-        emoteClipId: w.emoteClipId,
-      });
+    const cfg = loadSavedModularConfig();
+    if (footHandle) {
+      footHandle.updateConfig(cfg);
       return;
     }
-    if (footPedLoading) return;
-    footPedLoading = true;
+    if (footLoading) return;
+    footLoading = true;
     void (async () => {
       try {
-        const inst = await spawnRealPedInstance(wantId, {
-          castShadow: getGameSettings().graphics.shadows !== 'off',
-          receiveShadow: false,
-          customClips: {
-            idleClipId: w.idleClipId,
-            walkClipId: w.walkClipId,
-            runClipId: w.runClipId,
-            sitClipId: w.sitClipId,
-            emoteClipId: w.emoteClipId,
+        const bundle = await loadModularBaseBundle();
+        if (actorsDisposed) return;
+        const mounted = mountModularCharacter(
+          bundle,
+          loadSavedModularConfig(),
+          getGameSettings().graphics.shadows !== 'off',
+          undefined,
+          () => {
+            if (actorsDisposed) return;
+            mounted.root.rotation.y = Math.PI;
+            mounted.setLocomotionPose('idle', 0, 0);
           },
-        });
-        if (!inst || actorsDisposed) return;
-        if (footPedWardrobe) {
-          footPedWardrobe.dispose();
-          footPedWardrobe = null;
-        }
-        if (footPed) {
-          footGroup.remove(footPed.root);
-        }
-        footPed = inst;
-        footPedAvatarId = wantId;
-        footPedWardrobe = attachWardrobeRig(inst.root, inst.id, inst.gender, getDriverWardrobe());
-        footGroup.add(inst.root);
-        inst.animator.update('stand', 0, 0);
+        );
+        // Avatar mesh faces +Z; rotate PI around Y so footGroup forward matches -Z movement yaw
+        mounted.root.rotation.y = Math.PI;
+        footHandle = mounted;
+        footGroup.add(mounted.root);
+        mounted.setLocomotionPose('idle', 0, 0);
       } catch (err) {
-        console.warn('[OnFootPlayer] Could not load real Bip01 avatar:', err);
+        console.warn('[OnFootPlayer] Could not load modular character:', err);
       } finally {
-        footPedLoading = false;
+        footLoading = false;
       }
     })();
   };
 
-  const unsubProfile = subscribeDriverProfile((next) => {
-    if (next.avatarId !== footPedAvatarId) {
-      if (playerMode === 'on_foot' || footPed) {
-        footPedAvatarId = '';
-        ensureFootPedLoaded();
-      }
-      return;
-    }
-    if (footPed) {
-      footPedWardrobe?.updateConfig(next.wardrobe);
-      footPed.animator.setCustomClips({
-        idleClipId: next.wardrobe.idleClipId,
-        walkClipId: next.wardrobe.walkClipId,
-        runClipId: next.wardrobe.runClipId,
-        sitClipId: next.wardrobe.sitClipId,
-        emoteClipId: next.wardrobe.emoteClipId,
-      });
+  const unsubProfile = subscribeModularConfig((nextCfg) => {
+    if (footHandle) {
+      footHandle.updateConfig(nextCfg);
     }
   });
 
@@ -3193,7 +3163,14 @@ export async function createOpenWorldActors(options: {
       footGroup.visible = true;
       footGroup.position.set(footState.x, footState.y, footState.z);
       footGroup.rotation.set(0, footState.yaw, 0);
-      footPed?.animator.update('walk', elapsed, safeDt, 0.85);
+      if (footHandle) {
+        if (doorAnimT < 0.45) {
+          footHandle.setLocomotionPose('door_pull', 1, elapsed, doorAnimSide, doorAnimT / 0.45);
+        } else {
+          footHandle.setLocomotionPose('walk', 0.72, elapsed, doorAnimSide);
+        }
+        footHandle.update(elapsed, safeDt);
+      }
 
       if (doorAnimT >= 1) {
         if (playerMode === 'exiting_driver' || playerMode === 'exiting_passenger') {
@@ -3266,14 +3243,15 @@ export async function createOpenWorldActors(options: {
     footGroup.position.set(footState.x, footState.y, footState.z);
     footGroup.rotation.set(0, footState.yaw, 0);
 
-    if (footPed) {
+    if (footHandle) {
       if (footState.speed > 2.65) {
-        footPed.animator.update('run', elapsed, safeDt, clamp(footState.speed / 4.2, 0.75, 1.25));
-      } else if (footState.speed > 0.18) {
-        footPed.animator.update('walk', elapsed, safeDt, clamp(footState.speed / 1.65, 0.6, 1.25));
+        footHandle.setLocomotionPose('run', clamp(footState.speed / 4.2, 0.55, 1.0), elapsed);
+      } else if (footState.speed > 0.16) {
+        footHandle.setLocomotionPose('walk', clamp(footState.speed / 1.7, 0.35, 1.0), elapsed);
       } else {
-        footPed.animator.update('stand', elapsed, safeDt, 1);
+        footHandle.setLocomotionPose('idle', 0, elapsed);
       }
+      footHandle.update(elapsed, safeDt);
     }
 
     // Update proximity flags around the parked car
@@ -3501,9 +3479,10 @@ export async function createOpenWorldActors(options: {
     dispose: () => {
       actorsDisposed = true;
       unsubProfile();
-      if (footPedWardrobe) {
-        footPedWardrobe.dispose();
-        footPedWardrobe = null;
+      if (footHandle) {
+        footGroup.remove(footHandle.root);
+        footHandle.dispose();
+        footHandle = null;
       }
       domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);

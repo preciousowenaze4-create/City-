@@ -29,22 +29,15 @@ import {
   STEERING_WHEEL_BONE_REGEX,
   computeCabinSeatSpec,
   computeSteeringWheelSpinRad,
-  createAvatarRigController,
-  createSeatedDriverMount,
-  getAvatarPresetById,
-  getDriverProfile,
   inspectSteeringWheelRig,
-  wrapPedForDriverRig,
-  type AvatarRigController,
   type CabinSeatSpec,
   type DriverDynamicsState,
+  type SeatedDriverMount,
 } from './driverAvatars';
-import {
-  applyPedLod0AndMaterial,
-  loadPedGltfCached,
-  loadPedIndex,
-  loadPedMaterialCached,
-} from './pedAssetLibrary';
+import { createModularSeatedDriverMount } from './modularWorldDriver';
+import { loadSavedModularConfig } from './modularCatalog';
+import { loadModularBaseBundle } from './modularCharacterLoader';
+import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
 
 export interface ExhaustPipeTip {
   x: number;
@@ -4266,7 +4259,7 @@ export async function createPlayerVehicleInstance(
   const rightX = wheels.fr?.basePos.x ?? 0.73;
   const trackWidth = Math.max(1.2, Math.abs(rightX - leftX));
 
-  let driverMount: ReturnType<typeof createSeatedDriverMount> | null = null;
+  let driverMount: SeatedDriverMount | null = null;
   const _driverGripL = new THREE.Vector3();
   const _driverGripR = new THREE.Vector3();
   const driverDynState: DriverDynamicsState = {
@@ -4287,47 +4280,51 @@ export async function createPlayerVehicleInstance(
   passengerGroup.name = 'SeatedPassengerMount';
   passengerGroup.rotation.y = Math.PI;
   passengerGroup.visible = false;
-  let passengerRig: AvatarRigController | null = null;
-  let passengerClone: THREE.Object3D | null = null;
+  let passengerHandle: ModularCharacterHandle | null = null;
   let passengerVisible = false;
   let passengerLoading = false;
   let vehicleDisposed = false;
 
   const ensurePassengerLoaded = () => {
-    if (passengerRig || passengerLoading || !driverSeatSpec || remoteLightweight) return;
+    if (passengerHandle || passengerLoading || !driverSeatSpec || remoteLightweight) return;
     passengerLoading = true;
     const seatSpec = driverSeatSpec;
-    const preset = getAvatarPresetById(getDriverProfile().avatarId);
+    const pScale = Math.min(0.95, Math.max(0.76, seatSpec.avatarScale));
     void (async () => {
       try {
-        const src = await loadPedIndex();
-        const resolvedId = src.byId.has(preset.id)
-          ? preset.id
-          : (src.malePool[0] ?? src.femalePool[0] ?? null);
-        if (!resolvedId || vehicleDisposed) return;
-        const [gltf, mat] = await Promise.all([
-          loadPedGltfCached(resolvedId, src.baseUrl),
-          loadPedMaterialCached(resolvedId, src.baseUrl),
-        ]);
+        const bundle = await loadModularBaseBundle();
         if (vehicleDisposed) return;
-        const clone = SkeletonUtils.clone(gltf.scene);
-        applyPedLod0AndMaterial(clone, mat, false, false);
-        const wrapper = wrapPedForDriverRig(clone);
-        passengerGroup.add(wrapper);
-        passengerGroup.scale.setScalar(seatSpec.avatarScale);
-        passengerClone = wrapper;
-        passengerRig = createAvatarRigController(wrapper);
+        const mounted = mountModularCharacter(
+          bundle,
+          loadSavedModularConfig(),
+          false,
+          undefined,
+          () => {
+            if (vehicleDisposed) return;
+            mounted.root.visible = passengerVisible;
+            mounted.setSeatedPassengerPose(driverElapsed);
+            const hM = mounted.getHipsHeightM();
+            passengerGroup.position.set(
+              -seatSpec.hipPos.x,
+              seatSpec.hipPos.y - hM * pScale,
+              seatSpec.hipPos.z + 0.04,
+            );
+          },
+        );
+        passengerHandle = mounted;
+        mounted.root.visible = false;
+        passengerGroup.add(mounted.root);
+        passengerGroup.scale.setScalar(pScale);
+        mounted.setSeatedPassengerPose(driverElapsed);
+        const hM = mounted.getHipsHeightM();
         passengerGroup.position.set(
           -seatSpec.hipPos.x,
-          seatSpec.hipPos.y - passengerRig.hipsHeightM * seatSpec.avatarScale,
-          seatSpec.hipPos.z,
+          seatSpec.hipPos.y - hM * pScale,
+          seatSpec.hipPos.z + 0.04,
         );
-        const floorYAvatar =
-          passengerRig.hipsHeightM - Math.max(0.18, 0.96 - seatSpec.floorYAvatar);
-        passengerRig.applySeatedPassenger(driverElapsed, floorYAvatar, seatSpec.footForwardMaxZAvatar);
         passengerGroup.visible = passengerVisible;
       } catch (err) {
-        console.warn('[SeatedPassengerMount] Could not load passenger avatar:', err);
+        console.warn('[SeatedPassengerMount] Could not load modular passenger:', err);
       } finally {
         passengerLoading = false;
       }
@@ -4361,7 +4358,7 @@ export async function createPlayerVehicleInstance(
       frontAxleZ: frontZ,
       rearAxleZ: rearZ,
     });
-    driverMount = createSeatedDriverMount({
+    driverMount = createModularSeatedDriverMount({
       chassisGroup,
       seatSpec: driverSeatSpec,
       castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
@@ -5075,10 +5072,8 @@ export async function createPlayerVehicleInstance(
       driverUpdatedByDynamics = true;
     }
 
-    if (passengerRig && passengerVisible && driverSeatSpec) {
-      const floorYAvatar =
-        passengerRig.hipsHeightM - Math.max(0.18, 0.96 - driverSeatSpec.floorYAvatar);
-      passengerRig.applySeatedPassenger(driverElapsed, floorYAvatar, driverSeatSpec.footForwardMaxZAvatar);
+    if (passengerHandle && passengerVisible) {
+      passengerHandle.setSeatedPassengerPose(driverElapsed);
     }
 
     // Real animated BMW M2 CS interior (shifter tilt/pulse, gas/brake pedal press, live curved iDrive 8.5 gauge cluster)
@@ -5344,7 +5339,10 @@ export async function createPlayerVehicleInstance(
       if (visible) {
         ensurePassengerLoaded();
       }
-      passengerGroup.visible = visible && Boolean(passengerRig);
+      passengerGroup.visible = visible && Boolean(passengerHandle);
+      if (passengerHandle) {
+        passengerHandle.root.visible = visible;
+      }
     },
     isRhd: driverSeatSpec?.isRhd ?? false,
     getInteractionPointsLocal: () => {
@@ -5399,12 +5397,13 @@ export async function createPlayerVehicleInstance(
       roofCurrent += (roofTarget - roofCurrent) * alpha;
 
       if (!usesNativeDoorClips) {
+        // Mathematically verified from bmw_m2_cs.glb: negative Y on front-left & positive Y on front-right swing both doors OUTWARD
         if (doorLeftBone && doorLeftBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisY, doorLeftCurrent * 1.02);
+          _qDelta.setFromAxisAngle(_axisY, -doorLeftCurrent * 1.02);
           doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
         }
         if (doorRightBone && doorRightBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisY, -doorRightCurrent * 1.02);
+          _qDelta.setFromAxisAngle(_axisY, doorRightCurrent * 1.02);
           doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
         }
         for (let i = 0; i < extraDoors.length; i++) {
@@ -5436,10 +5435,10 @@ export async function createPlayerVehicleInstance(
     dispose: () => {
       vehicleDisposed = true;
       driverMount?.dispose();
-      if (passengerClone) {
-        passengerGroup.remove(passengerClone);
-        passengerClone = null;
-        passengerRig = null;
+      if (passengerHandle) {
+        passengerGroup.remove(passengerHandle.root);
+        passengerHandle.dispose();
+        passengerHandle = null;
       }
       if (bmwDashTex) {
         bmwDashTex.dispose();

@@ -711,6 +711,11 @@ export function mountCharacterRoomScene(
       envTarget.dispose();
       pmrem.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss?.();
+      } catch {
+        // ignore if already lost
+      }
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
       }

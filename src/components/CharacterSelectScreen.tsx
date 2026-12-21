@@ -58,6 +58,7 @@ import {
   type ModularSex,
   type ModularWardrobeCategory,
 } from '../world/modularCatalog';
+import { disposeModularThumbStudio } from '../world/modularThumbRenderer';
 import { playUiClickSound } from '../world/gameSettings';
 import {
   clearOAuthError,
@@ -243,6 +244,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     return () => {
       handle.dispose();
       roomRef.current = null;
+      disposeModularThumbStudio();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -419,6 +421,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
   const handleBackExit = () => {
     playUiClickSound();
+    saveModularConfig(config);
     setDriverProfile({ displayName: nameDraft.trim().slice(0, 28) || 'Driver' });
     onContinue();
   };

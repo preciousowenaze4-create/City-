@@ -482,11 +482,37 @@ function measureBodyLandmarks(
 // ---------------------------------------------------------------------------
 // Modular Character Rig Controller
 // ---------------------------------------------------------------------------
+export interface ModularSeatedDriveOptions {
+  steerRad: number;
+  elapsed: number;
+  gripLeftLocal?: THREE.Vector3 | null;
+  gripRightLocal?: THREE.Vector3 | null;
+  throttle?: number;
+  isBraking?: boolean;
+  torsoPitch?: number;
+  torsoRoll?: number;
+  headPitch?: number;
+  headRoll?: number;
+  isReversing?: boolean;
+  isRhd?: boolean;
+}
+
 export interface ModularCharacterHandle {
   root: THREE.Group;
   bodyMesh: THREE.SkinnedMesh;
+  getHipsHeightM: () => number;
   isSeatVisible: () => boolean;
   updateConfig: (cfg: ModularCharacterConfig) => void;
+  setSeatedDrivePose: (opts: ModularSeatedDriveOptions) => void;
+  setSeatedPassengerPose: (elapsed: number) => void;
+  setLocomotionPose: (
+    mode: 'idle' | 'walk' | 'run' | 'door_pull',
+    speed01: number,
+    elapsed: number,
+    doorSide?: 'left' | 'right',
+    pullProgress?: number,
+  ) => void;
+  clearExternalPose: () => void;
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
 }
@@ -1421,12 +1447,346 @@ export function mountModularCharacter(
     }
   };
 
+  // Reusable scratch vectors/quats for zero-GC real-time arm IK & driving/walk poses
+  const _ikRootInv = new THREE.Matrix4();
+  const _ikS = new THREE.Vector3();
+  const _ikE = new THREE.Vector3();
+  const _ikW = new THREE.Vector3();
+  const _ikT = new THREE.Vector3();
+  const _ikDir = new THREE.Vector3();
+  const _ikCurDir = new THREE.Vector3();
+  const _ikDesDir = new THREE.Vector3();
+  const _ikBendDir = new THREE.Vector3();
+  const _ikParentWQ = new THREE.Quaternion();
+  const _ikBoneWQ = new THREE.Quaternion();
+  const _ikRot = new THREE.Quaternion();
+  const _ikTargetW = new THREE.Vector3();
+  const _ikPole = new THREE.Vector3();
+  const _ikElbowPos = new THREE.Vector3();
+  const _footPosL = new THREE.Vector3();
+  const _footPosR = new THREE.Vector3();
+
+  let externalPoseActive = false;
+  let lastHipsHeightM = 0.92;
+
+  const measureHipsHeight = () => {
+    const pelvis = canonBones.hips;
+    if (!pelvis) return 0.92;
+    root.updateMatrixWorld(true);
+    pelvis.getWorldPosition(_ikS);
+    _ikRootInv.copy(root.matrixWorld).invert();
+    _ikS.applyMatrix4(_ikRootInv);
+    if (Number.isFinite(_ikS.y) && _ikS.y > 0.45 && _ikS.y < 1.35) {
+      lastHipsHeightM = _ikS.y;
+    }
+    return lastHipsHeightM;
+  };
+
+  // Rotate a bone in world space so its vector to `childBone` aims along `desiredWorldDir`
+  const aimBoneSegment = (
+    bone: THREE.Object3D,
+    childBone: THREE.Object3D,
+    desiredWorldDir: THREE.Vector3,
+    blend = 1,
+  ) => {
+    bone.updateWorldMatrix(true, false);
+    childBone.updateWorldMatrix(true, false);
+    bone.getWorldPosition(_ikS);
+    childBone.getWorldPosition(_ikE);
+    _ikCurDir.subVectors(_ikE, _ikS);
+    if (_ikCurDir.lengthSq() < 1e-8) return;
+    _ikCurDir.normalize();
+    _ikDesDir.copy(desiredWorldDir).normalize();
+    _ikRot.setFromUnitVectors(_ikCurDir, _ikDesDir);
+    bone.getWorldQuaternion(_ikBoneWQ);
+    _ikBoneWQ.premultiply(_ikRot).normalize();
+    if (bone.parent) {
+      bone.parent.getWorldQuaternion(_ikParentWQ);
+      _ikParentWQ.invert().multiply(_ikBoneWQ).normalize();
+      if (blend < 1) bone.quaternion.slerp(_ikParentWQ, blend);
+      else bone.quaternion.copy(_ikParentWQ);
+    } else {
+      if (blend < 1) bone.quaternion.slerp(_ikBoneWQ, blend);
+      else bone.quaternion.copy(_ikBoneWQ);
+    }
+    bone.updateMatrixWorld(true);
+  };
+
+  // Analytic 2-bone limb IK locking wrist (`hand`) onto a root-local target point
+  const solveTwoBoneArmIK = (
+    side: 'left' | 'right',
+    targetRootLocal: THREE.Vector3,
+    poleRootLocal: THREE.Vector3,
+  ) => {
+    const upper = canonBones[side === 'left' ? 'leftUpperArm' : 'rightUpperArm'];
+    const lower = canonBones[side === 'left' ? 'leftLowerArm' : 'rightLowerArm'];
+    const hand = canonBones[side === 'left' ? 'leftHand' : 'rightHand'];
+    if (!upper || !lower || !hand) return;
+
+    root.updateMatrixWorld(true);
+    upper.getWorldPosition(_ikS);
+    lower.getWorldPosition(_ikE);
+    hand.getWorldPosition(_ikW);
+
+    const len1 = Math.max(0.16, _ikS.distanceTo(_ikE));
+    const len2 = Math.max(0.16, _ikE.distanceTo(_ikW));
+
+    _ikTargetW.copy(targetRootLocal).applyMatrix4(root.matrixWorld);
+    _ikDir.subVectors(_ikTargetW, _ikS);
+    const maxReach = (len1 + len2) * 0.985;
+    const minReach = Math.max(0.08, Math.abs(len1 - len2) + 0.02);
+    const dist = THREE.MathUtils.clamp(_ikDir.length(), minReach, maxReach);
+    if (_ikDir.lengthSq() < 1e-8) return;
+    _ikDir.normalize();
+
+    // Law of cosines for shoulder angle toward elbow bend plane
+    const cosA = THREE.MathUtils.clamp(
+      (len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist),
+      -1,
+      1,
+    );
+    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+    // Orthogonalize elbow pole hint in world space
+    _ikPole.copy(poleRootLocal).applyMatrix4(root.matrixWorld).sub(_ikS);
+    _ikBendDir.copy(_ikPole).addScaledVector(_ikDir, -_ikPole.dot(_ikDir));
+    if (_ikBendDir.lengthSq() < 1e-6) {
+      _ikBendDir.set(side === 'left' ? 1 : -1, -0.7, -0.3);
+      _ikBendDir.addScaledVector(_ikDir, -_ikBendDir.dot(_ikDir));
+    }
+    _ikBendDir.normalize();
+
+    // Desired elbow world position -> aim upperarm at elbow, then lowerarm at target!
+    _ikElbowPos
+      .copy(_ikS)
+      .addScaledVector(_ikDir, cosA * len1)
+      .addScaledVector(_ikBendDir, sinA * len1);
+
+    _ikT.subVectors(_ikElbowPos, _ikS);
+    aimBoneSegment(upper, lower, _ikT, 1);
+
+    lower.getWorldPosition(_ikE);
+    _ikT.subVectors(_ikTargetW, _ikE);
+    aimBoneSegment(lower, hand, _ikT, 1);
+  };
+
+  const resetCanonBonesToRest = () => {
+    for (const [cj, b] of Object.entries(canonBones)) {
+      b.quaternion.copy(canonRestLocal[cj]);
+    }
+  };
+
+  const setCanonDelta = (cj: string, rx: number, ry: number, rz: number) => {
+    const b = canonBones[cj];
+    if (!b) return;
+    writeCanonicalBoneDelta(b, canonRestLocal[cj], canonRestWorld[cj], qFromEulerXYZ(rx, ry, rz));
+  };
+
+  const applySeatedDrivePose = (opts: ModularSeatedDriveOptions) => {
+    externalPoseActive = true;
+    resetCanonBonesToRest();
+    root.position.set(0, 0, 0);
+
+    const steer = THREE.MathUtils.clamp(opts.steerRad, -0.75, 0.75);
+    const breath = Math.sin(opts.elapsed * 1.9) * 0.012;
+    const tPitch = THREE.MathUtils.clamp(opts.torsoPitch ?? 0, -0.14, 0.14);
+    const tRoll = THREE.MathUtils.clamp(opts.torsoRoll ?? 0, -0.16, 0.16);
+    const hPitch = THREE.MathUtils.clamp(opts.headPitch ?? 0, -0.16, 0.16);
+    const hRoll = THREE.MathUtils.clamp(opts.headRoll ?? 0, -0.18, 0.18);
+    const throttle = THREE.MathUtils.clamp(opts.throttle ?? 0, 0, 1);
+    const braking = Boolean(opts.isBraking);
+
+    // Subtle seated posture tucked cleanly inside the bucket seat (zero head/back clipping)
+    setCanonDelta('hips', -0.06, 0, 0);
+    setCanonDelta('spine', -0.08 + tPitch * 0.45 + breath, -steer * 0.06, tRoll * 0.45);
+    setCanonDelta('chest', -0.04 + tPitch * 0.35 + breath * 0.8, -steer * 0.08, tRoll * 0.35);
+    setCanonDelta('neck', 0.06 + hPitch * 0.35, -steer * 0.14 + (opts.isReversing ? (opts.isRhd ? -0.45 : 0.45) : 0), hRoll * 0.35);
+    setCanonDelta('head', 0.04 + hPitch * 0.45, -steer * 0.18 + (opts.isReversing ? (opts.isRhd ? -0.35 : 0.35) : 0), hRoll * 0.45);
+
+    // Legs bent inside footwell: thighs forward, calves down to pedals (never piercing floor!)
+    setCanonDelta('leftUpperLeg', -1.42, -0.10, 0.04);
+    setCanonDelta('leftLowerLeg', 1.24, 0, 0);
+    setCanonDelta('leftFoot', 0.18, 0, 0);
+
+    // Right foot moves naturally between gas & brake pedals
+    const rPedalFlex = braking ? -0.22 : throttle * 0.24;
+    setCanonDelta('rightUpperLeg', -1.40, braking ? 0.06 : 0.12, -0.04);
+    setCanonDelta('rightLowerLeg', braking ? 1.16 : 1.10, 0, 0);
+    setCanonDelta('rightFoot', 0.16 + rPedalFlex, 0, 0);
+
+    // Pre-pose arms forward in front of chest before exact IK locks hands onto steering rim
+    setCanonDelta('leftUpperArm', -0.78, 0.18, 0.32);
+    setCanonDelta('leftLowerArm', -0.72, 0.12, 0);
+    setCanonDelta('rightUpperArm', -0.78, -0.18, -0.32);
+    setCanonDelta('rightLowerArm', -0.72, -0.12, 0);
+
+    root.updateMatrixWorld(true);
+
+    // Lock hands tightly onto the steering wheel rim via 2-bone IK!
+    const hipsY = measureHipsHeight();
+    const fallbackWheelZ = 0.44;
+    const fallbackWheelY = hipsY + 0.32;
+    const wheelSpin = steer * 1.45;
+    const r = 0.165;
+    const defaultL = new THREE.Vector3(
+      Math.cos(Math.PI - 0.32 - wheelSpin) * r,
+      fallbackWheelY + Math.sin(Math.PI - 0.32 - wheelSpin) * r,
+      fallbackWheelZ,
+    );
+    const defaultR = new THREE.Vector3(
+      Math.cos(0.32 - wheelSpin) * r,
+      fallbackWheelY + Math.sin(0.32 - wheelSpin) * r,
+      fallbackWheelZ,
+    );
+    const targetL = opts.gripLeftLocal ?? defaultL;
+    const targetR = opts.gripRightLocal ?? defaultR;
+
+    // Elbows point slightly outward & downward (never inward through chest or upward through roof)
+    solveTwoBoneArmIK('left', targetL, new THREE.Vector3(0.46, hipsY + 0.10, 0.18));
+    solveTwoBoneArmIK('right', targetR, new THREE.Vector3(-0.46, hipsY + 0.10, 0.18));
+    root.updateMatrixWorld(true);
+  };
+
+  const applySeatedPassengerPose = (elapsed: number) => {
+    externalPoseActive = true;
+    resetCanonBonesToRest();
+    root.position.set(0, 0, 0);
+    const breath = Math.sin(elapsed * 1.8) * 0.015;
+    setCanonDelta('hips', -0.04, 0, 0);
+    setCanonDelta('spine', -0.08 + breath, 0, 0);
+    setCanonDelta('chest', -0.05 + breath, 0, 0);
+    setCanonDelta('head', 0.04, Math.sin(elapsed * 0.45) * 0.12, 0);
+    setCanonDelta('leftUpperLeg', -1.42, -0.08, 0.04);
+    setCanonDelta('leftLowerLeg', 1.32, 0, 0);
+    setCanonDelta('leftFoot', 0.12, 0, 0);
+    setCanonDelta('rightUpperLeg', -1.42, 0.08, -0.04);
+    setCanonDelta('rightLowerLeg', 1.32, 0, 0);
+    setCanonDelta('rightFoot', 0.12, 0, 0);
+    setCanonDelta('leftUpperArm', -0.34, 0.12, 0.36);
+    setCanonDelta('leftLowerArm', -0.85, 0.18, 0);
+    setCanonDelta('rightUpperArm', -0.34, -0.12, -0.36);
+    setCanonDelta('rightLowerArm', -0.85, -0.18, 0);
+    root.updateMatrixWorld(true);
+  };
+
+  const applyLocomotionPose = (
+    mode: 'idle' | 'walk' | 'run' | 'door_pull',
+    speed01: number,
+    elapsed: number,
+    doorSide: 'left' | 'right' = 'left',
+    pullProgress = 0.5,
+  ) => {
+    externalPoseActive = true;
+    resetCanonBonesToRest();
+    root.position.set(0, 0, 0);
+    const breath = Math.sin(elapsed * 2.0);
+
+    if (mode === 'door_pull') {
+      const p = THREE.MathUtils.clamp(pullProgress, 0, 1);
+      const reach = Math.sin(p * Math.PI);
+      const sideSign = doorSide === 'left' ? 1 : -1;
+      setCanonDelta('spine', 0.10 * reach, -0.22 * sideSign * reach, 0);
+      setCanonDelta('chest', 0.08 * reach, -0.18 * sideSign * reach, 0);
+      setCanonDelta('head', 0.05 * reach, -0.15 * sideSign * reach, 0);
+      // Slight balanced stance stepping into/out of doorway
+      const stride = Math.sin(p * Math.PI * 1.4) * 0.28;
+      setCanonDelta('leftUpperLeg', -stride, -0.04, 0.02);
+      setCanonDelta('leftLowerLeg', Math.max(0.06, stride * 0.8), 0, 0);
+      setCanonDelta('rightUpperLeg', stride, 0.04, -0.02);
+      setCanonDelta('rightLowerLeg', Math.max(0.06, -stride * 0.8), 0, 0);
+      // Reaching arm pulls the door handle outward cleanly
+      if (doorSide === 'left') {
+        setCanonDelta('leftUpperArm', -0.95 * reach, -0.25 * reach, 0.45 * reach + 0.15);
+        setCanonDelta('leftLowerArm', -0.35 - 0.55 * p, 0, 0);
+        setCanonDelta('rightUpperArm', 0.08, 0, -0.45);
+        setCanonDelta('rightLowerArm', -0.25, 0, 0);
+      } else {
+        setCanonDelta('rightUpperArm', -0.95 * reach, 0.25 * reach, -0.45 * reach - 0.15);
+        setCanonDelta('rightLowerArm', -0.35 - 0.55 * p, 0, 0);
+        setCanonDelta('leftUpperArm', 0.08, 0, 0.45);
+        setCanonDelta('leftLowerArm', -0.25, 0, 0);
+      }
+      root.updateMatrixWorld(true);
+      return;
+    }
+
+    if (mode === 'idle' || speed01 < 0.04) {
+      setCanonDelta('leftUpperLeg', -0.02, -0.04, 0.02);
+      setCanonDelta('leftLowerLeg', 0.04, 0, 0);
+      setCanonDelta('rightUpperLeg', 0.02, 0.04, -0.02);
+      setCanonDelta('rightLowerLeg', 0.04, 0, 0);
+      setCanonDelta('spine', breath * 0.015, Math.sin(elapsed * 0.7) * 0.02, 0);
+      setCanonDelta('chest', breath * 0.02, 0, 0);
+      setCanonDelta('head', Math.sin(elapsed * 0.6) * 0.025, Math.sin(elapsed * 0.45) * 0.08, 0);
+      setCanonDelta('leftUpperArm', 0.05, 0, 0.36);
+      setCanonDelta('leftLowerArm', -0.22, 0, 0);
+      setCanonDelta('rightUpperArm', 0.05, 0, -0.36);
+      setCanonDelta('rightLowerArm', -0.22, 0, 0);
+    } else {
+      const isRun = mode === 'run';
+      const amp = THREE.MathUtils.clamp(speed01, 0.25, 1.0);
+      const freq = isRun ? 10.6 : 6.4;
+      const phase = elapsed * freq;
+      const s = Math.sin(phase);
+      const c = Math.cos(phase);
+
+      // Hip yaw twist + subtle roll + natural double-frequency vertical stride bob
+      const hipPitch = isRun ? 0.14 * amp : 0.04 * amp;
+      setCanonDelta('hips', hipPitch, s * (isRun ? 0.14 : 0.08) * amp, c * 0.03 * amp);
+      setCanonDelta('spine', hipPitch * 0.5, -s * (isRun ? 0.16 : 0.09) * amp, -c * 0.02 * amp);
+      setCanonDelta('chest', hipPitch * 0.3 + breath * 0.01, -s * 0.08 * amp, 0);
+      setCanonDelta('head', -hipPitch * 0.8, s * 0.06 * amp, 0);
+
+      // Realistic human legs: thigh swings forward/back, knee bends only backward during swing/push-off
+      const legSwing = (isRun ? 0.82 : 0.50) * amp;
+      const kneeMax = (isRun ? 1.18 : 0.62) * amp;
+      const lThigh = -s * legSwing;
+      const rThigh = s * legSwing;
+      const lKnee = Math.max(0.05, (s < 0 ? -s * 0.35 : c * 0.95 + 0.22) * kneeMax);
+      const rKnee = Math.max(0.05, (s > 0 ? s * 0.35 : -c * 0.95 + 0.22) * kneeMax);
+      setCanonDelta('leftUpperLeg', lThigh, -0.02, 0.015);
+      setCanonDelta('leftLowerLeg', lKnee, 0, 0);
+      setCanonDelta('leftFoot', -lThigh * 0.25 - lKnee * 0.38, 0, 0);
+      setCanonDelta('rightUpperLeg', rThigh, 0.02, -0.015);
+      setCanonDelta('rightLowerLeg', rKnee, 0, 0);
+      setCanonDelta('rightFoot', -rThigh * 0.25 - rKnee * 0.38, 0, 0);
+
+      // Counter-swinging arms with natural elbow flex
+      const armSwing = (isRun ? 0.78 : 0.42) * amp;
+      const baseElbow = isRun ? -1.35 : -0.35;
+      setCanonDelta('leftUpperArm', rThigh * (armSwing / legSwing), 0, 0.24);
+      setCanonDelta('leftLowerArm', baseElbow - Math.max(0, -rThigh) * 0.35, 0, 0);
+      setCanonDelta('rightUpperArm', lThigh * (armSwing / legSwing), 0, -0.24);
+      setCanonDelta('rightLowerArm', baseElbow - Math.max(0, -lThigh) * 0.35, 0, 0);
+    }
+
+    // Ground the lowest foot/ball firmly at local y = 0 so feet walk RIGHT ON the ground!
+    root.updateMatrixWorld(true);
+    _ikRootInv.copy(root.matrixWorld).invert();
+    let minFootY = Infinity;
+    const bLF = canonBones.leftToes ?? canonBones.leftFoot;
+    const bRF = canonBones.rightToes ?? canonBones.rightFoot;
+    if (bLF) {
+      bLF.getWorldPosition(_footPosL).applyMatrix4(_ikRootInv);
+      if (_footPosL.y < minFootY) minFootY = _footPosL.y;
+    }
+    if (bRF) {
+      bRF.getWorldPosition(_footPosR).applyMatrix4(_ikRootInv);
+      if (_footPosR.y < minFootY) minFootY = _footPosR.y;
+    }
+    if (Number.isFinite(minFootY)) {
+      root.position.y += 0.022 - minFootY;
+    }
+    root.updateMatrixWorld(true);
+  };
+
   // Start initial build
   void syncConfig(initialConfig);
 
   return {
     root,
     bodyMesh: body,
+    getHipsHeightM: () => lastHipsHeightM,
     isSeatVisible: () => {
       const anim = MODULAR_ANIMS.find((a) => a.id === currentConfig.animId);
       return Boolean(anim?.seatVisible);
@@ -1434,10 +1794,21 @@ export function mountModularCharacter(
     updateConfig: (cfg: ModularCharacterConfig) => {
       void syncConfig(cfg);
     },
+    setSeatedDrivePose: applySeatedDrivePose,
+    setSeatedPassengerPose: applySeatedPassengerPose,
+    setLocomotionPose: applyLocomotionPose,
+    clearExternalPose: () => {
+      externalPoseActive = false;
+    },
     update: (elapsed: number, dt: number) => {
       activeAnimTime += dt;
       if (blinkElapsed >= 0) blinkElapsed += dt;
       updateBlink(elapsed);
+
+      if (externalPoseActive) {
+        root.updateMatrixWorld(true);
+        return;
+      }
 
       const anim = MODULAR_ANIMS.find((a) => a.id === currentConfig.animId) ?? MODULAR_ANIMS[0];
       if (anim.kind === 'cc' && activeClipData) {

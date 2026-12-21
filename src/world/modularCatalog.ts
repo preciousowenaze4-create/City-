@@ -960,6 +960,16 @@ export function loadSavedModularConfig(): ModularCharacterConfig {
   }
 }
 
+type ModularConfigListener = (cfg: ModularCharacterConfig) => void;
+const modularConfigListeners = new Set<ModularConfigListener>();
+
+export function subscribeModularConfig(listener: ModularConfigListener): () => void {
+  modularConfigListeners.add(listener);
+  return () => {
+    modularConfigListeners.delete(listener);
+  };
+}
+
 export function saveModularConfig(cfg: ModularCharacterConfig): void {
   if (typeof window === 'undefined') return;
   try {
@@ -967,4 +977,11 @@ export function saveModularConfig(cfg: ModularCharacterConfig): void {
   } catch {
     // ignore storage errors
   }
+  modularConfigListeners.forEach((fn) => {
+    try {
+      fn(cfg);
+    } catch {
+      // keep other subscribers healthy
+    }
+  });
 }
