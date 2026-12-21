@@ -770,13 +770,19 @@ export class OpenWorldEngine {
   }
 
   private updateCustomDistrictVisibility(): void {
-    if (!this.customDistricts) return;
     const showGarage =
       this.garageLocked ||
       this.activeCityId === null ||
       this.activeCityId === 'garage' ||
       this.activeCityId === 'nyc';
-    this.customDistricts.root.visible = showGarage;
+    if (this.customDistricts) {
+      this.customDistricts.root.visible = showGarage;
+    }
+    this.garageSurroundings.root.visible = showGarage;
+    if (this.cities) {
+      // Avoid rendering the fallback procedural skyline simultaneously on top of a streamed standalone city
+      this.cities.root.visible = !this.openWorldState;
+    }
   }
 
   public unloadCity(): void {
@@ -2796,21 +2802,25 @@ export class OpenWorldEngine {
       finished,
     );
 
-    // Smoothly track the car from the tree-lined avenue through the turn-in, then glide into the showcase angle
+    // CPM-style Waiting Camera: hold steady at the front looking past the corner tavern/hotel
+    // down the sweeping curved road while the car approaches around the bend; smoothly glide
+    // into the final parked showcase spot only once the car gets near the camera.
     if (!this.isUserInteracting) {
       const finalView = getGarageShowcaseView(0, this.camera.aspect);
-      const trackCamX = x + 6.4 - rawS * 2.2;
-      const trackCamY = bay.y + 1.92 - rawS * 0.38;
-      const trackCamZ = z - 6.8 + rawS * 1.1;
+      const waitCamX = -193.0;
+      const waitCamY = bay.y + 2.65;
+      const waitCamZ = 172.8;
 
-      const camBlend = THREE.MathUtils.smoothstep(rawS, 0.34, 1.0);
-      const targetCamX = THREE.MathUtils.lerp(trackCamX, finalView.position.x, camBlend);
-      const targetCamY = THREE.MathUtils.lerp(trackCamY, finalView.position.y, camBlend);
-      const targetCamZ = THREE.MathUtils.lerp(trackCamZ, finalView.position.z, camBlend);
+      const camBlend = THREE.MathUtils.smoothstep(rawS, 0.56, 1.0);
+      const targetCamX = THREE.MathUtils.lerp(waitCamX, finalView.position.x, camBlend);
+      const targetCamY = THREE.MathUtils.lerp(waitCamY, finalView.position.y, camBlend);
+      const targetCamZ = THREE.MathUtils.lerp(waitCamZ, finalView.position.z, camBlend);
 
-      const targetLookX = THREE.MathUtils.lerp(x + 0.6, finalView.target.x, camBlend);
-      const targetLookY = THREE.MathUtils.lerp(bay.y + 0.96, finalView.target.y, camBlend);
-      const targetLookZ = THREE.MathUtils.lerp(z, finalView.target.z, camBlend);
+      const leadLookX = THREE.MathUtils.lerp(-222.0, x + 0.5, THREE.MathUtils.smoothstep(rawS, 0.12, 0.56));
+      const leadLookZ = THREE.MathUtils.lerp(149.0, z, THREE.MathUtils.smoothstep(rawS, 0.12, 0.56));
+      const targetLookX = THREE.MathUtils.lerp(leadLookX, finalView.target.x, camBlend);
+      const targetLookY = THREE.MathUtils.lerp(bay.y + 1.15, finalView.target.y, camBlend);
+      const targetLookZ = THREE.MathUtils.lerp(leadLookZ, finalView.target.z, camBlend);
 
       this.camera.position.set(targetCamX, targetCamY, targetCamZ);
       this.controls.target.set(targetLookX, targetLookY, targetLookZ);
@@ -3450,7 +3460,7 @@ export class OpenWorldEngine {
       const arrivalObj: CachedShowroomRig['arrival'] = {
         active: false,
         elapsed: 0,
-        duration: 4.1,
+        duration: 5.2,
         lastX: arrivalStart.x,
         lastZ: arrivalStart.z,
         lastYaw: arrivalStart.yaw,
@@ -4182,7 +4192,7 @@ export class OpenWorldEngine {
         this.isSoftwareGl,
         this.maxAnisotropy,
       );
-      this.cities.root.visible = true;
+      this.cities.root.visible = !this.openWorldState;
       this.scene.add(this.cities.root);
 
       // 2. Keep openWorldState deferred (null) until the player picks a city from START -> Single Player
@@ -4435,19 +4445,27 @@ export class OpenWorldEngine {
     this.listeners.onContextLost(true);
   };
 
-  private handleContextRestored = (): void => {
+  public resumeFromContextLoss(): boolean {
+    if (this.disposed) return false;
+    const gl = this.renderer.getContext();
+    if (!gl || gl.isContextLost()) {
+      return false;
+    }
     this.isContextLost = false;
     this.listeners.onContextLost(false);
-    if (!this.disposed) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.syncViewportDimensions(this.garageLocked);
-      this.syncAtmosphereImmediate(0.016);
-      this.renderImmediateFrame();
-      if (!this.isPageHidden && !this.frameId) {
-        this.clock.getDelta();
-        this.startLoop();
-      }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.syncViewportDimensions(this.garageLocked);
+    this.syncAtmosphereImmediate(0.016);
+    this.renderImmediateFrame();
+    if (!this.isPageHidden && !this.frameId) {
+      this.clock.getDelta();
+      this.startLoop();
     }
+    return true;
+  }
+
+  private handleContextRestored = (): void => {
+    this.resumeFromContextLoss();
   };
 
   public flyToZone(zoneId: WorldZoneId): void {
@@ -4808,14 +4826,16 @@ export class OpenWorldEngine {
 
       if (this.cities) {
         if (mode !== 'garage') {
-          this.cities.updateDynamic(
-            dt,
-            elapsed,
-            this.camera.position.x,
-            this.camera.position.z,
-            this.currentSettings.graphics.renderDistance,
-            this.currentSettings.graphics.propsDistance,
-          );
+          if (!this.openWorldState) {
+            this.cities.updateDynamic(
+              dt,
+              elapsed,
+              this.camera.position.x,
+              this.camera.position.z,
+              this.currentSettings.graphics.renderDistance,
+              this.currentSettings.graphics.propsDistance,
+            );
+          }
           this.atmosphere.update(
             this.timeOfDay,
             this.weather,

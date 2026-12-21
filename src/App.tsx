@@ -759,8 +759,12 @@ function GameApp() {
             <button
               type="button"
               onClick={() => {
-                setContextLost(false);
-                engineRef.current?.renderImmediateFrame();
+                const recovered = engineRef.current?.resumeFromContextLoss() ?? false;
+                if (recovered) {
+                  setContextLost(false);
+                } else {
+                  window.location.reload();
+                }
               }}
               className="mt-4 rounded-lg bg-red-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-red-500"
             >

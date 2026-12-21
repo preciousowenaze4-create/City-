@@ -733,10 +733,12 @@ async function parseAndBakeTemplate(
       const fullName = getHierarchicalName(mesh);
       const isGarageClutterOrDirt =
         spec.dedupeKey === 'cpm_garage' &&
-        (/garage_grime|dumpster|pallet|crate|barrel|cone|tirestack|mulch|grime|tiremarks|oil|cracks|cardboard|drum_/i.test(
+        (/garage_grime|dumpster|pallet|crate|barrel|cone|tirestack|mulch|grime|tiremarks|oil|cracks|cardboard|drum_|chainlink|wire_?fence|fence_?net|mesh_?fence/i.test(
           fullName,
         ) ||
-          /grime|mulch|tiremarks|oil|cracks|dumpster|cardboard|drum_/i.test(matNames));
+          /grime|mulch|tiremarks|oil|cracks|dumpster|cardboard|drum_|chainlink|wire_?fence|fence_?net|netting/i.test(
+            matNames,
+          ));
       const isSkyBackdrop = isSkyDomeOrBackdropName(fullName, matNames, stripSkies);
 
       for (let i = 0; i < mats.length; i++) {
