@@ -14,6 +14,8 @@ export interface WearableModelSpec {
   rotZDeg?: number;
   /** Optional regex to isolate one shoe/part from a multi-item GLB */
   meshIncludePattern?: string;
+  /** Optional regex to skip unwanted display stands / hoses inside a GLB */
+  meshExcludePattern?: string;
   /** Target real-world sizing hint multiplier (1.0 = exact anatomical match) */
   fitScale?: number;
   /** Vertical seating fraction override (category-specific) */
@@ -123,8 +125,12 @@ function cloneAndApplyMaterials(
   spec: WearableModelSpec,
 ): THREE.Material | THREE.Material[] {
   const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const meshName = mesh.name || '';
+  const isDetailTrim = /strap|buckle|zip|rivet|metal|hardware|lace|sole|tongue|trim|wire|teeth/i.test(
+    `${meshName} ${srcMats.map((m) => m?.name || '').join(' ')}`,
+  );
   const isLensMesh = /lens|verre|glass|visor|transparent/i.test(
-    `${mesh.name || ''} ${srcMats.map((m) => m?.name || '').join(' ')}`,
+    `${meshName} ${srcMats.map((m) => m?.name || '').join(' ')}`,
   );
 
   const mapped = srcMats.map((orig, idx) => {
@@ -139,16 +145,18 @@ function cloneAndApplyMaterials(
       }
       if ('roughness' in cloned) cloned.roughness = 0.08;
       if ('metalness' in cloned) cloned.metalness = 0.35;
-    } else if (!isLensMesh) {
+    } else if (!isLensMesh && !isDetailTrim) {
       const wantTint = idx === 0 ? spec.tintPrimary : (spec.tintSecondary ?? spec.tintPrimary);
       if (wantTint && cloned.color) {
-        // Blend subtle tint when mapped texture exists so surface detail remains crisp
         if (cloned.map) {
-          cloned.color.set(wantTint);
+          // Subtle blend preserves baked texture highlights, stitching, and grime contrast
+          cloned.color.lerp(new THREE.Color(wantTint), 0.72);
         } else {
           cloned.color.set(wantTint);
         }
       }
+    } else if (isDetailTrim && spec.tintSecondary && !isLensMesh && cloned.color) {
+      cloned.color.lerp(new THREE.Color(spec.tintSecondary), 0.6);
     }
 
     if ('side' in cloned && !isLensMesh) {
@@ -184,6 +192,7 @@ export function buildAlignedWearableFromGltf(
 
   const includeRe = options?.extraMeshPattern ??
     (spec.meshIncludePattern ? new RegExp(spec.meshIncludePattern, 'i') : null);
+  const excludeRe = spec.meshExcludePattern ? new RegExp(spec.meshExcludePattern, 'i') : null;
 
   const rotatedGroup = new THREE.Group();
   rotatedGroup.rotation.set(
@@ -197,10 +206,12 @@ export function buildAlignedWearableFromGltf(
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     if (isOccluderObject(mesh)) return;
-    if (includeRe && !includeRe.test(mesh.name || '')) return;
+    const nm = mesh.name || '';
+    if (includeRe && !includeRe.test(nm)) return;
+    if (excludeRe && excludeRe.test(nm)) return;
 
     const copyMesh = new THREE.Mesh(mesh.geometry, cloneAndApplyMaterials(mesh, spec));
-    copyMesh.name = mesh.name;
+    copyMesh.name = nm;
     copyMesh.castShadow = true;
     copyMesh.receiveShadow = true;
     // Bake node transform in original GLTF scene so rotation inside `rotatedGroup` is pure

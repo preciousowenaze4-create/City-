@@ -17,7 +17,7 @@ import type { WardrobeConfig } from './wardrobeCatalog';
 import { attachWardrobeRig, type AppliedWardrobeHandle } from './wardrobeRig';
 import { disposeWearableBranch, loadWearableGltfCached } from './wearableAssetLoader';
 
-export type RoomCameraFocus = 'full' | 'head' | 'shoes';
+export type RoomCameraFocus = 'full' | 'head' | 'shoes' | 'bag';
 
 export interface DressingRoomStatus {
   avatarId: string;
@@ -303,14 +303,14 @@ export function mountCharacterRoomScene(
   artCanvas.position.set(-0.32, 2.38, -2.12);
   scene.add(artCanvas);
 
-  // Standing Floor Mirror behind character
+  // Standing Floor Mirror behind character (soft satin glass prevents harsh blown-out glare)
   const mirrorGroup = new THREE.Group();
   mirrorGroup.position.set(0.32, 0.88, -1.92);
-  mirrorGroup.rotation.y = -0.06;
+  mirrorGroup.rotation.y = -0.18;
   const mirrorFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 1.72, 0.05)), darkTrimMat);
   const mirrorGlass = new THREE.Mesh(
     track(new THREE.PlaneGeometry(0.60, 1.62)),
-    track(new THREE.MeshStandardMaterial({ color: '#eef1f6', roughness: 0.06, metalness: 0.78 })),
+    track(new THREE.MeshStandardMaterial({ color: '#8f98a6', roughness: 0.36, metalness: 0.35 })),
   );
   mirrorGlass.position.z = 0.028;
   mirrorGroup.add(mirrorFrame, mirrorGlass);
@@ -576,8 +576,14 @@ export function mountCharacterRoomScene(
     const wideShift = aspect < 1.3 ? 0.0 : 0.14;
     if (focusMode === 'head') {
       return {
-        pos: new THREE.Vector3(-0.02 + wideShift, 1.56, 1.85),
-        look: new THREE.Vector3(-0.14 + wideShift * 0.4, 1.48, 0.04),
+        pos: new THREE.Vector3(0.02 + wideShift, 1.54, aspect < 1.1 ? 2.4 : 2.15),
+        look: new THREE.Vector3(-0.10 + wideShift * 0.4, 1.46, 0.04),
+      };
+    }
+    if (focusMode === 'bag') {
+      return {
+        pos: new THREE.Vector3(0.08 + wideShift, 1.34, aspect < 1.1 ? 2.8 : 2.55),
+        look: new THREE.Vector3(-0.08 + wideShift * 0.35, 1.12, 0.04),
       };
     }
     if (focusMode === 'shoes') {
@@ -587,8 +593,8 @@ export function mountCharacterRoomScene(
       };
     }
     return {
-      pos: new THREE.Vector3(0.08 + wideShift, 1.38, aspect < 1.1 ? 4.1 : 3.45),
-      look: new THREE.Vector3(-0.08 + wideShift * 0.35, 0.94, -0.15),
+      pos: new THREE.Vector3(0.08 + wideShift, 1.34, aspect < 1.1 ? 4.25 : 3.65),
+      look: new THREE.Vector3(-0.06 + wideShift * 0.35, 0.92, -0.10),
     };
   };
 
@@ -699,6 +705,11 @@ export function mountCharacterRoomScene(
       needsStaticRender = true;
     },
     setCameraFocus: (focus) => {
+      if (focus === 'bag' && focusMode !== 'bag') {
+        targetYaw = Math.PI - 0.34;
+      } else if (focus !== 'bag' && focusMode === 'bag') {
+        targetYaw = DEFAULT_YAW;
+      }
       focusMode = focus;
       needsStaticRender = true;
     },

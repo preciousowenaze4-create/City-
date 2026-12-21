@@ -43,11 +43,11 @@ import {
   ANIMATION_CATALOG,
   BODY_BUILD_ITEMS,
   HAIR_COLOR_SWATCHES,
-  OUTFIT_PACKS,
-  PED_HEAD_CATALOG,
   SKIN_TONE_PRESETS,
-  WARDROBE_CATALOG,
-  getTotalWardrobeItemCount,
+  getHeadsForGender,
+  getOutfitPacksForGender,
+  getWardrobeItemsForGender,
+  sanitizeWardrobeForGender,
   type AnimationCatalogItem,
   type AnimationCategory,
   type AppearanceCategory,
@@ -103,7 +103,7 @@ const WARDROBE_RAILS: ReadonlyArray<{
   { id: 'masks', label: 'Masks & Chains', focus: 'head', icon: VenetianMask },
   { id: 'shirts', label: 'Tops & Jackets', focus: 'full', icon: Shirt },
   { id: 'gloves', label: 'Gloves & Watches', focus: 'full', icon: Hand },
-  { id: 'bags', label: 'Bags & Gear', focus: 'full', icon: Backpack },
+  { id: 'bags', label: 'Bags & Gear', focus: 'bag', icon: Backpack },
   { id: 'pants', label: 'Pants & Knickers', focus: 'full', icon: ({ className }) => (
     <svg viewBox="0 0 24 24" className={className} fill="currentColor">
       <path d="M6 3h12l1 18h-4.5L12 10.5 9.5 21H5L6 3z" />
@@ -206,7 +206,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
   const anyBusy = busy || googleBusy || authLoadingText !== null;
   const isSignedIn = Boolean(authSession.userId);
-  const totalCatalogCount = useMemo(() => getTotalWardrobeItemCount(), []);
 
   useEffect(() => {
     setMode(initialMode);
@@ -341,6 +340,12 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
       dir === 1 ? (currentGender === 'm' ? 'f' : 'm') : currentGender === 'f' ? 'm' : 'f';
     const pool = targetGender === 'f' ? roomStatus.femalePool : roomStatus.malePool;
     if (pool.length === 0) return;
+    // Automatically clear any mismatched gender head/clothing when switching Male <-> Female
+    const sanitizePatch = sanitizeWardrobeForGender(wardrobe, targetGender);
+    if (Object.keys(sanitizePatch).length > 0) {
+      roomRef.current?.setHoverWardrobe(null);
+      setDriverWardrobe(sanitizePatch);
+    }
     setDriverProfile({ avatarId: pool[0] });
   };
 
@@ -445,7 +450,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   const normQ = searchQuery.trim().toLowerCase();
 
   const filteredWardrobeItems = useMemo(() => {
-    const list = WARDROBE_CATALOG[wardrobeCat];
+    const list = getWardrobeItemsForGender(wardrobeCat, currentGender);
     if (!normQ) return list;
     return list.filter(
       (it) =>
@@ -453,17 +458,23 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
         it.label.toLowerCase().includes(normQ) ||
         it.style.toLowerCase().includes(normQ),
     );
-  }, [wardrobeCat, normQ]);
+  }, [wardrobeCat, currentGender, normQ]);
 
   const filteredHeads = useMemo(() => {
-    if (!normQ) return PED_HEAD_CATALOG;
-    return PED_HEAD_CATALOG.filter(
+    const list = getHeadsForGender(currentGender);
+    if (!normQ) return list;
+    return list.filter(
       (h) =>
         h.avatarId === '__match__' ||
         h.label.toLowerCase().includes(normQ) ||
         h.badge.toLowerCase().includes(normQ),
     );
-  }, [normQ]);
+  }, [currentGender, normQ]);
+
+  const filteredPacks = useMemo(
+    () => getOutfitPacksForGender(currentGender),
+    [currentGender],
+  );
 
   const filteredAnims = useMemo(
     () =>
@@ -657,7 +668,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                 onClick={() => setEditingName(true)}
                 className="pointer-events-auto border border-white/20 bg-black/50 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/90 hover:border-[#f5d90a]"
               >
-                {nameDraft} · {totalCatalogCount} Real Items
+                {nameDraft}
               </button>
             )}
 
@@ -851,13 +862,13 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                     {appearanceCat === 'head' && (
                       <div className="grid grid-cols-3 gap-1">
                         {filteredHeads.map((h) => {
-                          const active = wardrobe.headId === (h.avatarId === '__match__' ? '__match__' : h.avatarId);
                           const val = h.avatarId === '__match__' ? '__match__' : h.avatarId;
+                          const active = wardrobe.headId === val;
                           return (
                             <button
                               key={h.id}
                               type="button"
-                              onClick={() => patchWardrobe({ headId: val })}
+                              onClick={() => patchWardrobe({ headId: active && val !== '__match__' ? '__match__' : val })}
                               className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
                                 active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
                               }`}
@@ -865,8 +876,12 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                               <div className="flex h-12 items-center justify-center">
                                 <HeadThumb item={h} />
                               </div>
-                              <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
-                                {h.avatarId === '__match__' ? 'ORIG HEAD' : h.badge}
+                              <div
+                                className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
+                                  active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/70 text-white/90'
+                                }`}
+                              >
+                                {h.avatarId === '__match__' ? 'ORIG HEAD' : (active ? 'TAP OFF' : h.badge)}
                               </div>
                             </button>
                           );
@@ -896,7 +911,10 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                               <button
                                 key={sw.id}
                                 type="button"
-                                onClick={() => patchWardrobe({ hairStyleId: 'custom', hairColor: sw.hex })}
+                                onClick={() => patchWardrobe({
+                                  hairStyleId: active ? '__original__' : 'custom',
+                                  hairColor: sw.hex,
+                                })}
                                 className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
                                   active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
                                 }`}
@@ -925,7 +943,9 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                             <button
                               key={sk.id}
                               type="button"
-                              onClick={() => patchWardrobe({ skinToneId: sk.id })}
+                              onClick={() => patchWardrobe({
+                                skinToneId: active && sk.id !== '__original__' ? '__original__' : sk.id,
+                              })}
                               className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
                                 active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
                               }`}
@@ -950,7 +970,9 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                             <button
                               key={bb.id}
                               type="button"
-                              onClick={() => patchWardrobe({ bodyBuildId: bb.id })}
+                              onClick={() => patchWardrobe({
+                                bodyBuildId: active && bb.id !== 'standard' ? 'standard' : bb.id,
+                              })}
                               className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
                                 active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
                               }`}
@@ -979,15 +1001,27 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => patchWardrobe({ [field]: item.id })}
+                          onClick={() =>
+                            patchWardrobe({
+                              [field]: active && item.id !== 'none' ? 'none' : item.id,
+                            })
+                          }
                           onMouseEnter={() =>
                             roomRef.current?.setHoverWardrobe({ [field]: item.id })
                           }
                           onMouseLeave={() => roomRef.current?.setHoverWardrobe(null)}
-                          className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
+                          className={`relative flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
                             active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
                           }`}
                         >
+                          {active && item.id !== 'none' && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute right-0.5 top-0.5 flex h-3.5 w-3.5 items-center justify-center bg-[#f5d90a] text-[#0c0c0e]"
+                            >
+                              <X className="h-2.5 w-2.5 stroke-[3]" />
+                            </span>
+                          )}
                           <div className="flex h-12 items-center justify-center">
                             <WardrobeItemThumb item={item} />
                           </div>
@@ -996,7 +1030,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                               active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/72 text-white/90'
                             }`}
                           >
-                            {active ? 'EQUIPPED' : item.shortLabel}
+                            {active && item.id !== 'none' ? 'REMOVE' : item.shortLabel}
                           </div>
                         </button>
                       );
@@ -1042,7 +1076,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                 {/* PACKS TAB */}
                 {sectionTab === 'packs' && (
                   <div className="grid grid-cols-2 gap-1.5">
-                    {OUTFIT_PACKS.map((pk) => (
+                    {filteredPacks.map((pk) => (
                       <button
                         key={pk.id}
                         type="button"

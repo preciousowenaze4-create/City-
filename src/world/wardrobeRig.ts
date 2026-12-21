@@ -232,7 +232,8 @@ export function measureAndTagPedGeometry(
       headMaxZ = Math.max(headMaxZ, z);
     }
 
-    if (getBoneWeight(i, isTorsoBone) > 0.55 && Math.abs(x) < 0.26) {
+    // Measure torso strictly in the spine/ribcage band so hanging hair/ponytails never push chestBackZ backward
+    if (getBoneWeight(i, isTorsoBone) > 0.65 && Math.abs(x) < 0.24 && y < headBoneY - 0.14) {
       torsoMinX = Math.min(torsoMinX, x);
       torsoMaxX = Math.max(torsoMaxX, x);
       torsoMinZ = Math.min(torsoMinZ, z);
@@ -351,8 +352,8 @@ export function measureAndTagPedGeometry(
     kneeY,
     ankleY,
     chestHalfW: Math.max(0.14, (torsoMaxX - torsoMinX) * 0.5),
-    chestFrontZ: torsoMinZ,
-    chestBackZ: torsoMaxZ,
+    chestFrontZ: Math.max(-0.16, torsoMinZ),
+    chestBackZ: Math.min(0.145, Math.max(0.08, torsoMaxZ)),
     footLen: Math.max(0.22, lfMaxZ - lfMinZ),
     footWidth: Math.max(0.095, lfMaxX - lfMinX),
     lFootBox: {
@@ -472,6 +473,9 @@ interface PedShaderUniforms {
   uPantsCutY: { value: number };
   uPantsActive: { value: number };
   uShoeHidden: { value: number };
+  uHatTuck: { value: number };
+  uSkullCenter: { value: THREE.Vector3 };
+  uEyeY: { value: number };
   uGloveColor: { value: THREE.Color };
   uGloveActive: { value: number };
   uHeadClipMode: { value: number };
@@ -497,6 +501,9 @@ function createUniformSet(): PedShaderUniforms {
     uPantsCutY: { value: 0 },
     uPantsActive: { value: 0 },
     uShoeHidden: { value: 0 },
+    uHatTuck: { value: 0 },
+    uSkullCenter: { value: new THREE.Vector3(0, 1.62, 0.04) },
+    uEyeY: { value: 1.59 },
     uGloveColor: { value: new THREE.Color('#181a1f') },
     uGloveActive: { value: 0 },
     uHeadClipMode: { value: 0 },
@@ -526,7 +533,7 @@ export function createCustomizedPedMaterial(
   mat.name = `${baseMat.name || 'ped'}_wardrobe_${cacheSuffix}`;
   const uniforms = createUniformSet();
   (mat.userData as { pedUniforms?: PedShaderUniforms }).pedUniforms = uniforms;
-  mat.customProgramCacheKey = () => 'ped_wardrobe_shader_v2';
+  mat.customProgramCacheKey = () => 'ped_wardrobe_shader_v3';
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -540,7 +547,10 @@ export function createCustomizedPedMaterial(
         varying vec4 vPedMask0;
         varying vec4 vPedMask1;
         varying vec4 vPedMeta;
-        uniform float uShoeHidden;`,
+        uniform float uShoeHidden;
+        uniform float uHatTuck;
+        uniform vec3 uSkullCenter;
+        uniform float uEyeY;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -552,6 +562,30 @@ export function createCustomizedPedMaterial(
           // Tuck painted model shoes cleanly inside 3D sneaker meshes to eliminate toe/heel poke-through
           vec3 footCore = vec3(sign(aPedMeta.x) * 0.132, 0.055, -0.025);
           transformed = mix(transformed, footCore, 0.42);
+        }
+        if (uHatTuck > 0.5 && aPedMeta.w > 0.5) {
+          if (uHatTuck < 1.5) {
+            // Full/open/flight/tactical helmet: smoothly tuck upper skull & rear hair volume inside shell
+            float aboveBrow = smoothstep(uEyeY - 0.004, uEyeY + 0.048, aPedMeta.z > -0.02 ? aPedMeta.z + uEyeY + 0.03 : transformed.y);
+            float crownH = smoothstep(uEyeY + 0.004, uEyeY + 0.052, transformed.y);
+            float rearHair = smoothstep(0.055, 0.115, transformed.z - uSkullCenter.z) * smoothstep(uEyeY - 0.095, uEyeY - 0.015, transformed.y);
+            float tuck = max(crownH * 0.85, rearHair * 0.72) * (1.0 - aPedMask0.w * 0.95);
+            vec3 core = vec3(uSkullCenter.x, uEyeY + 0.038, uSkullCenter.z - 0.012);
+            transformed = mix(transformed, core, clamp(tuck * 0.42, 0.0, 0.42));
+            // Pull far-back buns/ponytails straight inside helmet dome
+            if (transformed.z > uSkullCenter.z + 0.088 && transformed.y > uEyeY - 0.04) {
+              transformed.z = mix(transformed.z, uSkullCenter.z + 0.072, 0.85);
+            }
+          } else if (uHatTuck < 2.5) {
+            // Caps, fedoras, straw hats: gently tuck tall crown hair/buns so nothing pokes through top
+            float topTuck = smoothstep(uEyeY + 0.058, uEyeY + 0.112, transformed.y);
+            vec3 topCore = vec3(uSkullCenter.x, uEyeY + 0.068, uSkullCenter.z - 0.008);
+            transformed = mix(transformed, topCore, topTuck * 0.36);
+          } else {
+            // Full-face mask: slight front nose/cheek recess so zero skin pokes through mask surface
+            float faceMaskBand = smoothstep(0.01, -0.05, transformed.z - uSkullCenter.z) * smoothstep(uEyeY - 0.11, uEyeY - 0.06, transformed.y) * (1.0 - smoothstep(uEyeY + 0.06, uEyeY + 0.11, transformed.y));
+            transformed.z = mix(transformed.z, uSkullCenter.z - 0.05, faceMaskBand * 0.25);
+          }
         }`,
       );
 
@@ -598,8 +632,9 @@ export function createCustomizedPedMaterial(
         float isSkinTexel = max(vPedMask0.x * (1.0 - isEyeDetail), vPedMask0.y * isWarmSkinHue);
 
         if (uHairActive > 0.5 && vPedMask0.z > 0.25) {
+          float hairProtect = 1.0 - smoothstep(0.08, 0.18, diffuseColor.r - diffuseColor.b) * step(0.32, texLuma) * step(vPedMeta.y, 0.90) * step(-0.04, -vPedMeta.z);
           float hShade = clamp(texLuma * 1.45 + 0.25, 0.25, 1.35);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uHairColor * hShade, vPedMask0.z);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uHairColor * hShade, vPedMask0.z * hairProtect);
         }
 
         if (uSkinActive > 0.5 && isSkinTexel > 0.2) {
@@ -731,22 +766,23 @@ export function computeWearablePlacement(
   }
 
   if (category === 'hats') {
-    let targetW = anchors.skullWidth * 1.18 * fit;
+    let targetW = anchors.skullWidth * 1.24 * fit;
     if (item.style === 'full_helmet') {
+      targetW = anchors.skullWidth * 1.44 * fit;
+    } else if (item.style === 'flight_helmet') {
       targetW = anchors.skullWidth * 1.38 * fit;
-    } else if (item.style === 'open_helmet' || item.style === 'tactical_helmet' || item.style === 'flight_helmet') {
-      targetW = anchors.skullWidth * 1.24 * fit;
+    } else if (item.style === 'open_helmet' || item.style === 'tactical_helmet') {
+      targetW = anchors.skullWidth * 1.36 * fit;
     } else if (item.style === 'fedora' || item.style === 'straw') {
-      // Wide-brim silhouette spans ~1.85x skull width so the inner crown hugs the head natively
-      targetW = anchors.skullWidth * 1.85 * fit;
+      targetW = anchors.skullWidth * 1.94 * fit;
     } else if (item.style === 'crown') {
-      targetW = anchors.skullWidth * 0.92 * fit;
+      targetW = anchors.skullWidth * 0.94 * fit;
     }
 
     const s = targetW / safeW;
     scale.setScalar(s);
     const scaledH = safeH * s;
-    const sinkFrac = spec?.seatBiasY ?? 0.3;
+    const sinkFrac = spec?.seatBiasY ?? 0.34;
     const targetTopY = anchors.crownY + scaledH * (1 - sinkFrac);
     pos.set(
       anchors.skullCenterX - center.x * s,
@@ -757,10 +793,35 @@ export function computeWearablePlacement(
   }
 
   if (category === 'masks') {
+    if (item.style === 'necklace') {
+      // Collarbone necklace mounted on torsoMount
+      const targetW = anchors.chestHalfW * 1.06 * fit;
+      const s = targetW / safeW;
+      scale.setScalar(s);
+      const targetTopY = anchors.neckY - 0.008;
+      pos.set(
+        -center.x * s,
+        targetTopY - bounds.max.y * s,
+        anchors.chestFrontZ * 0.42 - center.z * s - 0.012,
+      );
+      return { position: pos, quaternion: quat, scale };
+    }
+    if (item.style === 'face_mask') {
+      // Sculpted full-face mask aligned snugly over nose, cheeks, and eyes
+      const s = (anchors.skullWidth * 1.16 * fit) / safeW;
+      scale.setScalar(s);
+      const frontTargetZ = anchors.noseTipZ - 0.022;
+      pos.set(
+        anchors.skullCenterX - center.x * s,
+        anchors.eyeY - 0.026 - center.y * s,
+        frontTargetZ - bounds.min.z * s,
+      );
+      return { position: pos, quaternion: quat, scale };
+    }
     // Over-ear studio headphones hugging crown + ears cleanly
-    const s = (anchors.skullWidth * 1.18 * fit) / safeW;
+    const s = (anchors.skullWidth * 1.24 * fit) / safeW;
     scale.setScalar(s);
-    const targetTopY = anchors.crownY + 0.022;
+    const targetTopY = anchors.crownY + 0.026;
     pos.set(
       anchors.skullCenterX - center.x * s,
       targetTopY - bounds.max.y * s,
@@ -770,19 +831,21 @@ export function computeWearablePlacement(
   }
 
   if (category === 'bags') {
-    // True ergonomic school backpack / daypack (~27-30cm wide) sitting flush on upper back
-    const targetW = anchors.chestHalfW * 1.54 * fit;
+    // True ergonomic school backpack / daypack (~29-33cm wide × 42-46cm tall) hugging spine closely
+    const targetW = (item.style === 'duffel' ? anchors.chestHalfW * 2.05 : anchors.chestHalfW * 1.62) * fit;
     const sW = targetW / safeW;
-    const maxPackH = Math.max(0.28, (anchors.torsoTopY - anchors.waistY) * 1.05);
+    const maxPackH = Math.max(0.38, (anchors.torsoTopY - anchors.waistY) * 0.94);
     const s = Math.min(sW, maxPackH / safeH);
     scale.setScalar(s);
 
-    const targetTopY = anchors.torsoTopY - 0.025;
-    const targetStrapFrontZ = anchors.chestBackZ - 0.018;
+    const targetTopY = anchors.torsoTopY - (item.style === 'satchel' ? 0.14 : 0.015);
+    // School packs include shoulder straps in front (-Z), so seat deeper so straps wrap torso cleanly
+    const tuckIn = item.style === 'school_bag' ? 0.115 : (item.style === 'jetpack' ? 0.032 : 0.048);
+    const targetFrontZ = anchors.chestBackZ - tuckIn;
     pos.set(
       -center.x * s,
       targetTopY - bounds.max.y * s,
-      targetStrapFrontZ - bounds.min.z * s,
+      targetFrontZ - bounds.min.z * s,
     );
     return { position: pos, quaternion: quat, scale };
   }
@@ -975,6 +1038,22 @@ export function attachWardrobeRig(
     const shoes = getWardrobeItem('shoes', cfg.shoesId);
     targetU.uShoeHidden.value = shoes.id !== 'none' && Boolean(shoes.model) ? 1 : 0;
 
+    const hat = getWardrobeItem('hats', cfg.hatId);
+    const mask = getWardrobeItem('masks', cfg.maskId);
+    let hatTuckMode = 0;
+    if (hat.id !== 'none' && hat.model) {
+      if (['full_helmet', 'open_helmet', 'tactical_helmet', 'flight_helmet'].includes(hat.style)) {
+        hatTuckMode = 1;
+      } else if (['fedora', 'straw', 'cap'].includes(hat.style)) {
+        hatTuckMode = 2;
+      }
+    } else if (mask.id !== 'none' && mask.style === 'face_mask') {
+      hatTuckMode = 3;
+    }
+    targetU.uHatTuck.value = hatTuckMode;
+    targetU.uSkullCenter.value.set(anchors.skullCenterX, anchors.eyeY + 0.04, anchors.skullCenterZ);
+    targetU.uEyeY.value = anchors.eyeY;
+
     const gloves = getWardrobeItem('gloves', cfg.glovesId);
     targetU.uGloveActive.value = gloves.id !== 'none' && !gloves.model ? 1 : 0;
     targetU.uGloveColor.value.set(gloves.primaryColor);
@@ -1034,8 +1113,9 @@ export function attachWardrobeRig(
         const headAnchors = measureAndTagPedGeometry(headMesh, headMeta.g);
 
         const dy = anchors.headPivotY - headAnchors.headPivotY;
-        if (Math.abs(dy) > 0.002) {
-          clonedGeom.translate(0, dy, 0);
+        const dz = anchors.skullCenterZ - headAnchors.skullCenterZ;
+        if (Math.abs(dy) > 0.002 || Math.abs(dz) > 0.002) {
+          clonedGeom.translate(0, dy, dz * 0.65);
         }
 
         headMesh.bind(lod0Mesh.skeleton, lod0Mesh.bindMatrix);
@@ -1071,7 +1151,8 @@ export function attachWardrobeRig(
     syncWearableSlot('glasses', headMount, 'glasses', glasses, glasses.model);
 
     const mask = getWardrobeItem('masks', cfg.maskId);
-    syncWearableSlot('mask', headMount, 'masks', mask, mask.model);
+    const maskMount = mask.style === 'necklace' ? torsoMount : headMount;
+    syncWearableSlot('mask', maskMount, 'masks', mask, mask.model);
 
     const bag = getWardrobeItem('bags', cfg.bagId);
     syncWearableSlot('bag', torsoMount, 'bags', bag, bag.model);
