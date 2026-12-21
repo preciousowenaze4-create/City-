@@ -1,39 +1,21 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
-import {
-  applyPedLod0AndMaterial,
-  createPedAnimator,
-  getLoadedPedClipsImmediate,
-  loadPedClipsBinary,
-  loadPedGltfCached,
-  loadPedIndex,
-  loadPedMaterialCached,
-  type PedAnimState,
-  type PedAnimator,
-  type PedGender,
-} from './pedAssetLibrary';
-import type { WardrobeConfig } from './wardrobeCatalog';
-import { attachWardrobeRig, type AppliedWardrobeHandle } from './wardrobeRig';
-import { disposeWearableBranch, loadWearableGltfCached } from './wearableAssetLoader';
+import { loadModularBaseBundle } from './modularCharacterLoader';
+import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
+import type { ModularCharacterConfig } from './modularCatalog';
 
-export type RoomCameraFocus = 'full' | 'head' | 'shoes' | 'bag';
+export type RoomCameraFocus = 'full' | 'head' | 'shoes' | 'bag' | 'sit';
 
 export interface DressingRoomStatus {
-  avatarId: string;
-  gender: PedGender;
-  malePool: string[];
-  femalePool: string[];
-  usingBinaryClips: boolean;
   loading: boolean;
+  loadProgress: number;
+  loadStage: string;
+  garmentBusy: boolean;
   error: string | null;
 }
 
 export interface CharacterRoomHandle {
-  setAvatarId: (avatarId: string) => void;
-  setWardrobe: (cfg: WardrobeConfig) => void;
-  setHoverWardrobe: (patch: Partial<WardrobeConfig> | null) => void;
-  setPreviewAnimation: (clipBase: string, mode: PedAnimState) => void;
+  setConfig: (cfg: ModularCharacterConfig) => void;
   setCameraFocus: (focus: RoomCameraFocus) => void;
   setDimmed: (dimmed: boolean) => void;
   addDragYaw: (deltaRad: number) => void;
@@ -43,7 +25,7 @@ export interface CharacterRoomHandle {
 }
 
 export interface CharacterRoomOptions {
-  initialWardrobe: WardrobeConfig;
+  initialConfig: ModularCharacterConfig;
   onStatusChange?: (status: DressingRoomStatus) => void;
 }
 
@@ -120,7 +102,6 @@ function createWoodPlankTexture(repeatX = 2.5, repeatY = 1): THREE.CanvasTexture
       ctx.fillRect(i * pw + 1, 0, pw - 2, h);
       ctx.fillStyle = 'rgba(55, 28, 10, 0.22)';
       ctx.fillRect(i * pw, 0, 2, h);
-      // Subtle grain streaks
       for (let s = 0; s < 14; s++) {
         ctx.fillStyle = s % 2 === 0 ? 'rgba(65,30,8,0.08)' : 'rgba(255,215,165,0.05)';
         ctx.fillRect(i * pw + 3 + ((s * 9) % (pw - 6)), (s * 41) % h, 2, 70 + (s % 4) * 35);
@@ -175,7 +156,7 @@ function createCosmicWallArtTexture(): THREE.CanvasTexture {
     for (let i = 0; i < 120; i++) {
       const sx = (i * 97) % w;
       const sy = (i * 53) % h;
-      const sr = (i % 3 === 0) ? 1.8 : 0.9;
+      const sr = i % 3 === 0 ? 1.8 : 0.9;
       ctx.beginPath();
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
       ctx.fill();
@@ -190,7 +171,7 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   c.height = size;
   const ctx = c.getContext('2d')!;
   const g = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(12, 8, 6, 0.56)');
+  g.addColorStop(0, 'rgba(12, 8, 6, 0.54)');
   g.addColorStop(0.55, 'rgba(12, 8, 6, 0.22)');
   g.addColorStop(1, 'rgba(12, 8, 6, 0)');
   ctx.fillStyle = g;
@@ -200,9 +181,88 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Dark charcoal leather & walnut mid-century armchair matching CPM reference IMG_6480/6483 */
+function buildStudioLoungeChair(
+  track: <T extends { dispose: () => void }>(item: T) => T,
+  useShadows: boolean,
+): THREE.Group {
+  const g = new THREE.Group();
+  const leatherMat = track(
+    new THREE.MeshStandardMaterial({ color: '#24252a', roughness: 0.72, metalness: 0.06 }),
+  );
+  const woodMat = track(
+    new THREE.MeshStandardMaterial({ color: '#3b281c', roughness: 0.62, metalness: 0.04 }),
+  );
+
+  // Seat cushion (angled slightly back)
+  const seat = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.11, 0.56)), leatherMat);
+  seat.position.set(0, 0.38, 0.02);
+  seat.rotation.x = -0.09;
+  seat.castShadow = useShadows;
+  seat.receiveShadow = useShadows;
+  g.add(seat);
+
+  // Backrest cushion
+  const back = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.44, 0.11)), leatherMat);
+  back.position.set(0, 0.62, -0.22);
+  back.rotation.x = -0.24;
+  back.castShadow = useShadows;
+  back.receiveShadow = useShadows;
+  g.add(back);
+
+  // Wooden armrests & angled legs
+  for (const sx of [-0.33, 0.33]) {
+    const arm = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.04, 0.58)), woodMat);
+    arm.position.set(sx, 0.56, 0.0);
+    arm.castShadow = useShadows;
+    g.add(arm);
+
+    const fLeg = new THREE.Mesh(track(new THREE.BoxGeometry(0.045, 0.56, 0.045)), woodMat);
+    fLeg.position.set(sx, 0.28, 0.24);
+    fLeg.rotation.x = -0.08;
+    fLeg.castShadow = useShadows;
+    g.add(fLeg);
+
+    const bLeg = new THREE.Mesh(track(new THREE.BoxGeometry(0.045, 0.56, 0.045)), woodMat);
+    bLeg.position.set(sx, 0.28, -0.24);
+    bLeg.rotation.x = 0.16;
+    bLeg.castShadow = useShadows;
+    g.add(bLeg);
+  }
+  return g;
+}
+
+/** Minimalist padded stool revealed automatically when previewing Sit poses */
+function buildStudioSeatStool(
+  track: <T extends { dispose: () => void }>(item: T) => T,
+  useShadows: boolean,
+): THREE.Group {
+  const g = new THREE.Group();
+  const cushionMat = track(
+    new THREE.MeshStandardMaterial({ color: '#26272c', roughness: 0.72, metalness: 0.06 }),
+  );
+  const legMat = track(
+    new THREE.MeshStandardMaterial({ color: '#231b16', roughness: 0.55, metalness: 0.28 }),
+  );
+  const seat = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.07, 0.42)), cushionMat);
+  seat.position.set(0, 0.375, -0.03);
+  seat.castShadow = useShadows;
+  seat.receiveShadow = useShadows;
+  g.add(seat);
+
+  for (const sx of [-0.18, 0.18]) {
+    for (const sz of [-0.18, 0.12]) {
+      const leg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.018, 0.014, 0.35, 10)), legMat);
+      leg.position.set(sx, 0.175, sz);
+      leg.castShadow = useShadows;
+      g.add(leg);
+    }
+  }
+  return g;
+}
+
 export function mountCharacterRoomScene(
   container: HTMLElement,
-  initialAvatarId: string,
   options: CharacterRoomOptions,
 ): CharacterRoomHandle {
   const isSoftwareGl = detectSoftwareGl();
@@ -245,7 +305,7 @@ export function mountCharacterRoomScene(
   };
 
   // -------------------------------------------------------------------------
-  // CPM Brick + Warm Wood Dressing Room Architecture (matching IMG_6476–6483)
+  // Warm Brick + Wood-Panel Dressing Room (matching CPM IMG_6476–6483)
   // -------------------------------------------------------------------------
   const parquetTex = track(createParquetFloorTexture());
   const brickTex = track(createBrickTexture());
@@ -265,13 +325,11 @@ export function mountCharacterRoomScene(
   const darkTrimMat = track(new THREE.MeshStandardMaterial({ color: '#1b1613', roughness: 0.55, metalness: 0.18 }));
   const steelMat = track(new THREE.MeshStandardMaterial({ color: '#b8bec7', roughness: 0.25, metalness: 0.85 }));
 
-  // Brick back wall
   const backBrickWall = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 3.8, 0.16)), brickMat);
   backBrickWall.position.set(-0.22, 1.9, -2.25);
   backBrickWall.receiveShadow = useShadows;
   scene.add(backBrickWall);
 
-  // Left & Right warm wood walls angled slightly inward toward the brick bay
   const leftWoodWall = new THREE.Mesh(track(new THREE.BoxGeometry(3.6, 3.8, 0.14)), woodMat);
   leftWoodWall.position.set(-3.15, 1.9, -0.95);
   leftWoodWall.rotation.y = Math.PI * 0.29;
@@ -284,10 +342,10 @@ export function mountCharacterRoomScene(
   rightWoodWall.receiveShadow = useShadows;
   scene.add(rightWoodWall);
 
-  // Warm vertical LED corner glow strips at left/right brick-to-wood seams
-  const ledMat = track(new THREE.MeshBasicMaterial({ color: '#fff3d6' }));
+  // Subtle warm corner LED strips
+  const ledMat = track(new THREE.MeshBasicMaterial({ color: '#ffecd0' }));
   for (const xPos of [-1.86, 1.42]) {
-    const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 3.6, 0.055)), ledMat);
+    const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.048, 3.6, 0.048)), ledMat);
     strip.position.set(xPos, 1.8, -2.16);
     scene.add(strip);
   }
@@ -298,25 +356,25 @@ export function mountCharacterRoomScene(
   scene.add(artFrame);
   const artCanvas = new THREE.Mesh(
     track(new THREE.PlaneGeometry(1.68, 0.76)),
-    track(new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.4, emissive: '#2d1510', emissiveIntensity: 0.45 })),
+    track(new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.4, emissive: '#2d1510', emissiveIntensity: 0.42 })),
   );
   artCanvas.position.set(-0.32, 2.38, -2.12);
   scene.add(artCanvas);
 
-  // Standing Floor Mirror behind character (soft satin glass prevents harsh blown-out glare)
+  // Soft freestanding mirror (no harsh white glare)
   const mirrorGroup = new THREE.Group();
   mirrorGroup.position.set(0.32, 0.88, -1.92);
   mirrorGroup.rotation.y = -0.18;
   const mirrorFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 1.72, 0.05)), darkTrimMat);
   const mirrorGlass = new THREE.Mesh(
     track(new THREE.PlaneGeometry(0.60, 1.62)),
-    track(new THREE.MeshStandardMaterial({ color: '#8f98a6', roughness: 0.36, metalness: 0.35 })),
+    track(new THREE.MeshStandardMaterial({ color: '#7a8391', roughness: 0.42, metalness: 0.32 })),
   );
   mirrorGlass.position.z = 0.028;
   mirrorGroup.add(mirrorFrame, mirrorGlass);
   scene.add(mirrorGroup);
 
-  // Left floating wood shelves + books
+  // Floating wood shelves + books on left wall
   for (const sy of [1.22, 1.64]) {
     const shelf = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 0.04, 0.24)), darkTrimMat);
     shelf.position.set(-2.55, sy, -0.58);
@@ -331,28 +389,13 @@ export function mountCharacterRoomScene(
     scene.add(book);
   }
 
-  // Left foreground real 3D lounge armchair prop
-  const chairGroup = new THREE.Group();
-  chairGroup.position.set(-2.22, 0, 0.42);
-  chairGroup.rotation.y = 0.72;
-  scene.add(chairGroup);
-  void loadWearableGltfCached('https://polyfork.dev/cdn/lounge-armchair-5a72ca.glb')
-    .then((gltf) => {
-      if (disposed) return;
-      const arm = gltf.scene.clone(true);
-      arm.scale.setScalar(1.08);
-      arm.traverse((obj) => {
-        const m = obj as THREE.Mesh;
-        if (m.isMesh) {
-          m.castShadow = useShadows;
-          m.receiveShadow = useShadows;
-        }
-      });
-      chairGroup.add(arm);
-    })
-    .catch(() => {});
+  // Dark charcoal & walnut lounge chair in bottom-left (replaces blown-out white/yellow GLB!)
+  const chair = buildStudioLoungeChair(track, useShadows);
+  chair.position.set(-2.05, 0, 0.42);
+  chair.rotation.y = 0.78;
+  scene.add(chair);
 
-  // Right black tubular clothing rack + hanging garments (as in IMG_6476–6483)
+  // Clothing rack on right wall
   const rackGroup = new THREE.Group();
   rackGroup.position.set(1.68, 0, -1.32);
   rackGroup.rotation.y = -Math.PI * 0.26;
@@ -369,8 +412,7 @@ export function mountCharacterRoomScene(
     foot.position.set(sx, 0.02, 0);
     rackGroup.add(post, foot);
   }
-  const hangColors = ['#3c4f6e', '#6f7782', '#262b33'];
-  hangColors.forEach((col, i) => {
+  ['#3c4f6e', '#6f7782', '#262b33'].forEach((col, i) => {
     const garment = new THREE.Mesh(
       track(new THREE.BoxGeometry(0.24, 0.78, 0.06)),
       track(new THREE.MeshStandardMaterial({ color: col, roughness: 0.8 })),
@@ -381,20 +423,17 @@ export function mountCharacterRoomScene(
   });
   scene.add(rackGroup);
 
-  // Far-right metallic elevator/closet door panel
   const elevatorDoor = new THREE.Mesh(track(new THREE.BoxGeometry(0.92, 2.5, 0.08)), steelMat);
   elevatorDoor.position.set(3.48, 1.25, -0.05);
   elevatorDoor.rotation.y = -Math.PI * 0.32;
   scene.add(elevatorDoor);
 
-  // -------------------------------------------------------------------------
-  // Warm Dressing Room Studio Lighting
-  // -------------------------------------------------------------------------
-  const hemiLight = new THREE.HemisphereLight('#fff0de', '#4d3728', isMobile ? 1.1 : 0.96);
+  // Warm balanced studio lighting
+  const hemiLight = new THREE.HemisphereLight('#fff2e2', '#4a3426', isMobile ? 1.05 : 0.92);
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight('#fff4e4', isMobile ? 1.9 : 1.75);
-  keyLight.position.set(1.9, 3.6, 3.4);
+  const keyLight = new THREE.DirectionalLight('#fff5e6', isMobile ? 1.75 : 1.62);
+  keyLight.position.set(1.8, 3.4, 3.3);
   if (useShadows) {
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -408,165 +447,98 @@ export function mountCharacterRoomScene(
   }
   scene.add(keyLight);
 
-  const fillLight = new THREE.DirectionalLight('#ffdfb8', 0.88);
-  fillLight.position.set(-2.6, 2.2, 2.4);
+  const fillLight = new THREE.DirectionalLight('#ffdfb8', 0.82);
+  fillLight.position.set(-2.5, 2.1, 2.3);
   scene.add(fillLight);
 
-  const rimLight = new THREE.PointLight('#ffdfad', 2.4, 7.5);
+  const rimLight = new THREE.PointLight('#ffdfad', 2.0, 7.5);
   rimLight.position.set(-0.2, 2.1, -1.6);
   scene.add(rimLight);
 
-  // Ground contact shadow beneath hero character
   const shadowDisc = new THREE.Mesh(
     track(new THREE.PlaneGeometry(0.95, 0.95)),
-    track(new THREE.MeshBasicMaterial({ map: track(createContactShadowTexture()), transparent: true, depthWrite: false })),
+    track(
+      new THREE.MeshBasicMaterial({
+        map: track(createContactShadowTexture()),
+        transparent: true,
+        depthWrite: false,
+      }),
+    ),
   );
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.set(-0.18, 0.004, 0.08);
   scene.add(shadowDisc);
 
   // -------------------------------------------------------------------------
-  // Single Active Hero Ped (Instant ~780KB load + non-blocking animations)
+  // Hero Pivot + Modular 53-Bone Character + Sit Stool
   // -------------------------------------------------------------------------
   const heroPivot = new THREE.Group();
   heroPivot.position.set(-0.18, 0, 0.08);
   scene.add(heroPivot);
 
-  let activeAvatarId = initialAvatarId;
-  let activeGender: PedGender = 'm';
-  let malePool: string[] = [];
-  let femalePool: string[] = [];
-  let activeWardrobe: WardrobeConfig = options.initialWardrobe;
-  let hoverPatch: Partial<WardrobeConfig> | null = null;
-  let activeWrapper: THREE.Group | null = null;
-  let activeAnimator: PedAnimator | null = null;
-  let activeRigHandle: AppliedWardrobeHandle | null = null;
-  let previewAnimMode: PedAnimState = 'stand';
-  let previewClipBase: string = activeWardrobe.idleClipId;
-  let usingBinaryClips = Boolean(getLoadedPedClipsImmediate());
+  const sitStool = buildStudioSeatStool(track, useShadows);
+  sitStool.visible = false;
+  heroPivot.add(sitStool);
+
+  let heroHandle: ModularCharacterHandle | null = null;
+  let activeConfig: ModularCharacterConfig = { ...options.initialConfig };
   let isLoading = true;
+  let loadProgress = 4;
+  let loadStage = 'Loading character...';
+  let garmentBusy = false;
   let lastError: string | null = null;
-  let loadSeq = 0;
   let disposed = false;
 
   const DEFAULT_YAW = 0.22;
   let targetYaw = DEFAULT_YAW;
   let currentYaw = DEFAULT_YAW;
   let focusMode: RoomCameraFocus = 'full';
-  let camPosCurrent = new THREE.Vector3(0.06, 1.48, 3.65);
-  let camLookCurrent = new THREE.Vector3(-0.08, 0.96, -0.1);
+  const camPosCurrent = new THREE.Vector3(0.06, 1.44, 3.55);
+  const camLookCurrent = new THREE.Vector3(-0.08, 0.90, -0.05);
   let dimmedTarget = false;
   let exposureCurrent = 0.94;
-  let needsStaticRender = true;
 
   const emitStatus = () => {
     options.onStatusChange?.({
-      avatarId: activeAvatarId,
-      gender: activeGender,
-      malePool,
-      femalePool,
-      usingBinaryClips,
       loading: isLoading,
+      loadProgress,
+      loadStage,
+      garmentBusy,
       error: lastError,
     });
   };
 
-  const clearHero = () => {
-    if (activeRigHandle) {
-      activeRigHandle.dispose();
-      activeRigHandle = null;
-    }
-    if (activeWrapper) {
-      heroPivot.remove(activeWrapper);
-      activeWrapper = null;
-    }
-    activeAnimator = null;
-  };
-
-  const syncAnimatorClipSelection = () => {
-    if (!activeAnimator) return;
-    activeAnimator.setCustomClips({
-      idleClipId: previewAnimMode === 'stand' ? previewClipBase : activeWardrobe.idleClipId,
-      walkClipId: previewAnimMode === 'walk' ? previewClipBase : activeWardrobe.walkClipId,
-      runClipId: previewAnimMode === 'run' ? previewClipBase : activeWardrobe.runClipId,
-      sitClipId: previewAnimMode === 'sit' ? previewClipBase : activeWardrobe.sitClipId,
-      emoteClipId: previewAnimMode === 'emote' ? previewClipBase : activeWardrobe.emoteClipId,
-    });
-  };
-
-  const mountHero = async (wantedId: string) => {
-    const seq = ++loadSeq;
+  const bootModularCharacter = async () => {
     isLoading = true;
+    loadProgress = 6;
+    loadStage = 'Loading wardrobe...';
     lastError = null;
     emitStatus();
 
     try {
-      const clipsBg = loadPedClipsBinary();
-      const src = await loadPedIndex();
-      if (disposed || seq !== loadSeq) return;
+      const bundle = await loadModularBaseBundle((pct, stage) => {
+        if (disposed) return;
+        loadProgress = pct;
+        loadStage = stage;
+        emitStatus();
+      });
+      if (disposed) return;
 
-      malePool = src.malePool;
-      femalePool = src.femalePool;
-      const resolvedId = src.byId.has(wantedId)
-        ? wantedId
-        : (src.malePool[0] ?? src.femalePool[0] ?? wantedId);
-      const meta = src.byId.get(resolvedId);
-      if (!meta) throw new Error(`Character "${wantedId}" missing from index`);
-
-      const [gltf, mat] = await Promise.all([
-        loadPedGltfCached(resolvedId, src.baseUrl),
-        loadPedMaterialCached(resolvedId, src.baseUrl),
-      ]);
-      if (disposed || seq !== loadSeq) return;
-
-      clearHero();
-
-      const cloned = cloneSkeleton(gltf.scene);
-      applyPedLod0AndMaterial(cloned, mat, useShadows, useShadows);
-
-      const wrapper = new THREE.Group();
-      wrapper.name = `DressingHero_${resolvedId}`;
-      wrapper.rotation.y = Math.PI; // Bip01 faces native -Z -> face camera +Z
-      wrapper.add(cloned);
-
-      const immediateClips = getLoadedPedClipsImmediate();
-      const animator = createPedAnimator(
-        cloned,
-        meta.g,
-        immediateClips ? { meta: immediateClips.meta, data: immediateClips.data } : null,
-        0,
-      );
-      usingBinaryClips = animator.usingBinaryClips;
-
-      const rigHandle = attachWardrobeRig(cloned, resolvedId, meta.g, activeWardrobe);
-      if (hoverPatch) rigHandle.setHoverPreview(hoverPatch);
-
-      heroPivot.add(wrapper);
-      activeAvatarId = resolvedId;
-      activeGender = meta.g;
-      activeWrapper = wrapper;
-      activeAnimator = animator;
-      activeRigHandle = rigHandle;
-      syncAnimatorClipSelection();
-      animator.update(previewAnimMode, clock.getElapsedTime(), 0);
-
+      const handle = mountModularCharacter(bundle, activeConfig, useShadows, (busy) => {
+        if (disposed) return;
+        garmentBusy = busy;
+        emitStatus();
+      });
+      heroPivot.add(handle.root);
+      heroHandle = handle;
       isLoading = false;
-      needsStaticRender = true;
+      loadProgress = 100;
+      loadStage = 'Ready';
       emitStatus();
-
-      if (!immediateClips) {
-        void clipsBg.then((bundle) => {
-          if (disposed || seq !== loadSeq || !bundle || !activeAnimator) return;
-          activeAnimator.setClipsBundle({ meta: bundle.meta, data: bundle.data });
-          usingBinaryClips = activeAnimator.usingBinaryClips;
-          syncAnimatorClipSelection();
-          emitStatus();
-        });
-      }
     } catch (err) {
-      if (disposed || seq !== loadSeq) return;
+      if (disposed) return;
       isLoading = false;
-      lastError = err instanceof Error ? err.message : 'Failed to load character';
+      lastError = err instanceof Error ? err.message : 'Failed to load modular character';
       emitStatus();
     }
   };
@@ -576,25 +548,31 @@ export function mountCharacterRoomScene(
     const wideShift = aspect < 1.3 ? 0.0 : 0.14;
     if (focusMode === 'head') {
       return {
-        pos: new THREE.Vector3(0.02 + wideShift, 1.54, aspect < 1.1 ? 2.4 : 2.15),
-        look: new THREE.Vector3(-0.10 + wideShift * 0.4, 1.46, 0.04),
+        pos: new THREE.Vector3(0.02 + wideShift, 1.50, aspect < 1.1 ? 1.85 : 1.55),
+        look: new THREE.Vector3(-0.14 + wideShift * 0.35, 1.47, 0.06),
       };
     }
     if (focusMode === 'bag') {
       return {
-        pos: new THREE.Vector3(0.08 + wideShift, 1.34, aspect < 1.1 ? 2.8 : 2.55),
-        look: new THREE.Vector3(-0.08 + wideShift * 0.35, 1.12, 0.04),
+        pos: new THREE.Vector3(0.08 + wideShift, 1.28, aspect < 1.1 ? 2.55 : 2.25),
+        look: new THREE.Vector3(-0.10 + wideShift * 0.35, 1.08, 0.04),
       };
     }
     if (focusMode === 'shoes') {
       return {
-        pos: new THREE.Vector3(0.02 + wideShift, 0.72, 2.25),
-        look: new THREE.Vector3(-0.12 + wideShift * 0.4, 0.45, 0.04),
+        pos: new THREE.Vector3(0.02 + wideShift, 0.56, 1.85),
+        look: new THREE.Vector3(-0.14 + wideShift * 0.35, 0.25, 0.08),
+      };
+    }
+    if (focusMode === 'sit') {
+      return {
+        pos: new THREE.Vector3(0.55 + wideShift, 1.08, aspect < 1.1 ? 3.2 : 2.75),
+        look: new THREE.Vector3(-0.14 + wideShift * 0.3, 0.72, 0.06),
       };
     }
     return {
-      pos: new THREE.Vector3(0.08 + wideShift, 1.34, aspect < 1.1 ? 4.25 : 3.65),
-      look: new THREE.Vector3(-0.06 + wideShift * 0.35, 0.92, -0.10),
+      pos: new THREE.Vector3(0.08 + wideShift, 1.24, aspect < 1.1 ? 3.95 : 3.32),
+      look: new THREE.Vector3(-0.08 + wideShift * 0.3, 0.86, -0.06),
     };
   };
 
@@ -608,7 +586,6 @@ export function mountCharacterRoomScene(
     camera.aspect = width / height;
     camera.fov = width / height < 1.1 ? 44 : 38;
     camera.updateProjectionMatrix();
-    needsStaticRender = true;
   };
 
   const clock = new THREE.Clock();
@@ -619,10 +596,8 @@ export function mountCharacterRoomScene(
   camera.position.copy(camPosCurrent);
   camera.lookAt(camLookCurrent);
 
-  if (!isSoftwareGl) {
-    renderer.compile(scene, camera);
-  }
-  void mountHero(initialAvatarId);
+  if (!isSoftwareGl) renderer.compile(scene, camera);
+  void bootModularCharacter();
 
   const onWindowResize = () => resize();
   window.addEventListener('resize', onWindowResize);
@@ -663,81 +638,59 @@ export function mountCharacterRoomScene(
     exposureCurrent = THREE.MathUtils.damp(exposureCurrent, targetExp, 8, dt);
     renderer.toneMappingExposure = exposureCurrent;
 
-    if (!dimmedTarget && activeAnimator) {
-      activeAnimator.update(previewAnimMode, elapsed, dt);
+    if (!dimmedTarget && heroHandle) {
+      heroHandle.update(elapsed, dt);
+      sitStool.visible = heroHandle.isSeatVisible();
     }
-    renderer.render(scene, camera);
-    needsStaticRender = false;
 
-    if (dimmedTarget) {
-      scheduleNext(160);
-    } else if (isMobile) {
-      scheduleNext(28);
-    } else {
-      scheduleNext();
-    }
+    renderer.render(scene, camera);
+
+    if (dimmedTarget) scheduleNext(160);
+    else if (isMobile) scheduleNext(28);
+    else scheduleNext();
   };
 
   tick();
 
   return {
-    setAvatarId: (id) => {
-      if (id !== activeAvatarId) {
-        void mountHero(id);
-      }
-    },
-    setWardrobe: (cfg) => {
-      activeWardrobe = cfg;
-      activeRigHandle?.updateConfig(cfg);
-      syncAnimatorClipSelection();
-      needsStaticRender = true;
-    },
-    setHoverWardrobe: (patch) => {
-      hoverPatch = patch;
-      activeRigHandle?.setHoverPreview(patch);
-      needsStaticRender = true;
-    },
-    setPreviewAnimation: (clipBase, mode) => {
-      previewClipBase = clipBase;
-      previewAnimMode = mode;
-      syncAnimatorClipSelection();
-      activeAnimator?.resetClipTime();
-      needsStaticRender = true;
+    setConfig: (cfg) => {
+      activeConfig = { ...cfg };
+      heroHandle?.updateConfig(cfg);
     },
     setCameraFocus: (focus) => {
       if (focus === 'bag' && focusMode !== 'bag') {
         targetYaw = Math.PI - 0.34;
-      } else if (focus !== 'bag' && focusMode === 'bag') {
+      } else if (focus === 'sit' && focusMode !== 'sit') {
+        targetYaw = 0.58;
+      } else if (focus !== 'bag' && focus !== 'sit' && (focusMode === 'bag' || focusMode === 'sit')) {
         targetYaw = DEFAULT_YAW;
       }
       focusMode = focus;
-      needsStaticRender = true;
     },
     setDimmed: (dimmed) => {
       dimmedTarget = dimmed;
-      needsStaticRender = true;
     },
     addDragYaw: (deltaRad) => {
       targetYaw += deltaRad;
-      needsStaticRender = true;
     },
     resetYaw: () => {
       targetYaw = DEFAULT_YAW;
-      needsStaticRender = true;
     },
     resize,
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      loadSeq++;
       window.removeEventListener('resize', onWindowResize);
       if (frameId !== null) {
         if (isTimeout) window.clearTimeout(frameId);
         else window.cancelAnimationFrame(frameId);
         frameId = null;
       }
-      clearHero();
-      disposeWearableBranch(chairGroup);
+      if (heroHandle) {
+        heroPivot.remove(heroHandle.root);
+        heroHandle.dispose();
+        heroHandle = null;
+      }
       for (const item of disposables) {
         try { item.dispose(); } catch { /* ignore */ }
       }

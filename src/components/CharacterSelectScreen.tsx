@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Armchair,
   Backpack,
   ChevronLeft,
   ChevronRight,
@@ -8,7 +9,7 @@ import {
   EyeOff,
   Footprints,
   Glasses,
-  Hand,
+  Layers,
   Loader2,
   Package,
   Palette,
@@ -21,6 +22,7 @@ import {
   Sparkles,
   UserRound,
   VenetianMask,
+  Watch,
   X,
 } from 'lucide-react';
 import {
@@ -30,32 +32,32 @@ import {
   type RoomCameraFocus,
 } from '../world/characterRoomScene';
 import {
-  formatPedLabel,
   getDriverProfile,
-  getDriverWardrobe,
-  inferPedGenderFromId,
-  resetDriverWardrobe,
   setDriverProfile,
-  setDriverWardrobe,
   subscribeDriverProfile,
 } from '../world/driverAvatars';
 import {
-  ANIMATION_CATALOG,
-  BODY_BUILD_ITEMS,
-  HAIR_COLOR_SWATCHES,
-  SKIN_TONE_PRESETS,
-  getHeadsForGender,
-  getOutfitPacksForGender,
-  getWardrobeItemsForGender,
-  sanitizeWardrobeForGender,
-  type AnimationCatalogItem,
-  type AnimationCategory,
-  type AppearanceCategory,
-  type WardrobeCategory,
-  type WardrobeConfig,
-  type WardrobeSectionTab,
-} from '../world/wardrobeCatalog';
-import type { PedAnimState, PedGender } from '../world/pedAssetLibrary';
+  MODULAR_ANIMS,
+  MODULAR_BUILD_PRESETS,
+  MODULAR_EYE_COLORS,
+  MODULAR_HAIR_COLORS,
+  MODULAR_SKIN_TONES,
+  createDefaultModularConfig,
+  getAccessoriesForSex,
+  getFacePresetsForSex,
+  getGarmentsForSex,
+  getHairPresetsForSex,
+  getPacksForSex,
+  loadSavedModularConfig,
+  sanitizeModularConfigForSex,
+  saveModularConfig,
+  type ModularAnimCategory,
+  type ModularAppearanceCategory,
+  type ModularCharacterConfig,
+  type ModularSectionTab,
+  type ModularSex,
+  type ModularWardrobeCategory,
+} from '../world/modularCatalog';
 import { playUiClickSound } from '../world/gameSettings';
 import {
   clearOAuthError,
@@ -68,13 +70,13 @@ import {
   type AuthSessionState,
 } from '../world/supabaseAuth';
 import {
-  AnimationThumb,
-  BuildThumb,
-  HeadThumb,
-  PackThumb,
-  SkinThumb,
-  WardrobeItemThumb,
-} from './WardrobeThumbnail';
+  ModularAccessoryThumb,
+  ModularAnimThumb,
+  ModularFaceThumb,
+  ModularGarmentThumb,
+  ModularHairThumb,
+  ModularPackThumb,
+} from './ModularThumb';
 
 export type CharacterScreenMode = 'select' | 'auth';
 export type AuthTab = 'signin' | 'signup';
@@ -89,64 +91,65 @@ interface CharacterSelectScreenProps {
 }
 
 const WARDROBE_RAILS: ReadonlyArray<{
-  id: WardrobeCategory;
+  id: ModularWardrobeCategory;
   label: string;
   focus: RoomCameraFocus;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'hats', label: 'Headwear', focus: 'head', icon: ({ className }) => (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor">
-      <path d="M4 15c0-4.5 3.6-8 8-8s8 3.5 8 8h2v2H2v-2h2z" />
-    </svg>
-  ) },
+  {
+    id: 'hats',
+    label: 'Hats & Helmets',
+    focus: 'head',
+    icon: ({ className }) => (
+      <svg viewBox="0 0 24 24" className={className} fill="currentColor">
+        <path d="M4 15c0-4.5 3.6-8 8-8s8 3.5 8 8h2v2H2v-2h2z" />
+      </svg>
+    ),
+  },
   { id: 'glasses', label: 'Eyewear', focus: 'head', icon: Glasses },
   { id: 'masks', label: 'Masks & Chains', focus: 'head', icon: VenetianMask },
-  { id: 'shirts', label: 'Tops & Jackets', focus: 'full', icon: Shirt },
-  { id: 'gloves', label: 'Gloves & Watches', focus: 'full', icon: Hand },
-  { id: 'bags', label: 'Bags & Gear', focus: 'bag', icon: Backpack },
-  { id: 'pants', label: 'Pants & Knickers', focus: 'full', icon: ({ className }) => (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor">
-      <path d="M6 3h12l1 18h-4.5L12 10.5 9.5 21H5L6 3z" />
-    </svg>
-  ) },
+  { id: 'tops', label: 'Tops & Dresses', focus: 'full', icon: Shirt },
+  { id: 'outerwear', label: 'Jackets & Coats', focus: 'full', icon: Layers },
+  {
+    id: 'bottoms',
+    label: 'Pants & Skirts',
+    focus: 'full',
+    icon: ({ className }) => (
+      <svg viewBox="0 0 24 24" className={className} fill="currentColor">
+        <path d="M6 3h12l1 18h-4.5L12 10.5 9.5 21H5L6 3z" />
+      </svg>
+    ),
+  },
   { id: 'shoes', label: 'Shoes & Boots', focus: 'shoes', icon: Footprints },
+  { id: 'bags', label: 'Bags & Gear', focus: 'bag', icon: Backpack },
+  { id: 'watches', label: 'Watches', focus: 'full', icon: Watch },
 ];
 
 const APPEARANCE_RAILS: ReadonlyArray<{
-  id: AppearanceCategory;
+  id: ModularAppearanceCategory;
   label: string;
   focus: RoomCameraFocus;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'head', label: 'Head Swap', focus: 'head', icon: UserRound },
-  { id: 'hair', label: 'Hair Color', focus: 'head', icon: Scissors },
+  { id: 'face', label: 'Face / Head', focus: 'head', icon: UserRound },
+  { id: 'hair', label: 'Hair & Color', focus: 'head', icon: Scissors },
   { id: 'skin', label: 'Skin Tone', focus: 'head', icon: Palette },
+  { id: 'eyes', label: 'Eye Color', focus: 'head', icon: Eye },
   { id: 'build', label: 'Body Build', focus: 'full', icon: PersonStanding },
 ];
 
 const ANIMATION_RAILS: ReadonlyArray<{
-  id: AnimationCategory;
+  id: ModularAnimCategory;
   label: string;
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'idle', label: 'Stand / Idle', icon: PersonStanding },
   { id: 'walk', label: 'Walk Styles', icon: Footprints },
-  { id: 'run', label: 'Run Styles', icon: Activity },
+  { id: 'run', label: 'Run & Jump', icon: Activity },
   { id: 'emote', label: 'Emotes', icon: Sparkles },
-  { id: 'phone', label: 'Phone & Props', icon: Smile },
-  { id: 'sit', label: 'Sit Poses', icon: Hand },
+  { id: 'phone', label: 'Phone Poses', icon: Smile },
+  { id: 'sit', label: 'Sit Down', icon: Armchair },
 ];
-
-const WARDROBE_FIELD_BY_CAT: Readonly<Record<WardrobeCategory, keyof WardrobeConfig>> = {
-  hats: 'hatId',
-  glasses: 'glassesId',
-  masks: 'maskId',
-  shirts: 'shirtId',
-  gloves: 'glovesId',
-  bags: 'bagId',
-  pants: 'pantsId',
-  shoes: 'shoesId',
-};
 
 export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   initialMode = 'select',
@@ -165,27 +168,23 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     lastX: 0,
   });
 
-  const [selectedAvatarId, setSelectedAvatarId] = useState(() => getDriverProfile().avatarId);
-  const [wardrobe, setWardrobe] = useState<WardrobeConfig>(() => getDriverWardrobe());
+  const [config, setConfig] = useState<ModularCharacterConfig>(() => loadSavedModularConfig());
   const [nameDraft, setNameDraft] = useState(() => getDriverProfile().displayName);
   const [editingName, setEditingName] = useState(false);
 
-  const [sectionTab, setSectionTab] = useState<WardrobeSectionTab>('wardrobe');
-  const [wardrobeCat, setWardrobeCat] = useState<WardrobeCategory>('hats');
-  const [appearanceCat, setAppearanceCat] = useState<AppearanceCategory>('head');
-  const [animCat, setAnimCat] = useState<AnimationCategory>('idle');
+  const [sectionTab, setSectionTab] = useState<ModularSectionTab>('wardrobe');
+  const [wardrobeCat, setWardrobeCat] = useState<ModularWardrobeCategory>('tops');
+  const [appearanceCat, setAppearanceCat] = useState<ModularAppearanceCategory>('face');
+  const [animCat, setAnimCat] = useState<ModularAnimCategory>('idle');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeAnimPreviewId, setActiveAnimPreviewId] = useState('anim_idle_neutral_01');
 
-  const [roomStatus, setRoomStatus] = useState<DressingRoomStatus>(() => ({
-    avatarId: getDriverProfile().avatarId,
-    gender: inferPedGenderFromId(getDriverProfile().avatarId) === 'female' ? 'f' : 'm',
-    malePool: ['male_adult_08', 'sports_male_04', 'male_adult_01'],
-    femalePool: ['sports_female_02', 'female_adult_12', 'female_adult_01'],
-    usingBinaryClips: false,
+  const [roomStatus, setRoomStatus] = useState<DressingRoomStatus>({
     loading: true,
+    loadProgress: 4,
+    loadStage: 'Loading character...',
+    garmentBusy: false,
     error: null,
-  }));
+  });
 
   const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
   const [mode, setMode] = useState<CharacterScreenMode>(initialMode);
@@ -205,36 +204,18 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const anyBusy = busy || googleBusy || authLoadingText !== null;
-  const isSignedIn = Boolean(authSession.userId);
+
+  useEffect(() => { setMode(initialMode); }, [initialMode]);
+  useEffect(() => { setAuthTab(initialAuthTab); }, [initialAuthTab]);
 
   useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode]);
-
-  useEffect(() => {
-    setAuthTab(initialAuthTab);
-  }, [initialAuthTab]);
-
-  useEffect(() => {
-    const unsubProfile = subscribeDriverProfile((next) => {
-      setSelectedAvatarId(next.avatarId);
-      setNameDraft(next.displayName);
-      setWardrobe(next.wardrobe);
-      roomRef.current?.setAvatarId(next.avatarId);
-      roomRef.current?.setWardrobe(next.wardrobe);
-    });
+    const unsubProfile = subscribeDriverProfile((next) => setNameDraft(next.displayName));
     const unsubAuth = subscribeAuthSession(setAuthSession);
-    return () => {
-      unsubProfile();
-      unsubAuth();
-    };
+    return () => { unsubProfile(); unsubAuth(); };
   }, []);
 
   useEffect(() => {
-    if (!authLoadingText) {
-      setAuthLinePct(18);
-      return;
-    }
+    if (!authLoadingText) { setAuthLinePct(18); return; }
     const timer = window.setInterval(() => {
       setAuthLinePct((prev) =>
         prev >= 90 ? prev : Math.min(90, prev + Math.max(1.5, (90 - prev) * 0.16)),
@@ -254,9 +235,8 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
-    const prof = getDriverProfile();
-    const handle = mountCharacterRoomScene(host, prof.avatarId, {
-      initialWardrobe: prof.wardrobe,
+    const handle = mountCharacterRoomScene(host, {
+      initialConfig: config,
       onStatusChange: setRoomStatus,
     });
     roomRef.current = handle;
@@ -264,13 +244,13 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
       handle.dispose();
       roomRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     roomRef.current?.setDimmed(mode === 'auth');
   }, [mode]);
 
-  // Auto-focus camera smoothly when browsing head, shoes, or full body categories
   useEffect(() => {
     if (!roomRef.current) return;
     if (sectionTab === 'appearance') {
@@ -279,10 +259,12 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     } else if (sectionTab === 'wardrobe') {
       const r = WARDROBE_RAILS.find((x) => x.id === wardrobeCat);
       roomRef.current.setCameraFocus(r?.focus ?? 'full');
+    } else if (sectionTab === 'animations' && animCat === 'sit') {
+      roomRef.current.setCameraFocus('sit');
     } else {
       roomRef.current.setCameraFocus('full');
     }
-  }, [sectionTab, appearanceCat, wardrobeCat]);
+  }, [sectionTab, appearanceCat, wardrobeCat, animCat]);
 
   useEffect(() => {
     if (mode !== 'auth') return;
@@ -317,106 +299,125 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mode, anyBusy]);
 
-  const handleInputFocus = useCallback((e: React.FocusEvent<HTMLInputElement>) => {
-    const target = e.currentTarget;
-    window.setTimeout(() => {
-      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }, 180);
+  const applyConfigPatch = useCallback((patch: Partial<ModularCharacterConfig>) => {
+    playUiClickSound();
+    setConfig((prev) => {
+      const merged = { ...prev, ...patch };
+      const sanitized = sanitizeModularConfigForSex(merged, merged.sex);
+      saveModularConfig(sanitized);
+      roomRef.current?.setConfig(sanitized);
+      return sanitized;
+    });
   }, []);
 
-  const currentGender: PedGender =
-    roomStatus.femalePool.includes(selectedAvatarId) ||
-    (!roomStatus.malePool.includes(selectedAvatarId) &&
-      inferPedGenderFromId(selectedAvatarId) === 'female')
-      ? 'f'
-      : 'm';
-
-  const activeGenderPool = currentGender === 'f' ? roomStatus.femalePool : roomStatus.malePool;
-  const activePersonIdx = Math.max(0, activeGenderPool.indexOf(selectedAvatarId));
-
-  const cycleGender = (dir: -1 | 1) => {
+  const switchSex = (targetSex: ModularSex) => {
+    if (targetSex === config.sex) return;
     playUiClickSound();
-    const targetGender: PedGender =
-      dir === 1 ? (currentGender === 'm' ? 'f' : 'm') : currentGender === 'f' ? 'm' : 'f';
-    const pool = targetGender === 'f' ? roomStatus.femalePool : roomStatus.malePool;
-    if (pool.length === 0) return;
-    // Automatically clear any mismatched gender head/clothing when switching Male <-> Female
-    const sanitizePatch = sanitizeWardrobeForGender(wardrobe, targetGender);
-    if (Object.keys(sanitizePatch).length > 0) {
-      roomRef.current?.setHoverWardrobe(null);
-      setDriverWardrobe(sanitizePatch);
-    }
-    setDriverProfile({ avatarId: pool[0] });
+    setConfig((prev) => {
+      const next = sanitizeModularConfigForSex({ ...prev, sex: targetSex }, targetSex);
+      saveModularConfig(next);
+      roomRef.current?.setConfig(next);
+      return next;
+    });
   };
+
+  const facesForSex = useMemo(() => getFacePresetsForSex(config.sex), [config.sex]);
+  const activeFaceIdx = Math.max(0, facesForSex.findIndex((f) => f.id === config.facePresetId));
+  const activeFace = facesForSex[activeFaceIdx] ?? facesForSex[0];
 
   const cyclePerson = (dir: -1 | 1) => {
-    playUiClickSound();
-    const pool = activeGenderPool;
-    if (pool.length === 0) return;
-    const nextIdx = (activePersonIdx + dir + pool.length) % pool.length;
-    setDriverProfile({ avatarId: pool[nextIdx] });
-  };
-
-  const patchWardrobe = (patch: Partial<WardrobeConfig>) => {
-    playUiClickSound();
-    roomRef.current?.setHoverWardrobe(null);
-    setDriverWardrobe(patch);
-  };
-
-  const equippedSummary = useMemo(() => {
-    const tags: Array<{ key: string; label: string; clearPatch: Partial<WardrobeConfig> }> = [];
-    if (wardrobe.headId !== '__match__') {
-      tags.push({ key: 'head', label: 'Head Swap', clearPatch: { headId: '__match__' } });
-    }
-    if (wardrobe.skinToneId !== '__original__') {
-      tags.push({ key: 'skin', label: 'Skin Tone', clearPatch: { skinToneId: '__original__' } });
-    }
-    if (wardrobe.hairStyleId !== '__original__') {
-      tags.push({ key: 'hair', label: 'Hair Color', clearPatch: { hairStyleId: '__original__' } });
-    }
-    (Object.keys(WARDROBE_FIELD_BY_CAT) as WardrobeCategory[]).forEach((cat) => {
-      const field = WARDROBE_FIELD_BY_CAT[cat];
-      if (wardrobe[field] !== 'none') {
-        const rail = WARDROBE_RAILS.find((r) => r.id === cat);
-        tags.push({
-          key: cat,
-          label: rail?.label ?? cat.toUpperCase(),
-          clearPatch: { [field]: 'none' },
-        });
-      }
+    if (facesForSex.length === 0) return;
+    const nextIdx = (activeFaceIdx + dir + facesForSex.length) % facesForSex.length;
+    const f = facesForSex[nextIdx];
+    applyConfigPatch({
+      facePresetId: f.id,
+      skinHex: f.skinHex,
+      eyeHex: f.eyeHex,
+      hairStyleId: f.hairStyleId,
+      hairColor: f.hairColor,
     });
+  };
+
+  const equippedTags = useMemo(() => {
+    const tags: Array<{ key: string; label: string; clear: () => void }> = [];
+    if (config.hatId !== 'none') tags.push({ key: 'hat', label: 'Hat / Helmet', clear: () => applyConfigPatch({ hatId: 'none' }) });
+    if (config.glassesId !== 'none') tags.push({ key: 'gls', label: 'Eyewear', clear: () => applyConfigPatch({ glassesId: 'none' }) });
+    if (config.maskId !== 'none') tags.push({ key: 'mask', label: 'Mask / Chain', clear: () => applyConfigPatch({ maskId: 'none' }) });
+    if (config.outerwearId !== 'none') tags.push({ key: 'out', label: 'Jacket / Coat', clear: () => applyConfigPatch({ outerwearId: 'none' }) });
+    if (config.topId !== 'none') tags.push({ key: 'top', label: 'Top / Dress', clear: () => applyConfigPatch({ topId: 'none' }) });
+    if (config.bottomId !== 'none') tags.push({ key: 'bot', label: 'Bottoms', clear: () => applyConfigPatch({ bottomId: 'none' }) });
+    if (config.footwearId !== 'none') tags.push({ key: 'shoe', label: 'Shoes', clear: () => applyConfigPatch({ footwearId: 'none' }) });
+    if (config.bagId !== 'none') tags.push({ key: 'bag', label: 'Backpack', clear: () => applyConfigPatch({ bagId: 'none' }) });
+    if (config.watchId !== 'none') tags.push({ key: 'watch', label: 'Watch', clear: () => applyConfigPatch({ watchId: 'none' }) });
     return tags;
-  }, [wardrobe]);
+  }, [config, applyConfigPatch]);
+
+  const normQ = searchQuery.trim().toLowerCase();
+
+  const garmentItems = useMemo(() => {
+    if (
+      wardrobeCat !== 'tops' &&
+      wardrobeCat !== 'outerwear' &&
+      wardrobeCat !== 'bottoms' &&
+      wardrobeCat !== 'shoes'
+    ) return [];
+    const list = getGarmentsForSex(wardrobeCat, config.sex);
+    if (!normQ) return list;
+    return list.filter((it) => it.id === 'none' || it.label.toLowerCase().includes(normQ) || it.shortLabel.toLowerCase().includes(normQ));
+  }, [wardrobeCat, config.sex, normQ]);
+
+  const accessoryItems = useMemo(() => {
+    if (
+      wardrobeCat !== 'hats' &&
+      wardrobeCat !== 'glasses' &&
+      wardrobeCat !== 'masks' &&
+      wardrobeCat !== 'bags' &&
+      wardrobeCat !== 'watches'
+    ) return [];
+    const list = getAccessoriesForSex(wardrobeCat, config.sex);
+    if (!normQ) return list;
+    return list.filter((it) => it.id === 'none' || it.label.toLowerCase().includes(normQ) || it.shortLabel.toLowerCase().includes(normQ));
+  }, [wardrobeCat, config.sex, normQ]);
+
+  const hairPresets = useMemo(() => getHairPresetsForSex(config.sex), [config.sex]);
+  const packsForSex = useMemo(() => getPacksForSex(config.sex), [config.sex]);
+  const animsForCat = useMemo(
+    () => MODULAR_ANIMS.filter((a) => a.category === animCat && (!normQ || a.label.toLowerCase().includes(normQ))),
+    [animCat, normQ],
+  );
+
+  const activeFieldVal = (cat: ModularWardrobeCategory): string => {
+    switch (cat) {
+      case 'hats': return config.hatId;
+      case 'glasses': return config.glassesId;
+      case 'masks': return config.maskId;
+      case 'tops': return config.topId;
+      case 'outerwear': return config.outerwearId;
+      case 'bottoms': return config.bottomId;
+      case 'shoes': return config.footwearId;
+      case 'bags': return config.bagId;
+      case 'watches': return config.watchId;
+    }
+  };
+
+  const patchForCat = (cat: ModularWardrobeCategory, id: string): Partial<ModularCharacterConfig> => {
+    switch (cat) {
+      case 'hats': return { hatId: id };
+      case 'glasses': return { glassesId: id };
+      case 'masks': return { maskId: id };
+      case 'tops': return id.startsWith('top_dress_') ? { topId: id, bottomId: 'none' } : { topId: id };
+      case 'outerwear': return { outerwearId: id };
+      case 'bottoms': return config.topId.startsWith('top_dress_') && id !== 'none' ? { topId: 'top_tshirt_white', bottomId: id } : { bottomId: id };
+      case 'shoes': return { footwearId: id };
+      case 'bags': return { bagId: id };
+      case 'watches': return { watchId: id };
+    }
+  };
 
   const handleBackExit = () => {
     playUiClickSound();
     setDriverProfile({ displayName: nameDraft.trim().slice(0, 28) || 'Driver' });
-    if (onCancel && openedManually) {
-      onContinue();
-    } else {
-      onContinue();
-    }
-  };
-
-  const handlePreviewAnimation = (item: AnimationCatalogItem) => {
-    playUiClickSound();
-    setActiveAnimPreviewId(item.id);
-    const modeMap: Record<AnimationCatalogItem['slotTarget'], PedAnimState> = {
-      idle: 'stand',
-      walk: 'walk',
-      run: 'run',
-      sit: 'sit',
-      emote: 'emote',
-    };
-    const fieldMap: Record<AnimationCatalogItem['slotTarget'], keyof WardrobeConfig> = {
-      idle: 'idleClipId',
-      walk: 'walkClipId',
-      run: 'runClipId',
-      sit: 'sitClipId',
-      emote: 'emoteClipId',
-    };
-    setDriverWardrobe({ [fieldMap[item.slotTarget]]: item.clipBase });
-    roomRef.current?.setPreviewAnimation(item.clipBase, modeMap[item.slotTarget]);
+    onContinue();
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -424,7 +425,6 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     dragStateRef.current = { active: true, pointerId: e.pointerId, lastX: e.clientX };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
-
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const ds = dragStateRef.current;
     if (!ds.active || ds.pointerId !== e.pointerId) return;
@@ -432,178 +432,78 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
     ds.lastX = e.clientX;
     roomRef.current?.addDragYaw(dx * 0.011);
   };
-
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const ds = dragStateRef.current;
     if (ds.pointerId === e.pointerId) {
       ds.active = false;
       ds.pointerId = -1;
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }
   };
 
-  // Filtered active grid items
-  const normQ = searchQuery.trim().toLowerCase();
-
-  const filteredWardrobeItems = useMemo(() => {
-    const list = getWardrobeItemsForGender(wardrobeCat, currentGender);
-    if (!normQ) return list;
-    return list.filter(
-      (it) =>
-        it.id === 'none' ||
-        it.label.toLowerCase().includes(normQ) ||
-        it.style.toLowerCase().includes(normQ),
-    );
-  }, [wardrobeCat, currentGender, normQ]);
-
-  const filteredHeads = useMemo(() => {
-    const list = getHeadsForGender(currentGender);
-    if (!normQ) return list;
-    return list.filter(
-      (h) =>
-        h.avatarId === '__match__' ||
-        h.label.toLowerCase().includes(normQ) ||
-        h.badge.toLowerCase().includes(normQ),
-    );
-  }, [currentGender, normQ]);
-
-  const filteredPacks = useMemo(
-    () => getOutfitPacksForGender(currentGender),
-    [currentGender],
-  );
-
-  const filteredAnims = useMemo(
-    () =>
-      ANIMATION_CATALOG.filter(
-        (a) =>
-          a.category === animCat &&
-          (!normQ || a.label.toLowerCase().includes(normQ)),
-      ),
-    [animCat, normQ],
-  );
-
-  // Auth Handlers
-  const handleOpenAuth = () => {
-    playUiClickSound();
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleOAuthUrl(null);
-    clearOAuthError();
-    setAuthTab('signin');
-    setMode('auth');
-  };
-
+  // Auth handlers
+  const handleInputFocus = useCallback((e: React.FocusEvent<HTMLInputElement>) => {
+    const target = e.currentTarget;
+    window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 180);
+  }, []);
   const handleBackFromAuth = () => {
     if (anyBusy) return;
     playUiClickSound();
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleOAuthUrl(null);
-    clearOAuthError();
-    if (openedManually && initialMode === 'auth' && onCancel) {
-      onCancel();
-      return;
-    }
+    setErrorMsg(null); setInfoMsg(null); setGoogleOAuthUrl(null); clearOAuthError();
+    if (openedManually && initialMode === 'auth' && onCancel) { onCancel(); return; }
     setMode('select');
   };
-
   const handleSwitchTab = (tab: AuthTab) => {
     if (anyBusy || tab === authTab) return;
     playUiClickSound();
-    setAuthTab(tab);
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleOAuthUrl(null);
-    clearOAuthError();
-    setPassword('');
-    setConfirmPassword('');
+    setAuthTab(tab); setErrorMsg(null); setInfoMsg(null); setGoogleOAuthUrl(null); clearOAuthError();
+    setPassword(''); setConfirmPassword('');
   };
-
   const handleGoogleSignIn = async () => {
     if (anyBusy) return;
     playUiClickSound();
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleOAuthUrl(null);
-    clearOAuthError();
+    setErrorMsg(null); setInfoMsg(null); setGoogleOAuthUrl(null); clearOAuthError();
     setGoogleBusy(true);
     try {
       const res = await signInWithGoogle();
-      if (!res.ok) {
-        setErrorMsg(res.message);
-        return;
-      }
+      if (!res.ok) { setErrorMsg(res.message); return; }
       if (res.oauthUrl && res.oauthUrl.startsWith('https://')) {
         setGoogleOAuthUrl(res.oauthUrl);
         setInfoMsg(res.message);
       }
-    } finally {
-      setGoogleBusy(false);
-    }
+    } finally { setGoogleBusy(false); }
   };
-
   const handleSubmitAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     if (anyBusy) return;
     playUiClickSound();
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleOAuthUrl(null);
-    clearOAuthError();
+    setErrorMsg(null); setInfoMsg(null); setGoogleOAuthUrl(null); clearOAuthError();
     setBusy(true);
     try {
       if (authTab === 'signup') {
         const res = await signUpWithEmail({ email, password, confirmPassword });
-        if (!res.ok) {
-          setErrorMsg(res.message);
-          return;
-        }
-        setPassword('');
-        setConfirmPassword('');
+        if (!res.ok) { setErrorMsg(res.message); return; }
+        setPassword(''); setConfirmPassword('');
         if (!res.requiresEmailConfirm) {
-          setAuthLinePct(82);
-          setAuthLoadingText('Preparing your garage...');
-          onAuthSuccess();
-          return;
+          setAuthLinePct(82); setAuthLoadingText('Preparing your garage...'); onAuthSuccess(); return;
         }
-        setAuthTab('signin');
-        setInfoMsg(res.message);
-        return;
+        setAuthTab('signin'); setInfoMsg(res.message); return;
       }
       setAuthLoadingText('Signing in...');
       const res = await signInWithEmail({ email, password });
-      if (!res.ok) {
-        setAuthLoadingText(null);
-        setErrorMsg(res.message);
-        return;
-      }
-      setPassword('');
-      setAuthLinePct(76);
-      setAuthLoadingText('Loading your garage...');
-      onAuthSuccess();
-    } finally {
-      setBusy(false);
-    }
+      if (!res.ok) { setAuthLoadingText(null); setErrorMsg(res.message); return; }
+      setPassword(''); setAuthLinePct(76); setAuthLoadingText('Loading your garage...'); onAuthSuccess();
+    } finally { setBusy(false); }
   };
-
   const handleForgotPassword = async () => {
     if (anyBusy) return;
     playUiClickSound();
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleOAuthUrl(null);
+    setErrorMsg(null); setInfoMsg(null); setGoogleOAuthUrl(null);
     setBusy(true);
     try {
       const res = await sendPasswordReset(email);
-      if (!res.ok) setErrorMsg(res.message);
-      else setInfoMsg(res.message);
-    } finally {
-      setBusy(false);
-    }
+      if (!res.ok) setErrorMsg(res.message); else setInfoMsg(res.message);
+    } finally { setBusy(false); }
   };
 
   const inputBaseClass =
@@ -611,7 +511,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-30 overflow-hidden bg-[#19130f] font-sans">
-      {/* Full-viewport 3D Brick & Warm Wood CPM Dressing Room */}
+      {/* Full-viewport 3D Brick & Warm Wood Dressing Room */}
       <div
         ref={canvasHostRef}
         onPointerDown={handlePointerDown}
@@ -624,6 +524,24 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
             : 'pointer-events-none cursor-default'
         }`}
       />
+
+      {/* Initial 3D modular character download progress strip */}
+      {mode === 'select' && roomStatus.loading && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center bg-black/30">
+          <div className="w-60 border border-[#f5d90a]/60 bg-black/80 px-4 py-3 text-center backdrop-blur-sm">
+            <div className="flex items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-wider text-white">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f5d90a]" />
+              <span>{roomStatus.loadStage}</span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden bg-white/15">
+              <div
+                className="h-full bg-[#f5d90a] transition-[width] duration-150"
+                style={{ width: `${Math.max(4, Math.min(100, roomStatus.loadProgress))}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {mode === 'select' ? (
         <>
@@ -660,28 +578,21 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                     setDriverProfile({ displayName: nameDraft.trim().slice(0, 28) || 'Driver' });
                   }
                 }}
-                className="pointer-events-auto h-7 w-36 border border-[#f5d90a] bg-black/80 px-2 text-xs font-semibold text-white outline-none"
+                className="pointer-events-auto h-7 w-36 rounded-sm border border-[#f5d90a] bg-black/75 px-2 text-xs font-semibold text-white outline-none"
               />
             ) : (
               <button
                 type="button"
                 onClick={() => setEditingName(true)}
-                className="pointer-events-auto border border-white/20 bg-black/50 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/90 hover:border-[#f5d90a]"
+                className="pointer-events-auto truncate max-w-[160px] rounded-sm bg-black/42 px-2 py-0.5 text-xs font-semibold text-white/95 hover:bg-black/62"
               >
-                {nameDraft}
+                {nameDraft || 'Driver'}
               </button>
-            )}
-
-            {roomStatus.loading && (
-              <div className="inline-flex items-center gap-1 bg-black/65 px-2 py-0.5 text-[10px] text-white/90">
-                <Loader2 className="h-3 w-3 animate-spin text-[#f5d90a]" />
-                <span>Loading...</span>
-              </div>
             )}
           </div>
 
-          {/* LEFT VERTICAL NAV STACK (Appearance | Wardrobe | Animations | PACKS) */}
-          <div className="pointer-events-none fixed left-[max(0.75rem,env(safe-area-inset-left))] top-[14%] short:top-[13%] z-20 flex w-[142px] sm:w-[172px] flex-col gap-1.5 select-none">
+          {/* LEFT SECTION TABS */}
+          <div className="pointer-events-auto fixed left-[max(0.75rem,env(safe-area-inset-left))] top-[15%] z-20 flex w-[138px] sm:w-[152px] flex-col gap-1.5 select-none">
             {(
               [
                 { id: 'appearance', label: 'Appearance', icon: UserRound },
@@ -689,348 +600,204 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                 { id: 'animations', label: 'Animations', icon: Sparkles },
                 { id: 'packs', label: 'PACKS', icon: Package },
               ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = sectionTab === tab.id;
+            ).map((t) => {
+              const Icon = t.icon;
+              const active = sectionTab === t.id;
               return (
                 <button
-                  key={tab.id}
+                  key={t.id}
                   type="button"
                   onClick={() => {
                     playUiClickSound();
-                    setSectionTab(tab.id);
+                    setSectionTab(t.id);
                     setSearchQuery('');
                   }}
-                  className={`pointer-events-auto flex h-9 short:h-8 items-center gap-2.5 px-3 text-left text-xs short:text-[11px] font-semibold tracking-wide shadow-md transition-colors ${
+                  className={`flex items-center gap-2.5 px-3 py-2 short:py-1.5 text-left text-xs font-bold tracking-wide transition-all border ${
                     active
-                      ? 'bg-[#f4f4f5] text-[#111318]'
-                      : 'border border-white/15 bg-black/52 text-white hover:bg-black/70'
+                      ? 'bg-[#f4f5f7] text-[#111318] border-white shadow-md'
+                      : 'bg-black/52 text-white/90 border-white/15 hover:bg-black/72'
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{tab.label}</span>
+                  <span className="truncate">{t.label}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* BOTTOM-LEFT EQUIPPED / BASKET STATUS BOX (Zero Fake Money / Zero Prices) */}
-          <div className="pointer-events-auto fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 w-[166px] sm:w-[196px] border border-white/20 bg-black/62 text-white shadow-xl select-none">
-            {equippedSummary.length === 0 ? (
-              <div className="flex items-center gap-2 px-3 py-2.5 text-[11px] text-white/75">
-                <Shirt className="h-3.5 w-3.5 shrink-0 text-white/60" />
-                <span>Equipped: Default</span>
+          {/* BOTTOM-LEFT: Equipped items quick-remove & DONE */}
+          <div className="pointer-events-auto fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex w-[178px] sm:w-[196px] flex-col gap-1 border border-white/18 bg-black/58 p-2 backdrop-blur-sm select-none">
+            {equippedTags.length === 0 ? (
+              <div className="py-1 text-center text-[10px] font-medium text-white/65">
+                All outer items removed
               </div>
             ) : (
-              <div className="p-2">
-                <div className="max-h-[90px] overflow-y-auto space-y-1 pr-0.5 [scrollbar-width:thin]">
-                  {equippedSummary.map((entry) => (
-                    <div
-                      key={entry.key}
-                      className="flex items-center justify-between gap-1.5 border-b border-white/10 pb-0.5 text-[10px]"
+              <div className="max-h-24 overflow-y-auto space-y-1 pr-0.5">
+                {equippedTags.map((tag) => (
+                  <div
+                    key={tag.key}
+                    className="flex items-center justify-between gap-1 border-b border-white/10 pb-0.5 text-[10px] font-semibold uppercase text-white/90"
+                  >
+                    <span className="truncate">{tag.label}</span>
+                    <button
+                      type="button"
+                      title={`Remove ${tag.label}`}
+                      onClick={tag.clear}
+                      className="text-red-400 hover:text-red-300"
                     >
-                      <span className="truncate font-semibold uppercase tracking-wide text-white/90">
-                        {entry.label}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => patchWardrobe(entry.clearPatch)}
-                        aria-label={`Remove ${entry.label}`}
-                        className="text-red-400 hover:text-red-300"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiClickSound();
-                      resetDriverWardrobe();
-                    }}
-                    className="flex items-center gap-1 border border-white/25 bg-white/10 px-2 py-1 text-[10px] font-semibold uppercase hover:bg-white/20"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Reset</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBackExit}
-                    className="flex-1 border-b-2 border-[#f5d90a] bg-white/15 py-1 text-center text-[10px] font-bold uppercase tracking-wider text-white hover:bg-white/25"
-                  >
-                    Done
-                  </button>
-                </div>
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
+            <div className="flex gap-1 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const def = createDefaultModularConfig(config.sex);
+                  saveModularConfig(def);
+                  setConfig(def);
+                  roomRef.current?.setConfig(def);
+                  playUiClickSound();
+                }}
+                className="flex h-7 items-center justify-center gap-1 border border-white/20 bg-white/10 px-2 text-[10px] font-bold uppercase text-white/85 hover:bg-white/20"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={handleBackExit}
+                className="flex h-7 flex-1 items-center justify-center border border-[#f5d90a] bg-[#f5d90a]/20 text-[10px] font-bold uppercase tracking-wider text-white hover:bg-[#f5d90a]/35"
+              >
+                DONE
+              </button>
+            </div>
           </div>
 
-          {/* CENTER-TOP GUEST SIGN IN (Optional, zero cash/gold balances!) */}
-          {!isSignedIn && (
-            <div className="pointer-events-auto fixed top-2.5 short:top-2 left-1/2 -translate-x-1/2 z-20 hidden sm:block">
-              <button
-                type="button"
-                onClick={handleOpenAuth}
-                className="h-7 bg-[#f5d90a] px-3 font-display text-[11px] font-bold text-[#0c0c0e] shadow hover:bg-[#ffe424]"
-              >
-                Log in
-              </button>
-            </div>
-          )}
-
-          {/* RIGHT SIDEBAR: < PERSON > / < MALE | FEMALE > + 3-COL GRID + FAR-RIGHT ICON RAIL */}
-          <div className="pointer-events-auto fixed top-2.5 short:top-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] z-20 flex flex-col gap-1.5 w-[258px] sm:w-[306px] select-none">
-            {/* < PERSON > switcher */}
-            <div className="flex h-7 shrink-0 items-center justify-between border border-white/20 bg-black/68 px-1.5 text-white">
-              <button
-                type="button"
-                onClick={() => cyclePerson(-1)}
-                aria-label="Previous character"
-                className="flex h-6 w-7 items-center justify-center text-white/85 hover:text-[#f5d90a]"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider">
-                <UserRound className="h-3.5 w-3.5 text-white/90" />
-                <span>
-                  PERSON ({activePersonIdx + 1}/{Math.max(1, activeGenderPool.length)})
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => cyclePerson(1)}
-                aria-label="Next character"
-                className="flex h-6 w-7 items-center justify-center text-white/85 hover:text-[#f5d90a]"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* < MALE / FEMALE > switcher */}
-            <div className="flex h-7 shrink-0 items-center justify-between border border-white/20 bg-black/68 px-1.5 text-white">
-              <button
-                type="button"
-                onClick={() => cycleGender(-1)}
-                aria-label="Switch gender"
-                className="flex h-6 w-7 items-center justify-center text-white/85 hover:text-[#f5d90a]"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider">
-                <span>{currentGender === 'f' ? '♀ FEMALE' : '♂ MALE'}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => cycleGender(1)}
-                aria-label="Switch gender"
-                className="flex h-6 w-7 items-center justify-center text-white/85 hover:text-[#f5d90a]"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Compact search filter for 1,100+ items */}
-            <div className="relative shrink-0">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-white/55" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Filter ${sectionTab}...`}
-                className="h-6 w-full border border-white/20 bg-black/60 pl-6 pr-6 text-[10px] text-white placeholder:text-white/45 outline-none focus:border-[#f5d90a]"
-              />
-              {searchQuery && (
+          {/* RIGHT SIDEBAR */}
+          <div className="pointer-events-auto fixed bottom-0 right-0 top-2 z-20 flex w-[238px] sm:w-[270px] flex-col pr-[max(0.25rem,env(safe-area-inset-right))] pb-[max(0.35rem,env(safe-area-inset-bottom))] select-none">
+            {/* < PERSON > & < MALE / FEMALE > */}
+            <div className="mr-10 space-y-1 pb-1.5">
+              <div className="flex h-7 items-center justify-between border border-white/18 bg-black/58 px-1">
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-white/60 hover:text-white"
+                  onClick={() => cyclePerson(-1)}
+                  className="flex h-6 w-6 items-center justify-center text-white/85 hover:text-[#f5d90a]"
                 >
-                  <X className="h-3 w-3" />
+                  <ChevronLeft className="h-4 w-4" />
                 </button>
+                <span className="flex items-center gap-1.5 truncate text-[11px] font-bold uppercase tracking-wider text-white">
+                  <UserRound className="h-3.5 w-3.5 text-[#f5d90a]" />
+                  {activeFace?.label ?? 'PERSON'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => cyclePerson(1)}
+                  className="flex h-6 w-6 items-center justify-center text-white/85 hover:text-[#f5d90a]"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex h-7 items-center justify-between border border-white/18 bg-black/58 px-1">
+                <button
+                  type="button"
+                  onClick={() => switchSex(config.sex === 'male' ? 'female' : 'male')}
+                  className="flex h-6 w-6 items-center justify-center text-white/85 hover:text-[#f5d90a]"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-white">
+                  {config.sex === 'female' ? '♀ FEMALE' : '♂ MALE'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => switchSex(config.sex === 'male' ? 'female' : 'male')}
+                  className="flex h-6 w-6 items-center justify-center text-white/85 hover:text-[#f5d90a]"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              {sectionTab !== 'packs' && (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-white/50" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={`Filter ${sectionTab}...`}
+                    className="h-6 w-full border border-white/15 bg-black/52 pl-6 pr-2 text-[10px] text-white placeholder:text-white/45 outline-none focus:border-[#f5d90a]"
+                  />
+                </div>
               )}
             </div>
 
-            {/* Main Right Area: 3-col Grid + Far-Right Vertical Icon Rail */}
-            <div className="flex min-h-0 flex-1 gap-1.5">
-              {/* 3-Column Scrollable Grid */}
-              <div className="min-h-0 flex-1 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
-                {/* APPEARANCE TAB */}
-                {sectionTab === 'appearance' && (
-                  <>
-                    {appearanceCat === 'head' && (
-                      <div className="grid grid-cols-3 gap-1">
-                        {filteredHeads.map((h) => {
-                          const val = h.avatarId === '__match__' ? '__match__' : h.avatarId;
-                          const active = wardrobe.headId === val;
-                          return (
-                            <button
-                              key={h.id}
-                              type="button"
-                              onClick={() => patchWardrobe({ headId: active && val !== '__match__' ? '__match__' : val })}
-                              className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                                active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
-                              }`}
-                            >
-                              <div className="flex h-12 items-center justify-center">
-                                <HeadThumb item={h} />
-                              </div>
-                              <div
-                                className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
-                                  active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/70 text-white/90'
-                                }`}
-                              >
-                                {h.avatarId === '__match__' ? 'ORIG HEAD' : (active ? 'TAP OFF' : h.badge)}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {appearanceCat === 'hair' && (
-                      <div className="space-y-1.5">
-                        <button
-                          type="button"
-                          onClick={() => patchWardrobe({ hairStyleId: '__original__' })}
-                          className={`w-full border px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider transition-colors ${
-                            wardrobe.hairStyleId === '__original__'
-                              ? 'border-[#f5d90a] bg-[#f5d90a] text-[#0c0c0e]'
-                              : 'border-white/20 bg-black/58 text-white hover:border-white/60'
-                          }`}
-                        >
-                          Model Original Hair Color
-                        </button>
-                        <div className="grid grid-cols-3 gap-1">
-                          {HAIR_COLOR_SWATCHES.map((sw) => {
-                            const active =
-                              wardrobe.hairStyleId !== '__original__' &&
-                              wardrobe.hairColor.toLowerCase() === sw.hex.toLowerCase();
-                            return (
-                              <button
-                                key={sw.id}
-                                type="button"
-                                onClick={() => patchWardrobe({
-                                  hairStyleId: active ? '__original__' : 'custom',
-                                  hairColor: sw.hex,
-                                })}
-                                className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                                  active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
-                                }`}
-                              >
-                                <div className="flex h-11 items-center justify-center">
-                                  <span
-                                    className="h-8 w-8 rounded-full border-2 border-white/60 shadow-inner"
-                                    style={{ backgroundColor: sw.hex }}
-                                  />
-                                </div>
-                                <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
-                                  {sw.label}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {appearanceCat === 'skin' && (
-                      <div className="grid grid-cols-3 gap-1">
-                        {SKIN_TONE_PRESETS.map((sk) => {
-                          const active = wardrobe.skinToneId === sk.id;
-                          return (
-                            <button
-                              key={sk.id}
-                              type="button"
-                              onClick={() => patchWardrobe({
-                                skinToneId: active && sk.id !== '__original__' ? '__original__' : sk.id,
-                              })}
-                              className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                                active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
-                              }`}
-                            >
-                              <div className="flex h-12 items-center justify-center">
-                                <SkinThumb item={sk} />
-                              </div>
-                              <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
-                                {sk.label}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {appearanceCat === 'build' && (
-                      <div className="grid grid-cols-3 gap-1">
-                        {BODY_BUILD_ITEMS.map((bb) => {
-                          const active = wardrobe.bodyBuildId === bb.id;
-                          return (
-                            <button
-                              key={bb.id}
-                              type="button"
-                              onClick={() => patchWardrobe({
-                                bodyBuildId: active && bb.id !== 'standard' ? 'standard' : bb.id,
-                              })}
-                              className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                                active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
-                              }`}
-                            >
-                              <div className="flex h-12 items-center justify-center">
-                                <BuildThumb item={bb} />
-                              </div>
-                              <div className="w-full truncate bg-black/70 px-1 py-0.5 text-center text-[8px] font-bold uppercase text-white/90">
-                                {bb.label}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {/* WARDROBE TAB (8 Categories, 1,150+ Items, ZERO Prices) */}
+            {/* Scrollable 3-column grid + Far-Right Vertical Icon Rail */}
+            <div className="flex min-h-0 flex-1 gap-1 overflow-hidden">
+              <div className="flex-1 overflow-y-auto pr-0.5 pb-4 [scrollbar-width:thin]">
+                {/* WARDROBE */}
                 {sectionTab === 'wardrobe' && (
                   <div className="grid grid-cols-3 gap-1">
-                    {filteredWardrobeItems.map((item) => {
-                      const field = WARDROBE_FIELD_BY_CAT[wardrobeCat];
-                      const active = wardrobe[field] === item.id;
+                    {garmentItems.map((it) => {
+                      const active = activeFieldVal(wardrobeCat) === it.id;
                       return (
                         <button
-                          key={item.id}
+                          key={it.id}
                           type="button"
                           onClick={() =>
-                            patchWardrobe({
-                              [field]: active && item.id !== 'none' ? 'none' : item.id,
-                            })
+                            applyConfigPatch(
+                              patchForCat(wardrobeCat, active && it.id !== 'none' ? 'none' : it.id),
+                            )
                           }
-                          onMouseEnter={() =>
-                            roomRef.current?.setHoverWardrobe({ [field]: item.id })
-                          }
-                          onMouseLeave={() => roomRef.current?.setHoverWardrobe(null)}
-                          className={`relative flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                            active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
+                          className={`group flex flex-col overflow-hidden border transition-all ${
+                            active
+                              ? 'border-[#f5d90a] bg-white/18 shadow-md'
+                              : 'border-white/18 bg-black/55 hover:border-white/45'
                           }`}
                         >
-                          {active && item.id !== 'none' && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute right-0.5 top-0.5 flex h-3.5 w-3.5 items-center justify-center bg-[#f5d90a] text-[#0c0c0e]"
-                            >
-                              <X className="h-2.5 w-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                          <div className="flex h-12 items-center justify-center">
-                            <WardrobeItemThumb item={item} />
+                          <div className="aspect-square w-full overflow-hidden">
+                            <ModularGarmentThumb item={it} />
                           </div>
                           <div
                             className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
                               active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/72 text-white/90'
                             }`}
                           >
-                            {active && item.id !== 'none' ? 'REMOVE' : item.shortLabel}
+                            {active && it.id !== 'none' ? 'WEARING' : it.shortLabel}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {accessoryItems.map((it) => {
+                      const active = activeFieldVal(wardrobeCat) === it.id;
+                      return (
+                        <button
+                          key={it.id}
+                          type="button"
+                          onClick={() =>
+                            applyConfigPatch(
+                              patchForCat(wardrobeCat, active && it.id !== 'none' ? 'none' : it.id),
+                            )
+                          }
+                          className={`group flex flex-col overflow-hidden border transition-all ${
+                            active
+                              ? 'border-[#f5d90a] bg-white/18 shadow-md'
+                              : 'border-white/18 bg-black/55 hover:border-white/45'
+                          }`}
+                        >
+                          <div className="aspect-square w-full overflow-hidden">
+                            <ModularAccessoryThumb item={it} />
+                          </div>
+                          <div
+                            className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
+                              active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/72 text-white/90'
+                            }`}
+                          >
+                            {active && it.id !== 'none' ? 'WEARING' : it.shortLabel}
                           </div>
                         </button>
                       );
@@ -1038,34 +805,202 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   </div>
                 )}
 
-                {/* ANIMATIONS TAB */}
+                {/* APPEARANCE */}
+                {sectionTab === 'appearance' && appearanceCat === 'face' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {facesForSex.map((f) => {
+                      const active = config.facePresetId === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() =>
+                            applyConfigPatch({
+                              facePresetId: f.id,
+                              skinHex: f.skinHex,
+                              eyeHex: f.eyeHex,
+                              hairStyleId: f.hairStyleId,
+                              hairColor: f.hairColor,
+                            })
+                          }
+                          className={`flex flex-col overflow-hidden border transition-all ${
+                            active
+                              ? 'border-[#f5d90a] bg-white/18'
+                              : 'border-white/18 bg-black/55 hover:border-white/45'
+                          }`}
+                        >
+                          <div className="h-20 w-full">
+                            <ModularFaceThumb face={f} />
+                          </div>
+                          <div
+                            className={`w-full truncate px-1 py-0.5 text-center text-[9px] font-bold uppercase ${
+                              active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/72 text-white/90'
+                            }`}
+                          >
+                            {f.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {sectionTab === 'appearance' && appearanceCat === 'hair' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1">
+                      {hairPresets.map((h) => {
+                        const active = config.hairStyleId === h.hairFileId;
+                        return (
+                          <button
+                            key={h.id}
+                            type="button"
+                            onClick={() =>
+                              applyConfigPatch({
+                                hairStyleId: active && h.hairFileId !== 'none' ? 'none' : h.hairFileId,
+                              })
+                            }
+                            className={`flex flex-col overflow-hidden border ${
+                              active
+                                ? 'border-[#f5d90a] bg-white/18'
+                                : 'border-white/18 bg-black/55 hover:border-white/45'
+                            }`}
+                          >
+                            <div className="aspect-square w-full">
+                              <ModularHairThumb hair={h} color={config.hairColor} />
+                            </div>
+                            <div
+                              className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
+                                active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/72 text-white/90'
+                              }`}
+                            >
+                              {h.label}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 border-t border-white/15 pt-1.5">
+                      {MODULAR_HAIR_COLORS.map((sw) => {
+                        const active = config.hairColor.toLowerCase() === sw.hex.toLowerCase();
+                        return (
+                          <button
+                            key={sw.id}
+                            type="button"
+                            title={sw.label}
+                            onClick={() => applyConfigPatch({ hairColor: sw.hex })}
+                            className={`h-7 border ${active ? 'border-[#f5d90a] scale-105' : 'border-white/25'}`}
+                            style={{ background: sw.hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {sectionTab === 'appearance' && appearanceCat === 'skin' && (
+                  <div className="grid grid-cols-3 gap-1">
+                    {MODULAR_SKIN_TONES.map((sk) => {
+                      const active = config.skinHex.toLowerCase() === sk.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          onClick={() => applyConfigPatch({ skinHex: sk.hex })}
+                          className={`flex flex-col overflow-hidden border ${
+                            active ? 'border-[#f5d90a]' : 'border-white/20 hover:border-white/50'
+                          }`}
+                        >
+                          <div className="h-10 w-full" style={{ background: sk.hex }} />
+                          <div
+                            className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
+                              active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/75 text-white/90'
+                            }`}
+                          >
+                            {sk.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {sectionTab === 'appearance' && appearanceCat === 'eyes' && (
+                  <div className="grid grid-cols-3 gap-1">
+                    {MODULAR_EYE_COLORS.map((ec) => {
+                      const active = config.eyeHex.toLowerCase() === ec.hex.toLowerCase();
+                      return (
+                        <button
+                          key={ec.id}
+                          type="button"
+                          onClick={() => applyConfigPatch({ eyeHex: ec.hex })}
+                          className={`flex flex-col items-center gap-1 border p-1.5 ${
+                            active ? 'border-[#f5d90a] bg-white/18' : 'border-white/18 bg-black/58'
+                          }`}
+                        >
+                          <span
+                            className="h-7 w-7 rounded-full border-2 border-white/60 shadow-inner"
+                            style={{ background: `radial-gradient(circle at 38% 38%, ${ec.hex}, #0b0b0e 120%)` }}
+                          />
+                          <span className="w-full truncate text-center text-[8px] font-bold uppercase text-white">
+                            {ec.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {sectionTab === 'appearance' && appearanceCat === 'build' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {MODULAR_BUILD_PRESETS.map((b) => {
+                      const active = config.buildId === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => applyConfigPatch({ buildId: b.id })}
+                          className={`border px-2 py-3 text-center text-[10px] font-bold uppercase ${
+                            active
+                              ? 'border-[#f5d90a] bg-[#f5d90a] text-[#0c0c0e]'
+                              : 'border-white/20 bg-black/62 text-white hover:border-white/50'
+                          }`}
+                        >
+                          {b.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* ANIMATIONS */}
                 {sectionTab === 'animations' && (
                   <div className="grid grid-cols-3 gap-1">
-                    {filteredAnims.map((anim) => {
-                      const active =
-                        activeAnimPreviewId === anim.id ||
-                        wardrobe.idleClipId === anim.clipBase ||
-                        wardrobe.walkClipId === anim.clipBase ||
-                        wardrobe.runClipId === anim.clipBase ||
-                        wardrobe.sitClipId === anim.clipBase;
+                    {animsForCat.map((anim) => {
+                      const active = config.animId === anim.id;
                       return (
                         <button
                           key={anim.id}
                           type="button"
-                          onClick={() => handlePreviewAnimation(anim)}
-                          className={`flex flex-col items-center justify-between border bg-black/58 p-1 transition-colors ${
-                            active ? 'border-[#f5d90a]' : 'border-white/18 hover:border-white/55'
+                          onClick={() => {
+                            applyConfigPatch({ animId: anim.id });
+                            if (anim.seatVisible) roomRef.current?.setCameraFocus('sit');
+                            else roomRef.current?.setCameraFocus('full');
+                          }}
+                          className={`flex flex-col overflow-hidden border transition-all ${
+                            active
+                              ? 'border-[#f5d90a] bg-white/18'
+                              : 'border-white/18 bg-black/55 hover:border-white/45'
                           }`}
                         >
-                          <div className="flex h-12 items-center justify-center">
-                            <AnimationThumb item={anim} active={active} />
+                          <div className="h-16 w-full">
+                            <ModularAnimThumb anim={anim} />
                           </div>
                           <div
                             className={`w-full truncate px-1 py-0.5 text-center text-[8px] font-bold uppercase ${
                               active ? 'bg-[#f5d90a] text-[#0c0c0e]' : 'bg-black/72 text-white/90'
                             }`}
                           >
-                            {active ? 'USING' : anim.label}
+                            {active ? 'USING' : anim.shortLabel}
                           </div>
                         </button>
                       );
@@ -1073,22 +1008,24 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                   </div>
                 )}
 
-                {/* PACKS TAB */}
+                {/* PACKS */}
                 {sectionTab === 'packs' && (
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {filteredPacks.map((pk) => (
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {packsForSex.map((pk) => (
                       <button
                         key={pk.id}
                         type="button"
-                        onClick={() => patchWardrobe(pk.config)}
-                        className="flex flex-col items-center justify-between border border-white/20 bg-black/62 p-1.5 text-center hover:border-[#f5d90a]"
+                        onClick={() => applyConfigPatch(pk.config)}
+                        className="flex items-center gap-2 border border-white/20 bg-black/62 p-1.5 text-left hover:border-[#f5d90a]"
                       >
-                        <PackThumb item={pk} />
-                        <div className="mt-1 w-full truncate text-[9px] font-bold uppercase text-white">
-                          {pk.label}
-                        </div>
-                        <div className="w-full truncate text-[8px] text-white/65">
-                          {pk.subtitle}
+                        <ModularPackThumb pack={pk} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[10px] font-bold uppercase text-white">
+                            {pk.label}
+                          </div>
+                          <div className="text-[9px] leading-tight text-white/65">
+                            {pk.subtitle}
+                          </div>
                         </div>
                       </button>
                     ))}
@@ -1113,9 +1050,9 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                             setWardrobeCat(r.id);
                             setSearchQuery('');
                           }}
-                          className={`relative flex h-9 w-9 shrink-0 items-center justify-center transition-colors ${
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center transition-colors ${
                             active
-                              ? 'bg-[#c9a326]/90 text-white'
+                              ? 'bg-[#c9a326]/92 text-white'
                               : 'bg-black/52 text-white/75 hover:bg-black/75 hover:text-white'
                           }`}
                         >
@@ -1140,7 +1077,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                           }}
                           className={`flex h-9 w-9 shrink-0 items-center justify-center transition-colors ${
                             active
-                              ? 'bg-[#c9a326]/90 text-white'
+                              ? 'bg-[#c9a326]/92 text-white'
                               : 'bg-black/52 text-white/75 hover:bg-black/75 hover:text-white'
                           }`}
                         >
@@ -1165,7 +1102,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                           }}
                           className={`flex h-9 w-9 shrink-0 items-center justify-center transition-colors ${
                             active
-                              ? 'bg-[#c9a326]/90 text-white'
+                              ? 'bg-[#c9a326]/92 text-white'
                               : 'bg-black/52 text-white/75 hover:bg-black/75 hover:text-white'
                           }`}
                         >
@@ -1296,9 +1233,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
                           Cloud sign-in is not connected yet. Save{' '}
                           <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_URL</span>{' '}
                           and{' '}
-                          <span className="font-mono font-semibold text-[#f5d90a]">
-                            SUPABASE_ANON_KEY
-                          </span>{' '}
+                          <span className="font-mono font-semibold text-[#f5d90a]">SUPABASE_ANON_KEY</span>{' '}
                           in Vercel and redeploy, or tap BACK to play offline.
                         </div>
                       )}
