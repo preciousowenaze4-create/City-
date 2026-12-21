@@ -789,12 +789,16 @@ export class OpenWorldEngine {
     this.updateCustomDistrictVisibility();
   }
 
-  public async mountCity(cityId: CityId): Promise<void> {
+  public async mountCity(
+    cityId: CityId,
+    onProgress?: (fraction: number, label?: string) => void,
+  ): Promise<void> {
     if (this.disposed) return;
     const isNycGroup = (id: CityId | null) => id === 'garage' || id === 'nyc';
     if (this.openWorldState && (this.activeCityId === cityId || (isNycGroup(this.activeCityId) && isNycGroup(cityId)))) {
       this.activeCityId = cityId;
       this.updateCustomDistrictVisibility();
+      onProgress?.(1, cityId === 'miami' ? 'Miami Beach ready' : cityId === 'ocean-drive' ? 'Ocean Drive ready' : 'City ready');
       return;
     }
 
@@ -814,6 +818,7 @@ export class OpenWorldEngine {
       isSoftwareGl: this.isSoftwareGl,
       initialTimeOfDay: this.timeOfDay,
       cityId,
+      onProgress,
       onMapDataUpdated: () => {
         if (this.disposed) return;
         this.mapRevision += 1;
@@ -1042,111 +1047,172 @@ export class OpenWorldEngine {
     dest?:
       | { kind: 'zone'; zoneId: WorldZoneId; cityId?: CityId; areaLabel?: string }
       | { kind: 'coords'; x: number; z: number; yaw?: number; cityId?: CityId; areaLabel?: string },
+    onProgress?: (fraction: number, label?: string) => void,
   ): Promise<void> {
     if (this.disposed) return;
     this.unlockAudioOnGesture();
     this.ensureWorkshopHidden();
 
-    const pendingSpec = this.pendingActiveVehicleSpec;
-    this.pendingActiveVehicleSpec = null;
-    const targetSpec = pendingSpec ?? getSelectedVehicleSpec();
+    const destLabel =
+      dest?.areaLabel?.trim() ||
+      (dest?.kind === 'zone'
+        ? CUSTOM_DISTRICTS.find((d) => d.id === dest.zoneId)?.label
+        : undefined) ||
+      (dest?.cityId === 'miami'
+        ? 'Miami Beach'
+        : dest?.cityId === 'ocean-drive'
+          ? 'Ocean Drive'
+          : dest?.cityId === 'garage'
+            ? 'Garage'
+            : 'Midtown NYC');
 
-    // Detach active showroom car while keeping cached rigs warm for instant car switching
-    this.clearShowroomCar();
+    onProgress?.(0.06, `Loading ${destLabel}...`);
 
-    const targetCityId: CityId = dest?.cityId ?? this.activeCityId ?? 'garage';
-    await this.mountCity(targetCityId);
-    if (this.disposed) return;
+    // Pause competing background district downloads/parses so the selected city loads cleanly & fast
+    this.customDistricts?.setBackgroundPaused(true);
 
-    this.setGarageLocked(false, { skipVehicleMount: true });
+    try {
+      const pendingSpec = this.pendingActiveVehicleSpec;
+      this.pendingActiveVehicleSpec = null;
+      const targetSpec = pendingSpec ?? getSelectedVehicleSpec();
 
-    if (this.openWorldActors) {
-      if (pendingSpec || (!this.openWorldActors.hasActiveVehicle() && targetSpec)) {
-        await this.openWorldActors.setActiveVehicle(targetSpec);
-      } else {
-        await this.openWorldActors.whenVehicleReady();
-      }
-    }
-    if (this.disposed) return;
+      // Detach active showroom car while keeping cached rigs warm for instant car switching
+      this.clearShowroomCar();
 
-    if (dest?.kind === 'zone') {
-      this.flyToZone(dest.zoneId);
-    } else if (dest?.cityId === 'garage') {
-      const gx = SAVED_GARAGE_CONFIG.spawnOutside.x;
-      const gz = SAVED_GARAGE_CONFIG.spawnOutside.z;
-      await this.warmWorldAt(gx, gz);
-      this.teleportPlayer(gx, gz, 0);
-    } else {
-      const fallbackSp = this.openWorldState?.getSpawnPoint();
-      let rawX = fallbackSp?.x ?? 0;
-      let rawZ = fallbackSp?.z ?? 0;
-      let rawYaw: number | undefined = fallbackSp?.yaw ?? 0;
-
-      if (dest?.kind === 'coords' && Number.isFinite(dest.x) && Number.isFinite(dest.z)) {
-        const isGenericOrigin =
-          Math.abs(dest.x) < 0.01 &&
-          Math.abs(dest.z) < 0.01 &&
-          typeof dest.yaw !== 'number' &&
-          fallbackSp &&
-          !(dest.cityId === 'nyc' && this.openWorldState?.cityId === 'garage');
-        if (!isGenericOrigin) {
-          rawX = dest.x;
-          rawZ = dest.z;
-          rawYaw = typeof dest.yaw === 'number' && Number.isFinite(dest.yaw) ? dest.yaw : undefined;
-        }
-      }
-
-      // Snap onto the nearest wide, obstacle-free road segment facing along the chosen heading
-      const snapped = this.openWorldState?.snapToRoad?.(rawX, rawZ, rawYaw, 140) ?? null;
-      const finalX = snapped ? snapped.x : rawX;
-      const finalZ = snapped ? snapped.z : rawZ;
-      const finalYaw =
-        typeof rawYaw === 'number' && Number.isFinite(rawYaw)
-          ? snapped
-            ? snapped.yaw
-            : rawYaw
-          : snapped
-            ? snapped.yaw
-            : 0;
-
-      await this.warmWorldAt(finalX, finalZ);
+      const targetCityId: CityId =
+        dest?.cityId ?? (dest?.kind === 'zone' ? 'nyc' : (this.activeCityId ?? 'garage'));
+      await this.mountCity(targetCityId, (f, label) => {
+        onProgress?.(0.08 + f * 0.52, label ? `${label}...` : `Loading ${destLabel}...`);
+      });
       if (this.disposed) return;
 
-      this.teleportPlayer(finalX, finalZ, finalYaw);
-    }
+      onProgress?.(0.64, 'Preparing vehicle...');
+      this.setGarageLocked(false, { skipVehicleMount: true });
 
-    if (dest?.areaLabel && dest.areaLabel.trim()) {
-      this.currentArea = dest.areaLabel.trim();
-    }
+      if (this.openWorldActors) {
+        if (pendingSpec || (!this.openWorldActors.hasActiveVehicle() && targetSpec)) {
+          await this.openWorldActors.setActiveVehicle(targetSpec);
+        } else {
+          await this.openWorldActors.whenVehicleReady();
+        }
+      }
+      if (this.disposed) return;
 
-    // Keep the city bright daylight unless the user explicitly selected night lighting
-    if (this.currentSettings.graphics.timePreset !== 'night' && this.timeMode === 'auto') {
-      this.timeMode = 'day';
-      this.timeOfDay = 12.5;
-    }
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
-    this.openWorldActors?.resetDriveCamera(this.camera);
-    this.openWorldActors?.update(
-      0.016,
-      this.clock.getElapsedTime(),
-      this.freeCam ? 'freecam' : 'play',
-      this.camera,
-      this.keys,
-      this.touchControl,
-      false,
-    );
-    this.syncAtmosphereImmediate(0.016);
+      if (dest?.kind === 'zone') {
+        const spec = CUSTOM_DISTRICTS.find((d) => d.id === dest.zoneId);
+        const tx =
+          dest.zoneId === 'cpm_garage'
+            ? SAVED_GARAGE_CONFIG.spawnOutside.x
+            : spec
+              ? spec.centerX
+              : SAVED_GARAGE_CONFIG.spawnOutside.x;
+        const tz =
+          dest.zoneId === 'cpm_garage'
+            ? SAVED_GARAGE_CONFIG.spawnOutside.z
+            : spec
+              ? spec.centerZ
+              : SAVED_GARAGE_CONFIG.spawnOutside.z;
 
-    if (!this.isSoftwareGl && !this.isMobile && !this.isIOS && !this.isContextLost) {
-      await Promise.race([
-        this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
-      ]);
-    }
-    if (!this.disposed) {
-      this.renderImmediateFrame();
-      this.emitStats(true);
+        if (this.customDistricts && this.customDistricts.root.visible) {
+          onProgress?.(0.74, `Loading ${spec?.label ?? destLabel}...`);
+          await this.customDistricts.ensureZoneMounted(dest.zoneId, 16_000);
+          if (this.disposed) return;
+        }
+
+        onProgress?.(0.88, `Connecting roads to ${spec?.label ?? destLabel}...`);
+        await this.warmWorldAt(tx, tz);
+        if (this.disposed) return;
+
+        this.activeZone = dest.zoneId;
+        this.currentArea = spec?.label ?? destLabel;
+        this.openWorldState?.update(0.016, this.clock.getElapsedTime(), tx, tz);
+        this.openWorldActors?.teleportPlayer(tx, tz, 0);
+        this.openWorldActors?.resetDriveCamera(this.camera);
+        this.customDistricts?.prioritizeZone(dest.zoneId);
+      } else if (dest?.cityId === 'garage') {
+        const gx = SAVED_GARAGE_CONFIG.spawnOutside.x;
+        const gz = SAVED_GARAGE_CONFIG.spawnOutside.z;
+        onProgress?.(0.84, 'Connecting Garage driveway...');
+        await this.warmWorldAt(gx, gz);
+        if (this.disposed) return;
+        this.teleportPlayer(gx, gz, 0);
+      } else {
+        const fallbackSp = this.openWorldState?.getSpawnPoint();
+        let rawX = fallbackSp?.x ?? 0;
+        let rawZ = fallbackSp?.z ?? 0;
+        let rawYaw: number | undefined = fallbackSp?.yaw ?? 0;
+
+        if (dest?.kind === 'coords' && Number.isFinite(dest.x) && Number.isFinite(dest.z)) {
+          const isGenericOrigin =
+            Math.abs(dest.x) < 0.01 &&
+            Math.abs(dest.z) < 0.01 &&
+            typeof dest.yaw !== 'number' &&
+            fallbackSp &&
+            !(dest.cityId === 'nyc' && this.openWorldState?.cityId === 'garage');
+          if (!isGenericOrigin) {
+            rawX = dest.x;
+            rawZ = dest.z;
+            rawYaw = typeof dest.yaw === 'number' && Number.isFinite(dest.yaw) ? dest.yaw : undefined;
+          }
+        }
+
+        // Snap onto the nearest wide, obstacle-free road segment facing along the chosen heading
+        const snapped = this.openWorldState?.snapToRoad?.(rawX, rawZ, rawYaw, 140) ?? null;
+        const finalX = snapped ? snapped.x : rawX;
+        const finalZ = snapped ? snapped.z : rawZ;
+        const finalYaw =
+          typeof rawYaw === 'number' && Number.isFinite(rawYaw)
+            ? snapped
+              ? snapped.yaw
+              : rawYaw
+            : snapped
+              ? snapped.yaw
+              : 0;
+
+        onProgress?.(0.84, `Streaming ${destLabel}...`);
+        await this.warmWorldAt(finalX, finalZ);
+        if (this.disposed) return;
+
+        this.teleportPlayer(finalX, finalZ, finalYaw);
+      }
+
+      if (dest?.areaLabel && dest.areaLabel.trim()) {
+        this.currentArea = dest.areaLabel.trim();
+      }
+
+      // Keep the city bright daylight unless the user explicitly selected night lighting
+      if (this.currentSettings.graphics.timePreset !== 'night' && this.timeMode === 'auto') {
+        this.timeMode = 'day';
+        this.timeOfDay = 12.5;
+      }
+      onProgress?.(0.94, 'Preparing world lighting...');
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.openWorldActors?.resetDriveCamera(this.camera);
+      this.openWorldActors?.update(
+        0.016,
+        this.clock.getElapsedTime(),
+        this.freeCam ? 'freecam' : 'play',
+        this.camera,
+        this.keys,
+        this.touchControl,
+        false,
+      );
+      this.syncAtmosphereImmediate(0.016);
+
+      if (!this.isSoftwareGl && !this.isMobile && !this.isIOS && !this.isContextLost) {
+        await Promise.race([
+          this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
+        ]);
+      }
+      if (!this.disposed) {
+        this.renderImmediateFrame();
+        this.emitStats(true);
+      }
+      onProgress?.(1, `${destLabel} ready`);
+    } finally {
+      this.customDistricts?.setBackgroundPaused(false);
     }
   }
 

@@ -100,6 +100,8 @@ function GameApp() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [inGarageLobby, setInGarageLobby] = useState(true);
   const [spawnLoadingVisible, setSpawnLoadingVisible] = useState(false);
+  const [spawnLoadingLabel, setSpawnLoadingLabel] = useState('Loading city...');
+  const [spawnLoadingProgress, setSpawnLoadingProgress] = useState<number | undefined>(undefined);
   const [cityTravelLoading, setCityTravelLoading] = useState(false);
   const [gameSettings, setGameSettings] = useState<GameSettings>(() => getGameSettings());
   const [authSession, setAuthSession] = useState<AuthSessionState>(() => getAuthSessionState());
@@ -177,52 +179,76 @@ function GameApp() {
     engineRef.current?.flyToCoordinates(x, z);
   }, []);
 
+  const waitTwoFrames = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+
   const handleSelectWorldCity = useCallback(async (city: OpenGeoWorldCityEntry) => {
     const engine = engineRef.current;
     if (!engine) return null;
+    setSpawnLoadingLabel(`Loading ${city.name}...`);
+    setSpawnLoadingProgress(undefined);
     setCityTravelLoading(true);
     try {
       engine.ensureWorkshopHidden();
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
+      await waitTwoFrames();
       const res = await Promise.race([
         engine.travelToOpenGeoWorldCity(city),
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 16000)),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 45_000)),
       ]);
       engine.setOverlayVisible(false);
       engine.renderImmediateFrame();
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
+      await waitTwoFrames();
       return res;
     } finally {
       setCityTravelLoading(false);
+      setSpawnLoadingProgress(undefined);
     }
   }, []);
 
   const handleStartExplore = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine) return;
+    setSpawnLoadingLabel('Loading city...');
+    setSpawnLoadingProgress(0.04);
     setSpawnLoadingVisible(true);
     try {
+      await waitTwoFrames();
       await Promise.race([
-        engine.prepareWorldSpawn(),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 16000)),
+        engine.prepareWorldSpawn(undefined, (fraction, label) => {
+          setSpawnLoadingProgress(fraction);
+          if (label) setSpawnLoadingLabel(label);
+        }),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 45_000)),
       ]);
+      setSpawnLoadingProgress(1);
       engine.setOverlayVisible(false);
       engine.renderImmediateFrame();
       setInGarageLobby(false);
     } finally {
       setSpawnLoadingVisible(false);
+      setSpawnLoadingProgress(undefined);
     }
   }, []);
 
   const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
     const engine = engineRef.current;
+    const labelName =
+      dest.areaLabel?.trim() ||
+      (dest.cityId === 'miami'
+        ? 'Miami Beach'
+        : dest.cityId === 'ocean-drive'
+          ? 'Ocean Drive'
+          : dest.cityId === 'garage'
+            ? 'Garage'
+            : 'Midtown NYC');
+    setSpawnLoadingLabel(`Loading ${labelName}...`);
+    setSpawnLoadingProgress(0.04);
     setSpawnLoadingVisible(true);
 
     try {
+      await waitTwoFrames();
       if (engine) {
         await Promise.race([
           engine.prepareWorldSpawn(
@@ -241,15 +267,21 @@ function GameApp() {
                   areaLabel: dest.areaLabel,
                   cityId: dest.cityId,
                 },
+            (fraction, label) => {
+              setSpawnLoadingProgress(fraction);
+              if (label) setSpawnLoadingLabel(label);
+            },
           ),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 16000)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 45_000)),
         ]);
+        setSpawnLoadingProgress(1);
         engine.setOverlayVisible(false);
         engine.renderImmediateFrame();
       }
       setInGarageLobby(false);
     } finally {
       setSpawnLoadingVisible(false);
+      setSpawnLoadingProgress(undefined);
     }
   }, []);
 
@@ -343,17 +375,22 @@ function GameApp() {
       return;
     }
     engine.unlockAudioOnGesture();
+    setSpawnLoadingLabel('Returning to Garage...');
+    setSpawnLoadingProgress(undefined);
     setSpawnLoadingVisible(true);
     try {
+      await waitTwoFrames();
       await Promise.race([
         engine.returnToGarage(),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 12000)),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 20_000)),
       ]);
+      setSpawnLoadingProgress(1);
       engine.setOverlayVisible(false);
       engine.renderImmediateFrame();
       setInGarageLobby(true);
     } finally {
       setSpawnLoadingVisible(false);
+      setSpawnLoadingProgress(undefined);
     }
   }, []);
 
@@ -699,10 +736,11 @@ function GameApp() {
         initialProgress={authTransition?.initialProgress ?? 14}
       />
 
-      {/* Solid Dark "LOADING..." Screen shared across City spawn and World City travel */}
+      {/* Solid Pure-Black Loading Screen shared across City spawn, District entry, and World City travel */}
       <ReusableLoadingOverlay
         visible={(spawnLoadingVisible || cityTravelLoading) && !errorMessage}
-        label="Loading..."
+        label={spawnLoadingLabel}
+        progress={spawnLoadingProgress}
       />
 
       {contextLost && (

@@ -29,6 +29,8 @@ export interface CustomDistrictsHandle {
   updateStreaming: (focusX: number, focusZ: number) => void;
   updateAnimations: (dt: number) => void;
   prioritizeZone: (id: WorldZoneId) => void;
+  ensureZoneMounted: (id: WorldZoneId, timeoutMs?: number) => Promise<boolean>;
+  setBackgroundPaused: (paused: boolean) => void;
   setCameraMoving: (moving: boolean) => void;
   setMiddleGarageDoorClosed: (closed: boolean, immediate?: boolean) => void;
   isMiddleGarageDoorClosed: () => boolean;
@@ -301,22 +303,18 @@ function sanitizeAndCollectMaterial(
 
   const maxColorDim = isHeroGarage
     ? isSoftwareGl
-      ? 1024
-      : 2048
-    : isSoftwareGl
-      ? 256
-      : isIOS || isMobile
-        ? 512
-        : 1024;
-  const maxDataDim = isHeroGarage
-    ? isSoftwareGl
       ? 512
       : 1024
-    : isSoftwareGl
+    : isSoftwareGl || isIOS || isMobile
+      ? 256
+      : 512;
+  const maxDataDim = isHeroGarage
+    ? isSoftwareGl
+      ? 256
+      : 512
+    : isSoftwareGl || isIOS || isMobile
       ? 128
-      : isIOS || isMobile
-        ? 256
-        : 512;
+      : 256;
 
   // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
@@ -629,28 +627,53 @@ async function parseDistrictScene(
   return { scene: gltf.scene, animations: gltf.animations ?? [] };
 }
 
+function fetchWithTimeout(
+  url: string,
+  expectedBytes: number,
+  parentSignal: AbortSignal,
+  timeoutMs: number,
+  onProgress?: (loadedBytes: number, totalBytes: number) => void,
+): Promise<ArrayBuffer | null> {
+  const localAbort = new AbortController();
+  const onParentAbort = () => localAbort.abort();
+  if (parentSignal.aborted) {
+    return Promise.resolve(null);
+  }
+  parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  const timer = window.setTimeout(() => localAbort.abort(), timeoutMs);
+  return fetchGlbWithProgress(url, {
+    expectedBytes,
+    signal: localAbort.signal,
+    allowOfflineSkip: true,
+    onProgress,
+  })
+    .catch(() => null)
+    .finally(() => {
+      window.clearTimeout(timer);
+      parentSignal.removeEventListener('abort', onParentAbort);
+    });
+}
+
 async function fetchDistrictGlbWithFallback(
   spec: CustomDistrictSpec,
   expectedBytes: number,
   signal: AbortSignal,
   onProgress?: (loadedBytes: number, totalBytes: number) => void,
 ): Promise<{ buf: ArrayBuffer | null; usedUrl: string }> {
-  const primary = await fetchGlbWithProgress(spec.url, {
-    expectedBytes,
-    signal,
-    allowOfflineSkip: true,
-    onProgress,
-  }).catch(() => null);
+  const isRemoteOnly = /^https?:/i.test(spec.url);
+  const timeoutMs = isRemoteOnly ? 10_000 : 14_000;
+  const primary = await fetchWithTimeout(spec.url, expectedBytes, signal, timeoutMs, onProgress);
   if (primary) {
     return { buf: primary, usedUrl: spec.url };
   }
   if (spec.fallbackUrl && !signal.aborted) {
-    const fallback = await fetchGlbWithProgress(spec.fallbackUrl, {
+    const fallback = await fetchWithTimeout(
+      spec.fallbackUrl,
       expectedBytes,
       signal,
-      allowOfflineSkip: true,
+      10_000,
       onProgress,
-    }).catch(() => null);
+    );
     if (fallback) {
       return { buf: fallback, usedUrl: spec.fallbackUrl };
     }
@@ -1080,8 +1103,8 @@ async function parseAndBakeTemplate(
   const needsTranslate =
     Math.abs(offsetX) > 1e-4 || Math.abs(offsetY) > 1e-4 || Math.abs(offsetZ) > 1e-4;
 
-  const MAX_DISTRICT_VERTS = isIOS ? 20_000 : isMobile || isSoftwareGl ? 32_000 : 80_000;
-  const MAX_BUCKET_VERTS = isIOS ? 14_000 : isMobile || isSoftwareGl ? 22_000 : 52_000;
+  const MAX_DISTRICT_VERTS = isIOS ? 14_000 : isMobile || isSoftwareGl ? 22_000 : 48_000;
+  const MAX_BUCKET_VERTS = isIOS ? 10_000 : isMobile || isSoftwareGl ? 16_000 : 32_000;
 
   // Phase 1: Merge per-bucket geometries first so we know total non-ground triangle count across this GLB
   const mergedEntries: Array<{
@@ -1729,9 +1752,9 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 700 : isMobile || isSoftwareGl ? 980 : 1650;
-  const UNLOAD_RADIUS = isIOS ? 950 : isMobile || isSoftwareGl ? 1300 : 2100;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 3 : isMobile || isSoftwareGl ? 4 : 7;
+  const MOUNT_RADIUS = isIOS ? 560 : isMobile || isSoftwareGl ? 760 : 1050;
+  const UNLOAD_RADIUS = isIOS ? 760 : isMobile || isSoftwareGl ? 1020 : 1380;
+  const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();
@@ -1756,6 +1779,7 @@ export function streamCustomDistricts(
   let latestFocusZ = initialFocusZ;
   let prioritizedZoneId: WorldZoneId | null = null;
   let cameraMoving = false;
+  let backgroundPaused = false;
   let initialReadyDone = false;
 
   for (let i = 0; i < CUSTOM_DISTRICTS.length; i++) {
@@ -1985,6 +2009,7 @@ export function streamCustomDistricts(
           (spec) =>
             desired.has(spec.id) &&
             !activeInstances.has(spec.id) &&
+            (!backgroundPaused || spec.id === prioritizedZoneId) &&
             (failedUrls.get(spec.url) ?? 0) <= now,
         ).sort((a, b) => {
           if (a.id === prioritizedZoneId) return -1;
@@ -2005,8 +2030,15 @@ export function streamCustomDistricts(
   const updateStreaming = (focusX: number, focusZ: number) => {
     latestFocusX = focusX;
     latestFocusZ = focusZ;
-    if (disposed || !initialReadyDone) return;
+    if (disposed || !initialReadyDone || backgroundPaused) return;
     void syncOnDemandDistricts();
+  };
+
+  const setBackgroundPaused = (paused: boolean) => {
+    backgroundPaused = paused;
+    if (!paused && !disposed && initialReadyDone) {
+      void syncOnDemandDistricts();
+    }
   };
 
   const setCameraMoving = (moving: boolean) => {
@@ -2149,6 +2181,22 @@ export function streamCustomDistricts(
     latestFocusX = targetSpec.centerX;
     latestFocusZ = targetSpec.centerZ;
     updateStreaming(targetSpec.centerX, targetSpec.centerZ);
+  };
+
+  const ensureZoneMounted = async (id: WorldZoneId, timeoutMs = 15_000): Promise<boolean> => {
+    if (disposed) return false;
+    if (activeInstances.has(id)) return true;
+    const targetSpec = CUSTOM_DISTRICTS.find((d) => d.id === id);
+    if (!targetSpec) return false;
+    prioritizedZoneId = id;
+    failedUrls.delete(targetSpec.url);
+    latestFocusX = targetSpec.centerX;
+    latestFocusZ = targetSpec.centerZ;
+    await Promise.race([
+      ensureMountedFromCache(targetSpec),
+      new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+    ]);
+    return activeInstances.has(id);
   };
 
   const bootWorkerPromises = Array.from({ length: BOOT_WORKER_COUNT }, () => runBootWorker());
@@ -2335,6 +2383,8 @@ export function streamCustomDistricts(
     updateStreaming,
     updateAnimations,
     prioritizeZone,
+    ensureZoneMounted,
+    setBackgroundPaused,
     setCameraMoving,
     setMiddleGarageDoorClosed,
     isMiddleGarageDoorClosed,

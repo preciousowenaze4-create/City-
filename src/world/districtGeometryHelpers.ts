@@ -228,6 +228,11 @@ export interface DistrictSurfacePartInput {
   isRoadSurface: boolean;
 }
 
+const MAX_GRID_DIM = 64;
+const MAX_CELLS_PER_PRIM = 25;
+const MAX_SURFACE_TRIS = 80_000;
+const MAX_WALL_SEGS = 48_000;
+
 export class DistrictSurfaceSampler {
   private readonly minX: number;
   private readonly minZ: number;
@@ -236,6 +241,7 @@ export class DistrictSurfaceSampler {
   private readonly rows: number;
   private readonly cellOffsets: Int32Array;
   private readonly cellTris: Uint32Array;
+  private readonly wideTris: Uint32Array;
   private readonly ax: Float32Array;
   private readonly ay: Float32Array;
   private readonly az: Float32Array;
@@ -268,12 +274,22 @@ export class DistrictSurfaceSampler {
     let bMinZ = Infinity;
     let bMaxZ = -Infinity;
 
+    // Pre-estimate total triangles to apply uniform stride if a raw mesh is huge
+    let totalRawTris = 0;
+    for (let p = 0; p < parts.length; p++) {
+      const pos = parts[p].geometry.attributes.position;
+      if (pos && pos.count >= 3) totalRawTris += Math.floor(pos.count / 3);
+    }
+    const triStride = totalRawTris > MAX_SURFACE_TRIS ? Math.ceil(totalRawTris / MAX_SURFACE_TRIS) : 1;
+
     for (let p = 0; p < parts.length; p++) {
       const part = parts[p];
       const pos = part.geometry.attributes.position;
       if (!pos || pos.count < 3) continue;
 
-      for (let i = 0; i + 2 < pos.count; i += 3) {
+      const step = triStride * 3;
+      for (let i = 0; i + 2 < pos.count; i += step) {
+        if (triAx.length >= MAX_SURFACE_TRIS) break;
         const ax = pos.getX(i);
         const ay = pos.getY(i);
         const az = pos.getZ(i);
@@ -341,6 +357,7 @@ export class DistrictSurfaceSampler {
       this.rows = 1;
       this.cellOffsets = new Int32Array(2);
       this.cellTris = new Uint32Array(0);
+      this.wideTris = new Uint32Array(0);
       return;
     }
 
@@ -349,11 +366,12 @@ export class DistrictSurfaceSampler {
     const spanX = Math.max(4, bMaxX - bMinX + 1);
     const spanZ = Math.max(4, bMaxZ - bMinZ + 1);
     const effectiveSpan = Math.max(maxSpan, spanX, spanZ);
-    this.cellSize = Math.max(2.5, Math.min(18, effectiveSpan / 68));
-    this.cols = Math.max(1, Math.min(128, Math.ceil(spanX / this.cellSize)));
-    this.rows = Math.max(1, Math.min(128, Math.ceil(spanZ / this.cellSize)));
+    this.cellSize = Math.max(3.0, effectiveSpan / MAX_GRID_DIM);
+    this.cols = Math.max(1, Math.min(MAX_GRID_DIM, Math.ceil(spanX / this.cellSize)));
+    this.rows = Math.max(1, Math.min(MAX_GRID_DIM, Math.ceil(spanZ / this.cellSize)));
     const totalCells = this.cols * this.rows;
     const buckets: number[][] = Array.from({ length: totalCells }, () => []);
+    const wide: number[] = [];
 
     for (let t = 0; t < triCount; t++) {
       const tMinX = Math.min(this.ax[t], this.bx[t], this.cx[t]);
@@ -364,6 +382,11 @@ export class DistrictSurfaceSampler {
       const gx1 = Math.max(0, Math.min(this.cols - 1, Math.floor((tMaxX - this.minX) / this.cellSize)));
       const gz0 = Math.max(0, Math.min(this.rows - 1, Math.floor((tMinZ - this.minZ) / this.cellSize)));
       const gz1 = Math.max(0, Math.min(this.rows - 1, Math.floor((tMaxZ - this.minZ) / this.cellSize)));
+      const cellSpanCount = (gx1 - gx0 + 1) * (gz1 - gz0 + 1);
+      if (cellSpanCount > MAX_CELLS_PER_PRIM) {
+        wide.push(t);
+        continue;
+      }
       for (let gz = gz0; gz <= gz1; gz++) {
         const rowOff = gz * this.cols;
         for (let gx = gx0; gx <= gx1; gx++) {
@@ -372,6 +395,7 @@ export class DistrictSurfaceSampler {
       }
     }
 
+    this.wideTris = new Uint32Array(wide);
     this.cellOffsets = new Int32Array(totalCells + 1);
     let totalRefs = 0;
     for (let c = 0; c < totalCells; c++) {
@@ -396,7 +420,7 @@ export class DistrictSurfaceSampler {
     localClimbTol: number,
     localDefaultFloorCap: number,
   ): { y: number; isRoad: boolean } | null {
-    if (this.cellTris.length === 0) return null;
+    if (this.cellTris.length === 0 && this.wideTris.length === 0) return null;
     const gx = Math.floor((lx - this.minX) / this.cellSize);
     const gz = Math.floor((lz - this.minZ) / this.cellSize);
     if (gx < 0 || gx >= this.cols || gz < 0 || gz >= this.rows) return null;
@@ -404,7 +428,7 @@ export class DistrictSurfaceSampler {
     const cellIdx = gz * this.cols + gx;
     const start = this.cellOffsets[cellIdx];
     const end = this.cellOffsets[cellIdx + 1];
-    if (start >= end) return null;
+    if (start >= end && this.wideTris.length === 0) return null;
 
     const hasHint = typeof lHintY === 'number' && Number.isFinite(lHintY);
     const maxAllowedY = hasHint ? (lHintY as number) + localClimbTol : localDefaultFloorCap;
@@ -415,8 +439,7 @@ export class DistrictSurfaceSampler {
     let lowestRoad = false;
     let found = false;
 
-    for (let idx = start; idx < end; idx++) {
-      const t = this.cellTris[idx];
+    const testTri = (t: number) => {
       const ax = this.ax[t];
       const az = this.az[t];
       const bx = this.bx[t];
@@ -437,12 +460,12 @@ export class DistrictSurfaceSampler {
       const dot11 = v1x * v1x + v1z * v1z;
       const dot12 = v1x * v2x + v1z * v2z;
       const denom = dot00 * dot11 - dot01 * dot01;
-      if (Math.abs(denom) < 1e-8) continue;
+      if (Math.abs(denom) < 1e-8) return;
 
       const inv = 1 / denom;
       const u = (dot11 * dot02 - dot01 * dot12) * inv;
       const v = (dot00 * dot12 - dot01 * dot02) * inv;
-      if (u < -0.002 || v < -0.002 || u + v > 1.002) continue;
+      if (u < -0.002 || v < -0.002 || u + v > 1.002) return;
 
       const w = 1 - u - v;
       const y = w * this.ay[t] + v * this.by[t] + u * this.cy[t];
@@ -457,6 +480,13 @@ export class DistrictSurfaceSampler {
         lowestY = y;
         lowestRoad = road;
       }
+    };
+
+    for (let idx = start; idx < end; idx++) {
+      testTri(this.cellTris[idx]);
+    }
+    for (let wIdx = 0; wIdx < this.wideTris.length; wIdx++) {
+      testTri(this.wideTris[wIdx]);
     }
 
     if (!found) return null;
@@ -479,6 +509,7 @@ export class DistrictWallSampler {
   private readonly rows: number;
   private readonly cellOffsets: Int32Array;
   private readonly cellSegs: Uint32Array;
+  private readonly wideSegs: Uint32Array;
   private readonly x1: Float32Array;
   private readonly z1: Float32Array;
   private readonly x2: Float32Array;
@@ -504,13 +535,23 @@ export class DistrictWallSampler {
     let bMinZ = Infinity;
     let bMaxZ = -Infinity;
 
+    let totalRawTris = 0;
+    for (let p = 0; p < parts.length; p++) {
+      if (parts[p].isRoadSurface) continue;
+      const pos = parts[p].geometry.attributes.position;
+      if (pos && pos.count >= 3) totalRawTris += Math.floor(pos.count / 3);
+    }
+    const triStride = totalRawTris > MAX_WALL_SEGS ? Math.ceil(totalRawTris / MAX_WALL_SEGS) : 1;
+
     for (let p = 0; p < parts.length; p++) {
       const part = parts[p];
       if (part.isRoadSurface) continue;
       const pos = part.geometry.attributes.position;
       if (!pos || pos.count < 3) continue;
 
-      for (let i = 0; i + 2 < pos.count; i += 3) {
+      const step = triStride * 3;
+      for (let i = 0; i + 2 < pos.count; i += step) {
+        if (sx1.length >= MAX_WALL_SEGS) break;
         const ax = pos.getX(i);
         const ay = pos.getY(i);
         const az = pos.getZ(i);
@@ -600,6 +641,7 @@ export class DistrictWallSampler {
       this.rows = 1;
       this.cellOffsets = new Int32Array(2);
       this.cellSegs = new Uint32Array(0);
+      this.wideSegs = new Uint32Array(0);
       return;
     }
 
@@ -608,11 +650,12 @@ export class DistrictWallSampler {
     const spanX = Math.max(4, bMaxX - bMinX + 1);
     const spanZ = Math.max(4, bMaxZ - bMinZ + 1);
     const effectiveSpan = Math.max(maxSpan, spanX, spanZ);
-    this.cellSize = Math.max(1.5, Math.min(6, effectiveSpan / 80));
-    this.cols = Math.max(1, Math.min(128, Math.ceil(spanX / this.cellSize)));
-    this.rows = Math.max(1, Math.min(128, Math.ceil(spanZ / this.cellSize)));
+    this.cellSize = Math.max(2.0, effectiveSpan / MAX_GRID_DIM);
+    this.cols = Math.max(1, Math.min(MAX_GRID_DIM, Math.ceil(spanX / this.cellSize)));
+    this.rows = Math.max(1, Math.min(MAX_GRID_DIM, Math.ceil(spanZ / this.cellSize)));
     const totalCells = this.cols * this.rows;
     const buckets: number[][] = Array.from({ length: totalCells }, () => []);
+    const wide: number[] = [];
 
     for (let s = 0; s < segCount; s++) {
       const eMinX = Math.min(this.x1[s], this.x2[s]);
@@ -623,6 +666,11 @@ export class DistrictWallSampler {
       const gx1 = Math.max(0, Math.min(this.cols - 1, Math.floor((eMaxX - this.minX) / this.cellSize)));
       const gz0 = Math.max(0, Math.min(this.rows - 1, Math.floor((eMinZ - this.minZ) / this.cellSize)));
       const gz1 = Math.max(0, Math.min(this.rows - 1, Math.floor((eMaxZ - this.minZ) / this.cellSize)));
+      const cellSpanCount = (gx1 - gx0 + 1) * (gz1 - gz0 + 1);
+      if (cellSpanCount > MAX_CELLS_PER_PRIM) {
+        wide.push(s);
+        continue;
+      }
       for (let gz = gz0; gz <= gz1; gz++) {
         const rowOff = gz * this.cols;
         for (let gx = gx0; gx <= gx1; gx++) {
@@ -631,6 +679,7 @@ export class DistrictWallSampler {
       }
     }
 
+    this.wideSegs = new Uint32Array(wide);
     this.cellOffsets = new Int32Array(totalCells + 1);
     let totalRefs = 0;
     for (let c = 0; c < totalCells; c++) {
@@ -656,7 +705,7 @@ export class DistrictWallSampler {
     localBodyHeight: number,
     localStepClearance: number,
   ): [number, number] {
-    if (this.cellSegs.length === 0) {
+    if (this.cellSegs.length === 0 && this.wideSegs.length === 0) {
       this.resolveOut[0] = lx;
       this.resolveOut[1] = lz;
       return this.resolveOut;
@@ -666,6 +715,43 @@ export class DistrictWallSampler {
     let rz = lz;
     const hasCarY = typeof lCarY === 'number' && Number.isFinite(lCarY);
     const rSq = lr * lr;
+
+    const testSeg = (s: number) => {
+      if (hasCarY) {
+        if ((lCarY as number) > this.maxY[s] - localStepClearance) return;
+        if ((lCarY as number) + localBodyHeight < this.minY[s]) return;
+      }
+      const x1 = this.x1[s];
+      const z1 = this.z1[s];
+      const dx = this.x2[s] - x1;
+      const dz = this.z2[s] - z1;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 1e-8) return;
+
+      let t = ((rx - x1) * dx + (rz - z1) * dz) / lenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+
+      const qx = x1 + dx * t;
+      const qz = z1 + dz * t;
+      const ox = rx - qx;
+      const oz = rz - qz;
+      const dSq = ox * ox + oz * oz;
+      if (dSq >= rSq) return;
+
+      if (dSq > 1e-8) {
+        const d = Math.sqrt(dSq);
+        const inv = lr / d;
+        rx = qx + ox * inv;
+        rz = qz + oz * inv;
+      } else {
+        const len = Math.sqrt(lenSq);
+        const nx = -dz / len;
+        const nz = dx / len;
+        rx = qx + nx * lr;
+        rz = qz + nz * lr;
+      }
+    };
 
     for (let iter = 0; iter < 2; iter++) {
       const gx0 = Math.max(0, Math.min(this.cols - 1, Math.floor((rx - lr - this.minX) / this.cellSize)));
@@ -680,43 +766,12 @@ export class DistrictWallSampler {
           const start = this.cellOffsets[cellIdx];
           const end = this.cellOffsets[cellIdx + 1];
           for (let idx = start; idx < end; idx++) {
-            const s = this.cellSegs[idx];
-            if (hasCarY) {
-              if ((lCarY as number) > this.maxY[s] - localStepClearance) continue;
-              if ((lCarY as number) + localBodyHeight < this.minY[s]) continue;
-            }
-            const x1 = this.x1[s];
-            const z1 = this.z1[s];
-            const dx = this.x2[s] - x1;
-            const dz = this.z2[s] - z1;
-            const lenSq = dx * dx + dz * dz;
-            if (lenSq < 1e-8) continue;
-
-            let t = ((rx - x1) * dx + (rz - z1) * dz) / lenSq;
-            if (t < 0) t = 0;
-            else if (t > 1) t = 1;
-
-            const qx = x1 + dx * t;
-            const qz = z1 + dz * t;
-            const ox = rx - qx;
-            const oz = rz - qz;
-            const dSq = ox * ox + oz * oz;
-            if (dSq >= rSq) continue;
-
-            if (dSq > 1e-8) {
-              const d = Math.sqrt(dSq);
-              const inv = lr / d;
-              rx = qx + ox * inv;
-              rz = qz + oz * inv;
-            } else {
-              const len = Math.sqrt(lenSq);
-              const nx = -dz / len;
-              const nz = dx / len;
-              rx = qx + nx * lr;
-              rz = qz + nz * lr;
-            }
+            testSeg(this.cellSegs[idx]);
           }
         }
+      }
+      for (let wIdx = 0; wIdx < this.wideSegs.length; wIdx++) {
+        testSeg(this.wideSegs[wIdx]);
       }
     }
 

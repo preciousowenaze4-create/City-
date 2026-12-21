@@ -148,7 +148,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
       setScrollMetrics({ leftPct: 0, widthPct: 100 });
       return;
     }
-    const widthPct = Math.max(18, Math.min(92, (clientWidth / scrollWidth) * 100));
+    const widthPct = Math.max(10, Math.min(92, (clientWidth / scrollWidth) * 100));
     const maxScroll = Math.max(1, scrollWidth - clientWidth);
     const leftPct = (scrollLeft / maxScroll) * (100 - widthPct);
     setScrollMetrics({ leftPct, widthPct });

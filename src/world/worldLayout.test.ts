@@ -279,3 +279,76 @@ test('DistrictSurfaceSampler tracks ramps & stairs and DistrictWallSampler block
   rampGeo.dispose();
   structGeo.dispose();
 });
+
+test('DistrictSurfaceSampler and DistrictWallSampler route giant full-plot primitives into overflow lists with accurate sampling', () => {
+  const giantFloor = new THREE.BufferGeometry();
+  giantFloor.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [
+        -1000, 1.5, -1000, -1000, 1.5, 1000, 1000, 1.5, 1000,
+        -1000, 1.5, -1000, 1000, 1.5, 1000, 1000, 1.5, -1000,
+      ],
+      3,
+    ),
+  );
+  const surf = new DistrictSurfaceSampler([{ geometry: giantFloor, isRoadSurface: true }], 2000);
+  const hit = surf.sampleAt(120, -240, 1.5, 2.0, 4.0);
+  assert.ok(hit !== null);
+  assert.ok(Math.abs(hit.y - 1.5) < 0.01);
+  assert.equal(hit.isRoad, true);
+  giantFloor.dispose();
+
+  const giantWall = new THREE.BufferGeometry();
+  giantWall.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [
+        -500, 0, 10, 500, 0, 10, 500, 8, 10,
+        -500, 0, 10, 500, 8, 10, -500, 8, 10,
+      ],
+      3,
+    ),
+  );
+  const wall = new DistrictWallSampler([{ geometry: giantWall, isRoadSurface: false }], 0.55, 1000);
+  const [, pushedZ] = wall.resolveCircle(0, 9.4, 1.0, 1.0, 1.6, 0.35);
+  assert.ok(pushedZ <= 9.01, `Expected wall push to z <= 9.0, got ${pushedZ}`);
+  giantWall.dispose();
+});
+
+test('SPAWN_LOCATIONS exposes major expanded districts and circuits directly for exact-city launch', async () => {
+  const { SPAWN_LOCATIONS } = await import('./spawnCatalog');
+  const expectedZones = [
+    'arizona_driving',
+    'bahrain_circuit',
+    'spa_circuit',
+    'nurburgring_gp',
+    'old_highway_cpm',
+    'old_parking_cpm',
+    'miami_saints_city',
+    'army_menu_map',
+    'diner',
+    'tacos',
+    'laundry',
+    'burgerpiz',
+    'trailer_park',
+    'gas_station_lowpoly',
+    'tower_building',
+    'basalt_house',
+    'canopy_conservatory',
+    'onyx_gallery',
+    'walnut_gallery',
+    'rawlings_conservatory',
+    'copperleaf_cottage',
+    'ribbon_valley',
+    'ronan_sketchup',
+    'model_pack',
+  ];
+  const zoneIds = new Set(
+    SPAWN_LOCATIONS.map((s) => (s.destination.kind === 'zone' ? s.destination.zoneId : s.id)),
+  );
+  for (const id of expectedZones) {
+    assert.ok(zoneIds.has(id), `Missing spawn location for expanded district: ${id}`);
+  }
+});
+
