@@ -309,7 +309,7 @@ export async function mountStreetParkedCars(options: {
   const obstacleCircles: Array<{ x: number; z: number; r: number }> = [];
   let disposed = false;
 
-  const targetCount = isLowMem ? 4 : 8;
+  const targetCount = isLowMem ? 2 : 8;
   const spawn = worldState.getSpawnPoint();
   const spots = pickRoadsideSpots(worldState, cityId, targetCount, spawn);
 

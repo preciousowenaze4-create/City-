@@ -481,7 +481,7 @@ export class OpenWorldEngine {
     const startAspect = width / Math.max(height, 1);
     this.lastResizeAspect = startAspect;
     const startFov = this.computeTargetFov(startAspect);
-    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.4, 45000);
+    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.6, 7500);
     const startPreset = CAMERA_PRESETS[0];
     const startView = getGarageShowcaseView(0, startAspect);
     this.activeZone = startPreset.id;
@@ -576,7 +576,7 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = this.isMobile || this.isIOS ? 4 : 2;
+      const cadence = this.isMobile || this.isIOS ? 8 : 3;
       if (this.shadowFrameCount % cadence === 0 || dirty) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -611,7 +611,7 @@ export class OpenWorldEngine {
     }
 
     const inUpgradeBay = this.carUpgradePhase !== 'idle';
-    this.renderer.toneMappingExposure = inUpgradeBay ? 0.92 : 0.98;
+    this.renderer.toneMappingExposure = inUpgradeBay ? 0.94 : 1.04;
 
     this.atmosphere.applyGraphicsSettings({
       shadows: settings.graphics.shadows,
@@ -3549,7 +3549,7 @@ export class OpenWorldEngine {
         type: THREE.UnsignedByteType,
         depthBuffer: true,
       });
-      this.previewCam = new THREE.PerspectiveCamera(56, w / h, 0.5, 16000);
+      this.previewCam = new THREE.PerspectiveCamera(56, w / h, 0.6, 5000);
       this.previewPixels = new Uint8Array(w * h * 4);
       this.previewCanvas = document.createElement('canvas');
       this.previewCanvas.width = w;

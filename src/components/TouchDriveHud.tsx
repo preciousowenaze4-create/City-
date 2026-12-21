@@ -978,7 +978,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
       {/* Interface: SHOW FPS Badge */}
       {settings.interface.showFps && (
-        <div className="pointer-events-none fixed top-[max(env(safe-area-inset-top),6px)] left-[calc(max(env(safe-area-inset-left),10px)+184px)] sm:left-[calc(max(env(safe-area-inset-left),10px)+210px)] rounded-md border border-white/30 bg-black/45 px-2 py-0.5 font-mono text-[11px] font-extrabold text-emerald-300 shadow">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 rounded-md border border-white/30 bg-black/50 px-2 py-0.5 font-mono text-[11px] font-extrabold text-emerald-300 shadow ${
+            settings.graphics.showMirrors && !stats.freeCam
+              ? 'top-[calc(max(env(safe-area-inset-top),8px)+34px)]'
+              : 'top-[max(env(safe-area-inset-top),8px)]'
+          }`}
+        >
           FPS: {fpsReadout}
         </div>
       )}

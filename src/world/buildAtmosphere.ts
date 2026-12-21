@@ -175,11 +175,11 @@ export function buildAtmosphere(
   const sunLight = new THREE.DirectionalLight(0xfff5dc, 3.35);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = true;
-  const shadowSize = isSoftwareGl ? 1024 : isMobile ? 1024 : 2048;
+  const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 1024;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 18;
-  sunLight.shadow.camera.far = 680;
-  const nearBox = isSoftwareGl ? 85 : 48;
+  sunLight.shadow.camera.far = isMobile ? 420 : 680;
+  const nearBox = isSoftwareGl ? 64 : isMobile ? 34 : 48;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
   sunLight.shadow.camera.top = nearBox;
@@ -381,7 +381,7 @@ export function buildAtmosphere(
       scene.fog.density =
         storm > 0.05
           ? 0.00012 + Math.pow(distNorm, 2.2) * 0.00016
-          : 0.0000001 + Math.pow(distNorm, 3.0) * 0.000018;
+          : 0.0000001;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);

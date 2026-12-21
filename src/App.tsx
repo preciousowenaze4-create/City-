@@ -120,6 +120,10 @@ function GameApp() {
   }, []);
 
   const canvasFilterStyle = useMemo(() => {
+    const isMobileDevice =
+      typeof navigator !== 'undefined' &&
+      /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobileDevice) return undefined;
     const cc = gameSettings.graphics.colorCorrection;
     const bloom = gameSettings.graphics.bloom;
     if (!cc.enabled && !bloom) return undefined;

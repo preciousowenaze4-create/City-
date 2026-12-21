@@ -1166,7 +1166,11 @@ async function parseAndBakeTemplate(
     for (let j = 0; j < entry.geos.length; j++) {
       let partGeo = entry.geos[j];
       const rawVerts = partGeo.attributes.position?.count ?? 0;
-      if (!entry.isGroundOrRoad && rawVerts > 1200) {
+      if (
+        !entry.isGroundOrRoad &&
+        spec.dedupeKey !== 'metropolis' &&
+        rawVerts > 1200
+      ) {
         const proportionalLimit =
           districtRatio < 1 ? Math.max(900, Math.floor(rawVerts * districtRatio)) : MAX_BUCKET_VERTS;
         const cap = Math.min(MAX_BUCKET_VERTS, proportionalLimit);
@@ -1190,9 +1194,11 @@ async function parseAndBakeTemplate(
 
       const height = size.y;
       const maxHoriz = Math.max(size.x, size.z);
+      const isUnlit = Boolean((entry.material as THREE.MeshBasicMaterial).isMeshBasicMaterial);
       const castShadow =
         !isSoftwareGl &&
         !isMobile &&
+        !isUnlit &&
         !entry.isGroundOrRoad &&
         height >= 1.8 &&
         maxHoriz < 140;
@@ -1201,7 +1207,7 @@ async function parseAndBakeTemplate(
         geometry: partGeo,
         material: entry.material,
         castShadow,
-        receiveShadow: true,
+        receiveShadow: !isUnlit,
       });
       samplerInputs.push({
         geometry: partGeo,
@@ -1757,7 +1763,7 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 560 : isMobile || isSoftwareGl ? 760 : 1050;
+  const MOUNT_RADIUS = isIOS ? 700 : isMobile || isSoftwareGl ? 850 : 1100;
   const UNLOAD_RADIUS = isIOS ? 760 : isMobile || isSoftwareGl ? 1020 : 1380;
   const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
 
