@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, MapPin, Minus, Plus, X } from 'lucide-react';
-import type { AllWorldMinimapSnapshot, CityId } from '../all_world/mountAllWorld';
+import type { AllWorldMinimapSnapshot } from '../all_world/mountAllWorld';
 import type { CameraPose, OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { OpenGeoWorldCityEntry } from '../world/openGeoWorldTiles';
+import { WORLD_VANTAGES } from '../world/spawnCatalog';
 import { SAVED_GARAGE_CONFIG, WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
 import {
   bakeWorldMapCanvas,
@@ -20,7 +21,7 @@ interface WorldMapHudProps {
   onSelectWorldCity: (
     city: OpenGeoWorldCityEntry,
   ) => Promise<{ x: number; z: number; cityName: string } | null>;
-  onSelectCity?: (cityId: CityId) => void;
+  onSelectCity?: (cityOrSpawnId: string) => void;
   onReturnToGarage?: () => void;
 }
 
@@ -32,21 +33,17 @@ const DEFAULT_CAM_POSE: CameraPose = {
   yaw: Math.atan2(15, -44),
 };
 
-const FALLBACK_VANTAGES = [
-  {
-    id: 'garage',
-    label: 'Garage',
-    x: SAVED_GARAGE_CONFIG.spawnOutside.x,
-    z: SAVED_GARAGE_CONFIG.spawnOutside.z,
-  },
-  { id: 'nyc', label: 'Midtown NYC', x: 0, z: 0 },
-  { id: 'miami', label: 'Miami Beach', x: 2050, z: 0 },
-  { id: 'ocean-drive', label: 'Ocean Drive', x: 3794, z: 24 },
-];
+const FALLBACK_VANTAGES = WORLD_VANTAGES.map((v) => ({
+  id: v.id,
+  label: v.label,
+  x: v.x,
+  z: v.z,
+}));
 
 export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   engineRef,
   stats,
+  onSelectZone,
   onSelectCoordinates,
   onSelectCity,
 }) => {
@@ -612,12 +609,12 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       <div className="pointer-events-auto fixed bottom-4 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-slate-950/92 p-1.5 shadow-xl pb-safe">
         {vantages.map((v) => {
           const activeCity = allWorldSnapRef.current?.cityId;
-          const isNycGroup = (id?: string) => id === 'garage' || id === 'nyc';
+          const vantageMeta = WORLD_VANTAGES.find((w) => w.id === v.id);
+          const targetCityId = vantageMeta?.cityId ?? v.id;
           const needsCitySwap =
             Boolean(onSelectCity) &&
             Boolean(activeCity) &&
-            !(isNycGroup(activeCity) && isNycGroup(v.id)) &&
-            activeCity !== v.id;
+            activeCity !== targetCityId;
           return (
             <button
               key={v.id}
@@ -625,7 +622,11 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               onClick={() => {
                 setMapOpen(false);
                 if (needsCitySwap && onSelectCity) {
-                  onSelectCity(v.id as CityId);
+                  onSelectCity(v.id);
+                } else if (vantageMeta?.zoneId) {
+                  onSelectZone(vantageMeta.zoneId);
+                } else if (vantageMeta) {
+                  onSelectCoordinates(vantageMeta.x, vantageMeta.z);
                 } else {
                   onSelectCoordinates(v.x, v.z);
                 }

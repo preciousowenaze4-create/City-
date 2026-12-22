@@ -118,6 +118,127 @@ export function isGeometricSkyShellCandidate(
   return false;
 }
 
+export function distToBoxXZ(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  x: number,
+  z: number,
+): number {
+  const dx = x < minX ? minX - x : x > maxX ? x - maxX : 0;
+  const dz = z < minZ ? minZ - z : z > maxZ ? z - maxZ : 0;
+  return Math.hypot(dx, dz);
+}
+
+export function isDistrictVisibleFromCamera(
+  bounds: { clearMinX: number; clearMaxX: number; clearMinZ: number; clearMaxZ: number },
+  camX: number,
+  camZ: number,
+  maxDist: number,
+): boolean {
+  return distToBoxXZ(bounds.clearMinX, bounds.clearMaxX, bounds.clearMinZ, bounds.clearMaxZ, camX, camZ) <= maxDist;
+}
+
+export function isChunkVisibleFromCamera(
+  chunkWorldX: number,
+  chunkWorldZ: number,
+  chunkHalfSpan: number,
+  camX: number,
+  camZ: number,
+  renderDist: number,
+  isGroundOrRoad: boolean,
+): boolean {
+  const effectiveDist = (isGroundOrRoad ? Math.max(950, renderDist * 1.8) : Math.max(520, renderDist * 1.15)) + chunkHalfSpan;
+  const dx = chunkWorldX - camX;
+  const dz = chunkWorldZ - camZ;
+  return dx * dx + dz * dz <= effectiveDist * effectiveDist;
+}
+
+export interface SpatialChunkPiece {
+  key: string;
+  centerX: number;
+  centerZ: number;
+  halfSpan: number;
+  geometry: THREE.BufferGeometry;
+}
+
+export function splitGeometryIntoSpatialChunks(
+  geo: THREE.BufferGeometry,
+  chunkSize: number,
+): SpatialChunkPiece[] {
+  const pos = geo.attributes.position;
+  if (!pos || pos.count < 3) return [];
+  const safeChunkSize = Math.max(80, chunkSize);
+
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+  const nPos = nonIdx.attributes.position;
+  const nNorm = nonIdx.attributes.normal;
+  const nUv = nonIdx.attributes.uv;
+  const nCol = nonIdx.attributes.color;
+
+  interface Bucket {
+    cx: number;
+    cz: number;
+    pos: number[];
+    norm: number[];
+    uv: number[];
+    col: number[];
+  }
+  const buckets = new Map<string, Bucket>();
+
+  for (let i = 0; i + 2 < nPos.count; i += 3) {
+    const midX = (nPos.getX(i) + nPos.getX(i + 1) + nPos.getX(i + 2)) / 3;
+    const midZ = (nPos.getZ(i) + nPos.getZ(i + 1) + nPos.getZ(i + 2)) / 3;
+    const gx = Math.floor(midX / safeChunkSize);
+    const gz = Math.floor(midZ / safeChunkSize);
+    const key = `${gx}_${gz}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { cx: gx, cz: gz, pos: [], norm: [], uv: [], col: [] };
+      buckets.set(key, b);
+    }
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      b.pos.push(nPos.getX(idx), nPos.getY(idx), nPos.getZ(idx));
+      if (nNorm) b.norm.push(nNorm.getX(idx), nNorm.getY(idx), nNorm.getZ(idx));
+      if (nUv) b.uv.push(nUv.getX(idx), nUv.getY(idx));
+      if (nCol) {
+        b.col.push(nCol.getX(idx), nCol.getY(idx), nCol.getZ(idx));
+        if (nCol.itemSize === 4) b.col.push(nCol.getW(idx));
+      }
+    }
+  }
+
+  if (nonIdx !== geo) nonIdx.dispose();
+
+  const out: SpatialChunkPiece[] = [];
+  for (const [key, b] of buckets.entries()) {
+    if (b.pos.length < 9) continue;
+    const chunkGeo = new THREE.BufferGeometry();
+    chunkGeo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+    if (nNorm && b.norm.length > 0) {
+      chunkGeo.setAttribute('normal', new THREE.Float32BufferAttribute(b.norm, 3));
+    }
+    if (nUv && b.uv.length > 0) {
+      chunkGeo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+    }
+    if (nCol && b.col.length > 0) {
+      chunkGeo.setAttribute('color', new THREE.Float32BufferAttribute(b.col, nCol.itemSize));
+    }
+    chunkGeo.computeBoundingBox();
+    chunkGeo.computeBoundingSphere();
+    const bb = chunkGeo.boundingBox;
+    const centerX = bb ? (bb.min.x + bb.max.x) * 0.5 : (b.cx + 0.5) * safeChunkSize;
+    const centerZ = bb ? (bb.min.z + bb.max.z) * 0.5 : (b.cz + 0.5) * safeChunkSize;
+    const halfSpan = bb
+      ? Math.max((bb.max.x - bb.min.x) * 0.5, (bb.max.z - bb.min.z) * 0.5)
+      : safeChunkSize * 0.5;
+    out.push({ key, centerX, centerZ, halfSpan, geometry: chunkGeo });
+  }
+  return out;
+}
+
 export function stripTriangleOutliersByBounds(
   geo: THREE.BufferGeometry,
   isOutlier: (x: number, y: number, z: number) => boolean,

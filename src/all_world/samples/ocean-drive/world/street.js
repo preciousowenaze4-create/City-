@@ -50,7 +50,7 @@ const inLeg = (z) => LEGS.some(([a, b]) => z > a - 1 && z < b + 1);
 function canvas(w, h = w) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
-  return [cv, cv.getContext('2d')];
+  return [cv, cv.getContext('2d', { willReadFrequently: true })];
 }
 function tex(cv, { srgb = true, aniso = 8 } = {}) {
   const t = new THREE.CanvasTexture(cv);

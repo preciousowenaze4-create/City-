@@ -48,7 +48,7 @@ import {
 import type { TouchControlInput } from './world/openWorldActors';
 import type { OpenGeoWorldCityEntry } from './world/openGeoWorldTiles';
 import type { CityId } from './all_world/mountAllWorld';
-import type { SpawnDestination } from './world/spawnCatalog';
+import { SPAWN_LOCATIONS, type SpawnDestination } from './world/spawnCatalog';
 import { DEFAULT_DRIVE_CAPABILITIES } from './world/vehicleCapabilities';
 import { CUSTOM_DISTRICTS, type WorldZoneId } from './world/worldLayout';
 
@@ -246,9 +246,11 @@ function GameApp() {
         ? 'Miami Beach'
         : dest.cityId === 'ocean-drive'
           ? 'Ocean Drive'
-          : dest.cityId === 'garage'
-            ? 'Garage'
-            : 'Midtown NYC');
+          : dest.cityId === 'metropolis'
+            ? 'Metropolis'
+            : dest.cityId === 'garage'
+              ? 'Garage'
+              : 'Midtown NYC');
     setSpawnLoadingLabel(`Loading ${labelName}...`);
     setSpawnLoadingProgress(0.04);
     setSpawnLoadingVisible(true);
@@ -296,13 +298,18 @@ function GameApp() {
   }, []);
 
   const handleSelectCity = useCallback(
-    async (cityId: CityId) => {
+    async (cityOrSpawnId: string) => {
+      const matched = SPAWN_LOCATIONS.find((loc) => loc.id === cityOrSpawnId);
+      if (matched) {
+        await handleLaunchSpawn(matched.destination);
+        return;
+      }
       await handleLaunchSpawn({
         kind: 'coords',
         x: 0,
         z: 0,
-        areaLabel: cityId,
-        cityId,
+        areaLabel: cityOrSpawnId,
+        cityId: cityOrSpawnId as CityId,
       });
     },
     [handleLaunchSpawn],

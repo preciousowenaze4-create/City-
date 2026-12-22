@@ -1,5 +1,25 @@
-import type { CityId } from '../all_world/mountAllWorld';
 import { SAVED_GARAGE_CONFIG, type WorldZoneId } from './worldLayout';
+
+export type CityId = 'garage' | 'nyc' | 'metropolis' | 'miami' | 'ocean-drive';
+
+export interface WorldVantageEntry {
+  id: string;
+  cityId: CityId;
+  zoneId?: WorldZoneId;
+  label: string;
+  x: number;
+  z: number;
+  yaw?: number;
+}
+
+export const WORLD_VANTAGES: readonly WorldVantageEntry[] = [
+  { id: 'garage', cityId: 'garage', label: 'Garage', x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 },
+  { id: 'nyc', cityId: 'nyc', label: 'Midtown NYC', x: 6.3, z: 50.9, yaw: -2.072 },
+  { id: 'metropolis', cityId: 'metropolis', zoneId: 'metropolis', label: 'Metropolis', x: 2060, z: 0, yaw: 0 },
+  { id: 'ocean-drive', cityId: 'ocean-drive', label: 'Ocean Drive', x: -18, z: 24, yaw: 0 },
+  { id: 'miami', cityId: 'miami', label: 'Miami Beach', x: 666.6, z: -157.8, yaw: 2.948 },
+  { id: 'portofino', cityId: 'miami', label: 'Portofino Tower', x: 174.8, z: 1150.9, yaw: -1.795 },
+];
 
 export type GameModeId = 'levels' | 'single' | 'online';
 
@@ -170,7 +190,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     destination: {
       kind: 'zone',
       zoneId: 'metropolis',
-      cityId: 'nyc',
+      cityId: 'metropolis',
       areaLabel: 'Metropolis',
     },
     previewCam: {

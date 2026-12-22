@@ -15,9 +15,14 @@ import {
   SAVED_GARAGE_CONFIG,
 } from '../world/worldLayout';
 import { carAudioEngine } from '../world/carAudioEngine';
+import {
+  WORLD_VANTAGES,
+  type CityId,
+  type WorldVantageEntry,
+} from '../world/spawnCatalog';
 import { makeFurnitureGeometry } from './engine/world/Furniture.js';
 
-export type CityId = 'garage' | 'nyc' | 'miami' | 'ocean-drive';
+export { WORLD_VANTAGES, type CityId, type WorldVantageEntry };
 
 export interface AllWorldLandmark {
   name: string;
@@ -126,12 +131,12 @@ export function getGaragePadFloorY(x: number, z: number, pad = 0): number | null
   return null;
 }
 
-const STANDALONE_VANTAGES = [
-  { id: 'garage', label: 'Garage', x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z },
-  { id: 'nyc', label: 'Midtown NYC', x: 0, z: 0 },
-  { id: 'miami', label: 'Miami Beach', x: 0, z: 0 },
-  { id: 'ocean-drive', label: 'Ocean Drive', x: -18, z: 24 },
-];
+const STANDALONE_VANTAGES = WORLD_VANTAGES.map((v) => ({
+  id: v.id,
+  label: v.label,
+  x: v.x,
+  z: v.z,
+}));
 
 function polyOverlapsWorldBox(
   pts: Array<[number, number]> | undefined,
@@ -862,9 +867,212 @@ export async function mountAllWorld(options: {
   }
 
   // =========================================================================
+  // 1.5. Fast Standalone Garage or Metropolis (zero MapWorld bloat, ~1s boot)
+  // =========================================================================
+  if (cityId === 'garage' || cityId === 'metropolis') {
+    onProgress?.(0.25, cityId === 'garage' ? 'Loading Garage grounds' : 'Loading Metropolis');
+
+    const fp = EXPANDED_WORLD_FOOTPRINT;
+    const deckW = fp.maxX - fp.minX;
+    const deckD = fp.maxZ - fp.minZ;
+    const deckCenterX = (fp.minX + fp.maxX) * 0.5;
+    const deckCenterZ = (fp.minZ + fp.maxZ) * 0.5;
+
+    const deckGeo = new THREE.PlaneGeometry(deckW, deckD);
+    deckGeo.rotateX(-Math.PI / 2);
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: 0x2c323b,
+      roughness: 0.94,
+      metalness: 0.04,
+      envMapIntensity: 0.25,
+    });
+    const deckMesh = new THREE.Mesh(deckGeo, deckMat);
+    deckMesh.position.set(deckCenterX, -0.06, deckCenterZ);
+    deckMesh.receiveShadow = !isSoftwareGl;
+    worldContainer.add(deckMesh);
+
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0x383e47,
+      roughness: 0.88,
+      metalness: 0.05,
+      envMapIntensity: 0.3,
+    });
+    const roadGeos: THREE.BufferGeometry[] = [];
+    const minimapRoads: Array<Array<[number, number]>> = [];
+    const minimapClasses: string[] = [];
+
+    const addRoadRibbon = (
+      pts: ReadonlyArray<readonly [number, number]>,
+      widthM: number,
+      cls: string,
+    ) => {
+      minimapRoads.push(pts.map(([px, pz]) => [px, pz]));
+      minimapClasses.push(cls);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i];
+        const [bx, bz] = pts[i + 1];
+        const segLen = Math.hypot(bx - ax, bz - az);
+        if (segLen < 0.5) continue;
+        const g = new THREE.PlaneGeometry(widthM, segLen + widthM * 0.35);
+        g.rotateX(-Math.PI / 2);
+        const angle = Math.atan2(bx - ax, bz - az);
+        g.rotateY(angle);
+        g.translate((ax + bx) * 0.5, -0.02, (az + bz) * 0.5);
+        roadGeos.push(g);
+        const m = new THREE.Mesh(g, roadMat);
+        m.receiveShadow = !isSoftwareGl;
+        worldContainer.add(m);
+      }
+    };
+
+    // Connecting expressways + Garage driveway avenue
+    const garageDriveway: ReadonlyArray<readonly [number, number]> = [
+      [SAVED_GARAGE_CONFIG.spawnOutside.x, SAVED_GARAGE_CONFIG.clearBounds.minZ],
+      [SAVED_GARAGE_CONFIG.spawnOutside.x, SAVED_GARAGE_CONFIG.spawnOutside.z],
+      [SAVED_GARAGE_CONFIG.spawnOutside.x, 0],
+      [740, 0],
+    ];
+    addRoadRibbon(garageDriveway, 18, 'primary');
+    for (const seg of DISTRICT_CONNECTING_ROADS) {
+      addRoadRibbon(seg.points, seg.lanes >= 4 ? 22 : 16, seg.roadClass);
+    }
+
+    // Lightweight Metropolis minimap street crossbars
+    const metro = CUSTOM_DISTRICTS.find((d) => d.id === 'metropolis');
+    if (metro) {
+      for (let gx = metro.clearMinX + 240; gx < metro.clearMaxX; gx += 320) {
+        minimapRoads.push([[gx, metro.clearMinZ], [gx, metro.clearMaxZ]]);
+        minimapClasses.push('secondary');
+      }
+      for (let gz = metro.clearMinZ + 240; gz < metro.clearMaxZ; gz += 320) {
+        minimapRoads.push([[metro.clearMinX, gz], [metro.clearMaxX, gz]]);
+        minimapClasses.push('secondary');
+      }
+    }
+
+    scene.fog = prevFog;
+    scene.environment = prevEnv;
+    scene.environmentIntensity = prevEnvIntensity;
+    worldContainer.visible = true;
+
+    const hasStandaloneGarage = cityId === 'garage';
+    const gBounds = SAVED_GARAGE_CONFIG.clearBounds;
+    const cpmGarageWallBoxes = hasStandaloneGarage ? buildCpmGarageWallColliders() : [];
+    const spawnPt = hasStandaloneGarage
+      ? { x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 }
+      : { x: 2060, z: 0, yaw: 0 };
+
+    onProgress?.(1, cityId === 'garage' ? 'Garage ready' : 'Metropolis ready');
+
+    return {
+      cityId,
+      getSpawnPoint: () => ({ ...spawnPt }),
+      snapToRoad: (x: number, z: number, preferredYaw?: number) => ({
+        x,
+        z,
+        yaw: typeof preferredYaw === 'number' && Number.isFinite(preferredYaw) ? preferredYaw : 0,
+      }),
+      warmAt: () => ({ pending: 0, building: 0 }),
+      groundAt: (x: number, z: number): number | null => {
+        if (!isInsideAllWorldFootprint(x, z)) return null;
+        if (hasStandaloneGarage) {
+          const gy = getGaragePadFloorY(x, z, 2);
+          if (gy !== null) return gy;
+        }
+        return 0;
+      },
+      surfaceAt: (x: number, z: number): AllWorldSurfaceTag | null => {
+        if (!isInsideAllWorldFootprint(x, z)) return null;
+        return 'road';
+      },
+      resolveCircle: (x: number, z: number, r: number, carY?: number): [number, number] => {
+        if (!hasStandaloneGarage || cpmGarageWallBoxes.length === 0) return [x, z];
+        const pad = 4;
+        if (
+          x < gBounds.minX - pad ||
+          x > gBounds.maxX + pad ||
+          z < gBounds.minZ - pad ||
+          z > gBounds.maxZ + pad
+        ) {
+          return [x, z];
+        }
+        let cx = x;
+        let cz = z;
+        const hasCarY = typeof carY === 'number' && Number.isFinite(carY);
+        for (let iter = 0; iter < 2; iter++) {
+          for (let i = 0; i < cpmGarageWallBoxes.length; i++) {
+            const gw = cpmGarageWallBoxes[i];
+            if (hasCarY && ((carY as number) > gw.maxY - 0.25 || (carY as number) + 1.6 < gw.minY)) {
+              continue;
+            }
+            if (cx + r < gw.minX || cx - r > gw.maxX || cz + r < gw.minZ || cz - r > gw.maxZ) {
+              continue;
+            }
+            [cx, cz] = pushCircleOutAabb(cx, cz, r, gw.minX, gw.maxX, gw.minZ, gw.maxZ);
+          }
+        }
+        return [cx, cz];
+      },
+      describeLocation: (x: number, z: number) => {
+        if (
+          hasStandaloneGarage &&
+          x >= gBounds.minX - 10 &&
+          x <= gBounds.maxX + 10 &&
+          z >= gBounds.minZ - 10 &&
+          z <= gBounds.maxZ + 10
+        ) {
+          return 'Garage';
+        }
+        return describeCameraContext(x, z) || (cityId === 'metropolis' ? 'Metropolis' : 'Expressway');
+      },
+      syncTimeOfDay: () => {},
+      setSize: () => {},
+      setVisible: (visible: boolean) => {
+        worldContainer.visible = visible;
+      },
+      update: () => {},
+      getMinimapSnapshot: () => ({
+        cityId,
+        roads: minimapRoads,
+        roadClasses: minimapClasses,
+        buildings: [],
+        land: [
+          [
+            [fp.minX, fp.minZ],
+            [fp.maxX, fp.minZ],
+            [fp.maxX, fp.maxZ],
+            [fp.minX, fp.maxZ],
+          ],
+        ],
+        parks: [],
+        bounds: { ...fp },
+        landmarks: CUSTOM_DISTRICTS.filter((d) => d.id !== 'cpm_garage').map((d) => ({
+          name: d.label,
+          x: d.centerX,
+          z: d.centerZ,
+          h: 35,
+          color: d.pinColor,
+          group: 'district',
+          district: d.id,
+        })),
+        oceanDriveOffsetX: NaN,
+        miamiStartX: Infinity,
+        districtVantages: STANDALONE_VANTAGES,
+      }),
+      dispose: () => {
+        scene.remove(worldContainer);
+        deckGeo.dispose();
+        deckMat.dispose();
+        roadMat.dispose();
+        for (const rg of roadGeos) rg.dispose();
+      },
+    };
+  }
+
+  // =========================================================================
   // 2. Standalone MapWorld city: NYC (+ Garage) OR Miami Beach
   // =========================================================================
-  const hasGarage = cityId === 'garage' || cityId === 'nyc';
+  const hasGarage = cityId === 'nyc';
   const base = (import.meta.env?.BASE_URL || '/').replace(/\/?$/, '/');
   TextureSets.configure({
     base: `${base}nyc/textures-512/`,
@@ -919,7 +1127,7 @@ export async function mountAllWorld(options: {
     buildings: {
       fastGlass: isSoftwareGl || !desk,
       castShadow: desk,
-      lodDist: desk ? 240 : 140,
+      lodDist: desk ? 240 : 115,
       detailFloors: desk ? 4 : 2,
       style: {
         oldProb: () => 0.35,
@@ -951,28 +1159,28 @@ export async function mountAllWorld(options: {
           }
         : {}),
       impostors: desk,
-      nearMax: desk ? 420 : 195,
+      nearMax: desk ? 420 : 100,
     },
     traffic: false,
     streaming: {
-      radius: desk ? 460 : 185,
-      spawnRadius: isMetropolisSpawn ? 75 : desk ? 175 : 90,
+      radius: desk ? 460 : 155,
+      spawnRadius: isMetropolisSpawn ? 75 : desk ? 175 : 80,
       fillerRadius: 0,
-      keep: desk ? 180 : 55,
-      maxReach: desk ? 220 : 85,
-      openRadius: desk ? 180 : 75,
+      keep: desk ? 180 : 42,
+      maxReach: desk ? 220 : 75,
+      openRadius: desk ? 180 : 65,
       altitudeScale: 3,
-      detailMargin: desk ? 36 : 14,
-      detailKeep: desk ? 24 : 10,
-      budgetMs: desk ? 1.5 : 1.0,
+      detailMargin: desk ? 36 : 12,
+      detailKeep: desk ? 24 : 8,
+      budgetMs: desk ? 1.5 : 0.9,
       maxConcurrent: 1,
-      uploadBytesPerFrame: desk ? 2.0e6 : 0.9e6,
+      uploadBytesPerFrame: desk ? 2.0e6 : 0.65e6,
       prewarmAt: initialSpawn ? { x: initialSpawn.x, z: initialSpawn.z } : undefined,
     },
     lights: { clustered: false },
     physics: false,
-    texSize: isSoftwareGl || !desk ? 256 : 512,
-    pbrSize: isSoftwareGl || !desk ? 128 : 256,
+    texSize: isSoftwareGl || !desk ? 128 : 512,
+    pbrSize: isSoftwareGl || !desk ? 96 : 256,
   });
 
   await world.load((f: number) => onProgress?.(0.22 + f * 0.72, `Building ${cityEntry.name}`));
@@ -989,14 +1197,11 @@ export async function mountAllWorld(options: {
   worldContainer.visible = true;
 
   const mapSpawn = typeof world.getSpawn === 'function' ? world.getSpawn() : null;
-  const spawnPoint =
-    cityId === 'garage'
-      ? { x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 }
-      : {
-          x: mapSpawn?.position?.x ?? 0,
-          z: mapSpawn?.position?.z ?? 0,
-          yaw: mapSpawn && Number.isFinite(mapSpawn.headingRad) ? mapSpawn.headingRad : 0,
-        };
+  const spawnPoint = {
+    x: mapSpawn?.position?.x ?? 0,
+    z: mapSpawn?.position?.z ?? 0,
+    yaw: mapSpawn && Number.isFinite(mapSpawn.headingRad) ? mapSpawn.headingRad : 0,
+  };
 
   // Warm tick at the actual spawn point so nearby buildings/roads stream immediately
   const warmOrigin = initialSpawn ?? spawnPoint;

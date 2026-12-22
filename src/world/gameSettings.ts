@@ -195,12 +195,52 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 4;
+const SETTINGS_SCHEMA_VERSION = 5;
+
+export function isMobileUserAgent(
+  ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  platform = typeof navigator !== 'undefined' ? navigator.platform : '',
+  maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+): boolean {
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (platform === 'MacIntel' && maxTouchPoints > 1);
+  return isIOS || /Mobi|Android/i.test(ua);
+}
+
+export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameSettings {
+  const base = structuredClone(DEFAULT_GAME_SETTINGS);
+  if (!isMobile) return base;
+  return {
+    ...base,
+    graphics: {
+      ...base.graphics,
+      quality: 'medium',
+      resolution: 75,
+      renderDistance: 650,
+      propsDistance: 110,
+      carDetailsDistance: 80,
+      frameRate: 60,
+      shadows: 'low',
+      shadowDistance: 55,
+      antiAliasing: false,
+      ambientOcclusion: false,
+      bloom: false,
+      motionBlur: false,
+      vignette: false,
+    },
+    other: {
+      ...base.other,
+      pedestrianDensity: 25,
+      trafficCarDensity: 45,
+    },
+  };
+}
 
 type PersistedSettingsPayload = Partial<GameSettings> & { __version?: number };
 
 function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
-  if (!raw) return structuredClone(DEFAULT_GAME_SETTINGS);
+  if (!raw) return detectDefaultGameSettings();
   return {
     interface: {
       ...DEFAULT_GAME_SETTINGS.interface,
@@ -284,30 +324,45 @@ function schedulePersistSettings(): void {
 export function getGameSettings(): GameSettings {
   if (cachedSettings) return cachedSettings;
   if (typeof window === 'undefined') {
-    cachedSettings = structuredClone(DEFAULT_GAME_SETTINGS);
+    cachedSettings = detectDefaultGameSettings(false);
     return cachedSettings;
   }
+  const onMobile = isMobileUserAgent();
   try {
     const rawStr = window.localStorage.getItem(STORAGE_KEY);
     if (!rawStr) {
-      cachedSettings = structuredClone(DEFAULT_GAME_SETTINGS);
+      cachedSettings = detectDefaultGameSettings(onMobile);
       writeSettingsToStorage(cachedSettings);
       return cachedSettings;
     }
     const parsed = JSON.parse(rawStr) as PersistedSettingsPayload;
     const merged = mergeSettings(parsed);
-    // One-time migration from legacy v1-v3 defaults to crystal-clear CPM sharpness & zero haze
-    if ((parsed.__version ?? 1) < SETTINGS_SCHEMA_VERSION) {
+    const prevVersion = parsed.__version ?? 1;
+    if (prevVersion < SETTINGS_SCHEMA_VERSION) {
       if (merged.graphics.timePreset === 'cycle') {
         merged.graphics.timePreset = 'day';
       }
-      merged.graphics.resolution = 100;
-      if (merged.graphics.shadows === 'off' || merged.graphics.shadows === 'low' || merged.graphics.shadows === 'medium') {
-        merged.graphics.shadows = 'high';
+      if (onMobile) {
+        merged.graphics.quality = 'medium';
+        merged.graphics.resolution = Math.min(merged.graphics.resolution, 75);
+        merged.graphics.renderDistance = Math.min(merged.graphics.renderDistance, 700);
+        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 120);
+        merged.graphics.carDetailsDistance = Math.min(merged.graphics.carDetailsDistance, 90);
+        merged.graphics.shadows = 'low';
+        merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 60);
+        merged.graphics.ambientOcclusion = false;
+        merged.graphics.antiAliasing = false;
+        merged.other.pedestrianDensity = Math.min(merged.other.pedestrianDensity, 30);
+        merged.other.trafficCarDensity = Math.min(merged.other.trafficCarDensity, 50);
+      } else if (prevVersion < 4) {
+        merged.graphics.resolution = 100;
+        if (merged.graphics.shadows === 'off' || merged.graphics.shadows === 'low' || merged.graphics.shadows === 'medium') {
+          merged.graphics.shadows = 'high';
+        }
+        merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 78);
+        merged.graphics.ambientOcclusion = true;
+        merged.graphics.antiAliasing = true;
       }
-      merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 78);
-      merged.graphics.ambientOcclusion = true;
-      merged.graphics.antiAliasing = true;
       merged.graphics.bloom = false;
       merged.graphics.vignette = false;
       merged.graphics.motionBlur = false;
@@ -317,7 +372,7 @@ export function getGameSettings(): GameSettings {
     }
     cachedSettings = merged;
   } catch {
-    cachedSettings = structuredClone(DEFAULT_GAME_SETTINGS);
+    cachedSettings = detectDefaultGameSettings(onMobile);
   }
   return cachedSettings;
 }
@@ -344,7 +399,7 @@ export function replaceGameSettingsFromSnapshot(raw: unknown): GameSettings {
 }
 
 export function resetGameSettingsToDefaults(): GameSettings {
-  const next = structuredClone(DEFAULT_GAME_SETTINGS);
+  const next = detectDefaultGameSettings();
   cachedSettings = next;
   writeSettingsToStorage(next);
   listeners.forEach((fn) => fn(next));

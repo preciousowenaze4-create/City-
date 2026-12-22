@@ -7,10 +7,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   applyDistrictOutlierTrim,
   computeAutoNormalizationScale,
+  distToBoxXZ,
   DistrictSurfaceSampler,
   DistrictWallSampler,
   isGeometricSkyShellCandidate,
   isSkyDomeOrBackdropName,
+  splitGeometryIntoSpatialChunks,
   type SkyShellPieceInfo,
 } from './districtGeometryHelpers';
 import { fetchGlbWithProgress, hasCachedGlb } from './glbCache';
@@ -61,6 +63,10 @@ interface PreparedDistrictTemplate {
     material: THREE.Material;
     castShadow: boolean;
     receiveShadow: boolean;
+    chunkCenterX?: number;
+    chunkCenterZ?: number;
+    chunkHalfSpan?: number;
+    isGroundOrRoad?: boolean;
   }>;
   animatedScene?: THREE.Object3D;
   animations?: THREE.AnimationClip[];
@@ -149,9 +155,7 @@ const BOOT_DEDUPE_KEYS = new Set<string>(['cpm_garage']);
 const processedTextures = new WeakSet<THREE.Texture>();
 
 function distToSpecBounds(spec: CustomDistrictSpec, x: number, z: number): number {
-  const dx = x < spec.clearMinX ? spec.clearMinX - x : x > spec.clearMaxX ? x - spec.clearMaxX : 0;
-  const dz = z < spec.clearMinZ ? spec.clearMinZ - z : z > spec.clearMaxZ ? z - spec.clearMaxZ : 0;
-  return Math.hypot(dx, dz);
+  return distToBoxXZ(spec.clearMinX, spec.clearMaxX, spec.clearMinZ, spec.clearMaxZ, x, z);
 }
 
 function getImageSize(img: unknown): { w: number; h: number } | null {
@@ -316,9 +320,11 @@ function sanitizeAndCollectMaterial(
     ? isSoftwareGl
       ? 512
       : 1024
-    : isSoftwareGl || isIOS || isMobile
-      ? 256
-      : 512;
+    : isIOS
+      ? 192
+      : isSoftwareGl || isMobile
+        ? 256
+        : 512;
   const maxDataDim = isHeroGarage
     ? isSoftwareGl
       ? 256
@@ -1189,38 +1195,95 @@ async function parseAndBakeTemplate(
       if (needsTranslate) {
         partGeo.translate(offsetX, offsetY, offsetZ);
       }
-      partGeo.computeBoundingBox();
-      partGeo.computeBoundingSphere();
-      if (partGeo.boundingBox) {
-        box.copy(partGeo.boundingBox);
-        box.getSize(size);
+
+      const isWideDistrict = Boolean(spec.autoTargetSpan && spec.autoTargetSpan >= 800);
+      const triCount = (partGeo.attributes.position?.count ?? 0) / 3;
+      const chunkPieces =
+        isWideDistrict && triCount > 120
+          ? splitGeometryIntoSpatialChunks(partGeo, entry.isGroundOrRoad ? 760 : 520)
+          : null;
+
+      if (chunkPieces && chunkPieces.length > 1) {
+        partGeo.dispose();
+        const isUnlit = Boolean((entry.material as THREE.MeshBasicMaterial).isMeshBasicMaterial);
+        for (let c = 0; c < chunkPieces.length; c++) {
+          const ch = chunkPieces[c];
+          const chGeo = ch.geometry;
+          if (chGeo.boundingBox) {
+            box.copy(chGeo.boundingBox);
+            box.getSize(size);
+          } else {
+            chGeo.computeBoundingBox();
+            chGeo.computeBoundingSphere();
+            if (chGeo.boundingBox) {
+              box.copy(chGeo.boundingBox);
+              box.getSize(size);
+            } else {
+              size.set(0, 0, 0);
+            }
+          }
+          disposables.add(chGeo);
+          const height = size.y;
+          const maxHoriz = Math.max(size.x, size.z);
+          const castShadow =
+            !isSoftwareGl &&
+            !isMobile &&
+            !isUnlit &&
+            !entry.isGroundOrRoad &&
+            height >= 1.8 &&
+            maxHoriz < 140;
+          parts.push({
+            geometry: chGeo,
+            material: entry.material,
+            castShadow,
+            receiveShadow: !isUnlit,
+            chunkCenterX: ch.centerX,
+            chunkCenterZ: ch.centerZ,
+            chunkHalfSpan: ch.halfSpan,
+            isGroundOrRoad: entry.isGroundOrRoad,
+          });
+          samplerInputs.push({
+            geometry: chGeo,
+            isRoadSurface: Boolean(entry.isGroundOrRoad || spec.isCircuitOrHighway),
+          });
+        }
       } else {
-        size.set(0, 0, 0);
+        if (chunkPieces) {
+          chunkPieces.forEach((ch) => ch.geometry.dispose());
+        }
+        partGeo.computeBoundingBox();
+        partGeo.computeBoundingSphere();
+        if (partGeo.boundingBox) {
+          box.copy(partGeo.boundingBox);
+          box.getSize(size);
+        } else {
+          size.set(0, 0, 0);
+        }
+
+        disposables.add(partGeo);
+
+        const height = size.y;
+        const maxHoriz = Math.max(size.x, size.z);
+        const isUnlit = Boolean((entry.material as THREE.MeshBasicMaterial).isMeshBasicMaterial);
+        const castShadow =
+          !isSoftwareGl &&
+          !isMobile &&
+          !isUnlit &&
+          !entry.isGroundOrRoad &&
+          height >= 1.8 &&
+          maxHoriz < 140;
+
+        parts.push({
+          geometry: partGeo,
+          material: entry.material,
+          castShadow,
+          receiveShadow: !isUnlit,
+        });
+        samplerInputs.push({
+          geometry: partGeo,
+          isRoadSurface: Boolean(entry.isGroundOrRoad || spec.isCircuitOrHighway),
+        });
       }
-
-      disposables.add(partGeo);
-
-      const height = size.y;
-      const maxHoriz = Math.max(size.x, size.z);
-      const isUnlit = Boolean((entry.material as THREE.MeshBasicMaterial).isMeshBasicMaterial);
-      const castShadow =
-        !isSoftwareGl &&
-        !isMobile &&
-        !isUnlit &&
-        !entry.isGroundOrRoad &&
-        height >= 1.8 &&
-        maxHoriz < 140;
-
-      parts.push({
-        geometry: partGeo,
-        material: entry.material,
-        castShadow,
-        receiveShadow: !isUnlit,
-      });
-      samplerInputs.push({
-        geometry: partGeo,
-        isRoadSurface: Boolean(entry.isGroundOrRoad || spec.isCircuitOrHighway),
-      });
     }
   }
 
@@ -1707,11 +1770,21 @@ function instantiateDistrictGroup(
       }
     }
   } else {
+    const cosY = Math.cos(spec.rotY);
+    const sinY = Math.sin(spec.rotY);
     for (let i = 0; i < template.parts.length; i++) {
       const part = template.parts[i];
       const mesh = new THREE.Mesh(part.geometry, part.material);
       mesh.castShadow = part.castShadow;
       mesh.receiveShadow = part.receiveShadow;
+      if (typeof part.chunkCenterX === 'number' && typeof part.chunkCenterZ === 'number') {
+        const lx = part.chunkCenterX * spec.scale;
+        const lz = part.chunkCenterZ * spec.scale;
+        mesh.userData.__chunkWorldX = spec.centerX + (lx * cosY + lz * sinY);
+        mesh.userData.__chunkWorldZ = spec.centerZ + (-lx * sinY + lz * cosY);
+        mesh.userData.__chunkHalfSpan = (part.chunkHalfSpan ?? 220) * spec.scale;
+        mesh.userData.__isGroundChunk = Boolean(part.isGroundOrRoad);
+      }
       group.add(mesh);
     }
   }
@@ -1771,8 +1844,8 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 700 : isMobile || isSoftwareGl ? 850 : 1100;
-  const UNLOAD_RADIUS = isIOS ? 760 : isMobile || isSoftwareGl ? 1020 : 1380;
+  const MOUNT_RADIUS = isIOS ? 850 : isMobile || isSoftwareGl ? 950 : 1200;
+  const UNLOAD_RADIUS = isIOS ? 1050 : isMobile || isSoftwareGl ? 1200 : 1500;
   const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
 
   const skylineKit = createSkylineLodKit(textures);
@@ -2202,7 +2275,7 @@ export function streamCustomDistricts(
     updateStreaming(targetSpec.centerX, targetSpec.centerZ);
   };
 
-  const ensureZoneMounted = async (id: WorldZoneId, timeoutMs = 15_000): Promise<boolean> => {
+  const ensureZoneMounted = async (id: WorldZoneId, timeoutMs = 30_000): Promise<boolean> => {
     if (disposed) return false;
     if (activeInstances.has(id)) return true;
     const targetSpec = CUSTOM_DISTRICTS.find((d) => d.id === id);

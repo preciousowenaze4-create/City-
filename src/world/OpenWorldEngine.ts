@@ -22,6 +22,10 @@ import {
   type CustomDistrictsHandle,
 } from './customDistrictAssets';
 import {
+  isChunkVisibleFromCamera,
+  isDistrictVisibleFromCamera,
+} from './districtGeometryHelpers';
+import {
   computeTargetCameraFov,
   computeWorkshopSideCameraDistance,
   getGarageShowcaseView,
@@ -771,8 +775,9 @@ export class OpenWorldEngine {
       this.activeCityId === null ||
       this.activeCityId === 'garage' ||
       this.activeCityId === 'nyc';
+    const showDistricts = showGarage || this.activeCityId === 'metropolis';
     if (this.customDistricts) {
-      this.customDistricts.root.visible = showGarage;
+      this.customDistricts.root.visible = showDistricts;
     }
     this.garageSurroundings.root.visible = showGarage;
     if (this.cities) {
@@ -807,11 +812,18 @@ export class OpenWorldEngine {
     initialSpawn?: { x: number; z: number; yaw?: number },
   ): Promise<void> {
     if (this.disposed) return;
-    const isNycGroup = (id: CityId | null) => id === 'garage' || id === 'nyc';
-    if (this.openWorldState && (this.activeCityId === cityId || (isNycGroup(this.activeCityId) && isNycGroup(cityId)))) {
-      this.activeCityId = cityId;
+    if (this.openWorldState && this.activeCityId === cityId) {
       this.updateCustomDistrictVisibility();
-      onProgress?.(1, cityId === 'miami' ? 'Miami Beach ready' : cityId === 'ocean-drive' ? 'Ocean Drive ready' : 'City ready');
+      onProgress?.(
+        1,
+        cityId === 'miami'
+          ? 'Miami Beach ready'
+          : cityId === 'ocean-drive'
+            ? 'Ocean Drive ready'
+            : cityId === 'metropolis'
+              ? 'Metropolis ready'
+              : 'City ready',
+      );
       return;
     }
 
@@ -1058,9 +1070,11 @@ export class OpenWorldEngine {
         ? 'Miami Beach'
         : dest?.cityId === 'ocean-drive'
           ? 'Ocean Drive'
-          : dest?.cityId === 'garage'
-            ? 'Garage'
-            : 'Midtown NYC');
+          : dest?.cityId === 'metropolis'
+            ? 'Metropolis'
+            : dest?.cityId === 'garage'
+              ? 'Garage'
+              : 'Midtown NYC');
 
     onProgress?.(0.06, `Loading ${destLabel}...`);
 
@@ -1076,7 +1090,12 @@ export class OpenWorldEngine {
       this.clearShowroomCar();
 
       const targetCityId: CityId =
-        dest?.cityId ?? (dest?.kind === 'zone' ? 'nyc' : (this.activeCityId ?? 'garage'));
+        dest?.cityId ??
+        (dest?.kind === 'zone'
+          ? dest.zoneId === 'metropolis'
+            ? 'metropolis'
+            : 'garage'
+          : (this.activeCityId ?? 'garage'));
 
       const zoneSpec =
         dest?.kind === 'zone' ? CUSTOM_DISTRICTS.find((d) => d.id === dest.zoneId) : undefined;
@@ -1115,7 +1134,7 @@ export class OpenWorldEngine {
       );
       const zonePreloadP =
         dest?.kind === 'zone' && this.customDistricts
-          ? this.customDistricts.ensureZoneMounted(dest.zoneId, 16_000)
+          ? this.customDistricts.ensureZoneMounted(dest.zoneId, 30_000)
           : Promise.resolve(true);
 
       await Promise.all([mountP, zonePreloadP]);
@@ -1135,8 +1154,43 @@ export class OpenWorldEngine {
 
       if (dest?.kind === 'zone') {
         const spec = zoneSpec;
-        const tx = initialSpawn ? initialSpawn.x : SAVED_GARAGE_CONFIG.spawnOutside.x;
-        const tz = initialSpawn ? initialSpawn.z : SAVED_GARAGE_CONFIG.spawnOutside.z;
+        let tx = initialSpawn ? initialSpawn.x : SAVED_GARAGE_CONFIG.spawnOutside.x;
+        let tz = initialSpawn ? initialSpawn.z : SAVED_GARAGE_CONFIG.spawnOutside.z;
+        if (this.customDistricts) {
+          const probes: ReadonlyArray<readonly [number, number]> = [
+            [0, 0],
+            [0, 28],
+            [0, -28],
+            [28, 0],
+            [-28, 0],
+            [48, 48],
+            [-48, 48],
+            [48, -48],
+            [-48, -48],
+            [0, 80],
+            [80, 0],
+            [-80, 0],
+            [0, -80],
+          ];
+          let fallbackClear: [number, number] | null = null;
+          for (let i = 0; i < probes.length; i++) {
+            const px = tx + probes[i][0];
+            const pz = tz + probes[i][1];
+            const [rx, rz] = this.customDistricts.resolveCircle(px, pz, 2.8, 0.2);
+            if (Math.hypot(rx - px, rz - pz) >= 0.15) continue;
+            if (!fallbackClear) fallbackClear = [px, pz];
+            if (this.customDistricts.surfaceAt(px, pz, 0.2) === 'road') {
+              tx = px;
+              tz = pz;
+              fallbackClear = null;
+              break;
+            }
+          }
+          if (fallbackClear) {
+            tx = fallbackClear[0];
+            tz = fallbackClear[1];
+          }
+        }
 
         onProgress?.(0.88, `Connecting roads to ${spec?.label ?? destLabel}...`);
         await this.warmWorldAt(tx, tz, this.isMobile || this.isIOS ? 140 : 280);
@@ -4865,27 +4919,55 @@ export class OpenWorldEngine {
         const cz = this.camera.position.z;
         const children = this.customDistricts.root.children;
         const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
-        const maxLodDistSq = (this.isIOS ? 6000 : Math.max(4500, renderDist * 8)) ** 2;
-        const maxFullDistSq = (this.isIOS ? 820 : Math.max(480, renderDist * 1.4)) ** 2;
+        const maxLodDist = this.isIOS ? 6000 : Math.max(4500, renderDist * 8);
+        const maxFullDist = this.isIOS ? 950 : Math.max(600, renderDist * 1.4);
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
           let kind = child.userData.__districtKind as number | undefined;
           if (kind === undefined) {
             kind = child.name.startsWith('lod_') ? 1 : child.name.startsWith('district_') ? 2 : 0;
             child.userData.__districtKind = kind;
+            if (kind === 1 || kind === 2) {
+              const id = child.name.slice(kind === 1 ? 4 : 9);
+              child.userData.__districtBounds = CUSTOM_DISTRICTS.find((d) => d.id === id) ?? null;
+            }
           }
+          const bounds = child.userData.__districtBounds as
+            | { clearMinX: number; clearMaxX: number; clearMinZ: number; clearMaxZ: number }
+            | null
+            | undefined;
           if (kind === 1) {
             if (child.userData.hiddenByFullGlb) {
               child.visible = false;
+            } else if (bounds) {
+              child.visible = isDistrictVisibleFromCamera(bounds, cx, cz, maxLodDist);
             } else {
               const dx = child.position.x - cx;
               const dz = child.position.z - cz;
-              child.visible = dx * dx + dz * dz <= maxLodDistSq;
+              child.visible = dx * dx + dz * dz <= maxLodDist * maxLodDist;
             }
           } else if (kind === 2) {
-            const dx = child.position.x - cx;
-            const dz = child.position.z - cz;
-            child.visible = dx * dx + dz * dz <= maxFullDistSq;
+            const visible = bounds
+              ? isDistrictVisibleFromCamera(bounds, cx, cz, maxFullDist)
+              : (child.position.x - cx) ** 2 + (child.position.z - cz) ** 2 <= maxFullDist * maxFullDist;
+            child.visible = visible;
+            if (visible && child.children.length > 0) {
+              for (let c = 0; c < child.children.length; c++) {
+                const part = child.children[c];
+                const chunkX = part.userData.__chunkWorldX as number | undefined;
+                if (typeof chunkX === 'number') {
+                  part.visible = isChunkVisibleFromCamera(
+                    chunkX,
+                    part.userData.__chunkWorldZ as number,
+                    part.userData.__chunkHalfSpan as number,
+                    cx,
+                    cz,
+                    renderDist,
+                    Boolean(part.userData.__isGroundChunk),
+                  );
+                }
+              }
+            }
           }
         }
       }

@@ -4,12 +4,20 @@ import * as THREE from 'three';
 import {
   applyDistrictOutlierTrim,
   computeAutoNormalizationScale,
+  distToBoxXZ,
   DistrictSurfaceSampler,
   DistrictWallSampler,
+  isChunkVisibleFromCamera,
+  isDistrictVisibleFromCamera,
   isGeometricSkyShellCandidate,
   isSkyDomeOrBackdropName,
+  splitGeometryIntoSpatialChunks,
   type SkyShellPieceInfo,
 } from './districtGeometryHelpers';
+import {
+  detectDefaultGameSettings,
+  isMobileUserAgent,
+} from './gameSettings';
 import {
   CUSTOM_DISTRICTS,
   DISTRICT_CONNECTING_ROADS,
@@ -330,6 +338,99 @@ test('SPAWN_LOCATIONS exposes exactly 6 connected cities including garage and me
   const ids = SPAWN_LOCATIONS.map((s) => s.id);
   assert.deepEqual(ids, expectedIds);
   const metroSpawn = SPAWN_LOCATIONS.find((s) => s.id === 'metropolis');
-  assert.ok(metroSpawn && metroSpawn.destination.kind === 'zone' && metroSpawn.destination.zoneId === 'metropolis');
+  assert.ok(
+    metroSpawn &&
+      metroSpawn.destination.kind === 'zone' &&
+      metroSpawn.destination.zoneId === 'metropolis' &&
+      metroSpawn.destination.cityId === 'metropolis',
+  );
 });
+
+test('distToBoxXZ and isDistrictVisibleFromCamera keep Metropolis visible anywhere inside its full bounds', () => {
+  const metro = CUSTOM_DISTRICTS.find((d) => d.id === 'metropolis');
+  assert.ok(metro);
+
+  assert.equal(distToBoxXZ(metro.clearMinX, metro.clearMaxX, metro.clearMinZ, metro.clearMaxZ, 2060, 0), 0);
+  assert.equal(distToBoxXZ(metro.clearMinX, metro.clearMaxX, metro.clearMinZ, metro.clearMaxZ, 840, 0), 0);
+  assert.equal(distToBoxXZ(metro.clearMinX, metro.clearMaxX, metro.clearMinZ, metro.clearMaxZ, 3280, 1200), 0);
+
+  // Even on mobile cutoffs (maxDist = 600), driving anywhere near west/east/south Metropolis edges keeps it visible
+  assert.equal(isDistrictVisibleFromCamera(metro, 900, 0, 600), true);
+  assert.equal(isDistrictVisibleFromCamera(metro, 2060, 0, 600), true);
+  assert.equal(isDistrictVisibleFromCamera(metro, 3240, 0, 600), true);
+  assert.equal(isDistrictVisibleFromCamera(metro, 2060, 1180, 600), true);
+
+  // Outside > 600m from the AABB edge should cull cleanly
+  assert.equal(isDistrictVisibleFromCamera(metro, 2060, 2300, 600), false);
+  assert.equal(isDistrictVisibleFromCamera(metro, -200, 0, 600), false);
+});
+
+test('splitGeometryIntoSpatialChunks splits wide city geometry and isChunkVisibleFromCamera culls far building chunks', () => {
+  const pts: number[] = [];
+  const xCenters = [-900, -450, 0, 450, 900];
+  for (const cx of xCenters) {
+    pts.push(
+      cx - 10, 0, -10,
+      cx + 10, 0, -10,
+      cx, 18, 10,
+    );
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+
+  const chunks = splitGeometryIntoSpatialChunks(geo, 340);
+  assert.equal(chunks.length, 5);
+  let totalVerts = 0;
+  for (const ch of chunks) {
+    assert.ok(ch.geometry.boundingBox !== null);
+    assert.ok(ch.geometry.boundingSphere !== null);
+    totalVerts += ch.geometry.attributes.position.count;
+    ch.geometry.dispose();
+  }
+  assert.equal(totalVerts, 15);
+  geo.dispose();
+
+  // Chunk culling checks
+  assert.equal(isChunkVisibleFromCamera(100, 0, 170, 0, 0, 500, false), true);
+  assert.equal(isChunkVisibleFromCamera(1200, 0, 170, 0, 0, 500, false), false);
+  // Ground/road chunks enjoy wider draw distance
+  assert.equal(isChunkVisibleFromCamera(1100, 0, 260, 0, 0, 500, true), true);
+});
+
+test('WORLD_VANTAGES aligns all 6 city buttons with SPAWN_LOCATIONS and distinct Miami/Portofino spots', async () => {
+  const { SPAWN_LOCATIONS, WORLD_VANTAGES } = await import('./spawnCatalog');
+  assert.deepEqual(
+    WORLD_VANTAGES.map((v) => v.id),
+    SPAWN_LOCATIONS.map((s) => s.id),
+  );
+  const metro = WORLD_VANTAGES.find((v) => v.id === 'metropolis');
+  const miami = WORLD_VANTAGES.find((v) => v.id === 'miami');
+  const portofino = WORLD_VANTAGES.find((v) => v.id === 'portofino');
+  assert.ok(metro && metro.cityId === 'metropolis' && metro.zoneId === 'metropolis');
+  assert.ok(miami && portofino && miami.cityId === 'miami' && portofino.cityId === 'miami');
+  assert.ok(Math.hypot(miami.x - portofino.x, miami.z - portofino.z) > 500);
+});
+
+test('detectDefaultGameSettings uses lean GPU defaults on mobile and crisp defaults on desktop', () => {
+  assert.equal(isMobileUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', 'iPhone', 5), true);
+  assert.equal(isMobileUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile', 'Linux armv8l', 5), true);
+  assert.equal(isMobileUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 5), true);
+  assert.equal(isMobileUserAgent('Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0.0.0', 'Linux x86_64', 0), false);
+
+  const mobile = detectDefaultGameSettings(true);
+  assert.equal(mobile.graphics.quality, 'medium');
+  assert.ok(mobile.graphics.resolution <= 75);
+  assert.equal(mobile.graphics.antiAliasing, false);
+  assert.equal(mobile.graphics.ambientOcclusion, false);
+  assert.equal(mobile.graphics.shadows, 'low');
+  assert.ok(mobile.graphics.renderDistance <= 700);
+
+  const desktop = detectDefaultGameSettings(false);
+  assert.equal(desktop.graphics.quality, 'high');
+  assert.equal(desktop.graphics.resolution, 100);
+  assert.equal(desktop.graphics.antiAliasing, true);
+  assert.equal(desktop.graphics.ambientOcclusion, true);
+  assert.equal(desktop.graphics.shadows, 'high');
+});
+
 
