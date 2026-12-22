@@ -169,7 +169,7 @@ export async function createOpenWorldState(options: {
   const root = new THREE.Group();
   root.name = 'AllWorldOpenStateRoot';
   const cityId: CityId = options.cityId ?? 'garage';
-  const hasGarage = cityId === 'garage' || cityId === 'nyc';
+  const hasGarage = cityId === 'garage';
 
   const frame = new GeoFrame(DAVIS_ORIGIN_LAT, DAVIS_ORIGIN_LON);
   const baseRect = frame.tileRect(DATA_ZOOM, DAVIS_TILE_X, DAVIS_TILE_Y);

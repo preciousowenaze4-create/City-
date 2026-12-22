@@ -10,9 +10,15 @@ import {
 } from './buildCitiesAndStation';
 import {
   buildGarageSurroundings,
+  GARAGE_LEFT_BAY_START,
   sampleGarageArrivalPath,
   type GarageSurroundingsHandle,
 } from './buildGarageSurroundings';
+import {
+  buildGarageVideoDome,
+  startGarageVideoPreload,
+  type GarageVideoDomeHandle,
+} from './garageVideoDome';
 import {
   buildRoadAndTerrain,
   type RoadAndTerrainHandle,
@@ -196,8 +202,8 @@ interface CachedShowroomRig {
     lastYaw: number;
     wheelRollAngle: number;
     steerRad: number;
-    applyPose: (u: number, speedMs: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, parked: boolean) => void;
-    setWorldPose: (px: number, pz: number, yaw: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, py?: number) => void;
+    applyPose: (u: number, speedMs: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, parked: boolean, reversing?: boolean) => void;
+    setWorldPose: (px: number, pz: number, yaw: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, py?: number, reversing?: boolean) => void;
   };
   refreshPose: () => void;
   setCustomPose: (px: number, py: number, pz: number, yaw: number) => void;
@@ -231,6 +237,7 @@ export class OpenWorldEngine {
   private atmosphere: AtmosphereHandle;
   private roads: RoadAndTerrainHandle;
   private garageSurroundings: GarageSurroundingsHandle;
+  private garageVideoDome: GarageVideoDomeHandle;
   private voices: AmbientVoicesEngine;
   private maxAnisotropy: number;
   private cities: CitiesAndNatureHandle | null = null;
@@ -324,18 +331,7 @@ export class OpenWorldEngine {
   private showroomLoadSeq = 0;
   private pendingShowroomArrival = true;
   private arrivalSoundPlayed = false;
-  private showroomArrival: {
-    active: boolean;
-    elapsed: number;
-    duration: number;
-    lastX: number;
-    lastZ: number;
-    lastYaw: number;
-    wheelRollAngle: number;
-    steerRad: number;
-    applyPose: (u: number, speedMs: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean, parked: boolean) => void;
-    setWorldPose: (px: number, pz: number, yaw: number, rollAngle: number, steerRad: number, brakePitch: number, braking: boolean) => void;
-  } | null = null;
+  private showroomArrival: CachedShowroomRig['arrival'] | null = null;
   private carUpgradePhase: CarUpgradePhase = 'idle';
   private upgradeSeq: {
     elapsed: number;
@@ -426,6 +422,8 @@ export class OpenWorldEngine {
   constructor(container: HTMLElement, listeners: OpenWorldListeners) {
     this.container = container;
     this.listeners = listeners;
+    // Start buffering the live wallpaper immediately on frame 0 so it is playing before loading finishes
+    startGarageVideoPreload();
 
     this.isSoftwareGl = (() => {
       const probe = document.createElement('canvas').getContext('webgl2');
@@ -517,8 +515,11 @@ export class OpenWorldEngine {
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
     this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl, this.maxAnisotropy);
-    this.roads.root.visible = true;
+    this.roads.root.visible = false;
     this.scene.add(this.roads.root);
+
+    this.garageVideoDome = buildGarageVideoDome();
+    this.scene.add(this.garageVideoDome.root);
 
     this.garageSurroundings = buildGarageSurroundings(
       this.maxAnisotropy,
@@ -662,6 +663,7 @@ export class OpenWorldEngine {
   };
 
   public unlockAudioOnGesture = (): void => {
+    this.garageVideoDome.ensurePlaying();
     this.remotePlayers?.unlockAudio();
     void carAudioEngine.unlock().then(() => {
       if (
@@ -770,19 +772,18 @@ export class OpenWorldEngine {
   }
 
   private updateCustomDistrictVisibility(): void {
-    const showGarage =
-      this.garageLocked ||
-      this.activeCityId === null ||
-      this.activeCityId === 'garage' ||
-      this.activeCityId === 'nyc';
+    const showGarage = this.garageLocked || this.activeCityId === 'garage';
     const showDistricts = showGarage || this.activeCityId === 'metropolis';
     if (this.customDistricts) {
       this.customDistricts.root.visible = showDistricts;
+      this.customDistricts.setZoneVisible('cpm_garage', showGarage);
     }
     this.garageSurroundings.root.visible = showGarage;
+    this.garageVideoDome.setActive(this.garageLocked);
+    this.roads.root.visible = !this.garageLocked && !this.openWorldState;
     if (this.cities) {
       // Avoid rendering the fallback procedural skyline simultaneously on top of a streamed standalone city
-      this.cities.root.visible = !this.openWorldState;
+      this.cities.root.visible = !this.garageLocked && !this.openWorldState;
     }
   }
 
@@ -2812,36 +2813,37 @@ export class OpenWorldEngine {
 
     arr.elapsed += dt;
     const rawS = THREE.MathUtils.clamp(arr.elapsed / arr.duration, 0, 1);
-    // Smooth drive-in easing: brisk cruise down the tree-lined avenue, steady curved turn-in, gentle brake into the bay
-    const u = 1 - Math.pow(1 - rawS, 1.75);
+    // Natural unhurried reverse-out curve: gentle pull from Left Bay (Door1), smooth curve across apron, soft brake stop
+    const u = rawS < 0.5 ? 2 * rawS * rawS : 1 - Math.pow(-2 * rawS + 2, 2) / 2;
 
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
     const sample = sampleGarageArrivalPath(u);
-    const { x, z, yaw, curvature } = sample;
+    const { x, z, yaw, curvature, isReversing } = sample;
 
     const stepDist = Math.hypot(x - arr.lastX, z - arr.lastZ);
     const speedMs = dt > 0.0001 ? stepDist / dt : 0;
-    arr.wheelRollAngle += stepDist / 0.36;
+    // Rotate tires backward when reversing out of the left bay!
+    arr.wheelRollAngle += isReversing ? -stepDist / 0.36 : stepDist / 0.36;
 
-    // Physical Ackermann-style front wheel angle (delta ~= atan(wheelbase * curvature)),
-    // driving BOTH front tires AND the cabin steering wheel + driver hands smoothly!
+    // Physical Ackermann-style front wheel angle driving BOTH front tires AND the driver's hands on the steering wheel
     const wheelbaseM = 2.7;
+    const steerDirSign = isReversing ? -1 : 1;
     const rawSteer =
-      u > 0.86 || rawS > 0.9
+      u > 0.88 || rawS > 0.92
         ? 0
-        : THREE.MathUtils.clamp(Math.atan(wheelbaseM * curvature) * 2.15, -0.46, 0.46);
+        : THREE.MathUtils.clamp(Math.atan(wheelbaseM * curvature) * 2.15 * steerDirSign, -0.46, 0.46);
     arr.steerRad = THREE.MathUtils.damp(arr.steerRad, rawSteer, 10, dt);
 
     arr.lastX = x;
     arr.lastZ = z;
     arr.lastYaw = yaw;
 
-    // Gentle nose dip during braking into the marked slot (0.64 -> 0.985) then smooth settle
-    const braking = rawS >= 0.64 && rawS < 0.985;
+    // Subtle brake lights & suspension settle at the end as the car comes to a stop in the center bay
+    const braking = rawS >= 0.80 && rawS < 0.99;
     let brakePitch = 0;
-    if (rawS >= 0.64 && rawS < 1.0) {
-      const bp = (rawS - 0.64) / 0.36;
-      brakePitch = Math.sin(bp * Math.PI) * 0.026;
+    if (rawS >= 0.80 && rawS < 1.0) {
+      const bp = (rawS - 0.80) / 0.20;
+      brakePitch = -Math.sin(bp * Math.PI) * 0.022;
     }
 
     const finished = rawS >= 1;
@@ -2853,26 +2855,28 @@ export class OpenWorldEngine {
       finished ? 0 : brakePitch,
       braking,
       finished,
+      finished ? false : isReversing,
     );
 
-    // CPM-style Waiting Camera: hold steady at the front looking past the corner tavern/hotel
-    // down the sweeping curved road while the car approaches around the bend; smoothly glide
-    // into the final parked showcase spot only once the car gets near the camera.
+    // Smooth following camera: starts watching the car reverse out of the LEFT garage bay (Door1),
+    // follows cleanly across the asphalt lot, and glides smoothly into the parked showcase angle.
     if (!this.isUserInteracting) {
       const finalView = getGarageShowcaseView(0, this.camera.aspect);
-      const waitCamX = -193.0;
-      const waitCamY = bay.y + 2.65;
-      const waitCamZ = 172.8;
+      const startCamX = GARAGE_LEFT_BAY_START.x + 1.8;
+      const startCamY = bay.y + 2.6;
+      const startCamZ = 173.8;
 
-      const camBlend = THREE.MathUtils.smoothstep(rawS, 0.56, 1.0);
-      const targetCamX = THREE.MathUtils.lerp(waitCamX, finalView.position.x, camBlend);
-      const targetCamY = THREE.MathUtils.lerp(waitCamY, finalView.position.y, camBlend);
-      const targetCamZ = THREE.MathUtils.lerp(waitCamZ, finalView.position.z, camBlend);
+      const camBlend = THREE.MathUtils.smoothstep(rawS, 0.50, 1.0);
+      const followCamX = THREE.MathUtils.lerp(startCamX, x - 6.8, THREE.MathUtils.smoothstep(rawS, 0.14, 0.72));
+      const followCamZ = THREE.MathUtils.lerp(startCamZ, z - 8.2, THREE.MathUtils.smoothstep(rawS, 0.14, 0.72));
+      const targetCamX = THREE.MathUtils.lerp(followCamX, finalView.position.x, camBlend);
+      const targetCamY = THREE.MathUtils.lerp(startCamY, finalView.position.y, camBlend);
+      const targetCamZ = THREE.MathUtils.lerp(followCamZ, finalView.position.z, camBlend);
 
-      const leadLookX = THREE.MathUtils.lerp(-222.0, x + 0.5, THREE.MathUtils.smoothstep(rawS, 0.12, 0.56));
-      const leadLookZ = THREE.MathUtils.lerp(149.0, z, THREE.MathUtils.smoothstep(rawS, 0.12, 0.56));
+      const leadLookX = THREE.MathUtils.lerp(GARAGE_LEFT_BAY_START.x, x, THREE.MathUtils.smoothstep(rawS, 0.0, 0.6));
+      const leadLookZ = THREE.MathUtils.lerp(190.0, z, THREE.MathUtils.smoothstep(rawS, 0.0, 0.6));
       const targetLookX = THREE.MathUtils.lerp(leadLookX, finalView.target.x, camBlend);
-      const targetLookY = THREE.MathUtils.lerp(bay.y + 1.15, finalView.target.y, camBlend);
+      const targetLookY = THREE.MathUtils.lerp(bay.y + 1.05, finalView.target.y, camBlend);
       const targetLookZ = THREE.MathUtils.lerp(leadLookZ, finalView.target.z, camBlend);
 
       this.camera.position.set(targetCamX, targetCamY, targetCamZ);
@@ -2880,14 +2884,14 @@ export class OpenWorldEngine {
       this.controls.update();
     }
 
-    // Engine audio sync: smooth approach throttle & gear drive, settling into steady cool idle
+    // Engine audio sync: soft reverse gear roll settling smoothly into steady idle
     const speedKmh = Math.abs(speedMs * 3.6);
     const showroomSpec =
       this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
       getSelectedVehicleSpec();
     const idleRpm = showroomSpec?.physics.idleRpm || 780;
-    const arrivalRpm = finished ? idleRpm : Math.round(idleRpm + Math.min(1, speedKmh / 28) * 1050);
-    const arrivalThrottle = finished || braking ? 0 : 0.28;
+    const arrivalRpm = finished ? idleRpm : Math.round(idleRpm + Math.min(1, speedKmh / 24) * 820);
+    const arrivalThrottle = finished || braking ? 0 : 0.22;
     carAudioEngine.updateGarageEngine({
       rpm: arrivalRpm,
       throttle: arrivalThrottle,
@@ -3307,6 +3311,7 @@ export class OpenWorldEngine {
         brakePitch: number,
         braking: boolean,
         py?: number,
+        reversing = false,
       ) => {
         const resolvedPy =
           typeof py === 'number' && Number.isFinite(py)
@@ -3462,7 +3467,7 @@ export class OpenWorldEngine {
         }
 
         activeTuning.updateStruts(liveShocks);
-        showroomLightsCtrl.apply(true, false, braking, true, false, false, false);
+        showroomLightsCtrl.apply(true, false, braking, true, reversing, false, false);
       };
 
       const refreshPose = () => {
@@ -3504,16 +3509,17 @@ export class OpenWorldEngine {
         brakePitch: number,
         braking: boolean,
         _parked: boolean,
+        reversing = false,
       ) => {
         const s = sampleGarageArrivalPath(u);
         const yaw = u >= 0.999 ? -Math.PI * 0.5 : s.yaw;
-        setWorldPose(s.x, s.z, yaw, rollAngle, steerRad, brakePitch, braking);
+        setWorldPose(s.x, s.z, yaw, rollAngle, steerRad, brakePitch, braking, undefined, reversing);
       };
 
       const arrivalObj: CachedShowroomRig['arrival'] = {
         active: false,
         elapsed: 0,
-        duration: 5.2,
+        duration: 5.8,
         lastX: arrivalStart.x,
         lastZ: arrivalStart.z,
         lastYaw: arrivalStart.yaw,
@@ -4924,6 +4930,12 @@ export class OpenWorldEngine {
         const maxFullDist = this.isIOS ? 950 : Math.max(600, renderDist * 1.4);
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
+          if (child.name === 'district_cpm_garage' || child.name === 'lod_cpm_garage') {
+            if (mode !== 'garage' && this.activeCityId !== 'garage') {
+              child.visible = false;
+              continue;
+            }
+          }
           let kind = child.userData.__districtKind as number | undefined;
           if (kind === undefined) {
             kind = child.name.startsWith('lod_') ? 1 : child.name.startsWith('district_') ? 2 : 0;
@@ -5282,6 +5294,7 @@ export class OpenWorldEngine {
     this.controls.dispose();
     this.atmosphere.dispose();
     this.roads.dispose();
+    this.garageVideoDome.dispose();
     this.garageSurroundings.dispose();
     this.cities?.dispose();
     this.remotePlayers?.dispose();

@@ -118,7 +118,7 @@ function drawAllWorldLayers(
   ctx: CanvasRenderingContext2D,
   aw: AllWorldMinimapSnapshot,
 ): void {
-  const showGarage = aw.cityId === 'garage' || aw.cityId === 'nyc' || !aw.cityId;
+  const showGarage = aw.cityId === 'garage';
   const showOceanDrive = aw.cityId === 'ocean-drive' || (!aw.cityId && Number.isFinite(aw.oceanDriveOffsetX));
 
   // 1. Water channel across active city footprint

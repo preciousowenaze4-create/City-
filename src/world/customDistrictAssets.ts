@@ -36,6 +36,7 @@ export interface CustomDistrictsHandle {
   setCameraMoving: (moving: boolean) => void;
   setMiddleGarageDoorClosed: (closed: boolean, immediate?: boolean) => void;
   isMiddleGarageDoorClosed: () => boolean;
+  setZoneVisible: (id: WorldZoneId, visible: boolean) => void;
   withZoneMountedForSnapshot: (id: WorldZoneId, fn: () => void) => boolean;
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   surfaceAt: (x: number, z: number, hintY?: number) => DistrictSurfaceTag | null;
@@ -745,7 +746,7 @@ async function parseAndBakeTemplate(
       const fullName = getHierarchicalName(mesh);
       const isGarageClutterOrDirt =
         spec.dedupeKey === 'cpm_garage' &&
-        (/garage_grime|dumpster|pallet|crate|barrel|cone|tirestack|mulch|grime|tiremarks|oil|cracks|cardboard|drum_|chainlink|wire_?fence|fence_?net|mesh_?fence/i.test(
+        (/garage_grime|dumpster|pallet|crate|barrel|cone|tirestack|mulch|grime|tiremarks|oil|cracks|cardboard|drum_|chainlink|wire_?fence|fence_?net|mesh_?fence|vegetation|bush|rock/i.test(
           fullName,
         ) ||
           /grime|mulch|tiremarks|oil|cracks|dumpster|cardboard|drum_|chainlink|wire_?fence|fence_?net|netting/i.test(
@@ -2346,6 +2347,17 @@ export function streamCustomDistricts(
     return inst?.isMiddleDoorClosed?.() ?? false;
   };
 
+  const setZoneVisible = (id: WorldZoneId, visible: boolean) => {
+    const inst = activeInstances.get(id);
+    if (inst) {
+      inst.group.visible = visible;
+    }
+    const lod = lodGroups.get(id);
+    if (lod) {
+      lod.visible = visible && !lod.userData.hiddenByFullGlb;
+    }
+  };
+
   const groundAt = (x: number, z: number, hintY?: number): number | null => {
     if (disposed) return null;
     for (const inst of activeInstances.values()) {
@@ -2480,6 +2492,7 @@ export function streamCustomDistricts(
     setCameraMoving,
     setMiddleGarageDoorClosed,
     isMiddleGarageDoorClosed,
+    setZoneVisible,
     withZoneMountedForSnapshot,
     groundAt,
     surfaceAt,

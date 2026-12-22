@@ -324,11 +324,10 @@ test('DistrictSurfaceSampler and DistrictWallSampler route giant full-plot primi
   giantWall.dispose();
 });
 
-test('SPAWN_LOCATIONS exposes exactly 6 connected cities including garage and metropolis', async () => {
+test('SPAWN_LOCATIONS exposes exactly 5 playable cities without garage', async () => {
   const { SPAWN_LOCATIONS } = await import('./spawnCatalog');
-  assert.equal(SPAWN_LOCATIONS.length, 6);
+  assert.equal(SPAWN_LOCATIONS.length, 5);
   const expectedIds = [
-    'garage',
     'nyc',
     'metropolis',
     'ocean-drive',
@@ -337,6 +336,7 @@ test('SPAWN_LOCATIONS exposes exactly 6 connected cities including garage and me
   ];
   const ids = SPAWN_LOCATIONS.map((s) => s.id);
   assert.deepEqual(ids, expectedIds);
+  assert.equal(ids.includes('garage'), false);
   const metroSpawn = SPAWN_LOCATIONS.find((s) => s.id === 'metropolis');
   assert.ok(
     metroSpawn &&
@@ -397,18 +397,40 @@ test('splitGeometryIntoSpatialChunks splits wide city geometry and isChunkVisibl
   assert.equal(isChunkVisibleFromCamera(1100, 0, 260, 0, 0, 500, true), true);
 });
 
-test('WORLD_VANTAGES aligns all 6 city buttons with SPAWN_LOCATIONS and distinct Miami/Portofino spots', async () => {
+test('WORLD_VANTAGES aligns all 5 city buttons with SPAWN_LOCATIONS and excludes garage', async () => {
   const { SPAWN_LOCATIONS, WORLD_VANTAGES } = await import('./spawnCatalog');
+  assert.equal(WORLD_VANTAGES.length, 5);
   assert.deepEqual(
     WORLD_VANTAGES.map((v) => v.id),
     SPAWN_LOCATIONS.map((s) => s.id),
   );
+  assert.equal(WORLD_VANTAGES.some((v) => v.id === 'garage'), false);
   const metro = WORLD_VANTAGES.find((v) => v.id === 'metropolis');
   const miami = WORLD_VANTAGES.find((v) => v.id === 'miami');
   const portofino = WORLD_VANTAGES.find((v) => v.id === 'portofino');
   assert.ok(metro && metro.cityId === 'metropolis' && metro.zoneId === 'metropolis');
   assert.ok(miami && portofino && miami.cityId === 'miami' && portofino.cityId === 'miami');
   assert.ok(Math.hypot(miami.x - portofino.x, miami.z - portofino.z) > 500);
+});
+
+test('garage video dome repeat and left-bay reverse arrival path stay seamless and accurate', async () => {
+  const { computeGarageVideoDomeRepeat } = await import('./garageVideoDome');
+  const { GARAGE_LEFT_BAY_START, sampleGarageArrivalPath } = await import('./buildGarageSurroundings');
+  assert.equal(computeGarageVideoDomeRepeat(568, 1012), 4); // Portrait 9:16 video
+  assert.equal(computeGarageVideoDomeRepeat(1920, 1080), 2); // Landscape 16:9
+  assert.equal(computeGarageVideoDomeRepeat(4096, 1500), 1); // Wide equirectangular
+
+  const start = sampleGarageArrivalPath(0);
+  const mid = sampleGarageArrivalPath(0.5);
+  const end = sampleGarageArrivalPath(1);
+  assert.ok(Math.abs(start.x - GARAGE_LEFT_BAY_START.x) < 0.05);
+  assert.ok(Math.abs(start.z - GARAGE_LEFT_BAY_START.z) < 0.05);
+  assert.equal(start.isReversing, true);
+  assert.equal(mid.isReversing, true);
+  assert.ok(mid.z < start.z - 8, 'Expected car to back out onto open asphalt apron');
+  assert.equal(end.isReversing, false);
+  assert.ok(Math.abs(end.x - -197.8) < 0.05 && Math.abs(end.z - 181.2) < 0.05);
+  assert.ok(Math.abs(end.yaw - -Math.PI * 0.5) < 0.01);
 });
 
 test('detectDefaultGameSettings uses lean GPU defaults on mobile and crisp defaults on desktop', () => {

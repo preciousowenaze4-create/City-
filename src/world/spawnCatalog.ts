@@ -1,4 +1,4 @@
-import { SAVED_GARAGE_CONFIG, type WorldZoneId } from './worldLayout';
+import { type WorldZoneId } from './worldLayout';
 
 export type CityId = 'garage' | 'nyc' | 'metropolis' | 'miami' | 'ocean-drive';
 
@@ -13,7 +13,6 @@ export interface WorldVantageEntry {
 }
 
 export const WORLD_VANTAGES: readonly WorldVantageEntry[] = [
-  { id: 'garage', cityId: 'garage', label: 'Garage', x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 },
   { id: 'nyc', cityId: 'nyc', label: 'Midtown NYC', x: 6.3, z: 50.9, yaw: -2.072 },
   { id: 'metropolis', cityId: 'metropolis', zoneId: 'metropolis', label: 'Metropolis', x: 2060, z: 0, yaw: 0 },
   { id: 'ocean-drive', cityId: 'ocean-drive', label: 'Ocean Drive', x: -18, z: 24, yaw: 0 },
@@ -87,16 +86,16 @@ export interface LevelChallengeSpec {
 export const MODE_CARD_PREVIEWS: Record<GameModeId, ModeCardPreviewSpec> = {
   levels: {
     id: 'levels',
-    previewImage: '/assets/previews/mode_levels.jpg',
-    cityId: 'garage',
+    previewImage: '/assets/previews/spawn_nyc.jpg',
+    cityId: 'nyc',
     previewCam: {
-      x: -162,
-      y: 6.5,
-      z: 92,
-      tx: -182,
-      ty: 4.5,
-      tz: 178,
-      fov: 50,
+      x: 6.3,
+      y: 12,
+      z: 50.9,
+      tx: 182,
+      ty: 128,
+      tz: 105,
+      fov: 58,
     },
   },
   single: {
@@ -130,31 +129,6 @@ export const MODE_CARD_PREVIEWS: Record<GameModeId, ModeCardPreviewSpec> = {
 };
 
 export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
-  {
-    id: 'garage',
-    title: 'Garage',
-    shortTitle: 'GARAGE',
-    subtitle: 'Workshop & Driveway',
-    category: 'both',
-    previewImage: '/assets/previews/spawn_garage.jpg',
-    destination: {
-      kind: 'coords',
-      x: SAVED_GARAGE_CONFIG.spawnOutside.x,
-      z: SAVED_GARAGE_CONFIG.spawnOutside.z,
-      yaw: 0,
-      areaLabel: 'Garage',
-      cityId: 'garage',
-    },
-    previewCam: {
-      x: -172,
-      y: 8.5,
-      z: 96,
-      tx: -181,
-      ty: 4.5,
-      tz: 178,
-      fov: 52,
-    },
-  },
   {
     id: 'nyc',
     title: 'Midtown NYC',
@@ -306,12 +280,11 @@ function makeLevel(
 }
 
 export const LEVEL_CHALLENGES: readonly LevelChallengeSpec[] = [
-  makeLevel(1, 'lv_garage', 'Garage Rollout', 'Pull onto the avenue cleanly', 'garage'),
-  makeLevel(2, 'lv_midtown', '42nd St Cruise', 'Run Midtown toward the tower', 'nyc'),
-  makeLevel(3, 'lv_metropolis', 'Metropolis Loop', 'Cross east into the Metropolis grid', 'metropolis'),
-  makeLevel(4, 'lv_ocean', 'Deco Strip', 'Cruise past the Ocean Drive hotels', 'ocean-drive'),
-  makeLevel(5, 'lv_miami', 'Collins Avenue', 'Line up on South Beach palm lane', 'miami'),
-  makeLevel(6, 'lv_portofino', 'South Pointe', 'Reach the waterfront high-rises', 'portofino'),
+  makeLevel(1, 'lv_midtown', '42nd St Cruise', 'Run Midtown toward the tower', 'nyc'),
+  makeLevel(2, 'lv_metropolis', 'Metropolis Loop', 'Cross east into the Metropolis grid', 'metropolis'),
+  makeLevel(3, 'lv_ocean', 'Deco Strip', 'Cruise past the Ocean Drive hotels', 'ocean-drive'),
+  makeLevel(4, 'lv_miami', 'Collins Avenue', 'Line up on South Beach palm lane', 'miami'),
+  makeLevel(5, 'lv_portofino', 'South Pointe', 'Reach the waterfront high-rises', 'portofino'),
 ];
 
 const COMPLETED_LEVELS_KEY = 'garage_drive_completed_levels_v1';
