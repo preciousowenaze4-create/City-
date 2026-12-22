@@ -1482,18 +1482,22 @@ export function mountModularCharacter(
       set('rightLowerArm', -1.35, -0.35, 0);
       set('head', 0.36, 0, 0);
     } else {
-      // Relaxed standing default arms hanging straight down cleanly beside hips
-      set('leftUpperArm', 0.04, 0, 0.52);
-      set('leftLowerArm', -0.12, 0, 0);
-      set('rightUpperArm', 0.04, 0, -0.52);
-      set('rightLowerArm', -0.12, 0, 0);
+      // Relaxed standing default arms hanging straight down cleanly beside hips (CC frame: -Z drops left, +Z drops right)
+      set('leftUpperArm', 0.02, 0, -0.32);
+      set('leftLowerArm', -0.10, 0, 0);
+      set('rightUpperArm', 0.02, 0, 0.32);
+      set('rightLowerArm', -0.10, 0, 0);
       applyFingerGrip('left', 0.16);
       applyFingerGrip('right', 0.16);
     }
   };
 
   // Sample real kblood/CharacterCreator animation clip JSON
-  const applyCcClipFrame = (clip: ModularAnimationClipData, timeSec: number) => {
+  const applyCcClipFrame = (
+    clip: ModularAnimationClipData,
+    timeSec: number,
+    opts?: { softenWalkFeet?: boolean },
+  ) => {
     const dur = Math.max(0.05, clip.duration || 1);
     const localT = clip.loop ? ((timeSec % dur) + dur) % dur : Math.min(dur, timeSec);
     const fFloat = (localT / dur) * Math.max(1, clip.frames - 1);
@@ -1511,6 +1515,7 @@ export function mountModularCharacter(
       root.position.z = 0;
     }
 
+    const softenFeet = Boolean(opts?.softenWalkFeet);
     for (const [cj, samples] of Object.entries(clip.joints)) {
       const b = canonBones[cj];
       if (!b || !samples || !samples[i0]) continue;
@@ -1520,6 +1525,20 @@ export function mountModularCharacter(
       if (frac > 0.001 && s1 !== s0) {
         _qA.set(s1[0], s1[1], s1[2], s1[3]);
         _qC.slerp(_qA, frac);
+      }
+      if (softenFeet) {
+        // Keep shoes flat & natural during walk/run instead of crumpling toes -48 deg or snapping ankles -40 deg
+        if (cj === 'leftToes' || cj === 'rightToes') {
+          _qC.x = THREE.MathUtils.clamp(_qC.x * 0.25, -0.075, 0.02);
+          _qC.y *= 0.25;
+          _qC.z *= 0.25;
+          _qC.normalize();
+        } else if (cj === 'leftFoot' || cj === 'rightFoot') {
+          _qC.x = THREE.MathUtils.clamp(_qC.x * 0.65, -0.14, 0.13);
+          _qC.y *= 0.45;
+          _qC.z *= 0.45;
+          _qC.normalize();
+        }
       }
       writeCanonicalBoneDelta(b, canonRestLocal[cj], canonRestWorld[cj], _qC);
     }
@@ -1832,19 +1851,21 @@ export function mountModularCharacter(
     const groundSoles = () => {
       root.updateMatrixWorld(true);
       _ikRootInv.copy(root.matrixWorld).invert();
-      let minFootY = Infinity;
-      const bLF = canonBones.leftToes ?? canonBones.leftFoot;
-      const bRF = canonBones.rightToes ?? canonBones.rightFoot;
+      let minAnkleY = Infinity;
+      const bLF = canonBones.leftFoot;
+      const bRF = canonBones.rightFoot;
       if (bLF) {
         bLF.getWorldPosition(_footPosL).applyMatrix4(_ikRootInv);
-        if (_footPosL.y < minFootY) minFootY = _footPosL.y;
+        if (_footPosL.y < minAnkleY) minAnkleY = _footPosL.y;
       }
       if (bRF) {
         bRF.getWorldPosition(_footPosR).applyMatrix4(_ikRootInv);
-        if (_footPosR.y < minFootY) minFootY = _footPosR.y;
+        if (_footPosR.y < minAnkleY) minAnkleY = _footPosR.y;
       }
-      if (Number.isFinite(minFootY)) {
-        root.position.y += 0.014 - minFootY;
+      if (Number.isFinite(minAnkleY)) {
+        // Anchor steady height from ankles (ignoring bent toes) so shoes stay firmly planted on the road
+        const soleBelowAnkle = 0.072;
+        root.position.y += soleBelowAnkle - minAnkleY;
       }
       root.updateMatrixWorld(true);
     };
@@ -1856,8 +1877,8 @@ export function mountModularCharacter(
       if (locoClips.idle) {
         applyCcClipFrame(locoClips.idle, elapsed * 0.4);
       } else {
-        setCanonDelta('leftUpperArm', 0.04, 0, 0.52);
-        setCanonDelta('rightUpperArm', 0.04, 0, -0.52);
+        setCanonDelta('leftUpperArm', 0.02, 0, -0.32);
+        setCanonDelta('rightUpperArm', 0.02, 0, 0.32);
       }
 
       if (doorPhase === 'step_in' || doorPhase === 'step_out') {
@@ -1889,8 +1910,11 @@ export function mountModularCharacter(
           _ikRootInv.copy(root.matrixWorld).invert();
           _doorHandleLocal.copy(doorHandleWorld).applyMatrix4(_ikRootInv);
           const hipsY = measureHipsHeight();
-          _doorHandleLocal.y = clamp(_doorHandleLocal.y, hipsY - 0.12, hipsY + 0.54);
-          _doorPoleLocal.set(sideSign * 0.44, hipsY + 0.08, -0.12);
+          // Clamp strictly in front of chest so the arm never twists backward behind the back/hip
+          _doorHandleLocal.x = clamp(_doorHandleLocal.x, -0.44, 0.44);
+          _doorHandleLocal.y = clamp(_doorHandleLocal.y, hipsY - 0.04, hipsY + 0.50);
+          _doorHandleLocal.z = clamp(_doorHandleLocal.z, 0.24, 0.62);
+          _doorPoleLocal.set(sideSign * 0.42, hipsY - 0.10, 0.08);
           const sh = doorSide === 'left' ? canonBones.leftUpperArm : canonBones.rightUpperArm;
           if (sh) {
             sh.getWorldPosition(_ikS).applyMatrix4(_ikRootInv);
@@ -1926,7 +1950,10 @@ export function mountModularCharacter(
         _ikRootInv.copy(root.matrixWorld).invert();
         _doorHandleLocal.copy(doorHandleWorld).applyMatrix4(_ikRootInv);
         const hipsY = measureHipsHeight();
-        _doorHandleLocal.y = clamp(_doorHandleLocal.y, hipsY - 0.12, hipsY + 0.56);
+        // Clamp strictly in front of chest so hand grips handle pin naturally without elbow flip
+        _doorHandleLocal.x = clamp(_doorHandleLocal.x, -0.44, 0.44);
+        _doorHandleLocal.y = clamp(_doorHandleLocal.y, hipsY - 0.04, hipsY + 0.52);
+        _doorHandleLocal.z = clamp(_doorHandleLocal.z, 0.24, 0.62);
         // Pull wrist back ~0.072m toward shoulder so PALM & curled fingers grip the handle pin cleanly!
         const sh = doorSide === 'left' ? canonBones.leftUpperArm : canonBones.rightUpperArm;
         if (sh) {
@@ -1941,7 +1968,7 @@ export function mountModularCharacter(
         } else {
           _doorWristTarget.copy(_doorHandleLocal);
         }
-        _doorPoleLocal.set(sideSign * 0.44, hipsY + 0.08, -0.14);
+        _doorPoleLocal.set(sideSign * 0.42, hipsY - 0.10, 0.08);
         solveTwoBoneArmIK(doorSide, _doorWristTarget, _doorPoleLocal);
         const gripStrength = clamp(0.32 + holdWeight * 0.64, 0.25, 0.96);
         applyFingerGrip(doorSide, gripStrength);
@@ -1969,10 +1996,10 @@ export function mountModularCharacter(
       setCanonDelta('spine', breath * 0.012, Math.sin(elapsed * 0.55) * 0.015, 0);
       setCanonDelta('chest', breath * 0.015, 0, 0);
       setCanonDelta('head', Math.sin(elapsed * 0.5) * 0.02, Math.sin(elapsed * 0.35) * 0.06, 0);
-      setCanonDelta('leftUpperArm', 0.04, 0, 0.52);
-      setCanonDelta('leftLowerArm', -0.12, 0, 0);
-      setCanonDelta('rightUpperArm', 0.04, 0, -0.52);
-      setCanonDelta('rightLowerArm', -0.12, 0, 0);
+      setCanonDelta('leftUpperArm', 0.02, 0, -0.32);
+      setCanonDelta('leftLowerArm', -0.10, 0, 0);
+      setCanonDelta('rightUpperArm', 0.02, 0, 0.32);
+      setCanonDelta('rightLowerArm', -0.10, 0, 0);
       groundSoles();
       return { stepStrike: false };
     }
@@ -1981,7 +2008,7 @@ export function mountModularCharacter(
     const amp = THREE.MathUtils.clamp(speed01, 0.30, 1.0);
     const clip = isRun ? locoClips.run : locoClips.walk;
     if (clip) {
-      // Real kblood/CharacterCreator motion-captured human walk/run cycle!
+      // Real kblood/CharacterCreator motion-captured human walk/run cycle with flat, natural shoe soles!
       const speedMul = isRun ? 0.85 + amp * 0.45 : 0.72 + amp * 0.52;
       const playT = elapsed * speedMul;
       const dur = Math.max(0.15, clip.duration || 1);
@@ -1990,7 +2017,7 @@ export function mountModularCharacter(
         prevWalkHalfCycle = halfStep;
         stepStrike = true;
       }
-      applyCcClipFrame(clip, playT);
+      applyCcClipFrame(clip, playT, { softenWalkFeet: true });
       // Lock stance sole cleanly to ground so feet never sink or float
       groundSoles();
       return { stepStrike };
@@ -2014,10 +2041,10 @@ export function mountModularCharacter(
     setCanonDelta('leftLowerLeg', Math.max(0, c) * kneeMax, 0, 0);
     setCanonDelta('rightUpperLeg', rThigh, 0, 0);
     setCanonDelta('rightLowerLeg', Math.max(0, -c) * kneeMax, 0, 0);
-    setCanonDelta('leftUpperArm', rThigh * 0.72, 0, 0.50);
-    setCanonDelta('leftLowerArm', isRun ? -1.0 : -0.14, 0, 0);
-    setCanonDelta('rightUpperArm', lThigh * 0.72, 0, -0.50);
-    setCanonDelta('rightLowerArm', isRun ? -1.0 : -0.14, 0, 0);
+    setCanonDelta('leftUpperArm', rThigh * 0.72, 0, -0.32);
+    setCanonDelta('leftLowerArm', isRun ? -1.0 : -0.12, 0, 0);
+    setCanonDelta('rightUpperArm', lThigh * 0.72, 0, 0.32);
+    setCanonDelta('rightLowerArm', isRun ? -1.0 : -0.12, 0, 0);
     groundSoles();
     return { stepStrike };
   };
@@ -2054,7 +2081,8 @@ export function mountModularCharacter(
 
       const anim = MODULAR_ANIMS.find((a) => a.id === currentConfig.animId) ?? MODULAR_ANIMS[0];
       if (anim.kind === 'cc' && activeClipData) {
-        applyCcClipFrame(activeClipData, activeAnimTime);
+        const isLoco = anim.clipName === 'walk' || anim.clipName === 'run';
+        applyCcClipFrame(activeClipData, activeAnimTime, isLoco ? { softenWalkFeet: true } : undefined);
       } else {
         applyProceduralPose(anim.clipName, elapsed);
       }

@@ -2938,15 +2938,13 @@ export async function createOpenWorldActors(options: {
     const camMode = ((touch.driveCameraIdx % 3) + 3) % 3;
     const showSeatedDriver =
       playerMode === 'driving' ||
-      (playerMode === 'exiting_driver' && doorAnimT < 0.15) ||
-      (playerMode === 'entering_driver' && doorAnimT > 0.85);
+      (playerMode === 'entering_driver' && doorAnimT > 0.90);
     const hideDriverForCockpit = camMode === 2 && playerMode === 'driving' && !carState.isFlipped;
     activeVehicle?.setDriverVisible?.(showSeatedDriver && !hideDriverForCockpit);
 
     const showSeatedPassenger =
       playerMode === 'passenger' ||
-      (playerMode === 'exiting_passenger' && doorAnimT < 0.15) ||
-      (playerMode === 'entering_passenger' && doorAnimT > 0.85);
+      (playerMode === 'entering_passenger' && doorAnimT > 0.90);
     const hidePassForCockpit = camMode === 2 && playerMode === 'passenger' && !carState.isFlipped;
     activeVehicle?.setPassengerVisible?.(showSeatedPassenger && !hidePassForCockpit);
 
@@ -3390,9 +3388,34 @@ export async function createOpenWorldActors(options: {
       }
 
       const liveHandle = activeVehicle?.getDoorHandleWorld?.(doorAnimSide, _doorHandleWorldTmp) ?? null;
+      if (liveHandle && ((isExiting && doorAnimT >= 0.62) || (!isExiting && doorAnimT < 0.60))) {
+        // Stand within natural arm's reach (~0.52m outside handle, slightly rearward so door swings in front)
+        const outSign = doorAnimSide === 'left' ? -1 : 1;
+        const sideNx = Math.cos(carState.yaw) * outSign;
+        const sideNz = -Math.sin(carState.yaw) * outSign;
+        const rearX = Math.sin(carState.yaw);
+        const rearZ = Math.cos(carState.yaw);
+        const reachDist = isExiting ? 0.56 : 0.50;
+        const targetX = liveHandle.x + sideNx * reachDist + rearX * 0.22;
+        const targetZ = liveHandle.z + sideNz * reachDist + rearZ * 0.22;
+        const carHalfLen = clamp((activeWheelbase || 2.79) * 0.76, 1.95, 2.70);
+        const carHalfWid = clamp((activeTrackWidth || 1.52) * 0.58, 0.88, 1.12);
+        const [safeX, safeZ] = resolveCircleVsCarObb(targetX, targetZ, 0.34, {
+          x: carState.x,
+          z: carState.z,
+          yaw: carState.yaw,
+          halfWidth: carHalfWid,
+          halfLength: carHalfLen,
+        });
+        const blend = 1 - Math.exp(-10 * safeDt);
+        footState.x = THREE.MathUtils.lerp(footState.x, safeX, blend);
+        footState.z = THREE.MathUtils.lerp(footState.z, safeZ, blend);
+        footState.y = groundAtSafe(footState.x, footState.z, carState.y);
+        footGroup.position.set(footState.x, footState.y, footState.z);
+      }
       if (liveHandle) {
         const targetYaw = Math.atan2(-(liveHandle.x - footState.x), -(liveHandle.z - footState.z));
-        footState.yaw += angleDelta(footState.yaw, targetYaw) * (1 - Math.exp(-8 * safeDt));
+        footState.yaw += angleDelta(footState.yaw, targetYaw) * (1 - Math.exp(-10 * safeDt));
       }
       footGroup.rotation.set(0, footState.yaw, 0);
       footGroup.updateMatrixWorld(true);
