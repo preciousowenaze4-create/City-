@@ -174,12 +174,12 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   other: {
     pedestrianDensity: 50,
     trafficCarDensity: 70,
-    soundVolume: 80,
-    ambienceVolume: 70,
-    carVolume: 70,
+    soundVolume: 90,
+    ambienceVolume: 75,
+    carVolume: 88,
     uiVolume: 80,
-    sfxVolume: 80,
-    tiresVolume: 80,
+    sfxVolume: 92,
+    tiresVolume: 90,
     musicVolume: 70,
     ignoreFriendRequest: false,
     ignoreRacingRequest: false,
@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 5;
+const SETTINGS_SCHEMA_VERSION = 6;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -362,6 +362,13 @@ export function getGameSettings(): GameSettings {
         merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 78);
         merged.graphics.ambientOcclusion = true;
         merged.graphics.antiAliasing = true;
+      }
+      if (prevVersion < 6) {
+        merged.other.soundVolume = Math.max(merged.other.soundVolume, 90);
+        merged.other.carVolume = Math.max(merged.other.carVolume, 88);
+        merged.other.sfxVolume = Math.max(merged.other.sfxVolume, 92);
+        merged.other.tiresVolume = Math.max(merged.other.tiresVolume, 90);
+        merged.other.ambienceVolume = Math.max(merged.other.ambienceVolume, 75);
       }
       merged.graphics.bloom = false;
       merged.graphics.vignette = false;

@@ -38,6 +38,7 @@ import { createModularSeatedDriverMount } from './modularWorldDriver';
 import { loadSavedModularConfig } from './modularCatalog';
 import { loadModularBaseBundle } from './modularCharacterLoader';
 import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
+import { computeDoorHandleLocalPoint } from './knockableRoadProps';
 
 export interface ExhaustPipeTip {
   x: number;
@@ -317,6 +318,8 @@ export interface PlayerVehicleInstance {
     eye: THREE.Vector3;
     lookAt: THREE.Vector3;
   };
+  getDoorHandleWorld?: (side: 'left' | 'right', out?: THREE.Vector3) => THREE.Vector3;
+  getDoorOpenFrac?: (side: 'left' | 'right') => number;
   dispose: () => void;
 }
 
@@ -5350,9 +5353,9 @@ export async function createPlayerVehicleInstance(
       const halfW = Math.max(0.95 * sLoc, trackWidth * 0.62);
       const minZ = driverBoxMin ? driverBoxMin.z : -2.2 * sLoc;
       const maxZ = driverBoxMax ? driverBoxMax.z : 2.2 * sLoc;
-      const doorZ = driverSeatSpec ? driverSeatSpec.hipPos.z - 0.1 * sLoc : 0;
+      const doorZ = driverSeatSpec ? driverSeatSpec.hipPos.z + 0.28 * sLoc : 0.28;
       const isRhd = driverSeatSpec?.isRhd ?? false;
-      const driverSideX = (isRhd ? 1 : -1) * (halfW + 0.55);
+      const driverSideX = (isRhd ? 1 : -1) * (halfW + 0.96);
       const passSideX = -driverSideX;
       return {
         driverDoor: new THREE.Vector3(driverSideX, 0, doorZ),
@@ -5378,6 +5381,24 @@ export async function createPlayerVehicleInstance(
         lookAt: new THREE.Vector3(seatX * 0.72, eyeY - 0.18, eyeZ - 14),
       };
     },
+    getDoorHandleWorld: (side: 'left' | 'right', out?: THREE.Vector3) => {
+      const sLoc = VEHICLE_WORLD_SCALE;
+      const halfW = Math.max(0.92 * sLoc, trackWidth * 0.62);
+      const doorZ = driverSeatSpec ? driverSeatSpec.hipPos.z + 0.12 * sLoc : 0.12;
+      const openFrac = side === 'left' ? doorLeftCurrent : doorRightCurrent;
+      const local = computeDoorHandleLocalPoint({
+        side,
+        halfWidth: halfW,
+        hipZLocal: doorZ,
+        openFrac,
+        handleHeightY: 1.0,
+      });
+      root.updateMatrixWorld(true);
+      const target = out ?? new THREE.Vector3();
+      return target.set(local.x, local.y, local.z).applyMatrix4(root.matrixWorld);
+    },
+    getDoorOpenFrac: (side: 'left' | 'right') =>
+      side === 'left' ? doorLeftCurrent : doorRightCurrent,
     updateAnimation: (dt: number) => {
       mixer.update(dt);
       const safeDt = Math.min(Math.max(dt, 0), 0.05);

@@ -511,7 +511,8 @@ export interface ModularCharacterHandle {
     elapsed: number,
     doorSide?: 'left' | 'right',
     pullProgress?: number,
-  ) => void;
+    doorHandleWorld?: THREE.Vector3 | null,
+  ) => { stepStrike: boolean };
   clearExternalPose: () => void;
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
@@ -610,6 +611,75 @@ export function mountModularCharacter(
     for (const o of chain) wq.multiply(o.quaternion);
     canonRestWorld[cj] = wq.normalize();
   }
+
+  // Discover all finger/thumb joints under hand_l and hand_r for live door-handle & steering grip curl
+  interface FingerJointRec {
+    bone: THREE.Object3D;
+    restLocal: THREE.Quaternion;
+    restWorld: THREE.Quaternion;
+    isThumb: boolean;
+    curlRadMax: number;
+  }
+  const leftFingerJoints: FingerJointRec[] = [];
+  const rightFingerJoints: FingerJointRec[] = [];
+  const collectHandFingers = (handBoneName: string, out: FingerJointRec[]) => {
+    const hand = byName.get(handBoneName);
+    if (!hand) return;
+    const walkFinger = (obj: THREE.Object3D, depth: number) => {
+      if (obj !== hand) {
+        const nm = obj.name.toLowerCase();
+        const isFinger = /thumb|index|middle|ring|pinky|f_/.test(nm) || obj.type === 'Bone';
+        if (isFinger) {
+          const chain: THREE.Object3D[] = [];
+          for (let o: THREE.Object3D | null = obj; o && o !== root; o = o.parent) chain.unshift(o);
+          const wq = new THREE.Quaternion();
+          for (const o of chain) wq.multiply(o.quaternion);
+          const isThumb = /thumb/.test(nm);
+          out.push({
+            bone: obj,
+            restLocal: obj.quaternion.clone(),
+            restWorld: wq.normalize(),
+            isThumb,
+            curlRadMax: isThumb ? (depth === 1 ? 0.52 : 0.65) : depth === 1 ? 0.92 : 1.05,
+          });
+        }
+      }
+      for (let i = 0; i < obj.children.length; i++) {
+        walkFinger(obj.children[i], obj === hand ? 1 : depth + 1);
+      }
+    };
+    walkFinger(hand, 0);
+  };
+  collectHandFingers('hand_l', leftFingerJoints);
+  collectHandFingers('hand_r', rightFingerJoints);
+
+  const resetFingersToRest = () => {
+    for (let i = 0; i < leftFingerJoints.length; i++) {
+      leftFingerJoints[i].bone.quaternion.copy(leftFingerJoints[i].restLocal);
+    }
+    for (let i = 0; i < rightFingerJoints.length; i++) {
+      rightFingerJoints[i].bone.quaternion.copy(rightFingerJoints[i].restLocal);
+    }
+  };
+
+  const applyFingerGrip = (side: 'left' | 'right', curl01: number) => {
+    const list = side === 'left' ? leftFingerJoints : rightFingerJoints;
+    const c = clamp(curl01, 0, 1);
+    const sideSign = side === 'left' ? 1 : -1;
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      if (c <= 0.001) {
+        f.bone.quaternion.copy(f.restLocal);
+        continue;
+      }
+      const ang = f.curlRadMax * c;
+      // Canonical root-aligned curl: left fingers curl inward (-Z roll) toward palm; thumbs oppose forward/inward
+      const qDelta = f.isThumb
+        ? qFromEulerXYZ(-ang * 0.65, -sideSign * ang * 0.45, -sideSign * ang * 0.55)
+        : qFromEulerXYZ(ang * 0.36, 0, -sideSign * ang);
+      writeCanonicalBoneDelta(f.bone, f.restLocal, f.restWorld, qDelta);
+    }
+  };
 
   // Accessory mount groups attached straight to bone objects (re-aligned on morph change!)
   // NOTE: Bones themselves may carry Blender bone roll — mount wrapper resets rotation to root-aligned rest!
@@ -1385,11 +1455,13 @@ export function mountModularCharacter(
       set('rightLowerArm', -1.35, -0.35, 0);
       set('head', 0.36, 0, 0);
     } else {
-      // Relaxed standing default arms
-      set('leftUpperArm', 0.04, 0, 0.52);
-      set('leftLowerArm', -0.22, 0, 0);
-      set('rightUpperArm', 0.04, 0, -0.52);
-      set('rightLowerArm', -0.22, 0, 0);
+      // Relaxed standing default arms hanging straight down cleanly beside hips
+      set('leftUpperArm', 0.03, 0, -0.32);
+      set('leftLowerArm', -0.09, 0, 0);
+      set('rightUpperArm', 0.03, 0, 0.32);
+      set('rightLowerArm', -0.09, 0, 0);
+      applyFingerGrip('left', 0.16);
+      applyFingerGrip('right', 0.16);
     }
   };
 
@@ -1644,6 +1716,8 @@ export function mountModularCharacter(
     // Elbows point slightly outward & downward (never inward through chest or upward through roof)
     solveTwoBoneArmIK('left', targetL, new THREE.Vector3(0.46, hipsY + 0.10, 0.18));
     solveTwoBoneArmIK('right', targetR, new THREE.Vector3(-0.46, hipsY + 0.10, 0.18));
+    applyFingerGrip('left', 0.72);
+    applyFingerGrip('right', 0.72);
     root.updateMatrixWorld(true);
   };
 
@@ -1669,98 +1743,164 @@ export function mountModularCharacter(
     root.updateMatrixWorld(true);
   };
 
+  const _doorHandleLocal = new THREE.Vector3();
+  const _doorPoleLocal = new THREE.Vector3();
+  let prevWalkHalfCycle = 0;
+
   const applyLocomotionPose = (
     mode: 'idle' | 'walk' | 'run' | 'door_pull',
     speed01: number,
     elapsed: number,
     doorSide: 'left' | 'right' = 'left',
     pullProgress = 0.5,
-  ) => {
+    doorHandleWorld?: THREE.Vector3 | null,
+  ): { stepStrike: boolean } => {
     externalPoseActive = true;
     resetCanonBonesToRest();
+    resetFingersToRest();
     root.position.set(0, 0, 0);
     const breath = Math.sin(elapsed * 2.0);
+    let stepStrike = false;
 
     if (mode === 'door_pull') {
       const p = THREE.MathUtils.clamp(pullProgress, 0, 1);
-      const reach = Math.sin(p * Math.PI);
+      const reach = Math.sin(Math.min(1, p * 1.15) * Math.PI);
       const sideSign = doorSide === 'left' ? 1 : -1;
       setCanonDelta('spine', 0.10 * reach, -0.22 * sideSign * reach, 0);
       setCanonDelta('chest', 0.08 * reach, -0.18 * sideSign * reach, 0);
-      setCanonDelta('head', 0.05 * reach, -0.15 * sideSign * reach, 0);
-      // Slight balanced stance stepping into/out of doorway
-      const stride = Math.sin(p * Math.PI * 1.4) * 0.28;
-      setCanonDelta('leftUpperLeg', -stride, -0.04, 0.02);
-      setCanonDelta('leftLowerLeg', Math.max(0.06, stride * 0.8), 0, 0);
-      setCanonDelta('rightUpperLeg', stride, 0.04, -0.02);
-      setCanonDelta('rightLowerLeg', Math.max(0.06, -stride * 0.8), 0, 0);
-      // Reaching arm pulls the door handle outward cleanly
+      setCanonDelta('head', 0.04 * reach, -0.16 * sideSign * reach, 0);
+
+      // Straight balanced planting stance stepping smoothly near doorway
+      const stride = Math.sin(p * Math.PI * 1.35) * 0.24;
+      setCanonDelta('leftUpperLeg', -stride, -0.02, -0.015);
+      setCanonDelta('leftLowerLeg', Math.max(0.02, stride * 0.45), 0, 0);
+      setCanonDelta('rightUpperLeg', stride, 0.02, 0.015);
+      setCanonDelta('rightLowerLeg', Math.max(0.02, -stride * 0.45), 0, 0);
+
+      // Off-arm relaxed down cleanly beside the hip
       if (doorSide === 'left') {
-        setCanonDelta('leftUpperArm', -0.95 * reach, -0.25 * reach, 0.45 * reach + 0.15);
-        setCanonDelta('leftLowerArm', -0.35 - 0.55 * p, 0, 0);
-        setCanonDelta('rightUpperArm', 0.08, 0, -0.45);
-        setCanonDelta('rightLowerArm', -0.25, 0, 0);
+        setCanonDelta('rightUpperArm', 0.06, 0, 0.34);
+        setCanonDelta('rightLowerArm', -0.12, 0, 0);
+        applyFingerGrip('right', 0.18);
       } else {
-        setCanonDelta('rightUpperArm', -0.95 * reach, 0.25 * reach, -0.45 * reach - 0.15);
-        setCanonDelta('rightLowerArm', -0.35 - 0.55 * p, 0, 0);
-        setCanonDelta('leftUpperArm', 0.08, 0, 0.45);
-        setCanonDelta('leftLowerArm', -0.25, 0, 0);
+        setCanonDelta('leftUpperArm', 0.06, 0, -0.34);
+        setCanonDelta('leftLowerArm', -0.12, 0, 0);
+        applyFingerGrip('left', 0.18);
+      }
+
+      root.updateMatrixWorld(true);
+      if (doorHandleWorld) {
+        _ikRootInv.copy(root.matrixWorld).invert();
+        _doorHandleLocal.copy(doorHandleWorld).applyMatrix4(_ikRootInv);
+        // Clamp target within realistic human reach around the shoulder so IK stays clean
+        const hipsY = measureHipsHeight();
+        _doorHandleLocal.y = clamp(_doorHandleLocal.y, hipsY - 0.18, hipsY + 0.58);
+        _doorPoleLocal.set(sideSign * 0.42, hipsY + 0.12, -0.18);
+        solveTwoBoneArmIK(doorSide, _doorHandleLocal, _doorPoleLocal);
+        const gripStrength = clamp(0.28 + reach * 0.72, 0.25, 0.98);
+        applyFingerGrip(doorSide, gripStrength);
+      } else {
+        // Fallback handle reach if no world point was supplied
+        const gripArm = doorSide === 'left' ? 'leftUpperArm' : 'rightUpperArm';
+        const gripFore = doorSide === 'left' ? 'leftLowerArm' : 'rightLowerArm';
+        setCanonDelta(gripArm, -0.92 * reach, -0.22 * sideSign * reach, -0.24 * sideSign);
+        setCanonDelta(gripFore, -0.45 * reach - 0.25, 0, 0);
+        applyFingerGrip(doorSide, clamp(reach * 0.95, 0.2, 0.95));
+      }
+
+      root.updateMatrixWorld(true);
+      _ikRootInv.copy(root.matrixWorld).invert();
+      let minFootY = Infinity;
+      const bLF = canonBones.leftToes ?? canonBones.leftFoot;
+      const bRF = canonBones.rightToes ?? canonBones.rightFoot;
+      if (bLF) {
+        bLF.getWorldPosition(_footPosL).applyMatrix4(_ikRootInv);
+        if (_footPosL.y < minFootY) minFootY = _footPosL.y;
+      }
+      if (bRF) {
+        bRF.getWorldPosition(_footPosR).applyMatrix4(_ikRootInv);
+        if (_footPosR.y < minFootY) minFootY = _footPosR.y;
+      }
+      if (Number.isFinite(minFootY)) {
+        root.position.y += 0.014 - minFootY;
       }
       root.updateMatrixWorld(true);
-      return;
+      return { stepStrike: false };
     }
 
     if (mode === 'idle' || speed01 < 0.04) {
-      setCanonDelta('leftUpperLeg', -0.02, -0.04, 0.02);
-      setCanonDelta('leftLowerLeg', 0.04, 0, 0);
-      setCanonDelta('rightUpperLeg', 0.02, 0.04, -0.02);
-      setCanonDelta('rightLowerLeg', 0.04, 0, 0);
-      setCanonDelta('spine', breath * 0.015, Math.sin(elapsed * 0.7) * 0.02, 0);
-      setCanonDelta('chest', breath * 0.02, 0, 0);
-      setCanonDelta('head', Math.sin(elapsed * 0.6) * 0.025, Math.sin(elapsed * 0.45) * 0.08, 0);
-      setCanonDelta('leftUpperArm', 0.05, 0, 0.36);
-      setCanonDelta('leftLowerArm', -0.22, 0, 0);
-      setCanonDelta('rightUpperArm', 0.05, 0, -0.36);
-      setCanonDelta('rightLowerArm', -0.22, 0, 0);
+      prevWalkHalfCycle = 0;
+      // Straight natural standing posture: straight knees, level hips, arms relaxed down by body
+      setCanonDelta('hips', 0, 0, 0);
+      setCanonDelta('leftUpperLeg', 0, -0.02, -0.015);
+      setCanonDelta('leftLowerLeg', 0.015, 0, 0);
+      setCanonDelta('leftFoot', 0, 0, 0);
+      setCanonDelta('rightUpperLeg', 0, 0.02, 0.015);
+      setCanonDelta('rightLowerLeg', 0.015, 0, 0);
+      setCanonDelta('rightFoot', 0, 0, 0);
+      setCanonDelta('spine', breath * 0.012, Math.sin(elapsed * 0.55) * 0.015, 0);
+      setCanonDelta('chest', breath * 0.015, 0, 0);
+      setCanonDelta('head', Math.sin(elapsed * 0.5) * 0.02, Math.sin(elapsed * 0.35) * 0.06, 0);
+      setCanonDelta('leftUpperArm', 0.03, 0, -0.32);
+      setCanonDelta('leftLowerArm', -0.09, 0, 0);
+      setCanonDelta('rightUpperArm', 0.03, 0, 0.32);
+      setCanonDelta('rightLowerArm', -0.09, 0, 0);
+      applyFingerGrip('left', 0.16);
+      applyFingerGrip('right', 0.16);
     } else {
       const isRun = mode === 'run';
       const amp = THREE.MathUtils.clamp(speed01, 0.25, 1.0);
-      const freq = isRun ? 10.6 : 6.4;
+      const freq = isRun ? 10.2 : 6.0;
       const phase = elapsed * freq;
+      const halfCycle = Math.floor(phase / Math.PI);
+      if (halfCycle !== prevWalkHalfCycle) {
+        prevWalkHalfCycle = halfCycle;
+        stepStrike = true;
+      }
+
       const s = Math.sin(phase);
       const c = Math.cos(phase);
 
-      // Hip yaw twist + subtle roll + natural double-frequency vertical stride bob
-      const hipPitch = isRun ? 0.14 * amp : 0.04 * amp;
-      setCanonDelta('hips', hipPitch, s * (isRun ? 0.14 : 0.08) * amp, c * 0.03 * amp);
-      setCanonDelta('spine', hipPitch * 0.5, -s * (isRun ? 0.16 : 0.09) * amp, -c * 0.02 * amp);
-      setCanonDelta('chest', hipPitch * 0.3 + breath * 0.01, -s * 0.08 * amp, 0);
-      setCanonDelta('head', -hipPitch * 0.8, s * 0.06 * amp, 0);
+      // Upright pelvis with gentle weight-shift sway & natural double-step vertical settle
+      const hipPitch = isRun ? 0.10 * amp : 0.02 * amp;
+      setCanonDelta('hips', hipPitch, s * (isRun ? 0.10 : 0.055) * amp, c * 0.022 * amp);
+      setCanonDelta('spine', hipPitch * 0.4, -s * (isRun ? 0.12 : 0.065) * amp, -c * 0.015 * amp);
+      setCanonDelta('chest', hipPitch * 0.25 + breath * 0.01, -s * 0.055 * amp, 0);
+      setCanonDelta('head', -hipPitch * 0.65, s * 0.045 * amp, 0);
 
-      // Realistic human legs: thigh swings forward/back, knee bends only backward during swing/push-off
-      const legSwing = (isRun ? 0.82 : 0.50) * amp;
-      const kneeMax = (isRun ? 1.18 : 0.62) * amp;
+      // Straight normal walking legs:
+      // - Stance leg stays near-straight (0.02-0.06 rad knee) as body passes cleanly over planted foot
+      // - Swing leg bends knee ONLY when advancing forward (sin < 0 = swinging leg forward)
+      // - Negative X thigh rotation swings thigh FORWARD (+Z) in canonical space
+      const legSwing = (isRun ? 0.72 : 0.42) * amp;
+      const swingKneeMax = (isRun ? 1.05 : 0.56) * amp;
       const lThigh = -s * legSwing;
       const rThigh = s * legSwing;
-      const lKnee = Math.max(0.05, (s < 0 ? -s * 0.35 : c * 0.95 + 0.22) * kneeMax);
-      const rKnee = Math.max(0.05, (s > 0 ? s * 0.35 : -c * 0.95 + 0.22) * kneeMax);
-      setCanonDelta('leftUpperLeg', lThigh, -0.02, 0.015);
-      setCanonDelta('leftLowerLeg', lKnee, 0, 0);
-      setCanonDelta('leftFoot', -lThigh * 0.25 - lKnee * 0.38, 0, 0);
-      setCanonDelta('rightUpperLeg', rThigh, 0.02, -0.015);
-      setCanonDelta('rightLowerLeg', rKnee, 0, 0);
-      setCanonDelta('rightFoot', -rThigh * 0.25 - rKnee * 0.38, 0, 0);
+      const lSwingPhase = Math.max(0, c);
+      const rSwingPhase = Math.max(0, -c);
+      const lKnee = 0.025 + lSwingPhase * swingKneeMax;
+      const rKnee = 0.025 + rSwingPhase * swingKneeMax;
 
-      // Counter-swinging arms with natural elbow flex
-      const armSwing = (isRun ? 0.78 : 0.42) * amp;
-      const baseElbow = isRun ? -1.35 : -0.35;
-      setCanonDelta('leftUpperArm', rThigh * (armSwing / legSwing), 0, 0.24);
-      setCanonDelta('leftLowerArm', baseElbow - Math.max(0, -rThigh) * 0.35, 0, 0);
-      setCanonDelta('rightUpperArm', lThigh * (armSwing / legSwing), 0, -0.24);
-      setCanonDelta('rightLowerArm', baseElbow - Math.max(0, -lThigh) * 0.35, 0, 0);
+      setCanonDelta('leftUpperLeg', lThigh, -0.015, -0.015);
+      setCanonDelta('leftLowerLeg', lKnee, 0, 0);
+      setCanonDelta('leftFoot', -lThigh * 0.35 - lKnee * 0.45, 0, 0);
+
+      setCanonDelta('rightUpperLeg', rThigh, 0.015, 0.015);
+      setCanonDelta('rightLowerLeg', rKnee, 0, 0);
+      setCanonDelta('rightFoot', -rThigh * 0.35 - rKnee * 0.45, 0, 0);
+
+      // Natural relaxed arms hanging down along hips & swinging opposite legs
+      const armSwing = (isRun ? 0.68 : 0.34) * amp;
+      const baseElbow = isRun ? -1.18 : -0.14;
+      setCanonDelta('leftUpperArm', rThigh * (armSwing / legSwing), 0, -0.30);
+      setCanonDelta('leftLowerArm', baseElbow - Math.max(0, -rThigh) * 0.25, 0, 0);
+      setCanonDelta('rightUpperArm', lThigh * (armSwing / legSwing), 0, 0.30);
+      setCanonDelta('rightLowerArm', baseElbow - Math.max(0, -lThigh) * 0.25, 0, 0);
+      applyFingerGrip('left', isRun ? 0.48 : 0.18);
+      applyFingerGrip('right', isRun ? 0.48 : 0.18);
     }
 
-    // Ground the lowest foot/ball firmly at local y = 0 so feet walk RIGHT ON the ground!
+    // Ground the stance sole cleanly at y = 0 without over-bouncing hips
     root.updateMatrixWorld(true);
     _ikRootInv.copy(root.matrixWorld).invert();
     let minFootY = Infinity;
@@ -1775,9 +1915,10 @@ export function mountModularCharacter(
       if (_footPosR.y < minFootY) minFootY = _footPosR.y;
     }
     if (Number.isFinite(minFootY)) {
-      root.position.y += 0.022 - minFootY;
+      root.position.y += 0.014 - minFootY;
     }
     root.updateMatrixWorld(true);
+    return { stepStrike };
   };
 
   // Start initial build

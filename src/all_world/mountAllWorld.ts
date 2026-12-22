@@ -16,6 +16,10 @@ import {
 } from '../world/worldLayout';
 import { carAudioEngine } from '../world/carAudioEngine';
 import {
+  createKnockableRoadProps,
+  generatePropsAlongRoadPolylines,
+} from '../world/knockableRoadProps';
+import {
   WORLD_VANTAGES,
   type CityId,
   type WorldVantageEntry,
@@ -52,11 +56,12 @@ export type AllWorldSurfaceTag = 'road' | 'sidewalk' | 'grass' | 'gravel' | 'wat
 
 export interface KnockedPropHit {
   type: string;
-  kind: 'pole' | 'bollard' | 'hydrant';
+  kind: 'pole' | 'bollard' | 'hydrant' | 'cone' | 'barrier';
   hitX: number;
   hitY: number;
   hitZ: number;
   dragRatio: number;
+  isMetallic?: boolean;
 }
 
 export interface AllWorldHandle {
@@ -813,7 +818,36 @@ export async function mountAllWorld(options: {
       return [cx, cz];
     };
 
+    const odPolylines: Array<{ points: ReadonlyArray<readonly [number, number]>; halfWidth: number; isHighway?: boolean }> = [];
+    const odRoads = (oceanDrive.roads || []) as Array<Array<[number, number]>>;
+    for (let i = 0; i < odRoads.length; i++) {
+      const rPts = odRoads[i];
+      if (!rPts || rPts.length < 2) continue;
+      odPolylines.push({
+        points: rPts,
+        halfWidth: i === 0 ? 9.5 : 6.2,
+        isHighway: i === 0,
+      });
+    }
+    if (odPolylines.length === 0) {
+      odPolylines.push({
+        points: [
+          [odOffsetX - 18, -420],
+          [odOffsetX - 18, 420],
+        ],
+        halfWidth: 9.5,
+        isHighway: true,
+      });
+    }
+    const odRoadProps = createKnockableRoadProps(
+      generatePropsAlongRoadPolylines(odPolylines, 4109),
+      (x, z) => groundAt(x, z) ?? 0,
+      { castShadow: !isSoftwareGl, maxVisible: isMobile ? 24 : 36 },
+    );
+    worldContainer.add(odRoadProps.root);
+
     const odWarmCam = new THREE.PerspectiveCamera(60, 1, 0.5, 4000);
+    const odFocus = new THREE.Vector3(-18, 0, 24);
 
     return {
       cityId,
@@ -834,6 +868,11 @@ export async function mountAllWorld(options: {
       groundAt,
       surfaceAt,
       resolveCircle,
+      tryKnockPropAt: (x: number, z: number, r: number, velX: number, velZ: number, carY?: number) => {
+        const hit = odRoadProps.tryKnockAt(x, z, r, velX, velZ, carY);
+        if (!hit) return null;
+        return { type: hit.kind, ...hit };
+      },
       describeLocation: () => 'Ocean Drive',
       syncTimeOfDay: () => {},
       setSize: () => {},
@@ -842,6 +881,16 @@ export async function mountAllWorld(options: {
       },
       update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
         oceanDrive.update(dt, elapsed, cam);
+        if (cam) odFocus.copy(cam.position);
+        odRoadProps.update(
+          dt,
+          odFocus.x,
+          odFocus.z,
+          (px, pz, hy) => groundAt(px, pz) ?? hy ?? 0,
+          (kind, impSpd) => {
+            carAudioEngine.triggerPropImpact(kind, Math.min(1, impSpd / 8.0), 1700);
+          },
+        );
       },
       getMinimapSnapshot: () => ({
         cityId,
@@ -857,6 +906,7 @@ export async function mountAllWorld(options: {
         districtVantages: STANDALONE_VANTAGES,
       }),
       dispose: () => {
+        odRoadProps.dispose();
         const disposedTex = new Set<THREE.Texture>();
         const disposedMat = new Set<THREE.Material>();
         const sharedEnv = scene.environment ?? prevEnv;
@@ -962,6 +1012,51 @@ export async function mountAllWorld(options: {
       ? { x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 }
       : { x: 2060, z: 0, yaw: 0 };
 
+    const standaloneGroundAt = (x: number, z: number): number | null => {
+      if (!isInsideAllWorldFootprint(x, z)) return null;
+      if (hasStandaloneGarage) {
+        const gy = getGaragePadFloorY(x, z, 2);
+        if (gy !== null) return gy;
+      }
+      return 0;
+    };
+
+    const standalonePolylines: Array<{
+      points: ReadonlyArray<readonly [number, number]>;
+      halfWidth: number;
+      isHighway?: boolean;
+    }> = [
+      { points: garageDriveway, halfWidth: 9.0, isHighway: false },
+      ...DISTRICT_CONNECTING_ROADS.map((seg) => ({
+        points: seg.points,
+        halfWidth: seg.lanes >= 4 ? 11.0 : 8.0,
+        isHighway: seg.lanes >= 4,
+      })),
+    ];
+    if (metro) {
+      standalonePolylines.push(
+        { points: [[metro.clearMinX + 240, metro.clearMinZ], [metro.clearMinX + 240, metro.clearMaxZ]], halfWidth: 8.5, isHighway: true },
+        { points: [[metro.clearMinX, metro.clearMinZ + 240], [metro.clearMaxX, metro.clearMinZ + 240]], halfWidth: 8.5, isHighway: true },
+      );
+    }
+    const standaloneRawProps = generatePropsAlongRoadPolylines(standalonePolylines, cityId === 'garage' ? 2027 : 7781);
+    const standaloneFilteredProps = hasStandaloneGarage
+      ? standaloneRawProps.filter(
+          (p) =>
+            p.x < gBounds.minX - 6 ||
+            p.x > gBounds.maxX + 6 ||
+            p.z < gBounds.minZ - 6 ||
+            p.z > gBounds.maxZ + 6,
+        )
+      : standaloneRawProps;
+    const standaloneRoadProps = createKnockableRoadProps(
+      standaloneFilteredProps,
+      (x, z) => standaloneGroundAt(x, z) ?? 0,
+      { castShadow: !isSoftwareGl, maxVisible: isMobile ? 24 : 36 },
+    );
+    worldContainer.add(standaloneRoadProps.root);
+    const standaloneFocus = new THREE.Vector3(spawnPt.x, 0, spawnPt.z);
+
     onProgress?.(1, cityId === 'garage' ? 'Garage ready' : 'Metropolis ready');
 
     return {
@@ -973,14 +1068,7 @@ export async function mountAllWorld(options: {
         yaw: typeof preferredYaw === 'number' && Number.isFinite(preferredYaw) ? preferredYaw : 0,
       }),
       warmAt: () => ({ pending: 0, building: 0 }),
-      groundAt: (x: number, z: number): number | null => {
-        if (!isInsideAllWorldFootprint(x, z)) return null;
-        if (hasStandaloneGarage) {
-          const gy = getGaragePadFloorY(x, z, 2);
-          if (gy !== null) return gy;
-        }
-        return 0;
-      },
+      groundAt: standaloneGroundAt,
       surfaceAt: (x: number, z: number): AllWorldSurfaceTag | null => {
         if (!isInsideAllWorldFootprint(x, z)) return null;
         return 'road';
@@ -1013,6 +1101,11 @@ export async function mountAllWorld(options: {
         }
         return [cx, cz];
       },
+      tryKnockPropAt: (x: number, z: number, r: number, velX: number, velZ: number, carY?: number) => {
+        const hit = standaloneRoadProps.tryKnockAt(x, z, r, velX, velZ, carY);
+        if (!hit) return null;
+        return { type: hit.kind, ...hit };
+      },
       describeLocation: (x: number, z: number) => {
         if (
           hasStandaloneGarage &&
@@ -1030,7 +1123,18 @@ export async function mountAllWorld(options: {
       setVisible: (visible: boolean) => {
         worldContainer.visible = visible;
       },
-      update: () => {},
+      update: (dt: number, _elapsed: number, cam: THREE.Camera | null) => {
+        if (cam) standaloneFocus.copy(cam.position);
+        standaloneRoadProps.update(
+          dt,
+          standaloneFocus.x,
+          standaloneFocus.z,
+          (px, pz, hy) => standaloneGroundAt(px, pz) ?? hy ?? 0,
+          (kind, impSpd) => {
+            carAudioEngine.triggerPropImpact(kind, Math.min(1, impSpd / 8.0), 1700);
+          },
+        );
+      },
       getMinimapSnapshot: () => ({
         cityId,
         roads: minimapRoads,
@@ -1060,6 +1164,7 @@ export async function mountAllWorld(options: {
         districtVantages: STANDALONE_VANTAGES,
       }),
       dispose: () => {
+        standaloneRoadProps.dispose();
         scene.remove(worldContainer);
         deckGeo.dispose();
         deckMat.dispose();
@@ -1512,7 +1617,12 @@ export async function mountAllWorld(options: {
         hitY: Math.max(py + 0.65, (carY ?? py) + 0.65),
         hitZ: pz,
         dragRatio: propKind === 'pole' ? 0.08 : propKind === 'hydrant' ? 0.12 : 0.04,
+        isMetallic: true,
       };
+    }
+    const highwayHit = cityRoadProps.tryKnockAt(x, z, r, velX, velZ, carY);
+    if (highwayHit) {
+      return { type: highwayHit.kind, ...highwayHit };
     }
     return null;
   };
@@ -1681,6 +1791,37 @@ export async function mountAllWorld(options: {
     };
   };
 
+  const cityRoadPolylines: Array<{
+    points: ReadonlyArray<readonly [number, number]>;
+    halfWidth: number;
+    isHighway?: boolean;
+  }> = DISTRICT_CONNECTING_ROADS.map((seg) => ({
+    points: seg.points,
+    halfWidth: seg.lanes >= 4 ? 11.0 : 8.0,
+    isHighway: seg.lanes >= 4,
+  }));
+  const rawCityRoads = (minimapRaw.roads || []) as Array<Array<[number, number]>>;
+  const rawCityClasses = (minimapRaw.roadClasses || []) as string[];
+  for (let i = 0; i < rawCityRoads.length && cityRoadPolylines.length < 48; i++) {
+    const cls = rawCityClasses[i] || '';
+    if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') {
+      const pts = rawCityRoads[i];
+      if (pts && pts.length >= 2) {
+        cityRoadPolylines.push({
+          points: pts,
+          halfWidth: cls === 'motorway' || cls === 'trunk' ? 10.5 : 7.5,
+          isHighway: cls === 'motorway' || cls === 'trunk',
+        });
+      }
+    }
+  }
+  const cityRoadProps = createKnockableRoadProps(
+    generatePropsAlongRoadPolylines(cityRoadPolylines, cityId === 'miami' ? 9183 : 5547),
+    (x, z) => groundAt(x, z) ?? 0,
+    { castShadow: !isSoftwareGl, maxVisible: isMobile ? 22 : 34 },
+  );
+  worldContainer.add(cityRoadProps.root);
+
   return {
     cityId,
     getSpawnPoint: () => ({ ...spawnPoint }),
@@ -1710,6 +1851,17 @@ export async function mountAllWorld(options: {
       if (fallingProps.length > 0) {
         stepFallingProps(dt);
       }
+      if (camPos) {
+        cityRoadProps.update(
+          dt,
+          camPos.x,
+          camPos.z,
+          (px, pz, hy) => groundAt(px, pz, hy) ?? hy ?? 0,
+          (kind, impSpd) => {
+            carAudioEngine.triggerPropImpact(kind, Math.min(1, impSpd / 8.0), 1700);
+          },
+        );
+      }
     },
     getMinimapSnapshot: () => ({
       cityId,
@@ -1725,6 +1877,7 @@ export async function mountAllWorld(options: {
       districtVantages: STANDALONE_VANTAGES,
     }),
     dispose: () => {
+      cityRoadProps.dispose();
       const disposedTex = new Set<THREE.Texture>();
       const disposedMat = new Set<THREE.Material>();
       const sharedEnv = scene.environment ?? prevEnv;
