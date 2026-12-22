@@ -22,7 +22,6 @@ import {
   hasCompletedOnboarding,
   markOnboardingCompleted,
 } from './world/driverAvatars';
-import { loadModularBaseBundle } from './world/modularCharacterLoader';
 import {
   getGameSettings,
   subscribeGameSettings,
@@ -109,7 +108,6 @@ function GameApp() {
   useEffect(() => {
     initSupabaseAuth();
     void onlineMultiplayer.acquireAppPresence();
-    void loadModularBaseBundle();
     const unsubSettings = subscribeGameSettings(setGameSettings);
     const unsubAuth = subscribeAuthSession(setAuthSession);
     return () => {
@@ -196,6 +194,7 @@ function GameApp() {
     setCityTravelLoading(true);
     try {
       engine.ensureWorkshopHidden();
+      engine.setOverlayVisible(true);
       await waitTwoFrames();
       const res = await Promise.race([
         engine.travelToOpenGeoWorldCity(city),
@@ -206,6 +205,7 @@ function GameApp() {
       await waitTwoFrames();
       return res;
     } finally {
+      engine.setOverlayVisible(false);
       setCityTravelLoading(false);
       setSpawnLoadingProgress(undefined);
     }
@@ -218,6 +218,7 @@ function GameApp() {
     setSpawnLoadingProgress(0.04);
     setSpawnLoadingVisible(true);
     try {
+      engine.setOverlayVisible(true);
       await waitTwoFrames();
       await Promise.race([
         engine.prepareWorldSpawn(undefined, (fraction, label) => {
@@ -227,10 +228,11 @@ function GameApp() {
         new Promise<void>((resolve) => window.setTimeout(resolve, 45_000)),
       ]);
       setSpawnLoadingProgress(1);
-      engine.setOverlayVisible(false);
-      engine.renderImmediateFrame();
       setInGarageLobby(false);
+      engine.setOverlayVisible(false);
+      await waitTwoFrames();
     } finally {
+      engine.setOverlayVisible(false);
       setSpawnLoadingVisible(false);
       setSpawnLoadingProgress(undefined);
     }
@@ -252,6 +254,7 @@ function GameApp() {
     setSpawnLoadingVisible(true);
 
     try {
+      engine?.setOverlayVisible(true);
       await waitTwoFrames();
       if (engine) {
         await Promise.race([
@@ -279,11 +282,14 @@ function GameApp() {
           new Promise<void>((resolve) => window.setTimeout(resolve, 45_000)),
         ]);
         setSpawnLoadingProgress(1);
+        setInGarageLobby(false);
         engine.setOverlayVisible(false);
-        engine.renderImmediateFrame();
+        await waitTwoFrames();
+      } else {
+        setInGarageLobby(false);
       }
-      setInGarageLobby(false);
     } finally {
+      engine?.setOverlayVisible(false);
       setSpawnLoadingVisible(false);
       setSpawnLoadingProgress(undefined);
     }

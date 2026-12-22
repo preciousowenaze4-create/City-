@@ -249,6 +249,12 @@ function shouldSkipMesh(
     }
   }
 
+  if (dedupeKey === 'cpm_garage') {
+    if (/chainlink/i.test(matNames)) {
+      return true;
+    }
+  }
+
   if (dedupeKey === 'proc_city_3' && /WheelTex|CarTex/i.test(matNames)) {
     return true;
   }

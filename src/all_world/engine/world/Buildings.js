@@ -52,7 +52,12 @@ varying vec4 vInfo;
 varying vec3 vTint;
 varying vec3 vWPos;
 varying vec3 vWall; // street height, overhang (AO) height, 1 = wall vertex
-float fHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float fHash(vec2 p) {
+  p = mod(p, 64.0);
+  p = fract(p * vec2(0.1031, 0.1030) + vec2(0.1731, 0.2973));
+  p += dot(p, p.yx + 19.19);
+  return fract((p.x + p.y) * p.x);
+}
 // interior mapping: room box behind the glass. id = room cell, f = entry point (0..1), rt = tangent-space ray
 // (x along the wall, y up, z out of the wall; rt.z < 0 looking in). Returns lit colour (pre-exposure).
 #ifdef FACADE_DETAIL
@@ -87,7 +92,7 @@ vec3 fRoom(vec2 id, vec2 f, vec3 rt, float seed, float lit, vec3 lcol, float day
   if (store > 0.5) { // a shop, not an empty box: stocked shelves on the back and side walls, a tiled floor
     if (t != tB.y && h.y > 0.1 && h.y < 0.84) {
       float u = (t == tB.z ? h.x : -h.z) * 13.0, y5 = h.y * 5.0, sh = fract(y5);
-      vec2 pc = vec2(floor(u), floor(y5)) + id * 3.1;
+      vec2 pc = mod(vec2(floor(u), floor(y5)) + id * 3.1, 64.0);
       float fill = step(sh, 0.22 + 0.7 * fHash(pc + 1.7)) * step(0.12, fract(u)) * step(0.22, fHash(pc + seed));
       vec3 pcol = 0.06 + 0.6 * vec3(fHash(pc + 2.1), fHash(pc + 3.3), fHash(pc + 4.7));
       c = mix(c, mix(vec3(dot(pcol, vec3(0.33))), pcol, 0.7) * (0.75 + 0.5 * step(0.5, sh)), fill);
@@ -124,7 +129,7 @@ vec3 fUpV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 vec3 fTv = cross(fNg, fUpV);
 fTv = dot(fTv, fTv) < 1e-4 ? normalize((viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz) : normalize(fTv);
 vec3 fBv = cross(fTv, fNg);
-vec3 fRd = normalize(-vViewPosition);
+vec3 fRd = normalize(-vViewPosition + vec3(0.0, 0.0, 1e-5));
 vec3 fRt = vec3(dot(fRd, fTv), dot(fRd, fBv), dot(fRd, fNg));
 int fPi = int(fPbrF + 0.5);
 vec2 fWu = vWuv / uPbrSize[fPi];
@@ -163,9 +168,9 @@ if (fMode == 0 || fMode == 2) {
       fCol *= 0.42; fNStr = 0.4;
     } else if (d0.r > 0.75) {
       // ---- glass + interior
-      vec2 id = floor(uv) + vec2(vInfo.z * 113.0, vInfo.z * 71.0);
+      vec2 id = mod(floor(uv), 64.0) + mod(vec2(vInfo.z * 17.0, vInfo.z * 29.0), 64.0);
       vec2 f = fract(uv);
-      float fl = fHash(vec2(vInfo.z * 17.0, floor(uv.y)));
+      float fl = fHash(vec2(mod(vInfo.z * 17.0, 64.0), mod(floor(uv.y), 64.0)));
       float hp = mix(fHash(id + 3.7), fl, 0.55);
       float litP = store > 0.5 ? 0.92 : uLitFrac * (0.5 + 1.0 * fract(vInfo.z * 7.13));
       float lit = step(1.0 - litP, hp);
@@ -180,9 +185,14 @@ if (fMode == 0 || fMode == 2) {
       lc = mix(lc, fdC * uWinGain * uNight, fdD);
       fRoomDim = fdD;
 #endif
+#ifdef FAST_GLASS
+      float tintVar = 0.72 + 0.5 * fHash(id + 1.3);
+      vec3 room = vec3(0.55, 0.53, 0.50) * tintVar * (0.045 * fDayR * (1.0 + store) + lc * lit * 0.72);
+#else
       float glow = 0.0;
       vec3 room = fRoom(id, f, fRt, vInfo.z, lit, lc, fDayR, store, glow);
       room += lc * glow * 1.4;
+#endif
       // blinds (at the glass plane)
       float hb = fHash(id + 21.7);
       float blind = hb < 0.42 && store < 0.5 ? (0.25 + 0.6 * fHash(id + 2.2)) : 0.0;
@@ -191,11 +201,15 @@ if (fMode == 0 || fMode == 2) {
         vec3 bc = mix(vec3(0.85, 0.82, 0.74), vec3(0.6, 0.62, 0.62), step(0.5, fHash(id + 4.4))) * slat;
         room = bc * (0.11 * fDay) + bc * lc * lit * 0.65;
       }
+#ifdef FAST_GLASS
+      fEmis = room;
+#else
       // distant windows: fade the parallax room to its average (no moire)
       float px = max(fwidth(uv.x), fwidth(uv.y));
       float far = smoothstep(0.12, 0.45, px);
       vec3 avg = vec3(0.6, 0.57, 0.52) * (0.04 * fDayR * (1.0 + store) + lc * lit * 0.62);
       fEmis = mix(room, avg, far);
+#endif
       fGlass = 1.0;
       fCol = vec3(0.025);
       fRough = 0.05;
@@ -233,11 +247,14 @@ if (fMode == 0 || fMode == 2) {
   float tr = 1.0 - smoothstep(hw - fw.y, hw + fw.y, min(fv, 1.0 - fv));
   float frame = max(mull, tr);
   vec2 cell = vec2(floor(g.x * 0.5), floor(g.y));
-  vec2 id = cell + vec2(vInfo.z * 113.0, vInfo.z * 71.0);
-  float fl = fHash(vec2(vInfo.z * 17.0, cell.y));
+  vec2 id = mod(cell, 64.0) + mod(vec2(vInfo.z * 17.0, vInfo.z * 29.0), 64.0);
+  float fl = fHash(vec2(mod(vInfo.z * 17.0, 64.0), mod(cell.y, 64.0)));
   float hp = mix(fHash(id + 3.7), fl, 0.75);
   float lit = step(1.0 - uLitFrac * (0.6 + 0.9 * fract(vInfo.z * 5.7)), hp);
-  vec3 lc = mix(vec3(1.0, 0.86, 0.66), vec3(0.85, 0.92, 1.0), step(0.5, fHash(vec2(vInfo.z, cell.y)))) * uWinGain * (0.6 + 0.6 * fHash(id + 5.3)) * uNight;
+  vec3 lc = mix(vec3(1.0, 0.86, 0.66), vec3(0.85, 0.92, 1.0), step(0.5, fHash(vec2(mod(vInfo.z * 13.0, 64.0), mod(cell.y, 64.0))))) * uWinGain * (0.6 + 0.6 * fHash(id + 5.3)) * uNight;
+#ifdef FAST_GLASS
+  vec3 room = vec3(0.55) * (0.045 * fDayR + lc * lit * 0.65);
+#else
   float glow = 0.0;
   vec2 f = vec2(fract(g.x * 0.5), fv);
   vec3 room = fRoom(id, f, fRt, vInfo.z, lit, lc, fDayR * 1.2, 0.0, glow) + lc * glow * 1.2;
@@ -253,6 +270,7 @@ if (fMode == 0 || fMode == 2) {
 #endif
   float far = smoothstep(0.12, 0.45, max(fwidth(g.x * 0.5), fw.y));
   room = mix(room, vec3(0.55) * (0.04 * fDayR + lc * lit * 0.55), far);
+#endif
   vec3 tint = vTint;
   fGlass = 1.0;
   fCol = tint * 0.05;
@@ -338,8 +356,8 @@ if (fMode == 0 || fMode == 2) {
     float cellw = 0.3;
     float ci = floor(g.x / cellw);
     vec2 lp = vec2(fract(g.x / cellw), (g.y - 0.22) / 0.56);
-    float word = step(0.16, fHash(vec2(floor(ci / 5.0), vInfo.z * 37.0)));           // word gaps
-    float glyph = step(0.42, fHash(vec2(ci * 3.0 + floor(lp.x * 3.0), floor(lp.y * 5.0) + vInfo.z * 91.0)));
+    float word = step(0.16, fHash(vec2(mod(floor(ci / 5.0), 64.0), mod(vInfo.z * 37.0, 64.0))));           // word gaps
+    float glyph = step(0.42, fHash(vec2(mod(ci * 3.0 + floor(lp.x * 3.0), 64.0), mod(floor(lp.y * 5.0) + vInfo.z * 23.0, 64.0))));
     float lk = glyph * word * step(0.12, lp.x) * step(lp.x, 0.88) * step(0.0, lp.y) * step(lp.y, 1.0);
     float edge = step(0.3, g.x) * step(g.x, max(0.6, vInfo.y - 0.3));
     lk *= edge;
@@ -467,9 +485,11 @@ const DEPTH_DISCARD = /* glsl */`
  * Materials for all building surfaces. tex = window layers {albedo, data}; pbr = loadPbrTextures() result.
  * Returns { facade, windows, depth, winDepth } sharing one uniform set (facade.userData.uniforms).
  */
-export function createFacadeMaterials(tex, pbr) {
+export function createFacadeMaterials(tex, pbr, opts = {}) {
   const sizes = new Array(16).fill(2);
   (pbr.sizes || []).forEach((s, i) => { if (i < 16) sizes[i] = s || 2; });
+  const fastGlass = !!opts.fastGlass;
+  const castShadow = opts.castShadow !== false;
   const uniforms = {
     uAlb: { value: tex.albedo }, uDat: { value: tex.data },
     uPA: { value: pbr.albedo }, uPN: { value: pbr.normal },
@@ -479,7 +499,8 @@ export function createFacadeMaterials(tex, pbr) {
     uFd: { value: new THREE.Vector4(0, 0, 0, 0) }, uFd2: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   const make = (inst) => {
-    const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 0, ior: 1.5, specularIntensity: 1, envMapIntensity: 0.72 });
+    const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 0.72 });
+    if (fastGlass) m.defines = { FAST_GLASS: '' };
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       sh.vertexShader = patchVertex(sh.vertexShader, inst);
@@ -494,14 +515,12 @@ export function createFacadeMaterials(tex, pbr) {
   vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
   vec3 T = q1p * st0.x + q0p * st1.x, Bt = q1p * st0.y + q0p * st1.y;
   float det = max(dot(T, T), dot(Bt, Bt));
-  float sc = det == 0.0 ? 0.0 : inversesqrt(det);
+  float sc = det > 1e-6 ? inversesqrt(det) : 0.0;
   vec2 nxy = fNxy * fNStr;
-  vec3 mapN = vec3(nxy, sqrt(max(0.0, 1.0 - dot(nxy, nxy))));
+  vec3 mapN = vec3(nxy, sqrt(max(0.0, 1.0 - clamp(dot(nxy, nxy), 0.0, 0.99))));
   normal = normalize(T * (mapN.x * sc) + Bt * (mapN.y * sc) + normal * mapN.z);
 }` + GBUFFER_CHUNK_TAILS.normal_fragment_maps)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += fEmis;')
-        .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-if (fGlass > 0.5) { material.specularColor = fSpec; material.specularF90 = 1.0; }`)
         .replace('#include <aomap_fragment>', `{
   float aoI = mix(1.0, fAO, 0.85);
   reflectedLight.indirectDiffuse *= aoI;
@@ -509,10 +528,8 @@ if (fGlass > 0.5) { material.specularColor = fSpec; material.specularF90 = 1.0; 
   reflectedLight.directDiffuse *= mix(1.0, fAO, 0.35);
 }`);
     };
-    m.customProgramCacheKey = () => (inst ? 'roadster-facade-win-3' : 'roadster-facade-3');
-    // shells are open boxes of single-sided quads: with the default (back-face) shadow pass the sun leaked
-    // through roof / wall gaps as long bright streaks across neighbouring facades and streets
-    m.shadowSide = THREE.DoubleSide;
+    m.customProgramCacheKey = () => `${inst ? 'roadster-facade-win-4' : 'roadster-facade-4'}${fastGlass ? '-fg' : ''}`;
+    if (castShadow) m.shadowSide = THREE.DoubleSide;
     m.userData.uniforms = uniforms;
     return m;
   };
@@ -634,12 +651,12 @@ export class GeoBuf {
     g.computeBoundingSphere(); g.computeBoundingBox();
     return g;
   }
-  build(mats, name = 'buildings') {
+  build(mats, name = 'buildings', castShadow = true) {
     const g = this.geometry();
     if (!g) return null;
     const mesh = new THREE.Mesh(g, mats.facade);
     mesh.customDepthMaterial = mats.depth;
-    mesh.castShadow = true; mesh.receiveShadow = true;
+    mesh.castShadow = castShadow; mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false; mesh.updateMatrix();
     mesh.name = name;
     return mesh;
@@ -681,7 +698,7 @@ class WinBuf {
     g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
     const m = new THREE.Mesh(g, mats.windows);
     m.customDepthMaterial = mats.winDepth;
-    m.castShadow = true; m.receiveShadow = true;
+    m.castShadow = false; m.receiveShadow = true;
     m.matrixAutoUpdate = false; m.updateMatrix();
     m.name = 'building-windows';
     return m;
@@ -887,6 +904,7 @@ export class BuildingBuilder {
     this.maxWindows = opts.maxWindows ?? 70000;
     this.detailFloors = opts.detailFloors ?? 6; // real openings on the lowest N floors (street level); texture windows above
     this.nearDetail = opts.nearDetail !== false;
+    this.castShadow = opts.castShadow !== false;
     this.base = [];
     this.cells = [];
     if (opts.grid !== false) for (let i = 0; i < this.bnx * this.bnz + 4; i++) this.base.push(new GeoBuf(4096));
@@ -1729,9 +1747,10 @@ export class BuildingBuilder {
    */
   build(mats) {
     const out = [];
+    const cs = this.castShadow !== false;
     this.stats = { baseTris: 0, nearTris: 0, farTris: 0, windows: 0, windowTris: 0, cells: 0, chunks: 0, detailed: this.detailed };
     for (const b of this.base) {
-      const m = b.build(mats, 'buildings');
+      const m = b.build(mats, 'buildings', cs);
       if (m) { out.push(m); this.stats.baseTris += b.tris; this.stats.chunks++; }
     }
     const unit = unitWindow();
@@ -1741,10 +1760,10 @@ export class BuildingBuilder {
       lod.name = 'buildings-detail';
       lod.position.set(c.cx, 40, c.cz);
       const near = new THREE.Group(); near.name = 'buildings-near';
-      const mn = c.near.build(mats, 'buildings-near-walls'); if (mn) near.add(mn);
+      const mn = c.near.build(mats, 'buildings-near-walls', cs); if (mn) near.add(mn);
       const mw = c.wins.build(mats, unit); if (mw) near.add(mw);
       for (const m of near.children) { m.position.set(-c.cx, -40, -c.cz); m.updateMatrix(); }
-      const far = c.far.build(mats, 'buildings-far') || new THREE.Object3D();
+      const far = c.far.build(mats, 'buildings-far', cs) || new THREE.Object3D();
       far.position.set(-c.cx, -40, -c.cz); far.updateMatrix();
       lod.addLevel(near, 0);
       lod.addLevel(far, this.lodDist, 0.05);
@@ -1821,16 +1840,17 @@ export class TileBuildingBuilder extends BuildingBuilder {
    */
   * meshes(mats) {
     const out = { base: null, cells: [], bytes: 0, tris: 0 };
+    const cs = this.castShadow !== false;
     const bytes = (m) => { if (m && m.geometry) for (const k in m.geometry.attributes) out.bytes += m.geometry.attributes[k].array.byteLength; if (m && m.geometry && m.geometry.index) out.bytes += m.geometry.index.array.byteLength; };
-    if (this.tileBase.n && !(this.tileBase instanceof NullBuf)) { out.base = this.tileBase.build(mats, 'buildings'); bytes(out.base); out.tris += this.tileBase.tris; yield; }
+    if (this.tileBase.n && !(this.tileBase instanceof NullBuf)) { out.base = this.tileBase.build(mats, 'buildings', cs); bytes(out.base); out.tris += this.tileBase.tris; yield; }
     releaseGeoBuf(this.tileBase); this.tileBase = null;
     const unit = unitWindow();
     for (const c of this.tileCells.values()) {
       const e = { key: c.key, cx: c.cx, cz: c.cz, far: null, near: null };
-      if (c.far.n && !(c.far instanceof NullBuf)) { e.far = c.far.build(mats, 'buildings-far'); e.far.position.set(-c.cx, -40, -c.cz); e.far.updateMatrix(); bytes(e.far); out.tris += c.far.tris; yield; }
+      if (c.far.n && !(c.far instanceof NullBuf)) { e.far = c.far.build(mats, 'buildings-far', cs); e.far.position.set(-c.cx, -40, -c.cz); e.far.updateMatrix(); bytes(e.far); out.tris += c.far.tris; yield; }
       if ((c.near.n || c.wins.n) && !(c.near instanceof NullBuf)) {
         const near = new THREE.Group(); near.name = 'buildings-near';
-        const mn = c.near.build(mats, 'buildings-near-walls'); if (mn) { near.add(mn); bytes(mn); out.tris += c.near.tris; }
+        const mn = c.near.build(mats, 'buildings-near-walls', cs); if (mn) { near.add(mn); bytes(mn); out.tris += c.near.tris; }
         yield;
         const mw = c.wins.build(mats, unit); if (mw) { near.add(mw); bytes(mw); out.tris += c.wins.n * UNIT_WINDOW_TRIS; out.windows = (out.windows || 0) + c.wins.n; }
         for (const m of near.children) { m.position.set(-c.cx, -40, -c.cz); m.updateMatrix(); }

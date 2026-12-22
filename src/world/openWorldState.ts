@@ -162,6 +162,7 @@ export async function createOpenWorldState(options: {
   isSoftwareGl: boolean;
   initialTimeOfDay?: number;
   cityId?: CityId;
+  initialSpawn?: { x: number; z: number; yaw?: number };
   onProgress?: (fraction: number, label?: string) => void;
   onMapDataUpdated?: () => void;
 }): Promise<OpenWorldStateHandle> {
@@ -187,6 +188,7 @@ export async function createOpenWorldState(options: {
     isSoftwareGl: options.isSoftwareGl,
     initialTimeOfDay: options.initialTimeOfDay ?? 12.5,
     cityId,
+    initialSpawn: options.initialSpawn,
     onProgress: options.onProgress,
   });
 

@@ -130,9 +130,9 @@ export function makeDataArrayTexture(data, size, layers, srgb, renderer, { free 
 }
 
 // ------------------------------------------------------------------ procedural tileable painters
-/** Asphalt with aggregate, patch repairs and cracks (1024 px; ~8 m world tile). */
-export function makeAsphaltTexture(renderer) {
-  const S = 1024, c = makeCanvas(S);
+/** Asphalt with aggregate, patch repairs and cracks (~8 m world tile). */
+export function makeAsphaltTexture(renderer, S = 512) {
+  const c = makeCanvas(S), sc = S / 1024;
   const rnd = mulberry32(11);
   const g = paintCanvas(c, (x, y, o) => {
     const u = x / S, v = y / S;
@@ -147,31 +147,31 @@ export function makeAsphaltTexture(renderer) {
   g.globalAlpha = 0.25;
   for (let i = 0; i < 7; i++) {
     g.fillStyle = rnd() < 0.5 ? '#1c1c1d' : '#5a5a5a';
-    const w = 80 + rnd() * 220, h = 60 + rnd() * 160, x = rnd() * S, y = rnd() * S;
+    const w = (80 + rnd() * 220) * sc, h = (60 + rnd() * 160) * sc, x = rnd() * S, y = rnd() * S;
     g.fillRect(x, y, w, h);
     if (x + w > S) g.fillRect(x - S, y, w, h);
     if (y + h > S) g.fillRect(x, y - S, w, h);
   }
-  g.globalAlpha = 0.55; g.strokeStyle = '#141414'; g.lineWidth = 1.2;
+  g.globalAlpha = 0.55; g.strokeStyle = '#141414'; g.lineWidth = Math.max(0.75, 1.2 * sc);
   for (let i = 0; i < 22; i++) {
     let x = rnd() * S, y = rnd() * S; g.beginPath(); g.moveTo(x, y);
-    for (let k = 0; k < 14; k++) { x += (rnd() - 0.5) * 34; y += (rnd() - 0.5) * 34; g.lineTo(x, y); }
+    for (let k = 0; k < 14; k++) { x += (rnd() - 0.5) * 34 * sc; y += (rnd() - 0.5) * 34 * sc; g.lineTo(x, y); }
     g.stroke();
   }
   g.globalAlpha = 1;
   return finishTexture(new THREE.CanvasTexture(c), renderer);
 }
 
-/** Concrete paving slabs, 4 x 4 per tile with joints (512 px; ~2 m tile). */
-export function makePavingTexture(renderer) {
-  const S = 512, c = makeCanvas(S);
+/** Concrete paving slabs, 4 x 4 per tile with joints (~2 m tile). */
+export function makePavingTexture(renderer, S = 512) {
+  const c = makeCanvas(S), step = Math.max(16, Math.round(S / 4));
   const g = paintCanvas(c, (x, y, o) => {
     const u = x / S, v = y / S;
     const n = pfbm(u, v, 8, 4, 21);
     const f = hash2(x + 9, y * 3);
-    const slab = hash2(Math.floor(x / 128), Math.floor(y / 128) + 77);
+    const slab = hash2(Math.floor(x / step), Math.floor(y / step) + 77);
     let l = 168 + n * 30 + (f - 0.5) * 14 + (slab - 0.5) * 16;
-    const jx = x % 128, jy = y % 128;
+    const jx = x % step, jy = y % step;
     if (jx < 2 || jy < 2) l -= 52;
     else if (jx < 4 || jy < 4) l -= 12;
     o[0] = l; o[1] = l * 0.985; o[2] = l * 0.95; return o;
@@ -181,23 +181,23 @@ export function makePavingTexture(renderer) {
 }
 export const makeConcreteTexture = makePavingTexture;
 
-/** Generic weathered ground with faint large slabs (1024 px; ~6 m tile). */
-export function makeGroundTexture(renderer) {
-  const S = 1024, c = makeCanvas(S);
+/** Generic weathered ground with faint large slabs (~6 m tile). */
+export function makeGroundTexture(renderer, S = 512) {
+  const c = makeCanvas(S), step = Math.max(16, Math.round(S / 4));
   paintCanvas(c, (x, y, o) => {
     const u = x / S, v = y / S;
     const n = pfbm(u, v, 3, 5, 31);
     const f = hash2(x * 5, y * 11 + 1);
-    const slabs = (x % 256 < 2 || y % 256 < 2) ? -30 : 0;
+    const slabs = (x % step < 2 || y % step < 2) ? -30 : 0;
     const l = 118 + n * 40 + (f - 0.5) * 18 + slabs;
     o[0] = l * 1.0; o[1] = l * 0.98; o[2] = l * 0.93; return o;
   });
   return finishTexture(new THREE.CanvasTexture(c), renderer);
 }
 
-/** Grass (512 px; ~4 m tile). */
-export function makeGrassTexture(renderer) {
-  const S = 512, c = makeCanvas(S);
+/** Grass (~4 m tile). */
+export function makeGrassTexture(renderer, S = 256) {
+  const c = makeCanvas(S);
   paintCanvas(c, (x, y, o) => {
     const u = x / S, v = y / S;
     const n = pfbm(u, v, 4, 5, 41);
@@ -209,9 +209,8 @@ export function makeGrassTexture(renderer) {
   return finishTexture(new THREE.CanvasTexture(c), renderer);
 }
 
-/** Tileable small-wave water normal map (512 px, linear). */
-export function makeWaterNormalTexture(renderer) {
-  const S = 512;
+/** Tileable small-wave water normal map (linear). */
+export function makeWaterNormalTexture(renderer, S = 256) {
   const hgt = new Float32Array(S * S);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const u = x / S, v = y / S;

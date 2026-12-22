@@ -769,10 +769,10 @@ export function buildGarageSurroundings(
     };
 
     const isClearOfRoadAndPad = (x: number, z: number, margin = 2.0): boolean => {
-      // Garage building + apron
-      if (x > -226 - margin && x < -134 + margin && z > 167 - margin && z < 228 + margin) return false;
-      // Waiting camera sightline cone from (-193, 173) looking NW toward (-228, 150)
-      if (x > -216 && x < -186 && z > 165 && z < 185) return false;
+      // Garage building + full asphalt parking apron (including front bays)
+      if (x > -230 - margin && x < -130 + margin && z > 152 - margin && z < 230 + margin) return false;
+      // Waiting camera sightline cone from (-193, 173) looking NW toward (-228, 148)
+      if (x > -220 && x < -184 && z > 149 && z < 185) return false;
       // Sweeping arrival road centerline
       for (let i = 0; i < curveSamples.length; i += 2) {
         const s = curveSamples[i];

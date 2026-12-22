@@ -84,10 +84,6 @@ import {
 import { createModularSeatedDriverMount } from './modularWorldDriver';
 import { createWorldTextures, type WorldTextureSet } from './proceduralTextures';
 import { installCascadeShadowChunk } from './shadowCascade';
-import {
-  mountStreetParkedCars,
-  type StreetParkedCarsHandle,
-} from './streetParkedCars';
 import { onlineMultiplayer } from './onlineMultiplayer';
 import { RemotePlayersManager } from './remotePlayersManager';
 import { clearWorldMapCache } from './worldMapRenderer';
@@ -237,11 +233,11 @@ export class OpenWorldEngine {
   private customDistricts: CustomDistrictsHandle | null = null;
   private openWorldState: OpenWorldStateHandle | null = null;
   private openWorldActors: OpenWorldActorsHandle | null = null;
-  private streetParkedCars: StreetParkedCarsHandle | null = null;
   private remotePlayers: RemotePlayersManager | null = null;
   private onlineRoomActive = false;
   private activeCityId: CityId | null = null;
   private mountCitySeq = 0;
+  private readonly fallbackAtmoMat = new THREE.MeshStandardMaterial();
 
   private isIOS =
     typeof navigator !== 'undefined' &&
@@ -553,7 +549,7 @@ export class OpenWorldEngine {
         ? 1.25
         : 2.0
       : this.isMobile || this.isIOS
-        ? 1.1
+        ? 1.0
         : 1.75;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
@@ -754,16 +750,16 @@ export class OpenWorldEngine {
     dt = 0.016,
     camPos: THREE.Vector3 = this.camera.position,
   ): void {
-    if (!this.cities) return;
+    const cities = this.cities;
     this.atmosphere.update(this.timeOfDay, this.weather, dt, camPos, {
-      towerMaterial: this.cities.towerMaterial,
-      streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-      stationGlowMaterial: this.cities.stationGlowMaterial,
-      windowGlowMaterial: this.cities.windowGlowMaterial,
+      towerMaterial: cities?.towerMaterial ?? this.fallbackAtmoMat,
+      streetLampGlowMaterial: cities?.streetLampGlowMaterial ?? this.fallbackAtmoMat,
+      stationGlowMaterial: cities?.stationGlowMaterial ?? this.fallbackAtmoMat,
+      windowGlowMaterial: cities?.windowGlowMaterial ?? this.fallbackAtmoMat,
       raceFloodMaterials: this.roads.raceFloodMaterials,
       onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
         this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-        this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+        cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
       },
     });
     this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
@@ -788,11 +784,6 @@ export class OpenWorldEngine {
   public unloadCity(): void {
     this.mountCitySeq += 1;
     this.openWorldActors?.setImpactCallback?.(null);
-    if (this.streetParkedCars) {
-      this.scene.remove(this.streetParkedCars.root);
-      this.streetParkedCars.dispose();
-      this.streetParkedCars = null;
-    }
     if (this.openWorldState) {
       this.scene.remove(this.openWorldState.root);
       this.openWorldState.dispose();
@@ -813,6 +804,7 @@ export class OpenWorldEngine {
   public async mountCity(
     cityId: CityId,
     onProgress?: (fraction: number, label?: string) => void,
+    initialSpawn?: { x: number; z: number; yaw?: number },
   ): Promise<void> {
     if (this.disposed) return;
     const isNycGroup = (id: CityId | null) => id === 'garage' || id === 'nyc';
@@ -839,6 +831,7 @@ export class OpenWorldEngine {
       isSoftwareGl: this.isSoftwareGl,
       initialTimeOfDay: this.timeOfDay,
       cityId,
+      initialSpawn,
       onProgress,
       onMapDataUpdated: () => {
         if (this.disposed) return;
@@ -892,24 +885,6 @@ export class OpenWorldEngine {
     openState.setVisible?.(true);
     this.scene.add(openState.root);
     this.openWorldActors?.setWorldState(openState);
-    if (cityId !== 'garage') {
-      void mountStreetParkedCars({
-        worldState: openState,
-        cityId,
-        isLowMem: this.isMobile || this.isIOS,
-        maxAnisotropy: this.maxAnisotropy,
-      }).then((handle) => {
-        if (this.disposed || seq !== this.mountCitySeq || this.openWorldState !== openState) {
-          handle.dispose();
-          return;
-        }
-        this.streetParkedCars = handle;
-        this.scene.add(handle.root);
-        this.openWorldActors?.setImpactCallback?.((hx, hz, ix, iz) => {
-          handle.applyImpactImpulse(hx, hz, ix, iz);
-        });
-      });
-    }
     this.updateCustomDistrictVisibility();
     this.mapRevision += 1;
     this.emitStats(true);
@@ -1042,8 +1017,8 @@ export class OpenWorldEngine {
   public async warmWorldAt(
     x: number,
     z: number,
-    maxMs = this.isMobile || this.isIOS ? 260 : 520,
-    budgetPerSliceMs = this.isMobile || this.isIOS ? 14 : 36,
+    maxMs = this.isMobile || this.isIOS || this.isSoftwareGl ? 260 : 520,
+    budgetPerSliceMs = this.isMobile || this.isIOS || this.isSoftwareGl ? 14 : 36,
   ): Promise<{ pending: number; building: number }> {
     const ws = this.openWorldState;
     if (!ws?.warmAt || this.disposed) return { pending: 0, building: 0 };
@@ -1102,12 +1077,51 @@ export class OpenWorldEngine {
 
       const targetCityId: CityId =
         dest?.cityId ?? (dest?.kind === 'zone' ? 'nyc' : (this.activeCityId ?? 'garage'));
-      await this.mountCity(targetCityId, (f, label) => {
-        onProgress?.(0.08 + f * 0.52, label ? `${label}...` : `Loading ${destLabel}...`);
-      });
+
+      const zoneSpec =
+        dest?.kind === 'zone' ? CUSTOM_DISTRICTS.find((d) => d.id === dest.zoneId) : undefined;
+      const initialSpawn =
+        dest?.kind === 'zone'
+          ? {
+              x:
+                dest.zoneId === 'cpm_garage'
+                  ? SAVED_GARAGE_CONFIG.spawnOutside.x
+                  : zoneSpec
+                    ? zoneSpec.centerX
+                    : SAVED_GARAGE_CONFIG.spawnOutside.x,
+              z:
+                dest.zoneId === 'cpm_garage'
+                  ? SAVED_GARAGE_CONFIG.spawnOutside.z
+                  : zoneSpec
+                    ? zoneSpec.centerZ
+                    : SAVED_GARAGE_CONFIG.spawnOutside.z,
+              yaw: 0,
+            }
+          : targetCityId === 'garage'
+            ? { x: SAVED_GARAGE_CONFIG.spawnOutside.x, z: SAVED_GARAGE_CONFIG.spawnOutside.z, yaw: 0 }
+            : dest?.kind === 'coords' &&
+                Number.isFinite(dest.x) &&
+                Number.isFinite(dest.z) &&
+                (Math.abs(dest.x) >= 0.01 || Math.abs(dest.z) >= 0.01)
+              ? { x: dest.x, z: dest.z, yaw: dest.yaw }
+              : undefined;
+
+      const mountP = this.mountCity(
+        targetCityId,
+        (f, label) => {
+          onProgress?.(0.08 + f * 0.56, label ? `${label}...` : `Loading ${destLabel}...`);
+        },
+        initialSpawn,
+      );
+      const zonePreloadP =
+        dest?.kind === 'zone' && this.customDistricts
+          ? this.customDistricts.ensureZoneMounted(dest.zoneId, 16_000)
+          : Promise.resolve(true);
+
+      await Promise.all([mountP, zonePreloadP]);
       if (this.disposed) return;
 
-      onProgress?.(0.64, 'Preparing vehicle...');
+      onProgress?.(0.68, 'Preparing vehicle...');
       this.setGarageLocked(false, { skipVehicleMount: true });
 
       if (this.openWorldActors) {
@@ -1120,28 +1134,12 @@ export class OpenWorldEngine {
       if (this.disposed) return;
 
       if (dest?.kind === 'zone') {
-        const spec = CUSTOM_DISTRICTS.find((d) => d.id === dest.zoneId);
-        const tx =
-          dest.zoneId === 'cpm_garage'
-            ? SAVED_GARAGE_CONFIG.spawnOutside.x
-            : spec
-              ? spec.centerX
-              : SAVED_GARAGE_CONFIG.spawnOutside.x;
-        const tz =
-          dest.zoneId === 'cpm_garage'
-            ? SAVED_GARAGE_CONFIG.spawnOutside.z
-            : spec
-              ? spec.centerZ
-              : SAVED_GARAGE_CONFIG.spawnOutside.z;
-
-        if (this.customDistricts && this.customDistricts.root.visible) {
-          onProgress?.(0.74, `Loading ${spec?.label ?? destLabel}...`);
-          await this.customDistricts.ensureZoneMounted(dest.zoneId, 16_000);
-          if (this.disposed) return;
-        }
+        const spec = zoneSpec;
+        const tx = initialSpawn ? initialSpawn.x : SAVED_GARAGE_CONFIG.spawnOutside.x;
+        const tz = initialSpawn ? initialSpawn.z : SAVED_GARAGE_CONFIG.spawnOutside.z;
 
         onProgress?.(0.88, `Connecting roads to ${spec?.label ?? destLabel}...`);
-        await this.warmWorldAt(tx, tz);
+        await this.warmWorldAt(tx, tz, this.isMobile || this.isIOS ? 140 : 280);
         if (this.disposed) return;
 
         this.activeZone = dest.zoneId;
@@ -1156,7 +1154,7 @@ export class OpenWorldEngine {
         onProgress?.(0.84, 'Connecting Garage driveway...');
         await this.warmWorldAt(gx, gz);
         if (this.disposed) return;
-        this.teleportPlayer(gx, gz, 0);
+        this.teleportPlayer(gx, gz, 0, true);
       } else {
         const fallbackSp = this.openWorldState?.getSpawnPoint();
         let rawX = fallbackSp?.x ?? 0;
@@ -1194,7 +1192,7 @@ export class OpenWorldEngine {
         await this.warmWorldAt(finalX, finalZ);
         if (this.disposed) return;
 
-        this.teleportPlayer(finalX, finalZ, finalYaw);
+        this.teleportPlayer(finalX, finalZ, finalYaw, true);
       }
 
       if (dest?.areaLabel && dest.areaLabel.trim()) {
@@ -1228,6 +1226,7 @@ export class OpenWorldEngine {
         ]);
       }
       if (!this.disposed) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         this.renderImmediateFrame();
         this.emitStats(true);
       }
@@ -4535,13 +4534,19 @@ export class OpenWorldEngine {
     }
   }
 
-  public teleportPlayer(x: number, z: number, yaw = 0): void {
+  public teleportPlayer(x: number, z: number, yaw = 0, skipRender = false): void {
     this.unloadWorkshopScene();
     this.unlockAudioOnGesture();
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     if (this.openWorldActors) {
-      this.openWorldState?.warmAt?.(x, z, this.isMobile || this.isIOS ? 8 : 20);
+      if (!skipRender) {
+        this.openWorldState?.warmAt?.(
+          x,
+          z,
+          this.isMobile || this.isIOS || this.isSoftwareGl ? 8 : 20,
+        );
+      }
       if (this.customDistricts?.root.visible) {
         this.customDistricts.updateStreaming(x, z);
       }
@@ -4550,8 +4555,10 @@ export class OpenWorldEngine {
       this.openWorldState?.update(0.016, this.clock.getElapsedTime(), x, z);
       this.currentArea = this.openWorldState?.describeLocation(x, z) ?? describeCameraContext(x, z);
       this.syncAtmosphereImmediate(0.016);
-      this.renderImmediateFrame();
-      this.emitStats(true);
+      if (!skipRender) {
+        this.renderImmediateFrame();
+        this.emitStats(true);
+      }
     }
   }
 
@@ -4767,7 +4774,6 @@ export class OpenWorldEngine {
         Boolean(this.showroomGroup),
       );
       if (mode !== 'garage') {
-        this.streetParkedCars?.update(dt);
         if (this.onlineRoomActive && this.openWorldActors) {
           const p = this.openWorldActors.getPlayerStatus();
           const sig: -1 | 0 | 1 | 2 = this.touchControl.hazard
@@ -4824,39 +4830,21 @@ export class OpenWorldEngine {
         }
       }
 
-      if (this.cities) {
-        if (mode !== 'garage') {
-          if (!this.openWorldState) {
-            this.cities.updateDynamic(
-              dt,
-              elapsed,
-              this.camera.position.x,
-              this.camera.position.z,
-              this.currentSettings.graphics.renderDistance,
-              this.currentSettings.graphics.propsDistance,
-            );
-          }
-          this.atmosphere.update(
-            this.timeOfDay,
-            this.weather,
+      if (mode !== 'garage') {
+        if (this.cities && !this.openWorldState) {
+          this.cities.updateDynamic(
             dt,
-            this.camera.position,
-            {
-              towerMaterial: this.cities.towerMaterial,
-              streetLampGlowMaterial: this.cities.streetLampGlowMaterial,
-              stationGlowMaterial: this.cities.stationGlowMaterial,
-              windowGlowMaterial: this.cities.windowGlowMaterial,
-              raceFloodMaterials: this.roads.raceFloodMaterials,
-              onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
-                this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-                this.cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-              },
-            },
+            elapsed,
+            this.camera.position.x,
+            this.camera.position.z,
+            this.currentSettings.graphics.renderDistance,
+            this.currentSettings.graphics.propsDistance,
           );
-        } else if (elapsed - this.lastGarageAtmoSyncAt > 0.5) {
-          this.lastGarageAtmoSyncAt = elapsed;
-          this.syncAtmosphereImmediate(dt, this.camera.position);
         }
+        this.syncAtmosphereImmediate(dt, this.camera.position);
+      } else if (elapsed - this.lastGarageAtmoSyncAt > 0.5) {
+        this.lastGarageAtmoSyncAt = elapsed;
+        this.syncAtmosphereImmediate(dt, this.camera.position);
       }
 
       if (mode !== 'garage' || this.carUpgradePhase !== 'idle') {
@@ -5213,8 +5201,6 @@ export class OpenWorldEngine {
     this.roads.dispose();
     this.garageSurroundings.dispose();
     this.cities?.dispose();
-    this.streetParkedCars?.dispose();
-    this.streetParkedCars = null;
     this.remotePlayers?.dispose();
     this.remotePlayers = null;
     this.openWorldActors?.dispose();

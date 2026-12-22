@@ -18,6 +18,7 @@ import { buildTraffic } from '../ocean-drive/world/traffic.js';
 import {
   CAR, CROSS_STREETS, groundHeightOpen,
 } from '../ocean-drive/world/layout.js';
+import { QUALITY } from '../ocean-drive/quality.js';
 
 const CROSS_WEST = -400;
 
@@ -137,6 +138,11 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
 
     P(0.92, 'Initializing street traffic');
     traffic = buildTraffic(root, { kit: cars.traffic, shot: false });
+  }
+  if (QUALITY.tier === 'low') {
+    root.traverse((obj) => {
+      if (obj.isMesh) obj.castShadow = false;
+    });
   }
   root.updateMatrixWorld(true);
   P(1, 'Ocean Drive ready');

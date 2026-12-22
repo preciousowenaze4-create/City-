@@ -66,8 +66,8 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
 ): AtmosphereHandle {
-  // 1. Dynamic 24h Sky Dome Shader (expanded to match 48 km continent + San Francisco Peninsula)
-  const skyGeo = new THREE.SphereGeometry(34000, 32, 20);
+  // 1. Dynamic 24h Sky Dome Shader (sized inside camera far=7500 so it is never clipped)
+  const skyGeo = new THREE.SphereGeometry(5200, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -107,6 +107,8 @@ export function buildAtmosphere(
     `,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.frustumCulled = false;
+  skyDome.renderOrder = -10;
   scene.add(skyDome);
 
   // 2. Crisp Night Starfield
@@ -115,7 +117,7 @@ export function buildAtmosphere(
   for (let i = 0; i < starCount; i++) {
     const theta = (i * 2.39996) % (Math.PI * 2);
     const phi = Math.acos(0.15 + ((i * 0.6180339) % 0.85));
-    const r = 32000;
+    const r = 4900;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi);
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -132,6 +134,7 @@ export function buildAtmosphere(
     depthWrite: false,
   });
   const stars = new THREE.Points(starGeo, starMat);
+  stars.frustumCulled = false;
   scene.add(stars);
 
   // 3. 3D Falling Rain Curtain (Active over Rainy Village when nearby + follows camera when Weather = 'rainy')
@@ -174,11 +177,11 @@ export function buildAtmosphere(
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const sunLight = new THREE.DirectionalLight(0xfff5dc, 3.35);
   sunLight.position.set(140, 210, 95);
-  sunLight.castShadow = true;
+  sunLight.castShadow = !isSoftwareGl && !isMobile;
   const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 1024;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 18;
-  sunLight.shadow.camera.far = isMobile ? 420 : 680;
+  sunLight.shadow.camera.far = isMobile ? 320 : 680;
   const nearBox = isSoftwareGl ? 64 : isMobile ? 34 : 48;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
@@ -243,12 +246,12 @@ export function buildAtmosphere(
     if (opts.shadows !== lastAppliedShadowLevel) {
       lastAppliedShadowLevel = opts.shadows;
       const targetNearSize = isSoftwareGl
-        ? 1024
+        ? 512
         : opts.shadows === 'low'
           ? 512
           : opts.shadows === 'medium'
-            ? (isMobile ? 1024 : 1536)
-            : (isMobile ? 1024 : 2048);
+            ? (isMobile ? 512 : 1536)
+            : (isMobile ? 768 : 2048);
 
       if (sunLight.shadow.mapSize.x !== targetNearSize) {
         sunLight.shadow.mapSize.set(targetNearSize, targetNearSize);

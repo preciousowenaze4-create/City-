@@ -373,20 +373,22 @@ export function createFurnitureMaterial() {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aSurf; uniform float uNight; varying vec4 vSurf; varying vec3 vEmit;')
       .replace('#include <color_vertex>', `
-vColor = vec3( 1.0 );
-#ifdef USE_COLOR
+vColor = vec4( 1.0 );
+#ifdef USE_COLOR_ALPHA
 vColor *= color;
+#elif defined( USE_COLOR )
+vColor.rgb *= color;
 #endif
 vec3 tintC = vec3( 1.0 );
 #ifdef USE_INSTANCING_COLOR
-tintC = instanceColor.xyz;
+tintC = instanceColor.rgb;
 #endif
 #ifdef USE_BATCHING_COLOR
-tintC = getBatchingColor( getIndirectIndex( gl_DrawID ) );
+tintC = getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
 #endif
-vColor = mix( vColor, vColor * tintC, aSurf.w );
+vColor.rgb = mix( vColor.rgb, vColor.rgb * tintC, aSurf.w );
 vSurf = aSurf;
-vEmit = color * aSurf.z * uNight;`);
+vEmit = color.rgb * aSurf.z * uNight;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec4 vSurf; varying vec3 vEmit;')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurf.x;')

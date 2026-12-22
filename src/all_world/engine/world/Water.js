@@ -725,7 +725,7 @@ vec3 wDisp = vec3(0.0);
         'reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );',
         'reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );\n\treflectedLight.directSpecular += directLight.color * waterSparkle( directLight.direction, geometryViewDir );'))
       .replace('#include <lights_fragment_maps>', /* glsl */`
-#if defined( RE_IndirectDiffuse ) && defined( USE_ENVMAP ) && defined( STANDARD ) && defined( ENVMAP_TYPE_CUBE_UV )
+#if defined( RE_IndirectDiffuse ) && defined( USE_ENVMAP ) && defined( STANDARD ) && defined( ENVMAP_TYPE_PMREM )
   iblIrradiance += getIBLIrradiance( geometryNormal );
 #endif
 #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
@@ -733,14 +733,22 @@ vec3 wDisp = vec3(0.0);
     vec3 rv = inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix );
     rv.y = abs( rv.y ) * 0.9 + 0.02; // never reflect the sky below the horizon
     rv = normalize( mix( normalize( rv ), inverseTransformDirection( geometryNormal, viewMatrix ), material.roughness * material.roughness ) );
-    radiance += textureCubeUV( envMap, envMapRotation * rv, material.roughness ).rgb * envMapIntensity;
+    #ifdef ENVMAP_TYPE_PMREM
+      radiance += textureLod( envMap, envMapRotation * rv, roughnessToMip( material.roughness ) ).rgb * envMapIntensity;
+    #else
+      radiance += textureCube( envMap, envMapRotation * rv ).rgb * envMapIntensity;
+    #endif
   }
 #endif`)
       .replace('#include <fog_fragment>', /* glsl */`#include <fog_fragment>
 #ifndef WATER_POND
 if ( wHorizon > 0.0 ) {
 #ifdef USE_ENVMAP
-  vec3 hz = textureCubeUV( envMap, envMapRotation * normalize( vWPos - cameraPosition ), 0.0 ).rgb;
+  #ifdef ENVMAP_TYPE_PMREM
+    vec3 hz = textureLod( envMap, envMapRotation * normalize( vWPos - cameraPosition ), 0.0 ).rgb;
+  #else
+    vec3 hz = textureCube( envMap, envMapRotation * normalize( vWPos - cameraPosition ) ).rgb;
+  #endif
   #ifdef TONE_MAPPING
   hz = toneMapping( hz );
   #endif

@@ -103,7 +103,7 @@ class FurnitureSet {
 const roadRule = (v, dflt) => (typeof v === 'function' ? v : v instanceof RegExp ? (name) => v.test(name) : () => dflt);
 
 export class Props {
-  constructor({ net, raster, colliders, data, isLand, groundAt, seed = 7, streets = null, signStyle = null, treeRules = null, treeMix = null, lights = null }) {
+  constructor({ net, raster, colliders, data, isLand, groundAt, seed = 7, streets = null, signStyle = null, treeRules = null, treeMix = null, lights = null, parkedCars = true, castShadow = true, impostors = true, treeNearMax = 420 }) {
     this.net = net; this.raster = raster; this.colliders = colliders; this.data = data; this.isLand = isLand;
     this.gy = groundAt || (() => 0);
     this.seed = seed;
@@ -115,6 +115,10 @@ export class Props {
     };
     this.signStyle = signStyle; this.treeRules = treeRules; this.treeMix = treeMix;
     this.lightOpts = lights && lights.clustered ? lights : null;
+    this.parkedCars = parkedCars !== false;
+    this.castShadow = castShadow !== false;
+    this.impostors = impostors !== false;
+    this.treeNearMax = treeNearMax;
     this.rnd = mulberry32(seed);
     this.group = new THREE.Group();
     this.group.name = 'props';
@@ -142,7 +146,7 @@ export class Props {
     if (this.colliders.boxes) for (let i = c0; i < this.colliders.boxes.length; i++) { const b = this.colliders.boxes[i]; if (b.kind === 2) this.treeGrid.add((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2); }
     this.poleGrid = new PointGrid(8);
     for (const p of this._sigPolePts || []) { this.grid.add(p[0], p[1]); this.poleGrid.add(p[0], p[1]); }
-    this.buildParkedCars();
+    if (this.parkedCars) this.buildParkedCars();
     this.buildFeatureLamps();
     this.buildStreetFurniture();
     this.buildFrontage();
@@ -449,7 +453,7 @@ export class Props {
     }
     // ---- rendering is delegated to trees.js (species, LOD, wind); placement stays here
     const placements = T.map(([x, z, s, hue, kind, ctx]) => ({ x, z, s, hue, kind, ctx }));
-    this.trees = buildTreeMeshes(placements, { groundAt: this.gy, colliders: this.colliders, seed: 1234, rules: this.treeRules || [], mix: this.treeMix });
+    this.trees = buildTreeMeshes(placements, { groundAt: this.gy, colliders: this.colliders, seed: 1234, rules: this.treeRules || [], mix: this.treeMix, impostors: this.impostors, castShadow: this.castShadow, nearMax: this.treeNearMax });
     this.counts.trees = this.trees.count;
     if (this.trees.group) this.group.add(this.trees.group);
   }
@@ -1015,7 +1019,7 @@ export class Props {
         }
       }
       bm.perObjectFrustumCulled = true; bm.sortObjects = false; bm.frustumCulled = false;
-      bm.castShadow = true; bm.receiveShadow = true;
+      bm.castShadow = this.castShadow; bm.receiveShadow = true;
       this.group.add(bm);
       this.furniture = { mesh: bm, ids, cx, cy, cz, yaws, types, r2, vis: new Uint8Array(maxI).fill(1), knocked: new Uint8Array(maxI), n: maxI };
       this.counts.furnitureInstances = maxI; this.counts.furnitureTris = tris;

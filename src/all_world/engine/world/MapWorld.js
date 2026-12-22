@@ -131,6 +131,7 @@ export class MapWorld {
    * @param {boolean} [o.skipAtmosphere=false]  skip Atmosphere sky/shadow/PMREM creation and use a lightweight stub
    * @param {number|string} [o.timeOfDay='golden']  hours 0..24 or a TIME_PRESETS name
    * @param {number} [o.waterLevel=-0.6]  flat water plane height (m); land never dips below 0
+   * @param {number} [o.texSize=512]  procedural canvas texture resolution
    * @param {number} [o.pbrSize=1024]  PBR texture-set resolution
    * @param {object} [o.spawn]  MapData.findSpawn options ({ road, at })
    * @param {boolean} [o.filler=true]  low-detail context ring (filler buildings + outer lots) around the district
@@ -138,7 +139,7 @@ export class MapWorld {
    * @param {object} [o.roads]  RoadNetwork options ({ deckHolds })
    * @param {object} [o.buildings]  BuildingBuilder options ({ style, baseGrid, detailGrid, lodDist, detailFloors, maxWindows })
    * @param {object} [o.props]  Props options ({ seed, streets, signStyle })
-   * @param {object} [o.vegetation]  Vegetation options ({ rules, mix })
+   * @param {object} [o.vegetation]  Vegetation options ({ rules, mix, impostors, nearMax })
    * @param {object|number|false} [o.traffic]  Traffic options ({ count, seed, busLivery, worker, mix }) or a vehicle count; false = none.
    *        mix (opt-in): { typeName: share } fleet shares (TrafficSim typeCounts, e.g. { taxi: 0.3 }); default unchanged
    *        area (opt-in): { recycleRadius, spawnRadius } m around the camera the fleet is kept in (default 700 / 620)
@@ -278,11 +279,21 @@ export class MapWorld {
 
     P(0.12, 'Textures');
     const R = this.renderer;
+    const TS = o.texSize || 512;
+    const TS_SM = Math.min(256, TS);
+    const asphalt = makeAsphaltTexture(R, TS);
+    const paving = makePavingTexture(R, TS);
+    const ground = makeGroundTexture(R, TS);
+    await tick();
+    const grass = makeGrassTexture(R, TS_SM);
+    const water = makeWaterNormalMap(R, TS_SM);
+    const facade = makeFacadeTextures(R, TS);
+    await tick();
     this.tex = {
-      asphalt: makeAsphaltTexture(R), paving: makePavingTexture(R), ground: makeGroundTexture(R),
-      grass: makeGrassTexture(R), water: makeWaterNormalMap(R), facade: makeFacadeTextures(R),
+      asphalt, paving, ground,
+      grass, water, facade,
     };
-    this.tex.pbr = (await pbrP) || await loadPbrTextures(R, { size: 256 }).catch(() => null);
+    this.tex.pbr = (await pbrP) || await loadPbrTextures(R, { size: o.pbrSize || 256 }).catch(() => null);
     if (this.tex.pbr) console.info(`[MapWorld] PBR texture sets: ${this.tex.pbr.loaded}/${this.tex.pbr.wanted} loaded (rest procedural)`);
     this._makeMaterials();
     await tick();
@@ -321,7 +332,8 @@ export class MapWorld {
     this.props = new Props({
       net: this.net, raster: this.raster, colliders: this.colliders, data, isLand: (x, z) => this.isLand(x, z), groundAt: (x, z) => this._groundAt(x, z),
       seed: PO.seed ?? 4242, streets: PO.streets || null, signStyle: PO.signStyle || null, treeRules: VO.rules || null, treeMix: VO.mix || null,
-      lights: LO,
+      lights: LO, parkedCars: PO.parkedCars !== false, castShadow: PO.castShadow !== false,
+      impostors: VO.impostors !== false, treeNearMax: VO.nearMax ?? 420,
     });
     this.group.add(this.props.build());
     await tick();
@@ -526,7 +538,11 @@ export class MapWorld {
     const water = createWaterMaterial({ normalMap: T.water, noiseMap: null, refraction });
     const pond = createWaterMaterial({ normalMap: T.water, noiseMap: null, pond: true, refraction });
     const G = (T.pbr && T.pbr.ground) || {};
-    const fac = createFacadeMaterials(T.facade, T.pbr);
+    const BO = this.opts.buildings || {};
+    const fac = createFacadeMaterials(T.facade, T.pbr, {
+      fastGlass: !!BO.fastGlass,
+      castShadow: BO.castShadow !== false,
+    });
     this.mat = {
       ground, water, pond,
       road: createRoadMaterial(T.asphalt, G.asphalt || null),
@@ -772,6 +788,7 @@ diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix
       offset: this.offset,
       baseGrid: BO.baseGrid || o.baseGrid || [7, 7], detailGrid: BO.detailGrid || o.detailGrid || [8, 8], lodDist: BO.lodDist || o.buildingLod || 300,
       detailFloors: BO.detailFloors ?? 4, maxWindows: BO.maxWindows ?? 120000, style: BO.style || null,
+      castShadow: BO.castShadow !== false,
     };
   }
 
@@ -866,7 +883,8 @@ diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix
       else if (from === 0) log.minDist = Math.min(log.minDist, TileStreamer.rectDist(t, view.x, view.z));
     };
     // ---- build the spawn neighbourhood now (the loading screen waits only for these)
-    const sp = this._spawn.position, gy = this.getGroundHeight(sp.x, sp.z);
+    const sp = (SO.prewarmAt && Number.isFinite(SO.prewarmAt.x) && Number.isFinite(SO.prewarmAt.z)) ? SO.prewarmAt : this._spawn.position;
+    const gy = this.getGroundHeight(sp.x, sp.z);
     const t0 = performance.now();
     const eager = await S.prewarm({ x: sp.x, y: gy + 3, z: sp.z, h: 3 }, { radius: SO.spawnRadius, onProgress: (f) => P(0.6 + 0.2 * f, 'Buildings') });
     this.streamLoad = { eagerTiles: eager, tiles: S.tiles.length, ms: Math.round(performance.now() - t0) };

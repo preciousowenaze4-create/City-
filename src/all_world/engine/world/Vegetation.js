@@ -98,12 +98,12 @@ const ruleTest = (r, name) => (typeof r.road === 'function' ? !!r.road(name) : r
 /**
  * Plant procedural trees (see the header for the placement fields, rules and mix).
  * @param {Array<{ x: number, z: number, s?: number, hue?: number, kind?: string, ctx?: object }>} placements
- * @param {{ groundAt?: (x: number, z: number) => number, colliders?: any, seed?: number, rules?: any[], mix?: object, foliageLight?: boolean|object }} [opts]
+ * @param {{ groundAt?: (x: number, z: number) => number, colliders?: any, seed?: number, rules?: any[], mix?: object, foliageLight?: boolean|object, impostors?: boolean, castShadow?: boolean, nearMax?: number }} [opts]
  *   groundAt(x, z): the ground height under a tree (default 0). foliageLight (default false): applyFoliageLighting
  *   (VegMaterials.js) on the leaves and impostors: true or its options
  * @returns {TreeMeshes}
  */
-export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = null, seed = 1, rules = [], mix = null, foliageLight = false } = {}) {
+export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = null, seed = 1, rules = [], mix = null, foliageLight = false, impostors = true, castShadow = true, nearMax = 420 } = {}) {
   const n = Math.min(placements.length, MAX_TREES);
   if (!n) return { group: null, count: 0, update() {} };
   const t0 = (globalThis.performance || Date).now();
@@ -261,8 +261,8 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
     group.add(mesh);
     return { mesh, tint, mat: mesh.instanceMatrix.array, tin: tint.array };
   };
-  const near = SPECIES.map((name, i) => mkNear(name, treeMat, counts[i], true));
-  const shrubMesh = nSh ? mkNear('shrub', shrubMat, nSh, true) : null;
+  const near = SPECIES.map((name, i) => mkNear(name, treeMat, counts[i], castShadow !== false));
+  const shrubMesh = nSh ? mkNear('shrub', shrubMat, nSh, castShadow !== false) : null;
   const grassMesh = nGr ? mkNear('grass', grassMat, nGr, false) : null;
 
   // shrub / grass instance data (static per instance; partitioned like trees)
@@ -285,7 +285,9 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
   // ---------------------------------------------------------- impostors
   let impMesh = null;
   const bakeModels = SPECIES.map((name) => { const g = models[name].geo; return { geo: g, center: g.boundingSphere.center.clone(), radius: g.boundingSphere.radius }; });
-  const baked = bakeVegImpostors(bakeModels, atlas.levels);
+  const baked = impostors !== false ? bakeVegImpostors(bakeModels, atlas.levels) : null;
+  const nearFadeEnd = Math.max(120, nearMax || 420);
+  const nearFadeStart = Math.max(80, nearFadeEnd - 35);
   if (baked) {
     const ig = new THREE.InstancedBufferGeometry();
     ig.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
@@ -306,10 +308,10 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
     group.add(impMesh);
     stats.impostors = true;
   } else {
-    // no impostors: keep near models out to a longer range instead
-    treeMat.userData.uFade.value.set(380, 420, 1, 0.1);
+    // no impostors: keep near models out to the configured range instead
+    treeMat.userData.uFade.value.set(nearFadeStart, nearFadeEnd, 1, 0.1);
   }
-  const treeFadeEnd = baked ? TREE_FADE.end : 420;
+  const treeFadeEnd = baked ? TREE_FADE.end : nearFadeEnd;
 
   // ---------------------------------------------------------- near-set partitioning
   const last = new THREE.Vector3(Infinity, 0, 0);

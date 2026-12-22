@@ -4,7 +4,6 @@ import { MapWorld } from '@vibe/engine/world';
 import { prepareMiamiData } from './samples/miami-drive/world.js';
 import { loadAndMergeCities } from './samples/city/merge.js';
 import { loadOceanDriveDistrict } from './samples/city/ocean-drive.js';
-import { preloadCars } from './samples/ocean-drive/world/cars-glb.js';
 import { streetPlan } from './samples/ocean-drive/world/hotels.js';
 import { CROSS, CROSS_STREETS } from './samples/ocean-drive/world/layout.js';
 import { mulberry32 } from './samples/ocean-drive/textures/noise.js';
@@ -712,6 +711,7 @@ export async function mountAllWorld(options: {
   isSoftwareGl: boolean;
   initialTimeOfDay: number;
   cityId?: CityId;
+  initialSpawn?: { x: number; z: number; yaw?: number };
   onProgress?: (fraction: number, label?: string) => void;
 }): Promise<AllWorldHandle> {
   const {
@@ -724,6 +724,7 @@ export async function mountAllWorld(options: {
     isSoftwareGl,
     initialTimeOfDay,
     cityId = 'garage',
+    initialSpawn,
     onProgress,
   } = options;
   const desk = !isMobile && !isIOS && !isSoftwareGl;
@@ -742,19 +743,14 @@ export async function mountAllWorld(options: {
   // =========================================================================
   if (cityId === 'ocean-drive') {
     const odOffsetX = 0;
-    const carsPreload = desk
-      ? Promise.race([
-          preloadCars(),
-          new Promise<unknown[]>((resolve) => setTimeout(() => resolve([]), 1800)),
-        ])
-      : Promise.resolve([]);
+    const carsPreload = Promise.resolve([]);
 
     const oceanDrive = await loadOceanDriveDistrict({
       scene,
       renderer,
       offsetX: odOffsetX,
       carsPreload,
-      skipCars: !desk,
+      skipCars: true,
       onProgress: (f: number) => onProgress?.(0.05 + f * 0.9, 'Building Ocean Drive'),
     });
 
@@ -874,7 +870,7 @@ export async function mountAllWorld(options: {
     base: `${base}nyc/textures-512/`,
     manifestIds: true,
     basisPath: `${base}miami/basis/`,
-    proceduralWorkers: false,
+    proceduralWorkers: desk ? 2 : 1,
     maxAnisotropy: isSoftwareGl ? 1 : Math.min(8, maxAnisotropy),
   });
 
@@ -906,6 +902,10 @@ export async function mountAllWorld(options: {
         )
       : new Set<string>();
 
+  const isMetropolisSpawn =
+    cityId === 'nyc' &&
+    Boolean(initialSpawn && Math.hypot(initialSpawn.x - 2060, initialSpawn.z - 220) < 900);
+
   const world = new MapWorld({
     scene,
     renderer,
@@ -917,6 +917,10 @@ export async function mountAllWorld(options: {
     atmosphere: { camera },
     spawn: { at: { x: districtCenter.x, z: districtCenter.z, heading: 0 } },
     buildings: {
+      fastGlass: isSoftwareGl || !desk,
+      castShadow: desk,
+      lodDist: desk ? 240 : 140,
+      detailFloors: desk ? 4 : 2,
       style: {
         oldProb: () => 0.35,
         victorianProb: () => 0.02,
@@ -925,42 +929,50 @@ export async function mountAllWorld(options: {
       },
     },
     props: {
+      parkedCars: false,
+      castShadow: desk,
       streets: {
         boulevard: () => true,
         lampStyle: (name: string) => (/^Ocean Drive$/.test(name) ? 'acorn' : null),
       },
     },
-    vegetation: miamiRoads.size
-      ? {
-          rules: [
-            {
-              road: (name: string) => miamiRoads.has(name),
-              species: 'palm',
-              share: 0.86,
-              other: 'round',
-              radius: 40,
-            },
-          ],
-        }
-      : undefined,
+    vegetation: {
+      ...(miamiRoads.size
+        ? {
+            rules: [
+              {
+                road: (name: string) => miamiRoads.has(name),
+                species: 'palm',
+                share: 0.86,
+                other: 'round',
+                radius: 40,
+              },
+            ],
+          }
+        : {}),
+      impostors: desk,
+      nearMax: desk ? 420 : 195,
+    },
     traffic: false,
     streaming: {
-      radius: desk ? 600 : 210,
-      spawnRadius: desk ? 240 : 105,
+      radius: desk ? 460 : 185,
+      spawnRadius: isMetropolisSpawn ? 75 : desk ? 175 : 90,
       fillerRadius: 0,
-      keep: desk ? 200 : 60,
-      maxReach: desk ? 280 : 95,
-      openRadius: desk ? 240 : 85,
+      keep: desk ? 180 : 55,
+      maxReach: desk ? 220 : 85,
+      openRadius: desk ? 180 : 75,
       altitudeScale: 3,
-      detailMargin: desk ? 44 : 16,
-      detailKeep: desk ? 32 : 12,
+      detailMargin: desk ? 36 : 14,
+      detailKeep: desk ? 24 : 10,
       budgetMs: desk ? 1.5 : 1.0,
       maxConcurrent: 1,
       uploadBytesPerFrame: desk ? 2.0e6 : 0.9e6,
+      prewarmAt: initialSpawn ? { x: initialSpawn.x, z: initialSpawn.z } : undefined,
     },
     lights: { clustered: false },
     physics: false,
-    pbrSize: isSoftwareGl || !desk ? 256 : 512,
+    texSize: isSoftwareGl || !desk ? 256 : 512,
+    pbrSize: isSoftwareGl || !desk ? 128 : 256,
   });
 
   await world.load((f: number) => onProgress?.(0.22 + f * 0.72, `Building ${cityEntry.name}`));
@@ -987,7 +999,8 @@ export async function mountAllWorld(options: {
         };
 
   // Warm tick at the actual spawn point so nearby buildings/roads stream immediately
-  world.update(0.016, new THREE.Vector3(spawnPoint.x, 12, spawnPoint.z));
+  const warmOrigin = initialSpawn ?? spawnPoint;
+  world.update(0.016, new THREE.Vector3(warmOrigin.x, 12, warmOrigin.z));
   onProgress?.(1, `${cityEntry.name} ready`);
 
   const gBounds = SAVED_GARAGE_CONFIG.clearBounds;

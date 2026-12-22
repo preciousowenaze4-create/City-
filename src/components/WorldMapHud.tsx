@@ -71,8 +71,16 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   useEffect(() => {
     const data = engineRef.current?.getOpenWorldMapData() ?? null;
     allWorldSnapRef.current = data?.allWorldMap ?? null;
-    bakedMapRef.current = data ? bakeWorldMapCanvas(data) : null;
-    mapDirtyRef.current = true;
+    if (!data) {
+      bakedMapRef.current = null;
+      mapDirtyRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      bakedMapRef.current = bakeWorldMapCanvas(data);
+      mapDirtyRef.current = true;
+    }, 90);
+    return () => window.clearTimeout(timer);
   }, [stats.loaded, stats.mapRevision, engineRef]);
 
   useEffect(() => {

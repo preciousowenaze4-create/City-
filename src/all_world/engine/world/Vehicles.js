@@ -2035,18 +2035,20 @@ export function createVehicleMaterial({ brake = true, lamps = true, glass = fals
 attribute float aPaint; attribute float aLamp; attribute vec3 aSurf;${brake ? '\nattribute float aBrake;' : ''}
 uniform float uDark; varying vec3 vLampE; varying vec3 vSurf;`)
       .replace('#include <color_vertex>', `
-vColor = vec3( 1.0 );
-#ifdef USE_COLOR
+vColor = vec4( 1.0 );
+#ifdef USE_COLOR_ALPHA
 vColor *= color;
+#elif defined( USE_COLOR )
+vColor.rgb *= color;
 #endif
 vec3 tintC = vec3( 1.0 );
 #ifdef USE_INSTANCING_COLOR
-tintC = instanceColor.xyz;
+tintC = instanceColor.rgb;
 #endif
 #ifdef USE_BATCHING_COLOR
-tintC = getBatchingColor( getIndirectIndex( gl_DrawID ) );
+tintC = getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
 #endif
-vColor = mix( vColor, vColor * tintC, aPaint );
+vColor.rgb = mix( vColor.rgb, vColor.rgb * tintC, aPaint );
 vSurf = aSurf;
 vLampE = vec3( 0.0 );
 ${lamps ? `float brk = ${brake ? 'aBrake' : '0.0'};

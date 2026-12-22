@@ -36,13 +36,13 @@ export const WIN_RECTS = [
   [[0.03, 0.97, 0.28, 0.95]],                          // OFFICE_MODERN
   [[0.25, 0.75, 0.22, 0.84]],                          // SMALL
 ];
-const LAYERS = 12, CS = 512, B = 128;
+const LAYERS = 12;
 
 function rgb(r, g, b) { return `rgb(${r | 0},${g | 0},${b | 0})`; }
 function D(kind, rough, metal) { return rgb(kind === 'w' ? 255 : kind === 't' ? 128 : 0, rough * 255, metal * 255); }
-function eachCell(fn) { for (let f = 0; f < 4; f++) for (let b = 0; b < 4; b++) fn(b * B, f * B, b, f); }
+function eachCell(fn, B) { for (let f = 0; f < 4; f++) for (let b = 0; b < 4; b++) fn(b * B, f * B, b, f); }
 // rect in cell fractions (bottom origin) -> canvas px of cell (cx, cy = top-left of the cell in canvas coords)
-function cr(cx, cy, x0, x1, y0, y1) { return [cx + x0 * B, cy + (1 - y1) * B, (x1 - x0) * B, (y1 - y0) * B]; }
+function cr(cx, cy, x0, x1, y0, y1, B) { return [cx + x0 * B, cy + (1 - y1) * B, (x1 - x0) * B, (y1 - y0) * B]; }
 function rect(ga, gd, r, col, kind, rough, metal) {
   ga.fillStyle = rgb(col[0], col[1], col[2]); ga.fillRect(r[0], r[1], r[2], r[3]);
   gd.fillStyle = D(kind, rough, metal); gd.fillRect(r[0], r[1], r[2], r[3]);
@@ -58,83 +58,86 @@ function framed(ga, gd, r, col, w, rough, metal, { vbars = 0, hbars = [] } = {})
 
 const LAYER_DRAW = [
   // 0 punched office window: dark bronze frame, transom, stone sill
-  (ga, gd) => eachCell((x, y) => {
-    framed(ga, gd, cr(x, y, 0.16, 0.84, 0.22, 0.84), [58, 52, 46], 4, 0.4, 0.6, { vbars: 1, hbars: [0.78] });
-    rect(ga, gd, cr(x, y, 0.13, 0.87, 0.17, 0.22), [196, 190, 178], 't', 0.8, 0);
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    framed(ga, gd, cr(x, y, 0.16, 0.84, 0.22, 0.84, B), [58, 52, 46], px(4), 0.4, 0.6, { vbars: 1, hbars: [0.78] });
+    rect(ga, gd, cr(x, y, 0.13, 0.87, 0.17, 0.22, B), [196, 190, 178], 't', 0.8, 0);
+  }, B),
   // 1 pairs of double-hung windows (residential / hotel), white frames
-  (ga, gd) => eachCell((x, y) => {
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
     for (const [a, b] of [[0.1, 0.45], [0.55, 0.9]]) {
-      framed(ga, gd, cr(x, y, a, b, 0.18, 0.86), [236, 234, 228], 4, 0.6, 0, { hbars: [0.5] });
-      rect(ga, gd, cr(x, y, a - 0.03, b + 0.03, 0.14, 0.18), [214, 208, 196], 't', 0.8, 0);
+      framed(ga, gd, cr(x, y, a, b, 0.18, 0.86, B), [236, 234, 228], px(4), 0.6, 0, { hbars: [0.5] });
+      rect(ga, gd, cr(x, y, a - 0.03, b + 0.03, 0.14, 0.18, B), [214, 208, 196], 't', 0.8, 0);
     }
-  }),
+  }, B),
   // 2 classic: tall windows between piers, bronze spandrel panels
-  (ga, gd) => eachCell((x, y) => {
-    framed(ga, gd, cr(x, y, 0.18, 0.82, 0.06, 0.92), [72, 60, 48], 3, 0.4, 0.6, { vbars: 1, hbars: [0.3] });
-    rect(ga, gd, cr(x, y, 0.18, 0.82, 0.92, 1), [84, 70, 56], 't', 0.5, 0.6);
-    rect(ga, gd, cr(x, y, 0.18, 0.82, 0, 0.06), [84, 70, 56], 't', 0.5, 0.6);
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    framed(ga, gd, cr(x, y, 0.18, 0.82, 0.06, 0.92, B), [72, 60, 48], px(3), 0.4, 0.6, { vbars: 1, hbars: [0.3] });
+    rect(ga, gd, cr(x, y, 0.18, 0.82, 0.92, 1, B), [84, 70, 56], 't', 0.5, 0.6);
+    rect(ga, gd, cr(x, y, 0.18, 0.82, 0, 0.06, B), [84, 70, 56], 't', 0.5, 0.6);
+  }, B),
   // 3 ribbon windows (continuous)
-  (ga, gd) => {
+  (ga, gd, _r, B, px, CS) => {
+    const step = CS / 8;
     for (let f = 0; f < 4; f++) {
       const y = f * B;
       glass(ga, gd, [0, y + (1 - 0.76) * B, CS, 0.5 * B]);
-      for (let b = 0; b < 8; b++) rect(ga, gd, [b * 64 - 2, y + (1 - 0.76) * B, 4, 0.5 * B], [70, 72, 74], 't', 0.35, 0.8);
-      rect(ga, gd, [0, y + (1 - 0.76) * B, CS, 3], [70, 72, 74], 't', 0.35, 0.8);
-      rect(ga, gd, [0, y + (1 - 0.26) * B - 3, CS, 3], [70, 72, 74], 't', 0.35, 0.8);
+      for (let b = 0; b < 8; b++) rect(ga, gd, [b * step - px(2), y + (1 - 0.76) * B, px(4), 0.5 * B], [70, 72, 74], 't', 0.35, 0.8);
+      rect(ga, gd, [0, y + (1 - 0.76) * B, CS, px(3)], [70, 72, 74], 't', 0.35, 0.8);
+      rect(ga, gd, [0, y + (1 - 0.26) * B - px(3), CS, px(3)], [70, 72, 74], 't', 0.35, 0.8);
     }
   },
   // 4 vertical slots (continuous), dark recessed spandrel panel at each floor line
-  (ga, gd) => eachCell((x, y) => {
-    glass(ga, gd, cr(x, y, 0.3, 0.7, 0, 1));
-    rect(ga, gd, cr(x, y, 0.3, 0.7, 0, 0.2), [52, 50, 48], 't', 0.5, 0.3);
-    rect(ga, gd, cr(x, y, 0.3, 0.32, 0, 1), [60, 60, 62], 't', 0.4, 0.7);
-    rect(ga, gd, cr(x, y, 0.68, 0.7, 0, 1), [60, 60, 62], 't', 0.4, 0.7);
-  }),
+  (ga, gd, _r, B) => eachCell((x, y) => {
+    glass(ga, gd, cr(x, y, 0.3, 0.7, 0, 1, B));
+    rect(ga, gd, cr(x, y, 0.3, 0.7, 0, 0.2, B), [52, 50, 48], 't', 0.5, 0.3);
+    rect(ga, gd, cr(x, y, 0.3, 0.32, 0, 1, B), [60, 60, 62], 't', 0.4, 0.7);
+    rect(ga, gd, cr(x, y, 0.68, 0.7, 0, 1, B), [60, 60, 62], 't', 0.4, 0.7);
+  }, B),
   // 5 industrial steel multi-pane windows
-  (ga, gd) => eachCell((x, y) => {
-    const r = cr(x, y, 0.06, 0.94, 0.45, 0.86);
-    framed(ga, gd, r, [48, 52, 50], 3, 0.5, 0.6);
-    for (let i = 1; i < 7; i++) rect(ga, gd, [r[0] + (r[2] * i) / 7 - 1, r[1], 2, r[3]], [48, 52, 50], 't', 0.5, 0.6);
-    for (let i = 1; i < 3; i++) rect(ga, gd, [r[0], r[1] + (r[3] * i) / 3 - 1, r[2], 2], [48, 52, 50], 't', 0.5, 0.6);
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    const r = cr(x, y, 0.06, 0.94, 0.45, 0.86, B);
+    framed(ga, gd, r, [48, 52, 50], px(3), 0.5, 0.6);
+    for (let i = 1; i < 7; i++) rect(ga, gd, [r[0] + (r[2] * i) / 7 - px(1), r[1], px(2), r[3]], [48, 52, 50], 't', 0.5, 0.6);
+    for (let i = 1; i < 3; i++) rect(ga, gd, [r[0], r[1] + (r[3] * i) / 3 - px(1), r[2], px(2)], [48, 52, 50], 't', 0.5, 0.6);
+  }, B),
   // 6 parking garage: open dark slots
-  (ga, gd) => eachCell((x, y) => {
-    rect(ga, gd, cr(x, y, 0.04, 0.96, 0.22, 0.9), [16, 17, 19], 't', 0.95, 0);
-    rect(ga, gd, cr(x, y, 0.04, 0.96, 0.84, 0.9), [40, 41, 44], 't', 0.95, 0);
-  }),
+  (ga, gd, _r, B) => eachCell((x, y) => {
+    rect(ga, gd, cr(x, y, 0.04, 0.96, 0.22, 0.9, B), [16, 17, 19], 't', 0.95, 0);
+    rect(ga, gd, cr(x, y, 0.04, 0.96, 0.84, 0.9, B), [40, 41, 44], 't', 0.95, 0);
+  }, B),
   // 7 modern residential: floor-to-ceiling glass, rail bars in the lower part
-  (ga, gd) => eachCell((x, y) => {
-    framed(ga, gd, cr(x, y, 0.04, 0.96, 0.06, 0.94), [82, 86, 90], 3, 0.3, 0.8, { vbars: 1 });
-    rect(ga, gd, cr(x, y, 0.04, 0.96, 0.33, 0.35), [190, 194, 198], 't', 0.3, 0.9);
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    framed(ga, gd, cr(x, y, 0.04, 0.96, 0.06, 0.94, B), [82, 86, 90], px(3), 0.3, 0.8, { vbars: 1 });
+    rect(ga, gd, cr(x, y, 0.04, 0.96, 0.33, 0.35, B), [190, 194, 198], 't', 0.3, 0.9);
+  }, B),
   // 8 storefront: big glass, bulkhead, door in one bay of four
-  (ga, gd) => eachCell((x, y, b) => {
-    framed(ga, gd, cr(x, y, 0.03, 0.97, 0.08, 0.8), [34, 34, 36], 3, 0.4, 0.7, b === 1 ? {} : { vbars: 1 });
-    rect(ga, gd, cr(x, y, 0, 1, 0, 0.08), [48, 46, 44], 't', 0.6, 0.2);
-    if (b === 1) framed(ga, gd, cr(x, y, 0.36, 0.64, 0.08, 0.72), [26, 26, 28], 4, 0.4, 0.7, { hbars: [0.45] });
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y, b) => {
+    framed(ga, gd, cr(x, y, 0.03, 0.97, 0.08, 0.8, B), [34, 34, 36], px(3), 0.4, 0.7, b === 1 ? {} : { vbars: 1 });
+    rect(ga, gd, cr(x, y, 0, 1, 0, 0.08, B), [48, 46, 44], 't', 0.6, 0.2);
+    if (b === 1) framed(ga, gd, cr(x, y, 0.36, 0.64, 0.08, 0.72, B), [26, 26, 28], px(4), 0.4, 0.7, { hbars: [0.45] });
+  }, B),
   // 9 Victorian double-hung with white surround and crown
-  (ga, gd) => eachCell((x, y) => {
-    rect(ga, gd, cr(x, y, 0.22, 0.78, 0.08, 0.92), [238, 236, 230], 't', 0.6, 0);
-    rect(ga, gd, cr(x, y, 0.19, 0.81, 0.92, 0.97), [238, 236, 230], 't', 0.6, 0);
-    framed(ga, gd, cr(x, y, 0.28, 0.72, 0.12, 0.86), [238, 236, 230], 3, 0.6, 0, { hbars: [0.5] });
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    rect(ga, gd, cr(x, y, 0.22, 0.78, 0.08, 0.92, B), [238, 236, 230], 't', 0.6, 0);
+    rect(ga, gd, cr(x, y, 0.19, 0.81, 0.92, 0.97, B), [238, 236, 230], 't', 0.6, 0);
+    framed(ga, gd, cr(x, y, 0.28, 0.72, 0.12, 0.86, B), [238, 236, 230], px(3), 0.6, 0, { hbars: [0.5] });
+  }, B),
   // 10 modern office: wide windows with thin aluminium frames
-  (ga, gd) => eachCell((x, y) => {
-    framed(ga, gd, cr(x, y, 0.03, 0.97, 0.28, 0.95), [150, 154, 158], 3, 0.3, 0.9, { vbars: 1 });
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    framed(ga, gd, cr(x, y, 0.03, 0.97, 0.28, 0.95, B), [150, 154, 158], px(3), 0.3, 0.9, { vbars: 1 });
+  }, B),
   // 11 small single windows
-  (ga, gd) => eachCell((x, y) => {
-    framed(ga, gd, cr(x, y, 0.25, 0.75, 0.22, 0.84), [220, 218, 212], 3, 0.6, 0, { hbars: [0.5] });
-    rect(ga, gd, cr(x, y, 0.22, 0.78, 0.18, 0.22), [200, 196, 186], 't', 0.8, 0);
-  }),
+  (ga, gd, _r, B, px) => eachCell((x, y) => {
+    framed(ga, gd, cr(x, y, 0.25, 0.75, 0.22, 0.84, B), [220, 218, 212], px(3), 0.6, 0, { hbars: [0.5] });
+    rect(ga, gd, cr(x, y, 0.22, 0.78, 0.18, 0.22, B), [200, 196, 186], 't', 0.8, 0);
+  }, B),
 ];
 
 const arrayTex = makeDataArrayTexture;
 
-export function makeFacadeTextures(renderer) {
+export function makeFacadeTextures(renderer, CS = 512) {
+  const B = CS / 4;
+  const px = (v) => Math.max(1, Math.round((v * CS) / 512));
   const ca = makeCanvas(CS), cd = makeCanvas(CS);
   const ga = ctx2d(ca), gd = ctx2d(cd);
   const alb = new Uint8Array(CS * CS * 4 * LAYERS);
@@ -143,7 +146,7 @@ export function makeFacadeTextures(renderer) {
     ga.globalAlpha = 1; gd.globalAlpha = 1;
     ga.fillStyle = '#808080'; ga.fillRect(0, 0, CS, CS);
     gd.fillStyle = D(0, 0.8, 0); gd.fillRect(0, 0, CS, CS);
-    LAYER_DRAW[l](ga, gd, mulberry32(1000 + l * 7919));
+    LAYER_DRAW[l](ga, gd, mulberry32(1000 + l * 7919), B, px, CS);
     const ia = ga.getImageData(0, 0, CS, CS).data, id = gd.getImageData(0, 0, CS, CS).data;
     const base = l * CS * CS * 4, rowB = CS * 4;
     for (let y = 0; y < CS; y++) { // flip: canvas top row -> texture top row (v = 1)
