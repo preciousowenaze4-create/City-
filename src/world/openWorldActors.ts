@@ -35,7 +35,8 @@ import { SAVED_GARAGE_CONFIG } from './worldLayout';
 import { loadSavedModularConfig, subscribeModularConfig } from './modularCatalog';
 import { loadModularBaseBundle } from './modularCharacterLoader';
 import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
-import { resolveCircleVsCarObb } from './knockableRoadProps';
+import { resolveCarVsCarCollision, resolveCircleVsCarObb } from './knockableRoadProps';
+import { onlineMultiplayer } from './onlineMultiplayer';
 
 export type PlayerMode =
   | 'driving'
@@ -1203,6 +1204,80 @@ export async function createOpenWorldActors(options: {
         const scrapeIntensity = clamp((scrapeSpd - 1.8) / 22, 0.2, 1.0);
         spawnImpactSparks(hitX, carState.y + 0.45, hitZ, nx, 0.30, nz, scrapeIntensity * 0.72, carState.y - 0.08);
         carAudioEngine.triggerScrapeSparkSound(scrapeIntensity);
+      }
+    }
+
+    // Solid car-vs-car collision against nearby online multiplayer vehicles ("never pass skin to skin")
+    const remotes = onlineMultiplayer.getRemotePlayersMap();
+    if (remotes.size > 0) {
+      const nowMs = performance.now();
+      const myHalfLen = clamp((activeWheelbase || 2.79) * 0.76, 1.95, 2.70);
+      const myHalfWid = clamp((activeTrackWidth || 1.52) * 0.58, 0.88, 1.12);
+      for (const rec of remotes.values()) {
+        const st = rec.state;
+        const ageSec = Math.max(0, Math.min(0.22, (nowMs - rec.receivedAtMs) / 1000));
+        const rx = st.x + rec.vx * ageSec;
+        const rz = st.z + rec.vz * ageSec;
+        const dSq = (carState.x - rx) * (carState.x - rx) + (carState.z - rz) * (carState.z - rz);
+        if (dSq > 10 * 10) continue;
+        // Skip if cars are on completely different vertical decks (highway overpass vs underpass)
+        if (Math.abs(carState.y - st.y) > 2.6) continue;
+
+        const isDemon = rec.carId === 'dodge_challenger_srt_demon';
+        const hit = resolveCarVsCarCollision(
+          {
+            x: carState.x,
+            z: carState.z,
+            yaw: carState.yaw,
+            halfWidth: myHalfWid,
+            halfLength: myHalfLen,
+          },
+          {
+            x: rx,
+            z: rz,
+            yaw: st.yaw,
+            halfWidth: isDemon ? 1.04 : 0.98,
+            halfLength: isDemon ? 2.48 : 2.28,
+          },
+        );
+        if (!hit) continue;
+
+        carState.x += hit.pushX;
+        carState.z += hit.pushZ;
+
+        const relVx = carState.velX - rec.vx;
+        const relVz = carState.velZ - rec.vz;
+        const vn = relVx * hit.nx + relVz * hit.nz;
+        if (vn < -0.35) {
+          const impactSpeed = -vn;
+          const mass = activeSpec.physics.weightKg || 1700;
+          const cancelVn = impactSpeed <= 1.2 ? impactSpeed : 1.22 * impactSpeed;
+          carState.velX += hit.nx * cancelVn;
+          carState.velZ += hit.nz * cancelVn;
+          if (impactSpeed > 1.2) {
+            carState.velX *= 0.88;
+            carState.velZ *= 0.88;
+          }
+          const severity = clamp((impactSpeed - 1.2) / 20.0, 0.16, 1.0);
+          carState.camShake = Math.max(carState.camShake, severity * 0.42);
+          carState.chassisBounceVel += severity * 0.72;
+          if (impactSpeed > 1.8 && elapsed - carState.lastImpactAt > 0.22) {
+            carState.lastImpactAt = elapsed;
+            carAudioEngine.triggerImpact(severity, mass);
+            spawnImpactSparks(
+              hit.hitX,
+              carState.y + 0.62,
+              hit.hitZ,
+              hit.nx,
+              0.32,
+              hit.nz,
+              severity * 0.85,
+              carState.y - 0.1,
+            );
+          }
+        } else {
+          [carState.velX, carState.velZ] = glideWallVelocity(carState.velX, carState.velZ, hit.nx, hit.nz);
+        }
       }
     }
   };
@@ -3532,13 +3607,34 @@ export async function createOpenWorldActors(options: {
       // Solid Human-vs-Car OBB collision so the player can NEVER walk/clip through the car body
       const carHalfLen = clamp((activeWheelbase || 2.79) * 0.76, 1.95, 2.70);
       const carHalfWid = clamp((activeTrackWidth || 1.52) * 0.58, 0.88, 1.12);
-      const [rx, rz] = resolveCircleVsCarObb(worldRx, worldRz, 0.36, {
+      let [rx, rz] = resolveCircleVsCarObb(worldRx, worldRz, 0.36, {
         x: carState.x,
         z: carState.z,
         yaw: carState.yaw,
         halfWidth: carHalfWid,
         halfLength: carHalfLen,
       });
+      // Solid Human-vs-Remote-Car OBB collision so players cannot walk through friends' cars
+      const footRemotes = onlineMultiplayer.getRemotePlayersMap();
+      if (footRemotes.size > 0) {
+        const nowMs = performance.now();
+        for (const rec of footRemotes.values()) {
+          const st = rec.state;
+          const ageSec = Math.max(0, Math.min(0.22, (nowMs - rec.receivedAtMs) / 1000));
+          const cx = st.x + rec.vx * ageSec;
+          const cz = st.z + rec.vz * ageSec;
+          if ((rx - cx) * (rx - cx) + (rz - cz) * (rz - cz) > 8 * 8) continue;
+          if (Math.abs(footState.y - st.y) > 2.2) continue;
+          const isDemon = rec.carId === 'dodge_challenger_srt_demon';
+          [rx, rz] = resolveCircleVsCarObb(rx, rz, 0.36, {
+            x: cx,
+            z: cz,
+            yaw: st.yaw,
+            halfWidth: isDemon ? 1.04 : 0.98,
+            halfLength: isDemon ? 2.48 : 2.28,
+          });
+        }
+      }
       footState.x = rx;
       footState.z = rz;
       footState.y = groundAtSafe(rx, rz, footState.y);

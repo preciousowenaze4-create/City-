@@ -19,6 +19,7 @@ interface RemoteCarEntry {
   container: THREE.Group;
   vehicle: PlayerVehicleInstance | null;
   loading: boolean;
+  loadToken: number;
   labelSprite: THREE.Sprite;
   labelCanvas: HTMLCanvasElement;
   labelTexture: THREE.CanvasTexture;
@@ -39,6 +40,11 @@ interface RemoteCarEntry {
 
 const MAX_DEAD_RECKON_SEC = 0.22;
 const ZERO_SHOCKS: [number, number, number, number] = [0, 0, 0, 0];
+const MAX_LOADED_CARS_MOBILE = 2;
+const MAX_LOADED_CARS_DESKTOP = 6;
+const SPAWN_RADIUS_MOBILE_M = 120;
+const SPAWN_RADIUS_DESKTOP_M = 280;
+const DESPAWN_HYSTERESIS_M = 25;
 
 function wrapAngleDelta(current: number, target: number): number {
   let d = target - current;
@@ -136,6 +142,7 @@ export class RemotePlayersManager {
   private readonly remoteAudio = new RemoteCarAudioEngine();
   private showCustomBody = true;
   private active = false;
+  private isLoadingAnyVehicle = false;
 
   constructor(options: { isMobile?: boolean; isSoftwareGl?: boolean }) {
     this.root.name = 'RemoteMultiplayerPlayers';
@@ -175,9 +182,21 @@ export class RemotePlayersManager {
     });
   }
 
+  private unloadVehicleForEntry(entry: RemoteCarEntry): void {
+    entry.loadToken++;
+    entry.loading = false;
+    if (entry.vehicle) {
+      entry.container.remove(entry.vehicle.root);
+      entry.vehicle.dispose();
+      entry.vehicle = null;
+    }
+  }
+
   private async loadVehicleForEntry(entry: RemoteCarEntry, carId: string, paintHex: string): Promise<void> {
-    if (entry.loading || entry.disposed) return;
+    if (entry.loading || entry.disposed || this.isLoadingAnyVehicle) return;
     entry.loading = true;
+    this.isLoadingAnyVehicle = true;
+    const myToken = ++entry.loadToken;
     const spec = findVehicleSpecById(carId);
     try {
       const inst = await createPlayerVehicleInstance(spec, {
@@ -186,7 +205,7 @@ export class RemotePlayersManager {
         maxAnisotropy: this.isMobile ? 2 : 4,
         remoteLightweight: true,
       });
-      if (entry.disposed) {
+      if (entry.disposed || entry.loadToken !== myToken) {
         inst.dispose();
         return;
       }
@@ -216,14 +235,18 @@ export class RemotePlayersManager {
       entry.container.add(inst.root);
       this.applyPaintToEntry(entry, paintHex);
     } catch {
-      // Leave lightweight label container alive; retry happens on next vehicle change
+      // Leave lightweight label container alive; retry happens on next vehicle cycle
     } finally {
-      entry.loading = false;
+      if (entry.loadToken === myToken) {
+        entry.loading = false;
+      }
+      this.isLoadingAnyVehicle = false;
     }
   }
 
   private disposeEntry(entry: RemoteCarEntry): void {
     entry.disposed = true;
+    entry.loadToken++;
     this.root.remove(entry.container);
     if (entry.vehicle) {
       entry.vehicle.dispose();
@@ -262,8 +285,31 @@ export class RemotePlayersManager {
 
     const nowMs = performance.now();
     const blinkOn = Math.floor(elapsed * 2.4) % 2 === 0;
+    const maxLoadedCars = this.isMobile ? MAX_LOADED_CARS_MOBILE : MAX_LOADED_CARS_DESKTOP;
+    const spawnRadiusM = this.isMobile ? SPAWN_RADIUS_MOBILE_M : SPAWN_RADIUS_DESKTOP_M;
+    const despawnRadiusM = spawnRadiusM + DESPAWN_HYSTERESIS_M;
 
-    for (const [pid, rec] of remoteMap.entries()) {
+    const sortedRecords = Array.from(remoteMap.values())
+      .map((rec) => ({
+        rec,
+        distM: Math.hypot(rec.state.x - localX, rec.state.z - localZ),
+      }))
+      .sort((a, b) => a.distM - b.distM);
+
+    const eligibleModelIds = new Set<string>();
+    const retainModelIds = new Set<string>();
+    for (let i = 0; i < sortedRecords.length; i++) {
+      const { rec, distM } = sortedRecords[i];
+      if (i < maxLoadedCars && distM <= spawnRadiusM) {
+        eligibleModelIds.add(rec.playerId);
+      }
+      if (i < maxLoadedCars && distM <= despawnRadiusM) {
+        retainModelIds.add(rec.playerId);
+      }
+    }
+
+    for (const { rec } of sortedRecords) {
+      const pid = rec.playerId;
       let entry = this.entries.get(pid);
       const st = rec.state;
       if (!entry) {
@@ -283,6 +329,7 @@ export class RemotePlayersManager {
           container,
           vehicle: null,
           loading: false,
+          loadToken: 0,
           labelSprite: plate.sprite,
           labelCanvas: plate.canvas,
           labelTexture: plate.texture,
@@ -301,16 +348,26 @@ export class RemotePlayersManager {
           disposed: false,
         };
         this.entries.set(pid, entry);
-        void this.loadVehicleForEntry(entry, rec.carId, rec.paintHex);
       } else {
-        // Reload model only if the friend actually changed car
-        if (rec.carId !== entry.carId && !entry.loading) {
+        entry.name = rec.name;
+      }
+
+      if (!retainModelIds.has(pid)) {
+        if (entry.vehicle || entry.loading) {
+          this.unloadVehicleForEntry(entry);
+        }
+      } else if (eligibleModelIds.has(pid)) {
+        if (rec.carId !== entry.carId && !entry.loading && !this.isLoadingAnyVehicle) {
           void this.loadVehicleForEntry(entry, rec.carId, rec.paintHex);
-        } else if (rec.paintHex !== entry.paintHex) {
+        } else if (!entry.vehicle && !entry.loading && !this.isLoadingAnyVehicle) {
+          void this.loadVehicleForEntry(entry, rec.carId, rec.paintHex);
+        } else if (entry.vehicle && rec.paintHex !== entry.paintHex) {
           entry.paintHex = rec.paintHex;
           this.applyPaintToEntry(entry, rec.paintHex);
         }
-        entry.name = rec.name;
+      } else if (entry.vehicle && rec.paintHex !== entry.paintHex) {
+        entry.paintHex = rec.paintHex;
+        this.applyPaintToEntry(entry, rec.paintHex);
       }
 
       // Dead-reckoning prediction (clamped so lagging connections never overshoot wildly)
@@ -412,8 +469,8 @@ export class RemotePlayersManager {
       entry.labelSprite.position.set(0, 2.95 + Math.min(4.5, distM * 0.025), 0);
     }
 
-    // Update real-time spatial engine audio for nearby friends (including revving while parked)
-    this.remoteAudio.update(dt, remoteMap, localX, localZ, listenerYaw);
+    // Update real-time spatial engine audio for nearby friends (capped voices on mobile)
+    this.remoteAudio.update(dt, remoteMap, localX, localZ, listenerYaw, this.isMobile);
   }
 
   public dispose(): void {

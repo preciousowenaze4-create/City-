@@ -1312,7 +1312,7 @@ export class OpenWorldEngine {
     this.onlineRoomActive = active;
     if (!this.remotePlayers && active) {
       this.remotePlayers = new RemotePlayersManager({
-        isMobile: this.isMobile,
+        isMobile: this.isMobile || this.isIOS,
         isSoftwareGl: this.isSoftwareGl,
       });
       this.scene.add(this.remotePlayers.root);
@@ -4848,6 +4848,7 @@ export class OpenWorldEngine {
             throttle: p.throttle,
             ignitionOn: p.engineState !== 'off',
             ignitionState: p.engineState,
+            popSeq: carAudioEngine.getExhaustPopSeq(),
             braking: p.braking,
             headlights: Boolean(this.touchControl.lowBeam || this.touchControl.highBeam),
             reversing: p.gearLabel === 'R',

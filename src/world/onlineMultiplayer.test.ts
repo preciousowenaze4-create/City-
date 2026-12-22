@@ -82,9 +82,14 @@ test('computeSpawnOffsetNearFriend places joining car ~7.2m beside friend withou
 });
 
 test('computeProximityVoiceVolume attenuates smoothly by distance and mutes beyond max range', async () => {
-  const { computeProximityVoiceVolume, VOICE_FULL_VOLUME_M, VOICE_MAX_DISTANCE_M } = await import(
-    './proximityVoice'
-  );
+  const {
+    computeProximityPan,
+    computeProximityVoiceVolume,
+    VOICE_FULL_VOLUME_M,
+    VOICE_MAX_DISTANCE_M,
+  } = await import('./proximityVoice');
+  assert.equal(VOICE_FULL_VOLUME_M, 10);
+  assert.equal(VOICE_MAX_DISTANCE_M, 32);
   assert.equal(computeProximityVoiceVolume(null), 0);
   assert.equal(computeProximityVoiceVolume(0), 1);
   assert.equal(computeProximityVoiceVolume(VOICE_FULL_VOLUME_M), 1);
@@ -92,6 +97,11 @@ test('computeProximityVoiceVolume attenuates smoothly by distance and mutes beyo
   assert.ok(mid > 0.1 && mid < 0.9, `Expected smooth mid-range attenuation, got ${mid}`);
   assert.equal(computeProximityVoiceVolume(VOICE_MAX_DISTANCE_M), 0);
   assert.equal(computeProximityVoiceVolume(VOICE_MAX_DISTANCE_M + 20), 0);
+
+  // Stereo pan: right speaker (+1), left speaker (-1), center (0)
+  assert.equal(computeProximityPan(5, 0, 1, 0, 5), 1);
+  assert.equal(computeProximityPan(-5, 0, 1, 0, 5), -1);
+  assert.equal(computeProximityPan(0.2, 0.1, 1, 0, 0.22), 0);
 });
 
 test('sanitizeVehicleExchangePayload rejects unsafe URLs and sanitizes car stats/paint', async () => {

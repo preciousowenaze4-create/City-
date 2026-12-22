@@ -43,12 +43,14 @@ interface RemoteVoice {
   prevIgn: 0 | 1 | 2;
   lastPopAtMs: number;
   lastStartAtMs: number;
+  lastPopSeq?: number;
   disposed: boolean;
 }
 
-const MAX_ACTIVE_VOICES = 4;
-const FULL_VOL_DIST_M = 6;
-const SILENT_DIST_M = 95;
+const MAX_ACTIVE_VOICES_DESKTOP = 4;
+const MAX_ACTIVE_VOICES_MOBILE = 2;
+const FULL_VOL_DIST_M = 8;
+const SILENT_DIST_M = 85;
 
 function findSpec(carId: string): GarageVehicleSpec {
   const catalog = getCatalogVehicles();
@@ -336,6 +338,7 @@ export class RemoteCarAudioEngine {
     listenerX: number,
     listenerZ: number,
     listenerYaw: number,
+    isMobile = false,
   ): void {
     if (this.disposed) return;
     const ctx = carAudioEngine.getSharedAudioContext();
@@ -377,7 +380,8 @@ export class RemoteCarAudioEngine {
     }
 
     candidates.sort((a, b) => a.dist - b.dist);
-    const active = candidates.slice(0, MAX_ACTIVE_VOICES);
+    const maxVoices = isMobile ? MAX_ACTIVE_VOICES_MOBILE : MAX_ACTIVE_VOICES_DESKTOP;
+    const active = candidates.slice(0, maxVoices);
     const activeIds = new Set(active.map((c) => c.rec.playerId));
 
     // Dispose voices for players who left, moved far away, or switched ignition off
@@ -471,12 +475,15 @@ export class RemoteCarAudioEngine {
         1,
       );
 
-      // Distance attenuation + load presence
-      const baseVol =
+      // Distance attenuation + clear mobile speaker presence
+      const baseVol = clampNumber(
         userVol *
-        0.66 *
-        atten *
-        (ign === 2 ? 0.85 : 0.64 + 0.36 * Math.max(voice.smoothThr, rpmNorm));
+          0.96 *
+          atten *
+          (ign === 2 ? 0.92 : 0.72 + 0.28 * Math.max(voice.smoothThr, rpmNorm)),
+        0,
+        1.0,
+      );
       voice.masterGain.gain.setTargetAtTime(baseVol, now, 0.05);
 
       if (ign === 2) {
@@ -501,34 +508,19 @@ export class RemoteCarAudioEngine {
         }
 
         if (voice.bands.length > 0) {
-          const isRemoteDemon = spec.physics?.engineProfile === 'dodge_demon_hemi_v8';
-          if (isRemoteDemon) {
-            const heroIdx = voice.bands.length - 1;
-            const heroRate = clampNumber(Math.pow(voice.smoothRpm / 5500, 0.72), 0.36, 1.22);
-            const heroGain = driveMix * loadPresence * 0.72;
-            for (let i = 0; i < voice.bands.length; i++) {
-              const band = voice.bands[i];
-              if (i === heroIdx) {
-                band.src.playbackRate.setTargetAtTime(heroRate, now, 0.04);
-                band.gain.gain.setTargetAtTime(heroGain, now, 0.04);
-              } else {
-                band.gain.gain.setTargetAtTime(0, now, 0.03);
-              }
-            }
-          } else {
-            const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
-            for (let i = 0; i < voice.bands.length; i++) {
-              const band = voice.bands[i];
-              const w = weights[i] * driveMix * loadPresence;
-              const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
-              band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
-              band.gain.gain.setTargetAtTime(w * 0.95, now, 0.04);
-            }
+          // Exact equal-power multi-band crossfade across real RPM-tagged recordings for every car (including Dodge Demon)
+          const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
+          for (let i = 0; i < voice.bands.length; i++) {
+            const band = voice.bands[i];
+            const w = weights[i] * driveMix * loadPresence;
+            const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
+            band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
+            band.gain.gain.setTargetAtTime(w * 0.98, now, 0.04);
           }
         }
 
         if (voice.scSrc && voice.scGain) {
-          const scIdle = voice.smoothThr < 0.06 || rpmNorm < 0.18;
+          const scIdle = voice.smoothThr < 0.05 || rpmNorm < 0.18;
           if (scIdle) {
             voice.scGain.gain.setTargetAtTime(0, now, 0.05);
           } else {
@@ -548,16 +540,33 @@ export class RemoteCarAudioEngine {
           }
         }
 
-        // Lift-off exhaust pop / burble on sharp throttle release at higher RPM
-        if (
+        // Exact real-time exhaust pop sync when remote driver fires a pop/burble
+        if (typeof st.pop === 'number' && Number.isFinite(st.pop)) {
+          if (voice.lastPopSeq === undefined) {
+            voice.lastPopSeq = st.pop;
+          } else if (st.pop !== voice.lastPopSeq) {
+            voice.lastPopSeq = st.pop;
+            if (voice.popBuffer && nowMs - voice.lastPopAtMs > 120) {
+              voice.lastPopAtMs = nowMs;
+              this.playOneShot(
+                ctx,
+                voice,
+                voice.popBuffer,
+                0.76 + rpmNorm * 0.28,
+                0.88 + Math.random() * 0.20,
+              );
+            }
+          }
+        } else if (
           voice.popBuffer &&
           voice.prevRawThr > 0.5 &&
           rawThr < 0.16 &&
           rpmNorm > 0.5 &&
           nowMs - voice.lastPopAtMs > 280
         ) {
+          // Legacy fallback for packets without a pop sequence counter
           voice.lastPopAtMs = nowMs;
-          this.playOneShot(ctx, voice, voice.popBuffer, 0.58 + rpmNorm * 0.28, 0.92 + Math.random() * 0.16);
+          this.playOneShot(ctx, voice, voice.popBuffer, 0.66 + rpmNorm * 0.28, 0.92 + Math.random() * 0.16);
         }
       }
 

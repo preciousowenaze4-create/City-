@@ -78,6 +78,117 @@ export function resolveCircleVsCarObb(
   return [cx + rightX * outRight + fwdX * outFwd, cz + rightZ * outRight + fwdZ * outFwd];
 }
 
+export interface CarVsCarHit {
+  pushX: number;
+  pushZ: number;
+  hitX: number;
+  hitZ: number;
+  nx: number;
+  nz: number;
+  depth: number;
+}
+
+/**
+ * Resolves moving local car `carA` against remote car `carB`'s oriented bounding box
+ * using 3 hull circles along `carA`'s spine (front bumper, center, rear bumper) and
+ * symmetric reverse check so angled side-swipes, nose-to-tail, and head-on hits all
+ * separate cleanly with an accurate contact point and surface normal.
+ */
+export function resolveCarVsCarCollision(
+  carA: CarObbInput,
+  carB: CarObbInput,
+): CarVsCarHit | null {
+  const sinA = Math.sin(carA.yaw);
+  const cosA = Math.cos(carA.yaw);
+  const fwdAX = -sinA;
+  const fwdAZ = -cosA;
+  const hwA = Math.max(0.6, carA.halfWidth);
+  const hlA = Math.max(1.4, carA.halfLength);
+  const hwB = Math.max(0.6, carB.halfWidth);
+  const hlB = Math.max(1.4, carB.halfLength);
+
+  // Quick broadphase reject before checking hull circles
+  const maxSpan = hlA + hlB + hwA + hwB;
+  const dxAB = carA.x - carB.x;
+  const dzAB = carA.z - carB.z;
+  if (dxAB * dxAB + dzAB * dzAB > maxSpan * maxSpan) {
+    return null;
+  }
+
+  const circleRadiusA = clamp(hwA * 0.96, 0.72, 1.15);
+  const spineSpanA = Math.max(0.35, hlA - circleRadiusA * 0.85);
+  const offsetsA = [-spineSpanA, 0, spineSpanA];
+
+  let bestDepth = 0;
+  let bestPushX = 0;
+  let bestPushZ = 0;
+  let bestHitX = 0;
+  let bestHitZ = 0;
+
+  for (let i = 0; i < offsetsA.length; i++) {
+    const off = offsetsA[i] + (carA.centerFwdOffset ?? 0);
+    const px = carA.x + fwdAX * off;
+    const pz = carA.z + fwdAZ * off;
+    const [rx, rz] = resolveCircleVsCarObb(px, pz, circleRadiusA, carB);
+    const pushX = rx - px;
+    const pushZ = rz - pz;
+    const depth = Math.hypot(pushX, pushZ);
+    if (depth > bestDepth) {
+      bestDepth = depth;
+      bestPushX = pushX;
+      bestPushZ = pushZ;
+      const nx = pushX / depth;
+      const nz = pushZ / depth;
+      bestHitX = px - nx * circleRadiusA;
+      bestHitZ = pz - nz * circleRadiusA;
+    }
+  }
+
+  // Symmetric check: carB hull circles against carA OBB catches thin T-bone nose pokes
+  const sinB = Math.sin(carB.yaw);
+  const cosB = Math.cos(carB.yaw);
+  const fwdBX = -sinB;
+  const fwdBZ = -cosB;
+  const circleRadiusB = clamp(hwB * 0.96, 0.72, 1.15);
+  const spineSpanB = Math.max(0.35, hlB - circleRadiusB * 0.85);
+  const offsetsB = [-spineSpanB, 0, spineSpanB];
+
+  for (let i = 0; i < offsetsB.length; i++) {
+    const off = offsetsB[i] + (carB.centerFwdOffset ?? 0);
+    const px = carB.x + fwdBX * off;
+    const pz = carB.z + fwdBZ * off;
+    const [rx, rz] = resolveCircleVsCarObb(px, pz, circleRadiusB, carA);
+    // Vector pushes carB out of carA -> invert to push carA out of carB
+    const pushX = -(rx - px);
+    const pushZ = -(rz - pz);
+    const depth = Math.hypot(pushX, pushZ);
+    if (depth > bestDepth) {
+      bestDepth = depth;
+      bestPushX = pushX;
+      bestPushZ = pushZ;
+      const nx = pushX / depth;
+      const nz = pushZ / depth;
+      bestHitX = px + nx * circleRadiusB;
+      bestHitZ = pz + nz * circleRadiusB;
+    }
+  }
+
+  if (bestDepth <= 0.002) {
+    return null;
+  }
+
+  return {
+    pushX: bestPushX,
+    pushZ: bestPushZ,
+    hitX: bestHitX,
+    hitZ: bestHitZ,
+    nx: bestPushX / bestDepth,
+    nz: bestPushZ / bestDepth,
+    depth: bestDepth,
+  };
+}
+
+
 export interface DoorHandlePointInput {
   side: 'left' | 'right';
   halfWidth: number;

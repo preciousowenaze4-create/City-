@@ -80,6 +80,7 @@ export interface NetCarState {
   rpm?: number; // live engine RPM for spatial remote audio
   thr?: number; // 0..1 accelerator pedal for revving in Park/Neutral
   ign?: 0 | 1 | 2; // 0 = off, 1 = running, 2 = cranking
+  pop?: number; // monotonic exhaust pop sequence counter for real-time synced pops
   brk: 0 | 1;
   lgt: 0 | 1;
   rev: 0 | 1;
@@ -132,6 +133,7 @@ export interface LocalCarBroadcastInput {
   throttle?: number;
   ignitionOn?: boolean;
   ignitionState?: 'off' | 'cranking' | 'running';
+  popSeq?: number;
   braking: boolean;
   headlights: boolean;
   reversing: boolean;
@@ -488,6 +490,10 @@ function validateNetCarState(raw: unknown, myPlayerId: string): NetCarState | nu
         ? Math.max(0, Math.min(1, o.thr))
         : undefined,
     ign: o.ign === 0 ? 0 : o.ign === 2 ? 2 : 1,
+    pop:
+      typeof o.pop === 'number' && Number.isFinite(o.pop) && o.pop >= 0
+        ? Math.min(1_000_000, Math.floor(o.pop))
+        : undefined,
     brk: o.brk === 1 ? 1 : 0,
     lgt: o.lgt === 1 ? 1 : 0,
     rev: o.rev === 1 ? 1 : 0,
@@ -529,6 +535,8 @@ class OnlineMultiplayerService {
   private lastLobbyIdentitySig = '';
   private lastLobbyPresenceSig = '';
   private lastWasMoving = false;
+  private lastSentIgnCode: 0 | 1 | 2 | -1 = -1;
+  private lastSentPopSeq = -1;
   private networkListenersBound = false;
   private storeListenersBound = false;
   private connectPromise: Promise<boolean> | null = null;
@@ -1421,10 +1429,20 @@ class OnlineMultiplayerService {
       ignCode === 2 ||
       input.braking;
 
+    const popSeq =
+      typeof input.popSeq === 'number' && Number.isFinite(input.popSeq)
+        ? Math.max(0, Math.floor(input.popSeq)) % 1_000_000
+        : 0;
+    const urgentEvent =
+      (this.lastSentIgnCode !== -1 && ignCode !== this.lastSentIgnCode) ||
+      (this.lastSentPopSeq !== -1 && popSeq !== this.lastSentPopSeq);
+
     const minInterval = isMoving || this.lastWasMoving ? MOVING_SEND_INTERVAL_MS : IDLE_SEND_INTERVAL_MS;
-    if (now - this.lastSendAtMs < minInterval) return;
+    if (!urgentEvent && now - this.lastSendAtMs < minInterval) return;
     this.lastSendAtMs = now;
     this.lastWasMoving = isMoving;
+    this.lastSentIgnCode = ignCode;
+    this.lastSentPopSeq = popSeq;
 
     this.lastLocalPos = { x: round2(input.x), z: round2(input.z), yaw: round3(input.yaw) };
 
@@ -1447,6 +1465,7 @@ class OnlineMultiplayerService {
           : undefined,
       thr: Math.round(thrVal * 100) / 100,
       ign: ignCode,
+      pop: popSeq,
       brk: input.braking ? 1 : 0,
       lgt: input.headlights ? 1 : 0,
       rev: input.reversing ? 1 : 0,

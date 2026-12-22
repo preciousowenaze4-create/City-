@@ -1,8 +1,10 @@
+import { carAudioEngine } from './carAudioEngine';
 import { onlineMultiplayer, type VoiceSignalPayload } from './onlineMultiplayer';
 
-export const VOICE_MAX_DISTANCE_M = 65;
-export const VOICE_FULL_VOLUME_M = 12;
-const VOICE_DISCONNECT_DISTANCE_M = 90;
+export const VOICE_MAX_DISTANCE_M = 32;
+export const VOICE_FULL_VOLUME_M = 10;
+const VOICE_DISCONNECT_DISTANCE_M = 46;
+const IDLE_PEER_TIMEOUT_MS = 12_000;
 const SYNC_INTERVAL_MS = 220;
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -23,10 +25,15 @@ interface PeerEntry {
   peerId: string;
   pc: RTCPeerConnection;
   audioEl: HTMLAudioElement;
+  remoteStream: MediaStream | null;
+  sourceNode: MediaStreamAudioSourceNode | null;
+  gainNode: GainNode | null;
+  pannerNode: StereoPannerNode | null;
   pendingIce: RTCIceCandidateInit[];
   remoteDescriptionSet: boolean;
   remoteTalking: boolean;
   hasLocalTrack: boolean;
+  lastActiveAtMs: number;
 }
 
 export function computeProximityVoiceVolume(distanceMeters: number | null): number {
@@ -36,9 +43,21 @@ export function computeProximityVoiceVolume(distanceMeters: number | null): numb
   const t =
     (distanceMeters - VOICE_FULL_VOLUME_M) /
     (VOICE_MAX_DISTANCE_M - VOICE_FULL_VOLUME_M);
-  // Smooth natural inverse-ish curve so close friends stay clear and distant cars fade gently
+  // Smooth natural curve so close friends stay clear and distant cars fade cleanly to silence
   const clamped = Math.max(0, Math.min(1, t));
   return Number(((1 - clamped) * (1 - clamped)).toFixed(3));
+}
+
+export function computeProximityPan(
+  dx: number,
+  dz: number,
+  rightX: number,
+  rightZ: number,
+  dist: number,
+): number {
+  if (!Number.isFinite(dist) || dist <= 0.5) return 0;
+  const raw = (dx * rightX + dz * rightZ) / dist;
+  return Math.max(-1, Math.min(1, Number.isFinite(raw) ? raw : 0));
 }
 
 class ProximityVoiceService {
@@ -65,8 +84,58 @@ class ProximityVoiceService {
     }
     const entry = this.peers.get(peerId);
     if (entry && muted) {
-      entry.audioEl.volume = 0;
+      this.applyPeerAudio(entry, 0, 0);
     }
+  }
+
+  private ensureWebAudioRoute(entry: PeerEntry): boolean {
+    if (entry.gainNode && entry.sourceNode) {
+      return true;
+    }
+    if (!entry.remoteStream) return false;
+    const ctx = carAudioEngine.getSharedAudioContext();
+    if (!ctx || ctx.state !== 'running' || typeof ctx.createMediaStreamSource !== 'function') {
+      return false;
+    }
+    try {
+      const sourceNode = ctx.createMediaStreamSource(entry.remoteStream);
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = 0;
+      const pannerNode =
+        typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      sourceNode.connect(gainNode);
+      if (pannerNode) {
+        gainNode.connect(pannerNode);
+        pannerNode.connect(ctx.destination);
+      } else {
+        gainNode.connect(ctx.destination);
+      }
+      entry.sourceNode = sourceNode;
+      entry.gainNode = gainNode;
+      entry.pannerNode = pannerNode;
+      // Mute hidden <audio> so Web Audio GainNode+StereoPannerNode controls volume cleanly on iOS Safari
+      entry.audioEl.muted = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private applyPeerAudio(entry: PeerEntry, targetVol: number, targetPan: number): void {
+    const safeVol = Math.max(0, Math.min(1, targetVol));
+    if (entry.gainNode) {
+      const ctx = carAudioEngine.getSharedAudioContext();
+      if (ctx) {
+        entry.gainNode.gain.setTargetAtTime(safeVol, ctx.currentTime, 0.04);
+        if (entry.pannerNode) {
+          entry.pannerNode.pan.setTargetAtTime(targetPan, ctx.currentTime, 0.05);
+        }
+        return;
+      }
+    }
+    // Keep audioEl muted until Web Audio is unlocked (prevents iOS Safari blasting at 1.0 volume across the map)
+    entry.audioEl.muted = true;
+    entry.audioEl.volume = safeVol;
   }
 
   public start(): void {
@@ -219,8 +288,11 @@ class ProximityVoiceService {
     this.micError = null;
 
     if (active) {
-      // Unlock any paused remote audio elements on this user gesture
+      // Unlock shared Web Audio context + hidden remote audio elements on this user gesture
+      void carAudioEngine.unlock();
       for (const entry of this.peers.values()) {
+        entry.lastActiveAtMs = performance.now();
+        this.ensureWebAudioRoute(entry);
         if (entry.audioEl.paused) {
           void entry.audioEl.play().catch(() => {});
         }
@@ -254,6 +326,7 @@ class ProximityVoiceService {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     const audioEl = document.createElement('audio');
     audioEl.autoplay = true;
+    audioEl.muted = true; // Kept muted; Web Audio GainNode+StereoPannerNode renders spatialized voice on iOS & Android
     audioEl.setAttribute('playsinline', 'true');
     audioEl.volume = 0;
     audioEl.style.display = 'none';
@@ -263,10 +336,15 @@ class ProximityVoiceService {
       peerId,
       pc,
       audioEl,
+      remoteStream: null,
+      sourceNode: null,
+      gainNode: null,
+      pannerNode: null,
       pendingIce: [],
       remoteDescriptionSet: false,
       remoteTalking: false,
       hasLocalTrack: false,
+      lastActiveAtMs: performance.now(),
     };
 
     pc.onicecandidate = (ev) => {
@@ -280,11 +358,15 @@ class ProximityVoiceService {
 
     pc.ontrack = (ev) => {
       const stream = ev.streams[0] ?? new MediaStream([ev.track]);
+      entry.remoteStream = stream;
+      entry.lastActiveAtMs = performance.now();
       if (audioEl.srcObject !== stream) {
         audioEl.srcObject = stream;
       }
+      this.ensureWebAudioRoute(entry);
       const dist = onlineMultiplayer.getRemotePlayerDistanceMeters(peerId);
-      audioEl.volume = computeProximityVoiceVolume(dist);
+      const vol = entry.remoteTalking && !this.mutedPeerIds.has(peerId) ? computeProximityVoiceVolume(dist) : 0;
+      this.applyPeerAudio(entry, vol, 0);
       void audioEl.play().catch(() => {});
     };
 
@@ -329,11 +411,15 @@ class ProximityVoiceService {
     if (!this.isRoomOnline()) return;
 
     if (msg.kind === 'talk') {
+      const nowMs = performance.now();
       const existing = this.peers.get(msg.from);
       if (existing) {
         existing.remoteTalking = Boolean(msg.talking);
+        existing.lastActiveAtMs = nowMs;
+        this.ensureWebAudioRoute(existing);
         const dist = onlineMultiplayer.getRemotePlayerDistanceMeters(msg.from);
-        existing.audioEl.volume = msg.talking ? computeProximityVoiceVolume(dist) : 0;
+        const isMuted = this.mutedPeerIds.has(msg.from);
+        this.applyPeerAudio(existing, msg.talking && !isMuted ? computeProximityVoiceVolume(dist) : 0, 0);
         if (msg.talking && existing.audioEl.paused) {
           void existing.audioEl.play().catch(() => {});
         }
@@ -341,7 +427,10 @@ class ProximityVoiceService {
         const dist = onlineMultiplayer.getRemotePlayerDistanceMeters(msg.from);
         if (dist !== null && dist <= VOICE_MAX_DISTANCE_M) {
           const created = this.createPeer(msg.from);
-          if (created) created.remoteTalking = true;
+          if (created) {
+            created.remoteTalking = true;
+            created.lastActiveAtMs = nowMs;
+          }
         }
       }
       this.emit();
@@ -350,6 +439,7 @@ class ProximityVoiceService {
 
     const entry = this.createPeer(msg.from);
     if (!entry) return;
+    entry.lastActiveAtMs = performance.now();
 
     if (msg.kind === 'offer' && msg.sdp) {
       try {
@@ -411,6 +501,13 @@ class ProximityVoiceService {
     if (!entry) return;
     this.peers.delete(peerId);
     try {
+      entry.sourceNode?.disconnect();
+      entry.gainNode?.disconnect();
+      entry.pannerNode?.disconnect();
+    } catch {
+      // Ignore Web Audio teardown errors
+    }
+    try {
       entry.pc.close();
     } catch {
       // Ignore
@@ -446,36 +543,61 @@ class ProximityVoiceService {
   private syncProximity(): void {
     if (!this.isRoomOnline()) return;
     const myId = onlineMultiplayer.getSnapshot().myPlayerId;
+    const myPos = onlineMultiplayer.getLocalPlayerPosition();
+    const rightX = myPos ? Math.cos(myPos.yaw) : 1;
+    const rightZ = myPos ? -Math.sin(myPos.yaw) : 0;
     const remotes = onlineMultiplayer.getRemotePlayersMap();
+    const nowMs = performance.now();
     let nearby = 0;
     const speakingIds: string[] = [];
 
-    for (const [peerId] of remotes.entries()) {
+    for (const [peerId, rec] of remotes.entries()) {
       const dist = onlineMultiplayer.getRemotePlayerDistanceMeters(peerId);
       if (dist === null) continue;
       if (dist <= VOICE_MAX_DISTANCE_M) {
         nearby++;
         let entry = this.peers.get(peerId);
-        if (!entry) {
+        // Only open WebRTC peer connections when we are actively talking (saves RAM/battery/heat on phones)
+        if (!entry && this.talking) {
           entry = this.createPeer(peerId) ?? undefined;
           if (entry && myId < peerId) {
             void this.sendOffer(entry);
           }
         }
         if (entry) {
+          this.ensureWebAudioRoute(entry);
           const isMuted = this.mutedPeerIds.has(peerId);
           const targetVol =
             entry.remoteTalking && !isMuted ? computeProximityVoiceVolume(dist) : 0;
-          if (Math.abs(entry.audioEl.volume - targetVol) > 0.02) {
-            entry.audioEl.volume = targetVol;
+          const pan = myPos
+            ? computeProximityPan(
+                rec.state.x - myPos.x,
+                rec.state.z - myPos.z,
+                rightX,
+                rightZ,
+                dist,
+              )
+            : 0;
+          this.applyPeerAudio(entry, targetVol, pan);
+          if (entry.remoteTalking) {
+            entry.lastActiveAtMs = nowMs;
+            if (!isMuted) speakingIds.push(peerId);
+          } else if (this.talking) {
+            entry.lastActiveAtMs = nowMs;
+          } else if (nowMs - entry.lastActiveAtMs > IDLE_PEER_TIMEOUT_MS) {
+            this.closePeer(peerId);
           }
-          if (entry.remoteTalking && !isMuted) speakingIds.push(peerId);
         }
       } else if (dist > VOICE_DISCONNECT_DISTANCE_M) {
         this.closePeer(peerId);
       } else {
         const entry = this.peers.get(peerId);
-        if (entry && entry.audioEl.volume !== 0) entry.audioEl.volume = 0;
+        if (entry) {
+          this.applyPeerAudio(entry, 0, 0);
+          if (!this.talking && !entry.remoteTalking && nowMs - entry.lastActiveAtMs > IDLE_PEER_TIMEOUT_MS) {
+            this.closePeer(peerId);
+          }
+        }
       }
     }
 

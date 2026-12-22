@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   computeDoorHandleLocalPoint,
   generatePropsAlongRoadPolylines,
+  resolveCarVsCarCollision,
   resolveCircleVsCarObb,
 } from './knockableRoadProps';
 
@@ -86,3 +87,41 @@ test('generatePropsAlongRoadPolylines produces highway cones, barriers, bollards
   const kinds = new Set(props.map((p) => p.kind));
   assert.ok(kinds.has('pole') || kinds.has('cone') || kinds.has('barrier') || kinds.has('bollard'));
 });
+
+test('resolveCarVsCarCollision separates head-on, side-swipe, rear-end, and T-bone overlaps without touching distant cars', () => {
+  const baseCar = { halfWidth: 0.98, halfLength: 2.28 };
+
+  // Well separated cars return null
+  const farHit = resolveCarVsCarCollision(
+    { x: 0, z: 0, yaw: 0, ...baseCar },
+    { x: 8, z: 0, yaw: 0, ...baseCar },
+  );
+  assert.equal(farHit, null);
+
+  // Side-swipe overlapping doors: pushes carA cleanly toward -X
+  const sideHit = resolveCarVsCarCollision(
+    { x: 0, z: 0, yaw: 0, ...baseCar },
+    { x: 1.4, z: 0, yaw: 0, ...baseCar },
+  );
+  assert.ok(sideHit, 'Expected side-swipe collision');
+  assert.ok(sideHit.pushX < -0.3, `Expected leftward pushout, got pushX=${sideHit.pushX}`);
+  assert.ok(sideHit.nx < -0.9, `Expected normal along -X, got nx=${sideHit.nx}`);
+
+  // Head-on / rear-end overlap along Z: pushes carA cleanly away
+  const rearHit = resolveCarVsCarCollision(
+    { x: 0, z: 3.4, yaw: 0, ...baseCar },
+    { x: 0, z: 0, yaw: 0, ...baseCar },
+  );
+  assert.ok(rearHit, 'Expected rear-end collision');
+  assert.ok(rearHit.pushZ > 0.5, `Expected rearward pushout along +Z, got pushZ=${rearHit.pushZ}`);
+
+  // Perpendicular T-bone nose poke: carB nose pokes into carA side
+  const tBoneHit = resolveCarVsCarCollision(
+    { x: 0, z: 0, yaw: 0, ...baseCar },
+    { x: 2.4, z: 0, yaw: Math.PI * 0.5, ...baseCar },
+  );
+  assert.ok(tBoneHit, 'Expected T-bone collision');
+  assert.ok(tBoneHit.depth > 0.2);
+  assert.ok(tBoneHit.pushX < -0.1, `Expected push away from carB nose, got pushX=${tBoneHit.pushX}`);
+});
+

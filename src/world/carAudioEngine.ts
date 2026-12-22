@@ -769,6 +769,7 @@ export class CarAudioEngine {
   private smoothedLoad = 0;
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
+  private exhaustPopSeq = 0;
   private lastScrapeSoundMs = 0;
   private lastSuspensionThudMs = 0;
 
@@ -2374,9 +2375,14 @@ export class CarAudioEngine {
           fireSingleCrack(0.24 + Math.random() * 0.05, 0.40, 0.02);
         }
       }
+      this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
       return true;
     }
     return false;
+  }
+
+  public getExhaustPopSeq(): number {
+    return this.exhaustPopSeq;
   }
 
   public triggerOverrunBurble(intensity = 0.85): boolean {
@@ -2421,6 +2427,7 @@ export class CarAudioEngine {
       src.start(t0);
       cursorSec += 0.068 + Math.random() * 0.048;
     }
+    this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
     return true;
   }
 
