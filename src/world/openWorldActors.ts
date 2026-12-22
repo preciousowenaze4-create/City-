@@ -3188,7 +3188,9 @@ export async function createOpenWorldActors(options: {
   let doorAnimT = 0;
   let doorAnimSide: 'left' | 'right' = 'left';
   let doorCloseDelay = 0;
-  const DOOR_TRANSITION_SEC = 0.85;
+  const DOOR_TRANSITION_SEC = 1.85;
+  let doorOpenedForEntry = false;
+  let doorClosedOnExit = false;
   const footState = {
     x: carState.x,
     y: carState.y,
@@ -3307,8 +3309,13 @@ export async function createOpenWorldActors(options: {
     const insideX = THREE.MathUtils.lerp(carState.x, safeOutX, 0.72);
     const insideZ = THREE.MathUtils.lerp(carState.z, safeOutZ, 0.72);
     doorAnimSide = getDoorSide(seat);
-    activeVehicle?.setDoorOpen?.(doorAnimSide, true);
-    carAudioEngine.triggerDoorSound('open');
+    doorOpenedForEntry = exiting;
+    doorClosedOnExit = false;
+    if (exiting) {
+      // Door opens calmly as occupant steps outer leg out first
+      activeVehicle?.setDoorOpen?.(doorAnimSide, true);
+      carAudioEngine.triggerDoorSound('open');
+    }
     doorCloseDelay = 0;
     doorAnimT = 0;
     playerMode = nextMode;
@@ -3352,36 +3359,88 @@ export async function createOpenWorldActors(options: {
       playerMode === 'entering_driver' ||
       playerMode === 'entering_passenger'
     ) {
+      const isExiting =
+        playerMode === 'exiting_driver' || playerMode === 'exiting_passenger';
       doorAnimT = Math.min(1, doorAnimT + safeDt / DOOR_TRANSITION_SEC);
-      const u = doorAnimT * doorAnimT * (3 - 2 * doorAnimT);
+
+      // Calm multi-phase root movement:
+      // - Exiting: step smoothly out (0 -> 0.62), then stand calmly closing door with hand (0.62 -> 1.0)
+      // - Entering: stand holding handle & pulling open (0 -> 0.60), then step leg inside cabin (0.60 -> 1.0)
+      const moveFrac = isExiting
+        ? Math.min(1, doorAnimT / 0.62)
+        : Math.max(0, (doorAnimT - 0.56) / 0.44);
+      const u = moveFrac * moveFrac * (3 - 2 * moveFrac);
       footState.x = THREE.MathUtils.lerp(_doorStartPos.x, _doorEndPos.x, u);
       footState.z = THREE.MathUtils.lerp(_doorStartPos.z, _doorEndPos.z, u);
       footState.y = groundAtSafe(footState.x, footState.z, carState.y);
       footGroup.visible = true;
       footGroup.position.set(footState.x, footState.y, footState.z);
 
+      // On entry, keep door latched until hand holds the handle/pin calmly (t >= 0.24)
+      if (!isExiting && !doorOpenedForEntry && doorAnimT >= 0.24) {
+        doorOpenedForEntry = true;
+        activeVehicle?.setDoorOpen?.(doorAnimSide, true);
+        carAudioEngine.triggerDoorSound('open');
+      }
+      // On exit, pull/push door shut calmly with hand during final phase (t >= 0.72)
+      if (isExiting && !doorClosedOnExit && doorAnimT >= 0.72) {
+        doorClosedOnExit = true;
+        activeVehicle?.setDoorOpen?.(doorAnimSide, false);
+        carAudioEngine.triggerDoorSound('close');
+      }
+
       const liveHandle = activeVehicle?.getDoorHandleWorld?.(doorAnimSide, _doorHandleWorldTmp) ?? null;
-      if (liveHandle && doorAnimT < 0.58) {
+      if (liveHandle) {
         const targetYaw = Math.atan2(-(liveHandle.x - footState.x), -(liveHandle.z - footState.z));
-        footState.yaw += angleDelta(footState.yaw, targetYaw) * (1 - Math.exp(-10 * safeDt));
+        footState.yaw += angleDelta(footState.yaw, targetYaw) * (1 - Math.exp(-8 * safeDt));
       }
       footGroup.rotation.set(0, footState.yaw, 0);
       footGroup.updateMatrixWorld(true);
 
       if (footHandle) {
-        if (doorAnimT < 0.58) {
-          footHandle.setLocomotionPose(
-            'door_pull',
-            1,
-            elapsed,
-            doorAnimSide,
-            doorAnimT / 0.58,
-            liveHandle,
-          );
+        if (isExiting) {
+          if (doorAnimT < 0.62) {
+            footHandle.setLocomotionPose(
+              'door_pull',
+              1,
+              elapsed,
+              doorAnimSide,
+              doorAnimT / 0.62,
+              liveHandle,
+              'step_out',
+            );
+          } else {
+            footHandle.setLocomotionPose(
+              'door_pull',
+              1,
+              elapsed,
+              doorAnimSide,
+              (doorAnimT - 0.62) / 0.38,
+              liveHandle,
+              'close',
+            );
+          }
         } else {
-          const stepRes = footHandle.setLocomotionPose('walk', 0.72, elapsed, doorAnimSide);
-          if (stepRes?.stepStrike) {
-            carAudioEngine.triggerFootstep(surfaceAtSafe(footState.x, footState.z, footState.y), false);
+          if (doorAnimT < 0.60) {
+            footHandle.setLocomotionPose(
+              'door_pull',
+              1,
+              elapsed,
+              doorAnimSide,
+              doorAnimT / 0.60,
+              liveHandle,
+              'reach_open',
+            );
+          } else {
+            footHandle.setLocomotionPose(
+              'door_pull',
+              1,
+              elapsed,
+              doorAnimSide,
+              (doorAnimT - 0.60) / 0.40,
+              liveHandle,
+              'step_in',
+            );
           }
         }
         footHandle.update(elapsed, safeDt);
@@ -3390,15 +3449,15 @@ export async function createOpenWorldActors(options: {
       if (doorAnimT >= 1) {
         if (playerMode === 'exiting_driver' || playerMode === 'exiting_passenger') {
           playerMode = 'on_foot';
-          doorCloseDelay = 0.28;
+          doorCloseDelay = 0;
         } else if (playerMode === 'entering_driver') {
           playerMode = 'driving';
           footGroup.visible = false;
-          doorCloseDelay = 0.18;
+          doorCloseDelay = 0.24;
         } else {
           playerMode = 'passenger';
           footGroup.visible = false;
-          doorCloseDelay = 0.18;
+          doorCloseDelay = 0.24;
         }
       }
       return;

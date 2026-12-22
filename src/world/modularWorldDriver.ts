@@ -52,12 +52,13 @@ export function createModularSeatedDriverMount(options: {
   const gripRightLocal = new THREE.Vector3();
   let hasLiveGrips = false;
 
+  const seatOffsetZ = 0.04;
   const chassisToAvatar = (src: THREE.Vector3, hipsH: number, out: THREE.Vector3) => {
     const invS = 1 / cabinScale;
     out.set(
       -(src.x - seatSpec.hipPos.x) * invS,
       (src.y - seatSpec.hipPos.y) * invS + hipsH,
-      -(src.z - seatSpec.hipPos.z) * invS,
+      -(src.z - (seatSpec.hipPos.z + seatOffsetZ)) * invS,
     );
   };
 
@@ -68,7 +69,7 @@ export function createModularSeatedDriverMount(options: {
     group.position.set(
       seatSpec.hipPos.x,
       seatSpec.hipPos.y - hipsH * cabinScale,
-      seatSpec.hipPos.z + 0.04,
+      seatSpec.hipPos.z + seatOffsetZ,
     );
     let gL: THREE.Vector3 | null = null;
     let gR: THREE.Vector3 | null = null;
