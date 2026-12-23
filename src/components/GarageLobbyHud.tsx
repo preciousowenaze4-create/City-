@@ -241,6 +241,13 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   }, []);
 
   useEffect(() => {
+    engineRef.current?.setMenuPaused(startFlowOpen);
+    return () => {
+      engineRef.current?.setMenuPaused(false);
+    };
+  }, [engineRef, startFlowOpen]);
+
+  useEffect(() => {
     if (!authSession.userId && accountSettingsOpen) {
       setAccountSettingsOpen(false);
       setAccountBusy(null);
@@ -546,8 +553,11 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
           onLaunchSpawn={async (dest) => {
             engineRef.current?.exitExteriorWorkshop(false);
             setExteriorWorkshopPhase('closed');
+            // Kick off onLaunchSpawn synchronously first so the solid black loading overlay
+            // mounts in the same render frame as closing the picker (no flash back to garage).
+            const launchPromise = onLaunchSpawn(dest);
             setStartFlowOpen(false);
-            await onLaunchSpawn(dest);
+            await launchPromise;
           }}
           onLaunchOnline={
             onLaunchOnline

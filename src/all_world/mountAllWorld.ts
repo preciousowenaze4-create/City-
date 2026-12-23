@@ -849,7 +849,7 @@ export async function mountAllWorld(options: {
     const odRoadProps = createKnockableRoadProps(
       generatePropsAlongRoadPolylines(odPolylines, 4109),
       (x, z) => groundAt(x, z) ?? 0,
-      { castShadow: !isSoftwareGl, maxVisible: isMobile ? 24 : 36 },
+      { castShadow: desk, maxVisible: isMobile ? 16 : 36 },
     );
     worldContainer.add(odRoadProps.root);
 
@@ -1059,7 +1059,7 @@ export async function mountAllWorld(options: {
     const standaloneRoadProps = createKnockableRoadProps(
       standaloneFilteredProps,
       (x, z) => standaloneGroundAt(x, z) ?? 0,
-      { castShadow: !isSoftwareGl, maxVisible: isMobile ? 24 : 36 },
+      { castShadow: desk, maxVisible: isMobile ? 16 : 36 },
     );
     worldContainer.add(standaloneRoadProps.root);
     const standaloneFocus = new THREE.Vector3(spawnPt.x, 0, spawnPt.z);
@@ -1239,8 +1239,8 @@ export async function mountAllWorld(options: {
     buildings: {
       fastGlass: isSoftwareGl || !desk,
       castShadow: desk,
-      lodDist: desk ? 240 : 115,
-      detailFloors: desk ? 4 : 2,
+      lodDist: desk ? 240 : 180,
+      detailFloors: desk ? 4 : 3,
       style: {
         oldProb: () => 0.35,
         victorianProb: () => 0.02,
@@ -1284,15 +1284,15 @@ export async function mountAllWorld(options: {
       altitudeScale: 3,
       detailMargin: desk ? 36 : 12,
       detailKeep: desk ? 24 : 8,
-      budgetMs: desk ? 1.5 : 0.9,
+      budgetMs: desk ? 1.5 : 0.75,
       maxConcurrent: 1,
-      uploadBytesPerFrame: desk ? 2.0e6 : 0.65e6,
+      uploadBytesPerFrame: desk ? 2.0e6 : 0.45e6,
       prewarmAt: initialSpawn ? { x: initialSpawn.x, z: initialSpawn.z } : undefined,
     },
     lights: { clustered: false },
     physics: false,
-    texSize: isSoftwareGl || !desk ? 128 : 512,
-    pbrSize: isSoftwareGl || !desk ? 96 : 256,
+    texSize: isSoftwareGl ? 128 : !desk ? 256 : 512,
+    pbrSize: isSoftwareGl ? 96 : !desk ? 192 : 256,
   });
 
   await world.load((f: number) => onProgress?.(0.22 + f * 0.72, `Building ${cityEntry.name}`));
@@ -1643,8 +1643,8 @@ export async function mountAllWorld(options: {
       const geo = makeFurnitureGeometry(type);
       const mat = world.props?.furnMat || _ironMatFallback;
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = !isSoftwareGl;
-      mesh.receiveShadow = true;
+      mesh.castShadow = desk;
+      mesh.receiveShadow = !isSoftwareGl;
       mesh.position.set(px, py, pz);
       const baseQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
       mesh.quaternion.copy(baseQuat);
@@ -1915,7 +1915,7 @@ export async function mountAllWorld(options: {
   const cityRoadProps = createKnockableRoadProps(
     generatePropsAlongRoadPolylines(cityRoadPolylines, cityId === 'miami' ? 9183 : 5547),
     (x, z) => groundAt(x, z) ?? 0,
-    { castShadow: !isSoftwareGl, maxVisible: isMobile ? 22 : 34 },
+    { castShadow: desk, maxVisible: isMobile ? 14 : 34 },
   );
   worldContainer.add(cityRoadProps.root);
 

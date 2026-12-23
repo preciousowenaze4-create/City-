@@ -152,6 +152,8 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
   const landmarks = extractHotelLandmarks(offsetX);
 
   let didInit = false;
+  let frameTick = 0;
+  const isLowTier = QUALITY.tier === 'low';
   return {
     id: 'ocean-drive',
     name: 'Ocean Drive',
@@ -185,9 +187,12 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
         if (Math.abs(dx) > 1350 || Math.abs(camera.position.z) > 1600) return;
       }
       didInit = true;
+      frameTick++;
       root.visible = true;
       surf.update(elapsedTime);
-      palms.update(elapsedTime);
+      if (!isLowTier || frameTick % 2 === 0) {
+        palms.update(elapsedTime);
+      }
       if (camera) {
         localCam.fov = camera.fov;
         localCam.aspect = camera.aspect;
@@ -201,7 +206,9 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
         updateLod(localCam);
         beach.update(elapsedTime, localCam);
         ocean.update(elapsedTime, localCam);
-        birds.update(dt, localCam);
+        if (!isLowTier || frameTick % 3 === 0) {
+          birds.update(isLowTier ? dt * 3 : dt, localCam);
+        }
         traffic.update(dt, { camera: localCam });
         const nearDrive = Math.abs(localCam.position.x) < 220 && Math.abs(localCam.position.z) < 420;
         cars.update(dt, [], camera, false, localCam.position, nearDrive);

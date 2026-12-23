@@ -73,12 +73,22 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       mapDirtyRef.current = true;
       return;
     }
-    const timer = window.setTimeout(() => {
+    const bake = () => {
       bakedMapRef.current = bakeWorldMapCanvas(data);
       mapDirtyRef.current = true;
-    }, 90);
+    };
+    if (mapOpen) {
+      bake();
+      return;
+    }
+    // Defer heavy 1024x1024 map canvas bake until after city spawn settles
+    const delayMs =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+        ? 1400
+        : 450;
+    const timer = window.setTimeout(bake, delayMs);
     return () => window.clearTimeout(timer);
-  }, [stats.loaded, stats.mapRevision, engineRef]);
+  }, [stats.loaded, stats.mapRevision, engineRef, mapOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -141,9 +151,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       typeof navigator !== 'undefined' &&
       (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 820);
 
+    const minRadarIntervalMs = isMobile ? 66 : 42;
     const drawRadar = (nowMs: number) => {
       const elapsed = nowMs - lastRadarDrawMs;
-      if (elapsed < 42) {
+      if (elapsed < minRadarIntervalMs) {
         rafId = requestAnimationFrame(drawRadar);
         return;
       }

@@ -281,6 +281,8 @@ export class OpenWorldEngine {
   private isLoaded = false;
   private districtsLoaded = 0;
   private overlayVisible = true;
+  private menuPaused = false;
+  private bgResumeTimerId: number | null = null;
   private isPageHidden = typeof document !== 'undefined' ? document.hidden : false;
   private isContextLost = false;
   private mapRevision = 0;
@@ -611,7 +613,7 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = this.isMobile || this.isIOS ? 8 : 3;
+      const cadence = this.isMobile || this.isIOS ? 14 : 3;
       if (this.shadowFrameCount % cadence === 0 || dirty) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -1217,6 +1219,11 @@ export class OpenWorldEngine {
     onProgress?.(0.06, `Loading ${destLabel}...`);
 
     // Pause competing background district downloads/parses so the selected city loads cleanly & fast
+    if (this.bgResumeTimerId !== null) {
+      window.clearTimeout(this.bgResumeTimerId);
+      this.bgResumeTimerId = null;
+    }
+    this.menuPaused = false;
     this.customDistricts?.setBackgroundPaused(true);
 
     try {
@@ -1424,7 +1431,22 @@ export class OpenWorldEngine {
       }
       onProgress?.(1, `${destLabel} ready`);
     } finally {
-      this.customDistricts?.setBackgroundPaused(false);
+      if (this.bgResumeTimerId !== null) {
+        window.clearTimeout(this.bgResumeTimerId);
+        this.bgResumeTimerId = null;
+      }
+      // Keep background district downloads paused in standalone cities and defer briefly in NYC/Metropolis
+      const needsDistrictStreaming =
+        this.activeCityId === 'nyc' || this.activeCityId === 'metropolis';
+      if (needsDistrictStreaming && !this.disposed) {
+        const delayMs = this.isMobile || this.isIOS ? 2800 : 1200;
+        this.bgResumeTimerId = window.setTimeout(() => {
+          this.bgResumeTimerId = null;
+          if (!this.disposed && !this.garageLocked) {
+            this.customDistricts?.setBackgroundPaused(false);
+          }
+        }, delayMs);
+      }
     }
   }
 
@@ -3896,6 +3918,18 @@ export class OpenWorldEngine {
     return promise;
   }
 
+  public setMenuPaused(paused: boolean): void {
+    this.menuPaused = paused;
+    if (paused) {
+      this.stopLoop();
+    } else if (!this.disposed && !this.isPageHidden && !this.isContextLost && !this.overlayVisible) {
+      this.clock.getDelta();
+      if (!this.frameId) {
+        this.startLoop();
+      }
+    }
+  }
+
   public setOverlayVisible(visible: boolean): void {
     this.overlayVisible = visible;
     this.renderer.domElement.style.visibility = visible ? 'hidden' : 'visible';
@@ -3905,7 +3939,7 @@ export class OpenWorldEngine {
       this.syncViewportDimensions(this.garageLocked);
       this.clock.getDelta();
       this.maybeBeginShowroomArrival();
-      if (!this.frameId) {
+      if (!this.frameId && !this.menuPaused) {
         this.startLoop();
       }
     }
@@ -5495,13 +5529,13 @@ export class OpenWorldEngine {
   }
 
   private startLoop(): void {
-    if (this.disposed || this.isPageHidden || this.isContextLost || this.overlayVisible) return;
+    if (this.disposed || this.isPageHidden || this.isContextLost || this.overlayVisible || this.menuPaused) return;
     this.lastLoopTickMs = performance.now();
     this.lastFrameRenderedMs = 0;
 
     const tick = () => {
       this.frameId = 0;
-      if (this.disposed || this.isPageHidden || this.isContextLost || this.overlayVisible) return;
+      if (this.disposed || this.isPageHidden || this.isContextLost || this.overlayVisible || this.menuPaused) return;
 
       const nowMs = performance.now();
       const baseTargetFps = this.currentSettings.graphics.frameRate || 60;
@@ -5668,6 +5702,10 @@ export class OpenWorldEngine {
       window.clearTimeout(tid);
     }
     this.resizeTimerIds.length = 0;
+    if (this.bgResumeTimerId !== null) {
+      window.clearTimeout(this.bgResumeTimerId);
+      this.bgResumeTimerId = null;
+    }
 
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);

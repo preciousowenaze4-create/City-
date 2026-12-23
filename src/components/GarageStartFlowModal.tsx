@@ -196,7 +196,7 @@ export const GarageStartFlowModal: React.FC<GarageStartFlowModalProps> = ({
         : 'SELECT SPAWN POINT';
 
   const scrollCardIntoView = (el: HTMLButtonElement | null) => {
-    el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    el?.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
   };
 
   if (screen === 'online') {

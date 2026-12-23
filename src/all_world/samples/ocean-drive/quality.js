@@ -24,18 +24,18 @@ const TIERS = {
   },
   low: {
     cloudOctaves: 2,
-    oceanGrid: { rings: 64, segs: 56 },
-    sandRows: 80,
-    sandDetail: 128,
+    oceanGrid: { rings: 48, segs: 44 },
+    sandRows: 72,
+    sandDetail: 256,
     printFade: [14, 22],
-    wrack: 1200,
+    wrack: 700,
     farFoliage: 0.5,
-    signAtlas: 0.5,
+    signAtlas: 0.75,
     hotelFar: Infinity, // keep all real Ocean Drive buildings/hotels rendered across every device
     shadowTaps: 2,
     shadowFilter: 'lite',
     shadowMap: [512, 512],
-    shadowStep: 2.5,
+    shadowStep: 1.8,
   },
 };
 
