@@ -211,10 +211,12 @@ if (fMode == 0 || fMode == 2) {
       fEmis = mix(room, avg, far);
 #endif
       fGlass = 1.0;
-      fCol = vec3(0.025);
+      fCol = vec3(0.06, 0.08, 0.11);
       fRough = 0.05;
-      fSpec = vec3(0.05);
+      fSpec = vec3(0.08, 0.10, 0.13);
       fEnv = 1.5;
+      float fPaneFres = pow(max(1.0 - max(dot(fNg, fRd), 0.0), 1e-4), 2.5);
+      fEmis += mix(vec3(0.03, 0.055, 0.095), vec3(0.11, 0.18, 0.28), fPaneFres) * fDay;
       fNxy = (vec2(fHash(id + 0.3), fHash(id + 0.7)) - 0.5) * 0.035;
       fNStr = 1.0;
 #ifdef FACADE_DETAIL
@@ -272,11 +274,14 @@ if (fMode == 0 || fMode == 2) {
   room = mix(room, vec3(0.55) * (0.04 * fDayR + lc * lit * 0.55), far);
 #endif
   vec3 tint = vTint;
+  float fView = max(dot(fNg, fRd), 0.0);
+  float fCurtFres = pow(max(1.0 - fView, 1e-4), 2.6);
+  vec3 fSkyBounce = mix(vec3(0.075, 0.125, 0.20), vec3(0.20, 0.33, 0.48), fCurtFres) * (0.65 + 0.35 * tint);
   fGlass = 1.0;
-  fCol = tint * 0.05;
+  fCol = max(tint * 0.11, vec3(0.05, 0.075, 0.105));
   fRough = 0.035;
-  fSpec = mix(vec3(0.07), tint * 0.22, 0.75);
-  fEmis = room * tint * 0.9;
+  fSpec = mix(vec3(0.09), tint * 0.26, 0.75);
+  fEmis = room * tint * 0.9 + fSkyBounce * fDay * 0.52;
   fNxy = (vec2(fHash(id + 0.31 + floor(g.x)), fHash(id + 0.77 + floor(g.x))) - 0.5) * 0.02;
   fNStr = 1.0;
   float envK = 1.0;
@@ -289,14 +294,14 @@ if (fMode == 0 || fMode == 2) {
 #endif
   // shadow band under each slab edge: top of the vision glass reads darker (deeper, no interior light)
   float slabSh = smoothstep(0.8, 0.985, fv) * (1.0 - spand);
-  fEmis *= 1.0 - 0.55 * slabSh; envK *= 1.0 - 0.3 * slabSh;
-  if (variant > 0.5 && variant < 1.5) { float sl = 1.0 - smoothstep(0.02, 0.07, fv); fEmis *= 1.0 - 0.8 * sl; envK *= 1.0 - 0.45 * sl; } // floor slab through full-height glass
+  fEmis *= 1.0 - 0.38 * slabSh; envK *= 1.0 - 0.3 * slabSh;
+  if (variant > 0.5 && variant < 1.5) { float sl = 1.0 - smoothstep(0.02, 0.07, fv); fEmis *= 1.0 - 0.55 * sl; envK *= 1.0 - 0.45 * sl; } // floor slab through full-height glass
   if (spand > 0.5) {
-    // opaque spandrel panels: dark back-painted glass / painted metal, much less sky than the vision glass
+    // opaque spandrel panels: dark back-painted glass / painted metal, subtle sky sheen so dark towers never turn flat black
     if (variant > 1.5 && variant < 2.5) { fGlass = 0.0; fCol = vec3(0.24, 0.25, 0.26) * (0.8 + 0.4 * dot(tint, vec3(0.33))); fMetal = 0.55; fRough = 0.42; fEmis = vec3(0.0); }
-    else { fCol = tint * 0.018; fEmis = vec3(0.0); fSpec = mix(vec3(0.04), tint * 0.11, 0.6); envK *= 0.55; }
+    else { fCol = max(tint * 0.065, vec3(0.04, 0.05, 0.065)); fEmis = fSkyBounce * fDay * 0.22; fSpec = mix(vec3(0.06), tint * 0.14, 0.6); envK *= 0.65; }
     float band = smoothstep(sp0 - 0.07, sp0 - 0.005, fv); // shade under the vision-glass sill
-    fCol *= 1.0 - 0.35 * band; envK *= 1.0 - 0.25 * band;
+    fCol *= 1.0 - 0.3 * band; envK *= 1.0 - 0.22 * band;
 #ifdef FACADE_DETAIL
     { // panels differ (replaced, faded), and the rain runs down from the sill: duller, darker streaks
       float pv = fHash(vec2(floor(g.x), cell.y) + vInfo.z * 13.0);
@@ -308,7 +313,7 @@ if (fMode == 0 || fMode == 2) {
 #endif
   }
   if (frame > 0.01) {
-    vec3 mc = variant > 2.5 ? vec3(0.75, 0.76, 0.77) : (fract(vInfo.z * 3.3) > 0.5 ? vec3(0.62, 0.64, 0.66) : vec3(0.16, 0.16, 0.17));
+    vec3 mc = variant > 2.5 ? vec3(0.75, 0.76, 0.77) : (fract(vInfo.z * 3.3) > 0.5 ? vec3(0.62, 0.64, 0.66) : vec3(0.24, 0.25, 0.27));
     fCol = mix(fCol, mc, frame);
     fEmis *= 1.0 - frame;
     fMetal = mix(fMetal, 0.85, frame);
@@ -327,7 +332,7 @@ if (fMode == 0 || fMode == 2) {
     fNxy = mix(fNxy, vec2((fu < 0.5 ? -1.0 : 1.0) * mull * 0.7 * mk, (fv < 0.5 ? -1.0 : 1.0) * tr * 0.5 * tk), frame);
   }
   fAO = 1.0;
-  fEnv = mix(0.6, 1.8, smoothstep(2.0, 25.0, g.y)) * envK; // scene.environmentIntensity is low (~0.5): glass reflects the full sky
+  fEnv = mix(0.75, 1.85, smoothstep(2.0, 25.0, g.y)) * envK; // scene.environmentIntensity is low (~0.5): glass reflects the full sky
 } else if (fMode == 4) {
   // ---- grate (fire escapes, railings): vInfo.x 0 bars, 1 stair treads, 2 ladder
   float pat = vInfo.x;

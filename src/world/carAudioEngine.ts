@@ -1920,6 +1920,19 @@ export class CarAudioEngine {
       this.activeClipKey = nextKey;
       this.profileLoadSeq += 1;
       this.stopStartClip(true);
+      if (this.bufferCache.size > 44 || this.rawBytesCache.size > 44) {
+        const keepUrls = new Set<string>(this.getActiveClipUrls());
+        for (const k of Array.from(this.bufferCache.keys())) {
+          if (!keepUrls.has(k) && !k.includes('/audio/sfx/')) {
+            this.bufferCache.delete(k);
+          }
+        }
+        for (const k of Array.from(this.rawBytesCache.keys())) {
+          if (!keepUrls.has(k) && !k.includes('/audio/sfx/')) {
+            this.rawBytesCache.delete(k);
+          }
+        }
+      }
       this.prefetchRawStemsForActiveProfile();
       if (this.ctx) {
         // Mount immediately if stems are already cached; otherwise keep smoothly crossfading until decode finishes

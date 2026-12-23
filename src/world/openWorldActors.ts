@@ -1816,10 +1816,10 @@ export async function createOpenWorldActors(options: {
         slopeTan,
       });
 
-    // 6. 240Hz Deterministic 4-Wheel Bicycle + Real Ground Surface Physics + Drivetrain
+    // 6. 240Hz (120Hz mobile) Deterministic 4-Wheel Bicycle + Real Ground Surface Physics + Drivetrain
     let groundSurface = surfaceAtSafe(carState.x, carState.z, carState.y);
     const frameDt = clamp(dt, 0.001, 0.045);
-    const SUBSTEPS = 4;
+    const SUBSTEPS = isLowMemDevice ? 2 : 4;
     const subDt = frameDt / SUBSTEPS;
 
     // Drift Mode ALWAYS places power & slide strictly on rear tires (never front tires!)
@@ -2062,12 +2062,21 @@ export async function createOpenWorldActors(options: {
         let subGrounded = 0;
         let maxBumpPen = 0;
 
+        const resampleWheelGrounds =
+          s === 0 ||
+          carState.airborne ||
+          carState.isFlipped ||
+          Math.abs(carState.velY) > 1.2 ||
+          (!isLowMemDevice && horizSpeedNow > 10);
+
         for (let i = 0; i < 4; i++) {
           const [lx, ly, lz] = wheelLocalCoords[i];
           _tmpOff.set(lx, ly, lz).applyQuaternion(_bodyQuat);
           const wx = carState.x + _tmpOff.x;
           const wz = carState.z + _tmpOff.z;
-          const wg = groundAtSafe(wx, wz, carState.y);
+          const wg = resampleWheelGrounds
+            ? groundAtSafe(wx, wz, carState.y)
+            : gH[i];
           gH[i] = wg;
           wheelWorldCoords[i][0] = wx;
           wheelWorldCoords[i][1] = wz;
@@ -2132,29 +2141,38 @@ export async function createOpenWorldActors(options: {
           }
         }
 
-        // 8-point lower-bumper & roof rigid-body ground contact (prevents sinking when rolling/flipping)
+        // 8-point lower-bumper & roof rigid-body ground contact (skip when upright & cleanly suspended)
         let maxCornerPen = 0;
         let cornerHits = 0;
         let deepestIdx = -1;
         let sumCx = 0;
         let sumCy = 0;
         let sumCz = 0;
-        for (let c = 0; c < _chassisCorners.length; c++) {
-          const [clx, cly, clz] = _chassisCorners[c];
-          _tmpOff.set(clx, cly, clz).applyQuaternion(_bodyQuat);
-          const wx = carState.x + _tmpOff.x;
-          const wy = carState.y + _tmpOff.y;
-          const wz = carState.z + _tmpOff.z;
-          const cg = groundAtSafe(wx, wz, carState.y);
-          const pen = cg - wy;
-          if (pen > 0) {
-            cornerHits++;
-            sumCx += clx;
-            sumCy += cly;
-            sumCz += clz;
-            if (pen > maxCornerPen) {
-              maxCornerPen = pen;
-              deepestIdx = c;
+        const avgG = (gH[0] + gH[1] + gH[2] + gH[3]) * 0.25;
+        const needsCornerProbes =
+          uprightness < 0.78 ||
+          carState.airborne ||
+          carState.isFlipped ||
+          Math.abs(carState.velY) > 1.5 ||
+          carState.y < avgG - 0.14;
+        if (needsCornerProbes) {
+          for (let c = 0; c < _chassisCorners.length; c++) {
+            const [clx, cly, clz] = _chassisCorners[c];
+            _tmpOff.set(clx, cly, clz).applyQuaternion(_bodyQuat);
+            const wx = carState.x + _tmpOff.x;
+            const wy = carState.y + _tmpOff.y;
+            const wz = carState.z + _tmpOff.z;
+            const cg = groundAtSafe(wx, wz, carState.y);
+            const pen = cg - wy;
+            if (pen > 0) {
+              cornerHits++;
+              sumCx += clx;
+              sumCy += cly;
+              sumCz += clz;
+              if (pen > maxCornerPen) {
+                maxCornerPen = pen;
+                deepestIdx = c;
+              }
             }
           }
         }

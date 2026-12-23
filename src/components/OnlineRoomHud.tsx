@@ -35,7 +35,7 @@ export const OnlineRoomHud: React.FC<OnlineRoomHudProps> = ({ onTeleportToFriend
   };
 
   return (
-    <div className="pointer-events-none fixed top-2 left-1/2 z-30 -translate-x-1/2 select-none">
+    <div className="pointer-events-none fixed top-[max(env(safe-area-inset-top),8px)] left-1/2 z-30 -translate-x-1/2 select-none">
       <div className="pointer-events-auto relative flex flex-col items-center">
         <button
           type="button"

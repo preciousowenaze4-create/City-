@@ -475,15 +475,46 @@ function disposeGltfResources(gltf: GLTF): void {
   }
 }
 
+const activeGltfLeaseCounts = new Map<string, number>();
+const pendingEvictUrls = new Set<string>();
+
+export function retainVehicleGltfUse(url: string): void {
+  if (!url) return;
+  activeGltfLeaseCounts.set(url, (activeGltfLeaseCounts.get(url) ?? 0) + 1);
+  pendingEvictUrls.delete(url);
+}
+
+export function releaseVehicleGltfUse(url: string, evictIfUnused = false): void {
+  if (!url) return;
+  const prev = activeGltfLeaseCounts.get(url) ?? 0;
+  const next = prev - 1;
+  if (next > 0) {
+    activeGltfLeaseCounts.set(url, next);
+    return;
+  }
+  activeGltfLeaseCounts.delete(url);
+  if (evictIfUnused || pendingEvictUrls.has(url)) {
+    pendingEvictUrls.delete(url);
+    evictVehicleGltfCache(url, true);
+  }
+}
+
 export function evictVehicleGltfCache(url: string, disposeResources = true): void {
+  if ((activeGltfLeaseCounts.get(url) ?? 0) > 0) {
+    if (disposeResources) {
+      pendingEvictUrls.add(url);
+    }
+    return;
+  }
+  pendingEvictUrls.delete(url);
   const existing = cachedGltfPromises.get(url);
   if (!existing) return;
   cachedGltfPromises.delete(url);
   if (disposeResources) {
     void existing
       .then((gltf) => {
-        // Only dispose if the exact same promise was not re-inserted
-        if (cachedGltfPromises.get(url) !== existing) {
+        // Only dispose if no new cache entry or active lease was created for this URL
+        if (cachedGltfPromises.get(url) !== existing && (activeGltfLeaseCounts.get(url) ?? 0) === 0) {
           disposeGltfResources(gltf);
         }
       })
@@ -930,7 +961,8 @@ export function rigVehicleWheelsAndParts(
       if (!pos || pos.count === 0) return;
       const sk = m as unknown as THREE.SkinnedMesh;
       const isSkinned = Boolean(sk.isSkinnedMesh && sk.skeleton);
-      for (let i = 0; i < pos.count; i++) {
+      const stride = pos.count > 3600 ? Math.max(1, Math.floor(pos.count / 1800)) : 1;
+      for (let i = 0; i < pos.count; i += stride) {
         if (isSkinned) {
           sk.getVertexPosition(i, _tmpV);
         } else {
@@ -970,8 +1002,9 @@ export function rigVehicleWheelsAndParts(
       const wIdx = sk.skeleton.bones.indexOf(wheelBone as THREE.Bone);
       const cIdx = sk.skeleton.bones.indexOf(caliperBone as THREE.Bone);
       const hasBoneIds = wIdx >= 0 || cIdx >= 0;
+      const stride = pos.count > 4800 ? Math.max(1, Math.floor(pos.count / 2400)) : 1;
 
-      for (let i = 0; i < pos.count; i++) {
+      for (let i = 0; i < pos.count; i += stride) {
         if (hasBoneIds && skinIndex && skinWeight) {
           _tmpIdx.set(skinIndex.getX(i), skinIndex.getY(i), skinIndex.getZ(i), skinIndex.getW(i));
           _tmpW.set(skinWeight.getX(i), skinWeight.getY(i), skinWeight.getZ(i), skinWeight.getW(i));
@@ -4159,6 +4192,7 @@ export async function createPlayerVehicleInstance(
 ): Promise<PlayerVehicleInstance> {
   const remoteLightweight = Boolean(options?.remoteLightweight);
   const gltf = await loadVehicleGltfCached(spec.modelUrl);
+  retainVehicleGltfUse(spec.modelUrl);
   const root = new THREE.Group();
   root.name = `VehicleRoot_${spec.id}`;
 
@@ -5504,6 +5538,7 @@ export async function createPlayerVehicleInstance(
       clonedDeformGeos.length = 0;
       deformEntries = null;
       disposeObjectTree(root);
+      releaseVehicleGltfUse(spec.modelUrl, Boolean(options?.isMobile));
     },
   };
 }

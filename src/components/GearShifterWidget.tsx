@@ -283,7 +283,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
           onPointerUp={handleHRestPointerUp}
           onPointerCancel={handleHRestPointerUp}
           onLostPointerCapture={handleHRestPointerUp}
-          className={`flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border-2 font-display text-lg sm:text-xl font-black transition-all touch-none ${textShadowClass} ${baseCircleSurface} ${
+          className={`flex h-10 w-10 tall-sm:h-12 tall-sm:w-12 items-center justify-center rounded-full border-2 font-display text-base tall-sm:text-xl font-black transition-all touch-none ${textShadowClass} ${baseCircleSurface} ${
             gateOpen ? 'opacity-0 pointer-events-none' : 'opacity-100 hover:scale-105'
           }`}
         >
@@ -468,7 +468,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
 
   return (
     <div
-      className="relative flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-end touch-none select-none"
+      className="relative flex h-10 w-10 tall-sm:h-12 tall-sm:w-12 items-center justify-end touch-none select-none"
       onPointerDown={handleAutoPointerDown}
       onPointerMove={handleAutoPointerMove}
       onPointerUp={handleAutoPointerUp}
@@ -480,7 +480,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       {/* Collapsed rest state: ONLY the active gear button is visible */}
       {!autoDragging && (
         <div
-          className={`flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border-2 font-display text-lg sm:text-xl font-black transition-all ${textShadowClass} ${baseCircleSurface} ${activeCircleGlow}`}
+          className={`flex h-10 w-10 tall-sm:h-12 tall-sm:w-12 items-center justify-center rounded-full border-2 font-display text-base tall-sm:text-xl font-black transition-all ${textShadowClass} ${baseCircleSurface} ${activeCircleGlow}`}
         >
           {activeAutoSlot}
         </div>

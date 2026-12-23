@@ -85,6 +85,8 @@ import {
   createVehicleTuningController,
   evictVehicleGltfCache,
   loadVehicleGltfCached,
+  releaseVehicleGltfUse,
+  retainVehicleGltfUse,
   rigVehicleWheelsAndParts,
   setupVehicleLightsController,
   type ExhaustFlameRig,
@@ -286,6 +288,7 @@ export class OpenWorldEngine {
   private isContextLost = false;
   private mapRevision = 0;
   private envRT: THREE.WebGLRenderTarget | null = null;
+  private outdoorEnvRT: THREE.WebGLRenderTarget | null = null;
   private previewRT: THREE.WebGLRenderTarget | null = null;
   private previewCam: THREE.PerspectiveCamera | null = null;
   private previewPixels: Uint8Array | null = null;
@@ -497,9 +500,46 @@ export class OpenWorldEngine {
     pmremGenerator.compileEquirectangularShader();
     const envScene = new RoomEnvironment();
     this.envRT = pmremGenerator.fromScene(envScene, 0.015);
+    envScene.dispose();
+
+    // Bright outdoor sky + sunlit horizon + ground-bounce environment so open-world glass buildings
+    // and car paint never reflect RoomEnvironment's dark indoor walls as #000000
+    const outdoorEnvScene = new THREE.Scene();
+    const outdoorSkyGeo = new THREE.SphereGeometry(20, 24, 16);
+    const outdoorSkyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vDir;
+        void main() {
+          float y = vDir.y;
+          vec3 zenith = vec3(0.28, 0.56, 0.94);
+          vec3 horizon = vec3(0.76, 0.89, 1.0);
+          vec3 ground = vec3(0.46, 0.49, 0.54);
+          vec3 col = y >= 0.0
+            ? mix(horizon, zenith, pow(clamp(y, 1e-4, 1.0), 0.55))
+            : mix(horizon * 0.88, ground, smoothstep(0.0, -0.45, y));
+          float sunDot = max(dot(normalize(vDir), normalize(vec3(0.55, 0.72, 0.42))), 0.0);
+          col += vec3(1.0, 0.96, 0.86) * pow(max(sunDot, 1e-4), 14.0) * 1.35;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const outdoorSkyMesh = new THREE.Mesh(outdoorSkyGeo, outdoorSkyMat);
+    outdoorEnvScene.add(outdoorSkyMesh);
+    this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.02);
+    outdoorSkyGeo.dispose();
+    outdoorSkyMat.dispose();
+
     this.scene.environment = this.envRT.texture;
     this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
-    envScene.dispose();
     pmremGenerator.dispose();
 
     const startAspect = width / Math.max(height, 1);
@@ -581,10 +621,10 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxDpr = this.garageLocked
       ? this.isMobile || this.isIOS
-        ? 1.35
+        ? 1.5
         : 2.0
       : this.isMobile || this.isIOS
-        ? 1.25
+        ? 1.35
         : 1.75;
     const baseDpr =
       this.isMobile || this.isIOS
@@ -597,6 +637,8 @@ export class OpenWorldEngine {
   }
 
   private shadowFrameCount = 0;
+  private lastMobileShadowCamX = Infinity;
+  private lastMobileShadowCamZ = Infinity;
 
   private updateGarageShadowMode(dirty = false): void {
     this.renderer.shadowMap.autoUpdate = false;
@@ -616,8 +658,19 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = isMobileLike ? 18 : 3;
-      if (this.shadowFrameCount % cadence === 0 || dirty) {
+      const cadence = isMobileLike ? 30 : 3;
+      if (dirty) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.lastMobileShadowCamX = this.camera.position.x;
+        this.lastMobileShadowCamZ = this.camera.position.z;
+      } else if (this.shadowFrameCount % cadence === 0) {
+        if (isMobileLike) {
+          const dx = this.camera.position.x - this.lastMobileShadowCamX;
+          const dz = this.camera.position.z - this.lastMobileShadowCamZ;
+          if (dx * dx + dz * dz < 2.25) return;
+          this.lastMobileShadowCamX = this.camera.position.x;
+          this.lastMobileShadowCamZ = this.camera.position.z;
+        }
         this.renderer.shadowMap.needsUpdate = true;
       }
     } else if (dirty && !isMobileLike) {
@@ -804,9 +857,18 @@ export class OpenWorldEngine {
       stationGlowMaterial: cities?.stationGlowMaterial ?? this.fallbackAtmoMat,
       windowGlowMaterial: cities?.windowGlowMaterial ?? this.fallbackAtmoMat,
       raceFloodMaterials: this.roads.raceFloodMaterials,
-      onAtmosphereUpdate: (_daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
+      onAtmosphereUpdate: (daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
         this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
         cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+        if (!this.garageLocked && !this.inExteriorWorkshop) {
+          if (this.outdoorEnvRT && this.scene.environment !== this.outdoorEnvRT.texture) {
+            this.scene.environment = this.outdoorEnvRT.texture;
+          }
+          const baseEnv = this.isMobile || this.isIOS ? 0.85 : 0.78;
+          this.scene.environmentIntensity = baseEnv * (0.28 + daylight * 0.72);
+        } else if (this.envRT && this.scene.environment !== this.envRT.texture) {
+          this.scene.environment = this.envRT.texture;
+        }
       },
     });
     this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
@@ -1044,6 +1106,13 @@ export class OpenWorldEngine {
     opts?: { skipVehicleMount?: boolean; skipShowroomMount?: boolean },
   ): void {
     this.garageLocked = locked;
+    if (locked && this.envRT) {
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
+    } else if (!locked && this.outdoorEnvRT) {
+      this.scene.environment = this.outdoorEnvRT.texture;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.85 : 0.78;
+    }
     this.syncViewportDimensions(false);
     this.updateCameraFov();
     this.applyCameraControlConstraints();
@@ -1234,8 +1303,12 @@ export class OpenWorldEngine {
       this.pendingActiveVehicleSpec = null;
       const targetSpec = pendingSpec ?? getSelectedVehicleSpec();
 
-      // Detach active showroom car while keeping cached rigs warm for instant car switching
-      this.clearShowroomCar();
+      // Detach active showroom car; on mobile free showroom rigs & unused GLTFs immediately before spawning a city
+      if (this.isMobile || this.isIOS) {
+        this.clearAllShowroomRigs(true, targetSpec?.modelUrl ?? null);
+      } else {
+        this.clearShowroomCar();
+      }
 
       const targetCityId: CityId =
         dest?.cityId ??
@@ -1438,9 +1511,10 @@ export class OpenWorldEngine {
         window.clearTimeout(this.bgResumeTimerId);
         this.bgResumeTimerId = null;
       }
-      // Keep background district downloads paused in standalone cities and defer briefly in NYC/Metropolis
+      // Keep background district downloads paused in standalone cities and defer in NYC/Metropolis
       const needsDistrictStreaming =
-        this.activeCityId === 'nyc' || this.activeCityId === 'metropolis';
+        this.activeCityId === 'metropolis' ||
+        (this.activeCityId === 'nyc' && (!this.isMobile && !this.isIOS));
       if (needsDistrictStreaming && !this.disposed) {
         const delayMs = this.isMobile || this.isIOS ? 2800 : 1200;
         this.bgResumeTimerId = window.setTimeout(() => {
@@ -2925,6 +2999,7 @@ export class OpenWorldEngine {
     entry.exhaustRig.dispose();
     entry.tuning.dispose();
     this.disposeShowroomClonedMats(entry.wrapper);
+    releaseVehicleGltfUse(entry.modelUrl, this.isMobile || this.isIOS);
   }
 
   private pruneShowroomCache(keepUrl?: string | null, evictGltf = false): void {
@@ -3412,6 +3487,15 @@ export class OpenWorldEngine {
     }
 
     const seq = ++this.showroomLoadSeq;
+    // On mobile/iOS, tear down and release the previous showroom car BEFORE loading & decoding the next car
+    // so two full cars + GLTF caches never overlap in Safari VRAM
+    if ((this.isMobile || this.isIOS) && this.showroomCurrentUrl !== modelUrl) {
+      this.clearAllShowroomRigs(true, modelUrl);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (this.disposed || seq !== this.showroomLoadSeq) {
+        return;
+      }
+    }
     try {
       const entry = await this.buildShowroomRigEntry(modelUrl);
       if (this.disposed || seq !== this.showroomLoadSeq) {
@@ -3440,6 +3524,9 @@ export class OpenWorldEngine {
       const gltf = await loadVehicleGltfCached(modelUrl);
       const cachedNow = this.showroomRigCache.get(modelUrl);
       if (cachedNow) return cachedNow;
+      retainVehicleGltfUse(modelUrl);
+      let entryCommitted = false;
+      try {
 
       const wrapper = new THREE.Group();
       wrapper.name = 'ShowroomCarWrapper';
@@ -3587,11 +3674,20 @@ export class OpenWorldEngine {
         frontAxleZ: showroomWheels.fl?.basePos.z ?? -1.35 * showroomUnitScale,
         rearAxleZ: showroomWheels.rl?.basePos.z ?? 1.32 * showroomUnitScale,
       });
-      const driverMount = createModularSeatedDriverMount({
-        chassisGroup,
-        seatSpec: showroomSeatSpec,
-        castShadow: !this.isMobile && !this.isIOS && !this.isSoftwareGl,
-      });
+      const driverMount: SeatedDriverMount =
+        this.isMobile || this.isIOS
+          ? {
+              group: new THREE.Group(),
+              update: () => {},
+              setVisible: () => {},
+              setAvatarId: () => {},
+              dispose: () => {},
+            }
+          : createModularSeatedDriverMount({
+              chassisGroup,
+              seatSpec: showroomSeatSpec,
+              castShadow: !this.isSoftwareGl,
+            });
       const _swGripL = new THREE.Vector3();
       const _swGripR = new THREE.Vector3();
       const showroomDriverDyn: DriverDynamicsState = {
@@ -3899,7 +3995,13 @@ export class OpenWorldEngine {
         if (!removed) break;
       }
       this.showroomRigCache.set(modelUrl, entry);
+      entryCommitted = true;
       return entry;
+      } finally {
+        if (!entryCommitted) {
+          releaseVehicleGltfUse(modelUrl, this.isMobile || this.isIOS);
+        }
+      }
     })().finally(() => {
       this.showroomBuildInFlight.delete(modelUrl);
     });
@@ -4348,9 +4450,12 @@ export class OpenWorldEngine {
     if (this.disposed || this.isContextLost) return null;
     let model: THREE.Group | null = null;
     let rt: THREE.WebGLRenderTarget | null = null;
+    let leasedGltf = false;
     try {
       const gltf = await loadVehicleGltfCached(modelUrl);
       if (this.disposed || this.isContextLost) return null;
+      retainVehicleGltfUse(modelUrl);
+      leasedGltf = true;
 
       model = cloneVehicleSceneWithUniqueMaterials(
         gltf.scene,
@@ -4504,6 +4609,9 @@ export class OpenWorldEngine {
             }
           }
         });
+      }
+      if (leasedGltf) {
+        releaseVehicleGltfUse(modelUrl, this.isMobile || this.isIOS);
       }
     }
   }
@@ -5298,6 +5406,9 @@ export class OpenWorldEngine {
       if (elapsed - this.lastEnvCheck > 0.35) {
         this.lastEnvCheck = elapsed;
         if (mode !== 'garage') {
+          if ((this.isMobile || this.isIOS) && this.activeCityId === 'nyc') {
+            this.customDistricts?.setBackgroundPaused(focusX < 450);
+          }
           if (this.customDistricts?.root.visible) {
             this.customDistricts.updateStreaming(focusX, focusZ);
           }
@@ -5760,6 +5871,7 @@ export class OpenWorldEngine {
     this.customDistricts?.dispose();
     this.textures.dispose();
     this.envRT?.dispose();
+    this.outdoorEnvRT?.dispose();
     this.previewRT?.dispose();
     this.previewRT = null;
     this.previewPixels = null;

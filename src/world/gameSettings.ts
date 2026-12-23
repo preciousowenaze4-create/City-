@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 8;
+const SETTINGS_SCHEMA_VERSION = 9;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -217,12 +217,12 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
       ...base.graphics,
       quality: 'medium',
       resolution: 100,
-      renderDistance: 850,
-      propsDistance: 130,
+      renderDistance: 800,
+      propsDistance: 120,
       carDetailsDistance: 100,
       frameRate: 60,
       shadows: 'medium',
-      shadowDistance: 65,
+      shadowDistance: 52,
       antiAliasing: false,
       ambientOcclusion: false,
       bloom: false,
@@ -433,13 +433,13 @@ export function applyGraphicsQualityPreset(
       return {
         ...prev,
         quality: 'fast',
-        resolution: 50,
-        renderDistance: 350,
+        resolution: 80,
+        renderDistance: 420,
         propsDistance: 70,
         carDetailsDistance: 45,
         frameRate: 30,
         shadows: 'off',
-        shadowDistance: 50,
+        shadowDistance: 45,
         antiAliasing: false,
         ambientOcclusion: false,
         bloom: false,
@@ -449,13 +449,13 @@ export function applyGraphicsQualityPreset(
       return {
         ...prev,
         quality: 'low',
-        resolution: 65,
+        resolution: 100,
         renderDistance: 600,
-        propsDistance: 120,
+        propsDistance: 110,
         carDetailsDistance: 70,
         frameRate: 45,
         shadows: 'low',
-        shadowDistance: 65,
+        shadowDistance: 50,
         antiAliasing: false,
         ambientOcclusion: false,
         bloom: false,
@@ -464,13 +464,13 @@ export function applyGraphicsQualityPreset(
       return {
         ...prev,
         quality: 'medium',
-        resolution: 85,
-        renderDistance: 1000,
-        propsDistance: 180,
+        resolution: 100,
+        renderDistance: 900,
+        propsDistance: 150,
         carDetailsDistance: 100,
         frameRate: 60,
         shadows: 'medium',
-        shadowDistance: 90,
+        shadowDistance: 65,
         antiAliasing: true,
         ambientOcclusion: false,
         bloom: false,

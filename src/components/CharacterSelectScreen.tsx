@@ -624,7 +624,7 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           </div>
 
           {/* BOTTOM-LEFT: Equipped items quick-remove & DONE */}
-          <div className="pointer-events-auto fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex w-[178px] sm:w-[196px] flex-col gap-1 border border-white/18 bg-black/58 p-2 backdrop-blur-sm select-none">
+          <div className="pointer-events-auto fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex w-[178px] sm:w-[196px] flex-col gap-1 border border-white/18 bg-black/78 p-2 select-none">
             {equippedTags.length === 0 ? (
               <div className="py-1 text-center text-[10px] font-medium text-white/65">
                 All outer items removed

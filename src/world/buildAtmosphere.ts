@@ -96,9 +96,9 @@ export function buildAtmosphere(
 
       void main() {
         float h = clamp(vWorldDir.y, 0.0, 1.0);
-        vec3 sky = mix(uHorizon, uZenith, pow(h, 0.58));
+        vec3 sky = mix(uHorizon, uZenith, pow(max(h, 1e-4), 0.58));
         float sunAmt = max(dot(normalize(vWorldDir), normalize(uSunDir)), 0.0);
-        sky += uSunGlow * pow(sunAmt, 10.0) * (0.56 - 0.42 * uNightFactor);
+        sky += uSunGlow * pow(max(sunAmt, 1e-4), 10.0) * (0.56 - 0.42 * uNightFactor);
         sky += uSunGlow * smoothstep(0.995, 0.9995, sunAmt) * (1.45 - 0.95 * uNightFactor);
         gl_FragColor = vec4(sky, 1.0);
         #include <tonemapping_fragment>
@@ -245,13 +245,13 @@ export function buildAtmosphere(
 
     if (opts.shadows !== lastAppliedShadowLevel) {
       lastAppliedShadowLevel = opts.shadows;
-      const targetNearSize = isSoftwareGl
+      const targetNearSize = isSoftwareGl || isMobile
         ? 512
         : opts.shadows === 'low'
           ? 512
           : opts.shadows === 'medium'
-            ? (isMobile ? 512 : 1536)
-            : (isMobile ? 768 : 2048);
+            ? 1536
+            : 2048;
 
       if (sunLight.shadow.mapSize.x !== targetNearSize) {
         sunLight.shadow.mapSize.set(targetNearSize, targetNearSize);
