@@ -13,7 +13,6 @@ import type { OnlineLaunchPayload } from './components/OnlineLobbyScreen';
 import { OnlineRoomHud } from './components/OnlineRoomHud';
 import { PWAOverlay } from './components/PWAOverlay';
 import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
-import { RotateLandscapeGate } from './components/RotateLandscapeGate';
 import { TouchDriveHud } from './components/TouchDriveHud';
 import { WorldMapHud } from './components/WorldMapHud';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -817,7 +816,6 @@ export default function App() {
   const {
     env,
     isMobile,
-    isIOS,
     isInstalled,
     isInstallable,
     installPromptSettled,
@@ -832,17 +830,6 @@ export default function App() {
     isPortrait,
   });
 
-  // Only start mounting the 3D engine & loading screen once desktop or installed landscape is reached.
-  // If an already-started installed mobile player tilts back to portrait, overlay RotateLandscapeGate
-  // without unmounting the engine so their session is preserved.
-  const [hasStartedGame, setHasStartedGame] = useState(() => !isMobile || (isInstalled && !isPortrait));
-
-  useEffect(() => {
-    if (gateState === 'ready' && !hasStartedGame) {
-      setHasStartedGame(true);
-    }
-  }, [gateState, hasStartedGame]);
-
   if (gateState === 'install_gate') {
     return (
       <MobileInstallGate
@@ -855,14 +842,5 @@ export default function App() {
     );
   }
 
-  if (!hasStartedGame && gateState === 'rotate_gate') {
-    return <RotateLandscapeGate isIOS={isIOS} />;
-  }
-
-  return (
-    <>
-      <GameApp />
-      {gateState === 'rotate_gate' && <RotateLandscapeGate isIOS={isIOS} />}
-    </>
-  );
+  return <GameApp />;
 }

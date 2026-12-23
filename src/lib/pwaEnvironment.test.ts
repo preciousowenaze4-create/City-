@@ -115,7 +115,7 @@ test('iPhone Safari, Chrome on iOS, in-app browsers, and iPadOS are detected acc
   assert.equal(ipadOS.isMobile, true);
 });
 
-test('resolveAppGateState enforces install gate then portrait rotate gate on mobile only', () => {
+test('resolveAppGateState enforces install gate on uninstalled mobile only', () => {
   assert.equal(
     resolveAppGateState({ isMobile: false, isInstalled: false, isPortrait: true }),
     'ready',
@@ -130,7 +130,7 @@ test('resolveAppGateState enforces install gate then portrait rotate gate on mob
   );
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: true, isPortrait: true }),
-    'rotate_gate',
+    'ready',
   );
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: true, isPortrait: false }),

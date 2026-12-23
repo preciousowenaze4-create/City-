@@ -150,16 +150,15 @@ export function buildAndroidChromeIntentUrl(currentUrl: string): string | null {
   }
 }
 
-export type AppGateState = 'ready' | 'install_gate' | 'rotate_gate';
+export type AppGateState = 'ready' | 'install_gate';
 
 export function resolveAppGateState(input: {
   isMobile: boolean;
   isInstalled: boolean;
-  isPortrait: boolean;
+  isPortrait?: boolean;
 }): AppGateState {
   if (!input.isMobile) return 'ready';
   if (!input.isInstalled) return 'install_gate';
-  if (input.isPortrait) return 'rotate_gate';
   return 'ready';
 }
 

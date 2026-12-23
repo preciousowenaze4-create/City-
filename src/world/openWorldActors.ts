@@ -2062,12 +2062,7 @@ export async function createOpenWorldActors(options: {
         let subGrounded = 0;
         let maxBumpPen = 0;
 
-        const resampleWheelGrounds =
-          s === 0 ||
-          carState.airborne ||
-          carState.isFlipped ||
-          Math.abs(carState.velY) > 1.2 ||
-          (!isLowMemDevice && horizSpeedNow > 10);
+        const resampleWheelGrounds = true;
 
         for (let i = 0; i < 4; i++) {
           const [lx, ly, lz] = wheelLocalCoords[i];
@@ -2120,11 +2115,11 @@ export async function createOpenWorldActors(options: {
             if (slamSpeed > 2.2 && elapsed - carState.lastGroundSlamAt > 0.16) {
               carAudioEngine.triggerSuspensionThud(clamp(slamSpeed / 7.5, 0.28, 1.0));
             }
-            if (slamSpeed > 4.0 && elapsed - carState.lastGroundSlamAt > 0.24) {
+            if (slamSpeed > 2.8 && elapsed - carState.lastGroundSlamAt > 0.22) {
               carState.lastGroundSlamAt = elapsed;
-              const sev = clamp(((slamSpeed - 3.4) / 13.0) * Math.sqrt(massRatio), 0.20, 0.98);
-              carState.camShake = Math.max(carState.camShake, sev * 0.48);
-              carState.chassisBounceVel -= sev * 0.52;
+              const sev = clamp(((slamSpeed - 2.4) / 10.5) * Math.sqrt(massRatio), 0.24, 1.0);
+              carState.camShake = Math.max(carState.camShake, sev * 1.15);
+              carState.chassisBounceVel -= sev * 0.62;
               spawnImpactSparks(carState.x, carState.y + 0.12, carState.z, 0, 1, 0, sev * 0.88, carState.y - 0.08);
               carAudioEngine.triggerScrapeSparkSound(sev * 0.85);
               if (slamSpeed > 6.5) {
@@ -2198,11 +2193,11 @@ export async function createOpenWorldActors(options: {
             carState.bodyRollVel += (tz * impulse) / Iroll;
             carState.yawRate += (ty * impulse) / Iyaw;
 
-            if (vDown > 4.2 && elapsed - carState.lastGroundSlamAt > 0.28) {
+            if (vDown > 2.6 && elapsed - carState.lastGroundSlamAt > 0.22) {
               carState.lastGroundSlamAt = elapsed;
-              const sev = clamp((vDown - 3.8) / 18.0, 0.16, 1.0);
+              const sev = clamp((vDown - 2.0) / 13.0, 0.24, 1.0);
               carState.health = Math.max(0, Math.round(carState.health - sev * 26));
-              carState.camShake = Math.max(carState.camShake, sev * 0.42);
+              carState.camShake = Math.max(carState.camShake, sev * 1.35);
               carAudioEngine.triggerImpact(sev, mass);
               const [dlx, dly, dlz] = _chassisCorners[deepestIdx];
               _defLocalPt.set(dlx, dly, dlz);
@@ -2236,15 +2231,25 @@ export async function createOpenWorldActors(options: {
           carState.yawRate *= Math.exp(-3.0 * subDt);
         }
 
-        // Light angular air damping when airborne so tumbles feel weighty instead of spinning forever
+        // Light angular air damping when airborne; real lateral rollover torque & tipping on sharp G-loads / ledges
         if (subGrounded === 0 && cornerHits === 0) {
-          const airAng = Math.exp(-0.22 * subDt);
+          const airAng = Math.exp(-0.18 * subDt);
           carState.bodyPitchVel *= airAng;
           carState.bodyRollVel *= airAng;
         } else if (subGrounded > 0) {
-          // Subtle lateral rollover torque on extreme high-G cornering while grounded
-          carState.bodyPitchVel *= Math.exp(-0.85 * subDt);
-          carState.bodyRollVel *= Math.exp(-0.85 * subDt);
+          const rollLimitAccel = 9.82 * (halfTrack / Math.max(0.28, cgY)) * 1.06;
+          const excessLatAccel = Math.abs(stepLatAccel) - rollLimitAccel;
+          if (excessLatAccel > 0) {
+            const tripBoost = maxBumpPen > 0.02 ? 1.85 : 1.0;
+            const rollTorque =
+              Math.sign(stepLatAccel) *
+              clamp((excessLatAccel * cgY * tripBoost) / Math.max(0.35, Iroll), 0, 8.5);
+            carState.bodyRollVel += rollTorque * subDt;
+          }
+          // Less damping when fewer than 4 wheels touch so the car naturally tips and falls off ledges
+          const angDecay = subGrounded < 4 ? Math.exp(-0.24 * subDt) : Math.exp(-0.62 * subDt);
+          carState.bodyPitchVel *= angDecay;
+          carState.bodyRollVel *= angDecay;
         }
 
         carState.bodyPitchVel = clamp(carState.bodyPitchVel, -8.5, 8.5);
@@ -3118,7 +3123,7 @@ export async function createOpenWorldActors(options: {
   ) => {
     camera.up.set(0, 1, 0);
     if (carState.camShake > 0.001) {
-      carState.camShake = Math.max(0, carState.camShake * Math.exp(-9.5 * dt) - 0.002 * dt);
+      carState.camShake = Math.max(0, carState.camShake * Math.exp(-4.6 * dt) - 0.002 * dt);
     } else {
       carState.camShake = 0;
     }

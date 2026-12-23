@@ -1676,7 +1676,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           BOTTOM TRANSPARENT DRIVING HUD OVERLAY
          ========================================================================= */}
       {isDriving && !stats.freeCam && (
-        <div className="pointer-events-none touch-none fixed inset-x-0 bottom-0.5 tall-sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.45),4px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 tall-sm:gap-2">
+        <div className="pointer-events-none touch-none fixed inset-x-0 bottom-0.5 sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.45),4px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 sm:gap-2">
           {/* ---------------------------------------------------------------------
               BOTTOM-LEFT: STEERING (WHEEL / ARROW / TILT) + SIGNALS + HEADLIGHTS
              --------------------------------------------------------------------- */}
@@ -1700,7 +1700,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 aria-label="Left turn signal"
                 aria-pressed={leftSignal || hazardOn}
                 onClick={handleToggleLeftSignal}
-                className={`absolute -top-0.5 -left-1 tall-sm:-top-1 tall-sm:-left-1.5 z-10 flex h-6.5 w-6.5 tall-sm:h-8 tall-sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                className={`absolute -top-0.5 -left-1 sm:-top-1 sm:-left-1.5 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
                   leftLampLit
                     ? 'border-amber-400 bg-amber-500/35 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
                     : leftSignal
@@ -1726,7 +1726,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 aria-label="Right turn signal"
                 aria-pressed={rightSignal || hazardOn}
                 onClick={handleToggleRightSignal}
-                className={`absolute -top-0.5 -right-1 tall-sm:-top-1 tall-sm:-right-1.5 z-10 flex h-6.5 w-6.5 tall-sm:h-8 tall-sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                className={`absolute -top-0.5 -right-1 sm:-top-1 sm:-right-1.5 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
                   rightLampLit
                     ? 'border-amber-400 bg-amber-500/35 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
                     : rightSignal
@@ -1748,7 +1748,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
               {/* STEER MODE 1: ARROW BUTTONS */}
               {settings.interface.steerMode === 'arrow' && (
-                <div className="flex h-[96px] w-[122px] tall-sm:h-[132px] tall-sm:w-[162px] items-center justify-center gap-2 tall-sm:gap-3 px-1">
+                <div className="flex h-[116px] w-[144px] sm:h-[132px] sm:w-[162px] items-center justify-center gap-3 px-1">
                   <button
                     type="button"
                     aria-label="Steer Left"
@@ -1781,7 +1781,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                       steerValueRef.current = 0;
                       onTouchChange({ steer: 0 });
                     }}
-                    className={`flex h-12 w-12 tall-sm:h-16 tall-sm:w-16 items-center justify-center rounded-full border-2 transition-all touch-none ${iconBtnShadow} ${
+                    className={`flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 transition-all touch-none ${iconBtnShadow} ${
                       arrowSteerDir === -1
                         ? 'scale-95 border-sky-300 bg-sky-500/25 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.85)]'
                         : `border-white/85 ${circleFillClass} text-white`
@@ -1830,7 +1830,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                       steerValueRef.current = 0;
                       onTouchChange({ steer: 0 });
                     }}
-                    className={`flex h-12 w-12 tall-sm:h-16 tall-sm:w-16 items-center justify-center rounded-full border-2 transition-all touch-none ${iconBtnShadow} ${
+                    className={`flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 transition-all touch-none ${iconBtnShadow} ${
                       arrowSteerDir === 1
                         ? 'scale-95 border-sky-300 bg-sky-500/25 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.85)]'
                         : `border-white/85 ${circleFillClass} text-white`
@@ -1851,11 +1851,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
               {/* STEER MODE 2: TILT INDICATOR */}
               {settings.interface.steerMode === 'tilt' && (
-                <div className="flex h-[96px] w-[122px] tall-sm:h-[132px] tall-sm:w-[162px] flex-col items-center justify-center gap-1.5">
+                <div className="flex h-[116px] w-[144px] sm:h-[132px] sm:w-[162px] flex-col items-center justify-center gap-1.5">
                   <button
                     type="button"
                     onClick={requestTiltPermission}
-                    className={`flex h-14 w-14 tall-sm:h-20 tall-sm:w-20 flex-col items-center justify-center rounded-full border-2 border-white/85 ${circleFillClass} text-white transition-transform active:scale-95 ${iconBtnShadow}`}
+                    className={`flex h-16 w-16 sm:h-20 sm:w-20 flex-col items-center justify-center rounded-full border-2 border-white/85 ${circleFillClass} text-white transition-transform active:scale-95 ${iconBtnShadow}`}
                     style={{ transform: `rotate(${tiltAngleDeg.toFixed(1)}deg)` }}
                   >
                     <span className="font-display text-[10px] font-black tracking-wider text-sky-300">
@@ -1882,7 +1882,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   onPointerUp={handleWheelPointerUp}
                   onPointerCancel={handleWheelPointerUp}
                   onLostPointerCapture={handleWheelPointerUp}
-                  className="relative h-[104px] w-[104px] tall-sm:h-[146px] tall-sm:w-[146px] lg:h-[164px] lg:w-[164px] cursor-grab active:cursor-grabbing touch-none select-none"
+                  className="relative h-[120px] w-[120px] sm:h-[138px] sm:w-[138px] md:h-[164px] md:w-[164px] cursor-grab active:cursor-grabbing touch-none select-none"
                 >
                 <div
                   ref={wheelInnerRef}
@@ -2046,7 +2046,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 aria-label="Low beam headlights"
                 aria-pressed={lowBeam}
                 onClick={handleToggleLowBeam}
-                className={`absolute -bottom-0.5 -left-1 tall-sm:-bottom-1 tall-sm:-left-1.5 z-10 flex h-6.5 w-6.5 tall-sm:h-8 tall-sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                className={`absolute -bottom-0.5 -left-1 sm:-bottom-1 sm:-left-1.5 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
                   lowBeam
                     ? 'border-emerald-400 bg-emerald-500/25 text-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.8)]'
                     : `border-white/65 ${circleFillClass} text-white/95 hover:border-white`
@@ -2072,7 +2072,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 aria-label="High beam headlights"
                 aria-pressed={highBeam}
                 onClick={handleToggleHighBeam}
-                className={`absolute -bottom-0.5 -right-1 tall-sm:-bottom-1 tall-sm:-right-1.5 z-10 flex h-6.5 w-6.5 tall-sm:h-8 tall-sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
+                className={`absolute -bottom-0.5 -right-1 sm:-bottom-1 sm:-right-1.5 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full border transition-all active:scale-90 ${iconBtnShadow} ${
                   highBeam
                     ? 'border-sky-400 bg-sky-500/25 text-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.85)]'
                     : `border-white/65 ${circleFillClass} text-white/95 hover:border-white`
@@ -2094,7 +2094,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </div>
 
             {/* Bottom Signal & Hazard Pill: Left Arrow | Hazard Triangle | Right Arrow */}
-            <div className={`mt-1 flex h-5.5 tall-sm:h-6.5 w-24 tall-sm:w-30 items-center justify-between rounded-full border border-white/65 ${circleFillClass} px-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.45)]`}>
+            <div className={`mt-1 flex h-6 sm:h-6.5 w-26 sm:w-30 items-center justify-between rounded-full border border-white/65 ${circleFillClass} px-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.45)]`}>
               <button
                 type="button"
                 aria-label="Signal Left"
@@ -2186,7 +2186,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 : ''
             }`}
           >
-            <div className="relative h-[62px] w-[112px] tall-sm:h-[92px] tall-sm:w-[166px] lg:h-[106px] lg:w-[192px]">
+            <div className="relative h-[66px] w-[120px] sm:h-[86px] sm:w-[156px] md:h-[106px] md:w-[192px]">
               <svg
                 viewBox="0 0 280 156"
                 className="h-full w-full"
@@ -2535,7 +2535,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 type="button"
                 aria-label={`Drivetrain mode ${drivetrainBadgeLabel}`}
                 onClick={handleCycleDriveTrain}
-                className={`absolute right-0 top-[27%] flex h-5.5 w-5.5 tall-sm:h-7.5 tall-sm:w-7.5 items-center justify-center rounded-full border border-white/75 ${circleFillClass} font-display text-[7.5px] tall-sm:text-[9.5px] font-extrabold tracking-tight text-white shadow-[0_2px_6px_rgba(0,0,0,0.6)] transition-transform active:scale-90 hover:border-white ${iconBtnShadow}`}
+                className={`absolute right-0 top-[27%] flex h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8 items-center justify-center rounded-full border border-white/75 ${circleFillClass} font-display text-[8px] sm:text-[9px] md:text-[10px] font-extrabold tracking-tight text-white shadow-[0_2px_6px_rgba(0,0,0,0.6)] transition-transform active:scale-90 hover:border-white ${iconBtnShadow}`}
               >
                 {drivetrainBadgeLabel}
               </button>
@@ -2571,7 +2571,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               stats.capabilities.hasOnePedalEv ||
               stats.capabilities.hasVtecBoost
             ) && (
-              <div className="flex flex-wrap items-center justify-center gap-1 max-w-[170px] tall-sm:max-w-[240px]">
+              <div className="flex flex-wrap items-center justify-center gap-1 max-w-[240px]">
                 {stats.capabilities.hasOpeningHood && (
                   <button
                     type="button"
@@ -2775,7 +2775,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               </div>
             )}
 
-            <div className="flex items-end gap-1.5 tall-sm:gap-3">
+            <div className="flex items-end gap-2 sm:gap-3">
             {/* Real Driver Exit Icon — auto-hides while moving, opens ONLY the driver door */}
             {isCarStopped && (
               <button
@@ -2868,13 +2868,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </button>
 
             {/* Door Lock Toggle (Slightly raised right of Sound) */}
-            <div className="mb-1.5 tall-sm:mb-4">
+            <div className="mb-3.5 sm:mb-4">
               <button
                 type="button"
                 aria-label={doorsLocked ? 'Unlock doors' : 'Lock doors'}
                 aria-pressed={doorsLocked}
                 onClick={handleToggleLock}
-                className={`flex h-5.5 w-5.5 tall-sm:h-6.5 tall-sm:w-6.5 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+                className={`flex h-5.5 w-5.5 sm:h-6.5 sm:w-6.5 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
                   doorsLocked
                     ? 'text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.9)]'
                     : 'text-white/90 hover:text-white'
@@ -2917,7 +2917,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           {/* ---------------------------------------------------------------------
               BOTTOM-RIGHT: CLUTCH (IF ANALOG CLUTCH), HANDBRAKE, BRAKE, GAS & SHIFTER
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-auto relative flex flex-col items-end gap-1 tall-sm:gap-2 shrink-0">
+          <div className="pointer-events-auto relative flex flex-col items-end gap-1.5 sm:gap-2 shrink-0">
             {/* Gesture-Based Gear Shifter anchored strictly on the RIGHT side above pedals */}
             <div
               style={getWidgetStyle('shifter')}
@@ -2950,7 +2950,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               onPointerDownCapture={(e) => startHudWidgetDrag('pedals', e)}
               onPointerMoveCapture={moveHudWidgetDrag}
               onPointerUpCapture={endHudWidgetDrag}
-              className={`flex items-end gap-1 tall-sm:gap-2.5 ${
+              className={`flex items-end gap-1.5 sm:gap-2.5 ${
                 editHudMode
                   ? `cursor-move rounded-xl border-2 border-dashed p-1 ${
                       selectedHudWidget === 'pedals'
@@ -3005,7 +3005,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     setClutchLevel(0);
                     onTouchChange({ clutch: 0 });
                   }}
-                  className={`relative flex h-10 w-8 tall-sm:h-14 tall-sm:w-10 items-end justify-center overflow-hidden rounded-lg border-2 font-display text-xs font-black transition-transform touch-none ${iconBtnShadow} ${
+                  className={`relative flex h-12 w-9 sm:h-14 sm:w-10 items-end justify-center overflow-hidden rounded-lg border-2 font-display text-xs font-black transition-transform touch-none ${iconBtnShadow} ${
                     clutchLevel > 0.05
                       ? 'scale-95 border-amber-300 text-amber-200'
                       : `border-white/85 ${circleFillClass} text-white`
@@ -3022,13 +3022,13 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               )}
 
               {/* Handbrake Lever + Brake Pedal */}
-              <div className="flex flex-col items-center gap-1 tall-sm:gap-2">
+              <div className="flex flex-col items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   aria-label="Handbrake and parking lever"
                   aria-pressed={handbrakeOn}
                   onClick={handleToggleHandbrake}
-                  className={`flex h-5 w-5 tall-sm:h-6.5 tall-sm:w-6.5 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+                  className={`flex h-5.5 w-5.5 sm:h-6.5 sm:w-6.5 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
                     handbrakeOn
                       ? 'text-red-400 drop-shadow-[0_0_10px_rgba(248,113,113,0.95)]'
                       : 'text-white/95 hover:text-white'
@@ -3106,7 +3106,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     setBrakeLevel(0);
                     onTouchChange({ brake: false, brakePressure: 0 });
                   }}
-                  className={`relative flex h-7.5 w-[44px] tall-sm:h-11 tall-sm:w-[74px] items-center justify-center overflow-hidden transition-transform touch-none ${iconBtnShadow} ${
+                  className={`relative flex h-8 w-[48px] sm:h-10 sm:w-[66px] md:h-12 md:w-[78px] items-center justify-center overflow-hidden transition-transform touch-none ${iconBtnShadow} ${
                     brakeLevel > 0.05
                       ? 'scale-95 text-red-400 drop-shadow-[0_0_14px_rgba(248,113,113,0.85)]'
                       : 'text-white/95 hover:text-white'
@@ -3199,7 +3199,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
-                className={`relative flex h-[60px] w-[32px] tall-sm:h-[88px] tall-sm:w-[48px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
+                className={`relative flex h-[66px] w-[35px] sm:h-[82px] sm:w-[44px] md:h-[98px] md:w-[52px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
                   throttleLevel > 0.05
                     ? 'scale-95 text-emerald-300 drop-shadow-[0_0_14px_rgba(52,211,153,0.85)]'
                     : 'text-white/95 hover:text-white'
@@ -3425,21 +3425,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               </div>
             </div>
           </div>
-        </div>
-      )}
-      {stats.isFlipped && !hudModal && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-28 z-30 flex justify-center">
-          <button
-            type="button"
-            onClick={() => {
-              onRepairVehicle();
-              showNotice('Car Flipped Upright');
-            }}
-            className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/90 px-4 py-2.5 font-display text-xs font-bold uppercase tracking-wider text-amber-200 shadow-lg active:scale-95"
-          >
-            <RotateCcw className="h-4 w-4 text-amber-300" />
-            Flip Car Upright (R)
-          </button>
         </div>
       )}
       <ReusableLoadingOverlay visible={raceLoading} label="Loading race mode" />
