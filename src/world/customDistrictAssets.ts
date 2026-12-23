@@ -38,6 +38,7 @@ export interface CustomDistrictsHandle {
   isMiddleGarageDoorClosed: () => boolean;
   isMiddleGarageDoorOpen: () => boolean;
   setZoneVisible: (id: WorldZoneId, visible: boolean) => void;
+  setZoneAllowed: (id: WorldZoneId, allowed: boolean) => void;
   withZoneMountedForSnapshot: (id: WorldZoneId, fn: () => void) => boolean;
   groundAt: (x: number, z: number, hintY?: number) => number | null;
   surfaceAt: (x: number, z: number, hintY?: number) => DistrictSurfaceTag | null;
@@ -1868,8 +1869,8 @@ export function streamCustomDistricts(
   const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 850 : isMobile || isSoftwareGl ? 950 : 1200;
-  const UNLOAD_RADIUS = isIOS ? 1050 : isMobile || isSoftwareGl ? 1200 : 1500;
+  const MOUNT_RADIUS = isIOS ? 820 : isMobile || isSoftwareGl ? 960 : 1280;
+  const UNLOAD_RADIUS = isIOS ? 1060 : isMobile || isSoftwareGl ? 1260 : 1620;
   const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
 
   const skylineKit = createSkylineLodKit(textures);
@@ -1891,6 +1892,7 @@ export function streamCustomDistricts(
   const activeInstances = new Map<WorldZoneId, ActiveDistrictInstance>();
   const activeTemplates = new Map<string, PreparedDistrictTemplate>();
   const mountingPromises = new Map<string, Promise<PreparedDistrictTemplate | null>>();
+  const disallowedZones = new Set<WorldZoneId>();
   let latestFocusX = initialFocusX;
   let latestFocusZ = initialFocusZ;
   let prioritizedZoneId: WorldZoneId | null = null;
@@ -1961,17 +1963,21 @@ export function streamCustomDistricts(
   };
 
   const wantMountedSet = (fx: number, fz: number): Set<WorldZoneId> => {
-    const scored = CUSTOM_DISTRICTS.map((spec) => ({
-      spec,
-      dist:
-        spec.id === prioritizedZoneId ? -1 : distToSpecBounds(spec, fx, fz),
-    })).sort((a, b) => a.dist - b.dist);
+    const scored = CUSTOM_DISTRICTS.filter((spec) => !disallowedZones.has(spec.id))
+      .map((spec) => ({
+        spec,
+        dist: spec.id === prioritizedZoneId ? -1 : distToSpecBounds(spec, fx, fz),
+        keepLoaded:
+          activeInstances.has(spec.id) &&
+          distToSpecBounds(spec, fx, fz) <= UNLOAD_RADIUS,
+      }))
+      .sort((a, b) => a.dist - b.dist);
 
     const desired = new Set<WorldZoneId>();
     for (let i = 0; i < scored.length; i++) {
-      const { spec, dist } = scored[i];
+      const { spec, dist, keepLoaded } = scored[i];
       if (desired.size >= MAX_ACTIVE_DISTRICTS) break;
-      if (dist <= MOUNT_RADIUS || i === 0) {
+      if (dist <= MOUNT_RADIUS || keepLoaded) {
         desired.add(spec.id);
       }
     }
@@ -2006,7 +2012,7 @@ export function streamCustomDistricts(
     spec: CustomDistrictSpec,
     preloadedBuffer?: ArrayBuffer,
   ): Promise<void> => {
-    if (disposed || activeInstances.has(spec.id)) return;
+    if (disposed || disallowedZones.has(spec.id) || activeInstances.has(spec.id)) return;
     const dist = distToSpecBounds(spec, latestFocusX, latestFocusZ);
     if (spec.id !== prioritizedZoneId && dist > MOUNT_RADIUS) return;
     const key = spec.dedupeKey;
@@ -2105,11 +2111,13 @@ export function streamCustomDistricts(
     try {
       while (!disposed) {
         const desired = wantMountedSet(latestFocusX, latestFocusZ);
-        // Unload distant instances beyond UNLOAD_RADIUS or exceeding MAX_ACTIVE_DISTRICTS
+        // Unload disallowed or distant instances beyond UNLOAD_RADIUS or exceeding MAX_ACTIVE_DISTRICTS
         const toUnload: Array<{ id: WorldZoneId; dist: number }> = [];
         activeInstances.forEach((inst, id) => {
           const d = distToSpecBounds(inst.spec, latestFocusX, latestFocusZ);
-          if (id !== prioritizedZoneId && d > UNLOAD_RADIUS) {
+          if (disallowedZones.has(id)) {
+            toUnload.push({ id, dist: d + 1e6 });
+          } else if (id !== prioritizedZoneId && d > UNLOAD_RADIUS) {
             toUnload.push({ id, dist: d });
           } else if (!desired.has(id) && activeInstances.size > MAX_ACTIVE_DISTRICTS) {
             toUnload.push({ id, dist: d });
@@ -2376,13 +2384,34 @@ export function streamCustomDistricts(
   };
 
   const setZoneVisible = (id: WorldZoneId, visible: boolean) => {
+    const allowed = !disallowedZones.has(id);
+    const effective = visible && allowed;
     const inst = activeInstances.get(id);
     if (inst) {
-      inst.group.visible = visible;
+      inst.group.visible = effective;
     }
     const lod = lodGroups.get(id);
     if (lod) {
-      lod.visible = visible && !lod.userData.hiddenByFullGlb;
+      lod.visible = effective && !lod.userData.hiddenByFullGlb;
+    }
+  };
+
+  const setZoneAllowed = (id: WorldZoneId, allowed: boolean) => {
+    if (!allowed) {
+      disallowedZones.add(id);
+      if (prioritizedZoneId === id) {
+        prioritizedZoneId = null;
+      }
+      disposeInstance(id);
+      const lod = lodGroups.get(id);
+      if (lod) {
+        lod.visible = false;
+      }
+    } else if (disallowedZones.delete(id)) {
+      const lod = lodGroups.get(id);
+      if (lod) {
+        lod.visible = !lod.userData.hiddenByFullGlb;
+      }
     }
   };
 
@@ -2522,6 +2551,7 @@ export function streamCustomDistricts(
     isMiddleGarageDoorClosed,
     isMiddleGarageDoorOpen,
     setZoneVisible,
+    setZoneAllowed,
     withZoneMountedForSnapshot,
     groundAt,
     surfaceAt,

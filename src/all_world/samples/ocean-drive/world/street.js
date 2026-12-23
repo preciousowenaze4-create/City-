@@ -170,11 +170,25 @@ function asphaltTextures() {
 function roadMesh() {
   const { map, normalMap, macro } = asphaltTextures();
   const nx = 38;
+  const nz = Math.max(1, Math.ceil((2 * Z) / 80));
   const pos = [], uv = [], idx = [];
   for (let i = 0; i <= nx; i++) {
     const x = PARKING.x0 + (LANES.x1 - PARKING.x0) * (i / nx), y = roadHeight(x);
-    for (const z of [-Z, Z]) { pos.push(x, y, z); uv.push(x / 8, -z / 8); }
-    if (i < nx) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    for (let j = 0; j <= nz; j++) {
+      const z = -Z + (2 * Z * j) / nz;
+      pos.push(x, y, z);
+      uv.push(x / 8, -z / 8);
+    }
+  }
+  const stride = nz + 1;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -269,11 +283,22 @@ function markings() {
   const color = new THREE.Color();
   const quad = (x0, x1, z0, z1, hex, fade = 1, segX = 1) => {
     color.setHex(hex).multiplyScalar(fade);
+    const segZ = Math.max(1, Math.ceil(Math.abs(z1 - z0) / 80));
     const b = pos.length / 3;
+    const stride = segZ + 1;
     for (let i = 0; i <= segX; i++) {
       const x = x0 + (x1 - x0) * (i / segX), y = roadHeight(x) + 0.006;
-      for (const z of [z0, z1]) { pos.push(x, y, z); col.push(color.r, color.g, color.b); uv.push(x / 2, z / 2); }
-      if (i < segX) { const a = b + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      for (let j = 0; j <= segZ; j++) {
+        const z = z0 + (z1 - z0) * (j / segZ);
+        pos.push(x, y, z); col.push(color.r, color.g, color.b); uv.push(x / 2, z / 2);
+      }
+    }
+    for (let i = 0; i < segX; i++) {
+      for (let j = 0; j < segZ; j++) {
+        const a = b + i * stride + j;
+        const c = a + stride;
+        idx.push(a, a + 1, c, a + 1, c + 1, c);
+      }
     }
   };
   // (x, z) grid quad on the cross streets, following their crown
@@ -430,7 +455,8 @@ function concreteTextures() {
 
 // Box from explicit bounds with world-space planar UVs.
 function slab(x0, x1, y0, y1, z0, z1, tile = 1) {
-  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+  const segZ = Math.max(1, Math.ceil(Math.abs(z1 - z0) / 80));
+  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0, 1, 1, segZ);
   g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   const pos = g.attributes.position, uv = g.attributes.uv, nrm = g.attributes.normal;
   for (let i = 0; i < pos.count; i++) {
@@ -586,24 +612,49 @@ function curbs(concrete) {
   const rnd2 = mulberry32(102);   // pieces cut short by the intersections (keeps rnd's sequence)
   const run = (s, face, z0, z1, paint, keep = true, r = rnd) => {
     const P = prof(s, face);
+    const segZ = Math.max(1, Math.ceil(Math.abs(z1 - z0) / 80));
+    const profColors = P.map(([, , k], i) => {
+      const c = new THREE.Color().copy(k === 'g' ? GUT : CON);
+      if (k === 'c' && paint && i > 1) c.lerp(paint, r() < 0.12 ? 0.35 : 0.92);
+      return c;
+    });
+    if (!keep) return;
     const b = pos.length / 3;
+    const stride = segZ + 1;
     for (let i = 0; i < P.length; i++) {
-      const [x, y, k] = P[i];
-      color.copy(k === 'g' ? GUT : CON);
-      if (k === 'c' && paint && i > 1) color.lerp(paint, r() < 0.12 ? 0.35 : 0.92);   // chipped here and there
-      if (!keep) continue;
-      for (const z of [z0, z1]) { pos.push(x, y, z); col.push(color.r, color.g, color.b); uv.push(z / 3, i * 0.05); }
-      if (i < P.length - 1) {
-        const a = b + i * 2;
-        if (s < 0) idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); else idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      const [x, y] = P[i];
+      const c = profColors[i];
+      for (let j = 0; j <= segZ; j++) {
+        const z = z0 + (z1 - z0) * (j / segZ);
+        pos.push(x, y, z); col.push(c.r, c.g, c.b); uv.push(z / 3, i * 0.05);
+      }
+    }
+    for (let i = 0; i < P.length - 1; i++) {
+      for (let j = 0; j < segZ; j++) {
+        const a = b + i * stride + j;
+        const c = a + stride;
+        if (s < 0) idx.push(a, a + 1, c, a + 1, c + 1, c);
+        else idx.push(a, c, a + 1, a + 1, c, c + 1);
       }
     }
   };
   const pan = (s, face, z0, z1) => {
     const P = prof(s, face);
+    const segZ = Math.max(1, Math.ceil(Math.abs(z1 - z0) / 80));
     const b = pos.length / 3;
-    for (const i of [0, 1]) for (const z of [z0, z1]) { pos.push(P[i][0], P[i][1], z); color.copy(GUT); col.push(color.r, color.g, color.b); uv.push(z / 3, 0); }
-    if (s < 0) idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); else idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    const stride = segZ + 1;
+    for (const i of [0, 1]) {
+      for (let j = 0; j <= segZ; j++) {
+        const z = z0 + (z1 - z0) * (j / segZ);
+        pos.push(P[i][0], P[i][1], z); color.copy(GUT); col.push(color.r, color.g, color.b); uv.push(z / 3, 0);
+      }
+    }
+    for (let j = 0; j < segZ; j++) {
+      const a = b + j;
+      const c = a + stride;
+      if (s < 0) idx.push(a, a + 1, c, a + 1, c + 1, c);
+      else idx.push(a, c, a + 1, a + 1, c, c + 1);
+    }
   };
   for (const [s, face] of [[1, SIDEWALK_W.x1], [-1, SIDEWALK_E.x0]]) {
     // the hotel curb opens at every cross street; both curbs dip at the leg ramps

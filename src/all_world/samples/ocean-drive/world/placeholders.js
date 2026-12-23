@@ -12,7 +12,8 @@ import { injectOdShader } from '../sky.js';
 
 // Box from explicit bounds with world-space planar UVs (u = x / tile, v = z / tile).
 function slab(x0, x1, y0, y1, z0, z1, tile = 1) {
-  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+  const segZ = Math.max(1, Math.ceil(Math.abs(z1 - z0) / 80));
+  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0, 1, 1, segZ);
   g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   const pos = g.attributes.position, uv = g.attributes.uv, nrm = g.attributes.normal;
   for (let i = 0; i < pos.count; i++) {

@@ -176,7 +176,7 @@ export interface OpenWorldActorsHandle {
   toggleHood: () => void;
   toggleBoot: () => void;
   summonCarNearPlayer: () => void;
-  teleportPlayer: (x: number, z: number, yaw?: number) => void;
+  teleportPlayer: (x: number, z: number, yaw?: number, preserveSpeedMs?: number) => void;
   resetDriveCamera: (camera: THREE.PerspectiveCamera) => void;
   getPlayerStatus: () => PlayerActorStatus;
   getTrafficPositions: () => readonly TrafficDotInfo[];
@@ -3240,7 +3240,7 @@ export async function createOpenWorldActors(options: {
     return { front, rear };
   };
 
-  const teleportPlayer = (x: number, z: number, yaw?: number) => {
+  const teleportPlayer = (x: number, z: number, yaw?: number, preserveSpeedMs = 0) => {
     const [rx, rz] = resolveCircleSafe(x, z, 2.5, null);
     const ny = typeof yaw === 'number' && Number.isFinite(yaw) ? yaw : carState.yaw;
     // Anchor at street level first so spawning beneath an overpass stays on the road, not the upper deck.
@@ -3248,15 +3248,16 @@ export async function createOpenWorldActors(options: {
     const sample = sampleWheelGrounds(rx, rz, ny, centerGround);
     const pose = computeGroundedPose(sample.gH, 0.24);
     const ry = pose.baseY;
+    const spd = Math.max(0, Number.isFinite(preserveSpeedMs) ? preserveSpeedMs : 0);
 
     carState.x = rx;
     carState.y = ry;
     carState.z = rz;
-    carState.velX = 0;
+    carState.velX = spd > 0.1 ? -Math.sin(ny) * spd : 0;
     carState.velY = 0;
-    carState.velZ = 0;
+    carState.velZ = spd > 0.1 ? -Math.cos(ny) * spd : 0;
     carState.yawRate = 0;
-    carState.speed = 0;
+    carState.speed = spd;
     carState.lateralSpeed = 0;
     carState.wheelSteerRad = 0;
     carState.yaw = ny;
@@ -3294,7 +3295,7 @@ export async function createOpenWorldActors(options: {
     carState.slipRatio = 0;
     carState.exhaustTemp = 0;
     carState.exhaustFlame = 0;
-    carState.autoGear = 1;
+    carState.autoGear = spd > 28 ? 3 : spd > 14 ? 2 : 1;
 
     if (activeVehicle) {
       activeVehicle.root.rotation.order = 'YXZ';

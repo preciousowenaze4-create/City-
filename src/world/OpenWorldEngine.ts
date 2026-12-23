@@ -29,6 +29,13 @@ import {
   type CustomDistrictsHandle,
 } from './customDistrictAssets';
 import {
+  buildHighwayPortalGantries,
+  findNearbyHighwaySign,
+  findTriggeredHighwayPortal,
+  type CityHighwayPortalSpec,
+  type HighwayGantryGroupHandle,
+} from './cityHighwayNetwork';
+import {
   isChunkVisibleFromCamera,
   isDistrictVisibleFromCamera,
 } from './districtGeometryHelpers';
@@ -249,6 +256,10 @@ export class OpenWorldEngine {
   private onlineRoomActive = false;
   private activeCityId: CityId | null = null;
   private mountCitySeq = 0;
+  private highwayGantries: HighwayGantryGroupHandle | null = null;
+  private highwayTransitionInFlight = false;
+  private highwayCooldownUntil = 0;
+  private highwayFadeEl: HTMLDivElement | null = null;
   private readonly fallbackAtmoMat = new THREE.MeshStandardMaterial();
 
   private isIOS =
@@ -790,9 +801,11 @@ export class OpenWorldEngine {
 
   private updateCustomDistrictVisibility(): void {
     const showGarage = this.garageLocked || this.activeCityId === 'garage';
-    const showDistricts = showGarage || this.activeCityId === 'metropolis';
+    const showDistricts =
+      showGarage || this.activeCityId === 'nyc' || this.activeCityId === 'metropolis';
     if (this.customDistricts) {
       this.customDistricts.root.visible = showDistricts;
+      this.customDistricts.setZoneAllowed('cpm_garage', showGarage);
       this.customDistricts.setZoneVisible('cpm_garage', showGarage);
     }
     this.garageSurroundings.root.visible = showGarage;
@@ -806,8 +819,96 @@ export class OpenWorldEngine {
     }
   }
 
+  private disposeHighwayGantries(): void {
+    if (this.highwayGantries) {
+      this.scene.remove(this.highwayGantries.group);
+      this.highwayGantries.dispose();
+      this.highwayGantries = null;
+    }
+  }
+
+  private showHighwayFadeOverlay(label: string | null): void {
+    if (typeof document === 'undefined') return;
+    if (label) {
+      if (!this.highwayFadeEl) {
+        const el = document.createElement('div');
+        el.style.position = 'fixed';
+        el.style.inset = '0';
+        el.style.zIndex = '9999';
+        el.style.display = 'flex';
+        el.style.alignItems = 'center';
+        el.style.justifyContent = 'center';
+        el.style.background = 'rgba(7, 11, 20, 0.92)';
+        el.style.color = '#ffffff';
+        el.style.fontFamily = 'system-ui, -apple-system, sans-serif';
+        el.style.fontWeight = '900';
+        el.style.fontSize = 'clamp(16px, 3.2vw, 24px)';
+        el.style.letterSpacing = '0.08em';
+        el.style.textTransform = 'uppercase';
+        el.style.pointerEvents = 'none';
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 140ms ease';
+        this.container.appendChild(el);
+        this.highwayFadeEl = el;
+      }
+      this.highwayFadeEl.textContent = label;
+      void this.highwayFadeEl.offsetWidth;
+      this.highwayFadeEl.style.opacity = '1';
+    } else if (this.highwayFadeEl) {
+      const el = this.highwayFadeEl;
+      el.style.opacity = '0';
+      window.setTimeout(() => {
+        if (this.highwayFadeEl === el && el.style.opacity === '0') {
+          el.remove();
+          this.highwayFadeEl = null;
+        }
+      }, 180);
+    }
+  }
+
+  public async transitionViaHighwayPortal(portal: CityHighwayPortalSpec): Promise<void> {
+    if (this.highwayTransitionInFlight || this.disposed || this.garageLocked) return;
+    this.highwayTransitionInFlight = true;
+    this.highwayCooldownUntil = this.clock.getElapsedTime() + 5.0;
+    const prevSpeedKmh = this.openWorldActors?.getPlayerStatus().speedKmh ?? 0;
+    const carrySpeedMs = Math.max(portal.minArrivalSpeedMs ?? 12, Math.abs(prevSpeedKmh) / 3.6);
+    this.showHighwayFadeOverlay(`${portal.routeBadge}  →  ${portal.toLabel}`);
+    try {
+      await new Promise<void>((r) => window.setTimeout(r, 90));
+      if (this.disposed || this.garageLocked) return;
+      await this.mountCity(portal.toCityId, undefined, {
+        x: portal.destX,
+        z: portal.destZ,
+        yaw: portal.destYaw,
+      });
+      if (this.disposed || this.garageLocked) return;
+      const snapped =
+        this.openWorldState?.snapToRoad?.(portal.destX, portal.destZ, portal.destYaw, 140) ?? null;
+      const arrX = snapped ? snapped.x : portal.destX;
+      const arrZ = snapped ? snapped.z : portal.destZ;
+      await this.warmWorldAt(arrX, arrZ, this.isMobile || this.isIOS ? 140 : 260);
+      if (this.disposed || this.garageLocked) return;
+      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), arrX, arrZ);
+      this.touchControl.gear = 'D';
+      this.touchControl.handbrake = false;
+      this.openWorldActors?.teleportPlayer(arrX, arrZ, portal.destYaw, carrySpeedMs);
+      this.openWorldActors?.resetDriveCamera(this.camera);
+      this.customDistricts?.setBackgroundPaused(false);
+      this.customDistricts?.updateStreaming(arrX, arrZ);
+      this.currentArea = portal.toLabel;
+      this.highwayCooldownUntil = this.clock.getElapsedTime() + 4.5;
+      this.emitStats(true);
+    } catch (err) {
+      console.warn('[OpenWorldEngine] Highway portal transition failed:', err);
+    } finally {
+      this.showHighwayFadeOverlay(null);
+      this.highwayTransitionInFlight = false;
+    }
+  }
+
   public unloadCity(): void {
     this.mountCitySeq += 1;
+    this.disposeHighwayGantries();
     this.openWorldActors?.setImpactCallback?.(null);
     if (this.openWorldState) {
       this.scene.remove(this.openWorldState.root);
@@ -916,6 +1017,9 @@ export class OpenWorldEngine {
     this.activeCityId = cityId;
     openState.setVisible?.(true);
     this.scene.add(openState.root);
+    this.disposeHighwayGantries();
+    this.highwayGantries = buildHighwayPortalGantries(cityId);
+    this.scene.add(this.highwayGantries.group);
     this.openWorldActors?.setWorldState(openState);
     this.updateCustomDistrictVisibility();
     this.mapRevision += 1;
@@ -5122,6 +5226,12 @@ export class OpenWorldEngine {
             elapsed,
           );
         }
+        if (mode === 'play' && playerPt && !this.highwayTransitionInFlight && elapsed >= this.highwayCooldownUntil) {
+          const portal = findTriggeredHighwayPortal(this.activeCityId, playerPt.x, playerPt.z);
+          if (portal) {
+            void this.transitionViaHighwayPortal(portal);
+          }
+        }
       }
 
       if (elapsed - this.lastEnvCheck > 0.35) {
@@ -5132,9 +5242,15 @@ export class OpenWorldEngine {
           }
           this.voices.updateEnvironment(focusX, focusZ, this.weather);
         }
-        const nextArea =
+        let nextArea =
           this.openWorldState?.describeLocation(focusX, focusZ) ??
           describeCameraContext(focusX, focusZ);
+        if (mode === 'play') {
+          const nearbySign = findNearbyHighwaySign(this.activeCityId, focusX, focusZ);
+          if (nearbySign) {
+            nextArea = `${nextArea}  ·  ${nearbySign.portal.toLabel} →`;
+          }
+        }
         if (nextArea !== this.currentArea) {
           this.currentArea = nextArea;
         }
@@ -5551,6 +5667,9 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.disposeHighwayGantries();
+    this.highwayFadeEl?.remove();
+    this.highwayFadeEl = null;
     this.clearAllShowroomRigs(true);
     clearWorldMapCache();
     this.unloadWorkshopScene();
