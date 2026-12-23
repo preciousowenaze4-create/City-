@@ -212,7 +212,7 @@ export function computeWorkshopSideCameraDistance(
   const hHalf = vHalf * safeAspect;
   const distForWidth = 3.25 / Math.max(hHalf, 0.2);
   const distForHeight = 1.68 / Math.max(vHalf, 0.2);
-  return Math.max(4.75, Math.min(7.8, Math.max(distForWidth, distForHeight)));
+  return Math.max(4.75, Math.min(9.8, Math.max(distForWidth, distForHeight)));
 }
 
 export type UpgradeBayCameraTab =

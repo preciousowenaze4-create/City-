@@ -1828,6 +1828,8 @@ export function mountModularCharacter(
   const _doorHandleLocal = new THREE.Vector3();
   const _doorPoleLocal = new THREE.Vector3();
   let prevWalkHalfCycle = 0;
+  let walkPhaseSec = 0;
+  let lastLocoElapsed = -1;
 
   const _doorWristTarget = new THREE.Vector3();
   const _doorToShoulder = new THREE.Vector3();
@@ -2009,15 +2011,19 @@ export function mountModularCharacter(
     const clip = isRun ? locoClips.run : locoClips.walk;
     if (clip) {
       // Real kblood/CharacterCreator motion-captured human walk/run cycle with flat, natural shoe soles!
-      const speedMul = isRun ? 0.85 + amp * 0.45 : 0.72 + amp * 0.52;
-      const playT = elapsed * speedMul;
+      // Integrate monotonic stride phase so changing joystick speed never makes the legs jump/teleport.
+      const speedMul = isRun ? 0.88 + amp * 0.36 : 0.76 + amp * 0.44;
+      const frameDt =
+        lastLocoElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0, elapsed - lastLocoElapsed));
+      lastLocoElapsed = elapsed;
+      walkPhaseSec += frameDt * speedMul;
       const dur = Math.max(0.15, clip.duration || 1);
-      const halfStep = Math.floor((playT / dur) * 2);
+      const halfStep = Math.floor((walkPhaseSec / dur) * 2);
       if (halfStep !== prevWalkHalfCycle) {
         prevWalkHalfCycle = halfStep;
         stepStrike = true;
       }
-      applyCcClipFrame(clip, playT, { softenWalkFeet: true });
+      applyCcClipFrame(clip, walkPhaseSec, { softenWalkFeet: true });
       // Lock stance sole cleanly to ground so feet never sink or float
       groundSoles();
       return { stepStrike };

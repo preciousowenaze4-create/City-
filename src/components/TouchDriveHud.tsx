@@ -1244,18 +1244,18 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
-            aria-label="Road and lane assist"
+            aria-label="Reset car upright on road"
             onClick={() => {
-              const next = !cruiseControl;
-              setCruiseControl(next);
-              onTouchChange({ cruiseControl: next });
-              showNotice(next ? 'Lane / Cruise Assist On' : 'Lane / Cruise Assist Off');
+              engineRef.current?.unflipVehicle();
+              showNotice(stats.isFlipped ? 'Car Reset Upright' : 'Car Reset on Road');
             }}
             className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
-              cruiseControl ? 'text-sky-300' : 'text-white/90 hover:text-white'
+              stats.isFlipped
+                ? 'text-amber-300 animate-pulse drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]'
+                : 'text-white/95 hover:text-white'
             }`}
           >
-            {/* / A \ Highway lane icon */}
+            {/* / | \ Road Reset icon matching CPM */}
             <svg viewBox="0 0 28 24" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
               <path d="M7.5 3.5L3 20.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
               <path d="M20.5 3.5L25 20.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />

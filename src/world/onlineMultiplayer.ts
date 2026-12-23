@@ -75,6 +75,8 @@ export interface NetCarState {
   y: number;
   z: number;
   yaw: number;
+  pch?: number; // live body pitch rad for flips/tumbles
+  rll?: number; // live body roll rad for flips/tumbles
   spd: number; // km/h
   str: number; // wheel steer rad
   rpm?: number; // live engine RPM for spatial remote audio
@@ -85,6 +87,19 @@ export interface NetCarState {
   lgt: 0 | 1;
   rev: 0 | 1;
   sig: -1 | 0 | 1 | 2;
+  flm?: number; // 0..1 live exhaust flame intensity
+  smk?: number; // 0..1 live drift/burnout tire smoke intensity
+  dr?: 0 | 1; // doors open/closed
+  hd?: 0 | 1; // hood/bonnet open/closed
+  tr?: 0 | 1; // trunk/boot open/closed
+  ft?: 0 | 1; // 1 = human walking outside car, 0 = inside car
+  fx?: number; // human world X when on foot
+  fy?: number; // human world Y when on foot
+  fz?: number; // human world Z when on foot
+  fyaw?: number; // human facing yaw when on foot
+  fspd?: number; // human speed m/s when on foot
+  hit?: number; // monotonic collision impact sequence counter
+  hsev?: number; // 0..1 impact severity for remote thud & spark burst
   t: number;
 }
 
@@ -127,6 +142,8 @@ export interface LocalCarBroadcastInput {
   y: number;
   z: number;
   yaw: number;
+  bodyPitch?: number;
+  bodyRoll?: number;
   speedKmh: number;
   wheelSteerRad: number;
   rpm?: number;
@@ -138,6 +155,19 @@ export interface LocalCarBroadcastInput {
   headlights: boolean;
   reversing: boolean;
   signal: -1 | 0 | 1 | 2;
+  flame?: number;
+  smoke?: number;
+  doorsOpen?: boolean;
+  hoodOpen?: boolean;
+  bootOpen?: boolean;
+  onFoot?: boolean;
+  footX?: number;
+  footY?: number;
+  footZ?: number;
+  footYaw?: number;
+  footSpeed?: number;
+  hitSeq?: number;
+  hitSeverity?: number;
   carId?: string;
   paintHex?: string;
 }
@@ -498,6 +528,42 @@ function validateNetCarState(raw: unknown, myPlayerId: string): NetCarState | nu
     lgt: o.lgt === 1 ? 1 : 0,
     rev: o.rev === 1 ? 1 : 0,
     sig: o.sig === -1 || o.sig === 1 || o.sig === 2 ? o.sig : 0,
+    pch:
+      typeof o.pch === 'number' && Number.isFinite(o.pch)
+        ? Math.max(-Math.PI, Math.min(Math.PI, o.pch))
+        : 0,
+    rll:
+      typeof o.rll === 'number' && Number.isFinite(o.rll)
+        ? Math.max(-Math.PI, Math.min(Math.PI, o.rll))
+        : 0,
+    flm:
+      typeof o.flm === 'number' && Number.isFinite(o.flm)
+        ? Math.max(0, Math.min(1, o.flm))
+        : 0,
+    smk:
+      typeof o.smk === 'number' && Number.isFinite(o.smk)
+        ? Math.max(0, Math.min(1, o.smk))
+        : 0,
+    dr: o.dr === 1 ? 1 : 0,
+    hd: o.hd === 1 ? 1 : 0,
+    tr: o.tr === 1 ? 1 : 0,
+    ft: o.ft === 1 ? 1 : 0,
+    fx: typeof o.fx === 'number' && Number.isFinite(o.fx) ? o.fx : undefined,
+    fy: typeof o.fy === 'number' && Number.isFinite(o.fy) ? o.fy : undefined,
+    fz: typeof o.fz === 'number' && Number.isFinite(o.fz) ? o.fz : undefined,
+    fyaw: typeof o.fyaw === 'number' && Number.isFinite(o.fyaw) ? o.fyaw : undefined,
+    fspd:
+      typeof o.fspd === 'number' && Number.isFinite(o.fspd)
+        ? Math.max(0, Math.min(12, o.fspd))
+        : 0,
+    hit:
+      typeof o.hit === 'number' && Number.isFinite(o.hit) && o.hit >= 0
+        ? Math.min(1_000_000, Math.floor(o.hit))
+        : 0,
+    hsev:
+      typeof o.hsev === 'number' && Number.isFinite(o.hsev)
+        ? Math.max(0, Math.min(1, o.hsev))
+        : 0,
     t: typeof o.t === 'number' && Number.isFinite(o.t) ? o.t : Date.now(),
   };
 }
@@ -1422,20 +1488,69 @@ class OnlineMultiplayerService {
         : input.ignitionState === 'off' || input.ignitionOn === false
           ? 0
           : 1;
+    const flmVal =
+      typeof input.flame === 'number' && Number.isFinite(input.flame)
+        ? Math.max(0, Math.min(1, input.flame))
+        : 0;
+    const smkVal =
+      typeof input.smoke === 'number' && Number.isFinite(input.smoke)
+        ? Math.max(0, Math.min(1, input.smoke))
+        : 0;
+    const hitSeq =
+      typeof input.hitSeq === 'number' && Number.isFinite(input.hitSeq)
+        ? Math.max(0, Math.floor(input.hitSeq)) % 1_000_000
+        : 0;
+    const hitSev =
+      typeof input.hitSeverity === 'number' && Number.isFinite(input.hitSeverity)
+        ? Math.max(0, Math.min(1, input.hitSeverity))
+        : 0;
+    const footSpd =
+      typeof input.footSpeed === 'number' && Number.isFinite(input.footSpeed)
+        ? Math.max(0, Math.min(12, input.footSpeed))
+        : 0;
+    const drCode: 0 | 1 = input.doorsOpen ? 1 : 0;
+    const hdCode: 0 | 1 = input.hoodOpen ? 1 : 0;
+    const trCode: 0 | 1 = input.bootOpen ? 1 : 0;
+    const ftCode: 0 | 1 = input.onFoot ? 1 : 0;
+
+    const pchVal =
+      typeof input.bodyPitch === 'number' && Number.isFinite(input.bodyPitch)
+        ? Math.max(-Math.PI, Math.min(Math.PI, input.bodyPitch))
+        : 0;
+    const rllVal =
+      typeof input.bodyRoll === 'number' && Number.isFinite(input.bodyRoll)
+        ? Math.max(-Math.PI, Math.min(Math.PI, input.bodyRoll))
+        : 0;
     const isMoving =
       Math.abs(input.speedKmh) > 0.4 ||
       Math.abs(input.wheelSteerRad) > 0.03 ||
+      Math.abs(pchVal) > 0.14 ||
+      Math.abs(rllVal) > 0.14 ||
       thrVal > 0.04 ||
       ignCode === 2 ||
+      flmVal > 0.08 ||
+      smkVal > 0.14 ||
+      (ftCode === 1 && footSpd > 0.08) ||
       input.braking;
 
     const popSeq =
       typeof input.popSeq === 'number' && Number.isFinite(input.popSeq)
         ? Math.max(0, Math.floor(input.popSeq)) % 1_000_000
         : 0;
+    const prevPayload = this.lastCarPayload;
     const urgentEvent =
       (this.lastSentIgnCode !== -1 && ignCode !== this.lastSentIgnCode) ||
-      (this.lastSentPopSeq !== -1 && popSeq !== this.lastSentPopSeq);
+      (this.lastSentPopSeq !== -1 && popSeq !== this.lastSentPopSeq) ||
+      (prevPayload !== null && (
+        (prevPayload.hit ?? 0) !== hitSeq ||
+        (prevPayload.dr ?? 0) !== drCode ||
+        (prevPayload.hd ?? 0) !== hdCode ||
+        (prevPayload.tr ?? 0) !== trCode ||
+        (prevPayload.ft ?? 0) !== ftCode ||
+        Math.abs((prevPayload.pch ?? 0) - pchVal) > 0.38 ||
+        Math.abs((prevPayload.rll ?? 0) - rllVal) > 0.38 ||
+        ((prevPayload.flm ?? 0) < 0.25 && flmVal >= 0.45)
+      ));
 
     const minInterval = isMoving || this.lastWasMoving ? MOVING_SEND_INTERVAL_MS : IDLE_SEND_INTERVAL_MS;
     if (!urgentEvent && now - this.lastSendAtMs < minInterval) return;
@@ -1457,6 +1572,8 @@ class OnlineMultiplayerService {
       y: round2(input.y),
       z: round2(input.z),
       yaw: round3(input.yaw),
+      pch: round3(pchVal),
+      rll: round3(rllVal),
       spd: Math.round(input.speedKmh * 10) / 10,
       str: round3(input.wheelSteerRad),
       rpm:
@@ -1470,6 +1587,19 @@ class OnlineMultiplayerService {
       lgt: input.headlights ? 1 : 0,
       rev: input.reversing ? 1 : 0,
       sig: input.signal,
+      flm: Math.round(flmVal * 100) / 100,
+      smk: Math.round(smkVal * 100) / 100,
+      dr: drCode,
+      hd: hdCode,
+      tr: trCode,
+      ft: ftCode,
+      fx: ftCode === 1 && typeof input.footX === 'number' ? round2(input.footX) : undefined,
+      fy: ftCode === 1 && typeof input.footY === 'number' ? round2(input.footY) : undefined,
+      fz: ftCode === 1 && typeof input.footZ === 'number' ? round2(input.footZ) : undefined,
+      fyaw: ftCode === 1 && typeof input.footYaw === 'number' ? round3(input.footYaw) : undefined,
+      fspd: ftCode === 1 ? Math.round(footSpd * 10) / 10 : 0,
+      hit: hitSeq,
+      hsev: Math.round(hitSev * 100) / 100,
       t: Date.now(),
     };
     this.lastCarPayload = payload;

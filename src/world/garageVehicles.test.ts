@@ -37,7 +37,7 @@ test('workshop side-profile camera distance fits car clearly inside booth bounds
 
   assert.ok(desktopDist >= 4.75 && desktopDist <= 7.8);
   assert.ok(mobileLandscapeDist >= 4.75 && mobileLandscapeDist <= 7.8);
-  assert.ok(portraitDist >= desktopDist && portraitDist <= 7.8);
+  assert.ok(portraitDist >= desktopDist && portraitDist <= 9.8);
 });
 
 test('exterior customization defaults to BMW M2 CS stock and free zero-cost catalogs', () => {

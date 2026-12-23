@@ -35,15 +35,21 @@ interface RemoteVoice {
   scSrc: AudioBufferSourceNode | null;
   scGain: GainNode | null;
   scFilterNodes: BiquadFilterNode[];
+  screechSrc: AudioBufferSourceNode | null;
+  screechGain: GainNode | null;
+  screechBand: BiquadFilterNode | null;
   popBuffer: AudioBuffer | null;
   startBuffer: AudioBuffer | null;
   smoothRpm: number;
   smoothThr: number;
+  smoothSmk: number;
   prevRawThr: number;
   prevIgn: 0 | 1 | 2;
   lastPopAtMs: number;
   lastStartAtMs: number;
+  lastHitAtMs: number;
   lastPopSeq?: number;
+  lastHitSeq?: number;
   disposed: boolean;
 }
 
@@ -88,7 +94,86 @@ export class RemoteCarAudioEngine {
   private decodedClips = new Map<string, DecodedCarClips>();
   private voices = new Map<string, RemoteVoice>();
   private lastKnownIgn = new Map<string, 0 | 1 | 2>();
+  private noiseBuffer: AudioBuffer | null = null;
   private disposed = false;
+
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer | null {
+    if (this.noiseBuffer) return this.noiseBuffer;
+    try {
+      const len = Math.floor(ctx.sampleRate * 1.4);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let s = 22222;
+      for (let i = 0; i < len; i++) {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        data[i] = (s / 0xffffffff) * 2 - 1;
+      }
+      this.noiseBuffer = buf;
+      return buf;
+    } catch {
+      return null;
+    }
+  }
+
+  private playRemoteImpact(
+    ctx: AudioContext,
+    voice: RemoteVoice,
+    severity: number,
+  ): void {
+    if (ctx.state !== 'running' || voice.disposed) return;
+    const sev = clampNumber(severity, 0.16, 1.0);
+    const now = ctx.currentTime;
+    try {
+      // Deep heavy sub-bass body slam
+      const osc = ctx.createOscillator();
+      const oscGain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(106 + sev * 42, now);
+      osc.frequency.exponentialRampToValueAtTime(28, now + 0.22 + sev * 0.16);
+      oscGain.gain.setValueAtTime(0.62 * sev, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28 + sev * 0.18);
+      osc.connect(oscGain);
+      oscGain.connect(voice.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.48);
+
+      // Metallic crunch burst from shared noise buffer
+      const noise = this.ensureNoiseBuffer(ctx);
+      if (noise) {
+        const src = ctx.createBufferSource();
+        src.buffer = noise;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(860 + sev * 900, now);
+        bp.Q.value = 1.25;
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.46 * sev, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18 + sev * 0.18);
+        src.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(voice.masterGain);
+        src.start(now, Math.random() * 0.5, 0.38);
+      }
+
+      // Secondary heavy concrete body-bounce thud on big hits
+      if (sev > 0.52) {
+        const t2 = now + 0.105;
+        const osc2 = ctx.createOscillator();
+        const g2 = ctx.createGain();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(88, t2);
+        osc2.frequency.exponentialRampToValueAtTime(26, t2 + 0.16);
+        g2.gain.setValueAtTime(0.32 * sev, t2);
+        g2.gain.exponentialRampToValueAtTime(0.001, t2 + 0.20);
+        osc2.connect(g2);
+        g2.connect(voice.masterGain);
+        osc2.start(t2);
+        osc2.stop(t2 + 0.22);
+      }
+    } catch {
+      // Ignore transient Web Audio scheduling errors
+    }
+  }
 
   public unlock(): void {
     if (this.disposed || typeof window === 'undefined') return;
@@ -207,11 +292,19 @@ export class RemoteCarAudioEngine {
       // Already stopped
     }
     try {
+      voice.screechSrc?.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
       voice.idleSrc?.disconnect();
       voice.idleGain.disconnect();
       voice.scSrc?.disconnect();
       for (const f of voice.scFilterNodes) f.disconnect();
       voice.scGain?.disconnect();
+      voice.screechSrc?.disconnect();
+      voice.screechBand?.disconnect();
+      voice.screechGain?.disconnect();
       voice.panner?.disconnect();
       voice.masterGain.disconnect();
     } catch {
@@ -301,6 +394,27 @@ export class RemoteCarAudioEngine {
       scSrc.start();
     }
 
+    // Shared noise-based spatial tire screech loop (gain stays 0 unless remote car actually drifts/slides)
+    let screechSrc: AudioBufferSourceNode | null = null;
+    let screechGain: GainNode | null = null;
+    let screechBand: BiquadFilterNode | null = null;
+    const noiseBuf = this.ensureNoiseBuffer(ctx);
+    if (noiseBuf) {
+      screechGain = ctx.createGain();
+      screechGain.gain.value = 0;
+      screechBand = ctx.createBiquadFilter();
+      screechBand.type = 'bandpass';
+      screechBand.frequency.value = 1480;
+      screechBand.Q.value = 4.2;
+      screechSrc = ctx.createBufferSource();
+      screechSrc.buffer = noiseBuf;
+      screechSrc.loop = true;
+      screechSrc.connect(screechBand);
+      screechBand.connect(screechGain);
+      screechGain.connect(masterGain);
+      screechSrc.start();
+    }
+
     return {
       playerId,
       carId,
@@ -312,14 +426,19 @@ export class RemoteCarAudioEngine {
       scSrc,
       scGain,
       scFilterNodes,
+      screechSrc,
+      screechGain,
+      screechBand,
       popBuffer: clips.pop,
       startBuffer: clips.start,
       smoothRpm: 860,
       smoothThr: 0,
+      smoothSmk: 0,
       prevRawThr: 0,
       prevIgn: initialIgn,
       lastPopAtMs: 0,
       lastStartAtMs: 0,
+      lastHitAtMs: 0,
       disposed: false,
     };
   }
@@ -364,7 +483,7 @@ export class RemoteCarAudioEngine {
     for (const rec of remoteMap.values()) {
       seenPids.add(rec.playerId);
       const dist = Math.hypot(rec.state.x - listenerX, rec.state.z - listenerZ);
-      if (rec.state.ign === 0) {
+      if (rec.state.ign === 0 && (rec.state.smk ?? 0) < 0.14 && (rec.state.hit ?? 0) === 0) {
         this.lastKnownIgn.set(rec.playerId, 0);
         continue;
       }
@@ -567,6 +686,36 @@ export class RemoteCarAudioEngine {
           // Legacy fallback for packets without a pop sequence counter
           voice.lastPopAtMs = nowMs;
           this.playOneShot(ctx, voice, voice.popBuffer, 0.66 + rpmNorm * 0.28, 0.92 + Math.random() * 0.16);
+        }
+      }
+
+      // Real-time spatial tire screech roar synced with friend's drift/burnout smoke intensity
+      const rawSmk =
+        typeof st.smk === 'number' && Number.isFinite(st.smk)
+          ? clampNumber(st.smk, 0, 1)
+          : 0;
+      voice.smoothSmk += (rawSmk - voice.smoothSmk) * clampNumber(1 - Math.exp(-10 * dt), 0.08, 1);
+      if (voice.screechGain && voice.screechBand) {
+        if (voice.smoothSmk > 0.14) {
+          const sAmt = clampNumber((voice.smoothSmk - 0.14) / 0.86, 0, 1);
+          const speedBoost = clampNumber(Math.abs(st.spd) / 60, 0.35, 1.0);
+          voice.screechBand.frequency.setTargetAtTime(1280 + sAmt * 620 + speedBoost * 240, now, 0.05);
+          voice.screechGain.gain.setTargetAtTime(0.32 * sAmt * speedBoost, now, 0.04);
+        } else {
+          voice.screechGain.gain.setTargetAtTime(0, now, 0.05);
+        }
+      }
+
+      // Real-time collision crash/iron thud when friend hits a wall, pole, or car
+      if (typeof st.hit === 'number' && Number.isFinite(st.hit)) {
+        if (voice.lastHitSeq === undefined) {
+          voice.lastHitSeq = st.hit;
+        } else if (st.hit !== voice.lastHitSeq) {
+          voice.lastHitSeq = st.hit;
+          if (nowMs - voice.lastHitAtMs > 180) {
+            voice.lastHitAtMs = nowMs;
+            this.playRemoteImpact(ctx, voice, st.hsev ?? 0.55);
+          }
         }
       }
 

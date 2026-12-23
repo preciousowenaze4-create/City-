@@ -2434,17 +2434,34 @@ export class CarAudioEngine {
   public triggerImpact(severity: number, weightKg = 1700): void {
     if (this.muted || this.sfxVolScale <= 0.01) return;
     const s = clamp(severity, 0.15, 1);
-    const weightScale = clamp(weightKg / 1700, 0.8, 1.3);
-    const vol = this.sfxVolScale * (0.42 + 0.56 * s);
-    this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol * 0.92, (0.94 + Math.random() * 0.10) / Math.sqrt(weightScale), {
-      lowpassHz: 1800 + s * 1600,
+    const weightScale = clamp(weightKg / 1700, 0.8, 1.35);
+    const vol = this.sfxVolScale * (0.48 + 0.56 * s);
+    // Deep heavy chassis body slam
+    this.playRealSfx(['/audio/sfx/thud_1.mp3'], Math.min(1, vol * 1.08), (0.72 + Math.random() * 0.08) / Math.sqrt(weightScale), {
+      lowpassHz: 460 + s * 520,
     });
-    if (s > 0.3) {
+    // Mid-punch impact crack
+    this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol * 0.78, (0.98 + Math.random() * 0.10) / Math.sqrt(weightScale), {
+      lowpassHz: 1900 + s * 1700,
+    });
+    // Crisp metallic crunch & secondary body rattle on moderate-to-heavy crashes
+    if (s > 0.24) {
       this.playRealSfx(
         ['/audio/sfx/metal_hit_1.mp3', '/audio/sfx/metal_hit_2.mp3'],
-        vol * 0.58,
-        0.90 + Math.random() * 0.16,
+        vol * (0.42 + s * 0.34),
+        0.82 + Math.random() * 0.18,
       );
+    }
+    if (s > 0.52) {
+      window.setTimeout(() => {
+        if (this.muted || this.sfxVolScale <= 0.01) return;
+        this.playRealSfx(
+          ['/audio/sfx/thud_1.mp3'],
+          vol * 0.42,
+          0.66 + Math.random() * 0.08,
+          { lowpassHz: 380 + s * 220 },
+        );
+      }, 95);
     }
   }
 
@@ -2568,9 +2585,9 @@ export class CarAudioEngine {
     this.lastSuspensionThudMs = nowMs;
 
     const s = clamp(severity, 0.14, 1.0);
-    const vol = this.sfxVolScale * (0.34 + 0.52 * s);
-    this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol, 0.78 + s * 0.12, {
-      lowpassHz: 480 + s * 280,
+    const vol = this.sfxVolScale * (0.42 + 0.56 * s);
+    this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol, 0.68 + s * 0.10, {
+      lowpassHz: 380 + s * 260,
     });
   }
 

@@ -110,6 +110,19 @@ export interface PlayerActorStatus {
   y: number;
   z: number;
   yaw: number;
+  bodyPitch: number;
+  bodyRoll: number;
+  exhaustFlame: number;
+  tireSmoke: number;
+  doorsOpen: boolean;
+  onFoot: boolean;
+  footX: number;
+  footY: number;
+  footZ: number;
+  footYaw: number;
+  footSpeed: number;
+  hitSeq: number;
+  hitSeverity: number;
 }
 
 export interface TrafficDotInfo {
@@ -391,6 +404,8 @@ export async function createOpenWorldActors(options: {
     hasPrevWheelGrounds: false,
     slipRatio: 0,
     lastImpactAt: -10,
+    hitSeq: 0,
+    lastHitSeverity: 0,
     lastWallContactAt: -10,
     lastScrapeSparkAt: -10,
     doorsOpen: false,
@@ -867,15 +882,23 @@ export async function createOpenWorldActors(options: {
   const _tmpOff = new THREE.Vector3();
   const _defLocalPt = new THREE.Vector3();
   const _defLocalDir = new THREE.Vector3();
+  // 14-point full-body hull envelope (bumper corners/centers, rockers, hood/trunk, roof corners/center)
+  // so no part of the car ever sinks into the road or sidewalk while tumbling upside down.
   const _chassisCorners: ReadonlyArray<[number, number, number]> = [
-    [-0.86, 0.22, -2.08],
-    [0.86, 0.22, -2.08],
-    [-0.86, 0.22, 2.08],
-    [0.86, 0.22, 2.08],
-    [-0.72, 1.32, -1.18],
-    [0.72, 1.32, -1.18],
-    [-0.72, 1.32, 1.18],
-    [0.72, 1.32, 1.18],
+    [-0.88, 0.14, -2.14],
+    [0.88, 0.14, -2.14],
+    [0.0, 0.14, -2.22],
+    [-0.88, 0.14, 2.14],
+    [0.88, 0.14, 2.14],
+    [0.0, 0.14, 2.22],
+    [-0.92, 0.16, 0.0],
+    [0.92, 0.16, 0.0],
+    [0.0, 0.88, -1.85],
+    [0.0, 0.90, 1.85],
+    [-0.74, 1.36, -1.16],
+    [0.74, 1.36, -1.16],
+    [-0.74, 1.36, 1.16],
+    [0.74, 1.36, 1.16],
   ];
 
   const toggleIgnition = () => {
@@ -925,9 +948,13 @@ export async function createOpenWorldActors(options: {
   };
 
   const unflipVehicle = () => {
-    const gNow = groundAtSafe(carState.x, carState.z, carState.y + 1.0);
-    carState.y = Math.max(carState.y, gNow + 0.55);
-    carState.velY = 1.4;
+    const gNow = groundAtSafe(carState.x, carState.z, carState.y + 1.5);
+    carState.y = gNow + 0.18;
+    carState.velX = 0;
+    carState.velZ = 0;
+    carState.velY = 0;
+    carState.speed = 0;
+    carState.lateralSpeed = 0;
     carState.bodyPitch = 0;
     carState.bodyRoll = 0;
     carState.bodyPitchVel = 0;
@@ -935,12 +962,15 @@ export async function createOpenWorldActors(options: {
     carState.yawRate = 0;
     carState.flippedTime = 0;
     carState.isFlipped = false;
-    carState.airborne = true;
-    carState.wheelGrounded = [false, false, false, false];
+    carState.airborne = false;
+    carState.airTime = 0;
+    carState.wheelGrounded = [true, true, true, true];
     carState.chassisPitch = 0;
     carState.chassisRoll = 0;
     carState.chassisPitchVel = 0;
     carState.chassisRollVel = 0;
+    carState.chassisBounceY = 0;
+    carState.chassisBounceVel = 0;
   };
 
   const repairVehicle = () => {
@@ -1149,30 +1179,32 @@ export async function createOpenWorldActors(options: {
           -6.5,
           6.5,
         );
-        // Side hits kick roll; front/rear hits kick pitch & slight upward pop so high-speed wrecks tumble
+        // Side hits kick roll; front/rear hits kick pitch & upward launch pop so high-speed wrecks tumble freely
         carState.bodyRollVel = clamp(
-          carState.bodyRollVel - nRight * impactSpeed * 0.16 * massInv,
-          -7.2,
-          7.2,
+          carState.bodyRollVel - nRight * impactSpeed * 0.24 * massInv,
+          -8.2,
+          8.2,
         );
         carState.bodyPitchVel = clamp(
-          carState.bodyPitchVel + nFwd * impactSpeed * 0.10 * massInv,
-          -6.2,
-          6.2,
+          carState.bodyPitchVel + nFwd * impactSpeed * 0.16 * massInv,
+          -7.4,
+          7.4,
         );
-        if (impactSpeed > 11.0) {
-          carState.velY += clamp((impactSpeed - 10.5) * 0.16 * massInv, 0, 3.8);
+        if (impactSpeed > 8.5) {
+          carState.velY += clamp((impactSpeed - 8.0) * 0.22 * massInv, 0, 5.2);
         }
 
         if (impactSpeed > 2.4 && elapsed - carState.lastImpactAt > 0.20) {
           carState.lastImpactAt = elapsed;
           const weightFactor = clamp(mass / 1700, 0.85, 1.3);
-          const severity = clamp(((impactSpeed - 2.0) / 24.0) * weightFactor, 0.18, 1.0);
+          const severity = clamp(((impactSpeed - 2.0) / 22.0) * weightFactor, 0.18, 1.0);
+          carState.hitSeq = (carState.hitSeq + 1) % 1_000_000;
+          carState.lastHitSeverity = severity;
           carState.health = Math.max(0, Math.round(carState.health - severity * 30));
-          carState.camShake = Math.max(carState.camShake, severity * 0.48);
+          carState.camShake = Math.max(carState.camShake, severity * 0.62);
           carAudioEngine.triggerImpact(severity, mass);
-          carState.chassisPitchVel -= severity * 0.95;
-          carState.chassisBounceVel += severity * 1.15;
+          carState.chassisPitchVel -= severity * 0.42;
+          carState.chassisBounceVel += severity * 0.36;
 
           // Real-time local-space vertex denting at the exact wall contact point & inward bend direction
           _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
@@ -1251,27 +1283,59 @@ export async function createOpenWorldActors(options: {
         if (vn < -0.35) {
           const impactSpeed = -vn;
           const mass = activeSpec.physics.weightKg || 1700;
-          const cancelVn = impactSpeed <= 1.2 ? impactSpeed : 1.22 * impactSpeed;
+          const otherMass = isDemon ? 1950 : 1450;
+          const massRatioHit = clamp((otherMass * 2) / (mass + otherMass), 0.72, 1.42);
+          const cancelVn = impactSpeed <= 1.2 ? impactSpeed : 1.26 * impactSpeed * massRatioHit;
           carState.velX += hit.nx * cancelVn;
           carState.velZ += hit.nz * cancelVn;
           if (impactSpeed > 1.2) {
-            carState.velX *= 0.88;
-            carState.velZ *= 0.88;
+            carState.velX *= 0.86;
+            carState.velZ *= 0.86;
           }
-          const severity = clamp((impactSpeed - 1.2) / 20.0, 0.16, 1.0);
-          carState.camShake = Math.max(carState.camShake, severity * 0.42);
-          carState.chassisBounceVel += severity * 0.72;
+
+          // GTA-style offset momentum flip: fast glancing/corner hits pitch, roll & launch the car
+          const offX = hit.hitX - carState.x;
+          const offZ = hit.hitZ - carState.z;
+          const fLever = offX * fwdX + offZ * fwdZ;
+          const rLever = offX * rightX + offZ * rightZ;
+          const nFwd = hit.nx * fwdX + hit.nz * fwdZ;
+          const nRight = hit.nx * rightX + hit.nz * rightZ;
+          const cross = fwdX * hit.nz - fwdZ * hit.nx;
+          carState.yawRate = clamp(
+            carState.yawRate + cross * fLever * impactSpeed * 0.16 * massRatioHit,
+            -7.5,
+            7.5,
+          );
+          carState.bodyRollVel = clamp(
+            carState.bodyRollVel - (nRight * 0.28 + Math.sign(rLever) * 0.08) * impactSpeed * massRatioHit,
+            -8.5,
+            8.5,
+          );
+          carState.bodyPitchVel = clamp(
+            carState.bodyPitchVel + nFwd * impactSpeed * 0.20 * massRatioHit,
+            -7.8,
+            7.8,
+          );
+          if (impactSpeed > 7.5) {
+            carState.velY += clamp((impactSpeed - 7.0) * 0.28 * massRatioHit, 0, 6.2);
+          }
+
+          const severity = clamp((impactSpeed - 1.2) / 18.0, 0.16, 1.0);
+          carState.camShake = Math.max(carState.camShake, severity * 0.62);
+          carState.chassisBounceVel += severity * 0.28;
           if (impactSpeed > 1.8 && elapsed - carState.lastImpactAt > 0.22) {
             carState.lastImpactAt = elapsed;
+            carState.hitSeq = (carState.hitSeq + 1) % 1_000_000;
+            carState.lastHitSeverity = severity;
             carAudioEngine.triggerImpact(severity, mass);
             spawnImpactSparks(
               hit.hitX,
               carState.y + 0.62,
               hit.hitZ,
               hit.nx,
-              0.32,
+              0.38,
               hit.nz,
-              severity * 0.85,
+              Math.max(0.45, severity),
               carState.y - 0.1,
             );
           }
@@ -1832,11 +1896,12 @@ export async function createOpenWorldActors(options: {
     const Iyaw = ((activeWheelbase * activeWheelbase + activeTrackWidth * activeTrackWidth) / 10) * massRatio;
     const cgY = clamp(eff.cgHeightM ?? upg.cogHeight ?? 0.52, 0.32, 0.78);
     const wheelStaticLoadN = mass * 9.82 * 0.25;
-    const effSag = clamp(wheelStaticLoadN / Math.max(15000, avgSuspStiffness), 0.048, 0.165);
-    const kWheel = (9.82 * 0.25) / effSag;
-    const cWheel = (0.64 + 0.10 * Math.sqrt(massRatio)) * Math.sqrt(kWheel);
-    const maxCompress = clamp(travelMax * 1.05, 0.115, 0.34);
-    const maxDroop = clamp(travelMax * 0.95, 0.10, 0.26);
+    const effSag = clamp(wheelStaticLoadN / Math.max(18000, avgSuspStiffness), 0.042, 0.115);
+    const kWheel = (10.8 * 0.25) / effSag;
+    // Critically damped shocks (~0.88-0.96 ratio) so the car stays heavy & planted with zero pogo bounce
+    const cWheel = (1.38 + 0.14 * Math.sqrt(massRatio)) * Math.sqrt(kWheel);
+    const maxCompress = clamp(travelMax * 0.82, 0.085, 0.22);
+    const maxDroop = clamp(travelMax * 0.72, 0.075, 0.18);
 
     if (standstillHold) {
       carState.velX = 0;
@@ -1938,8 +2003,8 @@ export async function createOpenWorldActors(options: {
           carState.yawRate *= Math.exp((-0.22 / Math.sqrt(massRatio)) * subDt);
         }
 
-        // Gravity & 4-wheel suspension spring-damper + 8-point chassis/roof contact solver
-        carState.velY -= 9.82 * subDt;
+        // Heavy realistic gravity (10.8 m/s²) so airborne flips fall with real GTA weight
+        carState.velY -= 10.8 * subDt;
         carState.y += carState.velY * subDt;
 
         _bodyEuler.set(carState.bodyPitch, carState.yaw, carState.bodyRoll, 'YXZ');
@@ -2000,16 +2065,16 @@ export async function createOpenWorldActors(options: {
           carState.y += maxBumpPen;
           if (carState.velY < 0) {
             const slamSpeed = -carState.velY;
-            carState.velY = slamSpeed * clamp(0.20 / Math.sqrt(massRatio), 0.10, 0.24);
-            if (slamSpeed > 2.4 && elapsed - carState.lastGroundSlamAt > 0.18) {
-              carAudioEngine.triggerSuspensionThud(clamp(slamSpeed / 9.0, 0.22, 1.0));
+            carState.velY = slamSpeed * clamp(0.08 / Math.sqrt(massRatio), 0.04, 0.11);
+            if (slamSpeed > 2.2 && elapsed - carState.lastGroundSlamAt > 0.16) {
+              carAudioEngine.triggerSuspensionThud(clamp(slamSpeed / 7.5, 0.28, 1.0));
             }
-            if (slamSpeed > 4.2 && elapsed - carState.lastGroundSlamAt > 0.26) {
+            if (slamSpeed > 4.0 && elapsed - carState.lastGroundSlamAt > 0.24) {
               carState.lastGroundSlamAt = elapsed;
-              const sev = clamp(((slamSpeed - 3.6) / 14.0) * Math.sqrt(massRatio), 0.18, 0.95);
-              carState.camShake = Math.max(carState.camShake, sev * 0.34);
-              carState.chassisBounceVel -= sev * 1.45;
-              spawnImpactSparks(carState.x, carState.y + 0.12, carState.z, 0, 1, 0, sev * 0.85, carState.y - 0.08);
+              const sev = clamp(((slamSpeed - 3.4) / 13.0) * Math.sqrt(massRatio), 0.20, 0.98);
+              carState.camShake = Math.max(carState.camShake, sev * 0.48);
+              carState.chassisBounceVel -= sev * 0.52;
+              spawnImpactSparks(carState.x, carState.y + 0.12, carState.z, 0, 1, 0, sev * 0.88, carState.y - 0.08);
               carAudioEngine.triggerScrapeSparkSound(sev * 0.85);
               if (slamSpeed > 6.5) {
                 carAudioEngine.triggerImpact(sev * 0.85, mass);
@@ -2149,15 +2214,8 @@ export async function createOpenWorldActors(options: {
       carState.airborne = groundedCount === 0;
       carState.airTime = carState.airborne ? carState.airTime + frameDt : 0;
       carState.isFlipped = _upVec.y < 0.25;
-      const postHorizSpeed = Math.hypot(carState.velX, carState.velZ);
-      if (carState.isFlipped && postHorizSpeed < 2.2) {
-        carState.flippedTime += frameDt;
-        if (carState.flippedTime > 4.5 && (throttleInput > 0.2 || Math.abs(rawSteerInput) > 0.4)) {
-          unflipVehicle();
-        }
-      } else {
-        carState.flippedTime = 0;
-      }
+      // Do NOT auto-unflip: car tumbles & rests freely until player taps the Road Reset button next to minimap!
+      carState.flippedTime = carState.isFlipped ? carState.flippedTime + frameDt : 0;
 
       carState.speed = carState.velX * -sinY + carState.velZ * -cosY;
       carState.lateralSpeed = carState.velX * cosY + carState.velZ * -sinY;
@@ -2210,10 +2268,10 @@ export async function createOpenWorldActors(options: {
         if (absDelta > 0.032 && absDelta < 0.65) {
           const isFront = i < 2;
           const isLeft = i === 0 || i === 2;
-          const kick = clamp(deltaG * 2.4, -0.55, 0.55);
-          carState.chassisBounceVel += kick * 1.1;
-          carState.chassisPitchVel += (isFront ? 1 : -1) * kick * 0.75;
-          carState.chassisRollVel += (isLeft ? -1 : 1) * kick * 0.68;
+          const kick = clamp(deltaG * 1.15, -0.22, 0.22);
+          carState.chassisBounceVel += kick * 0.38;
+          carState.chassisPitchVel += (isFront ? 1 : -1) * kick * 0.32;
+          carState.chassisRollVel += (isLeft ? -1 : 1) * kick * 0.28;
           if (absDelta > maxStep) maxStep = absDelta;
         }
       }
@@ -2234,36 +2292,36 @@ export async function createOpenWorldActors(options: {
     // Extra rear-squat nose lift when RWD back tires hook up aggressively under launch
     const rwdLaunchSquat =
       localDynamicsActive && isRwdOnly && throttleInput > 0.28 && absSpeed < 18
-        ? throttleInput * clamp(torqueSurplusRatio, 0.4, 1.4) * 0.028
+        ? throttleInput * clamp(torqueSurplusRatio, 0.4, 1.2) * 0.014
         : 0;
     const targetLocalPitch = localDynamicsActive
       ? clamp(
-          carState.lonAccelSmoothed * 0.0062 * pitchSoftness * cogPitchMul + rwdLaunchSquat,
-          -0.095,
-          0.115,
+          carState.lonAccelSmoothed * 0.0032 * pitchSoftness * cogPitchMul + rwdLaunchSquat,
+          -0.044,
+          0.052,
         )
       : 0;
     const targetLocalRoll = localDynamicsActive
       ? clamp(
-          carState.latAccelSmoothed * 0.0068 * suspSoftness * cogHeightPitchMul,
-          -0.092,
-          0.092,
+          carState.latAccelSmoothed * 0.0036 * suspSoftness * cogHeightPitchMul,
+          -0.042,
+          0.042,
         )
       : 0;
     carState.chassisPitchVel +=
-      ((targetLocalPitch - carState.chassisPitch) * (76 * stiffnessScale) -
-        carState.chassisPitchVel * (8.0 * Math.sqrt(stiffnessScale))) *
+      ((targetLocalPitch - carState.chassisPitch) * (112 * stiffnessScale) -
+        carState.chassisPitchVel * (19.2 * Math.sqrt(stiffnessScale))) *
       safeDt;
-    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.105, 0.125);
+    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.048, 0.056);
     carState.chassisRollVel +=
-      ((targetLocalRoll - carState.chassisRoll) * (72 * stiffnessScale) -
-        carState.chassisRollVel * (7.8 * Math.sqrt(stiffnessScale))) *
+      ((targetLocalRoll - carState.chassisRoll) * (116 * stiffnessScale) -
+        carState.chassisRollVel * (19.6 * Math.sqrt(stiffnessScale))) *
       safeDt;
-    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.095, 0.095);
+    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.044, 0.044);
 
     const roughnessScale =
       localDynamicsActive && (groundSurface === 'gravel' || groundSurface === 'grass')
-        ? (groundSurface === 'gravel' ? 0.022 : 0.017) * clamp(horizSpeedNow / 14, 0, 1)
+        ? (groundSurface === 'gravel' ? 0.012 : 0.009) * clamp(horizSpeedNow / 14, 0, 1)
         : 0;
     const bounceActive = Boolean(
       touch.bounceMode && activeVehicle?.capabilities?.hasBounceSuspension && !carState.isFlipped,
@@ -2275,20 +2333,20 @@ export async function createOpenWorldActors(options: {
       ? bounceActive
         ? 0.08 + bounceWave * 0.14
         : clamp(
-            (-Math.abs(carState.lonAccelSmoothed) * 0.0014) / stiffnessScale +
-              (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.35 : 0),
-            -0.04,
-            0.04,
+            (-Math.abs(carState.lonAccelSmoothed) * 0.00075) / stiffnessScale +
+              (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.25 : 0),
+            -0.022,
+            0.022,
           )
       : 0;
     carState.chassisBounceVel +=
-      ((targetBounce - carState.chassisBounceY) * (bounceActive ? 140 : 64 * stiffnessScale) -
-        carState.chassisBounceVel * (bounceActive ? 7.2 : 9.5 * Math.sqrt(stiffnessScale))) *
+      ((targetBounce - carState.chassisBounceY) * (bounceActive ? 140 : 108 * stiffnessScale) -
+        carState.chassisBounceVel * (bounceActive ? 7.2 : 19.4 * Math.sqrt(stiffnessScale))) *
       safeDt;
     carState.chassisBounceY = clamp(
       carState.chassisBounceY + carState.chassisBounceVel * safeDt,
-      -0.11,
-      bounceActive ? 0.28 : 0.16,
+      -0.052,
+      bounceActive ? 0.28 : 0.062,
     );
 
     if (bounceActive) {
@@ -3274,6 +3332,7 @@ export async function createOpenWorldActors(options: {
     moveX: 0,
     moveY: 0,
     run: false,
+    isRunning: false,
     speed: 0,
   };
   let nearDriverDoor = false;
@@ -3637,20 +3696,36 @@ export async function createOpenWorldActors(options: {
       }
       footState.x = rx;
       footState.z = rz;
-      footState.y = groundAtSafe(rx, rz, footState.y);
 
       const targetYaw = Math.atan2(-nx, -nz);
       footState.yaw += angleDelta(footState.yaw, targetYaw) * (1 - Math.exp(-12 * safeDt));
     }
 
+    // Keep human continuously balanced solidly on the ground (even when standing still or on ramps/sidewalks)
+    const liveFootGround = groundAtSafe(footState.x, footState.z, footState.y);
+    if (Number.isFinite(liveFootGround)) {
+      const gap = Math.abs(liveFootGround - footState.y);
+      footState.y =
+        gap > 1.2
+          ? liveFootGround
+          : damp(footState.y, liveFootGround, 18, safeDt);
+    }
+
     footGroup.position.set(footState.x, footState.y, footState.z);
     footGroup.rotation.set(0, footState.yaw, 0);
 
+    // Hysteresis prevents rapid flickering between walk and run animation at joystick edge
+    if (footState.isRunning) {
+      if (footState.speed < 2.25) footState.isRunning = false;
+    } else if (footState.speed > 2.85) {
+      footState.isRunning = true;
+    }
+
     if (footHandle) {
       let stepRes: { stepStrike: boolean } | undefined;
-      if (footState.speed > 2.65) {
+      if (footState.isRunning) {
         stepRes = footHandle.setLocomotionPose('run', clamp(footState.speed / 4.2, 0.55, 1.0), elapsed);
-      } else if (footState.speed > 0.16) {
+      } else if (footState.speed > 0.14) {
         stepRes = footHandle.setLocomotionPose('walk', clamp(footState.speed / 1.7, 0.35, 1.0), elapsed);
       } else {
         footHandle.setLocomotionPose('idle', 0, elapsed);
@@ -3658,7 +3733,7 @@ export async function createOpenWorldActors(options: {
       if (stepRes?.stepStrike) {
         carAudioEngine.triggerFootstep(
           surfaceAtSafe(footState.x, footState.z, footState.y),
-          footState.speed > 2.65,
+          footState.isRunning,
         );
       }
       footHandle.update(elapsed, safeDt);
@@ -3876,10 +3951,24 @@ export async function createOpenWorldActors(options: {
             : clamp(cachedEffSpecs.upgrade.gearCount || activeSpec.physics.gears || 8, 5, 8),
         isFlipped: carState.isFlipped,
         wheelSteerRad: carState.wheelSteerRad,
-        x: onFootNow ? footState.x : carState.x,
-        y: onFootNow ? footState.y : carState.y,
-        z: onFootNow ? footState.z : carState.z,
-        yaw: onFootNow ? footState.yaw : carState.yaw,
+        // Always broadcast the CAR's true pose so stepping outside never makes the car walk like a human!
+        x: carState.x,
+        y: carState.y,
+        z: carState.z,
+        yaw: carState.yaw,
+        bodyPitch: carState.bodyPitch,
+        bodyRoll: carState.bodyRoll,
+        exhaustFlame: clamp(carState.exhaustFlame, 0, 1),
+        tireSmoke: clamp(Math.max(carState.slipRatio, carState.rearWheelSpinSlip), 0, 1),
+        doorsOpen: carState.doorsOpen,
+        onFoot: onFootNow,
+        footX: footState.x,
+        footY: footState.y,
+        footZ: footState.z,
+        footYaw: footState.yaw,
+        footSpeed: footState.speed,
+        hitSeq: carState.hitSeq,
+        hitSeverity: carState.lastHitSeverity,
       };
     },
     getTrafficPositions: () => [],

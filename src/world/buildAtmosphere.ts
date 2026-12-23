@@ -383,8 +383,10 @@ export function buildAtmosphere(
       const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
       scene.fog.density =
         storm > 0.05
-          ? 0.00012 + Math.pow(distNorm, 2.2) * 0.00016
-          : 0.0000001;
+          ? 0.00028 + Math.pow(distNorm, 1.8) * 0.00022
+          : solar.daylight > 0.25
+            ? 0.00032 + Math.pow(distNorm, 2.0) * 0.00024
+            : 0.00018;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);
@@ -396,19 +398,17 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.85 + solar.daylight * 2.65) * (1 - storm * 0.30) * (aoEnabled ? 1.06 : 1);
+    sunLight.intensity = (0.85 + solar.daylight * 3.05) * (1 - storm * 0.28) * (aoEnabled ? 1.08 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
-    if (aoEnabled) {
-      // Deepen underside ground bounce for unmistakable shadows beneath cars & buildings
-      _hemiGround.multiplyScalar(0.68);
-    }
+    // Crisp dark underside bounce so cars & bridges look heavily grounded on concrete
+    _hemiGround.multiplyScalar(aoEnabled ? 0.58 : 0.74);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = (0.56 + solar.daylight * 0.24) * (aoEnabled ? 0.90 : 1);
+    hemiLight.intensity = (0.50 + solar.daylight * 0.18) * (aoEnabled ? 0.88 : 1);
 
-    rimLight.intensity = (0.20 + solar.daylight * 0.16) * (aoEnabled ? 0.86 : 1);
+    rimLight.intensity = (0.20 + solar.daylight * 0.20) * (aoEnabled ? 0.86 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;

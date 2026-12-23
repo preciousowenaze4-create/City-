@@ -19,6 +19,7 @@ import {
   startGarageVideoPreload,
   type GarageVideoDomeHandle,
 } from './garageVideoDome';
+import { GarageAiDriver } from './garageDriverBrain';
 import {
   buildRoadAndTerrain,
   type RoadAndTerrainHandle,
@@ -392,6 +393,8 @@ export class OpenWorldEngine {
   private workshopSavedCamTarget = new THREE.Vector3();
   private workshopExitToken = 0;
   private workshopEnterPromise: Promise<boolean> | null = null;
+  private workshopViewMode: 'side_both' | 'top' | 'front' | 'rear' = 'side_both';
+  private garageAiDriver: GarageAiDriver | null = null;
   private lastGarageDistrictCullAt = -1;
   private lastGarageAtmoSyncAt = -1;
 
@@ -718,7 +721,7 @@ export class OpenWorldEngine {
       this.controls.rotateSpeed = 0.85;
       this.controls.zoomSpeed = 0.9;
       this.controls.minDistance = 3.0;
-      this.controls.maxDistance = 8.2;
+      this.controls.maxDistance = 10.2;
       this.controls.minAzimuthAngle = -Infinity;
       this.controls.maxAzimuthAngle = Infinity;
       this.controls.minPolarAngle = 0.42;
@@ -1339,6 +1342,12 @@ export class OpenWorldEngine {
     this.emitStats(true);
   }
 
+  public unflipVehicle(): void {
+    this.unlockAudioOnGesture();
+    this.openWorldActors?.unflipVehicle();
+    this.emitStats(true);
+  }
+
   public async setActiveGarageVehicle(spec: GarageVehicleSpec): Promise<void> {
     if (
       this.lastActiveVehicleId === spec.id &&
@@ -1627,7 +1636,10 @@ export class OpenWorldEngine {
       this.showroomRevFlameHold = 0;
       this.showroomExhaustRig?.setExhaustFx(0, 0, 0, 1, false);
     }
-    if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
+    if (
+      !this.inExteriorWorkshop &&
+      (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door')
+    ) {
       const preset = getUpgradeBayCameraPreset(tab, this.camera.aspect);
       _camFlyPos.set(preset.position.x, preset.position.y, preset.position.z);
       _camFlyTarget.set(preset.target.x, preset.target.y, preset.target.z);
@@ -2154,6 +2166,8 @@ export class OpenWorldEngine {
   }
 
   private applyWorkshopCameraFraming(immediate: boolean, sideTarget?: 'side_both' | 'top' | 'front' | 'rear'): void {
+    const viewMode = sideTarget ?? this.workshopViewMode;
+    this.workshopViewMode = viewMode;
     const cx = this.workshopCarPos.x;
     const cy = this.workshopFloorY;
     const cz = this.workshopCarPos.z;
@@ -2164,26 +2178,31 @@ export class OpenWorldEngine {
     let pos: THREE.Vector3;
     let target: THREE.Vector3;
 
-    if (sideTarget === 'top') {
+    if (viewMode === 'top') {
       pos = new THREE.Vector3(cx + 2.2 * distScale, cy + 4.15 * distScale, cz - 0.85);
       target = new THREE.Vector3(cx, cy + 0.62, cz);
-    } else if (sideTarget === 'front') {
+    } else if (viewMode === 'front') {
       pos = new THREE.Vector3(cx + 1.85 * distScale, cy + 1.15, cz - 4.15 * distScale);
       target = new THREE.Vector3(cx, cy + 0.5, cz - 0.35);
-    } else if (sideTarget === 'rear') {
+    } else if (viewMode === 'rear') {
       pos = new THREE.Vector3(cx + 1.85 * distScale, cy + 1.2, cz + 4.25 * distScale);
       target = new THREE.Vector3(cx, cy + 0.54, cz + 0.25);
     } else {
-      // Clean side profile facing right (yaw = 0 -> nose at -Z = screen right, matching Image 4)
+      // Clean side profile facing right (yaw = 0 -> nose at -Z = screen right)
       pos = new THREE.Vector3(cx + dist, cy + 0.94, cz);
-      target = new THREE.Vector3(cx, cy + 0.4, cz);
+      target = new THREE.Vector3(cx, cy + 0.44, cz);
     }
 
     if (immediate) {
       this.camera.position.copy(pos);
       this.controls.target.copy(target);
       this.isFlying = false;
+      this.isUserInteracting = false;
+      // Clear stale OrbitControls damping momentum so portrait <-> landscape rotation locks dead-on the car
+      const prevDamp = this.controls.enableDamping;
+      this.controls.enableDamping = false;
       this.controls.update();
+      this.controls.enableDamping = prevDamp;
     } else {
       _camFlyPos.copy(pos);
       _camFlyTarget.copy(target);
@@ -2250,10 +2269,11 @@ export class OpenWorldEngine {
           this.showroomGroup.updateMatrixWorld(true);
         }
 
+        this.workshopViewMode = 'side_both';
         this.syncShowroomTuning();
         this.updateCameraFov();
         this.applyCameraControlConstraints();
-        this.applyWorkshopCameraFraming(true);
+        this.applyWorkshopCameraFraming(true, 'side_both');
         this.updateGarageShadowMode(true);
 
         // Warm shaders safely behind the solid LOADING... screen (non-fatal on slow mobile GPUs)
@@ -2497,23 +2517,26 @@ export class OpenWorldEngine {
         braking,
       );
 
-      // Smoothly follow the car from outside around the left front aisle into the Front-3/4 (+Z) Upgrade Bay view
+      // Smoothly follow the moving car from outside around the left front aisle into the Front-3/4 (+Z) Upgrade Bay view
       const preset = getUpgradeBayCameraPreset(
         this.showroomUpgradeTab ?? 'overview',
         this.camera.aspect,
       );
       const followBlend = THREE.MathUtils.smoothstep(rawS, 0.0, 0.96);
+      const settleToPreset = THREE.MathUtils.smoothstep(rawS, 0.68, 1.0);
       const arcOffsetX = Math.sin(followBlend * Math.PI) * -1.4;
-      const arcOffsetZ = 0;
+      const targetX = THREE.MathUtils.lerp(x, preset.target.x, settleToPreset);
+      const targetY = THREE.MathUtils.lerp(0.62, preset.target.y, settleToPreset);
+      const targetZ = THREE.MathUtils.lerp(z, preset.target.z, settleToPreset);
       this.camera.position.set(
         THREE.MathUtils.lerp(seq.startCamPos.x, preset.position.x, followBlend) + arcOffsetX,
         THREE.MathUtils.lerp(seq.startCamPos.y, preset.position.y, followBlend),
-        THREE.MathUtils.lerp(seq.startCamPos.z, preset.position.z, followBlend) + arcOffsetZ,
+        THREE.MathUtils.lerp(seq.startCamPos.z, preset.position.z, followBlend),
       );
       this.controls.target.set(
-        THREE.MathUtils.lerp(seq.startCamTarget.x, preset.target.x, followBlend),
-        THREE.MathUtils.lerp(seq.startCamTarget.y, preset.target.y, followBlend),
-        THREE.MathUtils.lerp(seq.startCamTarget.z, preset.target.z, followBlend),
+        THREE.MathUtils.lerp(seq.startCamTarget.x, targetX, Math.min(1, followBlend * 1.35)),
+        THREE.MathUtils.lerp(seq.startCamTarget.y, targetY, Math.min(1, followBlend * 1.35)),
+        THREE.MathUtils.lerp(seq.startCamTarget.z, targetZ, Math.min(1, followBlend * 1.35)),
       );
       this.controls.update();
 
@@ -2798,7 +2821,24 @@ export class OpenWorldEngine {
     this.showroomArrival.lastX = startSample.x;
     this.showroomArrival.lastZ = startSample.z;
     this.showroomArrival.lastYaw = startSample.yaw;
-    this.showroomArrival.applyPose(0, 0, 0, 0, 0, false, false);
+    this.garageAiDriver = new GarageAiDriver({
+      startX: GARAGE_LEFT_BAY_START.x,
+      startZ: GARAGE_LEFT_BAY_START.z,
+      startYaw: Math.PI,
+      targetBayX: SAVED_GARAGE_CONFIG.bayEntry.x,
+      targetBayZ: SAVED_GARAGE_CONFIG.bayEntry.z,
+    });
+    this.showroomArrival.setWorldPose(
+      GARAGE_LEFT_BAY_START.x,
+      GARAGE_LEFT_BAY_START.z,
+      Math.PI,
+      0,
+      0,
+      0,
+      false,
+      undefined,
+      true,
+    );
     this.arrivalSoundPlayed = carAudioEngine.playGarageArrivalSound(
       this.showroomArrival.duration,
     );
@@ -2811,70 +2851,83 @@ export class OpenWorldEngine {
     const arr = this.showroomArrival;
     if (!arr || !arr.active) return;
 
-    arr.elapsed += dt;
-    const rawS = THREE.MathUtils.clamp(arr.elapsed / arr.duration, 0, 1);
-    // Natural unhurried reverse-out curve: gentle pull from Left Bay (Door1), smooth curve across apron, soft brake stop
-    const u = rawS < 0.5 ? 2 * rawS * rawS : 1 - Math.pow(-2 * rawS + 2, 2) / 2;
-
-    const bay = SAVED_GARAGE_CONFIG.bayEntry;
-    const sample = sampleGarageArrivalPath(u);
-    const { x, z, yaw, curvature, isReversing } = sample;
-
-    const stepDist = Math.hypot(x - arr.lastX, z - arr.lastZ);
-    const speedMs = dt > 0.0001 ? stepDist / dt : 0;
-    // Rotate tires backward when reversing out of the left bay!
-    arr.wheelRollAngle += isReversing ? -stepDist / 0.36 : stepDist / 0.36;
-
-    // Physical Ackermann-style front wheel angle driving BOTH front tires AND the driver's hands on the steering wheel
-    const wheelbaseM = 2.7;
-    const steerDirSign = isReversing ? -1 : 1;
-    const rawSteer =
-      u > 0.88 || rawS > 0.92
-        ? 0
-        : THREE.MathUtils.clamp(Math.atan(wheelbaseM * curvature) * 2.15 * steerDirSign, -0.46, 0.46);
-    arr.steerRad = THREE.MathUtils.damp(arr.steerRad, rawSteer, 10, dt);
-
-    arr.lastX = x;
-    arr.lastZ = z;
-    arr.lastYaw = yaw;
-
-    // Subtle brake lights & suspension settle at the end as the car comes to a stop in the center bay
-    const braking = rawS >= 0.80 && rawS < 0.99;
-    let brakePitch = 0;
-    if (rawS >= 0.80 && rawS < 1.0) {
-      const bp = (rawS - 0.80) / 0.20;
-      brakePitch = -Math.sin(bp * Math.PI) * 0.022;
+    if (!this.garageAiDriver) {
+      this.garageAiDriver = new GarageAiDriver({
+        startX: GARAGE_LEFT_BAY_START.x,
+        startZ: GARAGE_LEFT_BAY_START.z,
+        startYaw: Math.PI,
+        targetBayX: SAVED_GARAGE_CONFIG.bayEntry.x,
+        targetBayZ: SAVED_GARAGE_CONFIG.bayEntry.z,
+      });
     }
 
-    const finished = rawS >= 1;
-    arr.applyPose(
-      u,
-      speedMs,
-      arr.wheelRollAngle,
-      finished ? 0 : arr.steerRad,
-      finished ? 0 : brakePitch,
-      braking,
-      finished,
+    // Substep bicycle physics & solid pillar/iron collisions so the AI car drives at true real-time speed on all devices
+    let rem = Math.min(0.45, Math.max(0.008, dt));
+    let anyHit = false;
+    let maxHitSev = 0;
+    let aiStep = this.garageAiDriver.step(Math.min(0.04, rem));
+    if (aiStep.hit) {
+      anyHit = true;
+      maxHitSev = Math.max(maxHitSev, aiStep.hitSeverity);
+    }
+    rem -= Math.min(0.04, rem);
+    while (rem > 0.002 && !aiStep.parked) {
+      const h = Math.min(0.04, rem);
+      aiStep = this.garageAiDriver.step(h);
+      if (aiStep.hit) {
+        anyHit = true;
+        maxHitSev = Math.max(maxHitSev, aiStep.hitSeverity);
+      }
+      rem -= h;
+    }
+    arr.elapsed = this.garageAiDriver.elapsed;
+    arr.wheelRollAngle = aiStep.wheelRollAngle;
+    arr.steerRad = aiStep.steerRad;
+    arr.lastX = aiStep.x;
+    arr.lastZ = aiStep.z;
+    arr.lastYaw = aiStep.yaw;
+
+    if (anyHit) {
+      carAudioEngine.triggerImpact(maxHitSev, 1650);
+    }
+
+    const bay = SAVED_GARAGE_CONFIG.bayEntry;
+    const finished = aiStep.parked;
+    const isReversing = aiStep.gear === 'R';
+    arr.setWorldPose(
+      aiStep.x,
+      aiStep.z,
+      aiStep.yaw,
+      aiStep.wheelRollAngle,
+      finished ? 0 : aiStep.steerRad,
+      finished ? 0 : aiStep.brakePitch,
+      aiStep.braking,
+      undefined,
       finished ? false : isReversing,
     );
 
-    // Smooth following camera: starts watching the car reverse out of the LEFT garage bay (Door1),
-    // follows cleanly across the asphalt lot, and glides smoothly into the parked showcase angle.
+    // Smooth following camera tracks the real AI-driven car out of Door1 into the parked showcase angle
     if (!this.isUserInteracting) {
       const finalView = getGarageShowcaseView(0, this.camera.aspect);
+      const progress = THREE.MathUtils.clamp(
+        (GARAGE_LEFT_BAY_START.x - aiStep.x) /
+          Math.max(1, GARAGE_LEFT_BAY_START.x - bay.x),
+        0,
+        1,
+      );
       const startCamX = GARAGE_LEFT_BAY_START.x + 1.8;
       const startCamY = bay.y + 2.6;
       const startCamZ = 173.8;
 
-      const camBlend = THREE.MathUtils.smoothstep(rawS, 0.50, 1.0);
-      const followCamX = THREE.MathUtils.lerp(startCamX, x - 6.8, THREE.MathUtils.smoothstep(rawS, 0.14, 0.72));
-      const followCamZ = THREE.MathUtils.lerp(startCamZ, z - 8.2, THREE.MathUtils.smoothstep(rawS, 0.14, 0.72));
+      const camBlend = THREE.MathUtils.smoothstep(progress, 0.50, 1.0);
+      const followCamX = THREE.MathUtils.lerp(startCamX, aiStep.x - 6.8, THREE.MathUtils.smoothstep(progress, 0.14, 0.72));
+      const followCamZ = THREE.MathUtils.lerp(startCamZ, aiStep.z - 8.2, THREE.MathUtils.smoothstep(progress, 0.14, 0.72));
       const targetCamX = THREE.MathUtils.lerp(followCamX, finalView.position.x, camBlend);
       const targetCamY = THREE.MathUtils.lerp(startCamY, finalView.position.y, camBlend);
       const targetCamZ = THREE.MathUtils.lerp(followCamZ, finalView.position.z, camBlend);
 
-      const leadLookX = THREE.MathUtils.lerp(GARAGE_LEFT_BAY_START.x, x, THREE.MathUtils.smoothstep(rawS, 0.0, 0.6));
-      const leadLookZ = THREE.MathUtils.lerp(190.0, z, THREE.MathUtils.smoothstep(rawS, 0.0, 0.6));
+      const leadLookX = THREE.MathUtils.lerp(GARAGE_LEFT_BAY_START.x, aiStep.x, THREE.MathUtils.smoothstep(progress, 0.0, 0.55));
+      const leadLookZ = THREE.MathUtils.lerp(190.0, aiStep.z, THREE.MathUtils.smoothstep(progress, 0.0, 0.55));
       const targetLookX = THREE.MathUtils.lerp(leadLookX, finalView.target.x, camBlend);
       const targetLookY = THREE.MathUtils.lerp(bay.y + 1.05, finalView.target.y, camBlend);
       const targetLookZ = THREE.MathUtils.lerp(leadLookZ, finalView.target.z, camBlend);
@@ -2884,14 +2937,14 @@ export class OpenWorldEngine {
       this.controls.update();
     }
 
-    // Engine audio sync: soft reverse gear roll settling smoothly into steady idle
-    const speedKmh = Math.abs(speedMs * 3.6);
+    // Engine audio sync: real R/D throttle response settling smoothly into steady idle in P
+    const speedKmh = Math.abs(aiStep.speedMs * 3.6);
     const showroomSpec =
       this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
       getSelectedVehicleSpec();
     const idleRpm = showroomSpec?.physics.idleRpm || 780;
-    const arrivalRpm = finished ? idleRpm : Math.round(idleRpm + Math.min(1, speedKmh / 24) * 820);
-    const arrivalThrottle = finished || braking ? 0 : 0.22;
+    const arrivalRpm = finished ? idleRpm : Math.round(idleRpm + Math.min(1, speedKmh / 24) * 860);
+    const arrivalThrottle = finished || aiStep.braking ? 0 : aiStep.throttle;
     carAudioEngine.updateGarageEngine({
       rpm: arrivalRpm,
       throttle: arrivalThrottle,
@@ -4431,26 +4484,33 @@ export class OpenWorldEngine {
 
     if (
       this.inExteriorWorkshop &&
-      !this.isUserInteracting &&
-      (majorAspectShift || forceGarageSnap)
+      (majorAspectShift || forceGarageSnap || sizeChanged)
     ) {
-      this.applyWorkshopCameraFraming(true);
+      this.applyWorkshopCameraFraming(true, this.workshopViewMode);
     } else if (
       this.carUpgradePhase !== 'idle' &&
-      !this.isUserInteracting &&
-      (majorAspectShift || forceGarageSnap)
+      this.carUpgradePhase !== 'driving_in' &&
+      (majorAspectShift || forceGarageSnap || sizeChanged)
     ) {
       const preset = getUpgradeBayCameraPreset(this.showroomUpgradeTab, nextAspect);
       this.camera.position.set(preset.position.x, preset.position.y, preset.position.z);
       this.controls.target.set(preset.target.x, preset.target.y, preset.target.z);
       this.isFlying = false;
+      this.isUserInteracting = false;
+      const prevDamp = this.controls.enableDamping;
+      this.controls.enableDamping = false;
       this.controls.update();
+      this.controls.enableDamping = prevDamp;
     } else if (
       this.garageLocked &&
+      this.carUpgradePhase !== 'driving_in' &&
       !this.isUserInteracting &&
       (majorAspectShift || forceGarageSnap)
     ) {
+      const prevDamp = this.controls.enableDamping;
+      this.controls.enableDamping = false;
       this.applyGarageViewForCurrentAspect(this.garageViewIdx, true);
+      this.controls.enableDamping = prevDamp;
     } else if (
       !this.garageLocked &&
       !this.freeCam &&
@@ -4470,6 +4530,21 @@ export class OpenWorldEngine {
       this.resizeRafId = 0;
       this.syncViewportDimensions(false);
     });
+    // iOS Safari updates visualViewport asynchronously after unlocking & rotating to landscape
+    if (this.inExteriorWorkshop || this.carUpgradePhase !== 'idle' || this.garageLocked) {
+      for (const tid of this.resizeTimerIds) {
+        window.clearTimeout(tid);
+      }
+      this.resizeTimerIds.length = 0;
+      for (const delayMs of [120, 320]) {
+        const tid = window.setTimeout(() => {
+          if (!this.disposed && (this.inExteriorWorkshop || this.carUpgradePhase !== 'idle' || this.garageLocked)) {
+            this.syncViewportDimensions(true);
+          }
+        }, delayMs);
+        this.resizeTimerIds.push(tid);
+      }
+    }
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -4848,6 +4923,8 @@ export class OpenWorldEngine {
             y: p.y,
             z: p.z,
             yaw: p.yaw,
+            bodyPitch: p.bodyPitch,
+            bodyRoll: p.bodyRoll,
             speedKmh: p.speedKmh,
             wheelSteerRad: p.wheelSteerRad,
             rpm: p.rpm,
@@ -4859,6 +4936,19 @@ export class OpenWorldEngine {
             headlights: Boolean(this.touchControl.lowBeam || this.touchControl.highBeam),
             reversing: p.gearLabel === 'R',
             signal: sig,
+            flame: p.exhaustFlame,
+            smoke: p.tireSmoke,
+            doorsOpen: p.doorsOpen,
+            hoodOpen: p.hoodOpen,
+            bootOpen: p.bootOpen,
+            onFoot: p.onFoot,
+            footX: p.footX,
+            footY: p.footY,
+            footZ: p.footZ,
+            footYaw: p.footYaw,
+            footSpeed: p.footSpeed,
+            hitSeq: p.hitSeq,
+            hitSeverity: p.hitSeverity,
           });
           this.remotePlayers?.update(
             dt,
@@ -5074,7 +5164,7 @@ export class OpenWorldEngine {
         if (this.camera.position.y < minCamY) {
           this.camera.position.y = minCamY;
         }
-        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.6, 8.6);
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.6, 10.4);
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -4.2, 9.6);
       } else {
         const groundY = Math.max(
