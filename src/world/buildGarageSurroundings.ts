@@ -16,31 +16,33 @@ const BAY_Y = SAVED_GARAGE_CONFIG.bayEntry.y; // 0.256
 const LOT_Y = SAVED_GARAGE_CONFIG.center.y; // 0.24
 
 /**
- * First (left-side when facing the garage from the front lot) doorway in `cpm_garage_v2.glb`:
- * GLB node `Door1` local [-10.5, 0, -0.55] transformed by rotY=PI, scale=1.15, center=(-180, 0.24, 189)
- * => Door1 threshold world coords: x = -167.925, z = 189.63.
+ * Middle garage doorway (`Door2`) in `cpm_garage_v2.glb`:
+ * GLB center: (-180, 0.24, 189), rotY=PI, scale=1.15.
+ * Door2 opening spans x in [-185.08, -174.92] => dead center is x = -180.0.
  *
- * The car starts tucked inside the left bay facing +Z (nose-in, taillights toward the lot),
- * shifts into Reverse, backs straight out through Door1 onto the open asphalt apron,
- * curves smoothly across the front of the garage (rear swinging toward -X),
- * and parks squarely at `SAVED_GARAGE_CONFIG.bayEntry` facing +X (yaw = -PI/2).
+ * The car starts tucked cleanly inside Door2 facing +Z (nose-in, rear behind the closed door),
+ * Door2 opens calmly in real time, the engine starts live, then the autonomous driver
+ * reverses straight out through Door2, curves across the front lot, and parks at
+ * `SAVED_GARAGE_CONFIG.bayEntry` facing +X (yaw = -PI/2).
  */
 export const GARAGE_LEFT_BAY_START = {
-  x: -167.925,
-  z: 195.8,
+  x: -180.0,
+  z: 196.8,
 } as const;
+
+export const GARAGE_MIDDLE_BAY_START = GARAGE_LEFT_BAY_START;
 
 const BAY_Z = SAVED_GARAGE_CONFIG.bayEntry.z; // 181.2
 const BAY_X = SAVED_GARAGE_CONFIG.bayEntry.x; // -197.8
 const TURN_RADIUS = 5.4;
-// Straight exit ends at z = 181.2 + 5.4 = 186.6 so the car's nose (~188.8) is fully outside Door1 (189.63) before turning
+// Straight exit ends at z = 181.2 + 5.4 = 186.6 so the car's nose (~188.8) is fully outside Door2 (189.63) before turning
 const STRAIGHT_OUT_END_Z = BAY_Z + TURN_RADIUS;
 const ARC_CENTER_X = GARAGE_LEFT_BAY_START.x - TURN_RADIUS;
 const ARC_CENTER_Z = STRAIGHT_OUT_END_Z;
 
-const LEN_OUT = GARAGE_LEFT_BAY_START.z - STRAIGHT_OUT_END_Z; // 9.2m
+const LEN_OUT = GARAGE_LEFT_BAY_START.z - STRAIGHT_OUT_END_Z; // 10.2m
 const LEN_ARC = 0.5 * Math.PI * TURN_RADIUS; // 8.48m
-const LEN_IN = ARC_CENTER_X - BAY_X; // 24.475m
+const LEN_IN = ARC_CENTER_X - BAY_X; // 12.4m
 const TOTAL_LEN = LEN_OUT + LEN_ARC + LEN_IN;
 
 const U_OUT_END = LEN_OUT / TOTAL_LEN;
@@ -49,7 +51,7 @@ const U_ARC_END = (LEN_OUT + LEN_ARC) / TOTAL_LEN;
 export function sampleGarageArrivalPath(u: number): GarageArrivalSample {
   const clamped = Math.max(0, Math.min(1, u));
 
-  // 1. Straight reverse out of Left Bay (Door1) — zero steering, clears divider pillar completely
+  // 1. Straight reverse out of Middle Bay (Door2) — zero steering, clears divider pillars completely
   if (clamped <= U_OUT_END) {
     const s = clamped / U_OUT_END;
     const z = GARAGE_LEFT_BAY_START.z - LEN_OUT * s;

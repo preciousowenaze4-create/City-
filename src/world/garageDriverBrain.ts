@@ -234,8 +234,8 @@ export class GarageAiDriver {
     targetBayZ?: number;
     obstacles?: readonly GarageObstacleBox[];
   }) {
-    this.x = options?.startX ?? -167.925;
-    this.z = options?.startZ ?? 195.8;
+    this.x = options?.startX ?? -180.0;
+    this.z = options?.startZ ?? 196.8;
     this.yaw = options?.startYaw ?? Math.PI;
     this.wheelbaseM = options?.wheelbaseM ?? 2.7;
     this.targetBayX = options?.targetBayX ?? SAVED_GARAGE_CONFIG.bayEntry.x;
@@ -243,7 +243,7 @@ export class GarageAiDriver {
     this.obstacles = options?.obstacles ?? GARAGE_SOLID_OBSTACLES;
   }
 
-  public reset(startX = -167.925, startZ = 195.8, startYaw = Math.PI): void {
+  public reset(startX = -180.0, startZ = 196.8, startYaw = Math.PI): void {
     this.x = startX;
     this.z = startZ;
     this.yaw = startYaw;

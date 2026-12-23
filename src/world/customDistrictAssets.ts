@@ -36,6 +36,7 @@ export interface CustomDistrictsHandle {
   setCameraMoving: (moving: boolean) => void;
   setMiddleGarageDoorClosed: (closed: boolean, immediate?: boolean) => void;
   isMiddleGarageDoorClosed: () => boolean;
+  isMiddleGarageDoorOpen: () => boolean;
   setZoneVisible: (id: WorldZoneId, visible: boolean) => void;
   withZoneMountedForSnapshot: (id: WorldZoneId, fn: () => void) => boolean;
   groundAt: (x: number, z: number, hintY?: number) => number | null;
@@ -85,6 +86,7 @@ interface ActiveDistrictInstance {
   updateAnimation?: (dt: number) => void;
   setMiddleDoorClosed?: (closed: boolean, immediate?: boolean) => void;
   isMiddleDoorClosed?: () => boolean;
+  isMiddleDoorOpen?: () => boolean;
 }
 
 // Known exact byte sizes across all 39 compressed local base district GLBs (~27.3 MB total)
@@ -1630,6 +1632,7 @@ function createGarageDoorShowcaseController(
   update: (dt: number) => void;
   setMiddleDoorClosed: (closed: boolean, immediate?: boolean) => void;
   isMiddleDoorClosed: () => boolean;
+  isMiddleDoorOpen: () => boolean;
   dispose: () => void;
 } | undefined {
   if (clips.length === 0) return undefined;
@@ -1655,15 +1658,22 @@ function createGarageDoorShowcaseController(
       act.clampWhenFinished = true;
     }
 
+    // Start all 3 doors cleanly CLOSED so only the middle bay door (Door2) opens calmly on entry
     a1.reset().play();
-    a2Open.reset().play();
+    a1.paused = true;
+    a1.time = 0;
     a3.reset().play();
-    const maxOpenDur = Math.max(door1Open.duration, door2Open.duration, door3Open.duration);
-    mixer.update(Math.max(0, maxOpenDur - 0.5));
+    a3.paused = true;
+    a3.time = 0;
+    a2Open.reset().play();
+    a2Open.paused = true;
+    a2Open.time = 0;
+    mixer.update(0);
 
-    let middleClosedTarget = false;
-    let middleDoorLocked = false;
-    let settled = false;
+    let middleClosedTarget = true;
+    let middleDoorLocked = true;
+    let middleDoorOpen = false;
+    let settled = true;
 
     return {
       update: (dt: number) => {
@@ -1673,13 +1683,13 @@ function createGarageDoorShowcaseController(
           if (middleClosedTarget) {
             if (!a2Close.isRunning() || a2Close.time >= door2Close.duration - 0.02) {
               middleDoorLocked = true;
+              middleDoorOpen = false;
               settled = true;
             }
           } else {
-            const done1 = !a1.isRunning() || a1.time >= door1Open.duration - 0.01;
-            const done2 = !a2Open.isRunning() || a2Open.time >= door2Open.duration - 0.01;
-            const done3 = !a3.isRunning() || a3.time >= door3Open.duration - 0.01;
-            if (done1 && done2 && done3) {
+            if (!a2Open.isRunning() || a2Open.time >= door2Open.duration - 0.02) {
+              middleDoorLocked = false;
+              middleDoorOpen = true;
               settled = true;
             }
           }
@@ -1687,31 +1697,40 @@ function createGarageDoorShowcaseController(
       },
       setMiddleDoorClosed: (closed: boolean, immediate = false) => {
         middleClosedTarget = closed;
-        settled = false;
         if (closed) {
-          middleDoorLocked = false;
+          middleDoorOpen = false;
           a2Open.stop();
           a2Close.reset();
-          a2Close.timeScale = 2.1;
+          a2Close.paused = false;
+          a2Close.timeScale = 1.25;
           a2Close.play();
           if (immediate) {
             mixer.update(door2Close.duration + 0.1);
             middleDoorLocked = true;
             settled = true;
+          } else {
+            middleDoorLocked = false;
+            settled = false;
           }
         } else {
           middleDoorLocked = false;
           a2Close.stop();
           a2Open.reset();
-          a2Open.timeScale = 2.4;
+          a2Open.paused = false;
+          a2Open.timeScale = 1.05;
           a2Open.play();
           if (immediate) {
             mixer.update(door2Open.duration + 0.1);
+            middleDoorOpen = true;
             settled = true;
+          } else {
+            middleDoorOpen = false;
+            settled = false;
           }
         }
       },
       isMiddleDoorClosed: () => middleDoorLocked,
+      isMiddleDoorOpen: () => middleDoorOpen,
       dispose: () => {
         mixer.stopAllAction();
         mixer.uncacheRoot(sceneObj);
@@ -1736,6 +1755,7 @@ function createGarageDoorShowcaseController(
     },
     setMiddleDoorClosed: () => {},
     isMiddleDoorClosed: () => true,
+    isMiddleDoorOpen: () => true,
     dispose: () => {
       mixer.stopAllAction();
       mixer.uncacheRoot(sceneObj);
@@ -1757,6 +1777,7 @@ function instantiateDistrictGroup(
   let updateAnimation: ((dt: number) => void) | undefined;
   let setMiddleDoorClosed: ((closed: boolean, immediate?: boolean) => void) | undefined;
   let isMiddleDoorClosed: (() => boolean) | undefined;
+  let isMiddleDoorOpen: (() => boolean) | undefined;
 
   if (template.animatedScene) {
     const clonedScene = template.animatedScene.clone(true);
@@ -1767,6 +1788,7 @@ function instantiateDistrictGroup(
         updateAnimation = controller.update;
         setMiddleDoorClosed = controller.setMiddleDoorClosed;
         isMiddleDoorClosed = controller.isMiddleDoorClosed;
+        isMiddleDoorOpen = controller.isMiddleDoorOpen;
         localDisposables.add({ dispose: controller.dispose });
       }
     }
@@ -1800,6 +1822,7 @@ function instantiateDistrictGroup(
     updateAnimation,
     setMiddleDoorClosed,
     isMiddleDoorClosed,
+    isMiddleDoorOpen,
   };
 }
 
@@ -2347,6 +2370,11 @@ export function streamCustomDistricts(
     return inst?.isMiddleDoorClosed?.() ?? false;
   };
 
+  const isMiddleGarageDoorOpen = (): boolean => {
+    const inst = activeInstances.get('cpm_garage');
+    return inst?.isMiddleDoorOpen?.() ?? false;
+  };
+
   const setZoneVisible = (id: WorldZoneId, visible: boolean) => {
     const inst = activeInstances.get(id);
     if (inst) {
@@ -2492,6 +2520,7 @@ export function streamCustomDistricts(
     setCameraMoving,
     setMiddleGarageDoorClosed,
     isMiddleGarageDoorClosed,
+    isMiddleGarageDoorOpen,
     setZoneVisible,
     withZoneMountedForSnapshot,
     groundAt,

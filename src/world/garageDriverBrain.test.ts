@@ -26,7 +26,7 @@ test('solid garage pillar stops vehicle hull from passing through Door1/Door2 di
   assert.ok(!after.hit || after.penetration < 0.05);
 });
 
-test('GarageAiDriver reverses out of Door1, maneuvers cleanly, and parks in P at bayEntry', () => {
+test('GarageAiDriver reverses out of Door2, maneuvers cleanly, and parks in P at bayEntry', () => {
   const ai = new GarageAiDriver();
   const seenGears = new Set<string>();
   let steps = 0;
@@ -53,7 +53,7 @@ test('GarageAiDriver reverses out of Door1, maneuvers cleanly, and parks in P at
 test('GarageAiDriver stops and enters recovery if blocked by an iron post', () => {
   const customObstacle = [
     ...GARAGE_SOLID_OBSTACLES,
-    { id: 'test_iron_block', kind: 'iron' as const, minX: -169.5, maxX: -166.5, minZ: 192.2, maxZ: 193.0 },
+    { id: 'test_iron_block', kind: 'iron' as const, minX: -181.5, maxX: -178.5, minZ: 192.2, maxZ: 193.0 },
   ];
   const ai = new GarageAiDriver({ obstacles: customObstacle });
   let sawHit = false;

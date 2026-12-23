@@ -8,6 +8,7 @@ export interface GarageVideoDomeHandle {
   root: THREE.Group;
   setActive: (active: boolean) => void;
   ensurePlaying: () => void;
+  tick: (elapsedSec?: number) => void;
   isVideoReady: () => boolean;
   dispose: () => void;
 }
@@ -35,6 +36,17 @@ export function computeGarageVideoDomeRepeat(
 let sharedVideoEl: HTMLVideoElement | null = null;
 let sharedVideoRefCount = 0;
 
+function detectIsMobile(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const platform = (navigator as { platform?: string }).platform || '';
+  const touchPts = navigator.maxTouchPoints || 0;
+  return (
+    /iPhone|iPad|iPod|Android|Mobile/i.test(ua) ||
+    (/Macintosh|MacIntel/i.test(ua + ' ' + platform) && touchPts > 1)
+  );
+}
+
 function getOrCreatePreloadedVideo(): HTMLVideoElement {
   if (sharedVideoEl) return sharedVideoEl;
   const video = document.createElement('video');
@@ -46,7 +58,7 @@ function getOrCreatePreloadedVideo(): HTMLVideoElement {
   video.playsInline = true;
   video.autoplay = true;
   video.controls = false;
-  video.preload = 'auto';
+  video.preload = 'metadata';
   video.disablePictureInPicture = true;
   video.disableRemotePlayback = true;
   video.setAttribute('playsinline', '');
@@ -85,8 +97,9 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
   const root = new THREE.Group();
   root.name = 'GarageVideoSkyDome';
 
+  const isMobile = detectIsMobile();
   const center = SAVED_GARAGE_CONFIG.center;
-  const geo = new THREE.SphereGeometry(240, 40, 26);
+  const geo = new THREE.SphereGeometry(220, 24, 16);
 
   // Subtle dark slate backdrop shown only until the first live video frame decodes
   const mat = new THREE.MeshBasicMaterial({
@@ -104,26 +117,51 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
   domeMesh.renderOrder = -10;
   root.add(domeMesh);
 
-  let videoTex: THREE.VideoTexture | null = null;
   let videoEl: HTMLVideoElement | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  let canvasTex: THREE.CanvasTexture | null = null;
   let active = true;
   let disposed = false;
   let attached = false;
+  let lastDrawMs = 0;
+  let lastVideoTime = -1;
+  // Throttle GPU texture uploads drastically vs raw 60fps VideoTexture (stops iPhone Safari OOM & thermal throttling)
+  const minDrawIntervalMs = isMobile ? 66 : 42; // ~15 FPS mobile / ~24 FPS desktop
 
   const applyRepeat = () => {
-    if (!videoTex || !videoEl) return;
+    if (!canvasTex || !videoEl) return;
     const repX = computeGarageVideoDomeRepeat(videoEl.videoWidth, videoEl.videoHeight);
-    videoTex.repeat.set(repX, 1);
-    videoTex.offset.set(0, 0);
-    videoTex.needsUpdate = true;
+    canvasTex.repeat.set(repX, 1);
+    canvasTex.offset.set(0, 0);
+  };
+
+  const drawFrameIfNeeded = (force = false) => {
+    if (disposed || !active || !videoEl || !canvas || !ctx || !canvasTex) return;
+    if (videoEl.readyState < 2 || videoEl.videoWidth <= 0) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force) {
+      if (videoEl.paused) return;
+      if (nowMs - lastDrawMs < minDrawIntervalMs) return;
+      if (videoEl.currentTime === lastVideoTime) return;
+    }
+    try {
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      canvasTex.needsUpdate = true;
+      lastDrawMs = nowMs;
+      lastVideoTime = videoEl.currentTime;
+    } catch {
+      // Ignore transient frame decode races on mobile Safari
+    }
   };
 
   const attachTextureIfReady = () => {
-    if (disposed || attached || !videoEl || !videoTex) return;
+    if (disposed || attached || !videoEl || !canvasTex) return;
     if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       attached = true;
       applyRepeat();
-      mat.map = videoTex;
+      drawFrameIfNeeded(true);
+      mat.map = canvasTex;
       mat.color.setHex(0xffffff);
       mat.needsUpdate = true;
     }
@@ -145,13 +183,18 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
     videoEl = getOrCreatePreloadedVideo();
     sharedVideoRefCount += 1;
 
-    videoTex = new THREE.VideoTexture(videoEl);
-    videoTex.colorSpace = THREE.SRGBColorSpace;
-    videoTex.minFilter = THREE.LinearFilter;
-    videoTex.magFilter = THREE.LinearFilter;
-    videoTex.generateMipmaps = false;
-    videoTex.wrapS = THREE.MirroredRepeatWrapping;
-    videoTex.wrapT = THREE.ClampToEdgeWrapping;
+    canvas = document.createElement('canvas');
+    canvas.width = isMobile ? 512 : 768;
+    canvas.height = isMobile ? 256 : 384;
+    ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+
+    canvasTex = new THREE.CanvasTexture(canvas);
+    canvasTex.colorSpace = THREE.SRGBColorSpace;
+    canvasTex.minFilter = THREE.LinearFilter;
+    canvasTex.magFilter = THREE.LinearFilter;
+    canvasTex.generateMipmaps = false;
+    canvasTex.wrapS = THREE.MirroredRepeatWrapping;
+    canvasTex.wrapT = THREE.ClampToEdgeWrapping;
     applyRepeat();
 
     videoEl.addEventListener('loadedmetadata', onLoadedMeta);
@@ -172,7 +215,7 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
           void videoEl.play().catch(() => {});
         }
       } else {
-        // Pause decoding when driving inside cities to save mobile battery, RAM, and GPU bandwidth
+        // Pause decoding immediately when leaving the garage to save mobile battery, RAM, and GPU bandwidth
         try {
           videoEl.pause();
         } catch {
@@ -187,6 +230,14 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
         void videoEl.play().catch(() => {});
       }
     },
+    tick: () => {
+      if (!active || disposed) return;
+      if (!attached) {
+        attachTextureIfReady();
+      } else {
+        drawFrameIfNeeded(false);
+      }
+    },
     isVideoReady: () => attached && Boolean(videoEl && videoEl.readyState >= 2),
     dispose: () => {
       disposed = true;
@@ -195,8 +246,14 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
         videoEl.removeEventListener('canplay', onCanPlay);
         videoEl.removeEventListener('loadeddata', onCanPlay);
       }
-      videoTex?.dispose();
-      videoTex = null;
+      canvasTex?.dispose();
+      canvasTex = null;
+      ctx = null;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas = null;
+      }
       geo.dispose();
       mat.dispose();
       root.clear();

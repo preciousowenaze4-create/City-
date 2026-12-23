@@ -36,6 +36,7 @@ import { loadSavedModularConfig, subscribeModularConfig } from './modularCatalog
 import { loadModularBaseBundle } from './modularCharacterLoader';
 import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
 import { resolveCarVsCarCollision, resolveCircleVsCarObb } from './knockableRoadProps';
+import { resolveGarageCarCollision } from './garageDriverBrain';
 import { onlineMultiplayer } from './onlineMultiplayer';
 
 export type PlayerMode =
@@ -1134,6 +1135,37 @@ export async function createOpenWorldActors(options: {
           hitSumX += (px - (dx / pushLen) * pRad) * w;
           hitSumZ += (pz - (dz / pushLen) * pRad) * w;
           hitOffsetSum += fOff * w;
+        }
+      }
+    }
+
+    // Solid garage walls, divider pillars & interior iron posts (cpm_garage skips auto GLB wall colliders)
+    if (
+      carState.x >= -215 &&
+      carState.x <= -145 &&
+      carState.z >= 182 &&
+      carState.z <= 236
+    ) {
+      const gCol = resolveGarageCarCollision(
+        carState.x,
+        carState.z,
+        carState.yaw,
+        halfWidth,
+        halfLen,
+      );
+      if (gCol.hit) {
+        const dx = gCol.x - carState.x;
+        const dz = gCol.z - carState.z;
+        const pushLen = Math.hypot(dx, dz);
+        if (pushLen > 0.0005) {
+          carState.x = gCol.x;
+          carState.z = gCol.z;
+          totalPushX += dx;
+          totalPushZ += dz;
+          maxPush = Math.max(maxPush, pushLen);
+          hitWeightSum += pushLen;
+          hitSumX += (carState.x - gCol.nx * halfWidth) * pushLen;
+          hitSumZ += (carState.z - gCol.nz * halfLen) * pushLen;
         }
       }
     }
