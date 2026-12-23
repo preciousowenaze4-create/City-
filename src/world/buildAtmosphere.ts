@@ -178,11 +178,11 @@ export function buildAtmosphere(
   const sunLight = new THREE.DirectionalLight(0xfff5dc, 3.35);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
-  const shadowSize = isSoftwareGl ? 512 : isMobile ? 1024 : 2048;
+  const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 18;
-  sunLight.shadow.camera.far = isMobile ? 360 : 680;
-  const nearBox = isSoftwareGl ? 64 : isMobile ? 40 : 48;
+  sunLight.shadow.camera.far = isMobile ? 260 : 680;
+  const nearBox = isSoftwareGl ? 64 : isMobile ? 24 : 48;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
   sunLight.shadow.camera.top = nearBox;
@@ -250,8 +250,8 @@ export function buildAtmosphere(
         : opts.shadows === 'low'
           ? 512
           : opts.shadows === 'medium'
-            ? (isMobile ? 1024 : 1536)
-            : (isMobile ? 1024 : 2048);
+            ? (isMobile ? 512 : 1536)
+            : (isMobile ? 768 : 2048);
 
       if (sunLight.shadow.mapSize.x !== targetNearSize) {
         sunLight.shadow.mapSize.set(targetNearSize, targetNearSize);

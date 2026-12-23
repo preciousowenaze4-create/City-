@@ -15,7 +15,8 @@ export interface GarageVideoDomeHandle {
 
 /**
  * Computes seamless horizontal repeat count for wrapping a flat video around a 360°
- * inverted sphere dome without severe horizontal stretching.
+ * inverted sphere dome without severe horizontal stretching (e.g. portrait 9:16 video
+ * tiles 4× smoothly with MirroredRepeatWrapping so edges meet invisibly).
  */
 export function computeGarageVideoDomeRepeat(
   videoWidth: number,
@@ -25,12 +26,13 @@ export function computeGarageVideoDomeRepeat(
     return 4;
   }
   const aspect = videoWidth / videoHeight;
-  if (aspect < 0.75) return 4;
-  if (aspect < 1.35) return 3;
-  if (aspect < 2.2) return 2;
-  return 1;
+  if (aspect < 0.75) return 4; // Portrait clip (e.g. 9:16)
+  if (aspect < 1.35) return 3; // Square-ish clip
+  if (aspect < 2.2) return 2; // Standard 16:9 clip
+  return 1; // Already wide/equirectangular 360° clip
 }
 
+// Module-level preloaded hidden <video> singleton so downloading/decoding happens once
 let sharedVideoEl: HTMLVideoElement | null = null;
 let sharedVideoRefCount = 0;
 
@@ -46,9 +48,7 @@ function detectIsMobile(): boolean {
 }
 
 function getOrCreatePreloadedVideo(): HTMLVideoElement | null {
-  // Never stream/decode the large remote .mov video on mobile/iOS:
-  // it causes blurry 512x256 scaling, continuous GPU uploads, overheating, and Safari Jetsam reloads.
-  if (detectIsMobile() || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
   if (sharedVideoEl) return sharedVideoEl;
   const video = document.createElement('video');
   video.src = GARAGE_WALLPAPER_VIDEO_URL;
@@ -78,7 +78,9 @@ function getOrCreatePreloadedVideo(): HTMLVideoElement | null {
   }
   try {
     video.load();
-    void video.play().catch(() => {});
+    void video.play().catch(() => {
+      // Autoplay may wait for first user gesture on mobile Safari; retried in ensurePlaying()
+    });
   } catch {
     // Ignore restricted autoplay contexts
   }
@@ -86,64 +88,10 @@ function getOrCreatePreloadedVideo(): HTMLVideoElement | null {
   return video;
 }
 
-/** Kick off downloading & buffering the live wallpaper on desktop only. */
+/** Kick off downloading & buffering the live wallpaper immediately on boot. */
 export function startGarageVideoPreload(): void {
-  if (typeof document === 'undefined' || detectIsMobile()) return;
+  if (typeof document === 'undefined') return;
   getOrCreatePreloadedVideo();
-}
-
-function createCrispSkyMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    toneMapped: false,
-    uniforms: {
-      uZenith: { value: new THREE.Color('#2160c2') },
-      uMidSky: { value: new THREE.Color('#5a9ae2') },
-      uHorizon: { value: new THREE.Color('#cde3f8') },
-      uGround: { value: new THREE.Color('#2c333d') },
-      uSunDir: { value: new THREE.Vector3(0.42, 0.48, 0.76).normalize() },
-      uSunColor: { value: new THREE.Color('#fff7e8') },
-    },
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec3 vDir;
-      uniform vec3 uZenith;
-      uniform vec3 uMidSky;
-      uniform vec3 uHorizon;
-      uniform vec3 uGround;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunColor;
-
-      void main() {
-        vec3 d = normalize(vDir);
-        float h = d.y;
-        vec3 col;
-        if (h >= 0.0) {
-          float t1 = smoothstep(0.0, 0.28, h);
-          float t2 = smoothstep(0.22, 0.92, h);
-          col = mix(uHorizon, uMidSky, t1);
-          col = mix(col, uZenith, t2);
-          float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-          col += uSunColor * pow(sunDot, 16.0) * 0.28;
-          col += uSunColor * smoothstep(0.9965, 0.9996, sunDot) * 1.15;
-          // Soft horizon sheen band for natural daylight realism without haze
-          col += vec3(0.96, 0.98, 1.0) * (1.0 - smoothstep(0.0, 0.08, h)) * 0.14;
-        } else {
-          float g = smoothstep(0.0, -0.25, h);
-          col = mix(uHorizon * 0.52, uGround, g);
-        }
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
 }
 
 export function buildGarageVideoDome(): GarageVideoDomeHandle {
@@ -152,11 +100,19 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
 
   const isMobile = detectIsMobile();
   const center = SAVED_GARAGE_CONFIG.center;
-  const geo = new THREE.SphereGeometry(220, isMobile ? 24 : 32, isMobile ? 16 : 20);
+  const geo = new THREE.SphereGeometry(220, isMobile ? 20 : 28, isMobile ? 14 : 18);
 
-  // Crisp zero-overhead procedural daylight sky dome (used permanently on mobile/iOS and as desktop fallback)
-  const skyMat = createCrispSkyMaterial();
-  const domeMesh = new THREE.Mesh<THREE.SphereGeometry, THREE.Material>(geo, skyMat);
+  // Clean dark slate backdrop shown only until the first live wallpaper frame decodes
+  // (ensures outside world geometry is always hidden behind the garage).
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x16202e,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  });
+
+  const domeMesh = new THREE.Mesh(geo, mat);
   domeMesh.name = 'GarageVideoDomeMesh';
   domeMesh.position.set(center.x, 4, center.z);
   domeMesh.frustumCulled = false;
@@ -164,7 +120,6 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
   root.add(domeMesh);
 
   let videoEl: HTMLVideoElement | null = null;
-  let videoMat: THREE.MeshBasicMaterial | null = null;
   let canvas: HTMLCanvasElement | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
   let canvasTex: THREE.CanvasTexture | null = null;
@@ -173,7 +128,8 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
   let attached = false;
   let lastDrawMs = 0;
   let lastVideoTime = -1;
-  const minDrawIntervalMs = 42; // ~24 FPS desktop only
+  // Compressed upload cadence: ~10 FPS on mobile (~0.5 MB VRAM, cool & smooth) / ~20 FPS desktop
+  const minDrawIntervalMs = isMobile ? 100 : 50;
 
   const applyRepeat = () => {
     if (!canvasTex || !videoEl) return;
@@ -183,7 +139,7 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
   };
 
   const drawFrameIfNeeded = (force = false) => {
-    if (isMobile || disposed || !active || !videoEl || !canvas || !ctx || !canvasTex) return;
+    if (disposed || !active || !videoEl || !canvas || !ctx || !canvasTex) return;
     if (videoEl.readyState < 2 || videoEl.videoWidth <= 0) return;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!force) {
@@ -197,25 +153,19 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
       lastDrawMs = nowMs;
       lastVideoTime = videoEl.currentTime;
     } catch {
-      // Ignore transient frame decode races
+      // Ignore transient frame decode races on mobile Safari
     }
   };
 
   const attachTextureIfReady = () => {
-    if (isMobile || disposed || attached || !videoEl || !canvasTex) return;
+    if (disposed || attached || !videoEl || !canvasTex) return;
     if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       attached = true;
       applyRepeat();
       drawFrameIfNeeded(true);
-      videoMat = new THREE.MeshBasicMaterial({
-        map: canvasTex,
-        color: 0xffffff,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        toneMapped: false,
-      });
-      domeMesh.material = videoMat;
+      mat.map = canvasTex;
+      mat.color.setHex(0xffffff);
+      mat.needsUpdate = true;
     }
   };
 
@@ -231,14 +181,16 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
     attachTextureIfReady();
   };
 
-  if (!isMobile && typeof document !== 'undefined') {
+  if (typeof document !== 'undefined') {
     videoEl = getOrCreatePreloadedVideo();
     if (videoEl) {
       sharedVideoRefCount += 1;
+
       canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 640;
-      ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      // Compressed low-VRAM buffer on mobile (512x256 = ~0.5 MB) and crisp 960x480 on desktop
+      canvas.width = isMobile ? 512 : 960;
+      canvas.height = isMobile ? 256 : 480;
+      ctx = canvas.getContext('2d', { alpha: false });
 
       canvasTex = new THREE.CanvasTexture(canvas);
       canvasTex.colorSpace = THREE.SRGBColorSpace;
@@ -268,6 +220,7 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
           void videoEl.play().catch(() => {});
         }
       } else {
+        // Pause immediately when leaving the garage or opening workshop to free mobile battery & GPU
         try {
           videoEl.pause();
         } catch {
@@ -276,21 +229,21 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
       }
     },
     ensurePlaying: () => {
-      if (isMobile || !active || disposed || !videoEl) return;
+      if (!active || disposed || !videoEl) return;
       attachTextureIfReady();
       if (videoEl.paused) {
         void videoEl.play().catch(() => {});
       }
     },
     tick: () => {
-      if (isMobile || !active || disposed) return;
+      if (!active || disposed) return;
       if (!attached) {
         attachTextureIfReady();
       } else {
         drawFrameIfNeeded(false);
       }
     },
-    isVideoReady: () => isMobile || (attached && Boolean(videoEl && videoEl.readyState >= 2)),
+    isVideoReady: () => attached && Boolean(videoEl && videoEl.readyState >= 2),
     dispose: () => {
       disposed = true;
       if (videoEl) {
@@ -307,9 +260,7 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
         canvas = null;
       }
       geo.dispose();
-      skyMat.dispose();
-      videoMat?.dispose();
-      videoMat = null;
+      mat.dispose();
       root.clear();
       if (videoEl) {
         sharedVideoRefCount = Math.max(0, sharedVideoRefCount - 1);

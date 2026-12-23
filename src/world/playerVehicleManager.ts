@@ -644,13 +644,14 @@ export function sanitizeVehicleMaterial(
       std.envMapIntensity = 0.48;
     }
   }
-  const texAniso = Math.min(maxAnisotropy, isMobile ? 8 : 16);
-  const maxColorDim = isMobile ? 1024 : 2048;
-  const maxSecondaryDim = isMobile ? 512 : 1024;
+  const texAniso = Math.min(maxAnisotropy, isMobile ? 4 : 16);
+  const maxColorDim = isMobile ? (isBodyPaint ? 768 : 512) : 2048;
+  const maxSecondaryDim = isMobile ? 256 : 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
   if (isMobile) {
-    // Keep normalMap and aoMap so the hero car retains crisp panel seams and brake/trim depth on mobile
+    // Strip heavy auxiliary PBR maps on mobile; also drop normalMap/aoMap on non-paint interior/small parts
+    // so 80+ material cars (e.g. Civic with 102 textures) stay well inside iPhone WebGL VRAM limits.
     const stripSlots = [
       'bumpMap',
       'clearcoatMap',
@@ -661,7 +662,8 @@ export function sanitizeVehicleMaterial(
       'thicknessMap',
       'sheenColorMap',
       'sheenRoughnessMap',
-    ] as const;
+      ...(isBodyPaint || isChromeOrRim ? ([] as const) : (['normalMap', 'aoMap', 'roughnessMap', 'metalnessMap'] as const)),
+    ];
     let stripped = false;
     for (const slot of stripSlots) {
       if (rec[slot]) {

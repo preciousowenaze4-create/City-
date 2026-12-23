@@ -326,13 +326,17 @@ function sanitizeAndCollectMaterial(
       : 1024
     : isSoftwareGl
       ? 256
-      : isIOS || isMobile
-        ? 512
-        : 1024;
+      : isIOS
+        ? 384
+        : isMobile
+          ? 512
+          : 1024;
   const maxDataDim = isHeroGarage
     ? isSoftwareGl
       ? 256
-      : 512
+      : isIOS || isMobile
+        ? 256
+        : 512
     : isSoftwareGl
       ? 128
       : isIOS || isMobile
@@ -346,8 +350,8 @@ function sanitizeAndCollectMaterial(
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
       tex.anisotropy = isHeroGarage
-        ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : 16)
-        : Math.min(maxAnisotropy, isSoftwareGl ? 1 : 8);
+        ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : isIOS || isMobile ? 4 : 8)
+        : Math.min(maxAnisotropy, isSoftwareGl ? 1 : isIOS || isMobile ? 4 : 8);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       if (tex.image) {

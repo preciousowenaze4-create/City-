@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 7;
+const SETTINGS_SCHEMA_VERSION = 8;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -223,7 +223,7 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
       frameRate: 60,
       shadows: 'medium',
       shadowDistance: 65,
-      antiAliasing: true,
+      antiAliasing: false,
       ambientOcclusion: false,
       bloom: false,
       motionBlur: false,
@@ -353,7 +353,7 @@ export function getGameSettings(): GameSettings {
         }
         merged.graphics.shadowDistance = Math.min(Math.max(merged.graphics.shadowDistance, 60), 75);
         merged.graphics.ambientOcclusion = false;
-        merged.graphics.antiAliasing = true;
+        merged.graphics.antiAliasing = false;
         merged.other.pedestrianDensity = Math.min(merged.other.pedestrianDensity, 30);
         merged.other.trafficCarDensity = Math.min(merged.other.trafficCarDensity, 50);
       } else if (prevVersion < 4) {

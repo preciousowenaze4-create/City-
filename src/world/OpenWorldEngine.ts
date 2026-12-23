@@ -447,23 +447,28 @@ export class OpenWorldEngine {
     // Start buffering the live wallpaper immediately on frame 0 so it is playing before loading finishes
     startGarageVideoPreload();
 
-    this.isSoftwareGl = (() => {
-      const probe = document.createElement('canvas').getContext('webgl2');
-      if (!probe) return true;
-      const ext = probe.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-      const gpu = String(probe.getParameter(param));
-      probe.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
+    this.isSoftwareGl =
+      this.isMobile || this.isIOS
+        ? false
+        : (() => {
+            const probe = document.createElement('canvas').getContext('webgl2');
+            if (!probe) return true;
+            const ext = probe.getExtension('WEBGL_debug_renderer_info');
+            const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+            const gpu = String(probe.getParameter(param));
+            probe.getExtension('WEBGL_lose_context')?.loseContext();
+            return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+          })();
 
     if (!this.isSoftwareGl && !this.isMobile) {
       installCascadeShadowChunk(2);
     }
 
+    // Keep hardware MSAA off on iOS/mobile so Safari never drops the WebGL context from 4x framebuffer RAM;
+    // deliver sharpness via safe crisp Retina DPR instead (1.35x garage / 1.25x open world).
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: !this.isSoftwareGl && !this.isMobile && !this.isIOS,
+      powerPreference: this.isMobile || this.isIOS ? 'default' : 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -484,7 +489,7 @@ export class OpenWorldEngine {
 
     const maxAnisotropy = Math.min(
       this.renderer.capabilities.getMaxAnisotropy(),
-      8,
+      this.isMobile || this.isIOS ? 4 : 8,
     );
     this.maxAnisotropy = maxAnisotropy;
 
@@ -571,17 +576,21 @@ export class OpenWorldEngine {
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxAaDpr = this.garageLocked
-      ? 2.0
+    const maxDpr = this.garageLocked
+      ? this.isMobile || this.isIOS
+        ? 1.35
+        : 2.0
       : this.isMobile || this.isIOS
-        ? 1.5
+        ? 1.25
         : 1.75;
-    const baseDpr = this.currentSettings.graphics.antiAliasing
-      ? Math.min(dpr, maxAaDpr)
-      : Math.min(dpr, this.isMobile || this.isIOS ? 1.25 : 1.0);
+    const baseDpr =
+      this.isMobile || this.isIOS
+        ? Math.min(dpr, maxDpr)
+        : this.currentSettings.graphics.antiAliasing
+          ? Math.min(dpr, maxDpr)
+          : Math.min(dpr, 1.0);
     const resScale = Math.max(0.5, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    const minFloor = this.currentSettings.graphics.antiAliasing ? 1.0 : 0.85;
-    return Math.max(minFloor, baseDpr * resScale);
+    return Math.max(1.0, baseDpr * resScale);
   }
 
   private shadowFrameCount = 0;
@@ -4573,7 +4582,7 @@ export class OpenWorldEngine {
         this.isSoftwareGl,
         this.maxAnisotropy,
       );
-      this.cities.root.visible = !this.openWorldState;
+      this.cities.root.visible = !this.garageLocked && !this.openWorldState;
       this.scene.add(this.cities.root);
 
       // 2. Keep openWorldState deferred (null) until the player picks a city from START -> Single Player
@@ -4856,6 +4865,8 @@ export class OpenWorldEngine {
     }
     this.isContextLost = false;
     this.listeners.onContextLost(false);
+    // Drop non-active showroom cars to free GPU memory on recovery
+    this.pruneShowroomCache(this.showroomCurrentUrl, true);
     this.renderer.shadowMap.needsUpdate = true;
     this.syncViewportDimensions(this.garageLocked);
     this.syncAtmosphereImmediate(0.016);
