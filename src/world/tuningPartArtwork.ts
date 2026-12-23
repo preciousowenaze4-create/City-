@@ -475,6 +475,5 @@ export function getExactTuningPartArtworkUrl(artKey: string): string {
   return '';
 }
 
-if (typeof window !== 'undefined') {
-  void preloadAllTuningPartArtwork();
-}
+// Lazy-loaded on demand via getTuningPartArtworkUrl() / PerformanceTuningOverlay mount
+// so mobile/iPhone boot stays fast, cool, and low-memory.

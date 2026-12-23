@@ -100,42 +100,67 @@ export function sampleGarageArrivalPath(u: number): GarageArrivalSample {
 }
 
 function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#2d3138';
+    // Clean, smooth real-world dark tarmac base (no harsh 2x2 noise speckles that shimmer like TV static)
+    ctx.fillStyle = '#363b43';
     ctx.fillRect(0, 0, size, size);
 
+    // Subtle soft tonal variation patches
     let seed = 1337;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 0xffffffff;
     };
-    for (let i = 0; i < 4200; i++) {
+    for (let i = 0; i < 160; i++) {
+      const cx = rand() * size;
+      const cy = rand() * size;
+      const r = 18 + rand() * 44;
+      const shade = 48 + Math.floor(rand() * 14);
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      grad.addColorStop(0, `rgba(${shade},${shade + 2},${shade + 5},0.16)`);
+      grad.addColorStop(1, 'rgba(54,59,67,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+
+    // Fine, ultra-low-contrast mineral micro-texture so surfaces feel tactile without shimmering
+    for (let i = 0; i < 2400; i++) {
       const px = Math.floor(rand() * size);
       const py = Math.floor(rand() * size);
-      const shade = 34 + Math.floor(rand() * 34);
-      ctx.fillStyle = `rgb(${shade},${shade + 1},${shade + 3})`;
+      const shade = 46 + Math.floor(rand() * 20);
+      ctx.fillStyle = `rgba(${shade},${shade + 1},${shade + 3},0.18)`;
       ctx.fillRect(px, py, 2, 2);
     }
-    // Subtle dark rubber tire wear tracks
-    ctx.fillStyle = 'rgba(14,16,20,0.22)';
-    ctx.fillRect(48, 0, 32, size);
-    ctx.fillRect(size - 80, 0, 32, size);
-    // Faint edge wear dust
-    ctx.fillStyle = 'rgba(92,98,108,0.12)';
-    ctx.fillRect(0, 0, 14, size);
-    ctx.fillRect(size - 14, 0, 14, size);
+
+    // Subtle architectural concrete/asphalt control seams for clear spatial depth & crisp perspective
+    ctx.strokeStyle = 'rgba(26,30,36,0.28)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, size * 0.5);
+    ctx.lineTo(size, size * 0.5);
+    ctx.moveTo(size * 0.5, 0);
+    ctx.lineTo(size * 0.5, size);
+    ctx.stroke();
+
+    // Soft tire polish sheen lanes
+    ctx.fillStyle = 'rgba(20,23,28,0.12)';
+    ctx.fillRect(88, 0, 62, size);
+    ctx.fillRect(size - 150, 0, 62, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(36, 36);
-  tex.anisotropy = Math.min(maxAnisotropy, 4);
+  tex.repeat.set(20, 20);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = Math.min(maxAnisotropy, 8);
   return tex;
 }
 

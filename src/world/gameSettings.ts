@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 6;
+const SETTINGS_SCHEMA_VERSION = 7;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -216,14 +216,14 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
     graphics: {
       ...base.graphics,
       quality: 'medium',
-      resolution: 75,
-      renderDistance: 650,
-      propsDistance: 110,
-      carDetailsDistance: 80,
+      resolution: 100,
+      renderDistance: 850,
+      propsDistance: 130,
+      carDetailsDistance: 100,
       frameRate: 60,
-      shadows: 'low',
-      shadowDistance: 55,
-      antiAliasing: false,
+      shadows: 'medium',
+      shadowDistance: 65,
+      antiAliasing: true,
       ambientOcclusion: false,
       bloom: false,
       motionBlur: false,
@@ -344,14 +344,16 @@ export function getGameSettings(): GameSettings {
       }
       if (onMobile) {
         merged.graphics.quality = 'medium';
-        merged.graphics.resolution = Math.min(merged.graphics.resolution, 75);
-        merged.graphics.renderDistance = Math.min(merged.graphics.renderDistance, 700);
-        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 120);
-        merged.graphics.carDetailsDistance = Math.min(merged.graphics.carDetailsDistance, 90);
-        merged.graphics.shadows = 'low';
-        merged.graphics.shadowDistance = Math.min(merged.graphics.shadowDistance, 60);
+        merged.graphics.resolution = 100;
+        merged.graphics.renderDistance = Math.min(Math.max(merged.graphics.renderDistance, 750), 950);
+        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 140);
+        merged.graphics.carDetailsDistance = Math.min(merged.graphics.carDetailsDistance, 110);
+        if (merged.graphics.shadows === 'low') {
+          merged.graphics.shadows = 'medium';
+        }
+        merged.graphics.shadowDistance = Math.min(Math.max(merged.graphics.shadowDistance, 60), 75);
         merged.graphics.ambientOcclusion = false;
-        merged.graphics.antiAliasing = false;
+        merged.graphics.antiAliasing = true;
         merged.other.pedestrianDensity = Math.min(merged.other.pedestrianDensity, 30);
         merged.other.trafficCarDensity = Math.min(merged.other.trafficCarDensity, 50);
       } else if (prevVersion < 4) {
@@ -512,8 +514,12 @@ export function applyGraphicsQualityPreset(
 }
 
 let uiAudioCtx: AudioContext | null = null;
+let lastUiClickAtMs = 0;
 export function playUiClickSound(): void {
   if (typeof window === 'undefined') return;
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (nowMs - lastUiClickAtMs < 48) return;
+  lastUiClickAtMs = nowMs;
   const s = getGameSettings();
   const vol = (s.other.soundVolume / 100) * (s.other.uiVolume / 100);
   if (vol <= 0.01) return;
@@ -522,24 +528,26 @@ export function playUiClickSound(): void {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    if (!uiAudioCtx) {
-      uiAudioCtx = new AudioCtx({ latencyHint: 'interactive' });
+    if (!uiAudioCtx || uiAudioCtx.state === 'closed') {
+      uiAudioCtx = new AudioCtx({ latencyHint: 'playback' });
     }
     if (uiAudioCtx.state === 'suspended') {
       void uiAudioCtx.resume().catch(() => {});
+      return;
     }
+    if (uiAudioCtx.state !== 'running') return;
     const now = uiAudioCtx.currentTime;
     const osc = uiAudioCtx.createOscillator();
     const gain = uiAudioCtx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(480, now + 0.032);
-    gain.gain.setValueAtTime(0.08 * vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.03);
+    gain.gain.setValueAtTime(0.065 * vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.034);
     osc.connect(gain);
     gain.connect(uiAudioCtx.destination);
     osc.start(now);
-    osc.stop(now + 0.04);
+    osc.stop(now + 0.038);
   } catch {
     // Ignore audio errors
   }

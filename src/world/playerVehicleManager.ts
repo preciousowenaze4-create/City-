@@ -645,8 +645,8 @@ export function sanitizeVehicleMaterial(
     }
   }
   const texAniso = Math.min(maxAnisotropy, isMobile ? 8 : 16);
-  const maxColorDim = isMobile ? 1536 : 2048;
-  const maxSecondaryDim = 1024;
+  const maxColorDim = isMobile ? 1024 : 2048;
+  const maxSecondaryDim = isMobile ? 512 : 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
   if (isMobile) {

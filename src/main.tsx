@@ -8,7 +8,7 @@ import { registerSW } from 'virtual:pwa-register';
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   try {
     registerSW({
-      immediate: true,
+      immediate: false,
       onRegisterError() {
         // Ignore SW registration failures in restricted embedded previews
       },

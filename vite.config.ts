@@ -100,9 +100,9 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
         includeAssets: [
@@ -159,8 +159,8 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
+          clientsClaim: false,
+          skipWaiting: false,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
@@ -168,19 +168,6 @@ export default defineConfig(({ mode }) => {
             '**/*.{js,css,html,ico,svg,woff,woff2}',
             'pwa-*.png',
             'apple-touch-icon.png',
-            'draco/*',
-            'models/districts/cpm_garage_v2.glb',
-            'models/vehicles/bmw_m2_cs.glb',
-            'models/vehicles/honda_civic_type_r.glb',
-            'models/vehicles/dodge_challenger_srt_demon.glb',
-            'models/vehicles/*.jpg',
-            'models/avatars/*.jpg',
-            'models/avatars/driver_m1.glb',
-            'audio/vehicles/bmw_m2_cs/*.wav',
-            'audio/vehicles/honda_civic_type_r/*.wav',
-            'audio/vehicles/dodge_challenger_srt_demon/*.wav',
-            'assets/aistudio/IMG_6001_062a0fc4.jpeg',
-            'assets/previews/*.jpg',
           ],
           runtimeCaching: [
             {

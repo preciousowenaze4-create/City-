@@ -462,12 +462,12 @@ export class OpenWorldEngine {
     }
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobile && !this.isIOS,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type =
@@ -484,7 +484,7 @@ export class OpenWorldEngine {
 
     const maxAnisotropy = Math.min(
       this.renderer.capabilities.getMaxAnisotropy(),
-      this.isMobile || this.isIOS ? 4 : 8,
+      8,
     );
     this.maxAnisotropy = maxAnisotropy;
 
@@ -494,7 +494,7 @@ export class OpenWorldEngine {
     const envScene = new RoomEnvironment();
     this.envRT = pmremGenerator.fromScene(envScene, 0.015);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.58;
+    this.scene.environmentIntensity = 0.68;
     envScene.dispose();
     pmremGenerator.dispose();
 
@@ -572,17 +572,16 @@ export class OpenWorldEngine {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxAaDpr = this.garageLocked
-      ? this.isMobile || this.isIOS
-        ? 1.0
-        : 2.0
+      ? 2.0
       : this.isMobile || this.isIOS
-        ? 1.0
+        ? 1.5
         : 1.75;
     const baseDpr = this.currentSettings.graphics.antiAliasing
       ? Math.min(dpr, maxAaDpr)
-      : Math.min(dpr, 1.0);
+      : Math.min(dpr, this.isMobile || this.isIOS ? 1.25 : 1.0);
     const resScale = Math.max(0.5, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    return Math.max(0.85, baseDpr * resScale);
+    const minFloor = this.currentSettings.graphics.antiAliasing ? 1.0 : 0.85;
+    return Math.max(minFloor, baseDpr * resScale);
   }
 
   private shadowFrameCount = 0;
@@ -1681,8 +1680,8 @@ export class OpenWorldEngine {
       this.upgradeBayKeyLight.castShadow =
         !this.isSoftwareGl && this.currentSettings.graphics.shadows !== 'off';
 
-      this.renderer.toneMappingExposure = 0.92;
-      this.scene.environmentIntensity = 0.52;
+      this.renderer.toneMappingExposure = 0.98;
+      this.scene.environmentIntensity = 0.6;
     } else {
       if (this.upgradeBayLight) {
         this.upgradeBayLight.intensity = 0;
@@ -1691,8 +1690,8 @@ export class OpenWorldEngine {
         this.upgradeBayKeyLight.intensity = 0;
         this.upgradeBayKeyLight.castShadow = false;
       }
-      this.renderer.toneMappingExposure = 0.98;
-      this.scene.environmentIntensity = 0.58;
+      this.renderer.toneMappingExposure = 1.06;
+      this.scene.environmentIntensity = 0.68;
     }
   }
 
@@ -2244,7 +2243,9 @@ export class OpenWorldEngine {
   private ensureWorkshopSceneLoaded(): void {
     if (this.workshopScene && this.workshopGroup) return;
 
-    if (!this.workshopEnvRT && !this.isContextLost) {
+    // Reuse the already-compiled garage PMREM environment map on mobile/iOS to eliminate blinks,
+    // shader recompile stalls, and memory spikes when opening the Exterior Workshop.
+    if (!this.isMobile && !this.isIOS && !this.workshopEnvRT && !this.isContextLost) {
       try {
         this.workshopEnvRT = this.buildWorkshopStudioEnvTexture();
       } catch {
@@ -2255,7 +2256,7 @@ export class OpenWorldEngine {
     const wScene = new THREE.Scene();
     wScene.background = new THREE.Color(0x4a5360);
     wScene.environment = this.workshopEnvRT?.texture ?? this.scene.environment ?? null;
-    wScene.environmentIntensity = 0.65;
+    wScene.environmentIntensity = 0.72;
 
     const floorY = 0.01;
     this.workshopFloorY = floorY;
@@ -3313,6 +3314,10 @@ export class OpenWorldEngine {
     }
     entry.wrapper.updateMatrixWorld(true);
     entry.updateSkeletons();
+    // On mobile/iOS, free the previous car immediately after the swap so repeated car switches never overheat or reload Safari
+    if (this.isMobile || this.isIOS) {
+      this.pruneShowroomCache(entry.modelUrl, true);
+    }
     this.updateGarageShadowMode(true);
   }
 
@@ -3395,7 +3400,7 @@ export class OpenWorldEngine {
       }
       this.lastShowroomPoseSig = '';
       this.mountCachedShowroomRig(entry, previewSpec);
-      if (!this.isSoftwareGl && !this.isContextLost) {
+      if (!this.isSoftwareGl && !this.isContextLost && !this.isMobile && !this.isIOS) {
         const activeScene =
           this.inExteriorWorkshop && this.workshopScene ? this.workshopScene : this.scene;
         void this.renderer.compileAsync(entry.wrapper, this.camera, activeScene).catch(() => {});
@@ -3855,7 +3860,7 @@ export class OpenWorldEngine {
         updateSkeletons: updateShowroomSkeletons,
       };
 
-      const maxCached = 3;
+      const maxCached = this.isMobile || this.isIOS ? 1 : 2;
       while (this.showroomRigCache.size >= maxCached) {
         let removed = false;
         for (const oldKey of this.showroomRigCache.keys()) {
@@ -3864,6 +3869,8 @@ export class OpenWorldEngine {
           if (oldEntry && this.showroomGroup !== oldEntry.wrapper) {
             this.disposeCachedShowroomRig(oldEntry);
             this.showroomRigCache.delete(oldKey);
+            // Actually free the underlying GLTF geometry & textures so car switching never piles up RAM on iPhone
+            evictVehicleGltfCache(oldKey, true);
             removed = true;
             break;
           }
@@ -5494,7 +5501,7 @@ export class OpenWorldEngine {
         this.carUpgradePhase === 'idle' &&
         !this.inExteriorWorkshop &&
         !this.isUserInteracting;
-      const targetFps = isIdleGarageMobile ? Math.min(baseTargetFps, 30) : baseTargetFps;
+      const targetFps = isIdleGarageMobile ? Math.min(baseTargetFps, 45) : baseTargetFps;
       const minIntervalMs = targetFps >= 120 ? 0 : 1000 / targetFps;
 
       if (
