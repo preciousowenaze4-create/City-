@@ -526,10 +526,17 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     };
   }, [settings.interface.steerMode, onTouchChange]);
 
-  // 60fps Loop: Smooth spring return for steering wheel + Live Tachometer needle & speed
+  // Smooth Loop: spring return for steering wheel + throttled dirty-checked Tachometer/Speedometer DOM updates
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
+    let lastHudWriteMs = 0;
+    let lastWheelStr = '';
+    let lastNeedleStr = '';
+    let lastSpeedStr = '';
+    let lastGearStr = '';
+    let lastCenterGearStr = '';
+    let lastBlurStr = '';
 
     const step = (now: number) => {
       const dt = Math.min((now - lastTs) / 1000, 0.05);
@@ -549,47 +556,72 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         onTouchChange({ steer: steerValueRef.current });
       }
 
-      // Visual steering wheel rotation (matches full ±165° CPM lock-to-lock)
+      // Visual steering wheel rotation (only write style when angle changes)
       const keyDelta =
         (keySteerRef.current.right ? 1 : 0) - (keySteerRef.current.left ? 1 : 0);
       const visualSteer = Math.max(-1, Math.min(1, steerValueRef.current + keyDelta * 0.75));
       if (wheelInnerRef.current) {
-        wheelInnerRef.current.style.transform = `rotate(${(visualSteer * MAX_STEER_WHEEL_DEG).toFixed(1)}deg)`;
+        const degStr = (visualSteer * MAX_STEER_WHEEL_DEG).toFixed(1);
+        if (degStr !== lastWheelStr) {
+          lastWheelStr = degStr;
+          wheelInnerRef.current.style.transform = `rotate(${degStr}deg)`;
+        }
       }
 
-      // Update Analog Tachometer needle & Digital Speedometer display
+      // Throttle telemetry DOM mutations (~30 Hz moving / ~8 Hz stopped) and skip unchanged strings
       const telemetry = engineRef.current?.getDriveTelemetry();
       if (telemetry) {
-        const rpmNorm = Math.max(0, Math.min(1, telemetry.rpm / 9000));
-        const angleDeg = TACH_START_DEG + rpmNorm * (TACH_END_DEG - TACH_START_DEG);
-        if (needleRef.current) {
-          needleRef.current.setAttribute(
-            'transform',
-            `rotate(${angleDeg.toFixed(1)} ${TACH_CX} ${TACH_CY})`,
-          );
-        }
-        if (speedTextRef.current) {
-          const rawKmh = telemetry.speedKmh;
-          const spd = Math.round(
-            speedUnitRef.current === 'mph' ? rawKmh * 0.621371 : rawKmh,
-          );
-          speedTextRef.current.textContent = String(spd).padStart(3, '0');
-        }
-        if (gearTextRef.current) {
-          const shortGear = telemetry.gearLabel.startsWith('D')
-            ? telemetry.gearLabel.slice(1)
-            : telemetry.gearLabel;
-          gearTextRef.current.textContent = shortGear;
-        }
-        if (centerGearBadgeRef.current) {
-          centerGearBadgeRef.current.textContent = centerGearTextRef.current;
-        }
-        if (motionBlurOverlayRef.current) {
-          const mbOpacity =
-            motionBlurEnabledRef.current && telemetry.speedKmh > 55
-              ? Math.min(0.68, (telemetry.speedKmh - 55) / 145)
-              : 0;
-          motionBlurOverlayRef.current.style.opacity = mbOpacity > 0.02 ? mbOpacity.toFixed(2) : '0';
+        const isMoving = telemetry.speedKmh > 0.5 || telemetry.rpm > 1100;
+        const minInterval = isMoving ? 33 : 120;
+        if (now - lastHudWriteMs >= minInterval) {
+          lastHudWriteMs = now;
+          const rpmNorm = Math.max(0, Math.min(1, telemetry.rpm / 9000));
+          const angleStr = (TACH_START_DEG + rpmNorm * (TACH_END_DEG - TACH_START_DEG)).toFixed(1);
+          if (needleRef.current && angleStr !== lastNeedleStr) {
+            lastNeedleStr = angleStr;
+            needleRef.current.setAttribute(
+              'transform',
+              `rotate(${angleStr} ${TACH_CX} ${TACH_CY})`,
+            );
+          }
+          if (speedTextRef.current) {
+            const rawKmh = telemetry.speedKmh;
+            const spd = Math.round(
+              speedUnitRef.current === 'mph' ? rawKmh * 0.621371 : rawKmh,
+            );
+            const spdStr = String(spd).padStart(3, '0');
+            if (spdStr !== lastSpeedStr) {
+              lastSpeedStr = spdStr;
+              speedTextRef.current.textContent = spdStr;
+            }
+          }
+          if (gearTextRef.current) {
+            const shortGear = telemetry.gearLabel.startsWith('D')
+              ? telemetry.gearLabel.slice(1)
+              : telemetry.gearLabel;
+            if (shortGear !== lastGearStr) {
+              lastGearStr = shortGear;
+              gearTextRef.current.textContent = shortGear;
+            }
+          }
+          if (centerGearBadgeRef.current) {
+            const cg = centerGearTextRef.current;
+            if (cg !== lastCenterGearStr) {
+              lastCenterGearStr = cg;
+              centerGearBadgeRef.current.textContent = cg;
+            }
+          }
+          if (motionBlurOverlayRef.current) {
+            const mbOpacity =
+              motionBlurEnabledRef.current && telemetry.speedKmh > 55
+                ? Math.min(0.68, (telemetry.speedKmh - 55) / 145)
+                : 0;
+            const mbStr = mbOpacity > 0.02 ? mbOpacity.toFixed(2) : '0';
+            if (mbStr !== lastBlurStr) {
+              lastBlurStr = mbStr;
+              motionBlurOverlayRef.current.style.opacity = mbStr;
+            }
+          }
         }
       }
 

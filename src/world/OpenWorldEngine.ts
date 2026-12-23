@@ -16,7 +16,6 @@ import {
 } from './buildGarageSurroundings';
 import {
   buildGarageVideoDome,
-  startGarageVideoPreload,
   type GarageVideoDomeHandle,
 } from './garageVideoDome';
 import { GarageAiDriver } from './garageDriverBrain';
@@ -446,8 +445,6 @@ export class OpenWorldEngine {
   constructor(container: HTMLElement, listeners: OpenWorldListeners) {
     this.container = container;
     this.listeners = listeners;
-    // Start buffering the live wallpaper immediately on frame 0 so it is playing before loading finishes
-    startGarageVideoPreload();
 
     this.isSoftwareGl =
       this.isMobile || this.isIOS
@@ -501,7 +498,7 @@ export class OpenWorldEngine {
     const envScene = new RoomEnvironment();
     this.envRT = pmremGenerator.fromScene(envScene, 0.015);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.68;
+    this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
     envScene.dispose();
     pmremGenerator.dispose();
 
@@ -543,11 +540,16 @@ export class OpenWorldEngine {
 
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
-    this.roads = buildRoadAndTerrain(this.textures, this.isSoftwareGl, this.maxAnisotropy);
+    this.roads = buildRoadAndTerrain(
+      this.textures,
+      this.isSoftwareGl,
+      this.maxAnisotropy,
+      this.isMobile || this.isIOS,
+    );
     this.roads.root.visible = false;
     this.scene.add(this.roads.root);
 
-    this.garageVideoDome = buildGarageVideoDome();
+    this.garageVideoDome = buildGarageVideoDome({ deferPreload: true });
     this.scene.add(this.garageVideoDome.root);
 
     this.garageSurroundings = buildGarageSurroundings(
@@ -572,7 +574,6 @@ export class OpenWorldEngine {
     }
     this.emitStats(true);
     void this.initAsyncAssets();
-    this.startLoop();
   }
 
   private getTargetPixelRatio(): number {
@@ -602,7 +603,9 @@ export class OpenWorldEngine {
     if (this.isSoftwareGl || this.currentSettings.graphics.shadows === 'off') {
       return;
     }
+    const isMobileLike = this.isMobile || this.isIOS;
     const isMovingInGarage =
+      !isMobileLike &&
       !this.inExteriorWorkshop &&
       this.garageLocked &&
       (Boolean(this.showroomArrival?.active) ||
@@ -613,11 +616,11 @@ export class OpenWorldEngine {
     const shouldUpdate = !this.garageLocked || isMovingInGarage;
     if (shouldUpdate) {
       this.shadowFrameCount++;
-      const cadence = this.isMobile || this.isIOS ? 14 : 3;
+      const cadence = isMobileLike ? 18 : 3;
       if (this.shadowFrameCount % cadence === 0 || dirty) {
         this.renderer.shadowMap.needsUpdate = true;
       }
-    } else if (dirty) {
+    } else if (dirty && !isMobileLike) {
       this.renderer.shadowMap.needsUpdate = true;
     }
   }
@@ -3025,24 +3028,9 @@ export class OpenWorldEngine {
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
 
     // 1. Calmly open middle bay door (Door2) FIRST while engine is off inside
+    // Car pose and camera are already set on stage entry in maybeBeginShowroomArrival().
     if (this.garageArrivalStage === 'opening_door') {
       this.garageArrivalStageTimer += dt;
-      arr.setWorldPose(
-        GARAGE_LEFT_BAY_START.x,
-        GARAGE_LEFT_BAY_START.z,
-        Math.PI,
-        0,
-        0,
-        0,
-        false,
-        undefined,
-        false,
-      );
-      if (!this.isUserInteracting) {
-        this.camera.position.set(GARAGE_LEFT_BAY_START.x + 1.4, bay.y + 2.75, 172.8);
-        this.controls.target.set(GARAGE_LEFT_BAY_START.x, bay.y + 1.45, 191.0);
-        this.controls.update();
-      }
       const isOpen = this.customDistricts?.isMiddleGarageDoorOpen() ?? false;
       if (isOpen || this.garageArrivalStageTimer >= 6.0) {
         this.garageArrivalStage = 'starting_engine';
@@ -3132,8 +3120,8 @@ export class OpenWorldEngine {
       });
     }
 
-    // Substep bicycle physics & solid pillar/iron collisions so the AI car drives at true real-time speed on all devices
-    let rem = Math.min(0.45, Math.max(0.008, dt));
+    // Substep bicycle physics & solid pillar/iron collisions (clamped to max 3 substeps to prevent lag spiral-of-death)
+    let rem = Math.min(0.12, Math.max(0.008, dt));
     let anyHit = false;
     let maxHitSev = 0;
     let aiStep = this.garageAiDriver.step(Math.min(0.04, rem));
@@ -3495,8 +3483,8 @@ export class OpenWorldEngine {
       }
       model.scale.setScalar(showroomScale);
       wrapper.updateMatrixWorld(true);
-      updateShowroomSkeletons();
-      box.setFromObject(model);
+      box.min.multiplyScalar(showroomScale);
+      box.max.multiplyScalar(showroomScale);
 
       // Center model bottom-center at wrapper/chassisGroup local (0, 0, 0) so steering/yaw rotation pivots cleanly
       const center = box.getCenter(new THREE.Vector3());
@@ -3615,16 +3603,18 @@ export class OpenWorldEngine {
       };
       let showroomDriverElapsed = 0;
 
-      // Crisp showroom overhead & fill lights mounted on camera-facing (-X local) side of wrapper
-      const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
-      showroomSpot.position.set(-2.2, 5.8, -0.4);
-      showroomSpot.target.position.set(0, 0.7, 0);
-      wrapper.add(showroomSpot);
-      wrapper.add(showroomSpot.target);
+      // Crisp showroom overhead & fill lights on desktop; mobile relies on boosted RoomEnvironment + hemi/sun lights
+      if (!this.isMobile && !this.isIOS && !this.isSoftwareGl) {
+        const showroomSpot = new THREE.SpotLight(0xfff8ee, 5.2, 32, Math.PI * 0.34, 0.45, 1.15);
+        showroomSpot.position.set(-2.2, 5.8, -0.4);
+        showroomSpot.target.position.set(0, 0.7, 0);
+        wrapper.add(showroomSpot);
+        wrapper.add(showroomSpot.target);
 
-      const showroomFill = new THREE.PointLight(0xbad7ff, 2.5, 22);
-      showroomFill.position.set(-3.6, 2.3, -1.6);
-      wrapper.add(showroomFill);
+        const showroomFill = new THREE.PointLight(0xbad7ff, 2.5, 22);
+        showroomFill.position.set(-3.6, 2.3, -1.6);
+        wrapper.add(showroomFill);
+      }
 
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
       const arrivalStart = sampleGarageArrivalPath(0);
@@ -4562,7 +4552,7 @@ export class OpenWorldEngine {
         }
       };
 
-      // Ticker to guarantee smooth numeric progress 1 -> 94% without freezing
+      // Ticker to guarantee smooth numeric progress 1 -> 94% without spamming React re-renders during GLB decode
       progressTimer = window.setInterval(() => {
         if (this.disposed || this.isLoaded) {
           if (progressTimer !== null) {
@@ -4572,10 +4562,10 @@ export class OpenWorldEngine {
           return;
         }
         if (this.loadProgress < 94) {
-          this.loadProgress += Math.max(1, Math.round((94 - this.loadProgress) * 0.08));
+          this.loadProgress += Math.max(2, Math.round((94 - this.loadProgress) * 0.16));
           this.emitStats(true);
         }
-      }, 100);
+      }, 350);
 
       // 1. Stream lightweight cpm_garage building (no cities loaded during Garage boot!)
       this.customDistricts = streamCustomDistricts({
@@ -4678,6 +4668,10 @@ export class OpenWorldEngine {
       this.connectionPaused = false;
       this.loadProgress = 100;
       this.isLoaded = true;
+      // Start loading the live garage wallpaper video AFTER initial boot finishes so GLB decode never stalls
+      if (this.garageLocked && !this.inExteriorWorkshop) {
+        this.garageVideoDome.startPreload();
+      }
       this.updateGarageShadowMode(true);
       this.emitStats(true);
       this.scheduleBackgroundPrewarm();
@@ -5148,7 +5142,13 @@ export class OpenWorldEngine {
           : this.controls.target.z;
 
     if (!this.inExteriorWorkshop && mode === 'garage') {
-      this.garageVideoDome.tick(elapsed);
+      const pauseVideoUploads =
+        Boolean(this.showroomArrival?.active) ||
+        this.garageArrivalStage === 'opening_door' ||
+        this.garageArrivalStage === 'closing_door' ||
+        this.carUpgradePhase === 'driving_in' ||
+        this.carUpgradePhase === 'closing_door';
+      this.garageVideoDome.tick(elapsed, pauseVideoUploads);
     }
 
     if (!this.inExteriorWorkshop && mode === 'garage' && this.carUpgradePhase !== 'idle') {
@@ -5191,13 +5191,22 @@ export class OpenWorldEngine {
         this.showroomRefreshPose?.();
       }
       if (this.showroomDriverTick) {
-        const liveSteer =
-          this.showroomArrival?.active || this.carUpgradePhase === 'driving_in'
-            ? this.showroomLastSteerRad
-            : this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door'
-              ? this.showroomSteerPreviewCurrent
-              : 0;
-        this.showroomDriverTick(liveSteer, elapsed, dt);
+        const isGarageDriverActive =
+          Boolean(this.showroomArrival?.active) ||
+          this.carUpgradePhase !== 'idle' ||
+          this.showroomRevHeld ||
+          this.showroomEquipRevRemaining > 0 ||
+          Math.abs(this.showroomSteerPreviewCurrent) > 0.001 ||
+          (!this.isMobile && !this.isIOS);
+        if (isGarageDriverActive) {
+          const liveSteer =
+            this.showroomArrival?.active || this.carUpgradePhase === 'driving_in'
+              ? this.showroomLastSteerRad
+              : this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door'
+                ? this.showroomSteerPreviewCurrent
+                : 0;
+          this.showroomDriverTick(liveSteer, elapsed, dt);
+        }
       }
     }
 
@@ -5539,14 +5548,21 @@ export class OpenWorldEngine {
 
       const nowMs = performance.now();
       const baseTargetFps = this.currentSettings.graphics.frameRate || 60;
+      const isMobileGarage = (this.isMobile || this.isIOS) && this.garageLocked && !this.inExteriorWorkshop;
       const isIdleGarageMobile =
-        (this.isMobile || this.isIOS) &&
-        this.garageLocked &&
+        isMobileGarage &&
         !this.showroomArrival?.active &&
         this.carUpgradePhase === 'idle' &&
-        !this.inExteriorWorkshop &&
         !this.isUserInteracting;
-      const targetFps = isIdleGarageMobile ? Math.min(baseTargetFps, 45) : baseTargetFps;
+      const isDoorOrArrivalMobile =
+        isMobileGarage &&
+        (Boolean(this.showroomArrival?.active) || this.carUpgradePhase !== 'idle') &&
+        !this.isUserInteracting;
+      const targetFps = isIdleGarageMobile
+        ? Math.min(baseTargetFps, 30)
+        : isDoorOrArrivalMobile
+          ? Math.min(baseTargetFps, 45)
+          : baseTargetFps;
       const minIntervalMs = targetFps >= 120 ? 0 : 1000 / targetFps;
 
       if (

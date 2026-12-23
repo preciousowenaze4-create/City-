@@ -99,8 +99,8 @@ export function sampleGarageArrivalPath(u: number): GarageArrivalSample {
   };
 }
 
-function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 512;
+function makeAsphaltRoadTexture(maxAnisotropy: number, isMobile: boolean): THREE.CanvasTexture {
+  const size = isMobile ? 256 : 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -116,10 +116,12 @@ function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 0xffffffff;
     };
-    for (let i = 0; i < 160; i++) {
+    const patchCount = isMobile ? 28 : 96;
+    const scale = size / 512;
+    for (let i = 0; i < patchCount; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 18 + rand() * 44;
+      const r = (18 + rand() * 44) * scale;
       const shade = 48 + Math.floor(rand() * 14);
       const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
       grad.addColorStop(0, `rgba(${shade},${shade + 2},${shade + 5},0.16)`);
@@ -129,7 +131,8 @@ function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
     }
 
     // Fine, ultra-low-contrast mineral micro-texture so surfaces feel tactile without shimmering
-    for (let i = 0; i < 2400; i++) {
+    const speckCount = isMobile ? 500 : 1200;
+    for (let i = 0; i < speckCount; i++) {
       const px = Math.floor(rand() * size);
       const py = Math.floor(rand() * size);
       const shade = 46 + Math.floor(rand() * 20);
@@ -139,7 +142,7 @@ function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
 
     // Subtle architectural concrete/asphalt control seams for clear spatial depth & crisp perspective
     ctx.strokeStyle = 'rgba(26,30,36,0.28)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = isMobile ? 1 : 2;
     ctx.beginPath();
     ctx.moveTo(0, size * 0.5);
     ctx.lineTo(size, size * 0.5);
@@ -149,8 +152,8 @@ function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
 
     // Soft tire polish sheen lanes
     ctx.fillStyle = 'rgba(20,23,28,0.12)';
-    ctx.fillRect(88, 0, 62, size);
-    ctx.fillRect(size - 150, 0, 62, size);
+    ctx.fillRect(88 * scale, 0, 62 * scale, size);
+    ctx.fillRect(size - 150 * scale, 0, 62 * scale, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -160,7 +163,7 @@ function makeAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = Math.min(maxAnisotropy, 8);
+  tex.anisotropy = Math.min(maxAnisotropy, isMobile ? 4 : 8);
   return tex;
 }
 
@@ -176,7 +179,7 @@ export interface GarageSurroundingsHandle {
  */
 export function buildGarageSurroundings(
   maxAnisotropy: number,
-  _isMobile: boolean,
+  isMobile: boolean,
 ): GarageSurroundingsHandle {
   const root = new THREE.Group();
   root.name = 'GarageSurroundings';
@@ -187,7 +190,7 @@ export function buildGarageSurroundings(
     return res;
   };
 
-  const asphaltTex = track(makeAsphaltRoadTexture(maxAnisotropy));
+  const asphaltTex = track(makeAsphaltRoadTexture(maxAnisotropy, isMobile));
   const asphaltMat = track(
     new THREE.MeshStandardMaterial({
       map: asphaltTex,

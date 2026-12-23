@@ -28,12 +28,13 @@ export function buildRoadAndTerrain(
   textures: WorldTextureSet,
   isSoftwareGl: boolean,
   _maxAnisotropy = 4,
+  isMobile = false,
 ): RoadAndTerrainHandle {
   const root = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Clean Spotless Green Turf Terrain (depressed beneath All-.git unified multi-city world)
-  const terrainSegs = isSoftwareGl ? 64 : 96;
+  // 1. Clean Spotless Green Turf Terrain (hidden fallback beneath Garage and All-.git cities)
+  const terrainSegs = isMobile || isSoftwareGl ? 16 : 48;
   const terrainGeo = new THREE.PlaneGeometry(
     WORLD_HALF_EXTENT * 2,
     WORLD_HALF_EXTENT * 2,
@@ -73,12 +74,18 @@ export function buildRoadAndTerrain(
   });
 
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
-  terrain.receiveShadow = true;
+  terrain.receiveShadow = !isMobile && !isSoftwareGl;
   root.add(terrain);
   disposables.push(terrainGeo, terrainMat, terrainGrassTex);
 
-  // 2. Surrounding Ocean Water Shader
-  const oceanGeo = new THREE.PlaneGeometry(WORLD_HALF_EXTENT * 2.4, WORLD_HALF_EXTENT * 2.4, 48, 48);
+  // 2. Surrounding Ocean Water Shader (low subdivisions since cities provide their own ocean)
+  const oceanSegs = isMobile || isSoftwareGl ? 12 : 24;
+  const oceanGeo = new THREE.PlaneGeometry(
+    WORLD_HALF_EXTENT * 2.4,
+    WORLD_HALF_EXTENT * 2.4,
+    oceanSegs,
+    oceanSegs,
+  );
   oceanGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.ShaderMaterial({
     uniforms: {

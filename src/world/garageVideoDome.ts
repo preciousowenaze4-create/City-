@@ -7,10 +7,15 @@ export const GARAGE_WALLPAPER_VIDEO_URL =
 export interface GarageVideoDomeHandle {
   root: THREE.Group;
   setActive: (active: boolean) => void;
+  startPreload: () => void;
   ensurePlaying: () => void;
-  tick: (elapsedSec?: number) => void;
+  tick: (elapsedSec?: number, pauseUploads?: boolean) => void;
   isVideoReady: () => boolean;
   dispose: () => void;
+}
+
+export interface GarageVideoDomeOptions {
+  deferPreload?: boolean;
 }
 
 /**
@@ -88,21 +93,21 @@ function getOrCreatePreloadedVideo(): HTMLVideoElement | null {
   return video;
 }
 
-/** Kick off downloading & buffering the live wallpaper immediately on boot. */
+/** Kick off downloading & buffering the live wallpaper video (call after initial boot completes). */
 export function startGarageVideoPreload(): void {
   if (typeof document === 'undefined') return;
   getOrCreatePreloadedVideo();
 }
 
-export function buildGarageVideoDome(): GarageVideoDomeHandle {
+export function buildGarageVideoDome(options?: GarageVideoDomeOptions): GarageVideoDomeHandle {
   const root = new THREE.Group();
   root.name = 'GarageVideoSkyDome';
 
   const isMobile = detectIsMobile();
   const center = SAVED_GARAGE_CONFIG.center;
-  const geo = new THREE.SphereGeometry(220, isMobile ? 20 : 28, isMobile ? 14 : 18);
+  const geo = new THREE.SphereGeometry(220, isMobile ? 16 : 24, isMobile ? 12 : 16);
 
-  // Clean dark slate backdrop shown only until the first live wallpaper frame decodes
+  // Clean dark slate backdrop shown until the first live wallpaper frame decodes
   // (ensures outside world geometry is always hidden behind the garage).
   const mat = new THREE.MeshBasicMaterial({
     color: 0x16202e,
@@ -125,11 +130,12 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
   let canvasTex: THREE.CanvasTexture | null = null;
   let active = true;
   let disposed = false;
+  let initialized = false;
   let attached = false;
   let lastDrawMs = 0;
   let lastVideoTime = -1;
-  // Compressed upload cadence: ~10 FPS on mobile (~0.5 MB VRAM, cool & smooth) / ~20 FPS desktop
-  const minDrawIntervalMs = isMobile ? 100 : 50;
+  // Compressed upload cadence: ~6.7 FPS on mobile (~0.29 MB VRAM, cool & smooth) / ~20 FPS desktop
+  const minDrawIntervalMs = isMobile ? 150 : 50;
 
   const applyRepeat = () => {
     if (!canvasTex || !videoEl) return;
@@ -181,31 +187,36 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
     attachTextureIfReady();
   };
 
-  if (typeof document !== 'undefined') {
+  const initVideoStream = () => {
+    if (disposed || initialized || typeof document === 'undefined') return;
+    initialized = true;
     videoEl = getOrCreatePreloadedVideo();
-    if (videoEl) {
-      sharedVideoRefCount += 1;
+    if (!videoEl) return;
+    sharedVideoRefCount += 1;
 
-      canvas = document.createElement('canvas');
-      // Compressed low-VRAM buffer on mobile (512x256 = ~0.5 MB) and crisp 960x480 on desktop
-      canvas.width = isMobile ? 512 : 960;
-      canvas.height = isMobile ? 256 : 480;
-      ctx = canvas.getContext('2d', { alpha: false });
+    canvas = document.createElement('canvas');
+    // Compressed low-VRAM buffer on mobile (384x192 = ~0.29 MB) and crisp 960x480 on desktop
+    canvas.width = isMobile ? 384 : 960;
+    canvas.height = isMobile ? 192 : 480;
+    ctx = canvas.getContext('2d', { alpha: false });
 
-      canvasTex = new THREE.CanvasTexture(canvas);
-      canvasTex.colorSpace = THREE.SRGBColorSpace;
-      canvasTex.minFilter = THREE.LinearFilter;
-      canvasTex.magFilter = THREE.LinearFilter;
-      canvasTex.generateMipmaps = false;
-      canvasTex.wrapS = THREE.MirroredRepeatWrapping;
-      canvasTex.wrapT = THREE.ClampToEdgeWrapping;
-      applyRepeat();
+    canvasTex = new THREE.CanvasTexture(canvas);
+    canvasTex.colorSpace = THREE.SRGBColorSpace;
+    canvasTex.minFilter = THREE.LinearFilter;
+    canvasTex.magFilter = THREE.LinearFilter;
+    canvasTex.generateMipmaps = false;
+    canvasTex.wrapS = THREE.MirroredRepeatWrapping;
+    canvasTex.wrapT = THREE.ClampToEdgeWrapping;
+    applyRepeat();
 
-      videoEl.addEventListener('loadedmetadata', onLoadedMeta);
-      videoEl.addEventListener('canplay', onCanPlay);
-      videoEl.addEventListener('loadeddata', onCanPlay);
-      attachTextureIfReady();
-    }
+    videoEl.addEventListener('loadedmetadata', onLoadedMeta);
+    videoEl.addEventListener('canplay', onCanPlay);
+    videoEl.addEventListener('loadeddata', onCanPlay);
+    attachTextureIfReady();
+  };
+
+  if (!options?.deferPreload) {
+    initVideoStream();
   }
 
   return {
@@ -228,15 +239,23 @@ export function buildGarageVideoDome(): GarageVideoDomeHandle {
         }
       }
     },
+    startPreload: () => {
+      initVideoStream();
+      if (active && videoEl && videoEl.paused) {
+        void videoEl.play().catch(() => {});
+      }
+    },
     ensurePlaying: () => {
-      if (!active || disposed || !videoEl) return;
+      if (!active || disposed) return;
+      if (!initialized) initVideoStream();
+      if (!videoEl) return;
       attachTextureIfReady();
       if (videoEl.paused) {
         void videoEl.play().catch(() => {});
       }
     },
-    tick: () => {
-      if (!active || disposed) return;
+    tick: (_elapsedSec?: number, pauseUploads = false) => {
+      if (!active || disposed || !initialized || pauseUploads) return;
       if (!attached) {
         attachTextureIfReady();
       } else {

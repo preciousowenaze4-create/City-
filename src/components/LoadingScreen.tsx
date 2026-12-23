@@ -316,9 +316,9 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     loadedRef.current = spawnReady;
   }
 
-  // Single uninterrupted 60fps real-time 1 -> 100 numeric counter synced via ref
+  // Smooth ~12.5 Hz 1 -> 100 numeric counter synced via ref (avoids 60fps React re-render storm during GLB boot)
   useEffect(() => {
-    let rafId = 0;
+    let timerId = 0;
     let active = true;
 
     const step = () => {
@@ -332,8 +332,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           return 100;
         }
         if (prev >= target) return prev;
-        const factor = mode === 'spawn' ? 0.16 : 0.25;
-        const jump = Math.max(1, Math.ceil((target - prev) * factor));
+        if (loadedRef.current && target >= 100) {
+          done = true;
+          return 100;
+        }
+        const factor = mode === 'spawn' ? 0.34 : 0.42;
+        const jump = Math.max(2, Math.ceil((target - prev) * factor));
         const next = Math.min(target, prev + jump);
         if (next >= 100 && loadedRef.current) {
           done = true;
@@ -342,14 +346,14 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       });
 
       if (!done) {
-        rafId = requestAnimationFrame(step);
+        timerId = window.setTimeout(step, 80);
       }
     };
 
-    rafId = requestAnimationFrame(step);
+    timerId = window.setTimeout(step, 60);
     return () => {
       active = false;
-      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
     };
   }, [mode]);
 

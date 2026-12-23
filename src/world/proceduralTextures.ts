@@ -90,7 +90,7 @@ function makeAsphaltTexture(
   if (ctx) {
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, size, size);
-    const specks = Math.min(1800, size * 10);
+    const specks = Math.min(400, size * 3);
     for (let i = 0; i < specks; i++) {
       ctx.fillStyle =
         i % 3 === 0 ? 'rgba(214,218,226,0.045)' : 'rgba(10,12,16,0.075)';
@@ -121,18 +121,18 @@ export function createWorldTextures(anisotropy: number): WorldTextureSet {
     return tex;
   };
 
-  // Base green ground turf (256x256, ~256 KB vs 1 MB+ before)
+  // Base green ground turf (128x128 lightweight fallback)
   const grCanvas = document.createElement('canvas');
-  grCanvas.width = 256;
-  grCanvas.height = 256;
+  grCanvas.width = 128;
+  grCanvas.height = 128;
   const grCtx = grCanvas.getContext('2d');
   if (grCtx) {
     grCtx.fillStyle = '#4c6b3b';
-    grCtx.fillRect(0, 0, 256, 256);
+    grCtx.fillRect(0, 0, 128, 128);
     const tones = ['#517240', '#486638', '#4f6e3e'];
-    for (let i = 0; i < 3200; i++) {
+    for (let i = 0; i < 600; i++) {
       grCtx.fillStyle = tones[i % tones.length];
-      grCtx.fillRect((i * 7919) % 256, (i * 104729) % 256, 2, 2);
+      grCtx.fillRect((i * 7919) % 128, (i * 104729) % 128, 2, 2);
     }
   }
   const grassTerrain = track(finalizeTexture(grCanvas, anisotropy, 1100, 1100, true));

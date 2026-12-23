@@ -761,7 +761,7 @@ export function cloneVehicleSceneWithUniqueMaterials(
     }
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const isExtCaster = !isSoftwareGl && isExteriorShadowMesh(mesh);
+    const isExtCaster = !isSoftwareGl && !isMobile && isExteriorShadowMesh(mesh);
     mesh.castShadow = isExtCaster;
     mesh.receiveShadow = isExtCaster;
     mesh.frustumCulled = !(mesh as THREE.SkinnedMesh).isSkinnedMesh;
@@ -4090,6 +4090,7 @@ export function createExhaustFlameRig(
   }
 
   const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
+  exhaustFlameLight.visible = false;
   const avgTipX =
     exhaustTips.length > 0
       ? exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length
@@ -4132,8 +4133,10 @@ export function createExhaustFlameRig(
       if (showFlame) {
         const flickerLight = 0.76 + 0.24 * Math.sin(elapsed * 54);
         exhaustFlameLight.intensity = f * 8.5 * Math.min(1.5, flameScale) * flickerLight;
+        exhaustFlameLight.visible = true;
       } else {
         exhaustFlameLight.intensity = 0;
+        exhaustFlameLight.visible = false;
       }
     },
     dispose: () => {
@@ -4590,10 +4593,12 @@ export async function createPlayerVehicleInstance(
   const s = VEHICLE_WORLD_SCALE;
   const headlightLeft = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.24, 0.55, 1.2);
   headlightLeft.castShadow = false;
+  headlightLeft.visible = false;
   headlightLeft.position.set(-0.68 * s, 0.72 * s, -2.02 * s);
 
   const headlightRight = new THREE.SpotLight(0xf8fafc, 0, 72, Math.PI * 0.24, 0.55, 1.2);
   headlightRight.castShadow = false;
+  headlightRight.visible = false;
   headlightRight.position.set(0.68 * s, 0.72 * s, -2.02 * s);
 
   const headlightTargetL = new THREE.Object3D();
@@ -4742,6 +4747,8 @@ export async function createPlayerVehicleInstance(
     if (!opts.showHeadlightBeams) {
       headlightLeft.intensity = 0;
       headlightRight.intensity = 0;
+      headlightLeft.visible = false;
+      headlightRight.visible = false;
     }
     if (showFineDetailsState !== opts.showFineDetails) {
       showFineDetailsState = opts.showFineDetails;
@@ -4773,6 +4780,9 @@ export async function createPlayerVehicleInstance(
     const beamDistance = highBeam ? 85 : 52;
     const beamAngle = highBeam ? Math.PI * 0.28 : Math.PI * 0.23;
 
+    const beamsOn = beamIntensity > 0.01;
+    headlightLeft.visible = beamsOn;
+    headlightRight.visible = beamsOn;
     headlightLeft.intensity = beamIntensity;
     headlightRight.intensity = beamIntensity;
     headlightLeft.distance = beamDistance;
