@@ -78,7 +78,7 @@ define(['./workbox-3f763fe8'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.42s8v1tl318"
+    "revision": "0.9hp6tb6vmp8"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {

@@ -233,6 +233,16 @@ const computeTorqueCurveFactor = (
     const t = clamp((rpm - 8000) / Math.max(200, safeRed - 8000), 0, 1);
     return 0.96 - t * 0.08;
   }
+  if (redlineRpm >= 11000 || idleRpm >= 2800) {
+    if (rpm <= safeIdle) return 0.65;
+    const peak = peakTorqueRpm > safeIdle ? peakTorqueRpm : 9200;
+    if (rpm < peak) {
+      const t = (rpm - safeIdle) / Math.max(800, peak - safeIdle);
+      return 0.65 + Math.pow(t, 0.75) * 0.35;
+    }
+    const t = clamp((rpm - peak) / Math.max(500, safeRed - peak), 0, 1);
+    return 1.0 - t * 0.08;
+  }
   // Twin-turbo inline-6 (S58): soft spool below 2750 rpm, broad flat plateau 2750–5730 rpm, gentle taper
   if (rpm <= safeIdle) return 0.56;
   if (rpm < 2750) {

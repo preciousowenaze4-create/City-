@@ -475,7 +475,7 @@ test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 201
     false,
     'Polestar 4 must not be in UPLOADED_GARAGE_CARS',
   );
-  assert.equal(UPLOADED_GARAGE_CARS.length, 3, 'Exactly 3 original animated cars must exist in built-in catalog');
+  assert.equal(UPLOADED_GARAGE_CARS.length, 4, 'Exactly 4 built-in cars must exist in catalog');
   for (const c of UPLOADED_GARAGE_CARS) {
     assert.equal(c.priceCash, 0, `${c.id} should be free`);
     assert.equal(c.priceCoins, 0, `${c.id} should be free`);
@@ -495,6 +495,25 @@ test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 201
     false,
     'Polestar 4 must not appear in owned vehicles',
   );
+
+  const lc26 = UPLOADED_GARAGE_CARS.find((c) => c.id === 'librecorsa_lc26');
+  assert.ok(lc26, 'LibreCorsa LC26 must be in permanent catalog');
+  assert.equal(lc26.brand, 'LibreCorsa');
+  assert.equal(lc26.horsepower, 980);
+  assert.equal(lc26.weightKg, 768);
+  assert.equal(lc26.physics.engineProfile, 'librecorsa_f1_2026');
+  assert.equal(lc26.physics.redlineRpm, 13000);
+  assert.equal(lc26.physics.idleRpm, 4000);
+  assert.equal(lc26.capabilities.hasOpeningDoors, false);
+  assert.equal(lc26.capabilities.hasActiveAeroWing, true);
+  assert.equal(lc26.capabilities.hasSpoilerWing, true);
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/librecorsa_lc26.glb')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/start.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/on_4000.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/on_13000.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/limiter.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/pop.wav')));
 
   const demon = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_demon_2018');
   assert.ok(demon, '2018 Dodge Challenger SRT Demon must be in permanent catalog');

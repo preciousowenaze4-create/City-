@@ -25,6 +25,8 @@ import {
   type WorldVantageEntry,
 } from '../world/spawnCatalog';
 import { makeFurnitureGeometry } from './engine/world/Furniture.js';
+import { mountLibreCorsaTrack, type LibreCorsaTrackHandle } from '../world/libreCorsaTrack';
+import { LIBRE_CORSA_TRACK_CENTER } from '../world/libreCorsaTrackMath';
 
 export { WORLD_VANTAGES, type CityId, type WorldVantageEntry };
 
@@ -234,7 +236,12 @@ function clearAndConnectExpandedCity(
     const wz = pt[1] - sz;
     const inBay = wx >= g.minX - 5 && wx <= g.maxX + 5 && wz >= g.minZ - 5 && wz <= g.maxZ + 5;
     const inDriveway = wx >= so.x - 16 && wx <= so.x + 16 && wz >= so.z - 16 && wz <= g.minZ + 6;
-    if (inBay || inDriveway) return true;
+    const inCircuitFootprint = wx >= -1300 && wx <= 760 && wz >= 1060 && wz <= 2170;
+    const atSouthConnector =
+      wz >= 736 &&
+      wz <= 820 &&
+      (Math.abs(wx - 588.9) <= 22 || Math.abs(wx - 245.2) <= 20);
+    if (inBay || inDriveway || inCircuitFootprint || atSouthConnector) return true;
     for (let i = 0; i < extraBoxes.length; i++) {
       const b = extraBoxes[i];
       if (wx >= b.minX - 3 && wx <= b.maxX + 3 && wz >= b.minZ - 3 && wz <= b.maxZ + 3) {
@@ -1308,9 +1315,24 @@ export async function mountAllWorld(options: {
     yaw: mapSpawn && Number.isFinite(mapSpawn.headingRad) ? mapSpawn.headingRad : 0,
   };
 
+  let libreCorsaTrack: LibreCorsaTrackHandle | null = null;
+  if (hasGarage) {
+    try {
+      libreCorsaTrack = await mountLibreCorsaTrack({
+        parent: worldContainer,
+        maxAnisotropy,
+        isMobile,
+        isSoftwareGl,
+      });
+    } catch (err) {
+      console.warn('[mountAllWorld] LibreCorsa track load skipped:', err);
+    }
+  }
+
   // Warm tick at the actual spawn point so nearby buildings/roads stream immediately
   const warmOrigin = initialSpawn ?? spawnPoint;
   world.update(0.016, new THREE.Vector3(warmOrigin.x, 12, warmOrigin.z));
+  libreCorsaTrack?.update(warmOrigin.x, warmOrigin.z);
   onProgress?.(1, `${cityEntry.name} ready`);
 
   const gBounds = SAVED_GARAGE_CONFIG.clearBounds;
@@ -1338,6 +1360,14 @@ export async function mountAllWorld(options: {
     if (hasGarage) {
       const garageY = getGaragePadFloorY(x, z, 2);
       if (garageY !== null) return garageY;
+      if (libreCorsaTrack) {
+        const trackHit = libreCorsaTrack.sampleGround(x, z, hintY);
+        if (trackHit) {
+          if (z > 760) return trackHit.y;
+          const mwBase = world.getGroundHeight(x, z, hintY, 1.25);
+          return Math.max(Number.isFinite(mwBase) ? mwBase : 0, trackHit.y);
+        }
+      }
     }
     // Allow climbing bridge ramps & steps (1.25m step tolerance) while ignoring overhead decks well above
     const mwH = world.getGroundHeight(x, z, hintY, 1.25);
@@ -1347,6 +1377,12 @@ export async function mountAllWorld(options: {
   const surfaceAt = (x: number, z: number, hintY?: number): AllWorldSurfaceTag | null => {
     if (!isInsideAllWorldFootprint(x, z)) return null;
     if (isInsideCpmPad(x, z, 14)) return 'road';
+    if (hasGarage && libreCorsaTrack) {
+      const trackHit = libreCorsaTrack.sampleGround(x, z, hintY);
+      if (trackHit && (z > 756 || trackHit.surface === 'road')) {
+        return trackHit.surface;
+      }
+    }
     // When on an elevated bridge/overpass deck above water or park grass, tag surface as road asphalt
     if (world.deckHash) {
       let deckH = -Infinity;
@@ -1398,6 +1434,10 @@ export async function mountAllWorld(options: {
         continue;
       }
 
+      if (hasGarage && libreCorsaTrack) {
+        [cx, cz] = libreCorsaTrack.resolveCircle(cx, cz, r, carY);
+      }
+
       colliderScratch.length = 0;
       const hits = world.colliders.query(cx, cz, r + 2.0, colliderScratch);
       for (let i = 0; i < hits.length; i++) {
@@ -1425,6 +1465,15 @@ export async function mountAllWorld(options: {
 
   const describeLocation = (x: number, z: number): string => {
     if (isInsideCpmPad(x, z, 10)) return 'Garage · Midtown NYC';
+    if (hasGarage && libreCorsaTrack) {
+      const tb = libreCorsaTrack.index.bounds;
+      if (x >= tb.minX && x <= tb.maxX && z >= tb.minZ && z <= tb.maxZ) {
+        const hit = libreCorsaTrack.sampleGround(x, z);
+        if (hit) {
+          return z < 1070 ? 'RISE Circuit Expressway' : 'RISE Motordrome GP';
+        }
+      }
+    }
     if (hasGarage) {
       const ctxLabel = describeCameraContext(x, z);
       if (ctxLabel) return ctxLabel;
@@ -1435,6 +1484,14 @@ export async function mountAllWorld(options: {
   };
 
   const minimapRaw = world.getMinimapData();
+  if (hasGarage && libreCorsaTrack) {
+    minimapRaw.roads = minimapRaw.roads || [];
+    minimapRaw.roadClasses = minimapRaw.roadClasses || [];
+    for (const poly of libreCorsaTrack.index.minimapPolylines) {
+      minimapRaw.roads.push(poly.points);
+      minimapRaw.roadClasses.push(poly.roadClass);
+    }
+  }
   const worldLandmarks: AllWorldLandmark[] = landmarks.map(
     (lm: { name: string; x: number; z: number; h?: number; color: string; group: string; district: string }) => ({
       name: lm.name,
@@ -1457,6 +1514,17 @@ export async function mountAllWorld(options: {
         color: d.pinColor,
         group: 'district',
         district: d.id,
+      });
+    }
+    if (libreCorsaTrack) {
+      worldLandmarks.push({
+        name: 'RISE GP Circuit',
+        x: LIBRE_CORSA_TRACK_CENTER.x,
+        z: LIBRE_CORSA_TRACK_CENTER.z,
+        h: 22,
+        color: '#ef4444',
+        group: 'race',
+        district: 'rise_gp',
       });
     }
   }
@@ -1760,6 +1828,35 @@ export async function mountAllWorld(options: {
       );
       if (best && (best as { score: number }).score < r + 4) break;
     }
+    if (hasGarage && libreCorsaTrack) {
+      const tb = libreCorsaTrack.index.bounds;
+      if (
+        x >= tb.minX - 60 &&
+        x <= tb.maxX + 60 &&
+        z >= tb.minZ - 60 &&
+        z <= tb.maxZ + 60
+      ) {
+        let bestTrackDistSq = best ? Math.hypot((best as { x: number }).x - x, (best as { z: number }).z - z) ** 2 : maxRadius * maxRadius;
+        let trackSnap: { x: number; z: number; yaw: number } | null = null;
+        for (const s of libreCorsaTrack.index.samples) {
+          const dSq = (s.wx - x) * (s.wx - x) + (s.wz - z) * (s.wz - z);
+          if (dSq < bestTrackDistSq) {
+            bestTrackDistSq = dSq;
+            trackSnap = { x: s.wx, z: s.wz, yaw: Math.atan2(-s.tx, -s.tz) };
+          }
+        }
+        for (const poly of libreCorsaTrack.index.allConnectorPolylines) {
+          for (const p of poly) {
+            const dSq = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z);
+            if (dSq < bestTrackDistSq) {
+              bestTrackDistSq = dSq;
+              trackSnap = { x: p.x, z: p.z, yaw: Math.atan2(-p.tx, -p.tz) };
+            }
+          }
+        }
+        if (trackSnap) return trackSnap;
+      }
+    }
     return best
       ? {
           x: (best as { x: number }).x,
@@ -1848,6 +1945,9 @@ export async function mountAllWorld(options: {
     update: (dt: number, _elapsed: number, cam: THREE.Camera | null) => {
       const camPos = cam ? cam.position : null;
       world.update(dt, camPos);
+      if (libreCorsaTrack && camPos) {
+        libreCorsaTrack.update(camPos.x, camPos.z);
+      }
       if (fallingProps.length > 0) {
         stepFallingProps(dt);
       }
@@ -1877,6 +1977,7 @@ export async function mountAllWorld(options: {
       districtVantages: STANDALONE_VANTAGES,
     }),
     dispose: () => {
+      libreCorsaTrack?.dispose();
       cityRoadProps.dispose();
       const disposedTex = new Set<THREE.Texture>();
       const disposedMat = new Set<THREE.Material>();

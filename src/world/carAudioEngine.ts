@@ -403,6 +403,42 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
   worklet: EngineWorkletConfig;
   mixer: MixerProfileSpec;
 } {
+  if (profile === 'librecorsa_f1_2026') {
+    return {
+      worklet: {
+        ...BASE_WORKLET_TEMPLATE,
+        seed: 0x2026,
+        redlineRpm: 13000,
+        firingOrder: [1, 5, 3, 6, 2, 4],
+        bankBFirstCylinder: 4,
+        bankB: { gain: 0.95, timingDeg: 1.2 },
+        exhaust: {
+          ...BASE_WORKLET_TEMPLATE.exhaust,
+          headerA: { delayS: 0.0018, feedback: 0.22, lpHz: 8200 },
+          headerB: { delayS: 0.0019, feedback: 0.22, lpHz: 8200 },
+          main: { delayS: 0.0042, feedback: 0.20, lpHz: 4800 },
+          flapOpenRpm: [5000, 7500],
+          lowpass: { baseHz: 1200, perRpmHz: 0.85, loadMin: 0.50, maxHz: 16000, q: 0.72 },
+        },
+        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 6000, fullRpm: 13000, level: 0.20 },
+        mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [6, 12, 18, 24] },
+        turbo: null,
+      },
+      mixer: {
+        exhaust: 1.25,
+        intake: 0.90,
+        mech: 0.52,
+        drive: 0.96,
+        width: 0.92,
+        bodyHz: 180,
+        bodyGainDb: 1.8,
+        lowShelf: { hz: 120, gainDb: 0 },
+        highShelf: { hz: 5200, gainDb: 0 },
+        lowpassHz: 19500,
+        outputGain: 1.05,
+      },
+    };
+  }
   if (profile === 'polestar_4_ev') {
     return {
       worklet: {
@@ -2100,6 +2136,7 @@ export class CarAudioEngine {
 
     const isEv = this.profile === 'polestar_4_ev';
     const isDodgeDemon = this.profile === 'dodge_demon_hemi_v8';
+    const isF1 = this.profile === 'librecorsa_f1_2026';
     const absSpeedKmh = Math.max(0, Math.abs(speedKmh));
 
     if (ignition === 'cranking') {
@@ -2139,7 +2176,7 @@ export class CarAudioEngine {
     // Seamless startup handoff: pressing gas immediately fires live RPM revving
     if (!this.startupComplete) {
       const earlyHandoff = isEv ? absSpeedKmh > 1.2 : loadInput >= 0.03;
-      const handoffSec = isDodgeDemon ? 1.48 : isEv ? 0.65 : 0.78;
+      const handoffSec = isDodgeDemon ? 1.48 : isEv ? 0.65 : isF1 ? 0.55 : 0.78;
       if (
         earlyHandoff ||
         elapsedStart >= handoffSec ||
@@ -2185,7 +2222,7 @@ export class CarAudioEngine {
           this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now);
         }
         if (this.engineLowpass) {
-          const startupLp = outsideView ? (isEv ? 5200 : 12500) : 2600;
+          const startupLp = outsideView ? (isEv ? 5200 : isF1 ? 19800 : 12500) : (isF1 ? 18000 : 2600);
           this.engineLowpass.frequency.setTargetAtTime(startupLp, now, 0.06);
         }
         return;
@@ -2297,11 +2334,13 @@ export class CarAudioEngine {
     if (this.engineLowpass) {
       const rawLpHz = isEv
         ? 5800 + rpmNorm * 5200
-        : isDodgeDemon
-          ? 2900 + rpmNorm * 5800 + this.smoothedLoad * 9200 + (sportMode ? 850 : 0)
-          : 2950 + rpmNorm * 5800 + this.smoothedLoad * 8800 + (sportMode ? 750 : 0);
-      const lpHz = outsideView
-        ? Math.min(18500, rawLpHz)
+        : isF1
+          ? 20000
+          : isDodgeDemon
+            ? 2900 + rpmNorm * 5800 + this.smoothedLoad * 9200 + (sportMode ? 850 : 0)
+            : 2950 + rpmNorm * 5800 + this.smoothedLoad * 8800 + (sportMode ? 750 : 0);
+      const lpHz = outsideView || isF1
+        ? Math.min(20000, rawLpHz)
         : clampNumber(rawLpHz * 0.38, 1450, 3400);
       this.engineLowpass.frequency.setTargetAtTime(lpHz, now, isEv ? 0.07 : 0.032);
     }

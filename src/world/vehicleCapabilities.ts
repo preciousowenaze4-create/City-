@@ -13,7 +13,8 @@ export type EngineSoundProfile =
   | 'turbo_i4_sport'
   | 'american_v8_muscle'
   | 'exotic_v10_supercar'
-  | 'modern_gt_v6';
+  | 'modern_gt_v6'
+  | 'librecorsa_f1_2026';
 
 export interface EngineRpmLoopClip {
   rpm: number;
@@ -275,6 +276,20 @@ export function inspectModelCapabilities(
     caps.hasValvedExhaust = false;
     caps.hasOnePedalEv = true;
     caps.hasDriftMode = true;
+  }
+
+  // LibreCorsa LC26 Formula prototype has single-seater monocoque (no doors/hood/trunk), active aero and central tailpipe
+  if (/librecorsa|lc26|f12026/i.test(metaText) || /f12026|librecorsa/.test(allText)) {
+    caps.hasOpeningDoors = false;
+    caps.hasOpeningHood = false;
+    caps.hasOpeningTrunk = false;
+    caps.hasTurnSignals = false;
+    caps.hasHazardLights = false;
+    caps.hasSpoilerWing = true;
+    caps.hasActiveAeroWing = true;
+    caps.hasValvedExhaust = false;
+    caps.hasDriftMode = true;
+    caps.exhaustTipCount = 1;
   }
 
   return caps;

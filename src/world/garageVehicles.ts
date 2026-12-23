@@ -1261,6 +1261,25 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       },
     ),
   },
+  librecorsa_f1_2026: {
+    id: 'librecorsa_f1_2026',
+    label: 'LibreCorsa LC26 (F1 2026 Real Ford V6 Turbo)',
+    shortDesc: 'Pure Authentic LibreCorsa F1 2026 Sound (Zero Synthetic Synthesis)',
+    idleRpm: 4000,
+    redlineRpm: 13000,
+    clips: makeClipSet(
+      'librecorsa_lc26',
+      [4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000],
+      [],
+      {
+        idle: 4000,
+        onLow: 6000,
+        onHigh: 11000,
+        offLow: 6000,
+        offHigh: 12000,
+      },
+    ),
+  },
 };
 
 export function resolveEngineProfileForVehicle(input?: {
@@ -1279,6 +1298,11 @@ export function resolveEngineProfileForVehicle(input?: {
     input.engineProfile !== 'bmw_m2_cs_s58_i6'
   ) {
     return input.engineProfile;
+  }
+
+  // LibreCorsa Formula 1 2026 prototype uses authentic LibreCorsa sound recordings
+  if (/librecorsa|lc26|f12026|formula/.test(haystack)) {
+    return 'librecorsa_f1_2026';
   }
 
   // Polestar & modern electric performance vehicles use the EV sound pack
@@ -1767,6 +1791,18 @@ export function resolveRealWorldCarSpecs(input: {
     aspiration = 'NA CRUISER V8';
     vehicleClass = 'T2';
     gears = 4;
+  } else if (/librecorsa|lc26|f12026/.test(haystack)) {
+    brand = brand || 'LibreCorsa';
+    horsepower ||= 980;
+    torqueNm = 760;
+    redlineRpm = 13000;
+    topSpeedKmh = 355;
+    zeroToHundredSec = 2.1;
+    weightKg ||= 768;
+    drivetrain ||= 'RWD';
+    aspiration = '1.6L TURBO HYBRID V6';
+    vehicleClass = 'S+';
+    gears = 8;
   }
 
   const engineProfile = resolveEngineProfileForVehicle({
@@ -1838,6 +1874,9 @@ export const DODGE_CHALLENGER_SRT_DEMON_REMOTE_URL =
 export const DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL =
   '/models/vehicles/dodge_challenger_srt_demon.glb';
 export const DODGE_CHALLENGER_SRT_DEMON_MODEL_URL = DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL;
+
+export const LIBRECORSA_LC26_LOCAL_URL = '/models/vehicles/librecorsa_lc26.glb';
+export const LIBRECORSA_LC26_MODEL_URL = LIBRECORSA_LC26_LOCAL_URL;
 
 /**
  * Built-in uploaded user vehicles catalog.
@@ -2038,6 +2077,73 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningHood: true,
       hasOpeningTrunk: true,
       exhaustTipCount: 2,
+    },
+  },
+  {
+    id: 'librecorsa_lc26',
+    name: 'LC26 Prototype',
+    brand: 'LibreCorsa',
+    modelUrl: LIBRECORSA_LC26_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_librecorsa_lc26.webp',
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 980,
+    weightKg: 768,
+    drivetrain: 'RWD',
+    origin: 'EUROPE',
+    bodyType: 'SPORT',
+    vehicleClass: 'S+',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 760,
+    dragCoeff: 0.72,
+    aspiration: '1.6L TURBO HYBRID V6',
+    brakeForce: 2600,
+    shiftTimeSec: 0.065,
+    tyreType: 'SEMI-SLICK',
+    mileageKm: 0.0,
+    physics: {
+      engineProfile: 'librecorsa_f1_2026',
+      audioClips: ENGINE_SOUND_PACKS.librecorsa_f1_2026.clips,
+      horsepower: 980,
+      weightKg: 768,
+      topSpeedKmh: 355,
+      zeroToHundredSec: 2.1,
+      redlineRpm: 13000,
+      idleRpm: 4000,
+      drivetrain: 'RWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 8,
+      gearRatios: [3.45, 2.55, 2.02, 1.66, 1.40, 1.20, 1.04, 0.91],
+      finalDrive: 3.72,
+      weightDistributionFront: 0.46,
+      tireRadiusM: 0.359,
+      peakTorqueRpm: 9200,
+      peakPowerRpm: 12200,
+      frontalAreaM2: 1.48,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: false,
+      hasHighBeamLights: false,
+      hasTurnSignals: false,
+      hasHazardLights: false,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: false,
+      hasManualShifter: true,
+      hasCruiseControl: false,
+      hasTractionControl: true,
+      hasOpeningDoors: false,
+      hasOpeningHood: false,
+      hasOpeningTrunk: false,
+      hasSpoilerWing: true,
+      hasActiveAeroWing: true,
+      exhaustTipCount: 1,
     },
   },
 ];
@@ -2492,6 +2598,17 @@ export function getFactorySuspensionDefaults(
     };
   }
 
+  // LibreCorsa LC26 / Formula Open-Wheel Pushrod Suspension
+  if (/librecorsa|lc26|f12026/.test(key)) {
+    return {
+      travelFront: 0.08,
+      travelRear: 0.09,
+      stiffnessFront: 72000,
+      stiffnessRear: 74000,
+      specLabel: 'F1 PUSHROD TRACK',
+    };
+  }
+
   // BMW M2 CS / M Cars — Adaptive M Track Suspension
   if (/\bbmw\b|m2|m3|m4|m5|m8/.test(key)) {
     return {
@@ -2559,7 +2676,7 @@ export function computeSuperchargerAggression(opts: {
   const turboTier = opts.turboTier ?? 0;
   const ecuStage = opts.ecuStage ?? 0;
 
-  if (opts.profile === 'polestar_4_ev') return 0;
+  if (opts.profile === 'polestar_4_ev' || opts.profile === 'librecorsa_f1_2026') return 0;
 
   const isDemonProfile = opts.profile === 'dodge_demon_hemi_v8';
   let base = 0;

@@ -1354,23 +1354,23 @@ export function rigVehicleWheelsAndParts(
     }> = [
       {
         label: 'fl',
-        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel|WheelFrontL|spin_FL)$/i,
-        caliperPattern: /^(brake_caliper_front_left|WheelFrontLBrakePad|Calliper Front L.*)$/i,
+        wheelPattern: /^(wheel_front_left|wheel_fl|fl_wheel|WheelFrontL|spin_FL|WHEEL_LF)$/i,
+        caliperPattern: /^(brake_caliper_front_left|WheelFrontLBrakePad|Calliper Front L.*|SUSP_LF)$/i,
       },
       {
         label: 'fr',
-        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel|WheelFrontR|spin_FR)$/i,
-        caliperPattern: /^(brake_caliper_front_right|WheelFrontRBrakePad|Calliper Front R.*)$/i,
+        wheelPattern: /^(wheel_front_right|wheel_fr|fr_wheel|WheelFrontR|spin_FR|WHEEL_RF)$/i,
+        caliperPattern: /^(brake_caliper_front_right|WheelFrontRBrakePad|Calliper Front R.*|SUSP_RF)$/i,
       },
       {
         label: 'rl',
-        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel|WheelRearL|spin_RL)$/i,
-        caliperPattern: /^(brake_caliper_rear_left|WheelRearLBrakePad|Calliper Rear L.*)$/i,
+        wheelPattern: /^(wheel_rear_left|wheel_rl|rl_wheel|WheelRearL|spin_RL|WHEEL_LR)$/i,
+        caliperPattern: /^(brake_caliper_rear_left|WheelRearLBrakePad|Calliper Rear L.*|SUSP_LR)$/i,
       },
       {
         label: 'rr',
-        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel|WheelRearR|spin_RR)$/i,
-        caliperPattern: /^(brake_caliper_rear_right|WheelRearRBrakePad|Calliper Rear R.*)$/i,
+        wheelPattern: /^(wheel_rear_right|wheel_rr|rr_wheel|WheelRearR|spin_RR|WHEEL_RR)$/i,
+        caliperPattern: /^(brake_caliper_rear_right|WheelRearRBrakePad|Calliper Rear R.*|SUSP_RR)$/i,
       },
     ];
 
@@ -1550,7 +1550,7 @@ export function rigVehicleWheelsAndParts(
     findNodeMatching(model, /^(trunk|boot|tailgate)(_hinge|_door)?$/i);
   const trunkBaseQuat = trunkBone?.quaternion.clone() ?? null;
 
-  const wingBone = findNodeMatching(model, /(active_spoiler|aero_wing|rear_wing|spoiler_blade)/i);
+  const wingBone = findNodeMatching(model, /(active_spoiler|aero_wing|rear_wing|spoiler_blade|WING_REAR_2|WING_REAR_1)/i);
   const wingBasePos = wingBone?.position.clone() ?? null;
   const wingBaseQuat = wingBone?.quaternion.clone() ?? null;
 

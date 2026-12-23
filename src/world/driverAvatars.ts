@@ -190,7 +190,7 @@ export function subscribeDriverProfile(cb: (state: DriverProfileState) => void):
 // ---------------------------------------------------------------------------
 /** Matches BMW `Animate_Steering_Wheel_21`, Honda `SteeringWheel_Spin`, and generic GLB names. */
 export const STEERING_WHEEL_BONE_REGEX =
-  /^(Animate_Steering_Wheel(_\d+)?|SteeringWheel_Spin(_\d+)?|steering_wheel(_\d+)?|Steering_Wheel(_\d+)?)$/i;
+  /^(Animate_Steering_Wheel(_\d+)?|SteeringWheel_Spin(_\d+)?|steering_wheel(_\d+)?|Steering_Wheel(_\d+)?|STEER_BASE)$/i;
 
 /**
  * Converts front-wheel steering angle (+right, -left) into visual steering-wheel spin angle
@@ -441,14 +441,19 @@ export function computeCabinSeatSpec(input: ComputeCabinSeatInput): CabinSeatSpe
     swZ = centerZ - 0.188 * s;
   }
 
-  const isRhd = swX - centerX > 0.05 * s;
+  const isF1Cockpit = /librecorsa|lc26|f12026/i.test(input.vehicleId);
+  if (isF1Cockpit) {
+    swX = centerX;
+  }
 
-  // 0.85x scale gives authentic sports-car human proportions while clearing low rooflines
-  const avatarScale = s * 0.85;
+  const isRhd = !isF1Cockpit && swX - centerX > 0.05 * s;
+
+  // 0.85x scale gives authentic sports-car human proportions; F1 monocoque uses 0.74x to clear halo & airbox
+  const avatarScale = isF1Cockpit ? s * 0.74 : s * 0.85;
   const maxHipYForRoof = roofY - 0.79 * avatarScale - 0.09 * s;
-  const idealHipY = Math.max(floorY + 0.16 * s, swY - 0.31 * s);
-  const hipY = Math.max(floorY + 0.14 * s, Math.min(idealHipY, maxHipYForRoof));
-  const hipZ = Math.min(input.rearAxleZ - 0.34 * s, swZ + 0.30 * s);
+  const idealHipY = isF1Cockpit ? floorY + 0.08 * s : Math.max(floorY + 0.16 * s, swY - 0.31 * s);
+  const hipY = Math.max(floorY + (isF1Cockpit ? 0.06 * s : 0.14 * s), Math.min(idealHipY, maxHipYForRoof));
+  const hipZ = isF1Cockpit ? swZ + 0.38 * s : Math.min(input.rearAxleZ - 0.34 * s, swZ + 0.30 * s);
 
   const hipPos = new THREE.Vector3(swX, hipY, hipZ);
   const wheelCenter = new THREE.Vector3(swX, swY, swZ);
