@@ -1374,15 +1374,30 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
 
           <button
             type="button"
-            aria-label={isOnlineInRoom ? 'Online players menu' : 'Session menu'}
+            aria-label={
+              stats.isFlipped
+                ? 'Stand car upright on road'
+                : isOnlineInRoom
+                  ? 'Online players menu'
+                  : 'Session menu'
+            }
             onClick={() => {
+              if (stats.isFlipped) {
+                engineRef.current?.unflipVehicle();
+                showNotice('Car Back on Road');
+                return;
+              }
               if (isOnlineInRoom) {
                 setHudModal((m) => (m === 'players' ? null : 'players'));
               } else {
                 setHudModal((m) => (m === 'menu' ? null : 'menu'));
               }
             }}
-            className={`relative flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center text-white/90 transition-transform active:scale-90 hover:text-white ${iconBtnShadow}`}
+            className={`relative flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-transform active:scale-90 ${iconBtnShadow} ${
+              stats.isFlipped
+                ? 'text-amber-300 animate-pulse drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]'
+                : 'text-white/90 hover:text-white'
+            }`}
           >
             {/* 3-dot list menu */}
             <svg viewBox="0 0 26 22" className="h-[22px] w-[22px] sm:h-6 sm:w-6" fill="none">
@@ -3441,6 +3456,21 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   Hull Health: {stats.vehicleHealth}% · Drivetrain: {driveTrain}
                 </p>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  engineRef.current?.unflipVehicle();
+                  setHudModal(null);
+                  showNotice('Car Back on Road');
+                }}
+                className="flex w-full items-center justify-between rounded border border-sky-400/45 bg-sky-500/20 px-3 py-2.5 text-sky-100 transition-colors hover:bg-sky-500/30 active:scale-[0.98]"
+              >
+                <span className="font-bold">Stand Car on Road</span>
+                <span className="font-display text-[11px] font-black uppercase text-sky-300">
+                  Reset
+                </span>
+              </button>
 
               {hudModal === 'phone' && (
                 <button

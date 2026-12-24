@@ -506,7 +506,7 @@ export class OpenWorldEngine {
 
     const maxAnisotropy = Math.min(
       this.renderer.capabilities.getMaxAnisotropy(),
-      this.isMobile || this.isIOS ? 4 : 8,
+      8,
     );
     this.maxAnisotropy = maxAnisotropy;
 
@@ -517,10 +517,10 @@ export class OpenWorldEngine {
     this.envRT = pmremGenerator.fromScene(envScene, 0.015);
     envScene.dispose();
 
-    // Bright outdoor sky + sunlit horizon + ground-bounce environment so open-world glass buildings
-    // and car paint never reflect RoomEnvironment's dark indoor walls as #000000
+    // High-contrast sunlit sky + bright cloud strips + crisp city skyline reflection band
+    // baked ONCE at startup into PMREM (zero per-frame GPU cost) so car paint gleams like CPM
     const outdoorEnvScene = new THREE.Scene();
-    const outdoorSkyGeo = new THREE.SphereGeometry(20, 24, 16);
+    const outdoorSkyGeo = new THREE.SphereGeometry(20, 32, 20);
     const outdoorSkyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -534,22 +534,36 @@ export class OpenWorldEngine {
       fragmentShader: `
         varying vec3 vDir;
         void main() {
-          float y = vDir.y;
-          vec3 zenith = vec3(0.28, 0.56, 0.94);
-          vec3 horizon = vec3(0.76, 0.89, 1.0);
-          vec3 ground = vec3(0.46, 0.49, 0.54);
+          vec3 d = normalize(vDir);
+          float y = d.y;
+          float az = atan(d.z, d.x);
+          vec3 zenith = vec3(0.14, 0.42, 0.92);
+          vec3 horizon = vec3(0.86, 0.93, 1.0);
+          vec3 ground = vec3(0.22, 0.24, 0.28);
           vec3 col = y >= 0.0
-            ? mix(horizon, zenith, pow(clamp(y, 1e-4, 1.0), 0.55))
-            : mix(horizon * 0.88, ground, smoothstep(0.0, -0.45, y));
-          float sunDot = max(dot(normalize(vDir), normalize(vec3(0.55, 0.72, 0.42))), 0.0);
-          col += vec3(1.0, 0.96, 0.86) * pow(max(sunDot, 1e-4), 14.0) * 1.35;
+            ? mix(horizon, zenith, pow(clamp(y, 1e-4, 1.0), 0.48))
+            : mix(vec3(0.55, 0.58, 0.62), ground, smoothstep(0.0, -0.32, y));
+          // Crisp bright sky cloud bands for sweeping specular highlights across hoods & fenders
+          float cloudBand = smoothstep(0.12, 0.22, y) * (1.0 - smoothstep(0.32, 0.56, y));
+          float cloudWave = sin(az * 3.0 + 0.4) * 0.5 + 0.5;
+          float cloudWave2 = sin(az * 7.0 - 1.1) * 0.5 + 0.5;
+          col = mix(col, vec3(1.18, 1.2, 1.24), cloudBand * smoothstep(0.35, 0.8, cloudWave * 0.65 + cloudWave2 * 0.35) * 0.72);
+          // Crisp dark-steel urban skyline reflection silhouette along the horizon line
+          float skylineH = 0.025 + 0.075 * step(0.18, fract(sin(floor(az * 10.0) * 12.9898) * 43758.5453)) * (0.4 + 0.6 * abs(sin(floor(az * 10.0) * 2.1)));
+          if (y > -0.02 && y < skylineH) {
+            float towerTone = 0.20 + 0.16 * fract(sin(floor(az * 10.0) * 78.233) * 43758.5453);
+            col = vec3(towerTone, towerTone * 1.08, towerTone * 1.22);
+          }
+          // Bright crisp specular sun highlight disc
+          float sunDot = max(dot(d, normalize(vec3(0.55, 0.68, 0.48))), 0.0);
+          col += vec3(1.35, 1.28, 1.12) * pow(max(sunDot, 1e-4), 28.0) * 2.2;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
     const outdoorSkyMesh = new THREE.Mesh(outdoorSkyGeo, outdoorSkyMat);
     outdoorEnvScene.add(outdoorSkyMesh);
-    this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.02);
+    this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.008);
     outdoorSkyGeo.dispose();
     outdoorSkyMat.dispose();
 
@@ -628,19 +642,14 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxDpr = this.garageLocked
       ? this.isMobile || this.isIOS
-        ? 1.35
+        ? 1.5
         : 2.0
       : this.isMobile || this.isIOS
-        ? 1.15
-        : 1.75;
-    const baseDpr =
-      this.isMobile || this.isIOS
-        ? Math.min(dpr, maxDpr)
-        : this.currentSettings.graphics.antiAliasing
-          ? Math.min(dpr, maxDpr)
-          : Math.min(dpr, 1.0);
-    const resScale = Math.max(0.5, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    const minDpr = this.isMobile || this.isIOS ? (this.garageLocked ? 1.0 : 0.92) : 1.0;
+        ? 1.45
+        : 1.85;
+    const baseDpr = Math.min(dpr, maxDpr);
+    const resScale = Math.max(0.65, Math.min(1, this.currentSettings.graphics.resolution / 100));
+    const minDpr = this.isMobile || this.isIOS ? (this.garageLocked ? 1.2 : 1.12) : 1.0;
     return Math.max(minDpr, baseDpr * resScale);
   }
 
@@ -1829,8 +1838,8 @@ export class OpenWorldEngine {
         this.upgradeBayKeyLight.intensity = 0;
         this.upgradeBayKeyLight.castShadow = false;
       }
-      this.renderer.toneMappingExposure = 1.06;
-      this.scene.environmentIntensity = 0.68;
+      this.renderer.toneMappingExposure = 1.04;
+      this.scene.environmentIntensity = 0.94;
     }
   }
 

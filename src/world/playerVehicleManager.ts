@@ -653,8 +653,8 @@ export function sanitizeVehicleMaterial(
     typeof std.clearcoat === 'number'
   ) {
     if (isBodyPaint) {
-      std.clearcoat = Math.max(std.clearcoat || 0, 0.85);
-      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.06, 0.06);
+      std.clearcoat = Math.max(std.clearcoat || 0, 0.96);
+      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.045, 0.045);
     } else if (isTireOrMatte) {
       std.clearcoat = 0;
     } else if (isMobile) {
@@ -666,19 +666,19 @@ export function sanitizeVehicleMaterial(
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
     if (std.transparent) {
-      std.envMapIntensity = 0.92;
+      std.envMapIntensity = 1.2;
     } else if (isTireOrMatte) {
       std.envMapIntensity = 0.28;
     } else if (isChromeOrRim) {
-      std.envMapIntensity = 0.88;
+      std.envMapIntensity = 1.22;
     } else if (isBodyPaint) {
-      std.envMapIntensity = 0.82;
+      std.envMapIntensity = 1.38;
     } else {
-      std.envMapIntensity = 0.48;
+      std.envMapIntensity = 0.58;
     }
   }
-  const texAniso = Math.min(maxAnisotropy, isMobile ? 4 : 16);
-  const maxColorDim = isMobile ? (isBodyPaint ? 768 : 384) : 2048;
+  const texAniso = Math.min(maxAnisotropy, isMobile ? 8 : 16);
+  const maxColorDim = isMobile ? (isBodyPaint ? 1024 : 512) : 2048;
   const maxSecondaryDim = isMobile ? 256 : 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
@@ -4404,11 +4404,12 @@ export async function createPlayerVehicleInstance(
       frontAxleZ: frontZ,
       rearAxleZ: rearZ,
     });
-    if (!skipInCarDriver) {
+    if (!remoteLightweight) {
       driverMount = createModularSeatedDriverMount({
         chassisGroup,
         seatSpec: driverSeatSpec,
-        castShadow: true,
+        castShadow: !skipInCarDriver,
+        skipRemoteBundle: skipInCarDriver,
       });
       chassisGroup.add(passengerGroup);
     }

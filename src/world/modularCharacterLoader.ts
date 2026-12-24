@@ -74,6 +74,37 @@ export interface ModularAnimationClipData {
 }
 
 const BASE_BODY_BYTES = 7_235_000;
+const MODULAR_CACHE_NAME = 'city-online-modular-cc-v1';
+
+async function fetchCachedBinary(
+  url: string,
+  expectedBytes: number,
+  onProgress?: (loadedBytes: number, totalBytes: number) => void,
+): Promise<ArrayBuffer> {
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(MODULAR_CACHE_NAME);
+      const hit = await cache.match(url);
+      if (hit && hit.ok) {
+        const buf = await hit.arrayBuffer();
+        if (buf.byteLength > 256) {
+          onProgress?.(buf.byteLength, buf.byteLength);
+          return buf;
+        }
+      }
+    } catch {
+      // Ignore Cache API restrictions (private mode / quota)
+    }
+  }
+  const buffer = await fetchGlbWithProgress(url, { expectedBytes, onProgress });
+  if (typeof caches !== 'undefined' && buffer.byteLength > 256) {
+    void caches
+      .open(MODULAR_CACHE_NAME)
+      .then((cache) => cache.put(url, new Response(buffer.slice(0))))
+      .catch(() => {});
+  }
+  return buffer;
+}
 
 let sharedLoader: GLTFLoader | null = null;
 function getLoader(): GLTFLoader {
@@ -93,8 +124,26 @@ async function fetchJsonCached<T>(relPath: string): Promise<T> {
   let p = jsonCache.get(url) as Promise<T> | undefined;
   if (!p) {
     p = (async () => {
+      if (typeof caches !== 'undefined') {
+        try {
+          const cache = await caches.open(MODULAR_CACHE_NAME);
+          const hit = await cache.match(url);
+          if (hit && hit.ok) {
+            return (await hit.json()) as T;
+          }
+        } catch {
+          // Ignore cache read error
+        }
+      }
       const res = await fetch(url);
       if (!res.ok) throw new Error(`Failed to fetch ${relPath} (HTTP ${res.status})`);
+      const clone = res.clone();
+      if (typeof caches !== 'undefined') {
+        void caches
+          .open(MODULAR_CACHE_NAME)
+          .then((cache) => cache.put(url, clone))
+          .catch(() => {});
+      }
       return (await res.json()) as T;
     })();
     jsonCache.set(url, p);
@@ -117,10 +166,7 @@ export function loadModularBaseBodyGltf(
   let p = glbCache.get(url);
   if (!p) {
     p = (async () => {
-      const buffer = await fetchGlbWithProgress(url, {
-        expectedBytes: BASE_BODY_BYTES,
-        onProgress,
-      });
+      const buffer = await fetchCachedBinary(url, BASE_BODY_BYTES, onProgress);
       return parseGlbBuffer(buffer);
     })();
     glbCache.set(url, p);
@@ -136,7 +182,7 @@ export function loadModularGarmentGltf(file: string, expectedBytes = 650_000): P
   let p = glbCache.get(url);
   if (!p) {
     p = (async () => {
-      const buffer = await fetchGlbWithProgress(url, { expectedBytes });
+      const buffer = await fetchCachedBinary(url, expectedBytes);
       return parseGlbBuffer(buffer);
     })();
     glbCache.set(url, p);
@@ -152,7 +198,7 @@ export function loadModularHairGltf(file: string, expectedBytes = 1_500_000): Pr
   let p = glbCache.get(url);
   if (!p) {
     p = (async () => {
-      const buffer = await fetchGlbWithProgress(url, { expectedBytes });
+      const buffer = await fetchCachedBinary(url, expectedBytes);
       return parseGlbBuffer(buffer);
     })();
     glbCache.set(url, p);

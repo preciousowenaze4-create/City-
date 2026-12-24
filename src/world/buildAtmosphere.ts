@@ -410,10 +410,10 @@ export function buildAtmosphere(
       const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
       scene.fog.density =
         storm > 0.05
-          ? 0.00012 + Math.pow(distNorm, 2.0) * 0.0001
+          ? 0.0001 + Math.pow(distNorm, 2.0) * 0.00009
           : solar.daylight > 0.25
-            ? 0.000018 + Math.pow(distNorm, 2.4) * 0.000038
-            : 0.000028;
+            ? 0.000008 + Math.pow(distNorm, 2.5) * 0.000018
+            : 0.000022;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);

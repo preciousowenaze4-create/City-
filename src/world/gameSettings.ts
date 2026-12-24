@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 10;
+const SETTINGS_SCHEMA_VERSION = 11;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -216,12 +216,12 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
     graphics: {
       ...base.graphics,
       quality: 'medium',
-      resolution: 75,
-      renderDistance: 620,
-      propsDistance: 100,
+      resolution: 100,
+      renderDistance: 640,
+      propsDistance: 110,
       carDetailsDistance: 85,
       frameRate: 60,
-      shadows: 'low',
+      shadows: 'off',
       shadowDistance: 48,
       antiAliasing: false,
       ambientOcclusion: false,
@@ -344,13 +344,11 @@ export function getGameSettings(): GameSettings {
       }
       if (onMobile) {
         merged.graphics.quality = 'medium';
-        merged.graphics.resolution = 75;
-        merged.graphics.renderDistance = Math.min(Math.max(merged.graphics.renderDistance, 520), 650);
-        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 100);
+        merged.graphics.resolution = 100;
+        merged.graphics.renderDistance = Math.min(Math.max(merged.graphics.renderDistance, 560), 680);
+        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 110);
         merged.graphics.carDetailsDistance = Math.min(merged.graphics.carDetailsDistance, 85);
-        if (merged.graphics.shadows === 'medium' || merged.graphics.shadows === 'high') {
-          merged.graphics.shadows = 'low';
-        }
+        merged.graphics.shadows = 'off';
         merged.graphics.shadowDistance = Math.min(Math.max(merged.graphics.shadowDistance, 42), 54);
         merged.graphics.ambientOcclusion = false;
         merged.graphics.antiAliasing = false;

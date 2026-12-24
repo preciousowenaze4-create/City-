@@ -992,8 +992,22 @@ export async function createOpenWorldActors(options: {
   };
 
   const unflipVehicle = () => {
-    const gNow = groundAtSafe(carState.x, carState.z, carState.y + 1.5);
-    carState.y = gNow + 0.18;
+    let targetX = carState.x;
+    let targetZ = carState.z;
+    let targetYaw = carState.yaw;
+    if (worldState?.snapToRoad) {
+      const roadPose = worldState.snapToRoad(carState.x, carState.z, carState.yaw, 140);
+      if (roadPose) {
+        targetX = roadPose.x;
+        targetZ = roadPose.z;
+        targetYaw = roadPose.yaw;
+      }
+    }
+    const gNow = groundAtSafe(targetX, targetZ, Math.max(carState.y, 0) + 2.5);
+    carState.x = targetX;
+    carState.z = targetZ;
+    carState.yaw = targetYaw;
+    carState.y = gNow + 0.08;
     carState.velX = 0;
     carState.velZ = 0;
     carState.velY = 0;
@@ -1015,6 +1029,10 @@ export async function createOpenWorldActors(options: {
     carState.chassisRollVel = 0;
     carState.chassisBounceY = 0;
     carState.chassisBounceVel = 0;
+    if (activeVehicle) {
+      activeVehicle.root.position.set(carState.x, carState.y, carState.z);
+      activeVehicle.root.rotation.set(0, carState.yaw, 0);
+    }
   };
 
   const repairVehicle = () => {
@@ -2322,13 +2340,31 @@ export async function createOpenWorldActors(options: {
               }
             }
           }
-          // Body/roof scraping friction on ground contact
+          // Real gravity tipping torque around ground contact so nose-down/tail-down cars always
+          // fall naturally onto their side/roof instead of balancing vertically in mid-air (IMG_6652)
+          if (uprightness < 0.86) {
+            const gravPitchTorque = (ry * _localUp.z - rz * _localUp.y) * (-10.8);
+            const gravRollTorque = (rx * _localUp.y - ry * _localUp.x) * (-10.8);
+            carState.bodyPitchVel += (gravPitchTorque / Ipitch) * subDt;
+            carState.bodyRollVel += (gravRollTorque / Iroll) * subDt;
+            // Break unstable dead-vertical nose-stand balance cleanly
+            if (Math.abs(uprightness) < 0.30 && Math.abs(carState.bodyPitchVel) < 0.55) {
+              const tipSign = carState.bodyPitch >= 0 ? 1 : -1;
+              carState.bodyPitchVel += tipSign * 2.2 * subDt;
+            }
+            if (Math.abs(uprightness) < 0.30 && Math.abs(carState.bodyRollVel) < 0.45 && Math.abs(carState.bodyRoll) > 0.12) {
+              carState.bodyRollVel += Math.sign(carState.bodyRoll) * 1.8 * subDt;
+            }
+          }
+
+          // Body/roof scraping friction on ground contact (looser angular damping while tipping!)
           const scrapeDecay = Math.exp(-3.4 * subDt);
           carState.velX *= scrapeDecay;
           carState.velZ *= scrapeDecay;
-          carState.bodyPitchVel *= Math.exp(-4.2 * subDt);
-          carState.bodyRollVel *= Math.exp(-4.2 * subDt);
-          carState.yawRate *= Math.exp(-3.0 * subDt);
+          const tipAngDamp = uprightness < 0.45 ? 1.15 : 3.2;
+          carState.bodyPitchVel *= Math.exp(-tipAngDamp * subDt);
+          carState.bodyRollVel *= Math.exp(-tipAngDamp * subDt);
+          carState.yawRate *= Math.exp(-2.8 * subDt);
         }
 
         // Light angular air damping when airborne; real lateral rollover torque & tipping on sharp G-loads / ledges

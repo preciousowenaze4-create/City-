@@ -441,10 +441,10 @@ test('detectDefaultGameSettings uses lean GPU defaults on mobile and crisp defau
 
   const mobile = detectDefaultGameSettings(true);
   assert.equal(mobile.graphics.quality, 'medium');
-  assert.ok(mobile.graphics.resolution <= 75);
+  assert.equal(mobile.graphics.resolution, 100);
   assert.equal(mobile.graphics.antiAliasing, false);
   assert.equal(mobile.graphics.ambientOcclusion, false);
-  assert.equal(mobile.graphics.shadows, 'low');
+  assert.equal(mobile.graphics.shadows, 'off');
   assert.ok(mobile.graphics.renderDistance <= 700);
 
   const desktop = detectDefaultGameSettings(false);
