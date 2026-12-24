@@ -185,7 +185,8 @@ export const DISTRICT_CONNECTING_ROADS: readonly ConnectingRoadSegmentSpec[] = [
     roadClass: 'primary',
     lanes: 4,
     points: [
-      [740, 0],
+      [750, 27],
+      [795, 0],
       [840, 0],
       [920, 0],
     ],

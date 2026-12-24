@@ -21,6 +21,8 @@ import {
   createGasStationManager,
   type GasStationFrameResult,
 } from '../world/gasStationManager';
+import { classifyBuildingPinCategory } from '../world/mapNavigation';
+import { buildMetropolisMapGrid } from '../world/mapShapes';
 import { carAudioEngine } from '../world/carAudioEngine';
 import {
   createKnockableRoadProps,
@@ -51,9 +53,11 @@ export interface AllWorldMinimapSnapshot {
   cityId: CityId;
   roads: Array<Array<[number, number]>>;
   roadClasses: string[];
+  roadNames?: string[];
   buildings: Array<Array<[number, number]>>;
   land: Array<Array<[number, number]>>;
   parks: Array<Array<[number, number]>>;
+  water?: Array<Array<[number, number]>>;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   landmarks: AllWorldLandmark[];
   oceanDriveOffsetX: number;
@@ -1386,12 +1390,66 @@ export async function mountAllWorld(options: {
   clearAndConnectExpandedCity(map, districtCenter);
   groundFloatingBuildingParts(map);
 
+  // Extract real named buildings from NYC & Miami for rich CPM-style map labels & corner icons
+  const extractedNamedBuildings: Array<{ name: string; x: number; z: number; h: number; color: string; group: string; district: string }> = [];
+  const rawNamedCands: Array<{ name: string; x: number; z: number; h: number; color: string; group: string; district: string; score: number }> = [];
+  for (const b of map.buildings || []) {
+    if (!b || !b.n || !Array.isArray(b.p) || b.p.length < 3) continue;
+    const cleanName = String(b.n).trim();
+    if (!cleanName || cleanName.length > 34) continue;
+    let cx = 0;
+    let cz = 0;
+    for (let k = 0; k < b.p.length; k++) {
+      cx += b.p[k][0];
+      cz += b.p[k][1];
+    }
+    cx /= b.p.length;
+    cz /= b.p.length;
+    const h = Number(b.h) || 12;
+    const cat = classifyBuildingPinCategory(String(b.t || ''), h);
+    const boost = cat.group === 'hotel' ? 50 : cat.group === 'civic' ? 44 : cat.group === 'tower' ? 38 : cat.group === 'commercial' ? 24 : 18;
+    rawNamedCands.push({
+      name: cleanName,
+      x: cx,
+      z: cz,
+      h,
+      color: cat.color,
+      group: cat.group,
+      district: b._district || 'nyc',
+      score: h + boost,
+    });
+  }
+  rawNamedCands.sort((a, b) => b.score - a.score);
+  const minLabelSep = 72;
+  for (let i = 0; i < rawNamedCands.length && extractedNamedBuildings.length < 135; i++) {
+    const c = rawNamedCands[i];
+    let tooClose = false;
+    for (let j = 0; j < extractedNamedBuildings.length; j++) {
+      const o = extractedNamedBuildings[j];
+      if (Math.hypot(o.x - c.x, o.z - c.z) < minLabelSep) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+    extractedNamedBuildings.push({
+      name: c.name,
+      x: c.x,
+      z: c.z,
+      h: c.h,
+      color: c.color,
+      group: c.group,
+      district: c.district,
+    });
+  }
+
   const miamiRoads = miamiRoadSet;
   const landmarks: Array<{ name: string; x: number; z: number; h?: number; color: string; group: string; district: string }> = [
-    { name: 'Midtown NYC · W 42nd St', x: 6.3, z: 50.9, h: 90, color: '#38bdf8', group: 'city', district: 'nyc' },
-    { name: 'Miami Beach · Collins Ave', x: 666.6, z: -2557.8, h: 45, color: '#f472b6', group: 'city', district: 'miami' },
-    { name: 'Portofino Tower', x: 174.8, z: -1249.1, h: 110, color: '#fb7185', group: 'tower', district: 'miami' },
-    { name: 'Ocean Drive · Art Deco', x: -1698, z: 24, h: 30, color: '#22d3ee', group: 'city', district: 'ocean-drive' },
+    { name: 'Midtown NYC', x: 6.3, z: 50.9, h: 90, color: '#3b82f6', group: 'city', district: 'nyc' },
+    { name: 'Miami Beach', x: 666.6, z: -2557.8, h: 45, color: '#3b82f6', group: 'city', district: 'miami' },
+    { name: 'Portofino Tower', x: 174.8, z: -1249.1, h: 110, color: '#0284c7', group: 'city', district: 'miami' },
+    { name: 'Ocean Drive', x: -1698, z: 24, h: 30, color: '#3b82f6', group: 'city', district: 'ocean-drive' },
+    ...extractedNamedBuildings,
   ];
 
   const isMetropolisSpawn =
@@ -1448,18 +1506,18 @@ export async function mountAllWorld(options: {
     },
     traffic: false,
     streaming: {
-      radius: desk ? 460 : 125,
-      spawnRadius: isOceanDriveSpawn || isMetropolisSpawn ? 45 : desk ? 175 : 70,
+      radius: desk ? 520 : 215,
+      spawnRadius: isOceanDriveSpawn || isMetropolisSpawn ? 55 : desk ? 190 : 105,
       fillerRadius: 0,
-      keep: desk ? 180 : 28,
-      maxReach: desk ? 220 : 55,
-      openRadius: desk ? 180 : 50,
+      keep: desk ? 200 : 65,
+      maxReach: desk ? 260 : 120,
+      openRadius: desk ? 220 : 115,
       altitudeScale: 3,
-      detailMargin: desk ? 36 : 8,
-      detailKeep: desk ? 24 : 6,
-      budgetMs: desk ? 1.5 : 0.55,
-      maxConcurrent: 1,
-      uploadBytesPerFrame: desk ? 2.0e6 : 0.35e6,
+      detailMargin: desk ? 36 : 12,
+      detailKeep: desk ? 24 : 8,
+      budgetMs: desk ? 2.0 : 0.85,
+      maxConcurrent: desk ? 2 : 1,
+      uploadBytesPerFrame: desk ? 2.2e6 : 0.55e6,
       prewarmAt: initialSpawn ? { x: initialSpawn.x, z: initialSpawn.z } : undefined,
     },
     lights: { clustered: false },
@@ -1481,7 +1539,7 @@ export async function mountAllWorld(options: {
   let oceanDrivePromise: Promise<void> | null = null;
   let disposedUnified = false;
 
-  // Lightweight causeway bridge ramp so driving onto Ocean Drive seawall at z=24.4 is smooth
+  // Lightweight causeway bridge decks + subtle road markings connecting all 5 cities seamlessly
   const causewayRampGeo = new THREE.BoxGeometry(36, 0.76, 22);
   const causewayRampMat = new THREE.MeshStandardMaterial({
     color: 0x353b43,
@@ -1492,6 +1550,60 @@ export async function mountAllWorld(options: {
   causewayRampMesh.position.set(odOffsetX + 12, 0.38, 24.4);
   causewayRampMesh.receiveShadow = !isSoftwareGl;
   worldContainer.add(causewayRampMesh);
+
+  // Add thin zero-draw-call-overhead merged asphalt road ribbons & center stripes for all connecting highways
+  const bridgeGroup = new THREE.Group();
+  bridgeGroup.name = 'UnifiedHighwayBridges';
+  const bridgeDisposables: Array<{ dispose: () => void }> = [];
+  const bridgeRoadMat = new THREE.MeshStandardMaterial({
+    color: 0x333942,
+    roughness: 0.9,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const bridgeEdgeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  const bridgeCenterMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+  bridgeDisposables.push(bridgeRoadMat, bridgeEdgeMat, bridgeCenterMat);
+  for (const seg of DISTRICT_CONNECTING_ROADS) {
+    const halfW = seg.lanes >= 4 ? 10.5 : 7.0;
+    for (let i = 0; i < seg.points.length - 1; i++) {
+      const [ax, az] = seg.points[i];
+      const [bx, bz] = seg.points[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 1) continue;
+      const mx = (ax + bx) * 0.5;
+      const mz = (az + bz) * 0.5;
+      const ang = Math.atan2(bx - ax, bz - az);
+      const deckGeo = new THREE.PlaneGeometry(halfW * 2, len + 2);
+      deckGeo.rotateX(-Math.PI / 2);
+      const deck = new THREE.Mesh(deckGeo, bridgeRoadMat);
+      deck.position.set(mx, 0.09, mz);
+      deck.rotation.y = ang;
+      deck.receiveShadow = !isSoftwareGl;
+      bridgeGroup.add(deck);
+      bridgeDisposables.push(deckGeo);
+
+      const stripeGeo = new THREE.PlaneGeometry(0.45, Math.max(2, len - 2));
+      stripeGeo.rotateX(-Math.PI / 2);
+      const centerLine = new THREE.Mesh(stripeGeo, bridgeCenterMat);
+      centerLine.position.set(mx, 0.115, mz);
+      centerLine.rotation.y = ang;
+      bridgeGroup.add(centerLine);
+      bridgeDisposables.push(stripeGeo);
+
+      const edgeOffX = Math.cos(ang) * (halfW - 0.6);
+      const edgeOffZ = -Math.sin(ang) * (halfW - 0.6);
+      for (const s of [-1, 1]) {
+        const edgeLine = new THREE.Mesh(stripeGeo, bridgeEdgeMat);
+        edgeLine.position.set(mx + edgeOffX * s, 0.115, mz + edgeOffZ * s);
+        edgeLine.rotation.y = ang;
+        bridgeGroup.add(edgeLine);
+      }
+    }
+  }
+  worldContainer.add(bridgeGroup);
 
   const ensureOceanDriveMounted = (): Promise<void> => {
     if (oceanDriveHandle) return Promise.resolve();
@@ -1816,9 +1928,13 @@ export async function mountAllWorld(options: {
   };
 
   const minimapRaw = world.getMinimapData();
-  minimapRaw.roads = minimapRaw.roads || [];
-  minimapRaw.roadClasses = minimapRaw.roadClasses || [];
-  // Append Ocean Drive boulevard + cross streets for unified minimap & full world map
+  minimapRaw.roads = minimapRaw.roads ? [...minimapRaw.roads] : [];
+  minimapRaw.roadClasses = minimapRaw.roadClasses ? [...minimapRaw.roadClasses] : [];
+  minimapRaw.buildings = minimapRaw.buildings ? [...minimapRaw.buildings] : [];
+  minimapRaw.parks = minimapRaw.parks ? [...minimapRaw.parks] : [];
+  const minimapWater: Array<Array<[number, number]>> = ((minimapRaw as { water?: Array<Array<[number, number]>> }).water || []);
+
+  // Append Ocean Drive boulevard + cross streets + Lummus Park + Art Deco hotel footprints
   minimapRaw.roads.push([[odOffsetX - 18, -960], [odOffsetX - 18, 960]]);
   minimapRaw.roadClasses.push('primary');
   minimapRaw.roads.push([[odOffsetX - 400, -960], [odOffsetX - 400, 960]]);
@@ -1827,24 +1943,104 @@ export async function mountAllWorld(options: {
     minimapRaw.roads.push([[odOffsetX - 400, cs.z], [odOffsetX + 9.2, cs.z]]);
     minimapRaw.roadClasses.push(cs.far ? 'residential' : 'secondary');
   }
+  minimapRaw.parks.push([
+    [odOffsetX - 8, -940],
+    [odOffsetX + 20, -940],
+    [odOffsetX + 20, 940],
+    [odOffsetX - 8, 940],
+  ]);
+
+  const odHotelSpecs = streetPlan() as Array<{
+    name?: string;
+    fx?: number;
+    z0?: number;
+    z1?: number;
+    depth?: number;
+    floors?: number;
+  }>;
+  const odHotelLandmarks: AllWorldLandmark[] = [];
+  for (let i = 0; i < odHotelSpecs.length; i++) {
+    const hs = odHotelSpecs[i];
+    if (!hs || typeof hs.z0 !== 'number' || typeof hs.z1 !== 'number') continue;
+    const fx = typeof hs.fx === 'number' ? hs.fx : -30;
+    const depth = typeof hs.depth === 'number' ? hs.depth : 22;
+    const x0 = odOffsetX + fx - depth;
+    const x1 = odOffsetX + fx;
+    minimapRaw.buildings.push([
+      [x0, hs.z0],
+      [x1, hs.z0],
+      [x1, hs.z1],
+      [x0, hs.z1],
+    ]);
+    if (hs.name && i % 2 === 0 && Math.abs((hs.z0 + hs.z1) * 0.5) < 760) {
+      odHotelLandmarks.push({
+        name: hs.name,
+        x: (x0 + x1) * 0.5,
+        z: (hs.z0 + hs.z1) * 0.5,
+        h: Math.round((hs.floors || 3) * 3.5),
+        color: '#6366f1',
+        group: 'hotel',
+        district: 'ocean-drive',
+      });
+    }
+  }
+
+  // Append Metropolis downtown street grid & crisp building block silhouettes
+  const metroGrid = buildMetropolisMapGrid();
+  for (let i = 0; i < metroGrid.roads.length; i++) {
+    minimapRaw.roads.push(metroGrid.roads[i]);
+    minimapRaw.roadClasses.push(metroGrid.roadClasses[i]);
+  }
+  for (let i = 0; i < metroGrid.buildings.length; i++) {
+    minimapRaw.buildings.push(metroGrid.buildings[i]);
+  }
+
   if (hasGarage && libreCorsaTrack) {
     for (const poly of libreCorsaTrack.index.minimapPolylines) {
       minimapRaw.roads.push(poly.points);
       minimapRaw.roadClasses.push(poly.roadClass);
     }
   }
+
   const worldLandmarks: AllWorldLandmark[] = landmarks.map(
     (lm: { name: string; x: number; z: number; h?: number; color: string; group: string; district: string }) => ({
       name: lm.name,
-      x: lm.x - worldOffsetX,
-      z: lm.z - worldOffsetZ,
+      x: lm.group === 'city' ? lm.x : lm.x - worldOffsetX,
+      z: lm.group === 'city' ? lm.z : lm.z - worldOffsetZ,
       h: lm.h || 10,
       color: lm.color,
       group: lm.group,
       district: lm.district,
     }),
   );
+  // Dedupe Ocean Drive named hotels slightly so map stays readable
+  for (let i = 0; i < odHotelLandmarks.length; i++) {
+    const h = odHotelLandmarks[i];
+    if (!worldLandmarks.some((o) => o.district === 'ocean-drive' && Math.hypot(o.x - h.x, o.z - h.z) < 88)) {
+      worldLandmarks.push(h);
+    }
+  }
+  worldLandmarks.push({
+    name: 'Lummus Park & Beach',
+    x: odOffsetX + 42,
+    z: 40,
+    h: 0,
+    color: '#14b8a6',
+    group: 'park',
+    district: 'ocean-drive',
+  });
+
   if (hasGarage) {
+    // Explicit Garage landmark so filter toggle works seamlessly
+    worldLandmarks.push({
+      name: 'Garage',
+      x: SAVED_GARAGE_CONFIG.spawnOutside.x,
+      z: SAVED_GARAGE_CONFIG.spawnOutside.z,
+      h: 12,
+      color: '#f97316',
+      group: 'garage',
+      district: 'nyc',
+    });
     for (const d of CUSTOM_DISTRICTS) {
       if (d.id === 'cpm_garage') continue;
       worldLandmarks.push({
@@ -1852,8 +2048,8 @@ export async function mountAllWorld(options: {
         x: d.centerX,
         z: d.centerZ,
         h: d.isCircuitOrHighway ? 20 : 35,
-        color: d.pinColor,
-        group: 'district',
+        color: '#3b82f6',
+        group: 'city',
         district: d.id,
       });
     }
@@ -1870,11 +2066,11 @@ export async function mountAllWorld(options: {
     }
     for (const s of GAS_STATION_SITES) {
       worldLandmarks.push({
-        name: s.label,
+        name: s.shortLabel,
         x: s.x,
         z: s.z,
         h: 12,
-        color: '#ef4444',
+        color: '#0ea5e9',
         group: 'fuel',
         district: 'fuel',
       });
@@ -2337,11 +2533,15 @@ export async function mountAllWorld(options: {
         lastCamZ = camPos.z;
       }
       world.update(dt, camPos);
-      if (camPos && camPos.x < -820 && !oceanDriveHandle && !oceanDrivePromise) {
+      if (camPos && camPos.x < -450 && !oceanDriveHandle && !oceanDrivePromise) {
         void ensureOceanDriveMounted();
       }
       if (oceanDriveHandle) {
-        const nearOd = Boolean(camPos && camPos.x < -1050 && Math.abs(camPos.z) < 1350);
+        const nearOd = Boolean(
+          camPos &&
+            ((camPos.x < -300 && Math.abs(camPos.z) < 1750) ||
+              (camPos.z < -850 && camPos.x < 100)),
+        );
         oceanDriveHandle.root.visible = nearOd;
         if (nearOd) {
           oceanDriveHandle.update(dt, elapsed, cam);
@@ -2376,6 +2576,7 @@ export async function mountAllWorld(options: {
       buildings: minimapRaw.buildings || [],
       land: minimapRaw.land || [],
       parks: minimapRaw.parks || [],
+      water: minimapWater,
       bounds: { ...EXPANDED_WORLD_FOOTPRINT },
       landmarks: worldLandmarks,
       oceanDriveOffsetX: odOffsetX,
@@ -2389,6 +2590,7 @@ export async function mountAllWorld(options: {
       cityRoadProps.dispose();
       causewayRampGeo.dispose();
       causewayRampMat.dispose();
+      for (const d of bridgeDisposables) d.dispose();
       const disposedTex = new Set<THREE.Texture>();
       const disposedMat = new Set<THREE.Material>();
       const sharedEnv = scene.environment ?? prevEnv;

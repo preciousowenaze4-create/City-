@@ -1,0 +1,238 @@
+import { GAS_STATION_SITES, type GasStationSiteSpec } from './gasStationSites';
+import { SAVED_GARAGE_CONFIG } from './worldLayout';
+
+export interface MapRect {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  fill: string;
+  stroke?: string;
+}
+
+export interface MapCircle {
+  x: number;
+  z: number;
+  r: number;
+  fill: string;
+  stroke?: string;
+}
+
+export interface GasStationMapFootprint {
+  id: GasStationSiteSpec['id'];
+  name: string;
+  shortLabel: string;
+  x: number;
+  z: number;
+  pad: MapRect;
+  canopy: MapRect;
+  store?: MapRect;
+  bays: MapRect[];
+  tanks: MapCircle[];
+}
+
+export function buildGasStationMapFootprints(): GasStationMapFootprint[] {
+  return GAS_STATION_SITES.map((s) => {
+    const cx = s.x;
+    const cz = s.z;
+    if (s.id === 'hwy95_plaza') {
+      // gas_station.glb: 6 red bays flanking central pump island + canopy + convenience store
+      return {
+        id: s.id,
+        name: s.label,
+        shortLabel: s.shortLabel,
+        x: cx,
+        z: cz,
+        pad: { x: cx, z: cz, w: 72, d: 52, fill: 'rgba(148, 163, 184, 0.34)', stroke: 'rgba(255,255,255,0.45)' },
+        canopy: { x: cx - 0.5, z: cz - 0.4, w: 22, d: 10.5, fill: '#334155', stroke: '#e2e8f0' },
+        store: { x: cx - 1, z: cz + 14.5, w: 24, d: 11, fill: '#1e293b', stroke: '#94a3b8' },
+        bays: [
+          { x: cx - 6.4, z: cz - 2.2, w: 3.4, d: 2.6, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx - 1.1, z: cz - 2.2, w: 3.4, d: 2.6, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx + 4.6, z: cz - 2.2, w: 3.4, d: 2.6, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx - 6.4, z: cz + 1.3, w: 3.4, d: 2.6, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx - 1.1, z: cz + 1.3, w: 3.4, d: 2.6, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx + 4.6, z: cz + 1.3, w: 3.4, d: 2.6, fill: 'rgba(239, 68, 68, 0.78)' },
+        ],
+        tanks: [],
+      };
+    }
+    if (s.id === 'ocean_causeway') {
+      // gas_station2.glb: 4 bays at z ~ -18.7, canopy roof, coastal corner store
+      return {
+        id: s.id,
+        name: s.label,
+        shortLabel: s.shortLabel,
+        x: cx,
+        z: cz,
+        pad: { x: cx, z: cz - 8, w: 60, d: 62, fill: 'rgba(148, 163, 184, 0.34)', stroke: 'rgba(255,255,255,0.45)' },
+        canopy: { x: cx + 1.1, z: cz - 18.7, w: 19, d: 11, fill: '#334155', stroke: '#e2e8f0' },
+        store: { x: cx + 1.1, z: cz + 4.5, w: 22, d: 12, fill: '#1e293b', stroke: '#94a3b8' },
+        bays: [
+          { x: cx - 2.9, z: cz - 17.1, w: 3.6, d: 2.5, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx + 5.2, z: cz - 17.1, w: 3.6, d: 2.5, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx - 2.9, z: cz - 20.4, w: 3.6, d: 2.5, fill: 'rgba(239, 68, 68, 0.78)' },
+          { x: cx + 5.2, z: cz - 20.4, w: 3.6, d: 2.5, fill: 'rgba(239, 68, 68, 0.78)' },
+        ],
+        tanks: [],
+      };
+    }
+    // gas_tanks.glb (Metropolis Super Hub): 8 bays, dual canopy, shop block, 4 industrial storage tanks
+    return {
+      id: s.id,
+      name: s.label,
+      shortLabel: s.shortLabel,
+      x: cx,
+      z: cz,
+      pad: { x: cx, z: cz, w: 88, d: 72, fill: 'rgba(148, 163, 184, 0.34)', stroke: 'rgba(255,255,255,0.45)' },
+      canopy: { x: cx - 6, z: cz - 2, w: 30, d: 14, fill: '#334155', stroke: '#e2e8f0' },
+      store: { x: cx - 6, z: cz + 18, w: 28, d: 13, fill: '#1e293b', stroke: '#94a3b8' },
+      bays: [
+        { x: cx - 16, z: cz - 4.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx - 9, z: cz - 4.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx - 2, z: cz - 4.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx + 5, z: cz - 4.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx - 16, z: cz + 0.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx - 9, z: cz + 0.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx - 2, z: cz + 0.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+        { x: cx + 5, z: cz + 0.5, w: 3.4, d: 2.4, fill: 'rgba(239, 68, 68, 0.78)' },
+      ],
+      tanks: [
+        { x: cx + 24, z: cz - 14, r: 5.5, fill: '#94a3b8', stroke: '#e2e8f0' },
+        { x: cx + 24, z: cz - 1, r: 5.5, fill: '#94a3b8', stroke: '#e2e8f0' },
+        { x: cx + 24, z: cz + 12, r: 5.5, fill: '#94a3b8', stroke: '#e2e8f0' },
+        { x: cx + 12, z: cz + 19, r: 4.0, fill: '#cbd5e1', stroke: '#f8fafc' },
+      ],
+    };
+  });
+}
+
+export const GAS_STATION_FOOTPRINTS: readonly GasStationMapFootprint[] =
+  buildGasStationMapFootprints();
+
+export function getGarageMapFootprint(): {
+  lot: MapRect;
+  apron: MapRect;
+  building: MapRect;
+  bays: MapRect[];
+} {
+  const c = SAVED_GARAGE_CONFIG.center;
+  const s = SAVED_GARAGE_CONFIG.scale;
+  // cpm_garage_v2.glb rotated PI around Y: interior at lz[-31.7..-0.5], lx[-23.1..23.1]
+  return {
+    lot: { x: c.x, z: c.z - 33 * s, w: 116 * s, d: 66 * s, fill: 'rgba(148,163,184,0.28)' },
+    apron: { x: c.x, z: c.z - 9 * s, w: 77 * s, d: 19 * s, fill: 'rgba(203,213,225,0.42)' },
+    building: { x: c.x, z: c.z + 16.2 * s, w: 46.8 * s, d: 31.6 * s, fill: '#334155', stroke: '#f8fafc' },
+    bays: [
+      { x: c.x + 10.5 * s, z: c.z + 1.2 * s, w: 8.6 * s, d: 3.2 * s, fill: '#f97316' },
+      { x: c.x, z: c.z + 1.2 * s, w: 8.6 * s, d: 3.2 * s, fill: '#fb923c' },
+      { x: c.x - 10.5 * s, z: c.z + 1.2 * s, w: 8.6 * s, d: 3.2 * s, fill: '#f97316' },
+    ],
+  };
+}
+
+/**
+ * Crisp architectural block silhouettes representing Metropolis's real downtown street grid
+ * (east of Midtown NYC, matching metropolis.glb bounds x: 840..3280, z: -1200..1200).
+ */
+export function buildMetropolisMapGrid(): {
+  roads: Array<Array<[number, number]>>;
+  roadClasses: string[];
+  buildings: Array<Array<[number, number]>>;
+} {
+  const roads: Array<Array<[number, number]>> = [];
+  const roadClasses: string[] = [];
+  const buildings: Array<Array<[number, number]>> = [];
+
+  const xs = [920, 1280, 1660, 2060, 2460, 2860, 3220];
+  const zs = [-1120, -760, -400, 0, 400, 760, 1120];
+
+  for (let i = 0; i < xs.length; i++) {
+    roads.push([
+      [xs[i], -1140],
+      [xs[i], 1140],
+    ]);
+    roadClasses.push(i === 0 || i === 3 || i === 6 ? 'primary' : 'secondary');
+  }
+  for (let j = 0; j < zs.length; j++) {
+    roads.push([
+      [900, zs[j]],
+      [3240, zs[j]],
+    ]);
+    roadClasses.push(j === 0 || j === 3 || j === 6 ? 'primary' : 'secondary');
+  }
+
+  // Crisp downtown city block & skyscraper corner silhouettes inside each block
+  for (let i = 0; i < xs.length - 1; i++) {
+    for (let j = 0; j < zs.length - 1; j++) {
+      const x0 = xs[i] + 38;
+      const x1 = xs[i + 1] - 38;
+      const z0 = zs[j] + 38;
+      const z1 = zs[j + 1] - 38;
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const pattern = (i * 7 + j * 13) % 4;
+      if (pattern === 0) {
+        // Two twin towers with courtyard
+        buildings.push([
+          [x0, z0],
+          [mx - 18, z0],
+          [mx - 18, z1],
+          [x0, z1],
+        ]);
+        buildings.push([
+          [mx + 18, z0],
+          [x1, z0],
+          [x1, z1],
+          [mx + 18, z1],
+        ]);
+      } else if (pattern === 1) {
+        // L-shaped podium + corner plaza
+        buildings.push([
+          [x0, z0],
+          [x1, z0],
+          [x1, mz - 16],
+          [mx + 12, mz - 16],
+          [mx + 12, z1],
+          [x0, z1],
+        ]);
+      } else if (pattern === 2) {
+        // Four quadrant downtown buildings
+        buildings.push([
+          [x0, z0],
+          [mx - 16, z0],
+          [mx - 16, mz - 16],
+          [x0, mz - 16],
+        ]);
+        buildings.push([
+          [mx + 16, z0],
+          [x1, z0],
+          [x1, mz - 16],
+          [mx + 16, mz - 16],
+        ]);
+        buildings.push([
+          [x0, mz + 16],
+          [mx - 16, mz + 16],
+          [mx - 16, z1],
+          [x0, z1],
+        ]);
+        buildings.push([
+          [mx + 16, mz + 16],
+          [x1, mz + 16],
+          [x1, z1],
+          [mx + 16, z1],
+        ]);
+      } else {
+        // Central landmark tower block
+        buildings.push([
+          [x0 + 22, z0 + 22],
+          [x1 - 22, z0 + 22],
+          [x1 - 22, z1 - 22],
+          [x0 + 22, z1 - 22],
+        ]);
+      }
+    }
+  }
+
+  return { roads, roadClasses, buildings };
+}

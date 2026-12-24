@@ -5455,7 +5455,7 @@ export class OpenWorldEngine {
             this.activeCityId = detectCityIdAt(focusX, focusZ);
           }
           if ((this.isMobile || this.isIOS) && this.isUnifiedOpenWorld(this.activeCityId)) {
-            this.customDistricts?.setBackgroundPaused(focusX < 450 || Math.abs(focusZ) > 1350);
+            this.customDistricts?.setBackgroundPaused(focusX < 180 || Math.abs(focusZ) > 1550);
           }
           if (this.customDistricts?.root.visible) {
             this.customDistricts.updateStreaming(focusX, focusZ);
@@ -5513,8 +5513,8 @@ export class OpenWorldEngine {
         const cz = this.camera.position.z;
         const children = this.customDistricts.root.children;
         const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
-        const maxLodDist = this.isIOS ? 6000 : Math.max(4500, renderDist * 8);
-        const maxFullDist = this.isIOS ? 950 : Math.max(600, renderDist * 1.4);
+        const maxLodDist = this.isIOS ? 6500 : Math.max(4800, renderDist * 8);
+        const maxFullDist = this.isIOS ? 1200 : Math.max(850, renderDist * 1.65);
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
           if (child.name === 'district_cpm_garage' || child.name === 'lod_cpm_garage') {
