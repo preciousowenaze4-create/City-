@@ -1273,8 +1273,18 @@ export function mountModularCharacter(
       const wantHair = cfg.hairStyleId !== 'none' && !hideHairForHelmet ? cfg.hairStyleId : null;
 
       await Promise.all([
-        ...resolved.map((id) => ensureGarmentLoaded(id)),
-        wantHair ? ensureHairLoaded(wantHair) : Promise.resolve(null),
+        ...resolved.map((id) =>
+          ensureGarmentLoaded(id).catch((err) => {
+            console.warn(`[ModularCharacterRig] Could not load garment "${id}":`, err);
+            return null;
+          }),
+        ),
+        wantHair
+          ? ensureHairLoaded(wantHair).catch((err) => {
+              console.warn(`[ModularCharacterRig] Could not load hair "${wantHair}":`, err);
+              return null;
+            })
+          : Promise.resolve(null),
         animMeta.kind === 'cc' && !clipCache.has(animMeta.clipName)
           ? loadModularAnimationClip(animMeta.clipName)
               .then((c) => { clipCache.set(animMeta.clipName, c); })

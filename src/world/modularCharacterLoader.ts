@@ -74,36 +74,18 @@ export interface ModularAnimationClipData {
 }
 
 const BASE_BODY_BYTES = 7_235_000;
-const MODULAR_CACHE_NAME = 'city-online-modular-cc-v1';
+const MODULAR_JSON_CACHE_NAME = 'city-online-modular-cc-json-v1';
 
 async function fetchCachedBinary(
   url: string,
   expectedBytes: number,
   onProgress?: (loadedBytes: number, totalBytes: number) => void,
 ): Promise<ArrayBuffer> {
-  if (typeof caches !== 'undefined') {
-    try {
-      const cache = await caches.open(MODULAR_CACHE_NAME);
-      const hit = await cache.match(url);
-      if (hit && hit.ok) {
-        const buf = await hit.arrayBuffer();
-        if (buf.byteLength > 256) {
-          onProgress?.(buf.byteLength, buf.byteLength);
-          return buf;
-        }
-      }
-    } catch {
-      // Ignore Cache API restrictions (private mode / quota)
-    }
-  }
-  const buffer = await fetchGlbWithProgress(url, { expectedBytes, onProgress });
-  if (typeof caches !== 'undefined' && buffer.byteLength > 256) {
-    void caches
-      .open(MODULAR_CACHE_NAME)
-      .then((cache) => cache.put(url, new Response(buffer.slice(0))))
-      .catch(() => {});
-  }
-  return buffer;
+  return fetchGlbWithProgress(url, {
+    expectedBytes,
+    maxNetworkRetries: 2,
+    onProgress,
+  });
 }
 
 let sharedLoader: GLTFLoader | null = null;
@@ -126,7 +108,7 @@ async function fetchJsonCached<T>(relPath: string): Promise<T> {
     p = (async () => {
       if (typeof caches !== 'undefined') {
         try {
-          const cache = await caches.open(MODULAR_CACHE_NAME);
+          const cache = await caches.open(MODULAR_JSON_CACHE_NAME);
           const hit = await cache.match(url);
           if (hit && hit.ok) {
             return (await hit.json()) as T;
@@ -135,12 +117,19 @@ async function fetchJsonCached<T>(relPath: string): Promise<T> {
           // Ignore cache read error
         }
       }
-      const res = await fetch(url);
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+      let res: Response;
+      try {
+        res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
       if (!res.ok) throw new Error(`Failed to fetch ${relPath} (HTTP ${res.status})`);
       const clone = res.clone();
       if (typeof caches !== 'undefined') {
         void caches
-          .open(MODULAR_CACHE_NAME)
+          .open(MODULAR_JSON_CACHE_NAME)
           .then((cache) => cache.put(url, clone))
           .catch(() => {});
       }
@@ -156,7 +145,7 @@ async function fetchJsonCached<T>(relPath: string): Promise<T> {
 
 async function parseGlbBuffer(buffer: ArrayBuffer): Promise<GLTF> {
   const loader = getLoader();
-  return loader.parseAsync(buffer.slice(0), '');
+  return loader.parseAsync(buffer, '');
 }
 
 export function loadModularBaseBodyGltf(

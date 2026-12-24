@@ -4329,10 +4329,10 @@ export async function createPlayerVehicleInstance(
   let passengerLoading = false;
   let vehicleDisposed = false;
 
-  const skipInCarDriver = Boolean(options?.isMobile || options?.isSoftwareGl);
+  const skipDriverShadows = Boolean(options?.isMobile || options?.isSoftwareGl);
 
   const ensurePassengerLoaded = () => {
-    if (passengerHandle || passengerLoading || !driverSeatSpec || remoteLightweight || skipInCarDriver) return;
+    if (passengerHandle || passengerLoading || !driverSeatSpec || remoteLightweight) return;
     passengerLoading = true;
     const seatSpec = driverSeatSpec;
     const pScale = Math.min(0.95, Math.max(0.76, seatSpec.avatarScale));
@@ -4408,8 +4408,7 @@ export async function createPlayerVehicleInstance(
       driverMount = createModularSeatedDriverMount({
         chassisGroup,
         seatSpec: driverSeatSpec,
-        castShadow: !skipInCarDriver,
-        skipRemoteBundle: skipInCarDriver,
+        castShadow: !skipDriverShadows,
       });
       chassisGroup.add(passengerGroup);
     }

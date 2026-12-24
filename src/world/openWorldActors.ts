@@ -3520,6 +3520,7 @@ export async function createOpenWorldActors(options: {
   // --- Real Customized 53-Bone Modular On-Foot Player + Single-Door Exit/Enter + Proximity Actions ---
   let playerMode: PlayerMode = 'driving';
   let doorAnimT = 0;
+  let doorAnimStartMs = 0;
   let doorAnimSide: 'left' | 'right' = 'left';
   let doorCloseDelay = 0;
   const DOOR_TRANSITION_SEC = 1.85;
@@ -3550,6 +3551,7 @@ export async function createOpenWorldActors(options: {
 
   let footHandle: ModularCharacterHandle | null = null;
   let footLoading = false;
+  let footPreloadAttempted = false;
   let actorsDisposed = false;
   const _ptWorld = new THREE.Vector3();
   const _doorStartPos = new THREE.Vector3();
@@ -3584,7 +3586,7 @@ export async function createOpenWorldActors(options: {
         footGroup.add(mounted.root);
         mounted.setLocomotionPose('idle', 0, 0);
       } catch (err) {
-        console.warn('[OnFootPlayer] Could not load modular character:', err);
+        console.error('[OnFootPlayer] Failed to load real modular character:', err);
       } finally {
         footLoading = false;
       }
@@ -3653,6 +3655,7 @@ export async function createOpenWorldActors(options: {
     }
     doorCloseDelay = 0;
     doorAnimT = 0;
+    doorAnimStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
     playerMode = nextMode;
     if (exiting) {
       _doorStartPos.set(insideX, groundAtSafe(insideX, insideZ, carState.y), insideZ);
@@ -3696,7 +3699,11 @@ export async function createOpenWorldActors(options: {
     ) {
       const isExiting =
         playerMode === 'exiting_driver' || playerMode === 'exiting_passenger';
-      doorAnimT = Math.min(1, doorAnimT + safeDt / DOOR_TRANSITION_SEC);
+      const wallT =
+        doorAnimStartMs > 0 && typeof performance !== 'undefined'
+          ? (performance.now() - doorAnimStartMs) / (DOOR_TRANSITION_SEC * 1000)
+          : 0;
+      doorAnimT = Math.min(1, Math.max(doorAnimT + safeDt / DOOR_TRANSITION_SEC, wallT));
 
       // Calm multi-phase root movement:
       // - Exiting: step smoothly out (0 -> 0.62), then stand calmly closing door with hand (0.62 -> 1.0)
@@ -3992,6 +3999,11 @@ export async function createOpenWorldActors(options: {
           dt: Math.min(Math.max(dt, 0.004), 0.05),
         });
         return;
+      }
+
+      if (!footPreloadAttempted) {
+        footPreloadAttempted = true;
+        ensureFootPedLoaded();
       }
 
       // When on foot or in door transition, hold car safely still (neutral/parked) while still updating doors/audio/hood/trunk

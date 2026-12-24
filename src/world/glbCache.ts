@@ -193,6 +193,7 @@ export interface FetchGlbOptions {
   signal?: AbortSignal;
   allowOfflineSkip?: boolean;
   skipReturnBuffer?: boolean;
+  maxNetworkRetries?: number;
   onProgress?: (loadedBytes: number, totalBytes: number) => void;
   onConnectionStateChange?: (paused: boolean) => void;
 }
@@ -218,6 +219,7 @@ export async function fetchGlbWithProgress(
     signal,
     allowOfflineSkip = false,
     skipReturnBuffer = false,
+    maxNetworkRetries,
     onProgress,
     onConnectionStateChange,
   } = options;
@@ -242,6 +244,7 @@ export async function fetchGlbWithProgress(
   let directBuf: Uint8Array | null = null;
   let received = 0;
   let total = expectedBytes;
+  let networkAttempts = 0;
 
   while (true) {
     if (signal?.aborted) {
@@ -413,6 +416,11 @@ export async function fetchGlbWithProgress(
       if (allowOfflineSkip) {
         onConnectionStateChange?.(false);
         return null;
+      }
+      networkAttempts += 1;
+      if (typeof maxNetworkRetries === 'number' && networkAttempts > maxNetworkRetries) {
+        onConnectionStateChange?.(false);
+        throw err instanceof Error ? err : new Error(`Failed to fetch ${url}`);
       }
       onConnectionStateChange?.(true);
       await waitForConnectionRestore(signal);
