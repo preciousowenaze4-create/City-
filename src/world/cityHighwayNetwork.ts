@@ -27,17 +27,12 @@ export interface CityHighwayPortalSpec {
 }
 
 /**
- * Connected Car Parking Multiplayer-style highway network linking all 4 world maps
- * (Midtown NYC, Metropolis, Ocean Drive, Miami Beach + Portofino Tower).
- *
- * - Midtown NYC <-> Metropolis eastbound shares the same world space so Metropolis
- *   streams directly in on the horizon as you approach and unloads behind you.
- * - Outer city expressway exits carry green interstate gantry signs and hand you
- *   straight onto the matching incoming highway lane while unloading the old city behind
- *   you so mobile RAM stays cool and smooth.
+ * Connected Car Parking Multiplayer-style highway network linking all 5 playable cities
+ * (Midtown NYC, Metropolis, Ocean Drive, Miami Beach + Portofino Tower) inside one
+ * continuous drivable world with zero loading-screen fades.
  */
 export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
-  // 1. Midtown NYC -> Metropolis (SEAMLESS same-world streaming — no reload!)
+  // 1. Midtown NYC -> Metropolis (East Expressway)
   {
     id: 'nyc_to_metropolis_sign',
     fromCityId: 'nyc',
@@ -55,41 +50,41 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destYaw: -Math.PI * 0.5,
     isSeamlessSameWorld: true,
   },
-  // 2. Midtown NYC West -> Ocean Drive
+  // 2. Midtown NYC West -> Ocean Drive (Ocean Causeway Bridge)
   {
     id: 'nyc_to_ocean_drive',
     fromCityId: 'nyc',
     toCityId: 'ocean-drive',
     toLabel: 'Ocean Drive',
     routeBadge: 'A1A WEST',
-    signX: -755,
-    signZ: 24,
+    signX: -790,
+    signZ: 24.4,
     dirX: -1,
     dirZ: 0,
     halfWidth: 90,
     triggerOffset: 55,
-    destX: -18,
-    destZ: -480,
-    destYaw: Math.PI,
-    minArrivalSpeedMs: 14,
+    destX: -1698,
+    destZ: 24,
+    destYaw: Math.PI * 0.5,
+    isSeamlessSameWorld: true,
   },
-  // 3. Midtown NYC South -> Miami Beach
+  // 3. Midtown NYC North -> Miami Beach / Portofino (I-95 North Bay Bridge)
   {
     id: 'nyc_to_miami',
     fromCityId: 'nyc',
     toCityId: 'miami',
     toLabel: 'Miami Beach',
-    routeBadge: 'I-95 SOUTH',
-    signX: 72,
-    signZ: 760,
+    routeBadge: 'I-95 NORTH',
+    signX: 90.5,
+    signZ: -790,
     dirX: 0,
-    dirZ: 1,
+    dirZ: -1,
     halfWidth: 95,
     triggerOffset: 55,
-    destX: -266,
-    destZ: -1160,
-    destYaw: Math.PI,
-    minArrivalSpeedMs: 14,
+    destX: 90.5,
+    destZ: -1256,
+    destYaw: 0,
+    isSeamlessSameWorld: true,
   },
   // 4. Metropolis West -> Midtown NYC
   {
@@ -103,65 +98,65 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     dirX: -1,
     dirZ: 0,
     halfWidth: 120,
-    triggerOffset: 165,
+    triggerOffset: 80,
     destX: 620,
     destZ: 0,
     destYaw: Math.PI * 0.5,
-    minArrivalSpeedMs: 16,
+    isSeamlessSameWorld: true,
   },
-  // 5. Metropolis South -> Miami Beach
+  // 5. Metropolis North -> Miami Beach (Northern Coastal Loop)
   {
     id: 'metropolis_to_miami',
     fromCityId: 'metropolis',
     toCityId: 'miami',
     toLabel: 'Miami Beach',
-    routeBadge: 'I-95 SOUTH',
-    signX: 2060,
-    signZ: 1080,
+    routeBadge: 'I-95 NORTH',
+    signX: 840,
+    signZ: -1240,
     dirX: 0,
-    dirZ: 1,
-    halfWidth: 130,
-    triggerOffset: 90,
-    destX: -266,
-    destZ: -1160,
-    destYaw: Math.PI,
-    minArrivalSpeedMs: 14,
+    dirZ: -1,
+    halfWidth: 120,
+    triggerOffset: 80,
+    destX: 608,
+    destZ: -2463,
+    destYaw: Math.PI * 0.5,
+    isSeamlessSameWorld: true,
   },
-  // 6. Ocean Drive North -> Midtown NYC
+  // 6. Ocean Drive East -> Midtown NYC (Ocean Causeway Bridge)
   {
     id: 'ocean_drive_to_nyc',
     fromCityId: 'ocean-drive',
     toCityId: 'nyc',
     toLabel: 'Midtown NYC',
-    routeBadge: 'I-95 NORTH',
-    signX: -18,
-    signZ: -525,
-    dirX: 0,
-    dirZ: -1,
+    routeBadge: 'I-95 EAST',
+    signX: -1620,
+    signZ: 24.4,
+    dirX: 1,
+    dirZ: 0,
     halfWidth: 90,
-    triggerOffset: 38,
+    triggerOffset: 45,
     destX: -670,
     destZ: 24,
     destYaw: -Math.PI * 0.5,
-    minArrivalSpeedMs: 14,
+    isSeamlessSameWorld: true,
   },
-  // 7. Ocean Drive South -> Miami Beach (MacArthur Causeway)
+  // 7. Ocean Drive North -> Miami Beach (MacArthur Coastal Highway)
   {
     id: 'ocean_drive_to_miami',
     fromCityId: 'ocean-drive',
     toCityId: 'miami',
     toLabel: 'Miami Beach',
     routeBadge: 'CAUSEWAY',
-    signX: -18,
-    signZ: 525,
+    signX: -1698,
+    signZ: -985,
     dirX: 0,
-    dirZ: 1,
+    dirZ: -1,
     halfWidth: 90,
-    triggerOffset: 38,
-    destX: -1010,
-    destZ: 729,
+    triggerOffset: 45,
+    destX: -1260,
+    destZ: -1675,
     destYaw: -Math.PI * 0.5,
-    minArrivalSpeedMs: 14,
+    isSeamlessSameWorld: true,
   },
   // 8. Miami Beach West (MacArthur Causeway) -> Ocean Drive
   {
@@ -170,40 +165,47 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     toCityId: 'ocean-drive',
     toLabel: 'Ocean Drive',
     routeBadge: 'CAUSEWAY',
-    signX: -1101,
-    signZ: 729,
+    signX: -1340,
+    signZ: -1674.9,
     dirX: -1,
     dirZ: 0,
     halfWidth: 115,
     triggerOffset: 65,
-    destX: -18,
-    destZ: 480,
-    destYaw: 0,
-    minArrivalSpeedMs: 14,
+    destX: -1698,
+    destZ: -920,
+    destYaw: Math.PI,
+    isSeamlessSameWorld: true,
   },
-  // 9. Miami Beach North (Alton Rd corridor) -> Midtown NYC
+  // 9. Miami Beach South (South Pointe) -> Midtown NYC
   {
     id: 'miami_to_nyc',
     fromCityId: 'miami',
     toCityId: 'nyc',
     toLabel: 'Midtown NYC',
-    routeBadge: 'I-95 NORTH',
-    signX: -266,
-    signZ: -1360,
+    routeBadge: 'I-95 SOUTH',
+    signX: 90.5,
+    signZ: -1210,
     dirX: 0,
-    dirZ: -1,
+    dirZ: 1,
     halfWidth: 130,
     triggerOffset: 75,
-    destX: 72,
-    destZ: 660,
-    destYaw: 0,
-    minArrivalSpeedMs: 14,
+    destX: 91,
+    destZ: -710,
+    destYaw: Math.PI,
+    isSeamlessSameWorld: true,
   },
 ];
 
 export function getPortalsForCity(cityId: CityId | null): CityHighwayPortalSpec[] {
   if (!cityId) return [];
   return CITY_HIGHWAY_PORTALS.filter((p) => p.fromCityId === cityId);
+}
+
+export function detectCityIdAt(x: number, z: number): CityId {
+  if (x <= -1150 && Math.abs(z) <= 1150) return 'ocean-drive';
+  if (z <= -980) return 'miami';
+  if (x >= 800 && Math.abs(z) <= 1350) return 'metropolis';
+  return 'nyc';
 }
 
 /**
@@ -241,14 +243,14 @@ export function shouldMountMetropolis(
  * driving within 240m of a connected city highway gantry.
  */
 export function findNearbyHighwaySign(
-  cityId: CityId | null,
+  cityId: CityId | 'all' | null,
   x: number,
   z: number,
 ): { portal: CityHighwayPortalSpec; distanceM: number } | null {
   if (!cityId) return null;
   let best: { portal: CityHighwayPortalSpec; distanceM: number } | null = null;
   for (const portal of CITY_HIGHWAY_PORTALS) {
-    if (portal.fromCityId !== cityId) continue;
+    if (cityId !== 'all' && portal.fromCityId !== cityId) continue;
     const d = Math.hypot(x - portal.signX, z - portal.signZ);
     if (d <= 240 && (!best || d < best.distanceM)) {
       best = { portal, distanceM: d };
@@ -332,12 +334,12 @@ function makeHighwaySignTexture(portal: CityHighwayPortalSpec): THREE.CanvasText
  * ribbons only where an outer expressway spur needs asphalt, skipping Ocean Drive whose
  * 2500m cambered avenue and sidewalks already run cleanly underneath).
  */
-export function buildHighwayPortalGantries(cityId: CityId): HighwayGantryGroupHandle {
+export function buildHighwayPortalGantries(cityId: CityId | 'all'): HighwayGantryGroupHandle {
   const group = new THREE.Group();
   group.name = `HighwayPortals_${cityId}`;
 
   const disposables: Array<{ dispose: () => void }> = [];
-  const portals = getPortalsForCity(cityId);
+  const portals = cityId === 'all' ? [...CITY_HIGHWAY_PORTALS] : getPortalsForCity(cityId);
   if (portals.length === 0) {
     return { group, dispose: () => {} };
   }

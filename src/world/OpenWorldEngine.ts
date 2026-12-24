@@ -21,6 +21,7 @@ import {
 } from './customDistrictAssets';
 import {
   buildHighwayPortalGantries,
+  detectCityIdAt,
   findNearbyHighwaySign,
   findTriggeredHighwayPortal,
   type CityHighwayPortalSpec,
@@ -159,6 +160,15 @@ export interface WorldStats {
   freeCam: boolean;
   mapRevision: number;
   carUpgradePhase: CarUpgradePhase;
+  fuelLevel: number;
+  isRefueling: boolean;
+  nearGasBay: boolean;
+  nearGasStationName: string;
+  nearestGasStationDistM: number;
+  nozzleConnected: boolean;
+  fuelLitersSession: number;
+  fuelCostSession: number;
+  fuelNotice: string | null;
 }
 
 export interface CameraPose {
@@ -181,6 +191,8 @@ const _forwardXZ = new THREE.Vector3();
 const _rightXZ = new THREE.Vector3();
 const _tmpHoodQuat = new THREE.Quaternion();
 const _tmpAxisX = new THREE.Vector3(1, 0, 0);
+const _fuelPortPos = new THREE.Vector3();
+const _fuelPortNormal = new THREE.Vector3();
 
 interface CachedShowroomRig {
   modelUrl: string;
@@ -252,6 +264,19 @@ export class OpenWorldEngine {
   private highwayCooldownUntil = 0;
   private highwayFadeEl: HTMLDivElement | null = null;
   private readonly fallbackAtmoMat = new THREE.MeshStandardMaterial();
+  private gasStationFrame = {
+    nearestStationName: 'I-95 Fuel Plaza',
+    nearestStationDistM: 1000,
+    nearBay: null as null | {
+      stationId: string;
+      stationName: string;
+      bayIndex: number;
+      bayX: number;
+      bayZ: number;
+      distM: number;
+      nozzleConnected: boolean;
+    },
+  };
 
   private isIOS =
     typeof navigator !== 'undefined' &&
@@ -863,10 +888,13 @@ export class OpenWorldEngine {
     this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
   }
 
+  private isUnifiedOpenWorld(cityId: CityId | null): boolean {
+    return cityId === 'nyc' || cityId === 'metropolis' || cityId === 'ocean-drive' || cityId === 'miami';
+  }
+
   private updateCustomDistrictVisibility(): void {
     const showGarage = this.garageLocked || this.activeCityId === 'garage';
-    const showDistricts =
-      showGarage || this.activeCityId === 'nyc' || this.activeCityId === 'metropolis';
+    const showDistricts = showGarage || this.isUnifiedOpenWorld(this.activeCityId);
     if (this.customDistricts) {
       this.customDistricts.root.visible = showDistricts;
       this.customDistricts.setZoneAllowed('cpm_garage', showGarage);
@@ -992,7 +1020,12 @@ export class OpenWorldEngine {
     initialSpawn?: { x: number; z: number; yaw?: number },
   ): Promise<void> {
     if (this.disposed) return;
-    if (this.openWorldState && this.activeCityId === cityId) {
+    if (
+      this.openWorldState &&
+      (this.activeCityId === cityId ||
+        (this.isUnifiedOpenWorld(this.activeCityId) && this.isUnifiedOpenWorld(cityId)))
+    ) {
+      this.activeCityId = cityId;
       this.updateCustomDistrictVisibility();
       onProgress?.(
         1,
@@ -1065,7 +1098,7 @@ export class OpenWorldEngine {
     openState.setVisible?.(true);
     this.scene.add(openState.root);
     this.disposeHighwayGantries();
-    this.highwayGantries = buildHighwayPortalGantries(cityId);
+    this.highwayGantries = buildHighwayPortalGantries(cityId === 'garage' ? 'garage' : 'all');
     this.scene.add(this.highwayGantries.group);
     this.openWorldActors?.setWorldState(openState);
     this.updateCustomDistrictVisibility();
@@ -1484,10 +1517,10 @@ export class OpenWorldEngine {
         window.clearTimeout(this.bgResumeTimerId);
         this.bgResumeTimerId = null;
       }
-      // Keep background district downloads paused in standalone cities and defer in NYC/Metropolis
+      // Keep background district downloads paused in standalone garage and defer until near Metropolis
       const needsDistrictStreaming =
-        this.activeCityId === 'metropolis' ||
-        (this.activeCityId === 'nyc' && (!this.isMobile && !this.isIOS));
+        this.isUnifiedOpenWorld(this.activeCityId) &&
+        (!this.isMobile && !this.isIOS || this.activeCityId === 'metropolis');
       if (needsDistrictStreaming && !this.disposed) {
         const delayMs = this.isMobile || this.isIOS ? 2800 : 1200;
         this.bgResumeTimerId = window.setTimeout(() => {
@@ -1615,6 +1648,8 @@ export class OpenWorldEngine {
     wheelSteerRad: number;
     vehicleHealth: number;
     engineState: EngineIgnitionState;
+    fuelLevel: number;
+    isRefueling: boolean;
   } {
     const pStatus = this.openWorldActors?.getPlayerStatus();
     return {
@@ -1624,7 +1659,30 @@ export class OpenWorldEngine {
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
       engineState: pStatus?.engineState ?? 'off',
+      fuelLevel: pStatus?.fuelLevel ?? 78,
+      isRefueling: Boolean(pStatus?.isRefueling),
     };
+  }
+
+  public toggleRefuel(): void {
+    this.unlockAudioOnGesture();
+    if (!this.openWorldActors) return;
+    const p = this.openWorldActors.getPlayerStatus();
+    if (p.isRefueling) {
+      this.openWorldActors.setRefuelingActive(false);
+    } else if (this.gasStationFrame.nearBay && p.speedKmh <= 8) {
+      this.openWorldActors.setRefuelingActive(true);
+    } else if (p.fuelLevel <= 20 && p.speedKmh <= 8) {
+      this.openWorldActors.buyEmergencyFuel();
+    }
+    this.emitStats(true);
+  }
+
+  public buyEmergencyFuel(): number {
+    this.unlockAudioOnGesture();
+    const added = this.openWorldActors?.buyEmergencyFuel() ?? 0;
+    this.emitStats(true);
+    return added;
   }
 
   public enterOrExitVehicle(): void {
@@ -5314,6 +5372,22 @@ export class OpenWorldEngine {
         this.touchControl,
         Boolean(this.showroomGroup),
       );
+      if (mode === 'play' && this.openWorldActors && this.openWorldState?.updateGasStations) {
+        const pFuel = this.openWorldActors.getPlayerStatus();
+        const hasPort = this.openWorldActors.getFuelPortWorld(_fuelPortPos, _fuelPortNormal);
+        this.gasStationFrame = this.openWorldState.updateGasStations(
+          dt,
+          pFuel.x,
+          pFuel.z,
+          pFuel.speedKmh,
+          hasPort ? _fuelPortPos : null,
+          hasPort ? _fuelPortNormal : null,
+          pFuel.isRefueling,
+        );
+        if (pFuel.isRefueling && !this.gasStationFrame.nearBay) {
+          this.openWorldActors.setRefuelingActive(false);
+        }
+      }
       if (mode !== 'garage') {
         if (this.onlineRoomActive && this.openWorldActors) {
           const p = this.openWorldActors.getPlayerStatus();
@@ -5377,8 +5451,11 @@ export class OpenWorldEngine {
       if (elapsed - this.lastEnvCheck > 0.35) {
         this.lastEnvCheck = elapsed;
         if (mode !== 'garage') {
-          if ((this.isMobile || this.isIOS) && this.activeCityId === 'nyc') {
-            this.customDistricts?.setBackgroundPaused(focusX < 450);
+          if (this.isUnifiedOpenWorld(this.activeCityId)) {
+            this.activeCityId = detectCityIdAt(focusX, focusZ);
+          }
+          if ((this.isMobile || this.isIOS) && this.isUnifiedOpenWorld(this.activeCityId)) {
+            this.customDistricts?.setBackgroundPaused(focusX < 450 || Math.abs(focusZ) > 1350);
           }
           if (this.customDistricts?.root.visible) {
             this.customDistricts.updateStreaming(focusX, focusZ);
@@ -5389,7 +5466,11 @@ export class OpenWorldEngine {
           this.openWorldState?.describeLocation(focusX, focusZ) ??
           describeCameraContext(focusX, focusZ);
         if (mode === 'play') {
-          const nearbySign = findNearbyHighwaySign(this.activeCityId, focusX, focusZ);
+          const nearbySign = findNearbyHighwaySign(
+            this.isUnifiedOpenWorld(this.activeCityId) ? 'all' : this.activeCityId,
+            focusX,
+            focusZ,
+          );
           if (nearbySign) {
             nextArea = `${nextArea}  ·  ${nearbySign.portal.toLabel} →`;
           }
@@ -5729,7 +5810,13 @@ export class OpenWorldEngine {
     const hoodOp = Boolean(pStatus?.hoodOpen);
     const bootOp = Boolean(pStatus?.bootOpen);
     const isStopped = (pStatus?.speedKmh ?? 0) <= 1.5;
-    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}`;
+    const fuelPctRounded = Math.round(pStatus?.fuelLevel ?? 78);
+    const isRefuelingNow = Boolean(pStatus?.isRefueling);
+    const nearGasBayNow = Boolean(this.gasStationFrame.nearBay);
+    const nozzleConn = Boolean(this.gasStationFrame.nearBay?.nozzleConnected);
+    const fuelCostNow = Math.round(pStatus?.fuelCostSession ?? 0);
+    const fuelNoteNow = pStatus?.fuelNotice ?? '';
+    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}|${fuelPctRounded}|${isRefuelingNow ? 1 : 0}|${nearGasBayNow ? 1 : 0}|${nozzleConn ? 1 : 0}|${fuelCostNow}|${this.gasStationFrame.nearestStationDistM}|${fuelNoteNow}`;
     if (!force && sig === this.lastStatsSig) {
       return;
     }
@@ -5772,6 +5859,16 @@ export class OpenWorldEngine {
       freeCam: this.freeCam,
       mapRevision: this.mapRevision,
       carUpgradePhase: this.carUpgradePhase,
+      fuelLevel: pStatus?.fuelLevel ?? 78,
+      isRefueling: isRefuelingNow,
+      nearGasBay: nearGasBayNow,
+      nearGasStationName:
+        this.gasStationFrame.nearBay?.stationName ?? this.gasStationFrame.nearestStationName,
+      nearestGasStationDistM: this.gasStationFrame.nearestStationDistM,
+      nozzleConnected: nozzleConn,
+      fuelLitersSession: pStatus?.fuelLitersSession ?? 0,
+      fuelCostSession: fuelCostNow,
+      fuelNotice: pStatus?.fuelNotice ?? null,
     });
   }
 

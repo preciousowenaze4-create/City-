@@ -9,12 +9,13 @@ import {
   shouldMountMetropolis,
 } from './cityHighwayNetwork';
 
-test('Every playable city connects via highway portals and never loops back into garage', () => {
+test('Every playable city connects via seamless same-world highway bridges and never loops back into garage', () => {
   for (const city of ['nyc', 'metropolis', 'ocean-drive', 'miami'] as const) {
     const portals = getPortalsForCity(city);
     assert.ok(portals.length >= 2, `${city} should have >=2 outbound expressways`);
     for (const p of portals) {
       assert.notEqual(p.toCityId, 'garage');
+      assert.equal(p.isSeamlessSameWorld, true);
     }
   }
   assert.ok(CITY_HIGHWAY_PORTALS.some((p) => p.fromCityId === 'nyc' && p.toCityId === 'metropolis' && p.isSeamlessSameWorld));
@@ -36,19 +37,12 @@ test('Metropolis streams in ahead on east horizon and unloads cleanly behind whe
   assert.equal(shouldMountMetropolis(-910, 0, true, opts), false);
 });
 
-test('Highway portal triggers respect direction, lateral road width, and ignore seamless same-world signs', () => {
-  // NYC -> Metropolis is seamless in-world, so crossing its sign never swaps worlds
+test('Seamless highway signs appear along every inter-city bridge without triggering world swaps', () => {
+  // All 5 cities live in one continuous world so crossing signs never triggers a hard reload
   assert.equal(findTriggeredHighwayPortal('nyc', 900, 0), null);
+  assert.equal(findTriggeredHighwayPortal('nyc', -855, 24.4), null);
   assert.equal(findNearbyHighwaySign('nyc', 760, 0)?.portal.toCityId, 'metropolis');
-
-  // Crossing NYC West -> Ocean Drive on the expressway triggers
-  const westTrigger = findTriggeredHighwayPortal('nyc', -825, 24);
-  assert.equal(westTrigger?.toCityId, 'ocean-drive');
-
-  // Way off laterally doesn't accidentally trigger
-  assert.equal(findTriggeredHighwayPortal('nyc', -825, 240), null);
-
-  // Ocean Drive north/south portals trigger cleanly inside drivable bounds
-  assert.equal(findTriggeredHighwayPortal('ocean-drive', -18, -570)?.toCityId, 'nyc');
-  assert.equal(findTriggeredHighwayPortal('ocean-drive', -18, 570)?.toCityId, 'miami');
+  assert.equal(findNearbyHighwaySign('nyc', -760, 24.4)?.portal.toCityId, 'ocean-drive');
+  assert.equal(findNearbyHighwaySign('nyc', 90.5, -760)?.portal.toCityId, 'miami');
+  assert.equal(findNearbyHighwaySign('ocean-drive', -1698, -940)?.portal.toCityId, 'miami');
 });

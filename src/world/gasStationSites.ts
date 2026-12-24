@@ -1,0 +1,129 @@
+export interface GasStationSiteSpec {
+  id: 'hwy95_plaza' | 'ocean_causeway' | 'metropolis_hub';
+  label: string;
+  shortLabel: string;
+  localUrl: string;
+  remoteUrl: string;
+  x: number;
+  z: number;
+  rotY: number;
+  /** Offset from station root to forecourt tarmac (ParkZone_1 local Y) before alignment. */
+  forecourtLocalY: number;
+  bayCount: number;
+  groundColor: number;
+  groundWidth: number;
+  groundDepth: number;
+}
+
+export const GAS_STATION_SITES: readonly GasStationSiteSpec[] = [
+  {
+    id: 'hwy95_plaza',
+    label: 'I-95 Travel Plaza · Gas Station',
+    shortLabel: 'I-95 Fuel Plaza',
+    localUrl: '/models/gas/gas_station.glb',
+    remoteUrl:
+      'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/gas%20station/gas-station_animated.glb',
+    x: 185,
+    z: -1000,
+    rotY: 0,
+    forecourtLocalY: 0,
+    bayCount: 6,
+    groundColor: 0x343a44,
+    groundWidth: 162,
+    groundDepth: 118,
+  },
+  {
+    id: 'ocean_causeway',
+    label: 'Ocean Causeway · Gas Station',
+    shortLabel: 'Causeway Fuel',
+    localUrl: '/models/gas/gas_station2.glb',
+    remoteUrl:
+      'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/gas%20station/gas-station2_animated.glb',
+    x: -1220,
+    z: -42,
+    rotY: 0,
+    forecourtLocalY: 0.118,
+    bayCount: 4,
+    groundColor: 0x343a44,
+    groundWidth: 124,
+    groundDepth: 126,
+  },
+  {
+    id: 'metropolis_hub',
+    label: 'Metropolis Super Hub · Gas Station',
+    shortLabel: 'Super Hub Fuel',
+    localUrl: '/models/gas/gas_tanks.glb',
+    remoteUrl:
+      'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/gas%20station/gas_s_tanks_animated.glb',
+    x: 975,
+    z: -1380,
+    rotY: 0,
+    forecourtLocalY: 0.981,
+    bayCount: 8,
+    groundColor: 0x323842,
+    groundWidth: 176,
+    groundDepth: 148,
+  },
+] as const;
+
+export function findNearestGasStationSite(
+  x: number,
+  z: number,
+): { site: GasStationSiteSpec; distanceM: number } {
+  let best = GAS_STATION_SITES[0];
+  let bestDist = Infinity;
+  for (let i = 0; i < GAS_STATION_SITES.length; i++) {
+    const s = GAS_STATION_SITES[i];
+    const d = Math.hypot(x - s.x, z - s.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return { site: best, distanceM: bestDist };
+}
+
+export const FUEL_TANK_LITERS = 55;
+export const FUEL_PRICE_PER_LITER = 2;
+export const FUEL_FILL_RATE_PCT_PER_SEC = 16.5;
+export const FUEL_STORAGE_KEY = 'cpm_fuel_level_v1';
+
+export function readStoredFuelLevel(): number {
+  if (typeof window === 'undefined' || !window.localStorage) return 78;
+  try {
+    const raw = window.localStorage.getItem(FUEL_STORAGE_KEY);
+    if (raw === null) return 78;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return 78;
+    // Never load at 0% on fresh session spawn so a new drive always has starter reserve
+    return Math.min(100, Math.max(8, parsed));
+  } catch {
+    return 78;
+  }
+}
+
+export function writeStoredFuelLevel(level: number): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(FUEL_STORAGE_KEY, String(Math.round(level * 10) / 10));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function computeFuelDrainPerSec(params: {
+  engineRunning: boolean;
+  isElectric: boolean;
+  throttle: number;
+  speedMs: number;
+  boost: boolean;
+}): number {
+  if (!params.engineRunning) return 0;
+  const throttle = Math.max(0, Math.min(1, params.throttle));
+  const speedNorm = Math.max(0, Math.min(1, Math.abs(params.speedMs) / 65));
+  const idleDrain = params.isElectric ? 0.015 : 0.055;
+  const loadDrain = throttle * (params.isElectric ? 0.24 : 0.36);
+  const cruiseDrain = speedNorm * 0.14;
+  const boostDrain = params.boost && throttle > 0.2 ? 0.24 : 0;
+  return idleDrain + loadDrain + cruiseDrain + boostDrain;
+}

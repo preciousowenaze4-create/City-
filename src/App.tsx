@@ -87,6 +87,15 @@ const INITIAL_STATS: WorldStats = {
   freeCam: false,
   mapRevision: 0,
   carUpgradePhase: 'idle',
+  fuelLevel: 78,
+  isRefueling: false,
+  nearGasBay: false,
+  nearGasStationName: 'I-95 Fuel Plaza',
+  nearestGasStationDistM: 1000,
+  nozzleConnected: false,
+  fuelLitersSession: 0,
+  fuelCostSession: 0,
+  fuelNotice: null,
 };
 
 function GameApp() {

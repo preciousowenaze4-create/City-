@@ -15,9 +15,9 @@ export interface WorldVantageEntry {
 export const WORLD_VANTAGES: readonly WorldVantageEntry[] = [
   { id: 'nyc', cityId: 'nyc', label: 'Midtown NYC', x: 6.3, z: 50.9, yaw: -2.072 },
   { id: 'metropolis', cityId: 'metropolis', zoneId: 'metropolis', label: 'Metropolis', x: 2060, z: 0, yaw: 0 },
-  { id: 'ocean-drive', cityId: 'ocean-drive', label: 'Ocean Drive', x: -18, z: 24, yaw: 0 },
-  { id: 'miami', cityId: 'miami', label: 'Miami Beach', x: 666.6, z: -157.8, yaw: 2.948 },
-  { id: 'portofino', cityId: 'miami', label: 'Portofino Tower', x: 174.8, z: 1150.9, yaw: -1.795 },
+  { id: 'ocean-drive', cityId: 'ocean-drive', label: 'Ocean Drive', x: -1698, z: 24, yaw: 0 },
+  { id: 'miami', cityId: 'miami', label: 'Miami Beach', x: 666.6, z: -2557.8, yaw: 2.948 },
+  { id: 'portofino', cityId: 'miami', label: 'Portofino Tower', x: 174.8, z: -1249.1, yaw: -1.795 },
 ];
 
 export type GameModeId = 'levels' | 'single' | 'online';
@@ -187,17 +187,17 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     previewImage: '/assets/previews/spawn_ocean-drive.jpg',
     destination: {
       kind: 'coords',
-      x: -18,
+      x: -1698,
       z: 24,
       yaw: 0,
       areaLabel: 'Ocean Drive',
       cityId: 'ocean-drive',
     },
     previewCam: {
-      x: 6,
+      x: -1674,
       y: 7.5,
       z: 48,
-      tx: -26,
+      tx: -1706,
       ty: 7.5,
       tz: -22,
       fov: 54,
@@ -213,7 +213,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     destination: {
       kind: 'coords',
       x: 666.6,
-      z: -157.8,
+      z: -2557.8,
       yaw: 2.948,
       areaLabel: 'Miami Beach',
       cityId: 'miami',
@@ -221,10 +221,10 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     previewCam: {
       x: 666.6,
       y: 11,
-      z: -157.8,
+      z: -2557.8,
       tx: 718,
       ty: 30,
-      tz: -22,
+      tz: -2422,
       fov: 54,
     },
   },
@@ -238,7 +238,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     destination: {
       kind: 'coords',
       x: 174.8,
-      z: 1150.9,
+      z: -1249.1,
       yaw: -1.795,
       areaLabel: 'Portofino Tower',
       cityId: 'miami',
@@ -246,10 +246,10 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
     previewCam: {
       x: 174.8,
       y: 12,
-      z: 1150.9,
+      z: -1249.1,
       tx: 353,
       ty: 68,
-      tz: 1205,
+      tz: -1195,
       fov: 56,
     },
   },

@@ -118,8 +118,8 @@ function drawAllWorldLayers(
   ctx: CanvasRenderingContext2D,
   aw: AllWorldMinimapSnapshot,
 ): void {
-  const showGarage = aw.cityId === 'garage';
-  const showOceanDrive = aw.cityId === 'ocean-drive' || (!aw.cityId && Number.isFinite(aw.oceanDriveOffsetX));
+  const showGarage = aw.cityId !== 'ocean-drive' || Number.isFinite(aw.oceanDriveOffsetX);
+  const showOceanDrive = aw.cityId === 'ocean-drive' || Number.isFinite(aw.oceanDriveOffsetX);
 
   // 1. Water channel across active city footprint
   const bayMinX = aw.bounds.minX - 240;
@@ -244,7 +244,7 @@ export function bakeWorldMapCanvas(openWorldData?: OpenWorldMapData | null): HTM
 
 export function drawMapIconBadge(
   ctx: CanvasRenderingContext2D,
-  _category: MapPinCategory,
+  category: MapPinCategory,
   x: number,
   y: number,
   radius: number,
@@ -264,6 +264,24 @@ export function drawMapIconBadge(
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
+  if (category === 'fuel') {
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    // Crisp white fuel nozzle glyph inside badge
+    const s = radius * 0.52;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-s * 0.58, -s * 0.72, s * 0.88, s * 1.45);
+    ctx.fillStyle = color;
+    ctx.fillRect(-s * 0.36, -s * 0.48, s * 0.45, s * 0.42);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1.1, radius * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(s * 0.32, -s * 0.32);
+    ctx.lineTo(s * 0.72, -s * 0.08);
+    ctx.lineTo(s * 0.72, s * 0.52);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 

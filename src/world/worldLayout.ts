@@ -33,8 +33,18 @@ export const METRO_GP_CIRCUIT = {
 export const EXPANDED_WORLD_FOOTPRINT = {
   minX: -3900,
   maxX: 3480,
-  minZ: -3100,
+  minZ: -3900,
   maxZ: 3600,
+} as const;
+
+export const MIAMI_WORLD_OFFSET = {
+  dx: 0,
+  dz: -2400,
+} as const;
+
+export const OCEAN_DRIVE_WORLD_OFFSET = {
+  dx: -1680,
+  dz: 0,
 } as const;
 
 export function isInsideSanFranciscoBounds(x: number, z: number, pad = 0): boolean {
@@ -230,6 +240,74 @@ export const DISTRICT_CONNECTING_ROADS: readonly ConnectingRoadSegmentSpec[] = [
       [840, 118],
       [840, 520],
       [840, 1200],
+    ],
+  },
+  {
+    name: 'I-95 North Bay Bridge (Midtown NYC – Miami Beach)',
+    roadClass: 'primary',
+    lanes: 4,
+    points: [
+      [91.1, -750],
+      [90.5, -1000],
+      [90.5, -1256.9],
+    ],
+  },
+  {
+    name: 'I-95 Travel Plaza Spur',
+    roadClass: 'secondary',
+    lanes: 2,
+    points: [
+      [90.5, -1000],
+      [185, -1000],
+    ],
+  },
+  {
+    name: 'Ocean Causeway Bridge (Midtown NYC – Ocean Drive)',
+    roadClass: 'primary',
+    lanes: 4,
+    points: [
+      [-750, 24.4],
+      [-1220, 24.4],
+      [-1698, 24.4],
+    ],
+  },
+  {
+    name: 'Ocean Causeway Station Spur',
+    roadClass: 'secondary',
+    lanes: 2,
+    points: [
+      [-1220, 24.4],
+      [-1220, -42],
+    ],
+  },
+  {
+    name: 'MacArthur Coastal Highway (Ocean Drive – Miami Beach)',
+    roadClass: 'primary',
+    lanes: 4,
+    points: [
+      [-1698, -950],
+      [-1698, -1674.9],
+      [-1300, -1674.9],
+    ],
+  },
+  {
+    name: 'Metropolis North – Miami Express Loop',
+    roadClass: 'primary',
+    lanes: 4,
+    points: [
+      [840, -1200],
+      [840, -1380],
+      [840, -2463.5],
+      [608.4, -2463.5],
+    ],
+  },
+  {
+    name: 'Metropolis Super-Tanker Hub Spur',
+    roadClass: 'secondary',
+    lanes: 2,
+    points: [
+      [840, -1380],
+      [975, -1380],
     ],
   },
 ];

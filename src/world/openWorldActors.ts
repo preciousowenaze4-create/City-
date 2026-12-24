@@ -38,6 +38,14 @@ import { mountModularCharacter, type ModularCharacterHandle } from './modularCha
 import { resolveCarVsCarCollision, resolveCircleVsCarObb } from './knockableRoadProps';
 import { resolveGarageCarCollision } from './garageDriverBrain';
 import { onlineMultiplayer } from './onlineMultiplayer';
+import {
+  computeFuelDrainPerSec,
+  FUEL_FILL_RATE_PCT_PER_SEC,
+  FUEL_PRICE_PER_LITER,
+  FUEL_TANK_LITERS,
+  readStoredFuelLevel,
+  writeStoredFuelLevel,
+} from './gasStationSites';
 
 export type PlayerMode =
   | 'driving'
@@ -124,6 +132,11 @@ export interface PlayerActorStatus {
   footSpeed: number;
   hitSeq: number;
   hitSeverity: number;
+  fuelLevel: number;
+  isRefueling: boolean;
+  fuelLitersSession: number;
+  fuelCostSession: number;
+  fuelNotice: string | null;
 }
 
 export interface TrafficDotInfo {
@@ -175,6 +188,10 @@ export interface OpenWorldActorsHandle {
   orbitOnFootCamera: (dx: number, dy: number) => void;
   toggleHood: () => void;
   toggleBoot: () => void;
+  getFuelPortWorld: (outPos: THREE.Vector3, outNormal?: THREE.Vector3) => boolean;
+  setFuelCapOpen: (open: boolean) => void;
+  setRefuelingActive: (active: boolean) => void;
+  buyEmergencyFuel: () => number;
   summonCarNearPlayer: () => void;
   teleportPlayer: (x: number, z: number, yaw?: number, preserveSpeedMs?: number) => void;
   resetDriveCamera: (camera: THREE.PerspectiveCamera) => void;
@@ -431,6 +448,14 @@ export async function createOpenWorldActors(options: {
     camLagDistVel: 0,
     camLatLag: 0,
     lastCameraTouchAt: -10,
+    fuelLevel: readStoredFuelLevel(),
+    isRefueling: false,
+    fuelCapHoldTimer: 0,
+    fuelLitersSession: 0,
+    fuelCostSession: 0,
+    fuelNotice: null as string | null,
+    fuelNoticeTimer: 0,
+    lastFuelPersistAt: -10,
   };
   let onWorldImpact: ((hitX: number, hitZ: number, impX: number, impZ: number) => void) | null = null;
 
@@ -920,6 +945,10 @@ export async function createOpenWorldActors(options: {
       activeVehicle?.setDamageVisual(0);
     }
     if (carState.engineState === 'off') {
+      if (carState.fuelLevel <= 0.1) {
+        carState.fuelNotice = 'Tank Empty — pull into a Red Bay or tap Fuel';
+        carState.fuelNoticeTimer = 3.0;
+      }
       const isEv = Boolean(
         activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev',
       );
@@ -949,6 +978,10 @@ export async function createOpenWorldActors(options: {
       carState.health = 100;
       carState.wrecked = false;
       activeVehicle?.setDamageVisual(0);
+    }
+    if (carState.fuelLevel < 8) {
+      carState.fuelLevel = 78;
+      writeStoredFuelLevel(carState.fuelLevel);
     }
     const baseIdle = activeSpec.physics.idleRpm || 780;
     carState.engineState = 'running';
@@ -1488,19 +1521,86 @@ export async function createOpenWorldActors(options: {
       dt,
     );
 
-    // 2. Ignition State Machine (matches real start.wav: 0.46s crank -> single catch bark -> balanced idle)
+    // 2. Ignition State Machine & Real-Time Fuel Burn / Station Pumping
+    if (carState.fuelNoticeTimer > 0) {
+      carState.fuelNoticeTimer = Math.max(0, carState.fuelNoticeTimer - dt);
+      if (carState.fuelNoticeTimer <= 0) carState.fuelNotice = null;
+    }
     if (carState.engineState === 'cranking') {
       carState.crankTimer -= dt;
       carState.rpm = damp(carState.rpm, isElectric ? phys.idleRpm : 228, isElectric ? 18 : 16, dt);
       if (carState.crankTimer <= 0) {
-        carState.engineState = 'running';
-        carState.flareTimer = 0;
+        if (carState.fuelLevel <= 0.1) {
+          carState.engineState = 'off';
+          carState.rpm = 0;
+          carState.fuelNotice = 'Out of Fuel — tap Fuel icon or coast into a Red Gas Bay';
+          carState.fuelNoticeTimer = 3.2;
+        } else {
+          carState.engineState = 'running';
+          carState.flareTimer = 0;
+        }
       }
     } else if (carState.engineState === 'running' && carState.flareTimer > 0) {
       carState.flareTimer = Math.max(0, carState.flareTimer - dt);
     }
 
-    const engineRunning = carState.engineState === 'running';
+    const engineRunningNow = carState.engineState === 'running' && carState.fuelLevel > 0;
+    const keyThrottleRaw = keys['KeyW'] || keys['ArrowUp'] ? 1 : 0;
+    const throttleForFuel = engineRunningNow
+      ? clamp(Math.max(touch.throttle, Math.max(0, touch.moveY), keyThrottleRaw, gp.throttle), 0, 1)
+      : 0;
+
+    if (carState.isRefueling) {
+      if (Math.abs(carState.speed) * 3.6 > 8 || carState.fuelLevel >= 100) {
+        carState.fuelLevel = Math.min(100, carState.fuelLevel);
+        carState.isRefueling = false;
+        carState.fuelCapHoldTimer = 1.6;
+        writeStoredFuelLevel(carState.fuelLevel);
+        if (carState.fuelLevel >= 99.9) {
+          carState.fuelNotice = `Full Tank (${Math.round(FUEL_TANK_LITERS)}L · $${carState.fuelCostSession})`;
+          carState.fuelNoticeTimer = 2.8;
+        }
+      } else {
+        const prevPct = carState.fuelLevel;
+        carState.fuelLevel = Math.min(100, prevPct + FUEL_FILL_RATE_PCT_PER_SEC * dt);
+        const gainedPct = carState.fuelLevel - prevPct;
+        carState.fuelLitersSession += (gainedPct / 100) * FUEL_TANK_LITERS;
+        carState.fuelCostSession = Math.round(carState.fuelLitersSession * FUEL_PRICE_PER_LITER);
+        carState.fuelCapHoldTimer = 1.8;
+        if (carState.fuelLevel >= 100) {
+          carState.isRefueling = false;
+          writeStoredFuelLevel(100);
+          carState.fuelNotice = `Tank Full! ${carState.fuelLitersSession.toFixed(1)}L · $${carState.fuelCostSession}`;
+          carState.fuelNoticeTimer = 2.8;
+        }
+      }
+    } else if (engineRunningNow) {
+      const burnPerSec = computeFuelDrainPerSec({
+        engineRunning: true,
+        isElectric,
+        throttle: throttleForFuel,
+        speedMs: carState.speed,
+        boost: touch.boost,
+      });
+      carState.fuelLevel = Math.max(0, carState.fuelLevel - burnPerSec * dt);
+      if (carState.fuelLevel <= 0) {
+        carState.fuelLevel = 0;
+        carState.engineState = 'off';
+        carState.rpm = 0;
+        writeStoredFuelLevel(0);
+        carState.fuelNotice = 'Out of Fuel — tap Fuel icon beside speedometer';
+        carState.fuelNoticeTimer = 3.5;
+      } else if (elapsed - carState.lastFuelPersistAt >= 3.0) {
+        carState.lastFuelPersistAt = elapsed;
+        writeStoredFuelLevel(carState.fuelLevel);
+      }
+    }
+
+    if (carState.fuelCapHoldTimer > 0 && !carState.isRefueling) {
+      carState.fuelCapHoldTimer = Math.max(0, carState.fuelCapHoldTimer - dt);
+    }
+
+    const engineRunning = carState.engineState === 'running' && carState.fuelLevel > 0;
     const keyThrottle = keys['KeyW'] || keys['ArrowUp'] ? 1 : 0;
     const keyBrake = Boolean(keys['KeyS'] || keys['ArrowDown']);
     const throttleInput = engineRunning
@@ -2844,6 +2944,7 @@ export async function createOpenWorldActors(options: {
         carState.roofOpen = nextRoof;
         activeVehicle.setRoofOpen?.(nextRoof);
       }
+      activeVehicle.setFuelCapOpen?.(carState.isRefueling || carState.fuelCapHoldTimer > 0);
       activeVehicle.updateAnimation(dt);
     }
 
@@ -3952,6 +4053,56 @@ export async function createOpenWorldActors(options: {
       carState.bootOpen = !carState.bootOpen;
       activeVehicle?.setBootOpen(carState.bootOpen);
     },
+    getFuelPortWorld: (outPos: THREE.Vector3, outNormal?: THREE.Vector3): boolean => {
+      if (activeVehicle?.getFuelPortWorld) {
+        return activeVehicle.getFuelPortWorld(outPos, outNormal);
+      }
+      const sinY = Math.sin(carState.yaw);
+      const cosY = Math.cos(carState.yaw);
+      const lx = -0.92;
+      const lz = 1.45;
+      outPos.set(
+        carState.x + lx * cosY + lz * sinY,
+        carState.y + 0.85,
+        carState.z - lx * sinY + lz * cosY,
+      );
+      if (outNormal) {
+        outNormal.set(-cosY, 0, sinY).normalize();
+      }
+      return true;
+    },
+    setFuelCapOpen: (open: boolean) => {
+      carState.fuelCapHoldTimer = open ? Math.max(carState.fuelCapHoldTimer, 1.5) : 0;
+      activeVehicle?.setFuelCapOpen?.(open);
+    },
+    setRefuelingActive: (active: boolean) => {
+      if (active && carState.fuelLevel >= 99.9) {
+        carState.isRefueling = false;
+        carState.fuelNotice = 'Tank is already full (100%)';
+        carState.fuelNoticeTimer = 2.2;
+        return;
+      }
+      if (active && !carState.isRefueling) {
+        carState.fuelLitersSession = 0;
+        carState.fuelCostSession = 0;
+        carState.fuelCapHoldTimer = 2.0;
+        activeVehicle?.setFuelCapOpen?.(true);
+      } else if (!active && carState.isRefueling) {
+        carState.fuelCapHoldTimer = 1.6;
+        writeStoredFuelLevel(carState.fuelLevel);
+      }
+      carState.isRefueling = active;
+    },
+    buyEmergencyFuel: (): number => {
+      if (carState.fuelLevel >= 99.5) return 0;
+      const before = carState.fuelLevel;
+      carState.fuelLevel = Math.min(100, before + 30);
+      writeStoredFuelLevel(carState.fuelLevel);
+      const added = Math.round(carState.fuelLevel - before);
+      carState.fuelNotice = `Emergency Canister +${added}% Fuel`;
+      carState.fuelNoticeTimer = 2.5;
+      return added;
+    },
     summonCarNearPlayer: () => {
       if (playerMode === 'on_foot') {
         _ptWorld.set(footState.x - Math.sin(footState.yaw) * 3.4, 0, footState.z - Math.cos(footState.yaw) * 3.4);
@@ -4035,6 +4186,11 @@ export async function createOpenWorldActors(options: {
         footSpeed: footState.speed,
         hitSeq: carState.hitSeq,
         hitSeverity: carState.lastHitSeverity,
+        fuelLevel: carState.fuelLevel,
+        isRefueling: carState.isRefueling,
+        fuelLitersSession: carState.fuelLitersSession,
+        fuelCostSession: carState.fuelCostSession,
+        fuelNotice: carState.fuelNotice,
       };
     },
     getTrafficPositions: () => [],

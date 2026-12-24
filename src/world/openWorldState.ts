@@ -26,6 +26,8 @@ import {
   SAVED_GARAGE_CONFIG,
   terrainHeightAt,
 } from './worldLayout';
+import type { GasStationFrameResult } from './gasStationManager';
+import { findNearestGasStationSite } from './gasStationSites';
 
 export const SIDEWALK_Y = 0.14;
 export const ROAD_DECK_Y = 0.03;
@@ -125,6 +127,15 @@ export interface OpenWorldStateHandle {
     renderDistance?: number,
     propsDistance?: number,
   ) => void;
+  updateGasStations?: (
+    dt: number,
+    carX: number,
+    carZ: number,
+    carSpeedKmh: number,
+    fuelPortWorld: THREE.Vector3 | null,
+    fuelPortNormal: THREE.Vector3 | null,
+    isRefueling: boolean,
+  ) => GasStationFrameResult;
   groundAt: (x: number, z: number, hintY?: number) => number;
   surfaceAt: (x: number, z: number, hintY?: number) => GroundSurface;
   onRoad: (x: number, z: number, pad?: number) => boolean;
@@ -311,6 +322,33 @@ export async function createOpenWorldState(options: {
     ) => {
       if (pauseBgStreaming) return;
       allWorld.update(dt, elapsed, options.camera);
+    },
+    updateGasStations: (
+      dt: number,
+      carX: number,
+      carZ: number,
+      carSpeedKmh: number,
+      fuelPortWorld: THREE.Vector3 | null,
+      fuelPortNormal: THREE.Vector3 | null,
+      isRefueling: boolean,
+    ): GasStationFrameResult => {
+      if (allWorld.updateGasStations) {
+        return allWorld.updateGasStations(
+          dt,
+          carX,
+          carZ,
+          carSpeedKmh,
+          fuelPortWorld,
+          fuelPortNormal,
+          isRefueling,
+        );
+      }
+      const nearest = findNearestGasStationSite(carX, carZ);
+      return {
+        nearestStationName: nearest.site.shortLabel,
+        nearestStationDistM: Math.round(nearest.distanceM),
+        nearBay: null,
+      };
     },
     groundAt,
     surfaceAt,

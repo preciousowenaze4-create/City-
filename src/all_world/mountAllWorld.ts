@@ -12,8 +12,15 @@ import {
   describeCameraContext,
   DISTRICT_CONNECTING_ROADS,
   EXPANDED_WORLD_FOOTPRINT,
+  MIAMI_WORLD_OFFSET,
+  OCEAN_DRIVE_WORLD_OFFSET,
   SAVED_GARAGE_CONFIG,
 } from '../world/worldLayout';
+import { GAS_STATION_SITES } from '../world/gasStationSites';
+import {
+  createGasStationManager,
+  type GasStationFrameResult,
+} from '../world/gasStationManager';
 import { carAudioEngine } from '../world/carAudioEngine';
 import {
   createKnockableRoadProps,
@@ -91,6 +98,15 @@ export interface AllWorldHandle {
   syncTimeOfDay: (hours: number) => void;
   setSize: (width: number, height: number, pixelRatio: number) => void;
   update: (dt: number, elapsed: number, camera: THREE.Camera | null) => void;
+  updateGasStations?: (
+    dt: number,
+    carX: number,
+    carZ: number,
+    carSpeedKmh: number,
+    fuelPortWorld: THREE.Vector3 | null,
+    fuelPortNormal: THREE.Vector3 | null,
+    isRefueling: boolean,
+  ) => GasStationFrameResult;
   getMinimapSnapshot: () => AllWorldMinimapSnapshot;
   setVisible: (visible: boolean) => void;
   dispose: () => void;
@@ -273,19 +289,97 @@ function clearAndConnectExpandedCity(
     return true;
   });
 
-  // Expand MapWorld landmass so all outer neighborhoods, connecting roads, and GP circuits sit on dry land
-  const fp = EXPANDED_WORLD_FOOTPRINT;
+  // Preserve Miami's shifted coastal land polygons + keep Ocean Drive bay open water,
+  // while adding NYC + Metropolis landmass, connecting causeway ribbons, and Gas Station islands
+  const existingLand = Array.isArray(map.land) ? map.land.filter((l) => l && Array.isArray(l.p) && l.p.length >= 3) : [];
   map.land = [
+    ...existingLand,
     {
       p: [
-        [fp.minX + sx, fp.minZ + sz],
-        [fp.maxX + sx, fp.minZ + sz],
-        [fp.maxX + sx, fp.maxZ + sz],
-        [fp.minX + sx, fp.maxZ + sz],
+        [-860 + sx, -860 + sz],
+        [3480 + sx, -860 + sz],
+        [3480 + sx, 3600 + sz],
+        [-860 + sx, 3600 + sz],
+      ],
+    },
+    // I-95 North Bay Bridge causeway (NYC <-> Miami South Pointe) + I-95 Travel Plaza island
+    {
+      p: [
+        [72 + sx, -1290 + sz],
+        [112 + sx, -1290 + sz],
+        [112 + sx, -740 + sz],
+        [72 + sx, -740 + sz],
+      ],
+    },
+    {
+      p: [
+        [88 + sx, -1068 + sz],
+        [272 + sx, -1068 + sz],
+        [272 + sx, -932 + sz],
+        [88 + sx, -932 + sz],
+      ],
+    },
+    // Ocean Causeway Bridge strip (NYC West 38th <-> Ocean Drive) + Ocean Causeway Station island
+    {
+      p: [
+        [-1686 + sx, 2 + sz],
+        [-740 + sx, 2 + sz],
+        [-740 + sx, 46 + sz],
+        [-1686 + sx, 46 + sz],
+      ],
+    },
+    {
+      p: [
+        [-1295 + sx, -112 + sz],
+        [-1145 + sx, -112 + sz],
+        [-1145 + sx, 42 + sz],
+        [-1295 + sx, 42 + sz],
+      ],
+    },
+    // MacArthur Coastal Highway strip (Ocean Drive <-> Miami MacArthur Causeway)
+    {
+      p: [
+        [-1720 + sx, -1696 + sz],
+        [-1676 + sx, -1696 + sz],
+        [-1676 + sx, -920 + sz],
+        [-1720 + sx, -920 + sz],
+      ],
+    },
+    {
+      p: [
+        [-1720 + sx, -1696 + sz],
+        [-1260 + sx, -1696 + sz],
+        [-1260 + sx, -1654 + sz],
+        [-1720 + sx, -1654 + sz],
+      ],
+    },
+    // Metropolis North – Miami Express Loop + Super-Tanker Hub island
+    {
+      p: [
+        [818 + sx, -2485 + sz],
+        [862 + sx, -2485 + sz],
+        [862 + sx, -1180 + sz],
+        [818 + sx, -1180 + sz],
+      ],
+    },
+    {
+      p: [
+        [580 + sx, -2485 + sz],
+        [862 + sx, -2485 + sz],
+        [862 + sx, -2442 + sz],
+        [580 + sx, -2442 + sz],
+      ],
+    },
+    {
+      p: [
+        [850 + sx, -1458 + sz],
+        [1068 + sx, -1458 + sz],
+        [1068 + sx, -1302 + sz],
+        [850 + sx, -1302 + sz],
       ],
     },
   ];
-  map.outer = Math.max(Number(map.outer) || 9000, 9600);
+  map.outer = Math.max(Number(map.outer) || 9600, 10800);
 
   let nearestPt: [number, number] | null = null;
   let bestDist = Infinity;
@@ -756,9 +850,9 @@ export async function mountAllWorld(options: {
   scene.add(worldContainer);
 
   // =========================================================================
-  // 1. Standalone Ocean Drive (zero MapWorld, zero NYC/Miami)
+  // 1. Ocean Drive is mounted inside the unified 5-city Open World below
   // =========================================================================
-  if (cityId === 'ocean-drive') {
+  if (false as boolean) {
     const odOffsetX = 0;
     const carsPreload = Promise.resolve([]);
 
@@ -924,10 +1018,10 @@ export async function mountAllWorld(options: {
   }
 
   // =========================================================================
-  // 1.5. Fast Standalone Garage or Metropolis (zero MapWorld bloat, ~1s boot)
+  // 1.5. Fast Standalone Garage (~1s boot); Metropolis joins unified 5-city world
   // =========================================================================
-  if (cityId === 'garage' || cityId === 'metropolis') {
-    onProgress?.(0.25, cityId === 'garage' ? 'Loading Garage grounds' : 'Loading Metropolis');
+  if (cityId === 'garage') {
+    onProgress?.(0.25, 'Loading Garage grounds');
 
     const fp = EXPANDED_WORLD_FOOTPRINT;
     const deckW = fp.maxX - fp.minX;
@@ -1123,7 +1217,7 @@ export async function mountAllWorld(options: {
         ) {
           return 'Garage';
         }
-        return describeCameraContext(x, z) || (cityId === 'metropolis' ? 'Metropolis' : 'Expressway');
+        return describeCameraContext(x, z) || 'Garage';
       },
       syncTimeOfDay: () => {},
       setSize: () => {},
@@ -1182,9 +1276,11 @@ export async function mountAllWorld(options: {
   }
 
   // =========================================================================
-  // 2. Standalone MapWorld city: NYC (+ Garage) OR Miami Beach
+  // 2. Unified 5-City Continuous World:
+  //    Midtown NYC + Metropolis + Ocean Drive + Miami Beach + Portofino Tower
+  //    + 3 Connected Gas Station Plazas + RISE GP Circuit
   // =========================================================================
-  const hasGarage = cityId === 'nyc';
+  const hasGarage = true;
   const base = (import.meta.env?.BASE_URL || '/').replace(/\/?$/, '/');
   TextureSets.configure({
     base: `${base}nyc/textures-512/`,
@@ -1194,37 +1290,114 @@ export async function mountAllWorld(options: {
     maxAnisotropy: isSoftwareGl ? 1 : Math.min(8, maxAnisotropy),
   });
 
-  const cityEntry =
-    cityId === 'miami'
-      ? { id: 'miami', name: 'Miami Beach', url: `${base}miami/map/city.json`, prepare: prepareMiamiData }
-      : { id: 'nyc', name: 'Midtown NYC', url: `${base}nyc/map/city.json` };
+  onProgress?.(0.05, 'Loading 5-City Open World');
+  const [nycRes, miamiRes] = await Promise.all([
+    fetch(`${base}nyc/map/city.json`),
+    fetch(`${base}miami/map/city.json`),
+  ]);
+  if (!nycRes.ok) throw new Error(`Failed to load nyc/map/city.json: HTTP ${nycRes.status}`);
+  if (!miamiRes.ok) throw new Error(`Failed to load miami/map/city.json: HTTP ${miamiRes.status}`);
+  const [nycData, miamiRaw] = await Promise.all([nycRes.json(), miamiRes.json()]);
+  onProgress?.(0.16, 'Connecting 5 Cities');
 
-  const mergedRaw = await loadAndMergeCities([cityEntry], (f: number) =>
-    onProgress?.(f * 0.22, `Loading ${cityEntry.name}`),
-  );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const map = mergedRaw.map as any;
-  const districts = mergedRaw.districts;
-  const landmarks = mergedRaw.landmarks;
+  const miamiPrepared = prepareMiamiData(miamiRaw) as any;
+  const miamiDx = MIAMI_WORLD_OFFSET.dx;
+  const miamiDz = MIAMI_WORLD_OFFSET.dz;
+  const shiftPt = (p: [number, number] | undefined, dx: number, dz: number) => {
+    if (!p) return;
+    p[0] += dx;
+    p[1] += dz;
+  };
+  const shiftRing = (ring: Array<[number, number]> | undefined, dx: number, dz: number) => {
+    if (!Array.isArray(ring)) return;
+    for (let i = 0; i < ring.length; i++) shiftPt(ring[i], dx, dz);
+  };
+  const shiftPoly = (poly: { p?: Array<[number, number]>; hl?: Array<Array<[number, number]>> } | undefined, dx: number, dz: number) => {
+    if (!poly) return;
+    shiftRing(poly.p, dx, dz);
+    if (Array.isArray(poly.hl)) {
+      for (let i = 0; i < poly.hl.length; i++) shiftRing(poly.hl[i], dx, dz);
+    }
+  };
 
-  const activeDistrict = districts[0];
-  const districtCenter = activeDistrict ? activeDistrict.center : { x: 0, z: 0 };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const map = nycData as any;
+  map.source = 'nyc+miami+ocean-drive+metropolis';
+  map.buildings = Array.isArray(map.buildings) ? map.buildings : [];
+  map.roads = Array.isArray(map.roads) ? map.roads : [];
+  map.water = Array.isArray(map.water) ? map.water : [];
+  map.land = Array.isArray(map.land) ? map.land : [];
+  map.piers = Array.isArray(map.piers) ? map.piers : [];
+  map.parks = Array.isArray(map.parks) ? map.parks : [];
+  map.parking = Array.isArray(map.parking) ? map.parking : [];
+  map.plazas = Array.isArray(map.plazas) ? map.plazas : [];
+  map.rail = Array.isArray(map.rail) ? map.rail : [];
+  map.trees = Array.isArray(map.trees) ? map.trees : [];
+  map.signals = Array.isArray(map.signals) ? map.signals : [];
+  map.lamps = Array.isArray(map.lamps) ? map.lamps : [];
 
-  if (hasGarage) {
-    clearAndConnectExpandedCity(map, districtCenter);
+  for (const b of miamiPrepared.buildings || []) {
+    if (!b?.p || b.p.length < 3) continue;
+    shiftPoly(b, miamiDx, miamiDz);
+    b._district = 'miami';
+    map.buildings.push(b);
   }
+  const miamiRoadSet = new Set<string>();
+  for (const r of miamiPrepared.roads || []) {
+    if (!r?.p) continue;
+    shiftRing(r.p, miamiDx, miamiDz);
+    r._district = 'miami';
+    if (r.n) miamiRoadSet.add(r.n);
+    map.roads.push(r);
+  }
+  for (const key of ['water', 'piers', 'parks', 'parking', 'plazas'] as const) {
+    for (const poly of miamiPrepared[key] || []) {
+      if (!poly) continue;
+      shiftPoly(poly, miamiDx, miamiDz);
+      map[key].push(poly);
+    }
+  }
+  for (const L of miamiPrepared.land || []) {
+    if (!L?.p || L.p.length < 3) continue;
+    shiftPoly(L, miamiDx, miamiDz);
+    map.land.push(L);
+  }
+  for (const rl of miamiPrepared.rail || []) {
+    if (!rl?.p) continue;
+    shiftRing(rl.p, miamiDx, miamiDz);
+    map.rail.push(rl);
+  }
+  for (const key of ['trees', 'signals', 'lamps'] as const) {
+    for (const pt of miamiPrepared[key] || []) {
+      if (!pt) continue;
+      shiftPt(pt, miamiDx, miamiDz);
+      map[key].push(pt);
+    }
+  }
+  map.bounds = {
+    minX: EXPANDED_WORLD_FOOTPRINT.minX,
+    maxX: EXPANDED_WORLD_FOOTPRINT.maxX,
+    minZ: EXPANDED_WORLD_FOOTPRINT.minZ,
+    maxZ: EXPANDED_WORLD_FOOTPRINT.maxZ,
+  };
+
+  const districtCenter = { x: 0, z: 0 };
+  clearAndConnectExpandedCity(map, districtCenter);
   groundFloatingBuildingParts(map);
 
-  const miamiRoads =
-    cityId === 'miami'
-      ? new Set<string>(
-          (map.roads as Array<{ n?: string }>).filter((r) => r.n).map((r) => r.n as string),
-        )
-      : new Set<string>();
+  const miamiRoads = miamiRoadSet;
+  const landmarks: Array<{ name: string; x: number; z: number; h?: number; color: string; group: string; district: string }> = [
+    { name: 'Midtown NYC · W 42nd St', x: 6.3, z: 50.9, h: 90, color: '#38bdf8', group: 'city', district: 'nyc' },
+    { name: 'Miami Beach · Collins Ave', x: 666.6, z: -2557.8, h: 45, color: '#f472b6', group: 'city', district: 'miami' },
+    { name: 'Portofino Tower', x: 174.8, z: -1249.1, h: 110, color: '#fb7185', group: 'tower', district: 'miami' },
+    { name: 'Ocean Drive · Art Deco', x: -1698, z: 24, h: 30, color: '#22d3ee', group: 'city', district: 'ocean-drive' },
+  ];
 
   const isMetropolisSpawn =
-    cityId === 'nyc' &&
     Boolean(initialSpawn && Math.hypot(initialSpawn.x - 2060, initialSpawn.z - 220) < 900);
+  const isOceanDriveSpawn =
+    cityId === 'ocean-drive' || Boolean(initialSpawn && initialSpawn.x < -1050);
 
   const world = new MapWorld({
     scene,
@@ -1235,7 +1408,7 @@ export async function mountAllWorld(options: {
     skipAtmosphere: true,
     timeOfDay: initialTimeOfDay,
     atmosphere: { camera },
-    spawn: { at: { x: districtCenter.x, z: districtCenter.z, heading: 0 } },
+    spawn: { at: { x: 0, z: 0, heading: 0 } },
     buildings: {
       fastGlass: isSoftwareGl || !desk,
       castShadow: desk,
@@ -1276,7 +1449,7 @@ export async function mountAllWorld(options: {
     traffic: false,
     streaming: {
       radius: desk ? 460 : 125,
-      spawnRadius: isMetropolisSpawn ? 65 : desk ? 175 : 70,
+      spawnRadius: isOceanDriveSpawn || isMetropolisSpawn ? 45 : desk ? 175 : 70,
       fillerRadius: 0,
       keep: desk ? 180 : 28,
       maxReach: desk ? 220 : 55,
@@ -1295,12 +1468,84 @@ export async function mountAllWorld(options: {
     pbrSize: isSoftwareGl ? 96 : !desk ? 128 : 256,
   });
 
-  await world.load((f: number) => onProgress?.(0.22 + f * 0.72, `Building ${cityEntry.name}`));
+  await world.load((f: number) =>
+    onProgress?.(0.2 + f * (isOceanDriveSpawn ? 0.42 : 0.72), 'Building Unified Cities'),
+  );
+
+  // =========================================================================
+  // Mount / On-Demand Stream Ocean Drive at x = -1680 inside the unified world
+  // =========================================================================
+  const odOffsetX = OCEAN_DRIVE_WORLD_OFFSET.dx;
+  let oceanDriveHandle: Awaited<ReturnType<typeof loadOceanDriveDistrict>> | null = null;
+  let oceanDriveBoxes: OdColliderBox[] = [];
+  let oceanDrivePromise: Promise<void> | null = null;
+  let disposedUnified = false;
+
+  // Lightweight causeway bridge ramp so driving onto Ocean Drive seawall at z=24.4 is smooth
+  const causewayRampGeo = new THREE.BoxGeometry(36, 0.76, 22);
+  const causewayRampMat = new THREE.MeshStandardMaterial({
+    color: 0x353b43,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
+  const causewayRampMesh = new THREE.Mesh(causewayRampGeo, causewayRampMat);
+  causewayRampMesh.position.set(odOffsetX + 12, 0.38, 24.4);
+  causewayRampMesh.receiveShadow = !isSoftwareGl;
+  worldContainer.add(causewayRampMesh);
+
+  const ensureOceanDriveMounted = (): Promise<void> => {
+    if (oceanDriveHandle) return Promise.resolve();
+    if (oceanDrivePromise) return oceanDrivePromise;
+    oceanDrivePromise = (async () => {
+      try {
+        const od = await loadOceanDriveDistrict({
+          scene,
+          renderer,
+          offsetX: odOffsetX,
+          carsPreload: Promise.resolve([]),
+          skipCars: true,
+          onProgress: isOceanDriveSpawn
+            ? (f: number) => onProgress?.(0.62 + f * 0.32, 'Building Ocean Drive')
+            : undefined,
+        });
+        if (disposedUnified) {
+          const dTex = new Set<THREE.Texture>();
+          const dMat = new Set<THREE.Material>();
+          disposeDetachedGroup(od.root, worldContainer, prevEnv, dTex, dMat);
+          return;
+        }
+        scene.fog = prevFog;
+        scene.environment = prevEnv;
+        scene.environmentIntensity = prevEnvIntensity;
+        if (od.root) {
+          worldContainer.add(od.root);
+          od.root.visible = Boolean(camera && camera.position.x < -1050 && Math.abs(camera.position.z) < 1350);
+        }
+        const rawBoxes = buildOceanDriveColliders(
+          odOffsetX,
+          (od as { beachColliders?: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> }).beachColliders,
+        );
+        // Keep the Ocean Causeway Bridge intersection at z=24.4 completely open across Ocean Drive seawall
+        oceanDriveBoxes = rawBoxes.filter((b) => {
+          const touchesBridgeCross = b.minZ <= 37 && b.maxZ >= 12 && b.maxX >= odOffsetX + 2 && b.minX <= odOffsetX + 24;
+          return !touchesBridgeCross;
+        });
+        oceanDriveHandle = od;
+        od.update(0.016, 0, camera);
+      } catch (err) {
+        console.warn('[mountAllWorld] Ocean Drive district load skipped:', err);
+      }
+    })();
+    return oceanDrivePromise;
+  };
+
+  if (isOceanDriveSpawn) {
+    await ensureOceanDriveMounted();
+  }
 
   scene.fog = prevFog;
   scene.environment = prevEnv;
   scene.environmentIntensity = prevEnvIntensity;
-
 
   const worldOffsetX = world.offset?.x ?? 0;
   const worldOffsetZ = world.offset?.z ?? 0;
@@ -1329,11 +1574,20 @@ export async function mountAllWorld(options: {
     }
   }
 
+  const gasStations = createGasStationManager({
+    parent: worldContainer,
+    isMobile,
+    isIOS,
+    isSoftwareGl,
+    maxAnisotropy,
+  });
+
   // Warm tick at the actual spawn point so nearby buildings/roads stream immediately
   const warmOrigin = initialSpawn ?? spawnPoint;
   world.update(0.016, new THREE.Vector3(warmOrigin.x, 12, warmOrigin.z));
   libreCorsaTrack?.update(warmOrigin.x, warmOrigin.z);
-  onProgress?.(1, `${cityEntry.name} ready`);
+  gasStations.warmAt(warmOrigin.x, warmOrigin.z);
+  onProgress?.(1, 'Unified 5 Cities ready');
 
   const gBounds = SAVED_GARAGE_CONFIG.clearBounds;
   const isInsideCpmPad = (x: number, z: number, pad = 2) =>
@@ -1342,6 +1596,26 @@ export async function mountAllWorld(options: {
     x <= gBounds.maxX + pad &&
     z >= gBounds.minZ - pad &&
     z <= gBounds.maxZ + pad;
+
+  const isInsideOceanDriveZone = (x: number, z: number) =>
+    x >= odOffsetX - 420 && x <= odOffsetX + 260 && Math.abs(z) <= 1050;
+
+  const isOnCausewayBridgeCorridor = (x: number, z: number): boolean => {
+    // Ocean Causeway Bridge (z = 24.4, x in [-1705..-740]) & Station Spur (-1220, [-108..30])
+    if (x >= -1705 && x <= -740 && Math.abs(z - 24.4) <= 16) return true;
+    if (x >= -1295 && x <= -1145 && z >= -112 && z <= 42) return true;
+    // I-95 North Bay Bridge (x = 90.5, z in [-1290..-740]) & Travel Plaza (x[88..272], z[-1068..-932])
+    if (Math.abs(x - 90.5) <= 16 && z >= -1290 && z <= -740) return true;
+    if (x >= 88 && x <= 272 && z >= -1068 && z <= -932) return true;
+    // MacArthur Coastal Highway (x=-1698 z[-1686..-920], z=-1674.9 x[-1706..-1270])
+    if (Math.abs(x - -1698) <= 16 && z >= -1686 && z <= -920) return true;
+    if (Math.abs(z - -1674.9) <= 16 && x >= -1706 && x <= -1270) return true;
+    // Metropolis North - Miami Express Loop & Super-Tanker Hub
+    if (Math.abs(x - 840) <= 16 && z >= -2475 && z <= -1180) return true;
+    if (Math.abs(z - -2463.5) <= 16 && x >= 590 && x <= 855) return true;
+    if (x >= 850 && x <= 1068 && z >= -1458 && z <= -1302) return true;
+    return false;
+  };
 
   let lastSyncedTime = initialTimeOfDay;
   const scratchSurface = { tag: 'ground' };
@@ -1369,6 +1643,24 @@ export async function mountAllWorld(options: {
         }
       }
     }
+    const gasGround = gasStations.groundAt(x, z);
+    if (gasGround !== null) {
+      return gasGround;
+    }
+    if (isOnCausewayBridgeCorridor(x, z)) {
+      if (Math.abs(x - (odOffsetX + 12)) <= 18 && Math.abs(z - 24.4) <= 11) {
+        return 0.76;
+      }
+      const mwBridgeH = world.getGroundHeight(x, z, hintY, 1.25);
+      return Number.isFinite(mwBridgeH) && mwBridgeH > -0.1 ? mwBridgeH : 0;
+    }
+    if (isInsideOceanDriveZone(x, z)) {
+      if (oceanDriveHandle) {
+        const odH = oceanDriveHandle.getMinHeightAt(x, z);
+        if (Number.isFinite(odH) && odH > -50) return odH;
+      }
+      return 0;
+    }
     // Allow climbing bridge ramps & steps (1.25m step tolerance) while ignoring overhead decks well above
     const mwH = world.getGroundHeight(x, z, hintY, 1.25);
     return Number.isFinite(mwH) ? mwH : 0;
@@ -1376,7 +1668,24 @@ export async function mountAllWorld(options: {
 
   const surfaceAt = (x: number, z: number, hintY?: number): AllWorldSurfaceTag | null => {
     if (!isInsideAllWorldFootprint(x, z)) return null;
-    if (isInsideCpmPad(x, z, 14)) return 'road';
+    if (
+      isInsideCpmPad(x, z, 14) ||
+      gasStations.groundAt(x, z) !== null ||
+      isOnCausewayBridgeCorridor(x, z)
+    ) {
+      return 'road';
+    }
+    if (isInsideOceanDriveZone(x, z)) {
+      if (oceanDriveHandle) {
+        const h = oceanDriveHandle.getMinHeightAt(x, z);
+        if (Number.isFinite(h) && h < -0.55) return 'water';
+      }
+      const localX = x - odOffsetX;
+      if (localX > 12) return 'gravel';
+      if (localX >= -10 && localX <= 12) return 'grass';
+      if ((localX >= -30 && localX < -24) || (localX > -14.5 && localX < -10)) return 'sidewalk';
+      return 'road';
+    }
     if (hasGarage && libreCorsaTrack) {
       const trackHit = libreCorsaTrack.sampleGround(x, z, hintY);
       if (trackHit && (z > 756 || trackHit.surface === 'road')) {
@@ -1414,7 +1723,7 @@ export async function mountAllWorld(options: {
   const cpmGarageWallBoxes = hasGarage ? buildCpmGarageWallColliders() : [];
 
   const resolveCircle = (x: number, z: number, r: number, carY?: number): [number, number] => {
-    if (!isInsideAllWorldFootprint(x, z) || !world.colliders) return [x, z];
+    if (!isInsideAllWorldFootprint(x, z)) return [x, z];
     let cx = x;
     let cz = z;
     const hasCarY = typeof carY === 'number' && Number.isFinite(carY);
@@ -1434,10 +1743,31 @@ export async function mountAllWorld(options: {
         continue;
       }
 
+      if (oceanDriveBoxes.length > 0 && cx < odOffsetX + 260) {
+        for (let i = 0; i < oceanDriveBoxes.length; i++) {
+          const hb = oceanDriveBoxes[i];
+          if (hasCarY) {
+            if (typeof hb.maxY === 'number' && (carY as number) > hb.maxY - 0.25) continue;
+            if (typeof hb.minY === 'number' && (carY as number) + 1.6 < hb.minY) continue;
+          }
+          if (cx + r < hb.minX || cx - r > hb.maxX || cz + r < hb.minZ || cz - r > hb.maxZ) {
+            continue;
+          }
+          if (hb.obb) {
+            [cx, cz] = pushCircleOutObb(cx, cz, r, hb.obb);
+          } else {
+            [cx, cz] = pushCircleOutAabb(cx, cz, r, hb.minX, hb.maxX, hb.minZ, hb.maxZ);
+          }
+        }
+      }
+
       if (hasGarage && libreCorsaTrack) {
         [cx, cz] = libreCorsaTrack.resolveCircle(cx, cz, r, carY);
       }
 
+      [cx, cz] = gasStations.resolveCircle(cx, cz, r, carY);
+
+      if (!world.colliders) continue;
       colliderScratch.length = 0;
       const hits = world.colliders.query(cx, cz, r + 2.0, colliderScratch);
       for (let i = 0; i < hits.length; i++) {
@@ -1465,6 +1795,11 @@ export async function mountAllWorld(options: {
 
   const describeLocation = (x: number, z: number): string => {
     if (isInsideCpmPad(x, z, 10)) return 'Garage · Midtown NYC';
+    for (const s of GAS_STATION_SITES) {
+      if (Math.hypot(x - s.x, z - s.z) < 75) return s.label;
+    }
+    if (x <= -1150 && Math.abs(z) <= 1150) return 'Ocean Drive';
+    if (z <= -980) return z > -1450 && x < 420 ? 'Portofino Tower · South Beach' : 'Miami Beach';
     if (hasGarage && libreCorsaTrack) {
       const tb = libreCorsaTrack.index.bounds;
       if (x >= tb.minX && x <= tb.maxX && z >= tb.minZ && z <= tb.maxZ) {
@@ -1474,19 +1809,25 @@ export async function mountAllWorld(options: {
         }
       }
     }
-    if (hasGarage) {
-      const ctxLabel = describeCameraContext(x, z);
-      if (ctxLabel) return ctxLabel;
-    }
-    if (cityId === 'miami') return 'Miami Beach';
+    const ctxLabel = describeCameraContext(x, z);
+    if (ctxLabel) return ctxLabel;
     if (isInsideAllWorldFootprint(x, z)) return 'Midtown NYC';
     return 'Open Ocean';
   };
 
   const minimapRaw = world.getMinimapData();
+  minimapRaw.roads = minimapRaw.roads || [];
+  minimapRaw.roadClasses = minimapRaw.roadClasses || [];
+  // Append Ocean Drive boulevard + cross streets for unified minimap & full world map
+  minimapRaw.roads.push([[odOffsetX - 18, -960], [odOffsetX - 18, 960]]);
+  minimapRaw.roadClasses.push('primary');
+  minimapRaw.roads.push([[odOffsetX - 400, -960], [odOffsetX - 400, 960]]);
+  minimapRaw.roadClasses.push('secondary');
+  for (const cs of CROSS_STREETS as Array<{ z: number; far?: boolean }>) {
+    minimapRaw.roads.push([[odOffsetX - 400, cs.z], [odOffsetX + 9.2, cs.z]]);
+    minimapRaw.roadClasses.push(cs.far ? 'residential' : 'secondary');
+  }
   if (hasGarage && libreCorsaTrack) {
-    minimapRaw.roads = minimapRaw.roads || [];
-    minimapRaw.roadClasses = minimapRaw.roadClasses || [];
     for (const poly of libreCorsaTrack.index.minimapPolylines) {
       minimapRaw.roads.push(poly.points);
       minimapRaw.roadClasses.push(poly.roadClass);
@@ -1525,6 +1866,17 @@ export async function mountAllWorld(options: {
         color: '#ef4444',
         group: 'race',
         district: 'rise_gp',
+      });
+    }
+    for (const s of GAS_STATION_SITES) {
+      worldLandmarks.push({
+        name: s.label,
+        x: s.x,
+        z: s.z,
+        h: 12,
+        color: '#ef4444',
+        group: 'fuel',
+        district: 'fuel',
       });
     }
   }
@@ -1771,6 +2123,12 @@ export async function mountAllWorld(options: {
     preferredYaw?: number,
     maxRadius = 140,
   ): { x: number; z: number; yaw: number } | null => {
+    if (isInsideOceanDriveZone(x, z)) {
+      const yaw =
+        typeof preferredYaw === 'number' && Number.isFinite(preferredYaw) ? preferredYaw : 0;
+      const clampedZ = Math.max(-920, Math.min(920, Number.isFinite(z) ? z : 24));
+      return { x: odOffsetX - 18, z: clampedZ, yaw };
+    }
     const segHash = world.net?.segHash;
     if (!segHash || typeof segHash.forEachNear !== 'function') return null;
     const radii = [16, 40, 80, maxRadius];
@@ -1867,6 +2225,10 @@ export async function mountAllWorld(options: {
   };
 
   const warmAt = (x: number, z: number, budgetMs = desk ? 28 : 10) => {
+    if (x < -920 && !oceanDriveHandle && !oceanDrivePromise) {
+      void ensureOceanDriveMounted();
+    }
+    gasStations.warmAt(x, z);
     const streamer = world.streamer as
       | { budgetMs?: number; stats?: { pending?: number; building?: number } }
       | undefined;
@@ -1913,11 +2275,15 @@ export async function mountAllWorld(options: {
     }
   }
   const cityRoadProps = createKnockableRoadProps(
-    generatePropsAlongRoadPolylines(cityRoadPolylines, cityId === 'miami' ? 9183 : 5547),
+    generatePropsAlongRoadPolylines(cityRoadPolylines, 5547),
     (x, z) => groundAt(x, z) ?? 0,
     { castShadow: desk, maxVisible: isMobile ? 14 : 34 },
   );
   worldContainer.add(cityRoadProps.root);
+
+  let lastCamX = warmOrigin.x;
+  let lastCamZ = warmOrigin.z;
+  let gasUpdatedThisFrame = false;
 
   return {
     cityId,
@@ -1942,12 +2308,52 @@ export async function mountAllWorld(options: {
     setVisible: (visible: boolean) => {
       worldContainer.visible = visible;
     },
-    update: (dt: number, _elapsed: number, cam: THREE.Camera | null) => {
+    updateGasStations: (
+      dt: number,
+      carX: number,
+      carZ: number,
+      carSpeedKmh: number,
+      fuelPortWorld: THREE.Vector3 | null,
+      fuelPortNormal: THREE.Vector3 | null,
+      isRefueling: boolean,
+    ): GasStationFrameResult => {
+      gasUpdatedThisFrame = true;
+      return gasStations.update(
+        dt,
+        lastCamX,
+        lastCamZ,
+        carX,
+        carZ,
+        carSpeedKmh,
+        fuelPortWorld,
+        fuelPortNormal,
+        isRefueling,
+      );
+    },
+    update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
       const camPos = cam ? cam.position : null;
+      if (camPos) {
+        lastCamX = camPos.x;
+        lastCamZ = camPos.z;
+      }
       world.update(dt, camPos);
+      if (camPos && camPos.x < -820 && !oceanDriveHandle && !oceanDrivePromise) {
+        void ensureOceanDriveMounted();
+      }
+      if (oceanDriveHandle) {
+        const nearOd = Boolean(camPos && camPos.x < -1050 && Math.abs(camPos.z) < 1350);
+        oceanDriveHandle.root.visible = nearOd;
+        if (nearOd) {
+          oceanDriveHandle.update(dt, elapsed, cam);
+        }
+      }
       if (libreCorsaTrack && camPos) {
         libreCorsaTrack.update(camPos.x, camPos.z);
       }
+      if (!gasUpdatedThisFrame) {
+        gasStations.update(dt, lastCamX, lastCamZ, lastCamX, lastCamZ, 0, null, null, false);
+      }
+      gasUpdatedThisFrame = false;
       if (fallingProps.length > 0) {
         stepFallingProps(dt);
       }
@@ -1970,18 +2376,26 @@ export async function mountAllWorld(options: {
       buildings: minimapRaw.buildings || [],
       land: minimapRaw.land || [],
       parks: minimapRaw.parks || [],
-      bounds: { ...minimapRaw.bounds },
+      bounds: { ...EXPANDED_WORLD_FOOTPRINT },
       landmarks: worldLandmarks,
-      oceanDriveOffsetX: NaN,
-      miamiStartX: cityId === 'miami' ? -Infinity : Infinity,
+      oceanDriveOffsetX: odOffsetX,
+      miamiStartX: Infinity,
       districtVantages: STANDALONE_VANTAGES,
     }),
     dispose: () => {
+      disposedUnified = true;
+      gasStations.dispose();
       libreCorsaTrack?.dispose();
       cityRoadProps.dispose();
+      causewayRampGeo.dispose();
+      causewayRampMat.dispose();
       const disposedTex = new Set<THREE.Texture>();
       const disposedMat = new Set<THREE.Material>();
       const sharedEnv = scene.environment ?? prevEnv;
+      if (oceanDriveHandle) {
+        disposeDetachedGroup(oceanDriveHandle.root, worldContainer, sharedEnv, disposedTex, disposedMat);
+        oceanDriveHandle = null;
+      }
       disposeDetachedGroup(world.group, worldContainer, sharedEnv, disposedTex, disposedMat);
       scene.remove(worldContainer);
       if (world.mat && typeof world.mat === 'object') {

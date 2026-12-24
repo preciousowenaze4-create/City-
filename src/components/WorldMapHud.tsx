@@ -365,9 +365,9 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             }
             ctx.restore();
 
-            // Garage pin (only visible while NYC/Garage city is mounted)
+            // Garage pin (visible while NYC/unified world or garage is mounted)
             const awSnap = allWorldSnapRef.current;
-            const showGaragePin = !awSnap?.cityId || awSnap.cityId === 'garage' || awSnap.cityId === 'nyc';
+            const showGaragePin = true;
             if (showGaragePin) {
               const gx = originX + (SAVED_GARAGE_CONFIG.spawnOutside.x - v.centerX) * pxPerMeter;
               const gz = originY + (SAVED_GARAGE_CONFIG.spawnOutside.z - v.centerZ) * pxPerMeter;
@@ -379,16 +379,35 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               }
             }
 
-            // Landmarks from active city (districts highlighted early for fast travel)
+            // Landmarks from unified 5-city world (districts + fuel stations highlighted early)
             if (awSnap) {
               for (let i = 0; i < awSnap.landmarks.length; i++) {
                 const lm = awSnap.landmarks[i];
                 const isDistrictPin = lm.group === 'district';
+                const isFuelPin = lm.group === 'fuel';
                 const lx = originX + (lm.x - v.centerX) * pxPerMeter;
                 const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
                 if (lx < -40 || lx > cssW + 40 || ly < -40 || ly > cssH + 40) continue;
-                const radius = isDistrictPin ? (v.zoom >= 0.75 ? 5.2 : 4.2) : v.zoom >= 0.9 ? 4.5 : 3.2;
-                drawMapIconBadge(ctx, isDistrictPin ? 'district' : 'city', lx, ly, radius, lm.color || '#38bdf8', false);
+                const radius = isFuelPin
+                  ? v.zoom >= 0.6
+                    ? 7.2
+                    : 5.8
+                  : isDistrictPin
+                    ? v.zoom >= 0.75
+                      ? 5.2
+                      : 4.2
+                    : v.zoom >= 0.9
+                      ? 4.5
+                      : 3.2;
+                drawMapIconBadge(
+                  ctx,
+                  isFuelPin ? 'fuel' : isDistrictPin ? 'district' : 'city',
+                  lx,
+                  ly,
+                  radius,
+                  lm.color || '#38bdf8',
+                  false,
+                );
                 if (isDistrictPin) {
                   ctx.beginPath();
                   ctx.arc(lx, ly, radius + 0.8, 0, Math.PI * 2);
@@ -396,10 +415,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
                   ctx.lineWidth = 1.1;
                   ctx.stroke();
                 }
-                if (isDistrictPin ? v.zoom >= 0.45 : v.zoom >= 0.85) {
-                  ctx.fillStyle = isDistrictPin ? '#f8fafc' : 'rgba(241, 245, 249, 0.9)';
-                  ctx.font = isDistrictPin ? '600 10.5px system-ui, sans-serif' : '600 10px system-ui, sans-serif';
-                  ctx.fillText(lm.name, lx + 7.5, ly + 3.5);
+                if (isFuelPin ? v.zoom >= 0.35 : isDistrictPin ? v.zoom >= 0.45 : v.zoom >= 0.85) {
+                  ctx.fillStyle = isFuelPin ? '#fde047' : isDistrictPin ? '#f8fafc' : 'rgba(241, 245, 249, 0.9)';
+                  ctx.font =
+                    isFuelPin || isDistrictPin
+                      ? '700 10.5px system-ui, sans-serif'
+                      : '600 10px system-ui, sans-serif';
+                  ctx.fillText(lm.name, lx + radius + 3.5, ly + 3.5);
                 }
               }
             }
@@ -624,8 +646,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           const targetCityId = vantageMeta?.cityId ?? v.id;
           const needsCitySwap =
             Boolean(onSelectCity) &&
-            Boolean(activeCity) &&
-            activeCity !== targetCityId;
+            activeCity === 'garage' &&
+            targetCityId !== 'garage';
           return (
             <button
               key={v.id}

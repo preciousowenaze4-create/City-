@@ -299,6 +299,8 @@ export interface PlayerVehicleInstance {
   setBootOpen: (open: boolean) => void;
   setAeroWingDeployed?: (deployed: boolean) => void;
   setRoofOpen?: (open: boolean) => void;
+  setFuelCapOpen?: (open: boolean) => void;
+  getFuelPortWorld?: (outPos: THREE.Vector3, outNormal?: THREE.Vector3) => boolean;
   setDamageVisual: (damage01: number) => void;
   applyImpactDeformation: (localPoint: THREE.Vector3, localDir: THREE.Vector3, intensity01: number) => void;
   resetDeformation: () => void;
@@ -4849,6 +4851,146 @@ export async function createPlayerVehicleInstance(
 
   const extMatSet = collectVehicleExteriorMaterials(model);
 
+  // =========================================================================
+  // Animated Fuel Cap / Flap & Recessed Filler Neck (synced to car paint)
+  // =========================================================================
+  const nativeFuelDoorNode = findNodeMatching(
+    model,
+    /(fuel.*(cap|door|flap|lid|hatch|cover)|petrol.*(cap|door)|charge.*(port|door|flap)|gas.*cap)/i,
+  );
+  const nativeFuelBaseQuat = nativeFuelDoorNode?.quaternion.clone() ?? null;
+  let fuelDoorHinge: THREE.Group | null = null;
+  let fuelPortTarget: THREE.Object3D | null = null;
+  let fuelDoorPaintMat: THREE.MeshPhysicalMaterial | null = null;
+  const fuelAssemblyGeos: THREE.BufferGeometry[] = [];
+  const fuelAssemblyMats: THREE.Material[] = [];
+
+  if (!remoteLightweight) {
+    root.updateMatrixWorld(true);
+    const invChassis = chassisGroup.matrixWorld.clone().invert();
+    const minYBound = driverBoxMin?.y ?? 0.18;
+    const maxYBound = driverBoxMax?.y ?? 1.38;
+    const maxZBound = driverBoxMax?.z ?? rearZ + 0.85;
+    const minXBound = driverBoxMin?.x ?? leftX - 0.16;
+
+    const fuelY = Math.min(maxYBound - 0.26, Math.max(minYBound + 0.54, effectiveRadius * 1.48));
+    const fuelZ = Math.min(maxZBound - 0.28, rearZ + Math.max(0.24, effectiveRadius * 0.68));
+
+    // Measure exact left-rear quarter-panel skin X so the fuel door rests flush against any body shape
+    let surfaceLeftX = Infinity;
+    let skinHits = 0;
+    const vTmp = new THREE.Vector3();
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const mn = (m.name || '').toLowerCase();
+      if (/wheel|tire|tyre|brake|disc|rotor|caliper|glass|window|interior|seat|dash/i.test(mn)) {
+        return;
+      }
+      const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!pos || pos.count === 0) return;
+      const sk = m as unknown as THREE.SkinnedMesh;
+      const isSkinned = Boolean(sk.isSkinnedMesh && sk.skeleton);
+      const stride = pos.count > 2400 ? Math.max(1, Math.floor(pos.count / 1200)) : 1;
+      for (let i = 0; i < pos.count; i += stride) {
+        if (isSkinned) {
+          sk.getVertexPosition(i, vTmp);
+        } else {
+          vTmp.fromBufferAttribute(pos, i);
+        }
+        vTmp.applyMatrix4(m.matrixWorld).applyMatrix4(invChassis);
+        if (
+          vTmp.x < -0.25 &&
+          Math.abs(vTmp.z - fuelZ) <= 0.16 &&
+          Math.abs(vTmp.y - fuelY) <= 0.12
+        ) {
+          if (vTmp.x < surfaceLeftX) surfaceLeftX = vTmp.x;
+          skinHits++;
+        }
+      }
+    });
+
+    const mountX =
+      skinHits >= 2 && Number.isFinite(surfaceLeftX)
+        ? surfaceLeftX
+        : Math.min(minXBound * 0.92, leftX - 0.12);
+
+    const fuelAssembly = new THREE.Group();
+    fuelAssembly.name = 'VehicleFuelPortAssembly';
+    fuelAssembly.position.set(mountX, fuelY, fuelZ);
+    chassisGroup.add(fuelAssembly);
+
+    const recessMat = new THREE.MeshStandardMaterial({
+      color: 0x101318,
+      roughness: 0.82,
+      metalness: 0.15,
+    });
+    const neckMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.28,
+      metalness: 0.85,
+    });
+    const capMat = new THREE.MeshStandardMaterial({
+      color: 0x1e242c,
+      roughness: 0.55,
+      metalness: 0.25,
+    });
+    const firstPaint = extMatSet.exteriorPaintMats[0]?.mat;
+    fuelDoorPaintMat = new THREE.MeshPhysicalMaterial({
+      color: firstPaint ? firstPaint.color.clone() : new THREE.Color(0x2d3748),
+      roughness: firstPaint ? firstPaint.roughness : 0.18,
+      metalness: firstPaint ? firstPaint.metalness : 0.45,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.08,
+    });
+    fuelAssemblyMats.push(recessMat, neckMat, capMat, fuelDoorPaintMat);
+
+    const recessGeo = new THREE.BoxGeometry(0.022, 0.112, 0.132);
+    const neckGeo = new THREE.TorusGeometry(0.032, 0.0055, 8, 16);
+    neckGeo.rotateY(Math.PI / 2);
+    const capPlugGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.014, 14);
+    capPlugGeo.rotateZ(Math.PI / 2);
+    const doorGeo = new THREE.BoxGeometry(0.007, 0.122, 0.142);
+    fuelAssemblyGeos.push(recessGeo, neckGeo, capPlugGeo, doorGeo);
+
+    const recessMesh = new THREE.Mesh(recessGeo, recessMat);
+    recessMesh.position.set(0.009, 0, 0);
+    const neckMesh = new THREE.Mesh(neckGeo, neckMat);
+    neckMesh.position.set(-0.003, 0, 0);
+    const capPlugMesh = new THREE.Mesh(capPlugGeo, capMat);
+    capPlugMesh.position.set(-0.005, 0, 0);
+    fuelAssembly.add(recessMesh, neckMesh, capPlugMesh);
+
+    fuelPortTarget = new THREE.Object3D();
+    fuelPortTarget.name = 'FuelPortDockTarget';
+    fuelPortTarget.position.set(-0.016, 0, 0);
+    fuelAssembly.add(fuelPortTarget);
+
+    if (!nativeFuelDoorNode) {
+      fuelDoorHinge = new THREE.Group();
+      fuelDoorHinge.name = 'VehicleFuelDoorHinge';
+      // Hinged along front vertical seam (-Z) so flap swings cleanly outward toward left side
+      fuelDoorHinge.position.set(-0.007, 0, -0.071);
+      const doorPlate = new THREE.Mesh(doorGeo, fuelDoorPaintMat);
+      doorPlate.position.set(0, 0, 0.071);
+      fuelDoorHinge.add(doorPlate);
+      fuelAssembly.add(fuelDoorHinge);
+    }
+  }
+
+  const syncFuelDoorPaint = () => {
+    if (!fuelDoorPaintMat) return;
+    const primary = extMatSet.exteriorPaintMats[0]?.mat;
+    if (!primary) return;
+    fuelDoorPaintMat.color.copy(primary.color);
+    fuelDoorPaintMat.roughness = primary.roughness;
+    fuelDoorPaintMat.metalness = primary.metalness;
+    const phys = primary as THREE.MeshPhysicalMaterial;
+    if (typeof phys.clearcoat === 'number') {
+      fuelDoorPaintMat.clearcoat = phys.clearcoat;
+    }
+  };
+
   const tuningController = createVehicleTuningController({
     root,
     chassisGroup,
@@ -5284,6 +5426,8 @@ export async function createPlayerVehicleInstance(
   const trunkCloseClip = findClip(/^(trunk_close|boot_close|tailgate_close)$/i);
   const hoodOpenClip = findClip(/^(hood_open|bonnet_open)$/i);
   const hoodCloseClip = findClip(/^(hood_close|bonnet_close)$/i);
+  const fuelOpenClip = findClip(/^(fuel_open|fuel_cap_open|fuelcap_open|charge_open)$/i);
+  const fuelCloseClip = findClip(/^(fuel_close|fuel_cap_close|fuelcap_close|charge_close)$/i);
 
   const playOneShot = (
     openClip: THREE.AnimationClip | null,
@@ -5304,11 +5448,16 @@ export async function createPlayerVehicleInstance(
   const usesNativeDoorClips = Boolean(doorOpenClip && doorCloseClip);
   const usesNativeTrunkClips = Boolean(trunkOpenClip && trunkCloseClip);
   const usesNativeHoodClips = Boolean(hoodOpenClip && hoodCloseClip);
+  const usesNativeFuelClips = Boolean(fuelOpenClip && fuelCloseClip);
 
   let wingTarget = 0;
   let wingCurrent = 0;
   let roofTarget = 0;
   let roofCurrent = 0;
+  let fuelCapTarget = 0;
+  let fuelCapCurrent = 0;
+  const _fuelOriginW = new THREE.Vector3();
+  const _fuelOutW = new THREE.Vector3();
 
   return {
     spec,
@@ -5361,6 +5510,24 @@ export async function createPlayerVehicleInstance(
     setRoofOpen: (open: boolean) => {
       roofTarget = open ? 1 : 0;
     },
+    setFuelCapOpen: (open: boolean) => {
+      const next = open ? 1 : 0;
+      if (next !== fuelCapTarget && usesNativeFuelClips) {
+        playOneShot(fuelOpenClip, fuelCloseClip, open);
+      }
+      fuelCapTarget = next;
+    },
+    getFuelPortWorld: (outPos: THREE.Vector3, outNormal?: THREE.Vector3): boolean => {
+      if (!fuelPortTarget) return false;
+      root.updateMatrixWorld(true);
+      fuelPortTarget.getWorldPosition(outPos);
+      if (outNormal) {
+        _fuelOriginW.set(0, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
+        _fuelOutW.set(-1, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
+        outNormal.copy(_fuelOutW).sub(_fuelOriginW).normalize();
+      }
+      return true;
+    },
     setDamageVisual: (damage01: number) => {
       const d = Math.min(1, Math.max(0, damage01));
       if (d <= 0.001) {
@@ -5376,12 +5543,14 @@ export async function createPlayerVehicleInstance(
         lastCharFactor,
         lastAppliedUpgrade?.exteriorPaintHex ?? '',
       );
+      syncFuelDoorPaint();
     },
     applyImpactDeformation,
     resetDeformation,
     applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => {
       lastAppliedUpgrade = upgrade;
       tuningController.applyUpgrade(upgrade);
+      syncFuelDoorPaint();
     },
     applyDynamics,
     setDriverVisible: (visible: boolean) => {
@@ -5466,6 +5635,7 @@ export async function createPlayerVehicleInstance(
       bootCurrent += (bootTarget - bootCurrent) * alpha;
       wingCurrent += (wingTarget - wingCurrent) * alpha;
       roofCurrent += (roofTarget - roofCurrent) * alpha;
+      fuelCapCurrent += (fuelCapTarget - fuelCapCurrent) * alpha;
 
       if (!usesNativeDoorClips) {
         // Mathematically verified from bmw_m2_cs.glb: negative Y on front-left & positive Y on front-right swing both doors OUTWARD
@@ -5502,6 +5672,12 @@ export async function createPlayerVehicleInstance(
         roofBone.scale.set(roofBaseScale.x, roofBaseScale.y * Math.max(0.001, s), roofBaseScale.z);
         roofBone.visible = roofCurrent < 0.96;
       }
+      if (fuelDoorHinge) {
+        fuelDoorHinge.rotation.y = -fuelCapCurrent * 1.18;
+      } else if (!usesNativeFuelClips && nativeFuelDoorNode && nativeFuelBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisY, -fuelCapCurrent * 1.15);
+        nativeFuelDoorNode.quaternion.copy(nativeFuelBaseQuat).multiply(_qDelta);
+      }
     },
     dispose: () => {
       vehicleDisposed = true;
@@ -5525,6 +5701,12 @@ export async function createPlayerVehicleInstance(
           }
         });
         bmwDashGroup = null;
+      }
+      for (const fg of fuelAssemblyGeos) {
+        fg.dispose();
+      }
+      for (const fm of fuelAssemblyMats) {
+        fm.dispose();
       }
       mixer.stopAllAction();
       tuningController.dispose();

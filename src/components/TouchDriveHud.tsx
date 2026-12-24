@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Fuel,
   Mic,
   Play,
   RotateCcw,
@@ -274,6 +275,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
   const [editHudMode, setEditHudMode] = useState(false);
   const [selectedHudWidget, setSelectedHudWidget] = useState<HudWidgetKey>('steer');
   const [hudNotice, setHudNotice] = useState<string | null>(null);
+  const [fuelCardOpen, setFuelCardOpen] = useState(false);
 
   // Pedal press & analog levels (0..1)
   const [throttleLevel, setThrottleLevel] = useState(0);
@@ -380,6 +382,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
     const id = window.setTimeout(() => setHudNotice(null), 2000);
     return () => window.clearTimeout(id);
   }, [hudNotice]);
+
+  useEffect(() => {
+    if (!fuelCardOpen) return;
+    const id = window.setTimeout(() => setFuelCardOpen(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [fuelCardOpen]);
 
   // Turn signal & hazard blinker timer
   useEffect(() => {
@@ -2313,24 +2321,40 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   {settings.interface.speedUnit === 'mph' ? 'MPH' : 'KPH'}
                 </text>
 
-                {/* Compact Bottom Fuel / Temp Micro Arc & 70 readout */}
-                <path
-                  d={describeArc(82, 144, 15.5, -75, 42)}
-                  stroke="rgba(226,232,240,0.75)"
-                  strokeWidth="1.8"
-                  strokeDasharray="1.8 1.8"
-                />
-                <path
-                  d={describeArc(82, 144, 15.5, 45, 76)}
-                  stroke="#ef4444"
-                  strokeWidth="2.1"
-                />
-                <path
-                  d="M79 144V136.5H84.5V144M80.5 138.2H83"
-                  stroke="rgba(241,245,249,0.85)"
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                />
+                {/* Live Bottom Fuel Micro Arc & Pump Glyph */}
+                {(() => {
+                  const fuelPct = Math.max(0, Math.min(100, stats.fuelLevel));
+                  const fuelEndDeg = -75 + (fuelPct / 100) * 151;
+                  const arcColor = stats.isRefueling
+                    ? '#22c55e'
+                    : fuelPct <= 18
+                      ? '#ef4444'
+                      : fuelPct <= 32
+                        ? '#f59e0b'
+                        : 'rgba(241,245,249,0.9)';
+                  return (
+                    <>
+                      <path
+                        d={describeArc(82, 144, 15.5, -75, 76)}
+                        stroke="rgba(148,163,184,0.28)"
+                        strokeWidth="1.8"
+                        strokeDasharray="1.8 1.8"
+                      />
+                      <path
+                        d={describeArc(82, 144, 15.5, -75, Math.max(-72, fuelEndDeg))}
+                        stroke={arcColor}
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M79 144V136.5H84.5V144M80.5 138.2H83"
+                        stroke={fuelPct <= 18 ? '#ef4444' : stats.isRefueling ? '#4ade80' : 'rgba(241,245,249,0.88)'}
+                        strokeWidth="1.2"
+                        strokeLinecap="round"
+                      />
+                    </>
+                  );
+                })()}
 
                 {/* Large Gear Indicator + Ladder Ticks */}
                 <text
@@ -2540,6 +2564,92 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 {drivetrainBadgeLabel}
               </button>
             </div>
+
+            {/* Compact CPM Fuel Pump Icon Button Beside Speedometer */}
+            {(() => {
+              const fuelPct = Math.round(Math.max(0, Math.min(100, stats.fuelLevel)));
+              const canBayRefuel = stats.nearGasBay && (stats.speedKmh <= 8 || stats.isRefueling);
+              const canCanisterRefuel = !stats.nearGasBay && stats.fuelLevel <= 20 && stats.speedKmh <= 8;
+              const isLowFuel = fuelPct <= 18;
+              const showFuelStrip =
+                Boolean(stats.fuelNotice) ||
+                stats.isRefueling ||
+                canBayRefuel ||
+                fuelCardOpen;
+
+              return (
+                <div className="relative ml-1 mb-1 flex flex-col items-start gap-1">
+                  {showFuelStrip && (
+                    <div className="pointer-events-auto absolute bottom-full left-0 mb-1.5 w-max max-w-[205px] rounded-lg border border-white/20 bg-slate-950/90 px-2 py-1 text-[9px] font-semibold tracking-wide text-slate-100 shadow-lg">
+                      {stats.isRefueling ? (
+                        <div className="flex items-center gap-1.5 text-emerald-300">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <span>
+                            PUMPING {stats.fuelLitersSession.toFixed(1)}L · ${stats.fuelCostSession}
+                          </span>
+                        </div>
+                      ) : stats.fuelNotice ? (
+                        <div className="text-amber-200">{stats.fuelNotice}</div>
+                      ) : canBayRefuel ? (
+                        <div className="text-emerald-300">
+                          {stats.nearGasStationName ?? 'Gas Bay'} · Tap to Pump
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-slate-200">
+                            {stats.nearGasStationName ?? 'Gas Station'} · {stats.nearestGasStationDistM}m
+                          </span>
+                          {canCanisterRefuel && (
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.buyEmergencyFuel()}
+                              className="mt-0.5 rounded bg-amber-500/90 px-1.5 py-0.5 text-[8px] font-extrabold text-slate-950 active:scale-95"
+                            >
+                              BUY CAN (+30% FUEL)
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    aria-label={
+                      stats.isRefueling
+                        ? 'Stop refueling'
+                        : canBayRefuel
+                          ? 'Buy fuel at gas pump'
+                          : canCanisterRefuel
+                            ? 'Buy emergency fuel canister'
+                            : 'Check fuel & nearest gas station'
+                    }
+                    onClick={() => {
+                      if (stats.isRefueling || canBayRefuel || canCanisterRefuel) {
+                        engineRef.current?.toggleRefuel();
+                        setFuelCardOpen(true);
+                      } else {
+                        setFuelCardOpen((prev) => !prev);
+                      }
+                    }}
+                    className={`flex h-[34px] min-w-[36px] sm:h-[40px] sm:min-w-[42px] flex-col items-center justify-center rounded-xl border px-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-transform active:scale-90 ${
+                      stats.isRefueling
+                        ? 'border-emerald-400 bg-emerald-600/85 text-white animate-pulse'
+                        : canBayRefuel
+                          ? 'border-emerald-300 bg-emerald-500/85 text-slate-950'
+                          : isLowFuel
+                            ? 'border-red-400 bg-red-600/80 text-white animate-pulse'
+                            : 'border-white/25 bg-slate-950/75 text-slate-100 hover:border-white/60'
+                    }`}
+                  >
+                    <Fuel className="h-3.5 w-3.5 sm:h-4 sm:w-4 stroke-[2.2]" />
+                    <span className="mt-0.5 font-mono text-[8px] sm:text-[9px] font-extrabold leading-none">
+                      {stats.isRefueling ? 'STOP' : canBayRefuel ? 'BUY' : `${fuelPct}%`}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           {/* ---------------------------------------------------------------------
