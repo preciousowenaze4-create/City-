@@ -21,7 +21,15 @@ const queued = new Set<string>();
 const failed = new Set<string>();
 const queue: Array<{ key: string; task: () => Promise<string | null> }> = [];
 let activeWorkers = 0;
+let thumbsPaused = false;
 const MAX_WORKERS = 1;
+
+export function setModularThumbsPaused(paused: boolean): void {
+  thumbsPaused = paused;
+  if (!paused) {
+    pumpQueue();
+  }
+}
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
@@ -82,6 +90,7 @@ function ensureStudio(): boolean {
 }
 
 function pumpQueue(): void {
+  if (thumbsPaused) return;
   while (activeWorkers < MAX_WORKERS && queue.length > 0) {
     // Prefer items that still have active mounted listeners (newest tab renders FIRST!)
     const nextIdx = queue.findIndex((item) => (listeners.get(item.key)?.size ?? 0) > 0);

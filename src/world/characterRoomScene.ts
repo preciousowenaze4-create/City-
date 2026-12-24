@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { loadModularBaseBundle } from './modularCharacterLoader';
 import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
+import { setModularThumbsPaused } from './modularThumbRenderer';
 import type { ModularCharacterConfig } from './modularCatalog';
 
 export type RoomCameraFocus = 'full' | 'head' | 'shoes' | 'bag' | 'sit';
@@ -20,6 +21,7 @@ export interface CharacterRoomHandle {
   setDimmed: (dimmed: boolean) => void;
   addDragYaw: (deltaRad: number) => void;
   resetYaw: () => void;
+  retryLoad: () => void;
   resize: () => void;
   dispose: () => void;
 }
@@ -272,7 +274,7 @@ export function mountCharacterRoomScene(
 
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl && !isMobile,
-    powerPreference: 'high-performance',
+    powerPreference: isMobile ? 'default' : 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -510,9 +512,10 @@ export function mountCharacterRoomScene(
   };
 
   const bootModularCharacter = async () => {
+    setModularThumbsPaused(true);
     isLoading = true;
     loadProgress = 6;
-    loadStage = 'Loading wardrobe...';
+    loadStage = 'Loading character...';
     lastError = null;
     emitStatus();
 
@@ -539,6 +542,7 @@ export function mountCharacterRoomScene(
           isLoading = false;
           loadProgress = 100;
           loadStage = 'Ready';
+          setModularThumbsPaused(false);
           emitStatus();
         },
       );
@@ -550,6 +554,7 @@ export function mountCharacterRoomScene(
     } catch (err) {
       if (disposed) return;
       isLoading = false;
+      setModularThumbsPaused(false);
       lastError = err instanceof Error ? err.message : 'Failed to load modular character';
       emitStatus();
     }
@@ -688,10 +693,15 @@ export function mountCharacterRoomScene(
     resetYaw: () => {
       targetYaw = DEFAULT_YAW;
     },
+    retryLoad: () => {
+      if (disposed || heroHandle) return;
+      void bootModularCharacter();
+    },
     resize,
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      setModularThumbsPaused(false);
       window.removeEventListener('resize', onWindowResize);
       if (frameId !== null) {
         if (isTimeout) window.clearTimeout(frameId);

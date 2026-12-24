@@ -531,14 +531,22 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
         }`}
       />
 
-      {/* Subtle non-blocking top hairline while initial 3D bundle warms up (all UI stays immediately active!) */}
+      {/* Non-blocking loading progress while real 3D character loads (all UI stays active!) */}
       {mode === 'select' && roomStatus.loading && (
-        <div className="pointer-events-none fixed left-0 right-0 top-0 z-30 h-[2px] bg-white/10">
-          <div
-            className="h-full bg-[#f5d90a] transition-[width] duration-150"
-            style={{ width: `${Math.max(6, Math.min(100, roomStatus.loadProgress))}%` }}
-          />
-        </div>
+        <>
+          <div className="pointer-events-none fixed left-0 right-0 top-0 z-30 h-[2px] bg-white/10">
+            <div
+              className="h-full bg-[#f5d90a] transition-[width] duration-150"
+              style={{ width: `${Math.max(6, Math.min(100, roomStatus.loadProgress))}%` }}
+            />
+          </div>
+          <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 border border-white/20 bg-[#1a1510]/80 px-4 py-2.5 text-white backdrop-blur-sm">
+            <Loader2 className="h-5 w-5 animate-spin text-[#f5d90a]" />
+            <span className="text-[11px] font-bold uppercase tracking-[0.08em]">
+              {roomStatus.loadStage || 'Loading character...'} {Math.round(roomStatus.loadProgress)}%
+            </span>
+          </div>
+        </>
       )}
 
       {mode === 'select' ? (
@@ -1130,8 +1138,15 @@ export const CharacterSelectScreen: React.FC<CharacterSelectScreenProps> = ({
           </div>
 
           {roomStatus.error && (
-            <div className="fixed bottom-2 left-1/2 -translate-x-1/2 z-30 border border-red-400/60 bg-red-950/90 px-3 py-1 text-[10px] text-red-100">
-              {roomStatus.error}
+            <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 border border-red-400/60 bg-red-950/92 px-3 py-1.5 text-[11px] text-red-100">
+              <span>{roomStatus.error}</span>
+              <button
+                type="button"
+                onClick={() => roomRef.current?.retryLoad()}
+                className="border border-red-200/70 bg-red-800/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white hover:bg-red-700"
+              >
+                Retry
+              </button>
             </div>
           )}
         </>

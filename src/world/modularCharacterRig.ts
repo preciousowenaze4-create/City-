@@ -1332,6 +1332,14 @@ export function mountModularCharacter(
       }
       activeAnimTime = 0;
 
+      // Show the real character immediately once body, outfit, hair, and tints are ready
+      // instead of leaving the room/car empty while optional accessories download.
+      if (!initialReadyFired) {
+        initialReadyFired = true;
+        root.visible = true;
+        onInitialReady?.();
+      }
+
       // Load/seat external GLB accessories in parallel (non-blocking feel)
       const glsOpt = getModularAccessory('glasses', cfg.glassesId);
       const maskOpt = getModularAccessory('masks', cfg.maskId);
@@ -1357,11 +1365,6 @@ export function mountModularCharacter(
       ]);
       if (disposed || seq !== syncSeq) return;
       refitAccessories();
-      if (!initialReadyFired) {
-        initialReadyFired = true;
-        root.visible = true;
-        onInitialReady?.();
-      }
     } finally {
       if (!disposed && seq === syncSeq) {
         onBusyChange?.(false);
