@@ -676,7 +676,7 @@ export function sanitizeVehicleMaterial(
     }
   }
   const texAniso = Math.min(maxAnisotropy, isMobile ? 4 : 16);
-  const maxColorDim = isMobile ? (isBodyPaint ? 768 : 512) : 2048;
+  const maxColorDim = isMobile ? (isBodyPaint ? 768 : 384) : 2048;
   const maxSecondaryDim = isMobile ? 256 : 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
@@ -4327,8 +4327,10 @@ export async function createPlayerVehicleInstance(
   let passengerLoading = false;
   let vehicleDisposed = false;
 
+  const skipInCarDriver = Boolean(options?.isMobile || options?.isSoftwareGl);
+
   const ensurePassengerLoaded = () => {
-    if (passengerHandle || passengerLoading || !driverSeatSpec || remoteLightweight) return;
+    if (passengerHandle || passengerLoading || !driverSeatSpec || remoteLightweight || skipInCarDriver) return;
     passengerLoading = true;
     const seatSpec = driverSeatSpec;
     const pScale = Math.min(0.95, Math.max(0.76, seatSpec.avatarScale));
@@ -4400,12 +4402,14 @@ export async function createPlayerVehicleInstance(
       frontAxleZ: frontZ,
       rearAxleZ: rearZ,
     });
-    driverMount = createModularSeatedDriverMount({
-      chassisGroup,
-      seatSpec: driverSeatSpec,
-      castShadow: !(options?.isMobile ?? false) && !(options?.isSoftwareGl ?? false),
-    });
-    chassisGroup.add(passengerGroup);
+    if (!skipInCarDriver) {
+      driverMount = createModularSeatedDriverMount({
+        chassisGroup,
+        seatSpec: driverSeatSpec,
+        castShadow: true,
+      });
+      chassisGroup.add(passengerGroup);
+    }
     driverDynState.rimGripLeftChassis = swRigInfo ? _driverGripL : null;
     driverDynState.rimGripRightChassis = swRigInfo ? _driverGripR : null;
   }

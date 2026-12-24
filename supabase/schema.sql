@@ -477,6 +477,61 @@ $$;
 revoke all on function public.mark_password_verified() from public, anon;
 grant execute on function public.mark_password_verified() to authenticated;
 
+-- 8b) Safe RPCs: lookup_player_by_query & get_players_by_short_ids
+-- Exposes ONLY short_id, display_name, and avatar_id (never email, UUID, or account settings).
+create or replace function public.lookup_player_by_query(query_text text)
+returns table(short_id text, display_name text, avatar_id text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_raw text;
+  v_clean_id text;
+begin
+  v_raw := trim(coalesce(query_text, ''));
+  if char_length(v_raw) < 2 then
+    return;
+  end if;
+  v_clean_id := upper(regexp_replace(regexp_replace(v_raw, '^id[:\s]*', '', 'i'), '[^A-Z0-9]', '', 'g'));
+
+  return query
+  select p.short_id, p.display_name, p.avatar_id
+  from public.player_profiles p
+  where p.short_id is not null
+    and (
+      (char_length(v_clean_id) >= 4 and upper(p.short_id) = v_clean_id)
+      or lower(p.display_name) = lower(v_raw)
+      or lower(p.display_name) like lower(v_raw) || '%'
+    )
+  order by
+    case
+      when char_length(v_clean_id) >= 4 and upper(p.short_id) = v_clean_id then 0
+      when lower(p.display_name) = lower(v_raw) then 1
+      else 2
+    end,
+    p.updated_at desc
+  limit 5;
+end;
+$$;
+
+revoke all on function public.lookup_player_by_query(text) from public;
+grant execute on function public.lookup_player_by_query(text) to anon, authenticated;
+
+create or replace function public.get_players_by_short_ids(short_ids text[])
+returns table(short_id text, display_name text, avatar_id text)
+language sql
+security definer
+set search_path = public
+as $$
+  select p.short_id, p.display_name, p.avatar_id
+  from public.player_profiles p
+  where p.short_id = any(short_ids);
+$$;
+
+revoke all on function public.get_players_by_short_ids(text[]) from public;
+grant execute on function public.get_players_by_short_ids(text[]) to anon, authenticated;
+
 -- 9) Supabase Realtime publication (safe if already added)
 do $$
 begin

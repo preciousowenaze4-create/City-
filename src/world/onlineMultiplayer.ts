@@ -634,10 +634,18 @@ class OnlineMultiplayerService {
     });
   }
 
+  private syncedFriendsUserId = '';
+
   private bindIdentityStores(): void {
     if (this.storeListenersBound || typeof window === 'undefined') return;
     this.storeListenersBound = true;
     const handleIdentityChange = () => {
+      const session = getAuthSessionState();
+      if (session.userId && session.userId !== this.syncedFriendsUserId) {
+        void this.syncCloudFriendsFromAccount();
+      } else if (!session.userId) {
+        this.syncedFriendsUserId = '';
+      }
       const myId = getMyOnlinePlayerId();
       const driver = getDriverProfile();
       const car = getLocalCarIdentity();
@@ -661,6 +669,135 @@ class OnlineMultiplayerService {
     subscribeAuthSession(handleIdentityChange);
     subscribeDriverProfile(handleIdentityChange);
     subscribeGarageVehicles(handleIdentityChange);
+  }
+
+  private async syncCloudFriendsFromAccount(): Promise<void> {
+    const session = getAuthSessionState();
+    if (!session.userId) return;
+    const client = this.client ?? (await getInitializedSupabaseClientAsync());
+    if (!client) return;
+    this.client = client;
+    this.syncedFriendsUserId = session.userId;
+    try {
+      const { data, error } = await client
+        .from('online_friends')
+        .select('friend_id, friend_name, created_at')
+        .eq('user_id', session.userId)
+        .order('created_at', { ascending: false });
+      if (error || !Array.isArray(data)) return;
+
+      const myNorm = normalizePlayerId(getMyOnlinePlayerId());
+      const byId = new Map<string, SavedFriend>();
+      for (const f of this.savedFriends) {
+        const nid = normalizePlayerId(f.id);
+        if (nid && nid !== myNorm) byId.set(nid, f);
+      }
+      let changed = false;
+      for (const row of data as Array<{ friend_id?: string; friend_name?: string; created_at?: string }>) {
+        const fid = typeof row.friend_id === 'string' ? normalizePlayerId(row.friend_id) : '';
+        if (!fid || !isValidFriendId(fid) || fid === myNorm) continue;
+        const fname =
+          typeof row.friend_name === 'string' && row.friend_name.trim() && row.friend_name.trim() !== 'Driver'
+            ? row.friend_name.trim().slice(0, 28)
+            : undefined;
+        const existing = byId.get(fid);
+        if (!existing) {
+          changed = true;
+          byId.set(fid, {
+            id: fid,
+            lastKnownName: fname,
+            addedAt: row.created_at ? Date.parse(row.created_at) || Date.now() : Date.now(),
+          });
+        } else if (fname && !existing.lastKnownName) {
+          changed = true;
+          byId.set(fid, { ...existing, lastKnownName: fname });
+        }
+      }
+
+      // Backfill any local-only saved friends into user's cloud list
+      const cloudIds = new Set(
+        (data as Array<{ friend_id?: string }>)
+          .map((r) => (typeof r.friend_id === 'string' ? normalizePlayerId(r.friend_id) : ''))
+          .filter(Boolean),
+      );
+      const localToUpload = Array.from(byId.values()).filter((f) => !cloudIds.has(f.id));
+      if (localToUpload.length > 0) {
+        void client
+          .from('online_friends')
+          .upsert(
+            localToUpload.map((f) => ({
+              user_id: session.userId,
+              friend_id: f.id,
+              friend_name: f.lastKnownName || 'Driver',
+            })),
+            { onConflict: 'user_id,friend_id' },
+          );
+      }
+
+      // Hydrate latest display_name from player_profiles via safe RPC
+      const ids = Array.from(byId.keys());
+      if (ids.length > 0) {
+        const { data: profiles } = await client.rpc('get_players_by_short_ids', {
+          short_ids: ids,
+        });
+        if (Array.isArray(profiles)) {
+          for (const p of profiles as Array<{ short_id?: string; display_name?: string }>) {
+            const sid = typeof p.short_id === 'string' ? normalizePlayerId(p.short_id) : '';
+            const dname = typeof p.display_name === 'string' ? p.display_name.trim().slice(0, 28) : '';
+            const existing = sid ? byId.get(sid) : undefined;
+            if (existing && dname && existing.lastKnownName !== dname) {
+              byId.set(sid, { ...existing, lastKnownName: dname });
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if (changed) {
+        this.savedFriends = Array.from(byId.values())
+          .sort((a, b) => b.addedAt - a.addedAt)
+          .slice(0, 40);
+        writeSavedFriends(this.savedFriends);
+        this.emit();
+      }
+    } catch {
+      // Keep localStorage friend list if cloud table is unreachable
+    }
+  }
+
+  private async upsertCloudFriend(friendId: string, friendName?: string): Promise<void> {
+    const session = getAuthSessionState();
+    if (!session.userId) return;
+    const client = this.client ?? (await getInitializedSupabaseClientAsync());
+    if (!client) return;
+    try {
+      await client.from('online_friends').upsert(
+        {
+          user_id: session.userId,
+          friend_id: normalizePlayerId(friendId),
+          friend_name: friendName?.trim().slice(0, 40) || 'Driver',
+        },
+        { onConflict: 'user_id,friend_id' },
+      );
+    } catch {
+      // Local saved friend still persists
+    }
+  }
+
+  private async deleteCloudFriend(friendId: string): Promise<void> {
+    const session = getAuthSessionState();
+    if (!session.userId) return;
+    const client = this.client ?? (await getInitializedSupabaseClientAsync());
+    if (!client) return;
+    try {
+      await client
+        .from('online_friends')
+        .delete()
+        .eq('user_id', session.userId)
+        .eq('friend_id', normalizePlayerId(friendId));
+    } catch {
+      // Ignore offline delete errors
+    }
   }
 
   public getSnapshot(): OnlineSnapshot {
@@ -824,6 +961,7 @@ class OnlineMultiplayerService {
     }
     this.savedFriends = result.next;
     writeSavedFriends(this.savedFriends);
+    void this.upsertCloudFriend(result.added.id, live?.name);
     this.emit();
     if (live) {
       const serverLabel = getServerRegionByCode(live.country).label;
@@ -844,23 +982,27 @@ class OnlineMultiplayerService {
     };
   }
 
-  public async lookupAndAddFriendById(rawId: string): Promise<{
+  public async lookupAndAddFriendById(rawQuery: string): Promise<{
     ok: boolean;
     message: string;
     onlineNow?: boolean;
     liveStatus?: 'playing' | 'online' | 'offline';
     live?: OnlinePresenceEntry | null;
   }> {
-    const norm = normalizePlayerId(rawId);
-    const myId = getMyOnlinePlayerId();
-    if (!isValidFriendId(norm)) {
-      return { ok: false, message: 'Enter a valid player ID (4–12 letters or numbers).' };
+    const trimmed = rawQuery.trim();
+    if (trimmed.length < 2) {
+      return { ok: false, message: 'Enter a Friend ID (4–12 chars) or Driver Name.' };
     }
-    if (norm === normalizePlayerId(myId)) {
+    const normQueryId = normalizePlayerId(trimmed);
+    const hasSpacesOrSymbols = /[^A-Za-z0-9]/.test(trimmed.replace(/^id[:\s]*/i, ''));
+    const looksLikeId = !hasSpacesOrSymbols && isValidFriendId(normQueryId);
+    const myId = normalizePlayerId(getMyOnlinePlayerId());
+
+    if (looksLikeId && normQueryId === myId) {
       return { ok: false, message: 'That is your own player ID.' };
     }
 
-    // Make sure global presence is connected and synced before deciding whether the player is online
+    // Make sure global presence is connected and synced before searching
     const connected = await this.ensureLobbyConnected(false);
     if (!connected) {
       return {
@@ -869,27 +1011,83 @@ class OnlineMultiplayerService {
       };
     }
 
-    let live = this.findOnlinePlayerById(norm);
+    const findLiveMatch = (): OnlinePresenceEntry | null => {
+      if (looksLikeId) {
+        const byId = this.findOnlinePlayerById(normQueryId);
+        if (byId) return byId;
+      }
+      const lower = trimmed.toLowerCase();
+      return (
+        this.onlinePlayers.find(
+          (p) => p.playerId !== myId && p.name.trim().toLowerCase() === lower,
+        ) ??
+        this.onlinePlayers.find(
+          (p) => p.playerId !== myId && p.name.trim().toLowerCase().startsWith(lower),
+        ) ??
+        null
+      );
+    };
+
+    let live = findLiveMatch();
     if (!live && this.lobbyChannel) {
-      // Allow a brief presence propagation tick right after opening Online
-      await new Promise<void>((r) => globalThis.setTimeout(r, 350));
+      await new Promise<void>((r) => globalThis.setTimeout(r, 320));
       this.syncLobbyPresenceFromChannel();
-      live = this.findOnlinePlayerById(norm);
+      live = findLiveMatch();
     }
 
-    const alreadySaved = this.savedFriends.some((f) => normalizePlayerId(f.id) === norm);
+    let resolvedId = live ? live.playerId : looksLikeId ? normQueryId : '';
+    let resolvedName = live?.name;
+
+    // Query registered player profiles RPC so friends can be found by ID or Name even when offline
+    if (!live && this.client) {
+      try {
+        const { data } = await this.client.rpc('lookup_player_by_query', {
+          query_text: trimmed,
+        });
+        if (Array.isArray(data) && data.length > 0) {
+          const first = (
+            data as Array<{ short_id?: string; display_name?: string }>
+          ).find((r) => normalizePlayerId(r.short_id ?? '') !== myId);
+          if (first?.short_id) {
+            const candidateId = normalizePlayerId(first.short_id);
+            if (isValidFriendId(candidateId)) {
+              resolvedId = candidateId;
+              resolvedName = first.display_name?.trim().slice(0, 28) || resolvedName;
+              live = this.findOnlinePlayerById(resolvedId) ?? live;
+            }
+          }
+        }
+      } catch {
+        // Fallback cleanly to live presence / direct ID when RPC hasn't been migrated yet
+      }
+    }
+
+    if (!resolvedId || !isValidFriendId(resolvedId)) {
+      return {
+        ok: false,
+        message: `No player found matching "${trimmed}". Ask them for their 8-character Friend ID.`,
+      };
+    }
+
+    if (resolvedId === myId) {
+      return { ok: false, message: 'That is your own player ID.' };
+    }
+
+    const alreadySaved = this.savedFriends.some((f) => normalizePlayerId(f.id) === resolvedId);
     if (!alreadySaved) {
-      const result = mergeSavedFriendList(this.savedFriends, norm, myId, live?.name);
+      const result = mergeSavedFriendList(this.savedFriends, resolvedId, myId, resolvedName);
       if (result.ok) {
         this.savedFriends = result.next;
         writeSavedFriends(this.savedFriends);
+        void this.upsertCloudFriend(resolvedId, resolvedName);
         this.emit();
       }
-    } else if (live?.name) {
+    } else if (resolvedName) {
       this.savedFriends = this.savedFriends.map((f) =>
-        normalizePlayerId(f.id) === norm ? { ...f, lastKnownName: live!.name } : f,
+        normalizePlayerId(f.id) === resolvedId ? { ...f, lastKnownName: resolvedName } : f,
       );
       writeSavedFriends(this.savedFriends);
+      void this.upsertCloudFriend(resolvedId, resolvedName);
       this.emit();
     }
 
@@ -913,12 +1111,13 @@ class OnlineMultiplayerService {
       };
     }
 
+    const label = resolvedName ? `${resolvedName} (${resolvedId})` : resolvedId;
     return {
       ok: true,
       onlineNow: false,
       liveStatus: 'offline',
       live: null,
-      message: `Saved ${norm}. They are not online right now.`,
+      message: `Saved ${label}. They are not online right now.`,
     };
   }
 
@@ -928,6 +1127,7 @@ class OnlineMultiplayerService {
     if (next.length === this.savedFriends.length) return;
     this.savedFriends = next;
     writeSavedFriends(this.savedFriends);
+    void this.deleteCloudFriend(norm);
     this.emit();
   }
 
@@ -1083,6 +1283,10 @@ class OnlineMultiplayerService {
         return false;
       }
       this.client = client;
+      const session = getAuthSessionState();
+      if (session.userId && session.userId !== this.syncedFriendsUserId) {
+        void this.syncCloudFriendsFromAccount();
+      }
 
       const myId = getMyOnlinePlayerId();
       this.activePresenceKey = myId;

@@ -793,13 +793,13 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             </div>
           </div>
 
-          {/* Add / Find Friend By ID Form */}
+          {/* Add / Find Friend By ID or Name Form */}
           <form onSubmit={(e) => void handleAddFriend(e)} className="mt-2 shrink-0 border-t border-white/15 pt-2">
             <label
               htmlFor="add-friend-id-input"
               className="block text-center font-display text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-wider text-white/90"
             >
-              FIND FRIEND BY ID:
+              FIND FRIEND BY ID OR NAME:
             </label>
             <div className="mt-1.5 flex items-stretch gap-1">
               <input
@@ -807,16 +807,15 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 type="text"
                 value={friendIdInput}
                 onChange={(e) => {
-                  setFriendIdInput(e.target.value.toUpperCase());
+                  setFriendIdInput(e.target.value);
                   if (friendNotice) setFriendNotice(null);
                 }}
-                placeholder="ENTER ID..."
-                maxLength={14}
+                placeholder="ID OR NAME..."
+                maxLength={28}
                 autoComplete="off"
-                autoCapitalize="characters"
                 spellCheck={false}
                 disabled={searchingFriend}
-                className="min-w-0 flex-1 rounded-[2px] border border-white/40 bg-black/70 px-2 py-1.5 font-display text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-white placeholder:text-white/40 focus:border-[#0da3d6] focus:outline-none disabled:opacity-60"
+                className="min-w-0 flex-1 rounded-[2px] border border-white/40 bg-black/70 px-2 py-1.5 font-display text-[10px] sm:text-[11px] font-bold tracking-wider text-white placeholder:text-white/40 focus:border-[#0da3d6] focus:outline-none disabled:opacity-60"
               />
               <button
                 type="submit"

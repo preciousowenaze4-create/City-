@@ -5,10 +5,6 @@ import { getGaragePadFloorY, type CityId } from '../all_world/mountAllWorld';
 import { AmbientVoicesEngine, type VoiceCaption } from './ambientVoices';
 import { buildAtmosphere, type AtmosphereHandle, type WeatherMode } from './buildAtmosphere';
 import {
-  buildCitiesAndStation,
-  type CitiesAndNatureHandle,
-} from './buildCitiesAndStation';
-import {
   buildGarageSurroundings,
   GARAGE_LEFT_BAY_START,
   sampleGarageArrivalPath,
@@ -19,10 +15,6 @@ import {
   type GarageVideoDomeHandle,
 } from './garageVideoDome';
 import { GarageAiDriver } from './garageDriverBrain';
-import {
-  buildRoadAndTerrain,
-  type RoadAndTerrainHandle,
-} from './buildRoadAndTerrain';
 import {
   streamCustomDistricts,
   type CustomDistrictsHandle,
@@ -244,12 +236,10 @@ export class OpenWorldEngine {
 
   private textures: WorldTextureSet;
   private atmosphere: AtmosphereHandle;
-  private roads: RoadAndTerrainHandle;
   private garageSurroundings: GarageSurroundingsHandle;
   private garageVideoDome: GarageVideoDomeHandle;
   private voices: AmbientVoicesEngine;
   private maxAnisotropy: number;
-  private cities: CitiesAndNatureHandle | null = null;
   private customDistricts: CustomDistrictsHandle | null = null;
   private openWorldState: OpenWorldStateHandle | null = null;
   private openWorldActors: OpenWorldActorsHandle | null = null;
@@ -580,14 +570,6 @@ export class OpenWorldEngine {
 
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
-    this.roads = buildRoadAndTerrain(
-      this.textures,
-      this.isSoftwareGl,
-      this.maxAnisotropy,
-      this.isMobile || this.isIOS,
-    );
-    this.roads.root.visible = false;
-    this.scene.add(this.roads.root);
 
     this.garageVideoDome = buildGarageVideoDome({ deferPreload: true });
     this.scene.add(this.garageVideoDome.root);
@@ -621,10 +603,10 @@ export class OpenWorldEngine {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxDpr = this.garageLocked
       ? this.isMobile || this.isIOS
-        ? 1.5
+        ? 1.35
         : 2.0
       : this.isMobile || this.isIOS
-        ? 1.35
+        ? 1.15
         : 1.75;
     const baseDpr =
       this.isMobile || this.isIOS
@@ -633,7 +615,8 @@ export class OpenWorldEngine {
           ? Math.min(dpr, maxDpr)
           : Math.min(dpr, 1.0);
     const resScale = Math.max(0.5, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    return Math.max(1.0, baseDpr * resScale);
+    const minDpr = this.isMobile || this.isIOS ? (this.garageLocked ? 1.0 : 0.92) : 1.0;
+    return Math.max(minDpr, baseDpr * resScale);
   }
 
   private shadowFrameCount = 0;
@@ -642,7 +625,7 @@ export class OpenWorldEngine {
 
   private updateGarageShadowMode(dirty = false): void {
     this.renderer.shadowMap.autoUpdate = false;
-    if (this.isSoftwareGl || this.currentSettings.graphics.shadows === 'off') {
+    if (this.isSoftwareGl || !this.renderer.shadowMap.enabled) {
       return;
     }
     const isMobileLike = this.isMobile || this.isIOS;
@@ -678,20 +661,18 @@ export class OpenWorldEngine {
     }
   }
 
-  private applyGameSettings(settings: GameSettings, initial = false): void {
-    this.currentSettings = settings;
-
-    const nextPr = this.getTargetPixelRatio();
-    if (Math.abs(nextPr - this.lastAppliedPixelRatio) > 0.01) {
-      this.lastAppliedPixelRatio = nextPr;
-      this.renderer.setPixelRatio(nextPr);
-    }
-
-    const wantShadows = !this.isSoftwareGl && settings.graphics.shadows !== 'off';
+  private syncRendererShadows(): void {
+    const g = this.currentSettings.graphics;
+    const isMobileLike = this.isMobile || this.isIOS;
+    // Skip real-time Open World city shadow pass on mobile when quality/shadows is at 'low'
+    // (preserves crisp car contact AO shadow while avoiding double-rendering entire cities at low FPS)
+    const effectiveShadows =
+      isMobileLike && !this.garageLocked && g.shadows === 'low' ? 'off' : g.shadows;
+    const wantShadows = !this.isSoftwareGl && effectiveShadows !== 'off';
     const nextShadowType =
-      settings.graphics.shadows === 'low'
+      effectiveShadows === 'low'
         ? THREE.BasicShadowMap
-        : settings.graphics.shadows === 'medium' || this.isMobile || this.isIOS
+        : effectiveShadows === 'medium' || isMobileLike
           ? THREE.PCFShadowMap
           : THREE.PCFSoftShadowMap;
     if (
@@ -702,17 +683,28 @@ export class OpenWorldEngine {
       this.renderer.shadowMap.type = nextShadowType;
       this.renderer.shadowMap.needsUpdate = true;
     }
+    this.atmosphere.applyGraphicsSettings({
+      shadows: effectiveShadows,
+      shadowDistance: g.shadowDistance,
+      renderDistance: g.renderDistance,
+      ambientOcclusion: g.ambientOcclusion,
+      vfx: g.vfx,
+    });
+  }
+
+  private applyGameSettings(settings: GameSettings, initial = false): void {
+    this.currentSettings = settings;
+
+    const nextPr = this.getTargetPixelRatio();
+    if (Math.abs(nextPr - this.lastAppliedPixelRatio) > 0.01) {
+      this.lastAppliedPixelRatio = nextPr;
+      this.renderer.setPixelRatio(nextPr);
+    }
 
     const inUpgradeBay = this.carUpgradePhase !== 'idle';
     this.renderer.toneMappingExposure = inUpgradeBay ? 0.94 : 1.04;
 
-    this.atmosphere.applyGraphicsSettings({
-      shadows: settings.graphics.shadows,
-      shadowDistance: settings.graphics.shadowDistance,
-      renderDistance: settings.graphics.renderDistance,
-      ambientOcclusion: settings.graphics.ambientOcclusion,
-      vfx: settings.graphics.vfx,
-    });
+    this.syncRendererShadows();
 
     if (initial || settings.graphics.timePreset !== this.lastAppliedTimePreset) {
       this.lastAppliedTimePreset = settings.graphics.timePreset;
@@ -850,16 +842,13 @@ export class OpenWorldEngine {
     dt = 0.016,
     camPos: THREE.Vector3 = this.camera.position,
   ): void {
-    const cities = this.cities;
     this.atmosphere.update(this.timeOfDay, this.weather, dt, camPos, {
-      towerMaterial: cities?.towerMaterial ?? this.fallbackAtmoMat,
-      streetLampGlowMaterial: cities?.streetLampGlowMaterial ?? this.fallbackAtmoMat,
-      stationGlowMaterial: cities?.stationGlowMaterial ?? this.fallbackAtmoMat,
-      windowGlowMaterial: cities?.windowGlowMaterial ?? this.fallbackAtmoMat,
-      raceFloodMaterials: this.roads.raceFloodMaterials,
-      onAtmosphereUpdate: (daylight, _storm, sunDir, sunColor, skyHorizon, skyZenith) => {
-        this.roads.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
-        cities?.updateSunLighting(sunDir, sunColor, skyHorizon, skyZenith);
+      towerMaterial: this.fallbackAtmoMat,
+      streetLampGlowMaterial: this.fallbackAtmoMat,
+      stationGlowMaterial: this.fallbackAtmoMat,
+      windowGlowMaterial: this.fallbackAtmoMat,
+      raceFloodMaterials: [],
+      onAtmosphereUpdate: (daylight) => {
         if (!this.garageLocked && !this.inExteriorWorkshop) {
           if (this.outdoorEnvRT && this.scene.environment !== this.outdoorEnvRT.texture) {
             this.scene.environment = this.outdoorEnvRT.texture;
@@ -887,11 +876,6 @@ export class OpenWorldEngine {
     this.garageVideoDome.setActive(
       this.garageLocked && !this.inExteriorWorkshop && this.carUpgradePhase !== 'ready',
     );
-    this.roads.root.visible = !this.garageLocked && !this.openWorldState;
-    if (this.cities) {
-      // Avoid rendering the fallback procedural skyline simultaneously on top of a streamed standalone city
-      this.cities.root.visible = !this.garageLocked && !this.openWorldState;
-    }
   }
 
   private disposeHighwayGantries(): void {
@@ -1052,39 +1036,27 @@ export class OpenWorldEngine {
       return;
     }
 
-    const roadsProvider = this.roads;
-    const citiesProvider = this.cities;
     openState.setExtraTerrainProvider({
       groundAt: (x, z, hintY) => {
-        const roadH = roadsProvider.groundAt(x, z, hintY);
-        if (roadH !== null) return roadH;
         const districts = this.customDistricts;
         if (districts && districts.root.visible) {
-          const districtH = districts.groundAt(x, z, hintY);
-          if (districtH !== null) return districtH;
+          return districts.groundAt(x, z, hintY);
         }
-        return citiesProvider ? citiesProvider.groundAt(x, z, hintY) : null;
+        return null;
       },
       surfaceAt: (x, z, hintY) => {
         const districts = this.customDistricts;
         if (districts && districts.root.visible) {
-          const ds = districts.surfaceAt(x, z, hintY);
-          if (ds !== null) return ds;
+          return districts.surfaceAt(x, z, hintY);
         }
         return null;
       },
       resolveCircle: (x, z, r, carY) => {
-        const [rx, rz] = roadsProvider.resolveCircle(x, z, r);
-        let cx = rx;
-        let cz = rz;
-        if (citiesProvider) {
-          [cx, cz] = citiesProvider.resolveCircle(cx, cz, r);
-        }
         const districts = this.customDistricts;
         if (districts && districts.root.visible) {
-          [cx, cz] = districts.resolveCircle(cx, cz, r, carY);
+          return districts.resolveCircle(x, z, r, carY);
         }
-        return [cx, cz];
+        return [x, z];
       },
     });
 
@@ -1106,6 +1078,7 @@ export class OpenWorldEngine {
     opts?: { skipVehicleMount?: boolean; skipShowroomMount?: boolean },
   ): void {
     this.garageLocked = locked;
+    this.syncRendererShadows();
     if (locked && this.envRT) {
       this.scene.environment = this.envRT.texture;
       this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
@@ -3027,6 +3000,11 @@ export class OpenWorldEngine {
     if (evictGltf && prevUrl && prevUrl !== keepGltfUrl) {
       evictVehicleGltfCache(prevUrl, true);
     }
+    try {
+      this.renderer.renderLists.dispose();
+    } catch {
+      // Ignore renderList reset errors
+    }
   }
 
   public clearShowroomCar(): void {
@@ -3411,6 +3389,11 @@ export class OpenWorldEngine {
     // On mobile/iOS, free the previous car immediately after the swap so repeated car switches never overheat or reload Safari
     if (this.isMobile || this.isIOS) {
       this.pruneShowroomCache(entry.modelUrl, true);
+      try {
+        this.renderer.renderLists.dispose();
+      } catch {
+        // Ignore renderList reset errors
+      }
     }
     this.updateGarageShadowMode(true);
   }
@@ -4709,14 +4692,6 @@ export class OpenWorldEngine {
       });
       this.scene.add(this.customDistricts.root);
 
-      this.cities = buildCitiesAndStation(
-        this.textures,
-        this.isSoftwareGl,
-        this.maxAnisotropy,
-      );
-      this.cities.root.visible = !this.garageLocked && !this.openWorldState;
-      this.scene.add(this.cities.root);
-
       // 2. Keep openWorldState deferred (null) until the player picks a city from START -> Single Player
       stateRatio = 1;
       updateCombinedProgress();
@@ -5231,10 +5206,6 @@ export class OpenWorldEngine {
         ? 'freecam'
         : 'play';
 
-    if (!this.garageLocked && !this.inExteriorWorkshop) {
-      this.roads.updateWater(elapsed);
-    }
-
     const playerPt = this.openWorldActors?.getFocusPoint();
     const focusX =
       mode === 'play' && playerPt
@@ -5432,16 +5403,6 @@ export class OpenWorldEngine {
       }
 
       if (mode !== 'garage') {
-        if (this.cities && !this.openWorldState) {
-          this.cities.updateDynamic(
-            dt,
-            elapsed,
-            this.camera.position.x,
-            this.camera.position.z,
-            this.currentSettings.graphics.renderDistance,
-            this.currentSettings.graphics.propsDistance,
-          );
-        }
         this.syncAtmosphereImmediate(dt, this.camera.position);
       } else if (elapsed - this.lastGarageAtmoSyncAt > 0.5) {
         this.lastGarageAtmoSyncAt = elapsed;
@@ -5860,10 +5821,9 @@ export class OpenWorldEngine {
     this.voices.dispose();
     this.controls.dispose();
     this.atmosphere.dispose();
-    this.roads.dispose();
+    this.fallbackAtmoMat.dispose();
     this.garageVideoDome.dispose();
     this.garageSurroundings.dispose();
-    this.cities?.dispose();
     this.remotePlayers?.dispose();
     this.remotePlayers = null;
     this.openWorldActors?.dispose();

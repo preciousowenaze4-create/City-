@@ -13,6 +13,7 @@ import {
   type WearableModelSpec,
 } from './wearableAssetLoader';
 import type { ModularAccessoryOption, ModularGarmentOption } from './modularCatalog';
+import { isMobileUserAgent } from './gameSettings';
 
 const thumbCache = new Map<string, string>();
 const listeners = new Map<string, Set<(uri: string) => void>>();
@@ -221,7 +222,7 @@ export function subscribeModularGarmentThumb(
   item: ModularGarmentOption,
   cb: (uri: string) => void,
 ): () => void {
-  if (item.kind === 'none') return () => {};
+  if (isMobileUserAgent() || item.kind === 'none') return () => {};
   if (item.kind === 'glb' && item.model) {
     return subscribeModularExternalThumb(`g:${item.id}`, item.model, item.category, cb);
   }
@@ -251,7 +252,7 @@ export function subscribeModularHairThumb(
   hairColor: string,
   cb: (uri: string) => void,
 ): () => void {
-  if (!hairFileId || hairFileId === 'none') return () => {};
+  if (isMobileUserAgent() || !hairFileId || hairFileId === 'none') return () => {};
   const key = `hair:${hairFileId}:${hairColor}`;
   return enqueue(
     key,
@@ -275,6 +276,7 @@ export function subscribeModularExternalThumb(
   category: ModularAccessoryOption['category'] | ModularGarmentOption['category'],
   cb: (uri: string) => void,
 ): () => void {
+  if (isMobileUserAgent()) return () => {};
   return enqueue(
     key,
     async () => {

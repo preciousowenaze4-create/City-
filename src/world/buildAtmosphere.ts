@@ -66,50 +66,38 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
 ): AtmosphereHandle {
-  // 1. Dynamic 24h Sky Dome Shader (sized inside camera far=7500 so it is never clipped)
+  // 1. Dynamic 24h Sky Dome (portable vertex-colored MeshBasicMaterial avoids iOS WebGL2 ShaderMaterial black-sky issues)
   const skyGeo = new THREE.SphereGeometry(5200, 32, 20);
-  const skyMat = new THREE.ShaderMaterial({
+  const skyPosAttr = skyGeo.attributes.position as THREE.BufferAttribute;
+  const skyVertCount = skyPosAttr.count;
+  const skyDirs = new Float32Array(skyVertCount * 3);
+  const skyColors = new Float32Array(skyVertCount * 3);
+  for (let i = 0; i < skyVertCount; i++) {
+    const vx = skyPosAttr.getX(i);
+    const vy = skyPosAttr.getY(i);
+    const vz = skyPosAttr.getZ(i);
+    const invLen = 1 / Math.max(1e-5, Math.hypot(vx, vy, vz));
+    skyDirs[i * 3] = vx * invLen;
+    skyDirs[i * 3 + 1] = vy * invLen;
+    skyDirs[i * 3 + 2] = vz * invLen;
+    skyColors[i * 3] = 0.49;
+    skyColors[i * 3 + 1] = 0.72;
+    skyColors[i * 3 + 2] = 0.95;
+  }
+  const skyColorAttr = new THREE.BufferAttribute(skyColors, 3);
+  skyGeo.setAttribute('color', skyColorAttr);
+  const skyMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
-    uniforms: {
-      uZenith: { value: new THREE.Color(0x2262c9) },
-      uHorizon: { value: new THREE.Color(0xb8dcf5) },
-      uSunDir: { value: new THREE.Vector3(0.42, 0.86, 0.32).normalize() },
-      uSunGlow: { value: new THREE.Color(0xfff4e0) },
-      uNightFactor: { value: 0 },
-    },
-    vertexShader: `
-      varying vec3 vWorldDir;
-      void main() {
-        vWorldDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec3 vWorldDir;
-      uniform vec3 uZenith;
-      uniform vec3 uHorizon;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunGlow;
-      uniform float uNightFactor;
-
-      void main() {
-        float h = clamp(vWorldDir.y, 0.0, 1.0);
-        vec3 sky = mix(uHorizon, uZenith, pow(max(h, 1e-4), 0.58));
-        float sunAmt = max(dot(normalize(vWorldDir), normalize(uSunDir)), 0.0);
-        sky += uSunGlow * pow(max(sunAmt, 1e-4), 10.0) * (0.56 - 0.42 * uNightFactor);
-        sky += uSunGlow * smoothstep(0.995, 0.9995, sunAmt) * (1.45 - 0.95 * uNightFactor);
-        gl_FragColor = vec4(sky, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
+    toneMapped: false,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   skyDome.frustumCulled = false;
   skyDome.renderOrder = -10;
   scene.add(skyDome);
+  let lastSkySig = '';
 
   // 2. Crisp Night Starfield
   const starCount = 1000;
@@ -348,8 +336,6 @@ export function buildAtmosphere(
       );
     }
 
-    skyMat.uniforms.uSunDir.value.copy(_sunDir);
-
     // Blend sky & solar palette smoothly across Dawn -> Day -> Golden -> Sunset -> Night
     const sunsetDepth = solar.twilight * (1 - solar.daylight * 0.45);
     _zenithColor.copy(_cNightZenith).lerp(_cDayZenith, solar.daylight);
@@ -372,10 +358,51 @@ export function buildAtmosphere(
       _horizonColor.lerp(_cStormHorizon, storm * 0.55);
     }
 
-    skyMat.uniforms.uZenith.value.copy(_zenithColor);
-    skyMat.uniforms.uHorizon.value.copy(_horizonColor);
-    skyMat.uniforms.uSunGlow.value.copy(_sunColor);
-    skyMat.uniforms.uNightFactor.value = solar.nightFactor;
+    const skySig = `${Math.round(hour * 120)}:${weather}`;
+    if (skySig !== lastSkySig) {
+      lastSkySig = skySig;
+      const glowScale = 0.56 - 0.42 * solar.nightFactor;
+      const discScale = 1.1 - 0.75 * solar.nightFactor;
+      const hr = _horizonColor.r;
+      const hg = _horizonColor.g;
+      const hb = _horizonColor.b;
+      const zr = _zenithColor.r;
+      const zg = _zenithColor.g;
+      const zb = _zenithColor.b;
+      const sr = _sunColor.r;
+      const sg = _sunColor.g;
+      const sb = _sunColor.b;
+      const sx = _sunDir.x;
+      const sy = _sunDir.y;
+      const sz = _sunDir.z;
+
+      for (let i = 0; i < skyVertCount; i++) {
+        const dx = skyDirs[i * 3];
+        const dy = skyDirs[i * 3 + 1];
+        const dz = skyDirs[i * 3 + 2];
+        const h = dy <= 0 ? 0 : Math.pow(Math.min(1, dy), 0.58);
+        let r = hr + (zr - hr) * h;
+        let g = hg + (zg - hg) * h;
+        let b = hb + (zb - hb) * h;
+
+        const sunAmt = Math.max(0, dx * sx + dy * sy + dz * sz);
+        if (sunAmt > 0.35 && dy > -0.1) {
+          const halo = Math.pow(sunAmt, 10) * glowScale;
+          const disc =
+            sunAmt > 0.992
+              ? Math.min(1, (sunAmt - 0.992) / 0.0075) * discScale
+              : 0;
+          const boost = halo + disc;
+          r = Math.min(1, r + sr * boost);
+          g = Math.min(1, g + sg * boost);
+          b = Math.min(1, b + sb * boost);
+        }
+        skyColors[i * 3] = r;
+        skyColors[i * 3 + 1] = g;
+        skyColors[i * 3 + 2] = b;
+      }
+      skyColorAttr.needsUpdate = true;
+    }
 
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
@@ -383,10 +410,10 @@ export function buildAtmosphere(
       const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
       scene.fog.density =
         storm > 0.05
-          ? 0.00018 + Math.pow(distNorm, 2.0) * 0.00014
+          ? 0.00012 + Math.pow(distNorm, 2.0) * 0.0001
           : solar.daylight > 0.25
-            ? 0.000045 + Math.pow(distNorm, 2.4) * 0.000065
-            : 0.00005;
+            ? 0.000018 + Math.pow(distNorm, 2.4) * 0.000038
+            : 0.000028;
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);

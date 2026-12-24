@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   applyDistrictOutlierTrim,
@@ -90,65 +88,7 @@ interface ActiveDistrictInstance {
   isMiddleDoorOpen?: () => boolean;
 }
 
-// Known exact byte sizes across all 39 compressed local base district GLBs (~27.3 MB total)
 const EXPECTED_BYTES: Record<string, number> = {
-  burgerpiz: 647_404,
-  diner: 648_276,
-  laundry_main: 535_836,
-  laundry_props: 345_968,
-  tacos: 709_828,
-  trailer_park: 1_334_116,
-  forest_night_road: 599_560,
-  american_road: 515_112,
-  american_intersection: 243_436,
-  cider_house: 353_888,
-  art_gallery: 140_388,
-  asian_city: 759_988,
-  beautiful_city: 637_552,
-  san_francisco: 509_732,
-  city_building: 233_368,
-  city_scene: 2_116_672,
-  cobalt_loft: 2_865_780,
-  free_london_skyscraper: 910_296,
-  hongkong: 687_196,
-  industrial_study: 247_644,
-  loft_interior: 443_688,
-  london_city: 418_728,
-  maple_lantern: 756_408,
-  courtyard_house: 2_336_540,
-  new_york_city: 854_016,
-  nfs_garage: 309_168,
-  detective_office: 437_216,
-  detective_office_1: 440_200,
-  street_city_8: 333_332,
-  warhammer: 584_560,
-  russian_apt: 487_596,
-  pine_garden: 1_237_620,
-  road_hub: 104_520,
-  road_1: 2_677_012,
-  tunnel_road: 8_780,
-  proc_city_5: 1_051_944,
-  proc_city_3: 542_584,
-  forest_mountains: 476_160,
-  terrain: 67_736,
-  // 17 newly integrated compressed user districts (/models/districts/*)
-  arizona_driving: 1_316_856,
-  bahrain_circuit: 1_463_700,
-  basalt_house: 463_424,
-  tower_building: 255_332,
-  canopy_conservatory: 475_488,
-  spa_circuit: 1_508_512,
-  copperleaf_cottage: 739_472,
-  gas_station_lowpoly: 177_840,
-  rawlings_conservatory: 490_884,
-  army_menu_map: 625_848,
-  model_pack: 81_280,
-  old_highway_cpm: 494_040,
-  old_parking_cpm: 1_101_232,
-  onyx_gallery: 318_428,
-  ribbon_valley: 536_172,
-  ronan_sketchup: 627_552,
-  walnut_gallery: 1_068_504,
   cpm_garage: 461_276,
   metropolis: 1_620_296,
 };
@@ -224,31 +164,12 @@ function getHierarchicalName(obj: THREE.Object3D): string {
 function shouldSkipMesh(
   mesh: THREE.Mesh,
   dedupeKey: string,
-  worldBox: THREE.Box3,
   matNames: string,
   stripSkyDomes = true,
 ): boolean {
   const fullName = getHierarchicalName(mesh);
   if (isSkyDomeOrBackdropName(fullName, matNames, stripSkyDomes)) {
     return true;
-  }
-
-  if (dedupeKey === 'old_highway_cpm') {
-    if (/tree_fon|tree_low___shadow/i.test(fullName) || /tree_fon|tree_low___shadow/i.test(matNames)) {
-      return true;
-    }
-  }
-
-  if (dedupeKey === 'san_francisco') {
-    if (/water|island|coin|zone/i.test(fullName)) {
-      return true;
-    }
-  }
-
-  if (dedupeKey === 'london_city') {
-    if (/CollisionTrafficMat|WorldCityInvisibleWallMat|InvisibleWall|Collision/i.test(matNames)) {
-      return true;
-    }
   }
 
   if (dedupeKey === 'metropolis') {
@@ -259,29 +180,6 @@ function shouldSkipMesh(
 
   if (dedupeKey === 'cpm_garage') {
     if (/chainlink/i.test(matNames)) {
-      return true;
-    }
-  }
-
-  if (dedupeKey === 'proc_city_3' && /WheelTex|CarTex/i.test(matNames)) {
-    return true;
-  }
-
-  if (dedupeKey === 'russian_apt' && /Grass|Planting_Bed_Soil/i.test(matNames)) {
-    return true;
-  }
-
-  if (dedupeKey === 'trailer_park') {
-    if (/^terrain\.00[12]|\/terrain\.00[12]|cables_black/i.test(fullName)) {
-      return true;
-    }
-    const center = worldBox.getCenter(new THREE.Vector3());
-    const size = worldBox.getSize(new THREE.Vector3());
-    if (
-      Math.abs(center.x) > 155 ||
-      Math.abs(center.z) > 155 ||
-      Math.max(size.x, size.z) > 250
-    ) {
       return true;
     }
   }
@@ -620,36 +518,10 @@ function parseGltfAsync(loader: GLTFLoader, buffer: ArrayBuffer): Promise<GLTF> 
   });
 }
 
-function detectAssetFormat(url: string, raw: ArrayBuffer): 'fbx' | 'obj' | 'gltf' {
-  const cleanUrl = url.split('?')[0].toLowerCase();
-  if (cleanUrl.endsWith('.fbx')) return 'fbx';
-  if (cleanUrl.endsWith('.obj')) return 'obj';
-  if (raw.byteLength >= 20) {
-    const header = new Uint8Array(raw, 0, Math.min(32, raw.byteLength));
-    const ascii = String.fromCharCode(...header);
-    if (ascii.startsWith('Kaydara FBX Binary') || ascii.includes('FBXHeaderExtension')) {
-      return 'fbx';
-    }
-    if (ascii.startsWith('glTF')) return 'gltf';
-  }
-  return 'gltf';
-}
-
 async function parseDistrictScene(
-  url: string,
   raw: ArrayBuffer,
   gltfLoader: GLTFLoader,
-  fbxLoader: FBXLoader,
-  objLoader: OBJLoader,
 ): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }> {
-  const fmt = detectAssetFormat(url, raw);
-  if (fmt === 'fbx') {
-    return { scene: fbxLoader.parse(raw, ''), animations: [] };
-  }
-  if (fmt === 'obj') {
-    const text = new TextDecoder().decode(raw);
-    return { scene: objLoader.parse(text), animations: [] };
-  }
   const gltf = await parseGltfAsync(gltfLoader, raw);
   return { scene: gltf.scene, animations: gltf.animations ?? [] };
 }
@@ -712,8 +584,6 @@ async function parseAndBakeTemplate(
   spec: CustomDistrictSpec,
   bufferHolder: { buf: ArrayBuffer | null; url?: string },
   gltfLoader: GLTFLoader,
-  fbxLoader: FBXLoader,
-  objLoader: OBJLoader,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   isMobile: boolean,
@@ -721,12 +591,11 @@ async function parseAndBakeTemplate(
 ): Promise<PreparedDistrictTemplate> {
   const disposables = new Set<{ dispose: () => void }>();
   let raw = bufferHolder.buf;
-  const resolvedUrl = bufferHolder.url ?? spec.url;
   bufferHolder.buf = null;
   if (!raw) {
     throw new Error(`Missing model buffer for ${spec.label}`);
   }
-  const parsed = await parseDistrictScene(resolvedUrl, raw, gltfLoader, fbxLoader, objLoader);
+  const parsed = await parseDistrictScene(raw, gltfLoader);
   const rawScene = parsed.scene;
   const animations = parsed.animations;
   raw = null;
@@ -810,7 +679,6 @@ async function parseAndBakeTemplate(
   }
 
   const candidatePieces: CandidatePiece[] = [];
-  const meshBox = new THREE.Box3();
   const meshes: THREE.Mesh[] = [];
   const sourceGeos = new Set<THREE.BufferGeometry>();
 
@@ -860,7 +728,6 @@ async function parseAndBakeTemplate(
     });
   };
 
-  const needMeshBox = spec.dedupeKey === 'trailer_park';
   let sliceStart = performance.now();
 
   for (let i = 0; i < meshes.length; i++) {
@@ -873,12 +740,7 @@ async function parseAndBakeTemplate(
     sourceGeos.add(mesh.geometry);
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const matNames = mats.map((m) => m?.name || '').join('|');
-    if (needMeshBox) {
-      meshBox.setFromObject(mesh);
-      if (meshBox.isEmpty() || shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames, stripSkies)) {
-        continue;
-      }
-    } else if (shouldSkipMesh(mesh, spec.dedupeKey, meshBox, matNames, stripSkies)) {
+    if (shouldSkipMesh(mesh, spec.dedupeKey, matNames, stripSkies)) {
       continue;
     }
 
@@ -1323,93 +1185,23 @@ async function parseAndBakeTemplate(
 function addLocalEdgeCompletionProps(
   group: THREE.Group,
   dedupeKey: string,
-  scale: number,
   disposables: Set<{ dispose: () => void }>,
 ): void {
-  const safeScale = Math.max(scale, 0.02);
-  const apronY = -0.015 / safeScale;
-  const addApron = (w: number, d: number, x: number, y: number, z: number, color: number) => {
-    const mat = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.88,
-      metalness: 0.03,
-      envMapIntensity: 0.32,
-    });
-    const geo = new THREE.PlaneGeometry(w, d);
-    geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, y, z);
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    disposables.add(mat);
-    disposables.add(geo);
-  };
-
-  if (dedupeKey === 'laundry_main') {
-    addApron(325, 240, 0, apronY, 0, 0x3b3f46);
-  } else if (dedupeKey === 'diner') {
-    addApron(92, 90, 0, apronY, 0, 0x3f434a);
-  } else if (dedupeKey === 'laundry_props') {
-    addApron(112, 108, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'asian_city') {
-    addApron(22.5, 14.0, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'beautiful_city') {
-    addApron(20.5, 15.0, 0, apronY, 0, 0x3a3e45);
-  } else if (dedupeKey === 'city_scene') {
-    addApron(118, 158, 0, apronY, 0, 0x3b3f46);
-  } else if (dedupeKey === 'city_building') {
-    addApron(140, 176, 0, apronY, 0, 0xc2b7a3);
-  } else if (dedupeKey === 'art_gallery') {
-    addApron(40, 24, 0, apronY, 0, 0xcabca6);
-  } else if (dedupeKey === 'cider_house') {
-    addApron(9.5, 8.5, 0, apronY, 0, 0x3b3f46);
-  } else if (dedupeKey === 'forest_night_road') {
-    addApron(19.6, 11.8, 0, apronY, 0, 0x2f3339);
-  } else if (dedupeKey === 'nfs_garage') {
-    addApron(0.56, 0.56, 0, apronY, 0, 0x262930);
-  } else if (dedupeKey === 'cobalt_loft') {
-    addApron(26, 26, 0, apronY, 0, 0x393d44);
-  } else if (dedupeKey === 'loft_interior') {
-    addApron(44, 44, 0, apronY, 0, 0xcabca6);
-  } else if (dedupeKey === 'free_london_skyscraper') {
-    addApron(74, 74, 0, apronY, 0, 0x3a3e45);
-  } else if (dedupeKey === 'courtyard_house') {
-    addApron(64, 52, 0, apronY, 0, 0x454950);
-  } else if (dedupeKey === 'industrial_study') {
-    addApron(82, 42, 0, apronY, 0, 0x43464b);
-  } else if (dedupeKey === 'maple_lantern') {
-    addApron(165, 155, 0, apronY, 0, 0x393d44);
-  } else if (dedupeKey === 'hongkong') {
-    addApron(120, 112, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'new_york_city') {
-    addApron(270, 215, 0, apronY, 0, 0x363a41);
-  } else if (dedupeKey === 'london_city') {
-    addApron(820, 1280, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'warhammer') {
-    addApron(9.5, 8.5, 0, apronY, 0, 0x3b3f46);
-  } else if (dedupeKey === 'detective_office' || dedupeKey === 'detective_office_1') {
-    addApron(11.0, 9.0, 0, apronY, 0, 0x3b3f46);
-  } else if (dedupeKey === 'street_city_8') {
-    addApron(22, 26, 0, apronY, 0, 0x3b3f46);
-  } else if (dedupeKey === 'russian_apt') {
-    addApron(64, 42, 0, apronY, 0, 0x383c43);
-  } else if (dedupeKey === 'pine_garden') {
-    addApron(12.5, 12.5, 0, apronY, 0, 0x393d44);
-  } else if (dedupeKey === 'proc_city_5') {
-    addApron(272, 262, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'proc_city_3') {
-    addApron(162, 172, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'gas_station_lowpoly') {
-    addApron(30, 32, 0, apronY, 0, 0x353940);
-  } else if (dedupeKey === 'tower_building') {
-    addApron(16, 16, 0, apronY, 0, 0x373b42);
-  } else if (dedupeKey === 'basalt_house' || dedupeKey === 'copperleaf_cottage') {
-    addApron(260, 260, 0, apronY, 0, 0x393d44);
-  } else if (dedupeKey === 'walnut_gallery' || dedupeKey === 'onyx_gallery') {
-    addApron(105, 96, 0, apronY, 0, 0x383c43);
-  } else if (dedupeKey === 'cpm_garage') {
-    addApron(118, 108, 0, -0.04, 15, 0x353940);
-  }
+  if (dedupeKey !== 'cpm_garage') return;
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x353940,
+    roughness: 0.88,
+    metalness: 0.03,
+    envMapIntensity: 0.32,
+  });
+  const geo = new THREE.PlaneGeometry(118, 108);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(0, -0.04, 15);
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  disposables.add(mat);
+  disposables.add(geo);
 }
 
 interface SkylineLodKit {
@@ -1530,56 +1322,12 @@ function createSkylineLodGroup(
     g.add(m);
   };
 
-  const isTerrain = spec.dedupeKey === 'terrain' || spec.dedupeKey === 'forest_mountains';
-  const isRoad =
-    Boolean(spec.isCircuitOrHighway) ||
-    spec.dedupeKey === 'road_hub' ||
-    spec.dedupeKey === 'road_1' ||
-    spec.dedupeKey === 'tunnel_road' ||
-    spec.dedupeKey === 'american_road' ||
-    spec.dedupeKey === 'american_intersection' ||
-    spec.dedupeKey === 'forest_night_road' ||
-    spec.dedupeKey === 'arizona_driving' ||
-    spec.dedupeKey === 'bahrain_circuit' ||
-    spec.dedupeKey === 'spa_circuit' ||
-    spec.dedupeKey === 'nurburgring_gp' ||
-    spec.dedupeKey === 'army_menu_map' ||
-    spec.dedupeKey === 'old_highway_cpm' ||
-    spec.dedupeKey === 'old_parking_cpm';
-  const isSkyscraper =
-    spec.dedupeKey === 'city_building' ||
-    spec.dedupeKey === 'free_london_skyscraper' ||
-    spec.dedupeKey === 'city_scene' ||
-    spec.dedupeKey === 'beautiful_city' ||
-    spec.dedupeKey === 'hongkong' ||
-    spec.dedupeKey === 'new_york_city' ||
-    spec.dedupeKey === 'london_city' ||
-    spec.dedupeKey === 'san_francisco' ||
-    spec.dedupeKey === 'asian_city' ||
-    spec.dedupeKey === 'proc_city_5' ||
-    spec.dedupeKey === 'proc_city_3' ||
-    spec.dedupeKey === 'street_city_8' ||
-    spec.dedupeKey === 'tower_building' ||
-    spec.dedupeKey === 'walnut_gallery' ||
-    spec.dedupeKey === 'onyx_gallery' ||
-    spec.dedupeKey === 'ronan_sketchup' ||
-    spec.dedupeKey === 'miami_saints_city';
-
-  if (isTerrain) {
-    addBox(spanX * 0.72, 26, spanZ * 0.68, 0, 13, 0, kit.mountainMat);
-    addBox(spanX * 0.42, 42, spanZ * 0.42, -spanX * 0.14, 21, -spanZ * 0.1, kit.mountainMat);
-    addBox(spanX * 0.36, 34, spanZ * 0.34, spanX * 0.18, 17, spanZ * 0.14, kit.mountainMat);
-    return g;
-  }
+  const isRoad = Boolean(spec.isCircuitOrHighway);
+  const isSkyscraper = spec.dedupeKey === 'metropolis';
 
   if (isRoad) {
     addBox(spanX * 0.94, 0.25, spanZ * 0.94, 0, 0.12, 0, kit.tarMat);
     addBox(spanX * 0.75, 0.3, 1.4, 0, 0.16, 0, kit.laneMat);
-    if (spec.dedupeKey === 'tunnel_road') {
-      addBox(spanX * 0.85, 8.5, 2.2, 0, 4.25, -spanZ * 0.4, kit.paletteMats[1]);
-      addBox(spanX * 0.85, 8.5, 2.2, 0, 4.25, spanZ * 0.4, kit.paletteMats[1]);
-      addBox(spanX * 0.85, 1.6, spanZ * 0.86, 0, 9.2, 0, kit.paletteMats[6]);
-    }
     return g;
   }
 
@@ -1596,11 +1344,7 @@ function createSkylineLodGroup(
         const bz = ((r + 0.5) / rows - 0.5) * spanZ * 0.72;
         const bw = (spanX / cols) * (0.48 + (seed % 3) * 0.08);
         const bd = (spanZ / rows) * (0.48 + ((seed + 1) % 3) * 0.08);
-        const baseH =
-          spec.dedupeKey === 'city_building' || spec.dedupeKey === 'free_london_skyscraper'
-            ? 92
-            : 38;
-        const bh = baseH + (seed % 5) * 18;
+        const bh = 38 + (seed % 5) * 18;
         const wallMat = seed % 2 === 0 ? kit.towerMat : kit.paletteMats[seed % kit.paletteMats.length];
         addBox(bw, bh, bd, bx, bh * 0.5, bz, wallMat);
         addBox(bw * 0.82, 4.2, bd * 0.82, bx, bh + 2.1, bz, kit.roofMats[seed % kit.roofMats.length]);
@@ -1819,7 +1563,7 @@ function instantiateDistrictGroup(
     }
   }
 
-  addLocalEdgeCompletionProps(group, spec.dedupeKey, spec.scale, localDisposables);
+  addLocalEdgeCompletionProps(group, spec.dedupeKey, localDisposables);
   return {
     spec,
     group,
@@ -1871,8 +1615,6 @@ export function streamCustomDistricts(
   const loader = new GLTFLoader(manager);
   loader.setDRACOLoader(draco);
   loader.setCrossOrigin('anonymous');
-  const fbxLoader = new FBXLoader(manager);
-  const objLoader = new OBJLoader(manager);
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
   const MOUNT_RADIUS = isIOS ? 820 : isMobile || isSoftwareGl ? 960 : 1280;
@@ -2052,8 +1794,6 @@ export function streamCustomDistricts(
                 spec,
                 bufferHolder,
                 loader,
-                fbxLoader,
-                objLoader,
                 maxAnisotropy,
                 isSoftwareGl,
                 isMobile,
@@ -2248,8 +1988,6 @@ export function streamCustomDistricts(
             primarySpec,
             bufferHolder,
             loader,
-            fbxLoader,
-            objLoader,
             maxAnisotropy,
             isSoftwareGl,
             isMobile,

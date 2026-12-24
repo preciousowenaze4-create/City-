@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 9;
+const SETTINGS_SCHEMA_VERSION = 10;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -216,13 +216,13 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
     graphics: {
       ...base.graphics,
       quality: 'medium',
-      resolution: 100,
-      renderDistance: 800,
-      propsDistance: 120,
-      carDetailsDistance: 100,
+      resolution: 75,
+      renderDistance: 620,
+      propsDistance: 100,
+      carDetailsDistance: 85,
       frameRate: 60,
-      shadows: 'medium',
-      shadowDistance: 52,
+      shadows: 'low',
+      shadowDistance: 48,
       antiAliasing: false,
       ambientOcclusion: false,
       bloom: false,
@@ -231,8 +231,8 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
     },
     other: {
       ...base.other,
-      pedestrianDensity: 25,
-      trafficCarDensity: 45,
+      pedestrianDensity: 15,
+      trafficCarDensity: 35,
     },
   };
 }
@@ -344,18 +344,18 @@ export function getGameSettings(): GameSettings {
       }
       if (onMobile) {
         merged.graphics.quality = 'medium';
-        merged.graphics.resolution = 100;
-        merged.graphics.renderDistance = Math.min(Math.max(merged.graphics.renderDistance, 750), 950);
-        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 140);
-        merged.graphics.carDetailsDistance = Math.min(merged.graphics.carDetailsDistance, 110);
-        if (merged.graphics.shadows === 'low') {
-          merged.graphics.shadows = 'medium';
+        merged.graphics.resolution = 75;
+        merged.graphics.renderDistance = Math.min(Math.max(merged.graphics.renderDistance, 520), 650);
+        merged.graphics.propsDistance = Math.min(merged.graphics.propsDistance, 100);
+        merged.graphics.carDetailsDistance = Math.min(merged.graphics.carDetailsDistance, 85);
+        if (merged.graphics.shadows === 'medium' || merged.graphics.shadows === 'high') {
+          merged.graphics.shadows = 'low';
         }
-        merged.graphics.shadowDistance = Math.min(Math.max(merged.graphics.shadowDistance, 60), 75);
+        merged.graphics.shadowDistance = Math.min(Math.max(merged.graphics.shadowDistance, 42), 54);
         merged.graphics.ambientOcclusion = false;
         merged.graphics.antiAliasing = false;
-        merged.other.pedestrianDensity = Math.min(merged.other.pedestrianDensity, 30);
-        merged.other.trafficCarDensity = Math.min(merged.other.trafficCarDensity, 50);
+        merged.other.pedestrianDensity = Math.min(merged.other.pedestrianDensity, 15);
+        merged.other.trafficCarDensity = Math.min(merged.other.trafficCarDensity, 35);
       } else if (prevVersion < 4) {
         merged.graphics.resolution = 100;
         if (merged.graphics.shadows === 'off' || merged.graphics.shadows === 'low' || merged.graphics.shadows === 'medium') {
