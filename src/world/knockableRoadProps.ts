@@ -14,6 +14,48 @@ export interface CarObbInput {
 }
 
 /**
+ * Builds an accurate oriented bounding box for human-vs-car collision from measured
+ * chassis bounds in vehicle-local space (forward = -Z, right = +X).
+ */
+export function computeCarObbFromBounds(
+  x: number,
+  z: number,
+  yaw: number,
+  bounds: { min: { x: number; z: number }; max: { x: number; z: number } } | null | undefined,
+  fallbackWheelbase = 2.79,
+  fallbackTrackWidth = 1.52,
+): CarObbInput {
+  if (
+    bounds &&
+    Number.isFinite(bounds.min.x) &&
+    Number.isFinite(bounds.max.x) &&
+    Number.isFinite(bounds.min.z) &&
+    Number.isFinite(bounds.max.z)
+  ) {
+    const rawHalfW = (bounds.max.x - bounds.min.x) * 0.5;
+    const rawHalfL = (bounds.max.z - bounds.min.z) * 0.5;
+    const centerZ = (bounds.min.z + bounds.max.z) * 0.5;
+    return {
+      x,
+      z,
+      yaw,
+      halfWidth: clamp(rawHalfW + 0.04, 0.88, 1.32),
+      halfLength: clamp(rawHalfL + 0.08, 2.05, 3.05),
+      // Forward axis is -Z, so local +Z center shifts backward (-fwd)
+      centerFwdOffset: -centerZ,
+    };
+  }
+  return {
+    x,
+    z,
+    yaw,
+    halfWidth: clamp((fallbackTrackWidth || 1.52) * 0.64, 0.96, 1.2),
+    halfLength: clamp((fallbackWheelbase || 2.79) * 0.88, 2.28, 2.85),
+    centerFwdOffset: 0,
+  };
+}
+
+/**
  * Resolves a circle (e.g. on-foot pedestrian) cleanly outside a car's oriented bounding box
  * so the character can never walk/clip inside parked or moving vehicles.
  */

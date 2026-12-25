@@ -74,6 +74,7 @@ export interface LibreCorsaTrackIndex {
   mainConnector: ConnectorPoint3D[];
   fifthAveSpur: ConnectorPoint3D[];
   metropolisSpur: ConnectorPoint3D[];
+  oceanDriveSpur: ConnectorPoint3D[];
   allConnectorPolylines: ConnectorPoint3D[][];
   minimapPolylines: Array<{
     points: Array<[number, number]>;
@@ -297,7 +298,21 @@ export function buildLibreCorsaTrackIndex(raw: RawLibreCorsaTrackData): LibreCor
   ];
   const metropolisSpur = catmullRomSpline(metroAnchors, 9.5, 10);
 
-  const allConnectorPolylines = [mainConnector, fifthAveSpur, metropolisSpur];
+  // Curved Ocean Drive South -> West Bypass -> 5th Ave / RISE Circuit Expressway merge
+  // Stays north of the circuit north edge (z >= 1035.7) and south of Midtown NYC (z <= 750)
+  const oceanDriveAnchors: ReadonlyArray<readonly [number, number, number]> = [
+    [-1698, 0, 960],
+    [-1680, 0, 1010],
+    [-1500, 0, 1005],
+    [-1150, 0, 955],
+    [-720, 0, 920],
+    [-240, 0, 910],
+    [120, 0, 915],
+    [282, 0, 945],
+  ];
+  const oceanDriveSpur = catmullRomSpline(oceanDriveAnchors, 9.5, 10);
+
+  const allConnectorPolylines = [mainConnector, fifthAveSpur, metropolisSpur, oceanDriveSpur];
 
   // Expand bounds to include connector roads
   for (const poly of allConnectorPolylines) {
@@ -395,6 +410,11 @@ export function buildLibreCorsaTrackIndex(raw: RawLibreCorsaTrackData): LibreCor
       roadClass: 'primary' as const,
       name: 'Metropolis Circuit Connector',
     },
+    {
+      points: toMinimapPts(oceanDriveSpur),
+      roadClass: 'primary' as const,
+      name: 'Ocean Drive Circuit Link',
+    },
   ];
 
   return {
@@ -404,6 +424,7 @@ export function buildLibreCorsaTrackIndex(raw: RawLibreCorsaTrackData): LibreCor
     mainConnector,
     fifthAveSpur,
     metropolisSpur,
+    oceanDriveSpur,
     allConnectorPolylines,
     minimapPolylines,
     grid,

@@ -562,9 +562,9 @@ export async function mountLibreCorsaTrack(options: {
 
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
-    color: 0x3b4048,
-    roughness: 0.84,
-    metalness: 0.05,
+    color: 0x5c6370,
+    roughness: 0.86,
+    metalness: 0.04,
     envMapIntensity: 0.25,
   });
   const kerbMat = new THREE.MeshStandardMaterial({
@@ -613,8 +613,11 @@ export async function mountLibreCorsaTrack(options: {
   });
   const startMat = new THREE.MeshStandardMaterial({
     map: chequeredTex,
-    roughness: 0.6,
-    metalness: 0.05,
+    roughness: 0.62,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const gantrySignMat = new THREE.MeshStandardMaterial({
     map: gantrySignTex,
@@ -695,15 +698,55 @@ export async function mountLibreCorsaTrack(options: {
     }
   }
 
-  // 3. Start/Finish Chequered Strip + Overhead FIA Lights Gantry at samples[0]
+  // 3. Start/Finish Chequered Strip (camber-matched world ribbon) + Overhead FIA Lights Gantry at samples[0]
   const s0 = index.samples[0];
-  const gantryGroup = new THREE.Group();
-  const sfGeo = new THREE.PlaneGeometry(s0.halfWidth * 2, 3.2);
-  sfGeo.rotateX(-Math.PI / 2);
+  const sNext = index.samples[1] ?? s0;
+  const sfPos: number[] = [];
+  const sfUv: number[] = [];
+  const sfIdx: number[] = [];
+  const sfLats = [-s0.halfWidth, -s0.halfWidth * 0.5, 0, s0.halfWidth * 0.5, s0.halfWidth];
+  const sfHalfLen = 1.6;
+  const sfYBias = 0.045;
+  for (let strip = 0; strip < 4; strip++) {
+    const l0 = sfLats[strip];
+    const l1 = sfLats[strip + 1];
+    const y0 = interpYProf(s0.yProf, l0) + sfYBias;
+    const y1 = interpYProf(s0.yProf, l1) + sfYBias;
+    const slope = (sNext.wy - s0.wy) / Math.max(0.1, Math.hypot(sNext.wx - s0.wx, sNext.wz - s0.wz));
+    const dyBack = -sfHalfLen * slope;
+    const dyFwd = sfHalfLen * slope;
+    addQuad(
+      sfPos,
+      sfUv,
+      sfIdx,
+      s0.wx + s0.rx * l0 - s0.tx * sfHalfLen,
+      y0 + dyBack,
+      s0.wz + s0.rz * l0 - s0.tz * sfHalfLen,
+      s0.wx + s0.rx * l1 - s0.tx * sfHalfLen,
+      y1 + dyBack,
+      s0.wz + s0.rz * l1 - s0.tz * sfHalfLen,
+      s0.wx + s0.rx * l1 + s0.tx * sfHalfLen,
+      y1 + dyFwd,
+      s0.wz + s0.rz * l1 + s0.tz * sfHalfLen,
+      s0.wx + s0.rx * l0 + s0.tx * sfHalfLen,
+      y0 + dyFwd,
+      s0.wz + s0.rz * l0 + s0.tz * sfHalfLen,
+      strip * 0.25,
+      0,
+      (strip + 1) * 0.25,
+      1,
+    );
+  }
+  const sfGeo = buildGeometryFromBuffers(sfPos, sfUv, sfIdx);
   disposables.push(sfGeo);
+  const sfGroup = new THREE.Group();
   const sfMesh = new THREE.Mesh(sfGeo, startMat);
-  sfMesh.position.set(0, 0.04, 0);
-  gantryGroup.add(sfMesh);
+  sfMesh.receiveShadow = receiveShadow;
+  sfGroup.add(sfMesh);
+  root.add(sfGroup);
+  chunks.push({ group: sfGroup, cx: s0.wx, cz: s0.wz, radius: 40 });
+
+  const gantryGroup = new THREE.Group();
 
   const gantrySpan = s0.halfWidth * 2 + 4.4;
   const pillarGeo = new THREE.BoxGeometry(0.75, 6.2, 0.75);

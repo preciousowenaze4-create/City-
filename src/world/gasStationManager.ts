@@ -4,7 +4,10 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { fetchGlbWithProgress } from './glbCache';
 import {
+  evaluateGasBayParking,
   findNearestGasStationSite,
+  GAS_BAY_HALF_LENGTH_M,
+  GAS_BAY_HALF_WIDTH_M,
   GAS_STATION_SITES,
   type GasStationSiteSpec,
 } from './gasStationSites';
@@ -23,6 +26,7 @@ export interface GasStationFrameResult {
   nearestStationName: string;
   nearestStationDistM: number;
   nearBay: GasBayMatch | null;
+  parkHint?: string | null;
 }
 
 export interface GasStationManagerHandle {
@@ -40,6 +44,12 @@ export interface GasStationManagerHandle {
     carFuelPortWorld: THREE.Vector3 | null,
     carFuelPortNormal: THREE.Vector3 | null,
     isRefueling: boolean,
+    carYaw?: number,
+    resolveFuelPortToward?: (
+      pumpWorld: THREE.Vector3,
+      outPos: THREE.Vector3,
+      outNormal: THREE.Vector3,
+    ) => boolean,
   ) => GasStationFrameResult;
   dispose: () => void;
 }
@@ -61,6 +71,10 @@ interface BayRuntime {
   hoseObj: THREE.Object3D | null;
   zoneWorld: THREE.Vector3;
   targetWorld: THREE.Vector3;
+  pumpAnchorWorld: THREE.Vector3;
+  laneDirX: number;
+  laneDirZ: number;
+  bayOutlineMat: THREE.MeshBasicMaterial | null;
   fuelAction: THREE.AnimationAction | null;
   returnAction: THREE.AnimationAction | null;
   state: 'idle' | 'extending' | 'connected' | 'retracting';
@@ -513,6 +527,53 @@ export function createGasStationManager(options: {
           hoseTipRestLocal = targetWorld.clone();
         }
 
+        const pumpAnchorWorld = new THREE.Vector3();
+        if (nozzleObj) {
+          nozzleObj.getWorldPosition(pumpAnchorWorld);
+        } else {
+          pumpAnchorWorld.copy(targetWorld);
+        }
+
+        // All 3 gas station islands run along local X axis (rotated by spec.rotY in world space)
+        const laneDirX = Math.cos(spec.rotY);
+        const laneDirZ = -Math.sin(spec.rotY);
+
+        // Build crisp, slightly larger painted red parking bay outline box around each ParkZone_k
+        const bayOutlineMat = new THREE.MeshBasicMaterial({
+          color: 0xef4444,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const bayOutlineGroup = new THREE.Group();
+        bayOutlineGroup.name = `BayOutline_${i}`;
+        bayOutlineGroup.position.set(
+          zoneWorld.x - spec.x,
+          0.032,
+          zoneWorld.z - spec.z,
+        );
+        const borderT = 0.16;
+        const boxLen = GAS_BAY_HALF_LENGTH_M * 2;
+        const boxWid = GAS_BAY_HALF_WIDTH_M * 2;
+        const railGeoX = new THREE.PlaneGeometry(boxLen, borderT);
+        railGeoX.rotateX(-Math.PI / 2);
+        const railGeoZ = new THREE.PlaneGeometry(borderT, boxWid);
+        railGeoZ.rotateX(-Math.PI / 2);
+        const railN = new THREE.Mesh(railGeoX, bayOutlineMat);
+        railN.position.set(0, 0, -GAS_BAY_HALF_WIDTH_M);
+        const railS = new THREE.Mesh(railGeoX, bayOutlineMat);
+        railS.position.set(0, 0, GAS_BAY_HALF_WIDTH_M);
+        const railE = new THREE.Mesh(railGeoZ, bayOutlineMat);
+        railE.position.set(GAS_BAY_HALF_LENGTH_M, 0, 0);
+        const railW = new THREE.Mesh(railGeoZ, bayOutlineMat);
+        railW.position.set(-GAS_BAY_HALF_LENGTH_M, 0, 0);
+        bayOutlineGroup.add(railN, railS, railE, railW);
+        // Apply inverse station rotY only if station rotated (rotY = 0 keeps local == world)
+        group.add(bayOutlineGroup);
+
         bays.push({
           index: i,
           zoneObj,
@@ -521,6 +582,10 @@ export function createGasStationManager(options: {
           hoseObj,
           zoneWorld,
           targetWorld,
+          pumpAnchorWorld,
+          laneDirX,
+          laneDirZ,
+          bayOutlineMat,
           fuelAction,
           returnAction,
           state: 'idle',
@@ -574,24 +639,33 @@ export function createGasStationManager(options: {
     bay: BayRuntime,
     fromWorld: THREE.Vector3,
     toWorld: THREE.Vector3,
+    toNormal: THREE.Vector3 | null,
     visible: boolean,
   ): void => {
     if (!visible || fromWorld.distanceToSquared(toWorld) < 0.015) {
       if (bay.hoseBridgeMesh) bay.hoseBridgeMesh.visible = false;
       return;
     }
-    const key = `${Math.round(fromWorld.x * 40)},${Math.round(fromWorld.y * 40)},${Math.round(fromWorld.z * 40)}|${Math.round(toWorld.x * 40)},${Math.round(toWorld.y * 40)},${Math.round(toWorld.z * 40)}`;
+    const nx = toNormal ? Math.round(toNormal.x * 10) : 0;
+    const nz = toNormal ? Math.round(toNormal.z * 10) : 0;
+    const key = `${Math.round(fromWorld.x * 40)},${Math.round(fromWorld.y * 40)},${Math.round(fromWorld.z * 40)}|${Math.round(toWorld.x * 40)},${Math.round(toWorld.y * 40)},${Math.round(toWorld.z * 40)}|${nx},${nz}`;
     if (!bay.hoseBridgeMesh || bay.lastBridgeKey !== key) {
       bay.lastBridgeKey = key;
       _tmpPts[0].copy(fromWorld);
-      _tmpPts[1].copy(fromWorld).lerp(toWorld, 0.34);
-      _tmpPts[1].y -= 0.14;
-      _tmpPts[2].copy(fromWorld).lerp(toWorld, 0.68);
-      _tmpPts[2].y -= 0.12;
+      // Rise slightly off the pump dispenser first, then drape naturally toward the rear fuel flap normal
+      _tmpPts[1].copy(fromWorld).lerp(toWorld, 0.30);
+      _tmpPts[1].y = Math.max(fromWorld.y, toWorld.y) - 0.08;
+      _tmpPts[2].copy(toWorld);
+      if (toNormal) {
+        _tmpPts[2].addScaledVector(toNormal, 0.55);
+      } else {
+        _tmpPts[2].copy(fromWorld).lerp(toWorld, 0.72);
+      }
+      _tmpPts[2].y = Math.min(fromWorld.y, toWorld.y) - 0.20;
       _tmpPts[3].copy(toWorld);
 
       const curve = new THREE.CatmullRomCurve3(_tmpPts);
-      const nextGeo = new THREE.TubeGeometry(curve, 10, 0.022, 6, false);
+      const nextGeo = new THREE.TubeGeometry(curve, 12, 0.024, 6, false);
       if (bay.hoseBridgeMesh) {
         bay.hoseBridgeMesh.geometry.dispose();
         bay.hoseBridgeMesh.geometry = nextGeo;
@@ -655,6 +729,12 @@ export function createGasStationManager(options: {
       carFuelPortWorld: THREE.Vector3 | null,
       carFuelPortNormal: THREE.Vector3 | null,
       isRefueling: boolean,
+      carYaw = 0,
+      resolveFuelPortToward?: (
+        pumpWorld: THREE.Vector3,
+        outPos: THREE.Vector3,
+        outNormal: THREE.Vector3,
+      ) => boolean,
     ): GasStationFrameResult => {
       const refX = carX;
       const refZ = carZ;
@@ -693,26 +773,58 @@ export function createGasStationManager(options: {
       }
 
       let activeBayMatch: GasBayMatch | null = null;
+      let parkHint: string | null = null;
+      const portPosTmp = new THREE.Vector3();
+      const portNormTmp = new THREE.Vector3();
 
       for (const st of mounted.values()) {
         const distToStation = Math.hypot(refX - st.spec.x, refZ - st.spec.z);
-        // Subtle red glow boost on parking line markings as car pulls in
         const glowTarget = distToStation < 65 ? 1.15 : 0.45;
         for (let i = 0; i < st.parkLineMats.length; i++) {
           st.parkLineMats[i].emissiveIntensity = glowTarget;
         }
 
-        // Find closest red bay (ParkZone_k) within 4.6m
+        // Evaluate strict rectangle + heading alignment for every bay at this station
         let bestBay: BayRuntime | null = null;
-        let bestBayDist = 4.6;
+        let bestBayDist = Infinity;
+        let hintBay: BayRuntime | null = null;
+        let hintCheck: ReturnType<typeof evaluateGasBayParking> | null = null;
+
         if (distToStation < 95) {
           for (let i = 0; i < st.bays.length; i++) {
             const bay = st.bays[i];
-            const d = Math.hypot(carX - bay.zoneWorld.x, carZ - bay.zoneWorld.z);
-            if (d < bestBayDist) {
-              bestBayDist = d;
-              bestBay = bay;
+            const check = evaluateGasBayParking({
+              carX,
+              carZ,
+              carYaw,
+              carSpeedKmh,
+              bayX: bay.zoneWorld.x,
+              bayZ: bay.zoneWorld.z,
+              laneDirX: bay.laneDirX,
+              laneDirZ: bay.laneDirZ,
+            });
+            const isParkedValid = check.insideRect && check.aligned;
+            if (bay.bayOutlineMat) {
+              bay.bayOutlineMat.color.setHex(isParkedValid ? 0x22c55e : 0xef4444);
+              bay.bayOutlineMat.opacity = isParkedValid ? 0.92 : distToStation < 65 ? 0.80 : 0.45;
             }
+            if (isParkedValid && (check.stopped || isRefueling) && check.distM < bestBayDist) {
+              bestBayDist = check.distM;
+              bestBay = bay;
+            } else if (check.nearBayHint && (!hintCheck || check.distM < hintCheck.distM)) {
+              hintBay = bay;
+              hintCheck = check;
+            }
+          }
+        }
+
+        if (!bestBay && hintBay && hintCheck && !parkHint) {
+          if (!hintCheck.insideRect) {
+            parkHint = 'Park inside the red bay';
+          } else if (!hintCheck.aligned) {
+            parkHint = 'Align car straight with pump';
+          } else if (!hintCheck.stopped) {
+            parkHint = 'Stop car to pump fuel';
           }
         }
 
@@ -722,7 +834,7 @@ export function createGasStationManager(options: {
         for (let i = 0; i < st.bays.length; i++) {
           const bay = st.bays[i];
           const shouldRefuelHere =
-            Boolean(isRefueling && bestBay === bay && Math.abs(carSpeedKmh) < 10);
+            Boolean(isRefueling && bestBay === bay && Math.abs(carSpeedKmh) <= 3.5);
 
           if (shouldRefuelHere && (bay.state === 'idle' || bay.state === 'retracting')) {
             bay.state = 'extending';
@@ -781,49 +893,67 @@ export function createGasStationManager(options: {
           st.mixer.update(safeDt);
         }
 
-        // Dynamic hose/nozzle stretch cleanly into the player car's open fuel flap
+        // Dynamic hose/nozzle stretches cleanly from pump dispenser to the rear-quarter fuel flap facing the pump
         for (let i = 0; i < st.bays.length; i++) {
           const bay = st.bays[i];
-          if (bay.nozzleObj && carFuelPortWorld && bay.blend > 0.46 && bestBay === bay) {
-            const reach = THREE.MathUtils.smoothstep(bay.blend, 0.46, 0.98);
-            bay.nozzleObj.getWorldPosition(_tmpVecA);
-            _tmpVecB.copy(carFuelPortWorld);
-            if (carFuelPortNormal) {
-              _tmpVecB.addScaledVector(carFuelPortNormal, 0.14);
+          if (bay.nozzleObj && bay.blend > 0.30 && bestBay === bay) {
+            let hasPort = false;
+            if (resolveFuelPortToward && resolveFuelPortToward(bay.pumpAnchorWorld, portPosTmp, portNormTmp)) {
+              hasPort = true;
+            } else if (carFuelPortWorld) {
+              portPosTmp.copy(carFuelPortWorld);
+              if (carFuelPortNormal) portNormTmp.copy(carFuelPortNormal);
+              else portNormTmp.set(0, 0, 0);
+              hasPort = true;
             }
-            _tmpVecC.copy(_tmpVecA).lerp(_tmpVecB, reach);
+            if (hasPort) {
+              const reach = THREE.MathUtils.smoothstep(bay.blend, 0.30, 0.96);
+              _tmpVecA.copy(bay.pumpAnchorWorld);
+              _tmpVecB.copy(portPosTmp);
+              const hasNorm = portNormTmp.lengthSq() > 0.01;
+              if (hasNorm) {
+                _tmpVecB.addScaledVector(portNormTmp, 0.12);
+              }
+              _tmpVecC.copy(_tmpVecA).lerp(_tmpVecB, reach);
 
-            // Convert target world coords back to nozzleObj's parent local space
-            if (bay.nozzleObj.parent) {
-              bay.nozzleObj.parent.updateMatrixWorld(true);
-              _tmpParentPos.copy(_tmpVecC);
-              bay.nozzleObj.parent.worldToLocal(_tmpParentPos);
-              bay.nozzleObj.position.copy(_tmpParentPos);
+              if (bay.nozzleObj.parent) {
+                bay.nozzleObj.parent.updateMatrixWorld(true);
+                _tmpParentPos.copy(_tmpVecC);
+                bay.nozzleObj.parent.worldToLocal(_tmpParentPos);
+                bay.nozzleObj.position.copy(_tmpParentPos);
 
-              if (reach > 0.25 && carFuelPortWorld) {
-                _tmpLook.copy(carFuelPortWorld).sub(_tmpVecC);
-                if (_tmpLook.lengthSq() > 1e-5) {
-                  _tmpLook.normalize();
-                  _tmpMat.lookAt(_tmpZero, _tmpLook, _tmpUp);
-                  _tmpQuat.setFromRotationMatrix(_tmpMat);
-                  bay.nozzleObj.quaternion.slerp(
-                    bay.nozzleObj.parent
-                      .getWorldQuaternion(_tmpParentQuat)
-                      .invert()
-                      .multiply(_tmpQuat),
-                    reach * 0.75,
-                  );
+                if (reach > 0.25) {
+                  _tmpLook.copy(portPosTmp).sub(_tmpVecC);
+                  if (_tmpLook.lengthSq() > 1e-5) {
+                    _tmpLook.normalize();
+                    _tmpMat.lookAt(_tmpZero, _tmpLook, _tmpUp);
+                    _tmpQuat.setFromRotationMatrix(_tmpMat);
+                    bay.nozzleObj.quaternion.slerp(
+                      bay.nozzleObj.parent
+                        .getWorldQuaternion(_tmpParentQuat)
+                        .invert()
+                        .multiply(_tmpQuat),
+                      reach * 0.85,
+                    );
+                  }
                 }
               }
-            }
 
-            updateHoseBridge(st, bay, bay.targetWorld, _tmpVecC, reach > 0.12);
-          } else {
-            updateHoseBridge(st, bay, _tmpVecA, _tmpVecA, false);
+              updateHoseBridge(
+                st,
+                bay,
+                bay.pumpAnchorWorld,
+                _tmpVecC,
+                hasNorm ? portNormTmp : null,
+                reach > 0.08,
+              );
+              continue;
+            }
           }
+          updateHoseBridge(st, bay, _tmpVecA, _tmpVecA, null, false);
         }
 
-        if (bestBay && bestBayDist <= 4.35) {
+        if (bestBay) {
           activeBayMatch = {
             stationId: st.spec.id,
             stationName: st.spec.shortLabel,
@@ -840,6 +970,7 @@ export function createGasStationManager(options: {
         nearestStationName: nearestInfo.site.shortLabel,
         nearestStationDistM: Math.round(nearestInfo.distanceM),
         nearBay: activeBayMatch,
+        parkHint,
       };
     },
     dispose: () => {

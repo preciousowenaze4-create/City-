@@ -110,6 +110,12 @@ export interface AllWorldHandle {
     fuelPortWorld: THREE.Vector3 | null,
     fuelPortNormal: THREE.Vector3 | null,
     isRefueling: boolean,
+    carYaw?: number,
+    resolveFuelPortToward?: (
+      pumpWorld: THREE.Vector3,
+      outPos: THREE.Vector3,
+      outNormal: THREE.Vector3,
+    ) => boolean,
   ) => GasStationFrameResult;
   getMinimapSnapshot: () => AllWorldMinimapSnapshot;
   setVisible: (visible: boolean) => void;
@@ -1699,7 +1705,7 @@ export async function mountAllWorld(options: {
   world.update(0.016, new THREE.Vector3(warmOrigin.x, 12, warmOrigin.z));
   libreCorsaTrack?.update(warmOrigin.x, warmOrigin.z);
   gasStations.warmAt(warmOrigin.x, warmOrigin.z);
-  onProgress?.(1, 'Unified 5 Cities ready');
+  onProgress?.(1, 'Unified 5 Cities + RISE Circuit ready');
 
   const gBounds = SAVED_GARAGE_CONFIG.clearBounds;
   const isInsideCpmPad = (x: number, z: number, pad = 2) =>
@@ -2425,6 +2431,7 @@ export async function mountAllWorld(options: {
       void ensureOceanDriveMounted();
     }
     gasStations.warmAt(x, z);
+    libreCorsaTrack?.update(x, z);
     const streamer = world.streamer as
       | { budgetMs?: number; stats?: { pending?: number; building?: number } }
       | undefined;
@@ -2512,6 +2519,12 @@ export async function mountAllWorld(options: {
       fuelPortWorld: THREE.Vector3 | null,
       fuelPortNormal: THREE.Vector3 | null,
       isRefueling: boolean,
+      carYaw?: number,
+      resolveFuelPortToward?: (
+        pumpWorld: THREE.Vector3,
+        outPos: THREE.Vector3,
+        outNormal: THREE.Vector3,
+      ) => boolean,
     ): GasStationFrameResult => {
       gasUpdatedThisFrame = true;
       return gasStations.update(
@@ -2524,6 +2537,8 @@ export async function mountAllWorld(options: {
         fuelPortWorld,
         fuelPortNormal,
         isRefueling,
+        carYaw,
+        resolveFuelPortToward,
       );
     },
     update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {

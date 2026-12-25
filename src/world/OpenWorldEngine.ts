@@ -169,6 +169,7 @@ export interface WorldStats {
   fuelLitersSession: number;
   fuelCostSession: number;
   fuelNotice: string | null;
+  gasParkHint?: string | null;
 }
 
 export interface CameraPose {
@@ -276,6 +277,20 @@ export class OpenWorldEngine {
       distM: number;
       nozzleConnected: boolean;
     },
+    parkHint: null as string | null | undefined,
+  } as {
+    nearestStationName: string;
+    nearestStationDistM: number;
+    nearBay: null | {
+      stationId: string;
+      stationName: string;
+      bayIndex: number;
+      bayX: number;
+      bayZ: number;
+      distM: number;
+      nozzleConnected: boolean;
+    };
+    parkHint?: string | null;
   };
 
   private isIOS =
@@ -1679,7 +1694,7 @@ export class OpenWorldEngine {
     const p = this.openWorldActors.getPlayerStatus();
     if (p.isRefueling) {
       this.openWorldActors.setRefuelingActive(false);
-    } else if (this.gasStationFrame.nearBay && p.speedKmh <= 8) {
+    } else if (this.gasStationFrame.nearBay && p.speedKmh <= 3.0) {
       this.openWorldActors.setRefuelingActive(true);
     } else if (p.fuelLevel <= 20 && p.speedKmh <= 8) {
       this.openWorldActors.buyEmergencyFuel();
@@ -5392,6 +5407,11 @@ export class OpenWorldEngine {
           hasPort ? _fuelPortPos : null,
           hasPort ? _fuelPortNormal : null,
           pFuel.isRefueling,
+          pFuel.yaw,
+          (pumpWorld, outPos, outNormal) =>
+            this.openWorldActors
+              ? this.openWorldActors.getFuelPortWorld(outPos, outNormal, pumpWorld)
+              : false,
         );
         if (pFuel.isRefueling && !this.gasStationFrame.nearBay) {
           this.openWorldActors.setRefuelingActive(false);
@@ -5825,7 +5845,8 @@ export class OpenWorldEngine {
     const nozzleConn = Boolean(this.gasStationFrame.nearBay?.nozzleConnected);
     const fuelCostNow = Math.round(pStatus?.fuelCostSession ?? 0);
     const fuelNoteNow = pStatus?.fuelNotice ?? '';
-    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}|${fuelPctRounded}|${isRefuelingNow ? 1 : 0}|${nearGasBayNow ? 1 : 0}|${nozzleConn ? 1 : 0}|${fuelCostNow}|${this.gasStationFrame.nearestStationDistM}|${fuelNoteNow}`;
+    const gasParkHintNow = this.gasStationFrame.parkHint ?? '';
+    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}|${fuelPctRounded}|${isRefuelingNow ? 1 : 0}|${nearGasBayNow ? 1 : 0}|${nozzleConn ? 1 : 0}|${fuelCostNow}|${this.gasStationFrame.nearestStationDistM}|${fuelNoteNow}|${gasParkHintNow}`;
     if (!force && sig === this.lastStatsSig) {
       return;
     }
@@ -5878,6 +5899,7 @@ export class OpenWorldEngine {
       fuelLitersSession: pStatus?.fuelLitersSession ?? 0,
       fuelCostSession: fuelCostNow,
       fuelNotice: pStatus?.fuelNotice ?? null,
+      gasParkHint: this.gasStationFrame.parkHint ?? null,
     });
   }
 

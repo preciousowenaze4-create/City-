@@ -300,7 +300,11 @@ export interface PlayerVehicleInstance {
   setAeroWingDeployed?: (deployed: boolean) => void;
   setRoofOpen?: (open: boolean) => void;
   setFuelCapOpen?: (open: boolean) => void;
-  getFuelPortWorld?: (outPos: THREE.Vector3, outNormal?: THREE.Vector3) => boolean;
+  getFuelPortWorld?: (
+    outPos: THREE.Vector3,
+    outNormal?: THREE.Vector3,
+    towardWorld?: THREE.Vector3,
+  ) => boolean;
   setDamageVisual: (damage01: number) => void;
   applyImpactDeformation: (localPoint: THREE.Vector3, localDir: THREE.Vector3, intensity01: number) => void;
   resetDeformation: () => void;
@@ -310,6 +314,7 @@ export interface PlayerVehicleInstance {
   setDriverVisible?: (visible: boolean) => void;
   setPassengerVisible?: (visible: boolean) => void;
   isRhd?: boolean;
+  getBodyBoundsLocal?: () => { min: THREE.Vector3; max: THREE.Vector3 } | null;
   getInteractionPointsLocal?: () => {
     driverDoor: THREE.Vector3;
     passengerDoor: THREE.Vector3;
@@ -4622,6 +4627,10 @@ export async function createPlayerVehicleInstance(
   let doorLeftCurrent = 0;
   let doorRightTarget = 0;
   let doorRightCurrent = 0;
+  let doorRearLeftTarget = 0;
+  let doorRearLeftCurrent = 0;
+  let doorRearRightTarget = 0;
+  let doorRearRightCurrent = 0;
   let hoodTarget = 0;
   let hoodCurrent = 0;
   let bootTarget = 0;
@@ -4860,7 +4869,10 @@ export async function createPlayerVehicleInstance(
   );
   const nativeFuelBaseQuat = nativeFuelDoorNode?.quaternion.clone() ?? null;
   let fuelDoorHinge: THREE.Group | null = null;
+  let fuelDoorHingeRight: THREE.Group | null = null;
   let fuelPortTarget: THREE.Object3D | null = null;
+  let fuelPortTargetRight: THREE.Object3D | null = null;
+  let activeFuelSide: 'left' | 'right' = 'left';
   let fuelDoorPaintMat: THREE.MeshPhysicalMaterial | null = null;
   const fuelAssemblyGeos: THREE.BufferGeometry[] = [];
   const fuelAssemblyMats: THREE.Material[] = [];
@@ -4872,13 +4884,20 @@ export async function createPlayerVehicleInstance(
     const maxYBound = driverBoxMax?.y ?? 1.38;
     const maxZBound = driverBoxMax?.z ?? rearZ + 0.85;
     const minXBound = driverBoxMin?.x ?? leftX - 0.16;
+    const maxXBound = driverBoxMax?.x ?? Math.abs(leftX) + 0.16;
 
-    const fuelY = Math.min(maxYBound - 0.26, Math.max(minYBound + 0.54, effectiveRadius * 1.48));
-    const fuelZ = Math.min(maxZBound - 0.28, rearZ + Math.max(0.24, effectiveRadius * 0.68));
+    const fuelY = Math.min(maxYBound - 0.28, Math.max(minYBound + 0.56, effectiveRadius * 1.48));
+    // Strictly position fuel port on the REAR quarter panel behind rear wheel centerline (+Z)
+    const fuelZ = Math.min(
+      maxZBound - 0.30,
+      Math.max(rearZ + 0.14, rearZ + Math.max(0.22, effectiveRadius * 0.58)),
+    );
 
-    // Measure exact left-rear quarter-panel skin X so the fuel door rests flush against any body shape
+    // Measure BOTH left (-X) and right (+X) rear quarter-panel skin X so either side facing the pump docks flush
     let surfaceLeftX = Infinity;
-    let skinHits = 0;
+    let leftSkinHits = 0;
+    let surfaceRightX = -Infinity;
+    let rightSkinHits = 0;
     const vTmp = new THREE.Vector3();
     model.traverse((obj) => {
       const m = obj as THREE.Mesh;
@@ -4900,25 +4919,28 @@ export async function createPlayerVehicleInstance(
         }
         vTmp.applyMatrix4(m.matrixWorld).applyMatrix4(invChassis);
         if (
-          vTmp.x < -0.25 &&
-          Math.abs(vTmp.z - fuelZ) <= 0.16 &&
-          Math.abs(vTmp.y - fuelY) <= 0.12
+          Math.abs(vTmp.z - fuelZ) <= 0.18 &&
+          Math.abs(vTmp.y - fuelY) <= 0.14
         ) {
-          if (vTmp.x < surfaceLeftX) surfaceLeftX = vTmp.x;
-          skinHits++;
+          if (vTmp.x < -0.25) {
+            if (vTmp.x < surfaceLeftX) surfaceLeftX = vTmp.x;
+            leftSkinHits++;
+          } else if (vTmp.x > 0.25) {
+            if (vTmp.x > surfaceRightX) surfaceRightX = vTmp.x;
+            rightSkinHits++;
+          }
         }
       }
     });
 
-    const mountX =
-      skinHits >= 2 && Number.isFinite(surfaceLeftX)
+    const mountLeftX =
+      leftSkinHits >= 2 && Number.isFinite(surfaceLeftX)
         ? surfaceLeftX
         : Math.min(minXBound * 0.92, leftX - 0.12);
-
-    const fuelAssembly = new THREE.Group();
-    fuelAssembly.name = 'VehicleFuelPortAssembly';
-    fuelAssembly.position.set(mountX, fuelY, fuelZ);
-    chassisGroup.add(fuelAssembly);
+    const mountRightX =
+      rightSkinHits >= 2 && Number.isFinite(surfaceRightX)
+        ? surfaceRightX
+        : Math.max(maxXBound * 0.92, Math.abs(leftX) + 0.12);
 
     const recessMat = new THREE.MeshStandardMaterial({
       color: 0x101318,
@@ -4953,29 +4975,45 @@ export async function createPlayerVehicleInstance(
     const doorGeo = new THREE.BoxGeometry(0.007, 0.122, 0.142);
     fuelAssemblyGeos.push(recessGeo, neckGeo, capPlugGeo, doorGeo);
 
-    const recessMesh = new THREE.Mesh(recessGeo, recessMat);
-    recessMesh.position.set(0.009, 0, 0);
-    const neckMesh = new THREE.Mesh(neckGeo, neckMat);
-    neckMesh.position.set(-0.003, 0, 0);
-    const capPlugMesh = new THREE.Mesh(capPlugGeo, capMat);
-    capPlugMesh.position.set(-0.005, 0, 0);
-    fuelAssembly.add(recessMesh, neckMesh, capPlugMesh);
+    const buildSideFuelPort = (side: 'left' | 'right', mountX: number) => {
+      const outSign = side === 'left' ? -1 : 1;
+      const grp = new THREE.Group();
+      grp.name = side === 'left' ? 'VehicleFuelPortAssemblyLeft' : 'VehicleFuelPortAssemblyRight';
+      grp.position.set(mountX, fuelY, fuelZ);
+      chassisGroup.add(grp);
 
-    fuelPortTarget = new THREE.Object3D();
-    fuelPortTarget.name = 'FuelPortDockTarget';
-    fuelPortTarget.position.set(-0.016, 0, 0);
-    fuelAssembly.add(fuelPortTarget);
+      const recessMesh = new THREE.Mesh(recessGeo, recessMat);
+      recessMesh.position.set(-outSign * 0.009, 0, 0);
+      const neckMesh = new THREE.Mesh(neckGeo, neckMat);
+      neckMesh.position.set(outSign * 0.003, 0, 0);
+      const capPlugMesh = new THREE.Mesh(capPlugGeo, capMat);
+      capPlugMesh.position.set(outSign * 0.005, 0, 0);
+      grp.add(recessMesh, neckMesh, capPlugMesh);
 
-    if (!nativeFuelDoorNode) {
-      fuelDoorHinge = new THREE.Group();
-      fuelDoorHinge.name = 'VehicleFuelDoorHinge';
-      // Hinged along front vertical seam (-Z) so flap swings cleanly outward toward left side
-      fuelDoorHinge.position.set(-0.007, 0, -0.071);
-      const doorPlate = new THREE.Mesh(doorGeo, fuelDoorPaintMat);
-      doorPlate.position.set(0, 0, 0.071);
-      fuelDoorHinge.add(doorPlate);
-      fuelAssembly.add(fuelDoorHinge);
-    }
+      const target = new THREE.Object3D();
+      target.name = side === 'left' ? 'FuelPortDockTargetLeft' : 'FuelPortDockTargetRight';
+      target.position.set(outSign * 0.02, 0, 0);
+      grp.add(target);
+
+      let hinge: THREE.Group | null = null;
+      if (!nativeFuelDoorNode || side === 'right') {
+        hinge = new THREE.Group();
+        hinge.name = side === 'left' ? 'VehicleFuelDoorHingeLeft' : 'VehicleFuelDoorHingeRight';
+        hinge.position.set(outSign * 0.007, 0, -0.071);
+        const doorPlate = new THREE.Mesh(doorGeo, fuelDoorPaintMat!);
+        doorPlate.position.set(0, 0, 0.071);
+        hinge.add(doorPlate);
+        grp.add(hinge);
+      }
+      return { target, hinge };
+    };
+
+    const leftBuilt = buildSideFuelPort('left', mountLeftX);
+    const rightBuilt = buildSideFuelPort('right', mountRightX);
+    fuelPortTarget = leftBuilt.target;
+    fuelDoorHinge = leftBuilt.hinge;
+    fuelPortTargetRight = rightBuilt.target;
+    fuelDoorHingeRight = rightBuilt.hinge;
   }
 
   const syncFuelDoorPaint = () => {
@@ -5422,6 +5460,10 @@ export async function createPlayerVehicleInstance(
   const findClip = (pat: RegExp) => gltf.animations.find((a) => pat.test(a.name)) ?? null;
   const doorOpenClip = findClip(/^(door_open|doors_open_all|open_doors?)$/i);
   const doorCloseClip = findClip(/^(door_close|doors_close_all|close_doors?)$/i);
+  const doorLeftOpenClip = findClip(/^(door_left_open|door_fl_open|open_door_left)$/i);
+  const doorLeftCloseClip = findClip(/^(door_left_close|door_fl_close|close_door_left)$/i);
+  const doorRightOpenClip = findClip(/^(door_right_open|door_fr_open|open_door_right)$/i);
+  const doorRightCloseClip = findClip(/^(door_right_close|door_fr_close|close_door_right)$/i);
   const trunkOpenClip = findClip(/^(trunk_open|boot_open|tailgate_open)$/i);
   const trunkCloseClip = findClip(/^(trunk_close|boot_close|tailgate_close)$/i);
   const hoodOpenClip = findClip(/^(hood_open|bonnet_open)$/i);
@@ -5446,6 +5488,8 @@ export async function createPlayerVehicleInstance(
     return true;
   };
   const usesNativeDoorClips = Boolean(doorOpenClip && doorCloseClip);
+  const usesNativeLeftDoorClips = Boolean(doorLeftOpenClip && doorLeftCloseClip);
+  const usesNativeRightDoorClips = Boolean(doorRightOpenClip && doorRightCloseClip);
   const usesNativeTrunkClips = Boolean(trunkOpenClip && trunkCloseClip);
   const usesNativeHoodClips = Boolean(hoodOpenClip && hoodCloseClip);
   const usesNativeFuelClips = Boolean(fuelOpenClip && fuelCloseClip);
@@ -5458,6 +5502,8 @@ export async function createPlayerVehicleInstance(
   let fuelCapCurrent = 0;
   const _fuelOriginW = new THREE.Vector3();
   const _fuelOutW = new THREE.Vector3();
+  const _fuelLeftW = new THREE.Vector3();
+  const _fuelRightW = new THREE.Vector3();
 
   return {
     spec,
@@ -5476,20 +5522,27 @@ export async function createPlayerVehicleInstance(
     setExhaustFx,
     setRenderOptions,
     setDoorsOpen: (open: boolean) => {
-      doorLeftTarget = open ? 1 : 0;
-      doorRightTarget = open ? 1 : 0;
+      const next = open ? 1 : 0;
+      doorLeftTarget = next;
+      doorRightTarget = next;
+      doorRearLeftTarget = next;
+      doorRearRightTarget = next;
       if (usesNativeDoorClips) {
         playOneShot(doorOpenClip, doorCloseClip, open);
       }
     },
     setDoorOpen: (side: 'left' | 'right', open: boolean) => {
+      // Strictly open ONLY the front door on the human's side — NEVER open all doors at once
       if (side === 'left') {
         doorLeftTarget = open ? 1 : 0;
+        if (usesNativeLeftDoorClips) {
+          playOneShot(doorLeftOpenClip, doorLeftCloseClip, open);
+        }
       } else {
         doorRightTarget = open ? 1 : 0;
-      }
-      if (usesNativeDoorClips) {
-        playOneShot(doorOpenClip, doorCloseClip, open);
+        if (usesNativeRightDoorClips) {
+          playOneShot(doorRightOpenClip, doorRightCloseClip, open);
+        }
       }
     },
     setHoodOpen: (open: boolean) => {
@@ -5517,13 +5570,30 @@ export async function createPlayerVehicleInstance(
       }
       fuelCapTarget = next;
     },
-    getFuelPortWorld: (outPos: THREE.Vector3, outNormal?: THREE.Vector3): boolean => {
+    getFuelPortWorld: (
+      outPos: THREE.Vector3,
+      outNormal?: THREE.Vector3,
+      towardWorld?: THREE.Vector3,
+    ): boolean => {
       if (!fuelPortTarget) return false;
       root.updateMatrixWorld(true);
-      fuelPortTarget.getWorldPosition(outPos);
+      let chosenSide: 'left' | 'right' = activeFuelSide;
+      if (towardWorld && fuelPortTargetRight) {
+        fuelPortTarget.getWorldPosition(_fuelLeftW);
+        fuelPortTargetRight.getWorldPosition(_fuelRightW);
+        chosenSide =
+          _fuelRightW.distanceToSquared(towardWorld) < _fuelLeftW.distanceToSquared(towardWorld)
+            ? 'right'
+            : 'left';
+        activeFuelSide = chosenSide;
+      }
+      const targetNode =
+        chosenSide === 'right' && fuelPortTargetRight ? fuelPortTargetRight : fuelPortTarget;
+      targetNode.getWorldPosition(outPos);
       if (outNormal) {
+        const outSign = chosenSide === 'right' ? 1 : -1;
         _fuelOriginW.set(0, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
-        _fuelOutW.set(-1, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
+        _fuelOutW.set(outSign, 0, 0).applyMatrix4(chassisGroup.matrixWorld);
         outNormal.copy(_fuelOutW).sub(_fuelOriginW).normalize();
       }
       return true;
@@ -5567,6 +5637,10 @@ export async function createPlayerVehicleInstance(
       }
     },
     isRhd: driverSeatSpec?.isRhd ?? false,
+    getBodyBoundsLocal: () =>
+      driverBoxMin && driverBoxMax
+        ? { min: driverBoxMin.clone(), max: driverBoxMax.clone() }
+        : null,
     getInteractionPointsLocal: () => {
       const sLoc = VEHICLE_WORLD_SCALE;
       const halfW = Math.max(0.95 * sLoc, trackWidth * 0.62);
@@ -5631,28 +5705,38 @@ export async function createPlayerVehicleInstance(
       const alpha = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
       doorLeftCurrent += (doorLeftTarget - doorLeftCurrent) * alpha;
       doorRightCurrent += (doorRightTarget - doorRightCurrent) * alpha;
+      doorRearLeftCurrent += (doorRearLeftTarget - doorRearLeftCurrent) * alpha;
+      doorRearRightCurrent += (doorRearRightTarget - doorRearRightCurrent) * alpha;
       hoodCurrent += (hoodTarget - hoodCurrent) * alpha;
       bootCurrent += (bootTarget - bootCurrent) * alpha;
       wingCurrent += (wingTarget - wingCurrent) * alpha;
       roofCurrent += (roofTarget - roofCurrent) * alpha;
       fuelCapCurrent += (fuelCapTarget - fuelCapCurrent) * alpha;
 
-      if (!usesNativeDoorClips) {
-        // Mathematically verified from bmw_m2_cs.glb: negative Y on front-left & positive Y on front-right swing both doors OUTWARD
-        if (doorLeftBone && doorLeftBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisY, -doorLeftCurrent * 1.02);
-          doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
-        }
-        if (doorRightBone && doorRightBaseQuat) {
-          _qDelta.setFromAxisAngle(_axisY, doorRightCurrent * 1.02);
-          doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
-        }
-        for (let i = 0; i < extraDoors.length; i++) {
-          const ed = extraDoors[i];
-          const cur = ed.sideHint < 0 ? doorLeftCurrent : doorRightCurrent;
-          _qDelta.setFromAxisAngle(ed.localAxis, cur * ed.angleRad);
-          ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
-        }
+      // Only skip procedural single-door swings when the vehicle has dedicated per-side native clips
+      if (!usesNativeLeftDoorClips && doorLeftBone && doorLeftBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisY, -doorLeftCurrent * 1.02);
+        doorLeftBone.quaternion.copy(doorLeftBaseQuat).multiply(_qDelta);
+      }
+      if (!usesNativeRightDoorClips && doorRightBone && doorRightBaseQuat) {
+        _qDelta.setFromAxisAngle(_axisY, doorRightCurrent * 1.02);
+        doorRightBone.quaternion.copy(doorRightBaseQuat).multiply(_qDelta);
+      }
+      for (let i = 0; i < extraDoors.length; i++) {
+        const ed = extraDoors[i];
+        const isLeft = ed.sideHint < 0;
+        if (isLeft && usesNativeLeftDoorClips && ed.isFront) continue;
+        if (!isLeft && usesNativeRightDoorClips && ed.isFront) continue;
+        // Single-door exit/entry swings ONLY the front door; rear doors follow setDoorsOpen (all-doors button)
+        const cur = isLeft
+          ? ed.isFront
+            ? doorLeftCurrent
+            : doorRearLeftCurrent
+          : ed.isFront
+            ? doorRightCurrent
+            : doorRearRightCurrent;
+        _qDelta.setFromAxisAngle(ed.localAxis, cur * ed.angleRad);
+        ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
       }
       if (!usesNativeHoodClips && hoodBone && hoodBaseQuat && hoodCurrent > 0.002) {
         _qDelta.setFromAxisAngle(hoodLocalAxis, hoodAngleSign * hoodCurrent * 0.78);
@@ -5672,11 +5756,16 @@ export async function createPlayerVehicleInstance(
         roofBone.scale.set(roofBaseScale.x, roofBaseScale.y * Math.max(0.001, s), roofBaseScale.z);
         roofBone.visible = roofCurrent < 0.96;
       }
+      const leftFlap = activeFuelSide === 'left' ? fuelCapCurrent : 0;
+      const rightFlap = activeFuelSide === 'right' ? fuelCapCurrent : 0;
       if (fuelDoorHinge) {
-        fuelDoorHinge.rotation.y = -fuelCapCurrent * 1.18;
+        fuelDoorHinge.rotation.y = -leftFlap * 1.18;
       } else if (!usesNativeFuelClips && nativeFuelDoorNode && nativeFuelBaseQuat) {
-        _qDelta.setFromAxisAngle(_axisY, -fuelCapCurrent * 1.15);
+        _qDelta.setFromAxisAngle(_axisY, -leftFlap * 1.15);
         nativeFuelDoorNode.quaternion.copy(nativeFuelBaseQuat).multiply(_qDelta);
+      }
+      if (fuelDoorHingeRight) {
+        fuelDoorHingeRight.rotation.y = rightFlap * 1.18;
       }
     },
     dispose: () => {

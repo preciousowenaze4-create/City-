@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   GAS_STATION_SITES,
   computeFuelDrainPerSec,
+  evaluateGasBayParking,
   findNearestGasStationSite,
 } from './gasStationSites';
 
@@ -64,4 +65,75 @@ test('computeFuelDrainPerSec scales with engine state, throttle, speed, boost, a
   assert.ok(idleIce > 0);
   assert.ok(idleEv > 0 && idleEv < idleIce);
   assert.ok(fullBoostIce > idleIce * 5);
+});
+
+test('evaluateGasBayParking only enables refueling when stopped, aligned, and inside the bay rectangle', () => {
+  // Island lane runs along +X (yaw = -PI/2 faces +X, yaw = +PI/2 faces -X)
+  const parkedFwd = evaluateGasBayParking({
+    carX: 10.4,
+    carZ: 20.3,
+    carYaw: -Math.PI * 0.5,
+    carSpeedKmh: 0,
+    bayX: 10,
+    bayZ: 20,
+    laneDirX: 1,
+    laneDirZ: 0,
+  });
+  assert.equal(parkedFwd.canRefuel, true);
+
+  const parkedRev = evaluateGasBayParking({
+    carX: 9.5,
+    carZ: 19.6,
+    carYaw: Math.PI * 0.5 + 0.15,
+    carSpeedKmh: 1.2,
+    bayX: 10,
+    bayZ: 20,
+    laneDirX: 1,
+    laneDirZ: 0,
+  });
+  assert.equal(parkedRev.canRefuel, true);
+
+  // Sideways car inside bay center must be rejected
+  const sideways = evaluateGasBayParking({
+    carX: 10,
+    carZ: 20,
+    carYaw: 0,
+    carSpeedKmh: 0,
+    bayX: 10,
+    bayZ: 20,
+    laneDirX: 1,
+    laneDirZ: 0,
+  });
+  assert.equal(sideways.insideRect, true);
+  assert.equal(sideways.aligned, false);
+  assert.equal(sideways.canRefuel, false);
+
+  // Car stopped too far from bay (previously accepted by 4.35m radius sphere!) must be rejected
+  const tooFar = evaluateGasBayParking({
+    carX: 10,
+    carZ: 23.4,
+    carYaw: -Math.PI * 0.5,
+    carSpeedKmh: 0,
+    bayX: 10,
+    bayZ: 20,
+    laneDirX: 1,
+    laneDirZ: 0,
+  });
+  assert.equal(tooFar.insideRect, false);
+  assert.equal(tooFar.canRefuel, false);
+  assert.equal(tooFar.nearBayHint, true);
+
+  // Moving car passing through bay must be rejected
+  const moving = evaluateGasBayParking({
+    carX: 10,
+    carZ: 20,
+    carYaw: -Math.PI * 0.5,
+    carSpeedKmh: 6.5,
+    bayX: 10,
+    bayZ: 20,
+    laneDirX: 1,
+    laneDirZ: 0,
+  });
+  assert.equal(moving.stopped, false);
+  assert.equal(moving.canRefuel, false);
 });

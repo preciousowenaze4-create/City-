@@ -35,7 +35,11 @@ import { SAVED_GARAGE_CONFIG } from './worldLayout';
 import { loadSavedModularConfig, subscribeModularConfig } from './modularCatalog';
 import { loadModularBaseBundle } from './modularCharacterLoader';
 import { mountModularCharacter, type ModularCharacterHandle } from './modularCharacterRig';
-import { resolveCarVsCarCollision, resolveCircleVsCarObb } from './knockableRoadProps';
+import {
+  computeCarObbFromBounds,
+  resolveCarVsCarCollision,
+  resolveCircleVsCarObb,
+} from './knockableRoadProps';
 import { resolveGarageCarCollision } from './garageDriverBrain';
 import { onlineMultiplayer } from './onlineMultiplayer';
 import {
@@ -188,7 +192,11 @@ export interface OpenWorldActorsHandle {
   orbitOnFootCamera: (dx: number, dy: number) => void;
   toggleHood: () => void;
   toggleBoot: () => void;
-  getFuelPortWorld: (outPos: THREE.Vector3, outNormal?: THREE.Vector3) => boolean;
+  getFuelPortWorld: (
+    outPos: THREE.Vector3,
+    outNormal?: THREE.Vector3,
+    towardWorld?: THREE.Vector3,
+  ) => boolean;
   setFuelCapOpen: (open: boolean) => void;
   setRefuelingActive: (active: boolean) => void;
   buyEmergencyFuel: () => number;
@@ -3634,15 +3642,15 @@ export async function createOpenWorldActors(options: {
     ensureFootPedLoaded();
     const pts = getDoorWorldPoints();
     const outsidePtDoor = seat === 'driver' ? pts.driverDoor : pts.passengerDoor;
-    const carHalfLen = clamp((activeWheelbase || 2.79) * 0.76, 1.95, 2.70);
-    const carHalfWid = clamp((activeTrackWidth || 1.52) * 0.58, 0.88, 1.12);
-    const [safeOutX, safeOutZ] = resolveCircleVsCarObb(outsidePtDoor.x, outsidePtDoor.z, 0.44, {
-      x: carState.x,
-      z: carState.z,
-      yaw: carState.yaw,
-      halfWidth: carHalfWid,
-      halfLength: carHalfLen,
-    });
+    const carObb = computeCarObbFromBounds(
+      carState.x,
+      carState.z,
+      carState.yaw,
+      activeVehicle?.getBodyBoundsLocal?.() ?? null,
+      activeWheelbase,
+      activeTrackWidth,
+    );
+    const [safeOutX, safeOutZ] = resolveCircleVsCarObb(outsidePtDoor.x, outsidePtDoor.z, 0.48, carObb);
     const insideX = THREE.MathUtils.lerp(carState.x, safeOutX, 0.72);
     const insideZ = THREE.MathUtils.lerp(carState.z, safeOutZ, 0.72);
     doorAnimSide = getDoorSide(seat);
@@ -3742,15 +3750,15 @@ export async function createOpenWorldActors(options: {
         const reachDist = isExiting ? 0.56 : 0.50;
         const targetX = liveHandle.x + sideNx * reachDist + rearX * 0.22;
         const targetZ = liveHandle.z + sideNz * reachDist + rearZ * 0.22;
-        const carHalfLen = clamp((activeWheelbase || 2.79) * 0.76, 1.95, 2.70);
-        const carHalfWid = clamp((activeTrackWidth || 1.52) * 0.58, 0.88, 1.12);
-        const [safeX, safeZ] = resolveCircleVsCarObb(targetX, targetZ, 0.34, {
-          x: carState.x,
-          z: carState.z,
-          yaw: carState.yaw,
-          halfWidth: carHalfWid,
-          halfLength: carHalfLen,
-        });
+        const reachObb = computeCarObbFromBounds(
+          carState.x,
+          carState.z,
+          carState.yaw,
+          activeVehicle?.getBodyBoundsLocal?.() ?? null,
+          activeWheelbase,
+          activeTrackWidth,
+        );
+        const [safeX, safeZ] = resolveCircleVsCarObb(targetX, targetZ, 0.42, reachObb);
         const blend = 1 - Math.exp(-10 * safeDt);
         footState.x = THREE.MathUtils.lerp(footState.x, safeX, blend);
         footState.z = THREE.MathUtils.lerp(footState.z, safeZ, blend);
@@ -3872,17 +3880,17 @@ export async function createOpenWorldActors(options: {
 
       const candX = footState.x + nx * footState.speed * safeDt;
       const candZ = footState.z + nz * footState.speed * safeDt;
-      const [worldRx, worldRz] = resolveCircleSafe(candX, candZ, 0.36, null, footState.y);
-      // Solid Human-vs-Car OBB collision so the player can NEVER walk/clip through the car body
-      const carHalfLen = clamp((activeWheelbase || 2.79) * 0.76, 1.95, 2.70);
-      const carHalfWid = clamp((activeTrackWidth || 1.52) * 0.58, 0.88, 1.12);
-      let [rx, rz] = resolveCircleVsCarObb(worldRx, worldRz, 0.36, {
-        x: carState.x,
-        z: carState.z,
-        yaw: carState.yaw,
-        halfWidth: carHalfWid,
-        halfLength: carHalfLen,
-      });
+      const [worldRx, worldRz] = resolveCircleSafe(candX, candZ, 0.46, null, footState.y);
+      // Solid Human-vs-Car OBB collision using measured bumper-to-bumper bounds so human NEVER clips into body/wing/bumpers
+      const ownCarObb = computeCarObbFromBounds(
+        carState.x,
+        carState.z,
+        carState.yaw,
+        activeVehicle?.getBodyBoundsLocal?.() ?? null,
+        activeWheelbase,
+        activeTrackWidth,
+      );
+      let [rx, rz] = resolveCircleVsCarObb(worldRx, worldRz, 0.46, ownCarObb);
       // Solid Human-vs-Remote-Car OBB collision so players cannot walk through friends' cars
       const footRemotes = onlineMultiplayer.getRemotePlayersMap();
       if (footRemotes.size > 0) {
@@ -3895,12 +3903,12 @@ export async function createOpenWorldActors(options: {
           if ((rx - cx) * (rx - cx) + (rz - cz) * (rz - cz) > 8 * 8) continue;
           if (Math.abs(footState.y - st.y) > 2.2) continue;
           const isDemon = rec.carId === 'dodge_challenger_srt_demon';
-          [rx, rz] = resolveCircleVsCarObb(rx, rz, 0.36, {
+          [rx, rz] = resolveCircleVsCarObb(rx, rz, 0.46, {
             x: cx,
             z: cz,
             yaw: st.yaw,
-            halfWidth: isDemon ? 1.04 : 0.98,
-            halfLength: isDemon ? 2.48 : 2.28,
+            halfWidth: isDemon ? 1.08 : 1.02,
+            halfLength: isDemon ? 2.58 : 2.38,
           });
         }
       }
@@ -4101,13 +4109,28 @@ export async function createOpenWorldActors(options: {
       carState.bootOpen = !carState.bootOpen;
       activeVehicle?.setBootOpen(carState.bootOpen);
     },
-    getFuelPortWorld: (outPos: THREE.Vector3, outNormal?: THREE.Vector3): boolean => {
+    getFuelPortWorld: (
+      outPos: THREE.Vector3,
+      outNormal?: THREE.Vector3,
+      towardWorld?: THREE.Vector3,
+    ): boolean => {
       if (activeVehicle?.getFuelPortWorld) {
-        return activeVehicle.getFuelPortWorld(outPos, outNormal);
+        return activeVehicle.getFuelPortWorld(outPos, outNormal, towardWorld);
       }
       const sinY = Math.sin(carState.yaw);
       const cosY = Math.cos(carState.yaw);
-      const lx = -0.92;
+      const pickRight = (() => {
+        if (!towardWorld) return false;
+        const lWx = carState.x - 0.92 * cosY + 1.45 * sinY;
+        const lWz = carState.z + 0.92 * sinY + 1.45 * cosY;
+        const rWx = carState.x + 0.92 * cosY + 1.45 * sinY;
+        const rWz = carState.z - 0.92 * sinY + 1.45 * cosY;
+        return (
+          (rWx - towardWorld.x) ** 2 + (rWz - towardWorld.z) ** 2 <
+          (lWx - towardWorld.x) ** 2 + (lWz - towardWorld.z) ** 2
+        );
+      })();
+      const lx = pickRight ? 0.92 : -0.92;
       const lz = 1.45;
       outPos.set(
         carState.x + lx * cosY + lz * sinY,
@@ -4115,7 +4138,8 @@ export async function createOpenWorldActors(options: {
         carState.z - lx * sinY + lz * cosY,
       );
       if (outNormal) {
-        outNormal.set(-cosY, 0, sinY).normalize();
+        const s = pickRight ? 1 : -1;
+        outNormal.set(s * cosY, 0, -s * sinY).normalize();
       }
       return true;
     },

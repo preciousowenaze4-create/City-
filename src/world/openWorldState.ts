@@ -135,6 +135,12 @@ export interface OpenWorldStateHandle {
     fuelPortWorld: THREE.Vector3 | null,
     fuelPortNormal: THREE.Vector3 | null,
     isRefueling: boolean,
+    carYaw?: number,
+    resolveFuelPortToward?: (
+      pumpWorld: THREE.Vector3,
+      outPos: THREE.Vector3,
+      outNormal: THREE.Vector3,
+    ) => boolean,
   ) => GasStationFrameResult;
   groundAt: (x: number, z: number, hintY?: number) => number;
   surfaceAt: (x: number, z: number, hintY?: number) => GroundSurface;
@@ -331,6 +337,12 @@ export async function createOpenWorldState(options: {
       fuelPortWorld: THREE.Vector3 | null,
       fuelPortNormal: THREE.Vector3 | null,
       isRefueling: boolean,
+      carYaw?: number,
+      resolveFuelPortToward?: (
+        pumpWorld: THREE.Vector3,
+        outPos: THREE.Vector3,
+        outNormal: THREE.Vector3,
+      ) => boolean,
     ): GasStationFrameResult => {
       if (allWorld.updateGasStations) {
         return allWorld.updateGasStations(
@@ -341,6 +353,8 @@ export async function createOpenWorldState(options: {
           fuelPortWorld,
           fuelPortNormal,
           isRefueling,
+          carYaw,
+          resolveFuelPortToward,
         );
       }
       const nearest = findNearestGasStationSite(carX, carZ);
@@ -348,6 +362,7 @@ export async function createOpenWorldState(options: {
         nearestStationName: nearest.site.shortLabel,
         nearestStationDistM: Math.round(nearest.distanceM),
         nearBay: null,
+        parkHint: null,
       };
     },
     groundAt,

@@ -127,3 +127,76 @@ export function computeFuelDrainPerSec(params: {
   const boostDrain = params.boost && throttle > 0.2 ? 0.24 : 0;
   return idleDrain + loadDrain + cruiseDrain + boostDrain;
 }
+
+export const GAS_BAY_HALF_LENGTH_M = 2.65;
+export const GAS_BAY_HALF_WIDTH_M = 1.65;
+export const GAS_BAY_MAX_HEADING_ERR_DEG = 32;
+export const GAS_BAY_MAX_PARK_SPEED_KMH = 2.8;
+
+export interface GasBayParkingCheck {
+  insideRect: boolean;
+  aligned: boolean;
+  stopped: boolean;
+  canRefuel: boolean;
+  nearBayHint: boolean;
+  distM: number;
+  localAlong: number;
+  localAcross: number;
+}
+
+/**
+ * Checks whether a car is cleanly parked inside a gas pump bay rectangle,
+ * oriented parallel to the pump lane (either direction), and stopped.
+ */
+export function evaluateGasBayParking(params: {
+  carX: number;
+  carZ: number;
+  carYaw: number;
+  carSpeedKmh: number;
+  bayX: number;
+  bayZ: number;
+  laneDirX: number;
+  laneDirZ: number;
+  halfLength?: number;
+  halfWidth?: number;
+  maxHeadingErrDeg?: number;
+  maxSpeedKmh?: number;
+}): GasBayParkingCheck {
+  const laneLen = Math.hypot(params.laneDirX, params.laneDirZ) || 1;
+  const lx = params.laneDirX / laneLen;
+  const lz = params.laneDirZ / laneLen;
+  // Perpendicular across-bay axis (pointing toward/away from pump island)
+  const ax = -lz;
+  const az = lx;
+
+  const dx = params.carX - params.bayX;
+  const dz = params.carZ - params.bayZ;
+  const localAlong = dx * lx + dz * lz;
+  const localAcross = dx * ax + dz * az;
+  const distM = Math.hypot(dx, dz);
+
+  const halfL = params.halfLength ?? GAS_BAY_HALF_LENGTH_M;
+  const halfW = params.halfWidth ?? GAS_BAY_HALF_WIDTH_M;
+  const insideRect = Math.abs(localAlong) <= halfL && Math.abs(localAcross) <= halfW;
+
+  // Car forward vector matches world convention (-sin(yaw), -cos(yaw))
+  const fwdX = -Math.sin(params.carYaw);
+  const fwdZ = -Math.cos(params.carYaw);
+  const minDot = Math.cos(((params.maxHeadingErrDeg ?? GAS_BAY_MAX_HEADING_ERR_DEG) * Math.PI) / 180);
+  const aligned = Math.abs(fwdX * lx + fwdZ * lz) >= minDot;
+
+  const stopped = Math.abs(params.carSpeedKmh) <= (params.maxSpeedKmh ?? GAS_BAY_MAX_PARK_SPEED_KMH);
+  const nearBayHint = Math.abs(localAlong) <= halfL + 3.2 && Math.abs(localAcross) <= halfW + 2.6;
+
+  return {
+    insideRect,
+    aligned,
+    stopped,
+    canRefuel: insideRect && aligned && stopped,
+    nearBayHint,
+    distM,
+    localAlong,
+    localAcross,
+  };
+}
+

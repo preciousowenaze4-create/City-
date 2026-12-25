@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeCarObbFromBounds,
   computeDoorHandleLocalPoint,
   generatePropsAlongRoadPolylines,
   resolveCarVsCarCollision,
@@ -36,6 +37,24 @@ test('resolveCircleVsCarObb pushes pedestrian cleanly outside car hood, doors, a
   const [rx, rz] = resolveCircleVsCarObb(-1.9, 0.2, 0.36, rotCar);
   assert.ok(rx <= -2.2, `Expected rotated car front bumper pushout along -X, got rx=${rx}`);
   assert.ok(Math.abs(rz - 0.2) < 0.05);
+});
+
+test('computeCarObbFromBounds tracks asymmetric rear bumper/spoiler overhang so human never clips trunk', () => {
+  // Asymmetric sedan/Civic-style measured bounds: front bumper at -2.15, rear bumper+wing at +2.55
+  const obb = computeCarObbFromBounds(
+    0,
+    0,
+    0,
+    { min: { x: -0.96, z: -2.15 }, max: { x: 0.96, z: 2.55 } },
+    2.70,
+    1.52,
+  );
+  // Center shifts rearward (+Z = -fwd) by +0.20m
+  assert.ok(Math.abs((obb.centerFwdOffset ?? 0) - -0.2) < 1e-4);
+  assert.ok(obb.halfLength >= 2.42);
+  // Human walking toward rear wing at z=+2.3 must be pushed cleanly outside +2.55 + 0.08 + 0.46 = +3.09
+  const [, rz] = resolveCircleVsCarObb(0, 2.3, 0.46, obb);
+  assert.ok(rz >= 3.05, `Expected human pushed outside rear bumper/wing, got rz=${rz}`);
 });
 
 test('computeDoorHandleLocalPoint swings handle outward and forward as door opens', () => {

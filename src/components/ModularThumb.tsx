@@ -32,12 +32,12 @@ export const ModularGarmentThumb: React.FC<{ item: ModularGarmentOption }> = ({ 
     );
   }
   if (uri) {
-    return <img src={uri} alt={item.shortLabel} className="w-full h-full object-contain p-1 drop-shadow" />;
+    return <img src={uri} alt={item.shortLabel} className="w-full h-full object-contain p-1" />;
   }
-  const stroke = 'rgba(255,255,255,0.28)';
+  const stroke = 'rgba(255,255,255,0.42)';
   return (
-    <div className="w-full h-full flex items-center justify-center">
-      <svg viewBox="0 0 64 64" className="w-11 h-11 opacity-90 drop-shadow">
+    <div className="w-full h-full flex items-center justify-center bg-[#1c1a17]">
+      <svg viewBox="0 0 64 64" className="w-11 h-11">
         {item.category === 'shoes' ? (
           <path
             d={item.ccId === 'boots'
@@ -106,12 +106,12 @@ export const ModularAccessoryThumb: React.FC<{ item: ModularAccessoryOption }> =
     );
   }
   if (uri) {
-    return <img src={uri} alt={item.shortLabel} className="w-full h-full object-contain p-1 drop-shadow" />;
+    return <img src={uri} alt={item.shortLabel} className="w-full h-full object-contain p-1" />;
   }
-  const stroke = 'rgba(255,255,255,0.32)';
+  const stroke = 'rgba(255,255,255,0.42)';
   return (
-    <div className="w-full h-full flex items-center justify-center">
-      <svg viewBox="0 0 64 64" className="w-10 h-10 opacity-90 drop-shadow">
+    <div className="w-full h-full flex items-center justify-center bg-[#1c1a17]">
+      <svg viewBox="0 0 64 64" className="w-10 h-10">
         {item.category === 'hats' ? (
           <path
             d={item.style === 'full_helmet' || item.style === 'flight_helmet'
@@ -168,11 +168,11 @@ export const ModularHairThumb: React.FC<{ hair: ModularHairPreset; color: string
     );
   }
   if (uri) {
-    return <img src={uri} alt={hair.label} className="w-full h-full object-contain p-1 drop-shadow" />;
+    return <img src={uri} alt={hair.label} className="w-full h-full object-contain p-1" />;
   }
   return (
-    <div className="w-full h-full flex items-center justify-center">
-      <div className="w-9 h-9 rounded-full border border-white/20" style={{ background: color }} />
+    <div className="w-full h-full flex items-center justify-center bg-[#1c1a17]">
+      <div className="w-9 h-9 rounded-full border border-white/30" style={{ background: color }} />
     </div>
   );
 };

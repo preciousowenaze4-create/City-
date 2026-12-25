@@ -267,9 +267,15 @@ export function mountCharacterRoomScene(
   container: HTMLElement,
   options: CharacterRoomOptions,
 ): CharacterRoomHandle {
-  const isSoftwareGl = detectSoftwareGl();
+  const isIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   const isMobile =
-    typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    isIOS ||
+    (typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent));
+  // Never spawn an extra throwaway WebGL2 probe context on mobile/iOS Safari
+  const isSoftwareGl = isMobile ? false : detectSoftwareGl();
   const useShadows = !isSoftwareGl && !isMobile;
 
   const renderer = new THREE.WebGLRenderer({
@@ -278,7 +284,7 @@ export function mountCharacterRoomScene(
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.94;
+  renderer.toneMappingExposure = 0.96;
   renderer.shadowMap.enabled = useShadows;
   if (useShadows) {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -292,11 +298,16 @@ export function mountCharacterRoomScene(
   scene.fog = null;
   scene.background = new THREE.Color('#19130f');
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new RoomEnvironment();
-  const envTarget = pmrem.fromScene(envScene, 0.04);
-  envScene.dispose();
-  scene.environment = envTarget.texture;
+  // Skip heavy RoomEnvironment + PMREMGenerator allocation on mobile/iOS to prevent Safari jetsam black screen
+  let pmrem: THREE.PMREMGenerator | null = null;
+  let envTarget: THREE.WebGLRenderTarget | null = null;
+  if (!isMobile) {
+    pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new RoomEnvironment();
+    envTarget = pmrem.fromScene(envScene, 0.04);
+    envScene.dispose();
+    scene.environment = envTarget.texture;
+  }
 
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 40);
 
@@ -430,11 +441,11 @@ export function mountCharacterRoomScene(
   elevatorDoor.rotation.y = -Math.PI * 0.32;
   scene.add(elevatorDoor);
 
-  // Warm balanced studio lighting
-  const hemiLight = new THREE.HemisphereLight('#fff2e2', '#4a3426', isMobile ? 1.05 : 0.92);
+  // Warm balanced studio lighting (brighter fill on mobile since PMREM env map is skipped to save iOS VRAM)
+  const hemiLight = new THREE.HemisphereLight('#fff5e8', '#6b4c38', isMobile ? 1.55 : 0.92);
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight('#fff5e6', isMobile ? 1.75 : 1.62);
+  const keyLight = new THREE.DirectionalLight('#fff5e6', isMobile ? 2.1 : 1.62);
   keyLight.position.set(1.8, 3.4, 3.3);
   if (useShadows) {
     keyLight.castShadow = true;
@@ -597,13 +608,38 @@ export function mountCharacterRoomScene(
     if (disposed) return;
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.75);
+    const dpr = isSoftwareGl
+      ? 1
+      : isIOS
+        ? Math.min(window.devicePixelRatio || 1, 1.0)
+        : Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.75);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.fov = width / height < 1.1 ? 44 : 38;
     camera.updateProjectionMatrix();
   };
+
+  let contextLost = false;
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    contextLost = true;
+    lastError = 'Graphics paused by device — tap Retry';
+    isLoading = false;
+    emitStatus();
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    lastError = null;
+    resize();
+    if (!heroHandle) {
+      void bootModularCharacter();
+    } else {
+      emitStatus();
+    }
+  };
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
   const clock = new THREE.Clock();
   resize();
@@ -613,7 +649,7 @@ export function mountCharacterRoomScene(
   camera.position.copy(camPosCurrent);
   camera.lookAt(camLookCurrent);
 
-  if (!isSoftwareGl) renderer.compile(scene, camera);
+  if (!isSoftwareGl && !isMobile) renderer.compile(scene, camera);
   void bootModularCharacter();
 
   const onWindowResize = () => resize();
@@ -660,9 +696,12 @@ export function mountCharacterRoomScene(
       sitStool.visible = heroHandle.isSeatVisible();
     }
 
-    renderer.render(scene, camera);
+    if (!contextLost) {
+      renderer.render(scene, camera);
+    }
 
-    if (dimmedTarget) scheduleNext(160);
+    if (contextLost) scheduleNext(250);
+    else if (dimmedTarget) scheduleNext(160);
     else if (isMobile) scheduleNext(28);
     else scheduleNext();
   };
@@ -703,6 +742,8 @@ export function mountCharacterRoomScene(
       disposed = true;
       setModularThumbsPaused(false);
       window.removeEventListener('resize', onWindowResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
       if (frameId !== null) {
         if (isTimeout) window.clearTimeout(frameId);
         else window.cancelAnimationFrame(frameId);
@@ -718,8 +759,8 @@ export function mountCharacterRoomScene(
       }
       disposables.length = 0;
       scene.environment = null;
-      envTarget.dispose();
-      pmrem.dispose();
+      envTarget?.dispose();
+      pmrem?.dispose();
       renderer.dispose();
       try {
         renderer.forceContextLoss?.();

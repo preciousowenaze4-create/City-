@@ -24,6 +24,8 @@ export interface CityHighwayPortalSpec {
   isSeamlessSameWorld?: boolean;
   /** Minimum arrival speed (m/s) when emerging onto incoming highway */
   minArrivalSpeedMs?: number;
+  /** Skip extra asphalt slab when gantry sits directly above an existing connector road */
+  skipRoadSlab?: boolean;
 }
 
 /**
@@ -193,6 +195,82 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destZ: -710,
     destYaw: Math.PI,
     isSeamlessSameWorld: true,
+  },
+  // 10. Midtown Park Ave S -> RISE Circuit Expressway
+  {
+    id: 'nyc_park_to_rise_circuit',
+    fromCityId: 'nyc',
+    toCityId: 'nyc',
+    toLabel: 'RISE Circuit',
+    routeBadge: 'GP SOUTH',
+    signX: 588.9,
+    signZ: 742,
+    dirX: 0,
+    dirZ: 1,
+    halfWidth: 65,
+    triggerOffset: 50,
+    destX: 169.1,
+    destZ: 1620.0,
+    destYaw: 1.348,
+    isSeamlessSameWorld: true,
+    skipRoadSlab: true,
+  },
+  // 11. Midtown 5th Ave S -> RISE Circuit Expressway
+  {
+    id: 'nyc_fifth_to_rise_circuit',
+    fromCityId: 'nyc',
+    toCityId: 'nyc',
+    toLabel: 'RISE Circuit',
+    routeBadge: 'GP LINK',
+    signX: 245.2,
+    signZ: 742,
+    dirX: 0,
+    dirZ: 1,
+    halfWidth: 65,
+    triggerOffset: 50,
+    destX: 169.1,
+    destZ: 1620.0,
+    destYaw: 1.348,
+    isSeamlessSameWorld: true,
+    skipRoadSlab: true,
+  },
+  // 12. Metropolis SE -> RISE Circuit Expressway
+  {
+    id: 'metropolis_to_rise_circuit',
+    fromCityId: 'metropolis',
+    toCityId: 'nyc',
+    toLabel: 'RISE Circuit',
+    routeBadge: 'GP SOUTH',
+    signX: 732,
+    signZ: 575,
+    dirX: -0.25,
+    dirZ: 0.968,
+    halfWidth: 75,
+    triggerOffset: 55,
+    destX: 169.1,
+    destZ: 1620.0,
+    destYaw: 1.348,
+    isSeamlessSameWorld: true,
+    skipRoadSlab: true,
+  },
+  // 13. Ocean Drive S -> RISE Circuit West Bypass
+  {
+    id: 'ocean_drive_to_rise_circuit',
+    fromCityId: 'ocean-drive',
+    toCityId: 'nyc',
+    toLabel: 'RISE Circuit',
+    routeBadge: 'GP EAST',
+    signX: -1690,
+    signZ: 968,
+    dirX: 0.25,
+    dirZ: 0.968,
+    halfWidth: 65,
+    triggerOffset: 50,
+    destX: 169.1,
+    destZ: 1620.0,
+    destYaw: 1.348,
+    isSeamlessSameWorld: true,
+    skipRoadSlab: true,
   },
 ];
 
@@ -392,8 +470,8 @@ export function buildHighwayPortalGantries(cityId: CityId | 'all'): HighwayGantr
     unit.position.set(portal.signX, 0, portal.signZ);
     unit.rotation.y = Math.atan2(-portal.dirX, -portal.dirZ);
 
-    // Ocean Drive already has a continuous 2500m cambered avenue + curbs; omit extra slab there
-    if (portal.fromCityId !== 'ocean-drive') {
+    // Ocean Drive & connector-mounted signs already have paved roads underneath
+    if (portal.fromCityId !== 'ocean-drive' && !portal.skipRoadSlab) {
       const roadMesh = new THREE.Mesh(roadGeo, asphaltMat);
       roadMesh.position.set(0, 0.06, -55);
       unit.add(roadMesh);

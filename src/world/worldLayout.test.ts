@@ -324,15 +324,16 @@ test('DistrictSurfaceSampler and DistrictWallSampler route giant full-plot primi
   giantWall.dispose();
 });
 
-test('SPAWN_LOCATIONS exposes exactly 5 playable cities without garage', async () => {
+test('SPAWN_LOCATIONS exposes 5 playable cities plus RISE Circuit (6 total) without garage', async () => {
   const { SPAWN_LOCATIONS } = await import('./spawnCatalog');
-  assert.equal(SPAWN_LOCATIONS.length, 5);
+  assert.equal(SPAWN_LOCATIONS.length, 6);
   const expectedIds = [
     'nyc',
     'metropolis',
     'ocean-drive',
     'miami',
     'portofino',
+    'rise-circuit',
   ];
   const ids = SPAWN_LOCATIONS.map((s) => s.id);
   assert.deepEqual(ids, expectedIds);
@@ -397,9 +398,9 @@ test('splitGeometryIntoSpatialChunks splits wide city geometry and isChunkVisibl
   assert.equal(isChunkVisibleFromCamera(1100, 0, 260, 0, 0, 500, true), true);
 });
 
-test('WORLD_VANTAGES aligns all 5 city buttons with SPAWN_LOCATIONS and excludes garage', async () => {
+test('WORLD_VANTAGES aligns all 6 playable spawn buttons (5 cities + RISE Circuit) and excludes garage', async () => {
   const { SPAWN_LOCATIONS, WORLD_VANTAGES } = await import('./spawnCatalog');
-  assert.equal(WORLD_VANTAGES.length, 5);
+  assert.equal(WORLD_VANTAGES.length, 6);
   assert.deepEqual(
     WORLD_VANTAGES.map((v) => v.id),
     SPAWN_LOCATIONS.map((s) => s.id),

@@ -18,6 +18,7 @@ export const WORLD_VANTAGES: readonly WorldVantageEntry[] = [
   { id: 'ocean-drive', cityId: 'ocean-drive', label: 'Ocean Drive', x: -1698, z: 24, yaw: 0 },
   { id: 'miami', cityId: 'miami', label: 'Miami Beach', x: 666.6, z: -2557.8, yaw: 2.948 },
   { id: 'portofino', cityId: 'miami', label: 'Portofino Tower', x: 174.8, z: -1249.1, yaw: -1.795 },
+  { id: 'rise-circuit', cityId: 'nyc', label: 'RISE Circuit', x: 169.1, z: 1620.0, yaw: 1.348 },
 ];
 
 export type GameModeId = 'levels' | 'single' | 'online';
@@ -253,6 +254,31 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
       fov: 56,
     },
   },
+  {
+    id: 'rise-circuit',
+    title: 'RISE Circuit',
+    shortTitle: 'RISE GP',
+    subtitle: '5.89 km Grand Prix Racing Track',
+    category: 'both',
+    previewImage: '/assets/previews/spawn_rise-circuit.jpg',
+    destination: {
+      kind: 'coords',
+      x: 169.1,
+      z: 1620.0,
+      yaw: 1.348,
+      areaLabel: 'RISE GP Circuit',
+      cityId: 'nyc',
+    },
+    previewCam: {
+      x: 166,
+      y: 12.5,
+      z: 1619.5,
+      tx: 98,
+      ty: 9.2,
+      tz: 1604,
+      fov: 58,
+    },
+  },
 ];
 
 const byId = new Map<string, SpawnLocationSpec>(SPAWN_LOCATIONS.map((s) => [s.id, s]));
@@ -285,6 +311,7 @@ export const LEVEL_CHALLENGES: readonly LevelChallengeSpec[] = [
   makeLevel(3, 'lv_ocean', 'Deco Strip', 'Cruise past the Ocean Drive hotels', 'ocean-drive'),
   makeLevel(4, 'lv_miami', 'Collins Avenue', 'Line up on South Beach palm lane', 'miami'),
   makeLevel(5, 'lv_portofino', 'South Pointe', 'Reach the waterfront high-rises', 'portofino'),
+  makeLevel(6, 'lv_rise_gp', 'RISE GP Lap', 'Attack the 5.89 km Grand Prix circuit', 'rise-circuit'),
 ];
 
 const COMPLETED_LEVELS_KEY = 'garage_drive_completed_levels_v1';

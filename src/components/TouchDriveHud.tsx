@@ -2583,13 +2583,14 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             {/* Compact CPM Fuel Pump Icon Button Beside Speedometer */}
             {(() => {
               const fuelPct = Math.round(Math.max(0, Math.min(100, stats.fuelLevel)));
-              const canBayRefuel = stats.nearGasBay && (stats.speedKmh <= 8 || stats.isRefueling);
-              const canCanisterRefuel = !stats.nearGasBay && stats.fuelLevel <= 20 && stats.speedKmh <= 8;
+              const canBayRefuel = stats.nearGasBay && (stats.speedKmh <= 3 || stats.isRefueling);
+              const canCanisterRefuel = !stats.nearGasBay && !stats.gasParkHint && stats.fuelLevel <= 20 && stats.speedKmh <= 8;
               const isLowFuel = fuelPct <= 18;
               const showFuelStrip =
                 Boolean(stats.fuelNotice) ||
                 stats.isRefueling ||
                 canBayRefuel ||
+                Boolean(stats.gasParkHint) ||
                 fuelCardOpen;
 
               return (
@@ -2607,8 +2608,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                         <div className="text-amber-200">{stats.fuelNotice}</div>
                       ) : canBayRefuel ? (
                         <div className="text-emerald-300">
-                          {stats.nearGasStationName ?? 'Gas Bay'} · Tap to Pump
+                          {stats.nearGasStationName ?? 'Gas Bay'} · Tap to Buy Fuel
                         </div>
+                      ) : stats.gasParkHint ? (
+                        <div className="text-amber-300">{stats.gasParkHint}</div>
                       ) : (
                         <div className="flex flex-col gap-0.5">
                           <span className="text-slate-200">

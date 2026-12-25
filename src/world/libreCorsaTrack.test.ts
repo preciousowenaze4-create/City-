@@ -17,9 +17,11 @@ const trackDataPath = path.resolve(process.cwd(), 'public/tracks/rwanda_official
 const rawTrack = JSON.parse(fs.readFileSync(trackDataPath, 'utf8')) as RawLibreCorsaTrackData;
 const trackIndex = buildLibreCorsaTrackIndex(rawTrack);
 
-test('LibreCorsa track integrates without adding a 6th city or extra custom district tab', () => {
-  assert.equal(SPAWN_LOCATIONS.length, 5);
-  assert.equal(WORLD_VANTAGES.length, 5);
+test('LibreCorsa track registers as the 6th playable spawn point without adding an extra custom district tab', () => {
+  assert.equal(SPAWN_LOCATIONS.length, 6);
+  assert.equal(WORLD_VANTAGES.length, 6);
+  assert.equal(SPAWN_LOCATIONS[5].id, 'rise-circuit');
+  assert.equal(WORLD_VANTAGES[5].id, 'rise-circuit');
   assert.equal(CUSTOM_DISTRICTS.length, 2);
 });
 
@@ -50,6 +52,17 @@ test('curved connector roads touch Midtown NYC and Metropolis cleanly and join s
   const metroStart = trackIndex.metropolisSpur[0];
   assert.ok(Math.abs(metroStart.x - 744) < 0.2);
   assert.ok(Math.abs(metroStart.z - 520) < 0.2);
+
+  // Start of Ocean Drive spur meets Ocean Drive South and merges cleanly onto 5th Ave spur without overlapping track
+  const odStart = trackIndex.oceanDriveSpur[0];
+  const odEnd = trackIndex.oceanDriveSpur[trackIndex.oceanDriveSpur.length - 1];
+  assert.ok(Math.abs(odStart.x - -1698) < 0.5);
+  assert.ok(Math.abs(odStart.z - 960) < 0.5);
+  assert.ok(Math.abs(odEnd.x - 282) < 0.5);
+  assert.ok(Math.abs(odEnd.z - 945) < 0.5);
+  for (const p of trackIndex.oceanDriveSpur) {
+    assert.ok(p.z < 1030, `Ocean Drive spur dips too close to circuit north edge: z=${p.z}`);
+  }
 
   // Mid-expressway is drivable asphalt at ground height
   const midPt = trackIndex.mainConnector[Math.floor(trackIndex.mainConnector.length * 0.45)];
