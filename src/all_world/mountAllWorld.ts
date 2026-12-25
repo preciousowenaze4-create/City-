@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TextureSets } from '@vibe/engine/render';
 import { MapWorld } from '@vibe/engine/world';
 import { prepareMiamiData } from './samples/miami-drive/world.js';
@@ -1489,6 +1490,13 @@ export async function mountAllWorld(options: {
     shore: {
       dressing: desk,
     },
+    chunk: desk
+      ? undefined
+      : {
+          buildings: 640,
+          structures: 900,
+          ground: 1200,
+        },
     props: {
       parkedCars: false,
       castShadow: desk,
@@ -1566,7 +1574,7 @@ export async function mountAllWorld(options: {
   causewayRampMesh.receiveShadow = !isSoftwareGl;
   worldContainer.add(causewayRampMesh);
 
-  // Add thin zero-draw-call-overhead merged asphalt road ribbons & center stripes for all connecting highways
+  // Add merged asphalt road ribbons & center/edge stripes for all connecting highways (3 draw calls total instead of 108)
   const bridgeGroup = new THREE.Group();
   bridgeGroup.name = 'UnifiedHighwayBridges';
   const bridgeDisposables: Array<{ dispose: () => void }> = [];
@@ -1581,6 +1589,14 @@ export async function mountAllWorld(options: {
   const bridgeEdgeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
   const bridgeCenterMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
   bridgeDisposables.push(bridgeRoadMat, bridgeEdgeMat, bridgeCenterMat);
+  const deckParts: THREE.BufferGeometry[] = [];
+  const centerParts: THREE.BufferGeometry[] = [];
+  const edgeParts: THREE.BufferGeometry[] = [];
+  const _bMat = new THREE.Matrix4();
+  const _bQuat = new THREE.Quaternion();
+  const _bScale = new THREE.Vector3(1, 1, 1);
+  const _bPos = new THREE.Vector3();
+  const _bUp = new THREE.Vector3(0, 1, 0);
   for (const seg of DISTRICT_CONNECTING_ROADS) {
     const halfW = seg.lanes >= 4 ? 10.5 : 7.0;
     for (let i = 0; i < seg.points.length - 1; i++) {
@@ -1591,32 +1607,56 @@ export async function mountAllWorld(options: {
       const mx = (ax + bx) * 0.5;
       const mz = (az + bz) * 0.5;
       const ang = Math.atan2(bx - ax, bz - az);
+      _bQuat.setFromAxisAngle(_bUp, ang);
+
       const deckGeo = new THREE.PlaneGeometry(halfW * 2, len + 2);
       deckGeo.rotateX(-Math.PI / 2);
-      const deck = new THREE.Mesh(deckGeo, bridgeRoadMat);
-      deck.position.set(mx, 0.09, mz);
-      deck.rotation.y = ang;
-      deck.receiveShadow = !isSoftwareGl;
-      bridgeGroup.add(deck);
-      bridgeDisposables.push(deckGeo);
+      _bMat.compose(_bPos.set(mx, 0.09, mz), _bQuat, _bScale);
+      deckGeo.applyMatrix4(_bMat);
+      deckParts.push(deckGeo);
 
-      const stripeGeo = new THREE.PlaneGeometry(0.45, Math.max(2, len - 2));
-      stripeGeo.rotateX(-Math.PI / 2);
-      const centerLine = new THREE.Mesh(stripeGeo, bridgeCenterMat);
-      centerLine.position.set(mx, 0.115, mz);
-      centerLine.rotation.y = ang;
-      bridgeGroup.add(centerLine);
-      bridgeDisposables.push(stripeGeo);
+      const stripeLen = Math.max(2, len - 2);
+      const centerGeo = new THREE.PlaneGeometry(0.45, stripeLen);
+      centerGeo.rotateX(-Math.PI / 2);
+      _bMat.compose(_bPos.set(mx, 0.115, mz), _bQuat, _bScale);
+      centerGeo.applyMatrix4(_bMat);
+      centerParts.push(centerGeo);
 
       const edgeOffX = Math.cos(ang) * (halfW - 0.6);
       const edgeOffZ = -Math.sin(ang) * (halfW - 0.6);
       for (const s of [-1, 1]) {
-        const edgeLine = new THREE.Mesh(stripeGeo, bridgeEdgeMat);
-        edgeLine.position.set(mx + edgeOffX * s, 0.115, mz + edgeOffZ * s);
-        edgeLine.rotation.y = ang;
-        bridgeGroup.add(edgeLine);
+        const edgeGeo = new THREE.PlaneGeometry(0.45, stripeLen);
+        edgeGeo.rotateX(-Math.PI / 2);
+        _bMat.compose(_bPos.set(mx + edgeOffX * s, 0.115, mz + edgeOffZ * s), _bQuat, _bScale);
+        edgeGeo.applyMatrix4(_bMat);
+        edgeParts.push(edgeGeo);
       }
     }
+  }
+  const mergedDeck = deckParts.length ? mergeGeometries(deckParts, false) : null;
+  for (const g of deckParts) g.dispose();
+  if (mergedDeck) {
+    const deckMesh = new THREE.Mesh(mergedDeck, bridgeRoadMat);
+    deckMesh.name = 'UnifiedHighwayDeck';
+    deckMesh.receiveShadow = !isSoftwareGl;
+    bridgeGroup.add(deckMesh);
+    bridgeDisposables.push(mergedDeck);
+  }
+  const mergedCenter = centerParts.length ? mergeGeometries(centerParts, false) : null;
+  for (const g of centerParts) g.dispose();
+  if (mergedCenter) {
+    const centerMesh = new THREE.Mesh(mergedCenter, bridgeCenterMat);
+    centerMesh.name = 'UnifiedHighwayCenterStripes';
+    bridgeGroup.add(centerMesh);
+    bridgeDisposables.push(mergedCenter);
+  }
+  const mergedEdge = edgeParts.length ? mergeGeometries(edgeParts, false) : null;
+  for (const g of edgeParts) g.dispose();
+  if (mergedEdge) {
+    const edgeMesh = new THREE.Mesh(mergedEdge, bridgeEdgeMat);
+    edgeMesh.name = 'UnifiedHighwayEdgeStripes';
+    bridgeGroup.add(edgeMesh);
+    bridgeDisposables.push(mergedEdge);
   }
   worldContainer.add(bridgeGroup);
 

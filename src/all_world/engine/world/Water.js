@@ -773,10 +773,23 @@ if ( wHorizon > 0.0 ) {
  * segment count doubles), radial steps ~6.5 % / 3.3 % of the radius to 420 m, then 20 % to 30 km. No micro
  * triangles at the centre, roughly uniform screen-space density near the camera. ~19k vertices.
  */
-function makeDiskGeometry() {
-  const zones = [{ r1: 10, n: 48, k: 0.065, min: 0.45 }, { r1: 80, n: 96, k: 0.065, min: 0 }, { r1: 420, n: 192, k: 0.033, min: 0 }, { r1: 30000, n: 192, k: 0.2, min: 0 }];
+function makeDiskGeometry(lite = false) {
+  const zones = lite
+    ? [
+        { r1: 20, n: 24, k: 0.16, min: 1.5 },
+        { r1: 120, n: 48, k: 0.18, min: 0 },
+        { r1: 500, n: 64, k: 0.2, min: 0 },
+        { r1: 30000, n: 64, k: 0.35, min: 0 },
+      ]
+    : [
+        { r1: 10, n: 48, k: 0.065, min: 0.45 },
+        { r1: 80, n: 96, k: 0.065, min: 0 },
+        { r1: 420, n: 192, k: 0.033, min: 0 },
+        { r1: 30000, n: 192, k: 0.2, min: 0 },
+      ];
+  const outerN = lite ? 64 : 192;
   const rings = []; // {r, n}
-  let r = 0.5, zi = 0;
+  let r = lite ? 1.5 : 0.5, zi = 0;
   rings.push({ r: 0, n: 1 });
   while (r < 30000) {
     while (zi < zones.length - 1 && r >= zones[zi].r1) zi++;
@@ -784,7 +797,7 @@ function makeDiskGeometry() {
     rings.push({ r, n: z.n });
     r += Math.max(z.min, r * z.k);
   }
-  rings.push({ r: 30000, n: 192 });
+  rings.push({ r: 30000, n: outerN });
   const pos = [], idx = [];
   const start = [];
   for (const R of rings) {
@@ -816,14 +829,15 @@ function makeDiskGeometry() {
 
 /** The bay surface: camera-following polar grid with the water material. */
 export class Water {
-  /** @param {{material:THREE.Material, level:number}} o */
-  constructor({ material, level }) {
+  /** @param {{material:THREE.Material, level:number, lite?:boolean}} o */
+  constructor({ material, level, lite = false }) {
     this.material = material;
     this.level = level;
+    this.lite = !!lite;
     this.mesh = null;
   }
   build() {
-    const mesh = new THREE.Mesh(makeDiskGeometry(), this.material);
+    const mesh = new THREE.Mesh(makeDiskGeometry(this.lite), this.material);
     mesh.name = 'bay';
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;

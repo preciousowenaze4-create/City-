@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityId } from './spawnCatalog';
 
 export interface CityHighwayPortalSpec {
@@ -449,6 +450,7 @@ export function buildHighwayPortalGantries(cityId: CityId | 'all'): HighwayGantr
   dashGeo.rotateX(-Math.PI / 2);
   const beaconGeo = new THREE.BoxGeometry(10.8, 0.16, 0.28);
 
+  const signFaceGeo = new THREE.PlaneGeometry(10.8, 3.8);
   disposables.push(
     steelMat,
     asphaltMat,
@@ -462,62 +464,85 @@ export function buildHighwayPortalGantries(cityId: CityId | 'all'): HighwayGantr
     edgeLineGeo,
     dashGeo,
     beaconGeo,
+    signFaceGeo,
   );
 
+  const roadParts: THREE.BufferGeometry[] = [];
+  const shoulderParts: THREE.BufferGeometry[] = [];
+  const dashParts: THREE.BufferGeometry[] = [];
+  const steelParts: THREE.BufferGeometry[] = [];
+  const beaconParts: THREE.BufferGeometry[] = [];
+  const _pMat = new THREE.Matrix4();
+  const _lMat = new THREE.Matrix4();
+  const _wMat = new THREE.Matrix4();
+  const _quat = new THREE.Quaternion();
+  const _up = new THREE.Vector3(0, 1, 0);
+  const _pos = new THREE.Vector3();
+  const _scale = new THREE.Vector3(1, 1, 1);
+  const _idQ = new THREE.Quaternion();
+
+  const pushPart = (list: THREE.BufferGeometry[], base: THREE.BufferGeometry, lx: number, ly: number, lz: number) => {
+    const g = base.clone();
+    _lMat.compose(_pos.set(lx, ly, lz), _idQ, _scale);
+    _wMat.multiplyMatrices(_pMat, _lMat);
+    g.applyMatrix4(_wMat);
+    list.push(g);
+  };
+
   for (const portal of portals) {
-    const unit = new THREE.Group();
-    unit.name = `portal_${portal.id}`;
-    unit.position.set(portal.signX, 0, portal.signZ);
-    unit.rotation.y = Math.atan2(-portal.dirX, -portal.dirZ);
+    const yaw = Math.atan2(-portal.dirX, -portal.dirZ);
+    _quat.setFromAxisAngle(_up, yaw);
+    _pMat.compose(_pos.set(portal.signX, 0, portal.signZ), _quat, _scale);
 
     // Ocean Drive & connector-mounted signs already have paved roads underneath
     if (portal.fromCityId !== 'ocean-drive' && !portal.skipRoadSlab) {
-      const roadMesh = new THREE.Mesh(roadGeo, asphaltMat);
-      roadMesh.position.set(0, 0.06, -55);
-      unit.add(roadMesh);
-
+      pushPart(roadParts, roadGeo, 0, 0.06, -55);
       for (const sx of [-11.3, 11.3]) {
-        const edge = new THREE.Mesh(edgeLineGeo, shoulderMat);
-        edge.position.set(sx, 0.085, -55);
-        unit.add(edge);
+        pushPart(shoulderParts, edgeLineGeo, sx, 0.085, -55);
       }
-
       for (let z = 42; z >= -150; z -= 14) {
-        const dash = new THREE.Mesh(dashGeo, stripeMat);
-        dash.position.set(0, 0.09, z);
-        unit.add(dash);
+        pushPart(dashParts, dashGeo, 0, 0.09, z);
       }
     }
 
-    const postL = new THREE.Mesh(postGeo, steelMat);
-    postL.position.set(-14, 4.4, 0);
-    const postR = new THREE.Mesh(postGeo, steelMat);
-    postR.position.set(14, 4.4, 0);
-    const beam = new THREE.Mesh(beamGeo, steelMat);
-    beam.position.set(0, 8.2, 0);
-    unit.add(postL, postR, beam);
+    pushPart(steelParts, postGeo, -14, 4.4, 0);
+    pushPart(steelParts, postGeo, 14, 4.4, 0);
+    pushPart(steelParts, beamGeo, 0, 8.2, 0);
+    pushPart(steelParts, boardGeo, 0, 8.35, 0.34);
+    pushPart(beaconParts, beaconGeo, 0, 6.38, 0.34);
 
     const signTex = makeHighwaySignTexture(portal);
-    const faceMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const faceMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
     disposables.push(signTex, faceMat);
 
-    const board = new THREE.Mesh(boardGeo, [
-      steelMat,
-      steelMat,
-      steelMat,
-      steelMat,
-      faceMat,
-      faceMat,
-    ]);
-    board.position.set(0, 8.35, 0.34);
-    unit.add(board);
-
-    const glowStrip = new THREE.Mesh(beaconGeo, beaconMat);
-    glowStrip.position.set(0, 6.38, 0.34);
-    unit.add(glowStrip);
-
+    const unit = new THREE.Group();
+    unit.name = `portal_${portal.id}`;
+    unit.position.set(portal.signX, 0, portal.signZ);
+    unit.rotation.y = yaw;
+    const faceF = new THREE.Mesh(signFaceGeo, faceMat);
+    faceF.position.set(0, 8.35, 0.465);
+    const faceB = new THREE.Mesh(signFaceGeo, faceMat);
+    faceB.position.set(0, 8.35, 0.215);
+    unit.add(faceF, faceB);
     group.add(unit);
   }
+
+  const addMerged = (parts: THREE.BufferGeometry[], mat: THREE.Material, name: string) => {
+    if (!parts.length) return;
+    const merged = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    if (!merged) return;
+    const m = new THREE.Mesh(merged, mat);
+    m.name = name;
+    group.add(m);
+    disposables.push(merged);
+  };
+
+  addMerged(roadParts, asphaltMat, 'portal_roads_merged');
+  addMerged(shoulderParts, shoulderMat, 'portal_shoulders_merged');
+  addMerged(dashParts, stripeMat, 'portal_dashes_merged');
+  addMerged(steelParts, steelMat, 'portal_steel_merged');
+  addMerged(beaconParts, beaconMat, 'portal_beacons_merged');
 
   return {
     group,

@@ -538,7 +538,7 @@ export class Waterfront {
     wu.uShoreF.value = field.fine.tex; wu.uShoreC.value = field.coarse.tex;
     wu.uFineRect.value.copy(field.fine.rect); wu.uCoarseRect.value.copy(field.coarse.rect);
     wu.uNoise.value = this.noise;
-    this.water = new Water({ material: this.o.waterMat, level });
+    this.water = new Water({ material: this.o.waterMat, level, lite: this.o.dressing === false });
     this.group.add(this.water.build());
     if (this.o.pondMat) this.o.pondMat.userData.u.uNoise.value = this.noise;
     // ---- land class -> ground material
@@ -551,8 +551,10 @@ export class Waterfront {
     if (fg) { gu.uGrid.value.set(fg.cx, fg.cz, fg.Rout, 0); gu.uAng.value.set(...fg.angles); gu.uBlock.value.set(fg.BW, fg.BH, fg.street); }
     // ---- shore structures
     const edges = this._walls();
-    if (this.o.dressing !== false) this._dressing(edges);
-    this._riprap(edges);
+    if (this.o.dressing !== false) {
+      this._dressing(edges);
+      this._riprap(edges);
+    }
     // ---- distant land
     this._vegetation();
     this._blocks();

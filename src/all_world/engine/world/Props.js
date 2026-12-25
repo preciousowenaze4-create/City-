@@ -338,7 +338,10 @@ export class Props {
     if (!heads.length) return;
     for (const h of heads) this.F.add('sigHead', h.x, h.y, h.z, yawNegZ(h.face[0], h.face[1]));
     for (const p of peds) this.F.add('pedHead', p.x, p.y, p.z, yawNegZ(p.face[0], p.face[1]));
-    const bulbGeo = new THREE.CircleGeometry(0.105, 8).rotateY(Math.PI);
+    const bulbGeo =
+      this.signAtlasSize < 2048
+        ? new THREE.PlaneGeometry(0.21, 0.21).rotateY(Math.PI)
+        : new THREE.CircleGeometry(0.105, 8).rotateY(Math.PI);
     this.bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const bulbs = new THREE.InstancedMesh(bulbGeo, this.bulbMat, heads.length * 3 + peds.length);
     bulbs.name = 'signal-lenses';
