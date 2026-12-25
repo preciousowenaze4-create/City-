@@ -334,6 +334,7 @@ export class MapWorld {
       seed: PO.seed ?? 4242, streets: PO.streets || null, signStyle: PO.signStyle || null, treeRules: VO.rules || null, treeMix: VO.mix || null,
       lights: LO, parkedCars: PO.parkedCars !== false, castShadow: PO.castShadow !== false,
       impostors: VO.impostors !== false, treeNearMax: VO.nearMax ?? 420,
+      vegAtlasSize: VO.atlasSize ?? 2048, signAtlasSize: PO.signAtlasSize ?? 2048,
     });
     this.group.add(this.props.build());
     await tick();
@@ -686,6 +687,7 @@ diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix
         this.waterfront = new Waterfront({
           world: this, renderer: this.renderer, level: this.waterLevel, waterMat: this.mat.water, pondMat: this.mat.pond, groundMat: this.mat.ground,
           ferryDock: SO.ferryDock || null, islandFill: SO.islandFill || null, boats: SO.boats || null,
+          dressing: SO.dressing !== false,
           farland: { ...(SO.farland || {}), ...(this.urls.farland !== undefined ? { url: this.urls.farland } : {}) },
         });
         this.group.add(this.waterfront.build());

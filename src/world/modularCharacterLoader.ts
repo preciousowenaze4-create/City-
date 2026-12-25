@@ -1,6 +1,8 @@
+import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { fetchGlbWithProgress } from './glbCache';
+import { getBrowserMobileEnvironment } from '../lib/pwaEnvironment';
 
 export const MODULAR_CC_BASE_URL =
   'https://raw.githubusercontent.com/kblood/CharacterCreator/master/output/';
@@ -143,9 +145,101 @@ async function fetchJsonCached<T>(relPath: string): Promise<T> {
   return p;
 }
 
+function downscaleSingleTexture(tex: THREE.Texture, maxDim: number, isLowMem: boolean): void {
+  const img = tex.image as
+    | (ImageBitmap | HTMLImageElement | HTMLCanvasElement | { width?: number; height?: number; close?: () => void })
+    | null
+    | undefined;
+  if (!img || typeof document === 'undefined') return;
+  const w = Number(img.width) || 0;
+  const h = Number(img.height) || 0;
+  if (w <= 0 || h <= 0) return;
+  if (w <= maxDim && h <= maxDim) {
+    if (isLowMem) tex.anisotropy = Math.min(tex.anisotropy || 1, 2);
+    return;
+  }
+  const scale = maxDim / Math.max(w, h);
+  const nw = Math.max(2, Math.round(w * scale));
+  const nh = Math.max(2, Math.round(h * scale));
+  const cv = document.createElement('canvas');
+  cv.width = nw;
+  cv.height = nh;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  try {
+    ctx.drawImage(img as CanvasImageSource, 0, 0, nw, nh);
+  } catch {
+    cv.width = 0;
+    cv.height = 0;
+    return;
+  }
+  const prev = img as { close?: () => void };
+  if (typeof prev.close === 'function') {
+    try {
+      prev.close();
+    } catch {
+      // Ignore bitmap close error
+    }
+  }
+  tex.image = cv;
+  if (isLowMem) tex.anisotropy = Math.min(tex.anisotropy || 1, 2);
+  tex.needsUpdate = true;
+}
+
+function downscaleModularGltfTextures(gltf: GLTF): void {
+  if (typeof navigator === 'undefined' || typeof document === 'undefined') return;
+  const env = getBrowserMobileEnvironment();
+  if (!env.isIOS && !env.isMobile) return;
+  const colorCap = env.isIOS ? 512 : 512;
+  const detailCap = env.isIOS ? 256 : 512;
+  const seen = new Set<string>();
+  const secondaryKeys = [
+    'normalMap',
+    'roughnessMap',
+    'metalnessMap',
+    'aoMap',
+    'bumpMap',
+    'alphaMap',
+    'emissiveMap',
+  ] as const;
+
+  const visitTex = (tex: THREE.Texture | null | undefined, maxDim: number) => {
+    if (!tex || seen.has(tex.uuid)) return;
+    seen.add(tex.uuid);
+    const label = (tex.name || '').toLowerCase();
+    const isMicro =
+      label.includes('normal') ||
+      label.includes('eye') ||
+      label.includes('brow') ||
+      label.includes('lash') ||
+      label.includes('teeth') ||
+      label.includes('tongue') ||
+      label.includes('briefs');
+    downscaleSingleTexture(tex, isMicro ? Math.min(maxDim, detailCap) : maxDim, true);
+  };
+
+  gltf.scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    const rawMats = mesh.material;
+    const mats = Array.isArray(rawMats) ? rawMats : rawMats ? [rawMats] : [];
+    for (const mat of mats) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (!std) continue;
+      visitTex(std.map, colorCap);
+      for (const k of secondaryKeys) {
+        visitTex(std[k] as THREE.Texture | null | undefined, detailCap);
+      }
+    }
+  });
+}
+
 async function parseGlbBuffer(buffer: ArrayBuffer): Promise<GLTF> {
   const loader = getLoader();
-  return loader.parseAsync(buffer, '');
+  const gltf = await loader.parseAsync(buffer, '');
+  downscaleModularGltfTextures(gltf);
+  return gltf;
 }
 
 export function loadModularBaseBodyGltf(

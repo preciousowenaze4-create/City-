@@ -476,9 +476,11 @@ export const DEFAULT_SIGN_STYLE = {
  * @param {string[]} names road names for the street-name blades
  * @param {object} [style] overrides of DEFAULT_SIGN_STYLE ({ posters, manholeText, blade })
  */
-export function buildSignAtlas(names = [], style = {}) {
+export function buildSignAtlas(names = [], style = {}, { maxSize = AW } = {}) {
   const ST = { ...DEFAULT_SIGN_STYLE, ...(style || {}) };
   ST.blade = { ...DEFAULT_SIGN_STYLE.blade, ...((style && style.blade) || {}) };
+  const target = Math.max(512, Math.min(AW, Math.round(maxSize) || AW));
+  const scale = target / AW;
   const slots = new Map();
   const uniq = [...new Set(names.filter(Boolean))].slice(0, (AH - NAME_Y0) / CELL_H * (AW / CELL_W));
   uniq.forEach((n, i) => slots.set(n, [(i % 8) * CELL_W, NAME_Y0 + Math.floor(i / 8) * CELL_H, CELL_W, CELL_H]));
@@ -490,16 +492,17 @@ export function buildSignAtlas(names = [], style = {}) {
   };
   let canvas = null;
   try {
-    if (typeof document !== 'undefined') { canvas = document.createElement('canvas'); canvas.width = AW; canvas.height = AH; }
-    else if (typeof OffscreenCanvas !== 'undefined') canvas = new OffscreenCanvas(AW, AH);
+    if (typeof document !== 'undefined') { canvas = document.createElement('canvas'); canvas.width = target; canvas.height = target; }
+    else if (typeof OffscreenCanvas !== 'undefined') canvas = new OffscreenCanvas(target, target);
   } catch { canvas = null; }
   const ctx = canvas && canvas.getContext('2d');
   if (!ctx) return out;
+  if (scale !== 1) ctx.scale(scale, scale);
   drawIcons(ctx, ST);
   for (const [n, r] of slots) drawBlade(ctx, n, r, ST.blade);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = scale < 1 ? 2 : 8;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   out.texture = tex;

@@ -656,16 +656,20 @@ export class OpenWorldEngine {
     if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const maxDpr = this.garageLocked
-      ? this.isMobile || this.isIOS
-        ? 1.5
-        : 2.0
-      : this.isMobile || this.isIOS
-        ? 1.45
-        : 1.85;
+      ? this.isIOS
+        ? 1.25
+        : this.isMobile
+          ? 1.35
+          : 2.0
+      : this.isIOS
+        ? 1.0
+        : this.isMobile
+          ? 1.2
+          : 1.85;
     const baseDpr = Math.min(dpr, maxDpr);
     const resScale = Math.max(0.65, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    const minDpr = this.isMobile || this.isIOS ? (this.garageLocked ? 1.2 : 1.12) : 1.0;
-    return Math.max(minDpr, baseDpr * resScale);
+    const minDpr = this.isIOS ? 1.0 : this.isMobile ? (this.garageLocked ? 1.0 : 1.0) : 1.0;
+    return Math.max(minDpr, Math.min(maxDpr, baseDpr * resScale));
   }
 
   private shadowFrameCount = 0;
@@ -4878,7 +4882,7 @@ export class OpenWorldEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
-    window.addEventListener('orientationchange', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
     window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -4929,10 +4933,17 @@ export class OpenWorldEngine {
 
   private syncViewportDimensions(forceGarageSnap = false): void {
     if (this.disposed) return;
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
+    const w = Math.round(this.container.clientWidth || window.innerWidth);
+    const h = Math.round(Math.max(this.container.clientHeight || window.innerHeight, 1));
     const nextPr = this.getTargetPixelRatio();
-    const sizeChanged = w !== this.lastViewportW || h !== this.lastViewportH;
+    const sizeDeltaW = Math.abs(w - this.lastViewportW);
+    const sizeDeltaH = Math.abs(h - this.lastViewportH);
+    const sizeChanged =
+      this.lastViewportW === 0 || this.lastViewportH === 0
+        ? w !== this.lastViewportW || h !== this.lastViewportH
+        : this.isIOS
+          ? sizeDeltaW >= 4 || sizeDeltaH >= 4
+          : w !== this.lastViewportW || h !== this.lastViewportH;
     const prChanged = Math.abs(nextPr - this.lastAppliedPixelRatio) > 0.01;
     if (!sizeChanged && !prChanged && !forceGarageSnap) {
       return;
@@ -4942,16 +4953,22 @@ export class OpenWorldEngine {
     const prevAspect = this.lastResizeAspect || this.camera.aspect || nextAspect;
     const majorAspectShift = shouldReapplyGarageFraming(prevAspect, nextAspect);
 
-    this.lastViewportW = w;
-    this.lastViewportH = h;
-    this.lastAppliedPixelRatio = nextPr;
-    this.camera.aspect = nextAspect;
-    this.camera.fov = this.computeTargetFov(nextAspect);
-    this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(nextPr);
-    this.renderer.setSize(w, h);
-    this.openWorldState?.setSize?.(w, h, nextPr);
-    this.lastResizeAspect = nextAspect;
+    if (sizeChanged) {
+      this.lastViewportW = w;
+      this.lastViewportH = h;
+      this.camera.aspect = nextAspect;
+      this.camera.fov = this.computeTargetFov(nextAspect);
+      this.camera.updateProjectionMatrix();
+      this.lastResizeAspect = nextAspect;
+    }
+    if (prChanged) {
+      this.lastAppliedPixelRatio = nextPr;
+      this.renderer.setPixelRatio(nextPr);
+    }
+    if (sizeChanged || prChanged) {
+      this.renderer.setSize(w, h);
+      this.openWorldState?.setSize?.(w, h, nextPr);
+    }
 
     if (
       this.inExteriorWorkshop &&
@@ -4991,8 +5008,17 @@ export class OpenWorldEngine {
       this.openWorldActors.resetDriveCamera(this.camera);
     }
 
-    if (sizeChanged && !this.garageLocked && !this.isContextLost && this.isLoaded) {
-      this.renderImmediateFrame();
+    // Never call renderImmediateFrame() synchronously inside resize (prevents iOS Safari GPU stalls);
+    // simply ensure the normal rAF loop is active so the next frame draws at the new size cleanly.
+    if (
+      sizeChanged &&
+      !this.isContextLost &&
+      !this.isPageHidden &&
+      !this.menuPaused &&
+      !this.overlayVisible &&
+      !this.frameId
+    ) {
+      this.startLoop();
     }
   }
 
@@ -5005,20 +5031,25 @@ export class OpenWorldEngine {
       this.resizeRafId = 0;
       this.syncViewportDimensions(false);
     });
-    // iOS Safari updates visualViewport asynchronously after unlocking & rotating to landscape
-    if (this.inExteriorWorkshop || this.carUpgradePhase !== 'idle' || this.garageLocked) {
-      for (const tid of this.resizeTimerIds) {
-        window.clearTimeout(tid);
-      }
-      this.resizeTimerIds.length = 0;
-      for (const delayMs of [120, 320]) {
-        const tid = window.setTimeout(() => {
-          if (!this.disposed && (this.inExteriorWorkshop || this.carUpgradePhase !== 'idle' || this.garageLocked)) {
-            this.syncViewportDimensions(true);
-          }
-        }, delayMs);
-        this.resizeTimerIds.push(tid);
-      }
+  };
+
+  private handleOrientationChange = (): void => {
+    if (this.disposed) return;
+    this.handleResize();
+    // iOS Safari updates visualViewport asynchronously after rotating portrait <-> landscape
+    for (const tid of this.resizeTimerIds) {
+      window.clearTimeout(tid);
+    }
+    this.resizeTimerIds.length = 0;
+    for (const delayMs of [160, 380]) {
+      const tid = window.setTimeout(() => {
+        if (!this.disposed) {
+          this.syncViewportDimensions(
+            this.inExteriorWorkshop || this.carUpgradePhase !== 'idle' || this.garageLocked,
+          );
+        }
+      }, delayMs);
+      this.resizeTimerIds.push(tid);
     }
   };
 
@@ -5928,7 +5959,7 @@ export class OpenWorldEngine {
     }
 
     window.removeEventListener('resize', this.handleResize);
-    window.removeEventListener('orientationchange', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
     window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);

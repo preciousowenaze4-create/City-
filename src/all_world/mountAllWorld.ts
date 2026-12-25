@@ -1477,7 +1477,7 @@ export async function mountAllWorld(options: {
     buildings: {
       fastGlass: isSoftwareGl || !desk,
       castShadow: desk,
-      lodDist: desk ? 240 : 145,
+      lodDist: desk ? 240 : isIOS ? 120 : 140,
       detailFloors: desk ? 4 : 1,
       style: {
         oldProb: () => 0.35,
@@ -1486,9 +1486,13 @@ export async function mountAllWorld(options: {
         storeDressing: false,
       },
     },
+    shore: {
+      dressing: desk,
+    },
     props: {
       parkedCars: false,
       castShadow: desk,
+      signAtlasSize: desk ? 2048 : isIOS ? 512 : 1024,
       streets: {
         boulevard: () => true,
         lampStyle: (name: string) => (/^Ocean Drive$/.test(name) ? 'acorn' : null),
@@ -1509,19 +1513,20 @@ export async function mountAllWorld(options: {
           }
         : {}),
       impostors: desk,
-      nearMax: desk ? 420 : 36,
+      nearMax: desk ? 420 : isIOS ? 20 : 32,
+      atlasSize: desk ? 2048 : isIOS ? 512 : 1024,
     },
     traffic: false,
     streaming: {
-      radius: desk ? 520 : 215,
-      spawnRadius: isOceanDriveSpawn || isMetropolisSpawn ? 55 : desk ? 190 : 105,
+      radius: desk ? 520 : isIOS ? 175 : 210,
+      spawnRadius: isOceanDriveSpawn || isMetropolisSpawn ? 55 : desk ? 190 : 90,
       fillerRadius: 0,
-      keep: desk ? 200 : 65,
-      maxReach: desk ? 260 : 120,
-      openRadius: desk ? 220 : 115,
+      keep: desk ? 200 : isIOS ? 40 : 60,
+      maxReach: desk ? 260 : isIOS ? 95 : 115,
+      openRadius: desk ? 220 : isIOS ? 95 : 110,
       altitudeScale: 3,
       detailMargin: desk ? 36 : 12,
-      detailKeep: desk ? 24 : 8,
+      detailKeep: desk ? 24 : 6,
       budgetMs: desk ? 2.0 : 0.85,
       maxConcurrent: desk ? 2 : 1,
       uploadBytesPerFrame: desk ? 2.2e6 : 0.55e6,
@@ -1536,6 +1541,9 @@ export async function mountAllWorld(options: {
   await world.load((f: number) =>
     onProgress?.(0.2 + f * (isOceanDriveSpawn ? 0.42 : 0.72), 'Building Unified Cities'),
   );
+  const memoryTrimmer = !desk
+    ? world.trimMemory(renderer, { interval: 3, minBytes: 512_000 })
+    : null;
 
   // =========================================================================
   // Mount / On-Demand Stream Ocean Drive at x = -1680 inside the unified world
@@ -2549,6 +2557,7 @@ export async function mountAllWorld(options: {
         lastCamZ = camPos.z;
       }
       world.update(dt, camPos);
+      memoryTrimmer?.update(dt);
       if (camPos && camPos.x < -450 && !oceanDriveHandle && !oceanDrivePromise) {
         void ensureOceanDriveMounted();
       }

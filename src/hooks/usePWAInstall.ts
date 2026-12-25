@@ -89,9 +89,10 @@ export function usePWAInstall() {
     };
   }, []);
 
-  // Attempt fullscreen + landscape orientation lock when running as an installed mobile PWA
+  // Attempt fullscreen + landscape orientation lock when running as an installed Android/mobile PWA
+  // (iOS Safari does not support Element.requestFullscreen or screen.orientation.lock)
   useEffect(() => {
-    if (!env.isMobile || !isInstalled) return;
+    if (!env.isMobile || env.isIOS || !isInstalled) return;
     void requestFullscreenAndLockLandscape();
 
     const onFirstGesture = () => {
@@ -103,7 +104,7 @@ export function usePWAInstall() {
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('touchend', onFirstGesture);
     };
-  }, [env.isMobile, isInstalled]);
+  }, [env.isMobile, env.isIOS, isInstalled]);
 
   const install = useCallback(async (): Promise<InstallOutcome> => {
     if (!deferredPrompt) return 'unavailable';

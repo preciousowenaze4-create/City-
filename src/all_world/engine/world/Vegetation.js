@@ -103,7 +103,7 @@ const ruleTest = (r, name) => (typeof r.road === 'function' ? !!r.road(name) : r
  *   (VegMaterials.js) on the leaves and impostors: true or its options
  * @returns {TreeMeshes}
  */
-export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = null, seed = 1, rules = [], mix = null, foliageLight = false, impostors = true, castShadow = true, nearMax = 420 } = {}) {
+export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = null, seed = 1, rules = [], mix = null, foliageLight = false, impostors = true, castShadow = true, nearMax = 420, atlasSize = 2048 } = {}) {
   const n = Math.min(placements.length, MAX_TREES);
   if (!n) return { group: null, count: 0, update() {} };
   const t0 = (globalThis.performance || Date).now();
@@ -236,7 +236,7 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
   }
 
   // ---------------------------------------------------------- GPU resources
-  const atlas = makeVegAtlas(seed + 3);
+  const atlas = makeVegAtlas(seed + 3, { maxSize: atlasSize });
   const U = { uTime: { value: 0 }, uViewPos: { value: new THREE.Vector3(0, -1e6, 0) } };
   const treeMat = createVegMaterial(atlas.texture, U, { ...TREE_FADE, wind: 1, drop: 0.1 });
   const shrubMat = createVegMaterial(atlas.texture, U, { ...SHRUB_FADE, wind: 1, drop: 0.12 });

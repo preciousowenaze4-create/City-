@@ -551,7 +551,7 @@ export class Waterfront {
     if (fg) { gu.uGrid.value.set(fg.cx, fg.cz, fg.Rout, 0); gu.uAng.value.set(...fg.angles); gu.uBlock.value.set(fg.BW, fg.BH, fg.street); }
     // ---- shore structures
     const edges = this._walls();
-    this._dressing(edges);
+    if (this.o.dressing !== false) this._dressing(edges);
     this._riprap(edges);
     // ---- distant land
     this._vegetation();

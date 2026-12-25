@@ -683,7 +683,7 @@ function GameApp() {
   }, []);
 
   return (
-    <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#0b1220]">
+    <div className="fixed inset-0 h-full w-full overflow-hidden bg-[#0b1220]">
       <div
         ref={mountRef}
         className="h-full w-full"

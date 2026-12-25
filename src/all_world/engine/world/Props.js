@@ -103,7 +103,7 @@ class FurnitureSet {
 const roadRule = (v, dflt) => (typeof v === 'function' ? v : v instanceof RegExp ? (name) => v.test(name) : () => dflt);
 
 export class Props {
-  constructor({ net, raster, colliders, data, isLand, groundAt, seed = 7, streets = null, signStyle = null, treeRules = null, treeMix = null, lights = null, parkedCars = true, castShadow = true, impostors = true, treeNearMax = 420 }) {
+  constructor({ net, raster, colliders, data, isLand, groundAt, seed = 7, streets = null, signStyle = null, treeRules = null, treeMix = null, lights = null, parkedCars = true, castShadow = true, impostors = true, treeNearMax = 420, vegAtlasSize = 2048, signAtlasSize = 2048 }) {
     this.net = net; this.raster = raster; this.colliders = colliders; this.data = data; this.isLand = isLand;
     this.gy = groundAt || (() => 0);
     this.seed = seed;
@@ -119,6 +119,8 @@ export class Props {
     this.castShadow = castShadow !== false;
     this.impostors = impostors !== false;
     this.treeNearMax = treeNearMax;
+    this.vegAtlasSize = vegAtlasSize;
+    this.signAtlasSize = signAtlasSize;
     this.rnd = mulberry32(seed);
     this.group = new THREE.Group();
     this.group.name = 'props';
@@ -453,7 +455,7 @@ export class Props {
     }
     // ---- rendering is delegated to trees.js (species, LOD, wind); placement stays here
     const placements = T.map(([x, z, s, hue, kind, ctx]) => ({ x, z, s, hue, kind, ctx }));
-    this.trees = buildTreeMeshes(placements, { groundAt: this.gy, colliders: this.colliders, seed: 1234, rules: this.treeRules || [], mix: this.treeMix, impostors: this.impostors, castShadow: this.castShadow, nearMax: this.treeNearMax });
+    this.trees = buildTreeMeshes(placements, { groundAt: this.gy, colliders: this.colliders, seed: 1234, rules: this.treeRules || [], mix: this.treeMix, impostors: this.impostors, castShadow: this.castShadow, nearMax: this.treeNearMax, atlasSize: this.vegAtlasSize });
     this.counts.trees = this.trees.count;
     if (this.trees.group) this.group.add(this.trees.group);
   }
@@ -1029,7 +1031,7 @@ export class Props {
     // ---- sign atlas, panels, road decals
     const names = new Set();
     for (const p of this.panels) for (const k of [p.a, p.b]) if (k && k.startsWith('name:')) names.add(k.slice(5));
-    this.atlas = buildSignAtlas([...names], this.signStyle || undefined);
+    this.atlas = buildSignAtlas([...names], this.signStyle || undefined, { maxSize: this.signAtlasSize });
     const uvOf = (k) => (k && k.startsWith('name:') ? this.atlas.nameUV(k.slice(5)) : this.atlas.uv(k || 'back'));
     const makeInst = (list, geo, mat, name, decal) => {
       const n = list.length;

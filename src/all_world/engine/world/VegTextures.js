@@ -380,12 +380,16 @@ function paintBarkPalm(ctx, R, rnd) {
 // CPU post-processing + mip chain: engine render/MipChain.js (fillTransparent, buildMipChain, dataTextureFromMips)
 
 /** Paint + post-process the atlas. Returns { texture, levels } or null without a DOM (headless builds). */
-export function makeVegAtlas(seed = 7) {
+export function makeVegAtlas(seed = 7, { maxSize = VEG_ATLAS_SIZE } = {}) {
   if (typeof document === 'undefined') return null;
-  const S = VEG_ATLAS_SIZE, R = VEG_REGIONS;
+  const baseS = VEG_ATLAS_SIZE, R = VEG_REGIONS;
+  const targetS = Math.max(256, Math.min(baseS, Math.round(maxSize) || baseS));
+  const scale = targetS / baseS;
+  const S = targetS;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
+  if (scale !== 1) ctx.scale(scale, scale);
   const rnd = mulberry32(seed);
   // London plane: big palmate leaves, mid green
   paintLeafCluster(ctx, R.plane, rnd, { shape: 'palmate', count: 720, size: 66, hue: [78, 98], sat: [34, 48], light: [30, 43], twigW: 7, erx: 0.48, ery: 0.47 });
@@ -402,36 +406,55 @@ export function makeVegAtlas(seed = 7) {
 
   const img = ctx.getImageData(0, 0, S, S);
   const d = new Uint8Array(img.data.buffer);
+  const sr = (r) => ({
+    x: Math.max(0, Math.floor(r.x * scale)),
+    y: Math.max(0, Math.floor(r.y * scale)),
+    w: Math.max(1, Math.round(r.w * scale)),
+    h: Math.max(1, Math.round(r.h * scale)),
+    leaf: !!r.leaf,
+    bark: !!r.bark,
+  });
+  const scaledR = Object.values(R).map(sr);
+  const pad = Math.max(2, Math.round(12 * scale));
+  const gut = Math.max(2, Math.round(8 * scale));
   // global: unpainted texels -> neutral dark green, alpha 0
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 12) { d[i] = 52; d[i + 1] = 64; d[i + 2] = 34; d[i + 3] = 0; }
-  for (const r of Object.values(R)) {
-    if (r.leaf) fillTransparent(d, S, Math.max(0, r.x - 12), Math.max(0, r.y - 12), r.w + 24, r.h + 24);
+  for (const r of scaledR) {
+    if (r.leaf) {
+      const x0 = Math.max(0, r.x - pad), y0 = Math.max(0, r.y - pad);
+      const rw = Math.min(S - x0, r.w + pad * 2), rh = Math.min(S - y0, r.h + pad * 2);
+      fillTransparent(d, S, x0, y0, rw, rh);
+    }
   }
   // bark strips: opaque; horizontal gutters wrap (seam-free u), vertical gutters clamp
-  for (const r of Object.values(R)) {
+  for (const r of scaledR) {
     if (!r.bark) continue;
-    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) d[(y * S + x) * 4 + 3] = 255;
-    for (let y = r.y; y < r.y + r.h; y++) {
-      for (let g = 1; g <= 8; g++) {
-        const L = ((y * S) + r.x - g) * 4, Rr = ((y * S) + r.x + r.w - 1 + g) * 4;
-        const srcL = ((y * S) + r.x + r.w - g) * 4, srcR = ((y * S) + r.x + g - 1) * 4;
+    const x1 = Math.min(S, r.x + r.w), y1 = Math.min(S, r.y + r.h);
+    for (let y = r.y; y < y1; y++) for (let x = r.x; x < x1; x++) d[(y * S + x) * 4 + 3] = 255;
+    for (let y = r.y; y < y1; y++) {
+      for (let g = 1; g <= gut; g++) {
+        const L = (y * S + r.x - g) * 4, Rr = (y * S + x1 - 1 + g) * 4;
+        const srcL = (y * S + x1 - g) * 4, srcR = (y * S + r.x + g - 1) * 4;
         if (r.x - g >= 0) for (let c = 0; c < 4; c++) d[L + c] = d[srcL + c];
-        if (r.x + r.w - 1 + g < S) for (let c = 0; c < 4; c++) d[Rr + c] = d[srcR + c];
+        if (x1 - 1 + g < S) for (let c = 0; c < 4; c++) d[Rr + c] = d[srcR + c];
       }
     }
-    for (let g = 1; g <= 8; g++) {
-      const yt = r.y - g, yb = r.y + r.h - 1 + g;
-      for (let x = r.x - 8; x < r.x + r.w + 8; x++) {
+    for (let g = 1; g <= gut; g++) {
+      const yt = r.y - g, yb = y1 - 1 + g;
+      for (let x = r.x - gut; x < x1 + gut; x++) {
         if (x < 0 || x >= S) continue;
         if (yt >= 0) for (let c = 0; c < 4; c++) d[(yt * S + x) * 4 + c] = d[(r.y * S + x) * 4 + c];
-        if (yb < S) for (let c = 0; c < 4; c++) d[(yb * S + x) * 4 + c] = d[((r.y + r.h - 1) * S + x) * 4 + c];
+        if (yb < S) for (let c = 0; c < 4; c++) d[(yb * S + x) * 4 + c] = d[((y1 - 1) * S + x) * 4 + c];
       }
     }
   }
-  const regions = Object.values(R).map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, cov: !!r.leaf }));
+  const regions = scaledR.map((r) => ({ x: r.x, y: r.y, w: Math.min(S - r.x, r.w), h: Math.min(S - r.y, r.h), cov: !!r.leaf }));
   const levels = buildMipChain(d, S, S, regions, true);
+  // Release canvas backing store promptly on iOS Safari
+  cv.width = 0;
+  cv.height = 0;
   const texture = dataTextureFromMips(levels, THREE.SRGBColorSpace);
-  texture.anisotropy = 4;
+  texture.anisotropy = scale < 1 ? 2 : 4;
   texture.name = 'vegAtlas';
   return { texture, levels };
 }
