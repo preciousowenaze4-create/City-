@@ -101,7 +101,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
     : 'bg-transparent border-white/85 text-white';
 
   const activeCircleGlow =
-    'border-sky-300 text-white shadow-[0_0_16px_rgba(56,189,248,0.95)] ring-2 ring-sky-300/70 scale-110';
+    'border-sky-300 text-white shadow-[0_0_12px_rgba(56,189,248,0.85)] ring-2 ring-sky-300/65';
 
   const textShadowClass = 'drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]';
 

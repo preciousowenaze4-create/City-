@@ -1463,6 +1463,7 @@ export async function mountAllWorld(options: {
   const isOceanDriveSpawn =
     cityId === 'ocean-drive' || Boolean(initialSpawn && initialSpawn.x < -1050);
 
+  TextureSets.resetStats();
   const world = new MapWorld({
     scene,
     renderer,
@@ -2626,6 +2627,7 @@ export async function mountAllWorld(options: {
       }
       fallingProps.length = 0;
       _ironMatFallback.dispose();
+      TextureSets.resetStats();
     },
   };
 }

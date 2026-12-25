@@ -239,6 +239,11 @@ function GameApp() {
       setInGarageLobby(false);
       engine.setOverlayVisible(false);
       await waitTwoFrames();
+    } catch (err) {
+      console.error('[App] Failed to launch explore world:', err);
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to load the city right now. Please try again.',
+      );
     } finally {
       engine.setOverlayVisible(false);
       setSpawnLoadingVisible(false);
@@ -298,6 +303,11 @@ function GameApp() {
       } else {
         setInGarageLobby(false);
       }
+    } catch (err) {
+      console.error('[App] Failed to launch spawn destination:', err);
+      setErrorMessage(
+        err instanceof Error ? err.message : `Unable to load ${labelName}. Please try again.`,
+      );
     } finally {
       engine?.setOverlayVisible(false);
       setSpawnLoadingVisible(false);

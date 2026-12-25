@@ -4990,6 +4990,10 @@ export class OpenWorldEngine {
     ) {
       this.openWorldActors.resetDriveCamera(this.camera);
     }
+
+    if (sizeChanged && !this.garageLocked && !this.isContextLost && this.isLoaded) {
+      this.renderImmediateFrame();
+    }
   }
 
   private handleResize = (): void => {

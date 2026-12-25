@@ -1699,7 +1699,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           BOTTOM TRANSPARENT DRIVING HUD OVERLAY
          ========================================================================= */}
       {isDriving && !stats.freeCam && (
-        <div className="pointer-events-none touch-none fixed inset-x-0 bottom-0.5 sm:bottom-1 pb-[max(calc(env(safe-area-inset-bottom)*0.45),4px)] pl-[max(env(safe-area-inset-left),8px)] pr-[max(env(safe-area-inset-right),8px)] flex items-end justify-between gap-1 sm:gap-2">
+        <div className="pointer-events-none touch-none fixed inset-x-0 bottom-0 h-0">
           {/* ---------------------------------------------------------------------
               BOTTOM-LEFT: STEERING (WHEEL / ARROW / TILT) + SIGNALS + HEADLIGHTS
              --------------------------------------------------------------------- */}
@@ -1708,7 +1708,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             onPointerDownCapture={(e) => startHudWidgetDrag('steer', e)}
             onPointerMoveCapture={moveHudWidgetDrag}
             onPointerUpCapture={endHudWidgetDrag}
-            className={`pointer-events-auto flex flex-col items-center shrink-0 ${
+            className={`pointer-events-auto absolute bottom-[max(calc(env(safe-area-inset-bottom)*0.45),6px)] left-[max(env(safe-area-inset-left),14px)] flex flex-col items-center shrink-0 ${
               editHudMode
                 ? `cursor-move rounded-xl border-2 border-dashed p-1 ${
                     selectedHudWidget === 'steer' ? 'border-sky-400 bg-sky-500/15' : 'border-white/45'
@@ -2194,6 +2194,10 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           </div>
 
           {/* ---------------------------------------------------------------------
+              BOTTOM CENTER: INSTRUMENT CLUSTER, FUEL & CAR ACTIONS (decoupled from edges)
+             --------------------------------------------------------------------- */}
+          <div className="pointer-events-none absolute bottom-[max(calc(env(safe-area-inset-bottom)*0.45),6px)] inset-x-0 flex items-end justify-center gap-2 md:gap-3">
+          {/* ---------------------------------------------------------------------
               BOTTOM CENTER-LEFT: COMPACT TRANSPARENT INSTRUMENT CLUSTER & 4H
              --------------------------------------------------------------------- */}
           <div
@@ -2209,7 +2213,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 : ''
             }`}
           >
-            <div className="relative h-[66px] w-[120px] sm:h-[86px] sm:w-[156px] md:h-[106px] md:w-[192px]">
+            <div className="relative h-[66px] w-[120px] sm:h-[78px] sm:w-[140px] md:h-[96px] md:w-[172px]">
               <svg
                 viewBox="0 0 280 156"
                 className="h-full w-full"
@@ -2650,18 +2654,18 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                         setFuelCardOpen((prev) => !prev);
                       }
                     }}
-                    className={`flex h-[34px] min-w-[36px] sm:h-[40px] sm:min-w-[42px] flex-col items-center justify-center rounded-xl border px-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-transform active:scale-90 ${
+                    className={`flex h-[34px] w-[40px] sm:h-[38px] sm:w-[42px] md:h-[40px] md:w-[46px] flex-col items-center justify-center rounded-xl border px-1 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-colors active:scale-90 ${
                       stats.isRefueling
-                        ? 'border-emerald-400 bg-emerald-600/85 text-white animate-pulse'
+                        ? 'border-emerald-400 bg-emerald-600/85 text-white'
                         : canBayRefuel
                           ? 'border-emerald-300 bg-emerald-500/85 text-slate-950'
                           : isLowFuel
-                            ? 'border-red-400 bg-red-600/80 text-white animate-pulse'
+                            ? 'border-red-400 bg-red-600/80 text-white'
                             : 'border-white/25 bg-slate-950/75 text-slate-100 hover:border-white/60'
                     }`}
                   >
                     <Fuel className="h-3.5 w-3.5 sm:h-4 sm:w-4 stroke-[2.2]" />
-                    <span className="mt-0.5 font-mono text-[8px] sm:text-[9px] font-extrabold leading-none">
+                    <span className="mt-0.5 font-mono text-[8px] sm:text-[9px] font-extrabold leading-none tabular-nums">
                       {stats.isRefueling ? 'STOP' : canBayRefuel ? 'BUY' : `${fuelPct}%`}
                     </span>
                   </button>
@@ -2699,7 +2703,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               stats.capabilities.hasOnePedalEv ||
               stats.capabilities.hasVtecBoost
             ) && (
-              <div className="flex flex-wrap items-center justify-center gap-1 max-w-[240px]">
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 flex w-max max-w-[180px] md:max-w-[230px] flex-wrap items-center justify-center gap-1">
                 {stats.capabilities.hasOpeningHood && (
                   <button
                     type="button"
@@ -2751,9 +2755,9 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                       onTouchChange({ bounceMode: next });
                       showNotice(next ? 'Bounce Mode ON' : 'Bounce Mode OFF');
                     }}
-                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-colors active:scale-90 ${
                       bounceMode
-                        ? 'border-amber-300 bg-amber-500/40 text-amber-100 animate-pulse shadow-[0_0_12px_rgba(251,191,36,0.85)]'
+                        ? 'border-amber-300 bg-amber-500/40 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.85)]'
                         : 'border-amber-300/60 bg-black/45 text-amber-200 hover:border-amber-300'
                     }`}
                   >
@@ -2831,9 +2835,9 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                       onTouchChange({ sirenOn: next });
                       showNotice(next ? 'Siren ON' : 'Siren OFF');
                     }}
-                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-all active:scale-90 ${
+                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-colors active:scale-90 ${
                       sirenOn
-                        ? 'border-red-300 bg-red-500/45 text-white animate-pulse shadow-[0_0_12px_rgba(248,113,113,0.9)]'
+                        ? 'border-red-300 bg-red-500/45 text-white shadow-[0_0_12px_rgba(248,113,113,0.9)]'
                         : 'border-red-300/60 bg-black/45 text-red-200 hover:border-red-300'
                     }`}
                   >
@@ -2903,26 +2907,29 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               </div>
             )}
 
-            <div className="flex items-end gap-2 sm:gap-3">
-            {/* Real Driver Exit Icon — auto-hides while moving, opens ONLY the driver door */}
-            {isCarStopped && (
-              <button
-                type="button"
-                aria-label="Exit car"
-                onClick={() => engineRef.current?.enterOrExitVehicle()}
-                className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-transform active:scale-90 text-white/95 hover:text-sky-200 ${iconBtnShadow}`}
-              >
-                <svg viewBox="0 0 26 28" className="h-5.5 w-5.5 sm:h-6 sm:w-6" fill="none">
-                  <circle cx="13" cy="8.5" r="4.6" stroke="currentColor" strokeWidth="2.1" />
-                  <path
-                    d="M4.5 24.5C4.5 19.6 8.3 16.5 13 16.5C17.7 16.5 21.5 19.6 21.5 24.5H4.5Z"
-                    stroke="currentColor"
-                    strokeWidth="2.1"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </button>
-            )}
+            <div className="flex items-end gap-2 md:gap-2.5">
+            {/* Real Driver Exit Icon — slot stays reserved so Key/Horn/Lock never shift sideways */}
+            <button
+              type="button"
+              aria-label="Exit car"
+              aria-hidden={!isCarStopped}
+              tabIndex={isCarStopped ? 0 : -1}
+              disabled={!isCarStopped}
+              onClick={() => engineRef.current?.enterOrExitVehicle()}
+              className={`flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center transition-opacity active:scale-90 text-white/95 hover:text-sky-200 ${iconBtnShadow} ${
+                isCarStopped ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              <svg viewBox="0 0 26 28" className="h-5.5 w-5.5 sm:h-6 sm:w-6" fill="none">
+                <circle cx="13" cy="8.5" r="4.6" stroke="currentColor" strokeWidth="2.1" />
+                <path
+                  d="M4.5 24.5C4.5 19.6 8.3 16.5 13 16.5C17.7 16.5 21.5 19.6 21.5 24.5H4.5Z"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
 
             {/* Ignition Key Toggle (Start / Stop Engine) */}
             <button
@@ -2930,11 +2937,11 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
               aria-label={stats.engineState === 'running' ? 'Turn off ignition' : 'Start engine with key'}
               aria-pressed={stats.engineState !== 'off'}
               onClick={onToggleIgnition}
-              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-all active:scale-90 ${iconBtnShadow} ${
+              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-colors active:scale-90 ${iconBtnShadow} ${
                 stats.engineState === 'running'
                   ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(52,211,153,0.95)]'
                   : stats.engineState === 'cranking'
-                    ? 'animate-pulse text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.95)]'
+                    ? 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.95)]'
                     : 'text-white/90 hover:text-white'
               }`}
             >
@@ -3041,11 +3048,12 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             </div>
             </div>
           </div>
+          </div>
 
           {/* ---------------------------------------------------------------------
               BOTTOM-RIGHT: CLUTCH (IF ANALOG CLUTCH), HANDBRAKE, BRAKE, GAS & SHIFTER
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-auto relative flex flex-col items-end gap-1.5 sm:gap-2 shrink-0">
+          <div className="pointer-events-auto absolute bottom-[max(calc(env(safe-area-inset-bottom)*0.45),6px)] right-[max(env(safe-area-inset-right),12px)] flex flex-col items-end gap-1.5 sm:gap-2 shrink-0">
             {/* Gesture-Based Gear Shifter anchored strictly on the RIGHT side above pedals */}
             <div
               style={getWidgetStyle('shifter')}
@@ -3133,7 +3141,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     setClutchLevel(0);
                     onTouchChange({ clutch: 0 });
                   }}
-                  className={`relative flex h-12 w-9 sm:h-14 sm:w-10 items-end justify-center overflow-hidden rounded-lg border-2 font-display text-xs font-black transition-transform touch-none ${iconBtnShadow} ${
+                  className={`relative flex h-11 w-8 sm:h-12 sm:w-9 md:h-14 md:w-10 items-end justify-center overflow-hidden rounded-lg border-2 font-display text-xs font-black transition-transform touch-none ${iconBtnShadow} ${
                     clutchLevel > 0.05
                       ? 'scale-95 border-amber-300 text-amber-200'
                       : `border-white/85 ${circleFillClass} text-white`
@@ -3234,7 +3242,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     setBrakeLevel(0);
                     onTouchChange({ brake: false, brakePressure: 0 });
                   }}
-                  className={`relative flex h-8 w-[48px] sm:h-10 sm:w-[66px] md:h-12 md:w-[78px] items-center justify-center overflow-hidden transition-transform touch-none ${iconBtnShadow} ${
+                  className={`relative flex h-8 w-[46px] sm:h-9 sm:w-[58px] md:h-12 md:w-[74px] items-center justify-center overflow-hidden transition-transform touch-none ${iconBtnShadow} ${
                     brakeLevel > 0.05
                       ? 'scale-95 text-red-400 drop-shadow-[0_0_14px_rgba(248,113,113,0.85)]'
                       : 'text-white/95 hover:text-white'
@@ -3327,7 +3335,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                   setThrottleLevel(0);
                   onTouchChange({ throttle: 0 });
                 }}
-                className={`relative flex h-[66px] w-[35px] sm:h-[82px] sm:w-[44px] md:h-[98px] md:w-[52px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
+                className={`relative flex h-[64px] w-[34px] sm:h-[78px] sm:w-[42px] md:h-[96px] md:w-[50px] items-center justify-center transition-transform touch-none ${iconBtnShadow} ${
                   throttleLevel > 0.05
                     ? 'scale-95 text-emerald-300 drop-shadow-[0_0_14px_rgba(52,211,153,0.85)]'
                     : 'text-white/95 hover:text-white'
