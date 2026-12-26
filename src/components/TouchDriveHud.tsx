@@ -595,7 +595,8 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
         const minInterval = isMoving ? (isTouchDevice ? 50 : 33) : (isTouchDevice ? 180 : 120);
         if (now - lastHudWriteMs >= minInterval) {
           lastHudWriteMs = now;
-          const rpmNorm = Math.max(0, Math.min(1, telemetry.rpm / 9000));
+          const maxScaleRpm = Math.max(6000, telemetry.redlineRpm || 7200);
+          const rpmNorm = Math.max(0, Math.min(1, telemetry.rpm / maxScaleRpm));
           const angleStr = (TACH_START_DEG + rpmNorm * (TACH_END_DEG - TACH_START_DEG)).toFixed(1);
           if (needleRef.current && angleStr !== lastNeedleStr) {
             lastNeedleStr = angleStr;

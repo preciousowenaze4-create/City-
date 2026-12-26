@@ -765,6 +765,8 @@ export class CarAudioEngine {
   private tuningEcuStage = 0;
   private tuningExhaustBurble = false;
   private tuningExhaustShot = false;
+  private exhaustCrackListeners = new Set<(intensity: number) => void>();
+  private exhaustCrackTimers = new Set<ReturnType<typeof setTimeout>>();
 
   // Active vehicle loop voices & one-shot start clip
   private voiceSet: ActiveLoopVoiceSet | null = null;
@@ -1182,8 +1184,13 @@ export class CarAudioEngine {
       this.tuningExhaustTier,
       this.tuningExhaustShot ? 2 : this.tuningExhaustBurble ? 1 : 0,
     );
-    const presenceScale = 1.26 + engineTier * 0.042 + effectiveExh * 0.055;
-    return clamp(this.carVolScale * presenceScale, 0, 1.65);
+    const presenceScale =
+      1.26 +
+      engineTier * 0.055 +
+      effectiveExh * 0.095 +
+      (this.tuningEcuStage >= 1 ? 0.04 : 0) +
+      (this.tuningEcuStage >= 2 ? 0.05 : 0);
+    return clamp(this.carVolScale * presenceScale, 0, 1.92);
   }
 
   private applyExhaustToneProfile(): void {
@@ -1221,34 +1228,34 @@ export class CarAudioEngine {
       this.tuningEngineId === 'v10_50_racing' ||
       this.tuningEngineId === 'v10_52_exotic';
 
-    // Richer low-end punch & distinct mid-upper roar as player buys higher engine/exhaust upgrades
-    const shelfHz = isMuscleOrBig ? 94 : 108 + engineAgg * 12;
+    // Clearly deeper, louder, meaner exhaust roar as player equips engine, exhaust & ECU upgrades
+    const shelfHz = isMuscleOrBig ? 92 : 106 + engineAgg * 12;
     const shelfDb =
-      engineTier * 0.28 +
-      effectiveExh * 0.85 +
-      (this.tuningEcuStage >= 1 ? 0.5 : 0) +
-      (this.tuningExhaustShot ? 0.55 : 0);
-    const barkHz = isMuscleOrBig ? 710 : isExotic ? 980 : 580 + engineAgg * 65;
+      engineTier * 0.42 +
+      effectiveExh * 1.45 +
+      (this.tuningEcuStage >= 1 ? 0.8 : 0) +
+      (this.tuningExhaustShot ? 0.9 : 0);
+    const barkHz = isMuscleOrBig ? 740 : isExotic ? 1020 : 620 + engineAgg * 80;
     const barkDb =
-      engineTier * 0.26 +
-      effectiveExh * 0.82 +
-      (this.tuningEcuStage >= 2 ? 0.55 : 0) +
-      (this.tuningExhaustBurble ? 0.45 : 0);
-    const barkQ = 0.72 + engineAgg * 0.16;
+      engineTier * 0.38 +
+      effectiveExh * 1.38 +
+      (this.tuningEcuStage >= 2 ? 0.85 : 0) +
+      (this.tuningExhaustBurble ? 0.75 : 0);
+    const barkQ = 0.74 + engineAgg * 0.18;
     const driveAmt = clamp(
-      engineTier * 0.024 +
-        effectiveExh * 0.075 +
-        (this.tuningEcuStage >= 2 ? 0.05 : 0) +
-        (this.tuningExhaustShot ? 0.06 : 0),
+      engineTier * 0.036 +
+        effectiveExh * 0.125 +
+        (this.tuningEcuStage >= 2 ? 0.075 : 0) +
+        (this.tuningExhaustShot ? 0.09 : 0),
       0,
-      0.38,
+      0.56,
     );
 
     this.engineLowShelf.frequency.setTargetAtTime(shelfHz, now, 0.04);
-    this.engineLowShelf.gain.setTargetAtTime(clamp(shelfDb, 0, 4.8), now, 0.04);
+    this.engineLowShelf.gain.setTargetAtTime(clamp(shelfDb, 0, 7.2), now, 0.04);
     this.engineBarkPeak.frequency.setTargetAtTime(barkHz, now, 0.04);
     this.engineBarkPeak.Q.setTargetAtTime(barkQ, now, 0.04);
-    this.engineBarkPeak.gain.setTargetAtTime(clamp(barkDb, 0, 4.2), now, 0.04);
+    this.engineBarkPeak.gain.setTargetAtTime(clamp(barkDb, 0, 6.4), now, 0.04);
     this.engineExhDrive.curve = makeWarmDriveCurve(driveAmt);
     if (this.engineOutGain) {
       this.engineOutGain.gain.setTargetAtTime(this.computeEngineOutputGain(), now, 0.04);
@@ -2414,6 +2421,7 @@ export class CarAudioEngine {
           }
         };
         src.start(t0);
+        this.emitExhaustCrack(delaySec, clampNumber(intensity * gainScale, 0.25, 1.25));
       };
 
       fireSingleCrack(0, 1.0, isShotgun ? -0.14 : 0);
@@ -2431,6 +2439,31 @@ export class CarAudioEngine {
       return true;
     }
     return false;
+  }
+
+  public onExhaustCrack(listener: (intensity: number) => void): () => void {
+    this.exhaustCrackListeners.add(listener);
+    return () => {
+      this.exhaustCrackListeners.delete(listener);
+    };
+  }
+
+  private emitExhaustCrack(delaySec: number, intensity: number): void {
+    if (this.exhaustCrackListeners.size === 0) return;
+    const fire = () => {
+      for (const fn of this.exhaustCrackListeners) {
+        fn(intensity);
+      }
+    };
+    if (delaySec <= 0.008) {
+      fire();
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.exhaustCrackTimers.delete(timer);
+      if (!this.muted && !this.suspendedByVisibility) fire();
+    }, Math.round(delaySec * 1000));
+    this.exhaustCrackTimers.add(timer);
   }
 
   public getExhaustPopSeq(): number {
@@ -2477,6 +2510,7 @@ export class CarAudioEngine {
         }
       };
       src.start(t0);
+      this.emitExhaustCrack(cursorSec, clampNumber(intensity * falloff, 0.25, 1.1));
       cursorSec += 0.068 + Math.random() * 0.048;
     }
     this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
@@ -2815,6 +2849,11 @@ export class CarAudioEngine {
     this.pendingRawFetches.clear();
     this.bufferCache.clear();
     this.pendingFetches.clear();
+    for (const timer of this.exhaustCrackTimers) {
+      clearTimeout(timer);
+    }
+    this.exhaustCrackTimers.clear();
+    this.exhaustCrackListeners.clear();
 
     try {
       if (this.ctx && this.ctx.state !== 'closed') {

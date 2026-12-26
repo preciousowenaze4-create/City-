@@ -2756,9 +2756,6 @@ export function createVehicleTuningController(params: {
   const pipeBoreDarkMat = trackExMat(
     new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 0.90, metalness: 0.15 }),
   );
-  const mufflerDrumMat = trackExMat(
-    new THREE.MeshStandardMaterial({ color: 0x9ca7b8, roughness: 0.24, metalness: 0.88 }),
-  );
   const weldRingMat = trackExMat(
     new THREE.MeshStandardMaterial({ color: 0xd6b47a, roughness: 0.22, metalness: 0.90 }),
   );
@@ -2841,8 +2838,6 @@ export function createVehicleTuningController(params: {
   const pipeBoreGeo = trackExGeo(new THREE.CylinderGeometry(0.84, 0.86, 0.82, 16));
   pipeBoreGeo.rotateX(Math.PI * 0.5);
   const weldCollarGeo = trackExGeo(new THREE.TorusGeometry(0.98, 0.065, 8, 20));
-  const mufflerCanGeo = trackExGeo(new THREE.CylinderGeometry(1.22, 1.30, 0.72, 18));
-  mufflerCanGeo.rotateX(Math.PI * 0.5);
 
   for (let i = 0; i < effectiveTips.length; i++) {
     const tip = effectiveTips[i];
@@ -2866,11 +2861,8 @@ export function createVehicleTuningController(params: {
     bore.position.set(0, 0.03, -0.45);
     bore.rotation.x = -0.14;
 
-    const muffler = new THREE.Mesh(mufflerCanGeo, mufflerDrumMat);
-    muffler.scale.set(1, 1, 1.45);
-    muffler.position.set(0, 0.0, -1.65);
-
-    grp.add(shell, weld, bore, muffler);
+    // Keep upgraded tips strictly hugging the car's exact real pipes without bulky fake hanging drums
+    grp.add(shell, weld, bore);
     grp.scale.setScalar(r);
     exhaustPipesGroup.add(grp);
     aftermarketTipNodes.push({
@@ -3888,7 +3880,7 @@ export function createExhaustFlameRig(
       const slicePts = isExplicitExhaust
         ? rawRearPts.filter((p) => p.z >= meshMaxZ - 0.14)
         : rawRearPts.filter(
-            (p) => p.z >= chassisRearZ - 0.19 && Math.abs(p.x) >= 0.06,
+            (p) => p.z >= chassisRearZ - 0.19 && p.y <= 0.48,
           );
 
       const minRimZ = isExplicitExhaust ? chassisRearZ - 0.48 : chassisRearZ - 0.20;
@@ -3933,13 +3925,38 @@ export function createExhaustFlameRig(
 
   const exhaustTips = cachedMetrics.exhaustTips;
 
+  // Soft procedural billowing fire-puff texture for volumetric CPM-style pouring exhaust flames
+  const makeFlamePuffTexture = (): THREE.CanvasTexture | null => {
+    if (typeof document === 'undefined') return null;
+    const size = 96;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const c = size * 0.5;
+    const grad = ctx.createRadialGradient(c, c, size * 0.04, c, c, c);
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    grad.addColorStop(0.28, 'rgba(255, 220, 170, 0.92)');
+    grad.addColorStop(0.58, 'rgba(255, 110, 28, 0.52)');
+    grad.addColorStop(0.84, 'rgba(180, 32, 4, 0.18)');
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  const flamePuffTex = makeFlamePuffTexture();
+
   const buildCrossedFlameGeo = (
     width: number,
     length: number,
     seedOffset: number,
   ): THREE.BufferGeometry => {
     const segW = 10;
-    const segL = 28;
+    const segL = 24;
     const positions: number[] = [];
     const uvs: number[] = [];
     const seeds: number[] = [];
@@ -4012,23 +4029,22 @@ export function createExhaustFlameRig(
         float along = clamp(uv.y, 0.0, 1.0);
         vAlong = along;
 
-        // Organic teardrop fire profile: tight inside nozzle, billowy middle combustion, ragged tapered licks
-        float expand = mix(0.42, 1.32, smoothstep(0.0, 0.36, along)) * (1.0 - smoothstep(0.48, 1.0, along) * 0.72);
-        float widthScale = mix(0.70, 1.24, clamp(uFlame, 0.0, 1.0)) * expand * mix(1.0, uFlameScale, 0.48);
+        // Pouring billowing profile: tight at pipe mouth, blooms fat mid-air, tumbles & tapers out
+        float bloom = mix(0.46, 1.85, smoothstep(0.0, 0.42, along)) * (1.0 - smoothstep(0.56, 1.0, along) * 0.58);
+        float widthScale = mix(0.76, 1.38, clamp(uFlame, 0.0, 1.25)) * bloom * mix(1.0, uFlameScale, 0.42);
         pos.x *= widthScale;
         pos.y *= widthScale;
 
-        // Non-straight turbulent flame curl & rising heat buoyancy once gas exits pipe rim
-        float outside = smoothstep(0.06, 0.32, along);
-        float w1 = sin(uTime * 27.0 - along * 7.4 + aSeed);
-        float w2 = sin(uTime * 46.0 - along * 13.8 + aSeed * 2.13);
-        float w3 = cos(uTime * 19.0 - along * 5.2 + aSeed * 0.87);
-        float whipAmp = (0.08 + 0.11 * uFlame) * outside * pow(along, 1.12);
-        pos.x += (w1 * 0.65 + w2 * 0.42) * whipAmp;
-        // Hot combustion naturally curls & licks upward (+Y) instead of sticking straight out
-        pos.y += (w3 * 0.55 + w2 * 0.35) * whipAmp + (0.28 * pow(along, 1.55)) * outside * (0.65 + 0.35 * uFlame);
+        // Dramatic non-straight billowing curl & buoyant upward pour (never a straight stick!)
+        float outside = smoothstep(0.04, 0.24, along);
+        float w1 = sin(uTime * 31.0 - along * 8.6 + aSeed);
+        float w2 = sin(uTime * 52.0 - along * 15.2 + aSeed * 2.13);
+        float w3 = cos(uTime * 23.0 - along * 6.4 + aSeed * 0.87);
+        float whipAmp = (0.14 + 0.16 * clamp(uFlame, 0.0, 1.2)) * outside * pow(along, 1.05);
+        pos.x += (w1 * 0.72 + w2 * 0.48) * whipAmp;
+        pos.y += (w3 * 0.62 + w2 * 0.36) * whipAmp + (0.36 * pow(along, 1.38)) * outside * (0.65 + 0.45 * clamp(uFlame, 0.0, 1.2));
 
-        float lengthPulse = mix(0.55, 1.22, clamp(uFlame, 0.0, 1.0)) * uFlameScale * (0.85 + 0.18 * sin(uTime * 36.0 + aSeed * 1.4));
+        float lengthPulse = mix(0.48, 1.15, clamp(uFlame, 0.0, 1.2)) * mix(0.85, 1.48, clamp((uFlameScale - 0.8) / 1.5, 0.0, 1.0)) * (0.82 + 0.22 * sin(uTime * 42.0 + aSeed * 1.4));
         pos.z *= lengthPulse;
 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -4061,76 +4077,115 @@ export function createExhaustFlameRig(
 
       float fbm(vec2 p) {
         float v = 0.0;
-        float a = 0.54;
+        float a = 0.56;
         for (int i = 0; i < 4; i++) {
           v += a * noise2D(p);
-          p = p * 2.12 + vec2(2.1, -3.4);
+          p = p * 2.18 + vec2(2.4, -3.7);
           a *= 0.5;
         }
         return v;
       }
 
       void main() {
-        vec2 flowUv = vec2(vUv.x * 4.6 + vSeed * 0.53, vAlong * 3.8 - uTime * 11.2);
+        vec2 flowUv = vec2(vUv.x * 5.2 + vSeed * 0.61, vAlong * 3.4 - uTime * 12.8);
         float turb = fbm(flowUv);
-        float fineFlicker = noise2D(vec2(vUv.x * 13.5 - uTime * 5.8, vAlong * 10.2 - uTime * 19.6));
-        float sparkCell = noise2D(vec2(vUv.x * 22.0 + vSeed, vAlong * 18.0 - uTime * 26.0));
+        float fineFlicker = noise2D(vec2(vUv.x * 14.5 - uTime * 6.4, vAlong * 9.5 - uTime * 21.0));
+        float sparkCell = noise2D(vec2(vUv.x * 24.0 + vSeed, vAlong * 16.0 - uTime * 28.0));
 
         float centeredX = (vUv.x - 0.5) * 2.0;
-        // Domain-warped jagged fire edges so silhouette burns like live gasoline fire
-        float edgeWarp = (turb - 0.46) * 0.95 * (0.18 + vAlong * 0.95);
-        float radialDist = abs(centeredX + edgeWarp * 0.48);
-        float widthMask = 1.0 - smoothstep(0.10, 0.92, radialDist + vAlong * 0.16);
+        float edgeWarp = (turb - 0.45) * 1.25 * (0.22 + vAlong * 1.05);
+        float radialDist = abs(centeredX + edgeWarp * 0.56);
+        float widthMask = 1.0 - smoothstep(0.14, 0.96, radialDist + vAlong * 0.08);
 
-        float startFade = smoothstep(0.0, 0.045, vAlong);
-        float tongueCutoff = 0.96 - (1.0 - turb) * 0.48 - (1.0 - fineFlicker) * 0.22;
-        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.36, tongueCutoff, vAlong);
+        float startFade = smoothstep(0.0, 0.055, vAlong);
+        float tongueCutoff = 0.94 - (1.0 - turb) * 0.52 - (1.0 - fineFlicker) * 0.24;
+        float tipMask = 1.0 - smoothstep(tongueCutoff * 0.30, tongueCutoff, vAlong);
 
-        float embers = smoothstep(0.84, 0.98, sparkCell) * smoothstep(0.35, 0.85, vAlong) * (1.0 - vAlong * 0.85);
-        float fireDensity = widthMask * startFade * tipMask * (0.58 + turb * 0.82) + embers * 0.72;
-        float alpha = clamp(fireDensity * uFlame * 1.45, 0.0, 1.0);
+        float embers = smoothstep(0.82, 0.98, sparkCell) * smoothstep(0.28, 0.88, vAlong) * (1.0 - vAlong * 0.72);
+        float fireDensity = widthMask * startFade * tipMask * (0.62 + turb * 0.88) + embers * 0.85;
+        float alpha = clamp(fireDensity * uFlame * 1.52, 0.0, 1.0);
         if (alpha < 0.02) discard;
 
-        vec3 bluePlasma = vec3(0.38, 0.78, 2.05);
-        vec3 whiteCore = vec3(2.05, 1.75, 0.92);
-        vec3 fieryOrange = vec3(1.88, 0.58, 0.04);
-        vec3 deepCrimson = vec3(1.18, 0.12, 0.01);
+        // Authentic CPM hydrocarbon backfire: electric blue-cyan at pipe mouth -> white-blue flash -> rich pouring orange -> crimson tail
+        vec3 deepBlue = vec3(0.16, 0.56, 2.15);
+        vec3 cyanCore = vec3(0.65, 1.22, 2.35);
+        vec3 richOrange = vec3(2.05, 0.46, 0.03);
+        vec3 moltenAmber = vec3(1.85, 0.72, 0.08);
+        vec3 deepCrimson = vec3(1.22, 0.10, 0.01);
 
-        float coreHeat = clamp((1.0 - radialDist * 1.25) * (1.0 - vAlong * 0.88) + fineFlicker * 0.24, 0.0, 1.0);
-        vec3 col = mix(fieryOrange, whiteCore, smoothstep(0.34, 0.82, coreHeat));
-        // Transparent electric-blue rich fuel burn at the pipe mouth
-        col = mix(col, bluePlasma, (1.0 - smoothstep(0.02, 0.22, vAlong)) * (0.58 + 0.30 * uFlame));
-        // Dancing ragged crimson/amber fire licks near outer tip
-        col = mix(col, deepCrimson, smoothstep(0.50, 0.96, vAlong + (1.0 - turb) * 0.18));
-        col += vec3(1.5, 0.65, 0.10) * embers;
-        col *= (0.88 + 0.48 * fineFlicker + uHeat * 0.22);
+        float flameZone = vAlong + (turb - 0.45) * 0.24;
+        vec3 col = mix(richOrange, moltenAmber, smoothstep(0.18, 0.52, (1.0 - radialDist) * (1.0 - vAlong * 0.4)));
+        col = mix(col, deepCrimson, smoothstep(0.50, 0.96, flameZone));
+        // Strong electric blue rich-fuel burn pouring out of the pipe mouth
+        float blueMask = (1.0 - smoothstep(0.05, 0.34, flameZone)) * clamp(0.68 + uFlame * 0.32, 0.0, 1.0);
+        col = mix(col, mix(deepBlue, cyanCore, clamp(1.0 - radialDist * 1.15, 0.0, 1.0)), blueMask);
+        // Subtle hot spark embers tumbling out the tail
+        col += vec3(1.8, 0.58, 0.08) * embers;
+        col *= (0.90 + 0.46 * fineFlicker + uHeat * 0.24);
 
-        gl_FragColor = vec4(col, alpha * 0.95);
+        gl_FragColor = vec4(col, alpha * 0.96);
       }
     `,
   });
 
-  const FLAME_LEN = exhaustTips.length >= 4 ? 0.84 : 0.96;
+  // Shorter, fatter, billowing base plumes (0.58–0.68m instead of rigid 0.96m sticks!)
+  const FLAME_LEN = exhaustTips.length >= 4 ? 0.58 : 0.68;
   const exhaustGeos: THREE.BufferGeometry[] = [];
   const exhaustMeshes: THREE.Mesh[] = [];
+  const puffSprites: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    tipIdx: number;
+    phaseOffset: number;
+    baseRadius: number;
+  }> = [];
+  const PUFFS_PER_TIP = 4;
+
   for (let i = 0; i < exhaustTips.length; i++) {
     const tip = exhaustTips[i];
-    const plumeWidth = Math.max(0.15, tip.radius * 3.15);
+    const plumeWidth = Math.max(0.18, tip.radius * 3.85);
     const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 4.23);
     exhaustGeos.push(geo);
 
     const flameMesh = new THREE.Mesh(geo, flameShaderMat);
     flameMesh.position.set(tip.x, tip.y + 0.01, tip.zInner);
-    flameMesh.rotation.set(-0.14, Math.abs(tip.x) < 0.12 ? 0 : Math.sign(tip.x) * 0.055, 0);
+    flameMesh.rotation.set(-0.22, Math.abs(tip.x) < 0.12 ? 0 : Math.sign(tip.x) * 0.06, 0);
     flameMesh.visible = false;
     flameMesh.frustumCulled = false;
 
     chassisGroup.add(flameMesh);
     exhaustMeshes.push(flameMesh);
+
+    if (flamePuffTex) {
+      for (let p = 0; p < PUFFS_PER_TIP; p++) {
+        const sMat = new THREE.SpriteMaterial({
+          map: flamePuffTex,
+          color: 0xff7722,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const sprite = new THREE.Sprite(sMat);
+        sprite.visible = false;
+        sprite.frustumCulled = false;
+        chassisGroup.add(sprite);
+        puffSprites.push({
+          sprite,
+          mat: sMat,
+          tipIdx: i,
+          phaseOffset: (p / PUFFS_PER_TIP) + i * 0.19,
+          baseRadius: Math.max(0.06, tip.radius),
+        });
+      }
+    }
   }
 
-  const exhaustFlameLight = new THREE.PointLight(0xff6b1a, 0, 8.5, 2.0);
+  const exhaustFlameLight = new THREE.PointLight(0x55aaff, 0, 9.5, 2.0);
   exhaustFlameLight.visible = false;
+  const _colBlue = new THREE.Color(0x4ea8ff);
+  const _colOrange = new THREE.Color(0xff5210);
+  const _colTmp = new THREE.Color();
   const avgTipX =
     exhaustTips.length > 0
       ? exhaustTips.reduce((acc, t) => acc + t.x, 0) / exhaustTips.length
@@ -4143,36 +4198,70 @@ export function createExhaustFlameRig(
     exhaustTips.length > 0
       ? exhaustTips.reduce((acc, t) => acc + t.zRim, 0) / exhaustTips.length
       : cachedMetrics.chassisRearZ;
-  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.08, avgTipZ + 0.36);
+  exhaustFlameLight.position.set(avgTipX, avgTipY + 0.10, avgTipZ + 0.34);
   if (exhaustTips.length > 0) {
     chassisGroup.add(exhaustFlameLight);
   }
+  let tipExtZ = 0;
 
   return {
     chassisMinZ: cachedMetrics.chassisMinZ,
     chassisRearZ: cachedMetrics.chassisRearZ,
     exhaustTips,
     setTipExtension: (extensionZ: number) => {
+      tipExtZ = extensionZ;
       for (let i = 0; i < exhaustMeshes.length; i++) {
         exhaustMeshes[i].position.z = exhaustTips[i].zInner + extensionZ;
       }
-      exhaustFlameLight.position.z = avgTipZ + 0.36 + extensionZ;
+      exhaustFlameLight.position.z = avgTipZ + 0.34 + extensionZ;
     },
     setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
-      const f = allowVfx ? Math.min(1.25, Math.max(0, flame01)) : 0;
+      const f = allowVfx ? Math.min(1.3, Math.max(0, flame01)) : 0;
+      const sc = Math.min(1.9, Math.max(0.75, flameScale));
       flameUniforms.uTime.value = elapsed;
       flameUniforms.uHeat.value = h;
       flameUniforms.uFlame.value = f;
-      flameUniforms.uFlameScale.value = Math.min(1.85, Math.max(0.75, flameScale));
+      flameUniforms.uFlameScale.value = sc;
 
       const showFlame = allowVfx && f > 0.025;
       for (let i = 0; i < exhaustMeshes.length; i++) {
         exhaustMeshes[i].visible = showFlame;
       }
+
+      // Billowing volumetric puff sprites pouring & curling upward out of each real pipe mouth
+      for (let i = 0; i < puffSprites.length; i++) {
+        const pf = puffSprites[i];
+        if (!showFlame) {
+          pf.sprite.visible = false;
+          continue;
+        }
+        const tip = exhaustTips[pf.tipIdx];
+        const age = (elapsed * 6.8 + pf.phaseOffset) % 1.0; // rapid tumbling flame puffs
+        const outDist = (0.04 + age * 0.56 * Math.min(1.45, sc)) * (0.72 + f * 0.42);
+        const curlX = Math.sin(elapsed * 22.0 + i * 2.71) * age * 0.14;
+        const curlY = age * age * (0.20 + 0.10 * f) + Math.cos(elapsed * 18.0 + i * 1.9) * age * 0.05;
+        pf.sprite.position.set(
+          tip.x + curlX,
+          tip.y + 0.015 + curlY,
+          tip.zRim + tipExtZ + outDist,
+        );
+        const puffSize = pf.baseRadius * (2.2 + age * 3.8) * Math.min(1.5, sc) * (0.78 + f * 0.34);
+        pf.sprite.scale.set(puffSize, puffSize * (0.85 + 0.3 * age), 1);
+        // Electric blue near the pipe mouth -> pouring rich orange/crimson as the puff expands!
+        _colTmp.copy(_colBlue).lerp(_colOrange, Math.min(1, Math.max(0, (age - 0.10) / 0.36)));
+        pf.mat.color.copy(_colTmp);
+        const fade = Math.sin(age * Math.PI) * (1.0 - age * 0.28);
+        pf.mat.opacity = Math.min(0.92, fade * f * 0.88);
+        pf.sprite.visible = pf.mat.opacity > 0.02;
+      }
+
       if (showFlame) {
-        const flickerLight = 0.76 + 0.24 * Math.sin(elapsed * 54);
-        exhaustFlameLight.intensity = f * 8.5 * Math.min(1.5, flameScale) * flickerLight;
+        const flickerLight = 0.74 + 0.26 * Math.sin(elapsed * 58);
+        // Hot blue flash right when flame spikes high, shifting warm orange as it pours out
+        const blueMix = Math.min(1, Math.max(0, (f - 0.72) * 1.8));
+        exhaustFlameLight.color.copy(_colOrange).lerp(_colBlue, blueMix * 0.65);
+        exhaustFlameLight.intensity = f * 9.8 * Math.min(1.55, sc) * flickerLight;
         exhaustFlameLight.visible = true;
       } else {
         exhaustFlameLight.intensity = 0;
@@ -4183,6 +4272,10 @@ export function createExhaustFlameRig(
       for (const geo of exhaustGeos) {
         geo.dispose();
       }
+      for (const pf of puffSprites) {
+        pf.mat.dispose();
+      }
+      flamePuffTex?.dispose();
       flameShaderMat.dispose();
     },
   };

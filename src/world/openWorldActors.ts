@@ -113,6 +113,7 @@ export interface PlayerActorStatus {
   capabilities: VehicleCapabilities;
   speedKmh: number;
   rpm: number;
+  redlineRpm: number;
   throttle: number;
   braking: boolean;
   gearLabel: string;
@@ -2682,18 +2683,20 @@ export async function createOpenWorldActors(options: {
         targetRpm = phys.idleRpm;
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const atLimiter = throttleInput > 0.88 && carState.rpm > liveRedlineRpm - 210;
-        const limiterBounce = atLimiter ? Math.sin(elapsed * 32) * 95 : 0;
-        if (atLimiter && hasAggressiveExhaust && elapsed - carState.lastLimiterPopAt > 0.22) {
+        const atLimiter = throttleInput > 0.85 && carState.rpm > liveRedlineRpm - 210;
+        const limiterBounce = atLimiter ? Math.sin(elapsed * 34) * 115 : 0;
+        const limCooldown = upg.exhaustShot ? 0.14 : hasAggressiveExhaust ? 0.19 : 0.27;
+        if (!isElectric && atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.96);
-          carAudioEngine.triggerShiftPop(0.92, false, false);
+          const limFlame = upg.exhaustShot ? 1.18 : hasAggressiveExhaust ? 1.0 : 0.72;
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.22 : hasAggressiveExhaust ? 0.17 : 0.12);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, limFlame);
+          carAudioEngine.triggerShiftPop(hasAggressiveExhaust ? 0.96 : 0.72, upg.exhaustShot, false);
         }
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          throttleInput * (liveRedlineRpm - phys.idleRpm - 180) +
+          throttleInput * (liveRedlineRpm - phys.idleRpm) +
           limiterBounce;
       } else if (isElectric && activeGear === 'R') {
         // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
@@ -2799,17 +2802,17 @@ export async function createOpenWorldActors(options: {
 
       if (throttleInput <= 0.03 && carState.rpm > clampedTarget && !inCatchSurge) {
         const aboveTarget = carState.rpm - clampedTarget;
-        const approach = clamp(aboveTarget / 520, 0.28, 1.0);
+        const approach = clamp(aboveTarget / 480, 0.28, 1.0);
         const isFreeDecel = activeGear === 'P' || activeGear === 'N';
-        const baseDecel = isFreeDecel ? 1550 : 1250;
-        const decelRpmPerSec = (baseDecel + 0.52 * Math.max(0, carState.rpm - phys.idleRpm)) * approach;
+        const baseDecel = isFreeDecel ? 2150 : 1350;
+        const decelRpmPerSec = (baseDecel + 0.65 * Math.max(0, carState.rpm - phys.idleRpm)) * approach;
         carState.rpm = Math.max(clampedTarget, carState.rpm - decelRpmPerSec * dt);
       } else {
         const rpmDampRate = inCatchSurge
           ? 24
           : clampedTarget >= carState.rpm
-            ? (activeGear === 'P' || activeGear === 'N' ? 21.0 : throttleInput > 0.25 ? 20.5 : 14.5)
-            : 6.2;
+            ? (activeGear === 'P' || activeGear === 'N' ? 29.0 : throttleInput > 0.25 ? 21.5 : 14.5)
+            : 6.4;
         carState.rpm = damp(carState.rpm, clampedTarget, rpmDampRate, dt);
       }
       carState.gearLabel = targetGearLabel;
@@ -2852,7 +2855,7 @@ export async function createOpenWorldActors(options: {
 
       if (carState.flameHoldTimer > 0) {
         carState.flameHoldTimer = Math.max(0, carState.flameHoldTimer - dt);
-        const burnPulse = 0.84 + 0.16 * Math.sin(elapsed * 44);
+        const burnPulse = 0.78 + 0.22 * Math.sin(elapsed * 52);
         carState.exhaustFlame = Math.max(carState.exhaustFlame, burnPulse);
       }
 
@@ -2862,12 +2865,12 @@ export async function createOpenWorldActors(options: {
         carState.flameHoldTimer = 0;
       } else {
         const continuousBoostFlame =
-          (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.78 && rpmNorm > 0.72
-            ? 0.68 + Math.sin(elapsed * 42) * 0.18
+          (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.80 && rpmNorm > 0.76
+            ? 0.62 + Math.sin(elapsed * 48) * 0.18
             : 0;
         carState.exhaustFlame = Math.max(
           continuousBoostFlame,
-          damp(carState.exhaustFlame, 0, 6.2, dt),
+          damp(carState.exhaustFlame, 0, 8.8, dt),
         );
       }
     }
@@ -3601,6 +3604,16 @@ export async function createOpenWorldActors(options: {
     })();
   };
 
+  const unsubExhaustCrack = carAudioEngine.onExhaustCrack((intensity) => {
+    if (actorsDisposed) return;
+    const isEvNow = Boolean(
+      activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev',
+    );
+    if (isEvNow) return;
+    carState.exhaustFlame = Math.max(carState.exhaustFlame, clamp(0.65 + intensity * 0.55, 0.65, 1.25));
+    carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.10 + intensity * 0.06);
+  });
+
   const unsubProfile = subscribeModularConfig((nextCfg) => {
     if (footHandle) {
       footHandle.updateConfig(nextCfg);
@@ -4231,6 +4244,7 @@ export async function createOpenWorldActors(options: {
         },
         speedKmh: Math.round(Math.abs(carState.speed) * 3.6),
         rpm: Math.round(carState.rpm),
+        redlineRpm: Math.round(cachedEffSpecs.maxRpm || activeSpec.physics.redlineRpm || 7200),
         throttle: clamp(carState.prevThrottleInput, 0, 1),
         braking: carState.brakePressure > 0.08,
         gearLabel: carState.gearLabel,
@@ -4273,6 +4287,7 @@ export async function createOpenWorldActors(options: {
     },
     dispose: () => {
       actorsDisposed = true;
+      unsubExhaustCrack();
       unsubProfile();
       if (footHandle) {
         footGroup.remove(footHandle.root);

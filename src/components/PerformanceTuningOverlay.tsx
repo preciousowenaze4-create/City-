@@ -770,7 +770,9 @@ export const PerformanceTuningOverlay: React.FC<PerformanceTuningOverlayProps> =
                       ? 'SINGLE EXHAUST:'
                       : exhaustTipCount === 2
                         ? 'TWIN EXHAUST:'
-                        : 'QUAD EXHAUST:'}
+                        : exhaustTipCount === 3
+                          ? 'TRIPLE EXHAUST:'
+                          : 'QUAD EXHAUST:'}
                   </span>
                   <span className="block line-clamp-2 whitespace-normal text-white">
                     {previewEff.dynamicExhaustDesc}

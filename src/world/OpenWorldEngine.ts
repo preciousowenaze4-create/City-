@@ -469,6 +469,7 @@ export class OpenWorldEngine {
   private lastStatsSig = '';
   private unsubscribeSettings: (() => void) | null = null;
   private unsubscribeGarage: (() => void) | null = null;
+  private unsubscribeExhaustCrack: (() => void) | null = null;
   private measuredFps = 60;
   private fpsAccumMs = 0;
   private fpsFrames = 0;
@@ -478,6 +479,17 @@ export class OpenWorldEngine {
   constructor(container: HTMLElement, listeners: OpenWorldListeners) {
     this.container = container;
     this.listeners = listeners;
+    this.unsubscribeExhaustCrack = carAudioEngine.onExhaustCrack((intensity) => {
+      if (this.disposed || !this.showroomUpgradeTab?.startsWith('tuning')) return;
+      this.showroomRevFlame = Math.max(
+        this.showroomRevFlame,
+        Math.min(1.25, 0.68 + intensity * 0.52),
+      );
+      this.showroomRevFlameHold = Math.max(
+        this.showroomRevFlameHold,
+        0.10 + intensity * 0.055,
+      );
+    });
 
     this.isSoftwareGl =
       this.isMobile || this.isIOS
@@ -1672,6 +1684,7 @@ export class OpenWorldEngine {
   public getDriveTelemetry(): {
     speedKmh: number;
     rpm: number;
+    redlineRpm: number;
     gearLabel: string;
     wheelSteerRad: number;
     vehicleHealth: number;
@@ -1683,6 +1696,7 @@ export class OpenWorldEngine {
     return {
       speedKmh: pStatus?.speedKmh ?? 0,
       rpm: pStatus?.rpm ?? 0,
+      redlineRpm: pStatus?.redlineRpm ?? 7200,
       gearLabel: pStatus?.gearLabel ?? (this.currentSettings.car.automatic ? 'D' : 'N'),
       wheelSteerRad: pStatus?.wheelSteerRad ?? 0,
       vehicleHealth: pStatus?.vehicleHealth ?? 100,
@@ -2904,12 +2918,12 @@ export class OpenWorldEngine {
 
       if (isTuningTab) {
         const atLimiter = revThrottle > 0.85 && this.showroomRevRpm > redlineRpm - 210;
-        const limiterBounce = atLimiter ? Math.sin(elapsedNow * 32) * 110 : 0;
+        const limiterBounce = atLimiter ? Math.sin(elapsedNow * 34) * 120 : 0;
         const targetRpm =
           idleRpm +
-          revThrottle * (redlineRpm - idleRpm - 140) +
+          revThrottle * (redlineRpm - idleRpm) +
           limiterBounce;
-        const rate = targetRpm >= this.showroomRevRpm ? 13.5 : 4.2;
+        const rate = targetRpm >= this.showroomRevRpm ? 26.0 : 5.8;
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
 
         const isElectricCar = Boolean(
@@ -2922,15 +2936,17 @@ export class OpenWorldEngine {
             eff.upgrade.exhaustShot ||
             eff.upgrade.ecuStage >= 2 ||
             eff.upgrade.engineId !== 'stock');
+        // Fire crisp blue-orange limiter crack & flame even on stock cars when held to redline; bigger on upgrades!
         if (
+          !isElectricCar &&
           atLimiter &&
-          hasShowroomPopExhaust &&
-          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.16 : 0.22)
+          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.19 : 0.28)
         ) {
           this.showroomRevLastPopAt = elapsedNow;
-          this.showroomRevFlame = 1.0;
-          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.28 : 0.20);
-          carAudioEngine.triggerShiftPop(0.92, eff.upgrade.exhaustShot, false);
+          const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.72;
+          this.showroomRevFlame = limIntensity;
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.24 : hasShowroomPopExhaust ? 0.18 : 0.12);
+          carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.96 : 0.74, eff.upgrade.exhaustShot, false);
         }
         if (
           hasShowroomPopExhaust &&
@@ -2938,22 +2954,22 @@ export class OpenWorldEngine {
           revThrottle <= 0.05 &&
           this.showroomRevRpm > idleRpm + 1400
         ) {
-          this.showroomRevFlame = 1.0;
+          this.showroomRevFlame = eff.upgrade.exhaustShot ? 1.18 : 1.0;
           this.showroomRevFlameHold = Math.max(
             this.showroomRevFlameHold,
-            eff.upgrade.exhaustShot ? 0.36 : eff.upgrade.exhaustBurble ? 0.30 : 0.24,
+            eff.upgrade.exhaustShot ? 0.34 : eff.upgrade.exhaustBurble ? 0.28 : 0.22,
           );
           if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
-            carAudioEngine.triggerOverrunBurble(0.92);
+            carAudioEngine.triggerOverrunBurble(0.95);
           } else {
-            carAudioEngine.triggerShiftPop(0.94, eff.upgrade.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(0.96, eff.upgrade.exhaustShot, false);
           }
         }
         this.showroomRevPrevThrottle = revThrottle;
 
         const rpmNorm = THREE.MathUtils.clamp((this.showroomRevRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm), 0, 1);
         this.showroomRevHeat = THREE.MathUtils.clamp(
-          this.showroomRevHeat + ((revThrottle > 0.1 ? 0.55 : -0.18) * dt),
+          this.showroomRevHeat + ((revThrottle > 0.1 ? 0.65 : -0.18) * dt),
           0,
           1,
         );
@@ -5944,6 +5960,8 @@ export class OpenWorldEngine {
     this.unsubscribeSettings = null;
     this.unsubscribeGarage?.();
     this.unsubscribeGarage = null;
+    this.unsubscribeExhaustCrack?.();
+    this.unsubscribeExhaustCrack = null;
     this.stopLoop();
     if (this.resizeRafId) {
       cancelAnimationFrame(this.resizeRafId);
