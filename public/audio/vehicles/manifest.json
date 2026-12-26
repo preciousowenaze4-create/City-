@@ -425,202 +425,183 @@
     "dodge_challenger_srt_demon": {
       "vehicle": "2015 Dodge V8 (User-Provided Real Recording for Dodge Challenger SRT Demon)",
       "origin": "user_provided_real_recording",
-      "sourceFile": "https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Carsand/u_logan-2015-dodgemp3-452473-cut.mp3",
-      "processing": "Pure stems extracted exclusively from the user recording: untouched 1.60s start.wav (key-on -> cold-start bark -> built-in idle tail), unshifted 1.000x idle.wav (112 Hz), strictly ascending rubberband pitch-locked RPM ladder above idle (120 -> 290 Hz, distinct 300 Hz limiter), warm coast stems, and real 8.42-8.74s exhaust pop. No extra supercharger overlay clip.",
+      "sourceFile": "public/assets/aistudio/ScreenRecording_12-22-2026_11-58-31_PM_1_b3a1af7f.mp3 (start.wav kept from u_logan-2015-dodgemp3-452473-cut.mp3)",
+      "processing": "Untouched original 1.60s start.wav (key-on -> cold-start bark -> built-in idle tail) paired with pure time-domain soxr-resampled seamless looping stems (no phase-vocoder rubberband buzz) extracted exclusively from the user's new real V8 recording (ScreenRecording_12-22-2026_11-58-31_PM_1_b3a1af7f.mp3): steady 0.72-1.44s idle.wav (zero auto-rev), strictly ascending 1.18x-2.90x V8 rev ladder with warm saturation & EQ shaping, distinct 3.08x limiter with smooth fuel-cut bounce, warm overrun/coast burble stems (2.86-3.30s low + warm low-passed mid/high), and sharp 4.08-4.38s exhaust pop. No extra supercharger overlay clip.",
       "usedByProfiles": [
         "dodge_demon_hemi_v8",
         "american_v8_muscle"
       ],
       "files": {
         "idle.wav": {
+          "durationSec": 1.284,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 1.271,
-          "rms": 0.132,
-          "peak": 0.2936,
-          "measuredF0Hz": 112.8,
-          "sha256": "de415f45e195c2575c62d7b6c4ee6386ca9cb1966bd08ff25f82213ab468907f"
+          "rms": 0.13,
+          "peak": 0.44,
+          "sizeBytes": 113308,
+          "sha256": "11cc231cab2115ef8c587f4ac1fabc2372bc046503b7c1bfa4cdac648612d072",
+          "measuredF0Hz": 101.2
         },
         "limiter.wav": {
+          "durationSec": 0.977,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.671,
-          "rms": 0.186,
-          "peak": 0.5929,
-          "measuredF0Hz": 300,
-          "sha256": "2a3b090954e69fa778744effa552dd54005cf7c11a4a4a1492cdb97f63ed73dd"
+          "rms": 0.2,
+          "peak": 0.5901,
+          "sizeBytes": 86192,
+          "sha256": "6ac5fe007548ef8e09f94417ce0662fad0907d569d95b5f153c8042e50623bc3",
+          "measuredF0Hz": 311.7
         },
         "off_1600.wav": {
+          "durationSec": 0.989,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.724,
           "rms": 0.12,
-          "peak": 0.2333,
-          "measuredF0Hz": 123.5,
-          "sha256": "e6cb7bc07609ed1d92dd5a7096152e9e807408eaacbef5745b4289e8c5dfa016"
+          "peak": 0.3166,
+          "sizeBytes": 87244,
+          "sha256": "fbd1a066584306c3ca232d226aefc303e1cc219c315818a48d961b93d84aa73e",
+          "measuredF0Hz": 121.4
         },
         "off_2400.wav": {
+          "durationSec": 0.975,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.695,
           "rms": 0.126,
-          "peak": 0.2589,
-          "measuredF0Hz": 73.6,
-          "sha256": "eb5a92a9545e9d2ddd52d1c6ef48aadaf16ae6204bdd69151da74f0a8f39191b"
+          "peak": 0.3334,
+          "sizeBytes": 86048,
+          "sha256": "8b4f2bda12f28c1c84db23f30d170e43341281c9e5f7ddb08403efb7eea52c39",
+          "measuredF0Hz": 147.8
         },
         "off_3400.wav": {
+          "durationSec": 1.17,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.788,
           "rms": 0.132,
-          "peak": 0.4006,
-          "measuredF0Hz": 178.5,
-          "sha256": "f6c80bc2837f789d99aa07dff823884eb4a12c7ed44bfad72027deac0b13a285"
+          "peak": 0.3839,
+          "sizeBytes": 103276,
+          "sha256": "1d15105a4a8536170def7ff5c4d290e41e29392e58bba64f4e79bb0a9c451ed5",
+          "measuredF0Hz": 180.1
         },
         "off_4600.wav": {
+          "durationSec": 0.937,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.751,
           "rms": 0.138,
-          "peak": 0.412,
-          "measuredF0Hz": 215.1,
-          "sha256": "1cb23ac3fe965075698408b67ee97fa51c84fa5d5d98bfb18139358d08515d70"
+          "peak": 0.4087,
+          "sizeBytes": 82700,
+          "sha256": "30bbb68dc2731dde549b7693d1eb5e474d4b55048a7e219d946131d4f5fe8bcd",
+          "measuredF0Hz": 216.6
         },
         "off_5800.wav": {
+          "durationSec": 0.995,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.708,
           "rms": 0.144,
-          "peak": 0.3835,
-          "measuredF0Hz": 257.9,
-          "sha256": "94a2c2a6e7b905cec2cb5ccafa2ba44eb844122b7ba3e3b6213088fcedec4849"
+          "peak": 0.4352,
+          "sizeBytes": 87804,
+          "sha256": "c3748392d805d4ae2e5cbce8969ab4f37d32533bc4908bcc0a7dfd7a5864f109",
+          "measuredF0Hz": 255.0
         },
         "off_high.wav": {
+          "durationSec": 0.937,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.751,
           "rms": 0.138,
-          "peak": 0.412,
-          "measuredF0Hz": 215.1,
-          "sha256": "1cb23ac3fe965075698408b67ee97fa51c84fa5d5d98bfb18139358d08515d70"
+          "peak": 0.4087,
+          "sizeBytes": 82700,
+          "sha256": "30bbb68dc2731dde549b7693d1eb5e474d4b55048a7e219d946131d4f5fe8bcd",
+          "measuredF0Hz": 216.6
         },
         "off_low.wav": {
+          "durationSec": 0.989,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.724,
           "rms": 0.12,
-          "peak": 0.2333,
-          "measuredF0Hz": 123.5,
-          "sha256": "e6cb7bc07609ed1d92dd5a7096152e9e807408eaacbef5745b4289e8c5dfa016"
+          "peak": 0.3166,
+          "sizeBytes": 87244,
+          "sha256": "fbd1a066584306c3ca232d226aefc303e1cc219c315818a48d961b93d84aa73e",
+          "measuredF0Hz": 121.4
         },
         "on_1500.wav": {
+          "durationSec": 0.987,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.757,
           "rms": 0.146,
-          "peak": 0.3463,
-          "measuredF0Hz": 119.5,
-          "sha256": "8936a7336699e9ae49cd9d5a9fe1bb80333beacc2a5c611ec5161774de252e9f"
+          "peak": 0.5134,
+          "sizeBytes": 87096,
+          "sha256": "099a8098c15cd3c423a9ca89d9dbfce0cac61b0f4787a817a6b942c07ff3eae9",
+          "measuredF0Hz": 119.4
         },
         "on_2100.wav": {
+          "durationSec": 1.175,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 1.046,
-          "rms": 0.154,
-          "peak": 0.3398,
-          "measuredF0Hz": 137.8,
-          "sha256": "b184435b085e100b1cc04c713f150e2343c2f964cc3978bc35788150424913c5"
+          "rms": 0.156,
+          "peak": 0.4885,
+          "sizeBytes": 103658,
+          "sha256": "8408d97809d3017c96d588f9192aee37963b9e1d3933f9cc6f90c881b5e2b512",
+          "measuredF0Hz": 139.7
         },
         "on_2900.wav": {
+          "durationSec": 0.965,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.691,
-          "rms": 0.16,
-          "peak": 0.4853,
-          "measuredF0Hz": 162.7,
-          "sha256": "db772e8fa14cae57dd199fd9dbb62a8468ef48aab553aa23633005ecd93b84ee"
+          "rms": 0.166,
+          "peak": 0.4862,
+          "sizeBytes": 85118,
+          "sha256": "8ebc5930bd6a17b6fb6f26ab9082a03ee5a4042e5b219a4839fc7ce151cff2dc",
+          "measuredF0Hz": 163.9
         },
         "on_3800.wav": {
+          "durationSec": 1.096,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.673,
-          "rms": 0.166,
-          "peak": 0.4835,
-          "measuredF0Hz": 190.9,
-          "sha256": "5318a33bda823e435bb94aa3345ee32deedaf8bf10a5a7843b8304dcd449b435"
+          "rms": 0.175,
+          "peak": 0.4971,
+          "sizeBytes": 96740,
+          "sha256": "550227a774acde5de9a091c354514e0bc5c6bb5585f1ef135db304018277d711",
+          "measuredF0Hz": 192.3
         },
         "on_4800.wav": {
+          "durationSec": 0.903,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.724,
-          "rms": 0.172,
-          "peak": 0.4672,
-          "measuredF0Hz": 222.7,
-          "sha256": "904d20e9878511500a6674365f79c59a0d7eb5508d5930e84807205c74ea1cb6"
+          "rms": 0.183,
+          "peak": 0.5032,
+          "sizeBytes": 79716,
+          "sha256": "e1760888e94ed7b8e9e0395c91ccec387b1d2c3a9d6a5ac85ed938ae63a9f987",
+          "measuredF0Hz": 224.7
         },
         "on_5800.wav": {
+          "durationSec": 0.979,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.708,
-          "rms": 0.178,
-          "peak": 0.4817,
-          "measuredF0Hz": 257.9,
-          "sha256": "de356a67f6849d7ddd2af5b8165c0b7246a45fc432ff674aed9f49aaee2bb7f5"
+          "rms": 0.19,
+          "peak": 0.5203,
+          "sizeBytes": 86404,
+          "sha256": "844a15fc18140c2ca8db258e3c6004f440b1f3dd7298401502f126df05dc3247",
+          "measuredF0Hz": 259.1
         },
         "on_6600.wav": {
+          "durationSec": 0.864,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.658,
-          "rms": 0.184,
-          "peak": 0.5852,
-          "measuredF0Hz": 290.1,
-          "sha256": "00e30888636b6dab75048c48ba8a9f89dd0ec24a3cbc0acfd8508683d83a4725"
+          "rms": 0.196,
+          "peak": 0.5431,
+          "sizeBytes": 76284,
+          "sha256": "57ede1b218df95b1a3476d11348d731db526b9c63431a2edc0f6ba6b66335c97",
+          "measuredF0Hz": 293.5
         },
         "on_high.wav": {
+          "durationSec": 0.979,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.708,
-          "rms": 0.178,
-          "peak": 0.4817,
-          "measuredF0Hz": 257.9,
-          "sha256": "de356a67f6849d7ddd2af5b8165c0b7246a45fc432ff674aed9f49aaee2bb7f5"
+          "rms": 0.19,
+          "peak": 0.5203,
+          "sizeBytes": 86404,
+          "sha256": "844a15fc18140c2ca8db258e3c6004f440b1f3dd7298401502f126df05dc3247",
+          "measuredF0Hz": 259.1
         },
         "on_low.wav": {
+          "durationSec": 0.987,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.757,
           "rms": 0.146,
-          "peak": 0.3463,
-          "measuredF0Hz": 119.5,
-          "sha256": "8936a7336699e9ae49cd9d5a9fe1bb80333beacc2a5c611ec5161774de252e9f"
+          "peak": 0.5134,
+          "sizeBytes": 87096,
+          "sha256": "099a8098c15cd3c423a9ca89d9dbfce0cac61b0f4787a817a6b942c07ff3eae9",
+          "measuredF0Hz": 119.4
         },
         "pop.wav": {
+          "durationSec": 0.3,
           "sampleRateHz": 44100,
-          "channels": 1,
-          "bitDepth": 16,
-          "durationSec": 0.32,
-          "rms": 0.1793,
+          "rms": 0.1842,
           "peak": 0.78,
-          "measuredF0Hz": 180.7,
-          "sha256": "dd661cb7e5e962e62f1c8a1c0d71333630440d3d379ac0677dd9974038742e27"
+          "sizeBytes": 26504,
+          "sha256": "2fdbe06f76916955d9ea3d7e2943a2576331cb5b073cd70bce16cc09188c9266",
+          "measuredF0Hz": 102.1
         },
         "start.wav": {
           "sampleRateHz": 44100,

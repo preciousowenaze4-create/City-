@@ -5,14 +5,16 @@ This directory contains recorded vehicle engine audio stems (44.1 kHz, 16-bit mo
 
 ## Dodge Challenger SRT Demon (`dodge_challenger_srt_demon/`)
 - **Used by profiles:** `dodge_demon_hemi_v8`, `american_v8_muscle`
-- **Source:** User-provided real **2015 Dodge V8** recording (key-on cold start, idle, revs, bark):
-  - **Source URL:** <https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Carsand/u_logan-2015-dodgemp3-452473-cut.mp3>
+- **Sources:**
+  - **Cold start (`start.wav`):** Kept verbatim from the user's original **2015 Dodge V8** recording: <https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Carsand/u_logan-2015-dodgemp3-452473-cut.mp3>
+  - **Post-start idle, revs, coast, limiter & pop:** User-provided real V8 recording (`public/assets/aistudio/ScreenRecording_12-22-2026_11-58-31_PM_1_b3a1af7f.mp3`, 48 kHz stereo, 5.664 s).
 - **Processing:**
-  - `start.wav` (`0.00–1.60s`): Original key-on click, crank, cold-start catch bark (`0.64–0.95s`), and built-in idle tail (`1.44–1.60s`) preserved verbatim so tapping the ignition key flows directly into `idle.wav` at `1.0x` native pitch.
-  - `idle.wav` (`5.40–7.70s` trimmed to `1.27s`): Unshifted native `1.000x` loop (`~112–114 Hz`, `seam = 0.0000`, `r50 = 1.10`) matching the tail of `start.wav`.
-  - `on_1500.wav`–`on_6600.wav` (plus warm coast `off_1600.wav`–`off_5800.wav` and distinct `limiter.wav`): Derived exclusively from steady holds in the same user recording (`10.72–11.96s` @ `108.5 Hz` and `14.14–14.42s` @ `145.5 Hz`), pitch-locked via `ffmpeg` + `rubberband` into a strictly ascending ladder above idle (`120 → 138 → 163 → 191 → 223 → 257 → 290 Hz`, limiter `300 Hz`), with circular envelope leveling and zero-crossing equal-power loops.
-  - `pop.wav`: Real exhaust bark clipped directly from `8.42–8.74s` of the same recording.
-  - No separate `supercharger.wav` overlay clip is layered on `dodge_demon_hemi_v8` so the uploaded recording plays pure and unobstructed.
+  - `start.wav` (`0.00–1.60s`): Original key-on click, crank, cold-start catch bark (`0.64–0.95s`), and built-in idle tail (`1.44–1.60s`) preserved byte-for-byte untouched so tapping the ignition key flows directly into `idle.wav` at `1.0x` native pitch.
+  - `idle.wav` (`0.72–1.44s` trimmed to `1.284s`): Dead-steady unshifted `1.00x` V8 idle loop (`50.6 Hz` fundamental / `101.2 Hz` firing harmonic, zero auto-rev, `corr = 0.83`).
+  - `on_1500.wav`–`on_6600.wav` & `limiter.wav`: Pure time-domain `soxr` pitch-resampled (zero phase-vocoder `rubberband` artifacts) from the full 720 ms steady V8 idle slice into a strictly ascending ladder (`1.18x → 2.90x`, `119.4 → 293.5 Hz`, rising RMS `0.146 → 0.196`) with warm soft-saturation and EQ shaping, plus a distinct `3.08x` (`311.7 Hz`) `limiter.wav` with smooth 15.5 Hz fuel-cut bounce.
+  - `off_1600.wav`–`off_5800.wav`: Low coast stems (`off_1600`, `off_2400`) built from the real `2.86–3.30s` liftoff/overrun burble; upper coast stems (`off_3400`–`off_5800`) built from warm low-passed resampled steady V8 slices so deceleration stays thick and natural.
+  - `pop.wav`: Real exhaust rev crack clipped directly from `4.08–4.38s` of the new recording.
+  - No separate `supercharger.wav` overlay clip is layered on `dodge_demon_hemi_v8` so the recording plays pure and unobstructed.
 - **Aliases:** `on_low.wav` (= `on_1500.wav`), `on_high.wav` (= `on_5800.wav`), `off_low.wav` (= `off_1600.wav`), `off_high.wav` (= `off_4600.wav`).
 - **Distinct limiter:** `limiter.wav` is a separate audio file with fuel-cut flutter (verified distinct SHA-256 from `on_6600.wav`).
 
