@@ -150,11 +150,11 @@ export function clusterExhaustBins(
     if (
       count >= 10 &&
       w >= 0.05 &&
-      w <= 0.24 &&
-      h >= 0.042 &&
+      w <= 0.30 &&
+      h >= 0.036 &&
       h <= 0.24 &&
       depth >= 0.02 &&
-      aspect >= 0.42 &&
+      aspect >= 0.26 &&
       aspect <= 2.35
     ) {
       const radius = Math.min(0.082, Math.max(0.036, (w + h) * 0.25));
@@ -2686,215 +2686,27 @@ export function createVehicleTuningController(params: {
     engineBayGroup.visible = false;
   };
 
-  // 1C. 3D Curved Aggressive Aftermarket Exhaust Tailpipes (Exact tip count per car: 4 on BMW, 1 on Honda, N on custom GLBs)
+  // 1C. Preserve every car's exact factory 3D exhaust pipes — NEVER attach fake floating cylinder tips!
+  // Upgrades strictly drive authentic exhaust audio, crackles/burbles, and flames straight out of the real pipes.
   const exhaustPipesGroup = new THREE.Group();
-  exhaustPipesGroup.name = 'AftermarketExhaustPipesRig';
+  exhaustPipesGroup.name = 'RealExhaustAnchor';
   exhaustPipesGroup.visible = false;
   chassisGroup.add(exhaustPipesGroup);
 
   const exhaustPipeGeos: THREE.BufferGeometry[] = [];
   const exhaustPipeMats: THREE.Material[] = [];
   const exhaustPipeTexs: THREE.Texture[] = [];
-  const trackExGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-    exhaustPipeGeos.push(g);
-    return g;
-  };
-  const trackExMat = <T extends THREE.Material>(m: T): T => {
-    exhaustPipeMats.push(m);
-    return m;
-  };
-
-  // Procedural burnt-titanium & heated stainless gradient texture matching reference exhaust photo
-  const makeExhaustCoatTex = (burntTi: boolean): THREE.CanvasTexture | null => {
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 256;
-    const ctx = c.getContext('2d');
-    if (!ctx) return null;
-    const grad = ctx.createLinearGradient(0, 256, 0, 0);
-    if (burntTi) {
-      grad.addColorStop(0.0, '#aeb8c6');
-      grad.addColorStop(0.36, '#cdd6e3');
-      grad.addColorStop(0.54, '#d9b56b');
-      grad.addColorStop(0.68, '#a8559e');
-      grad.addColorStop(0.82, '#3b5bdb');
-      grad.addColorStop(0.94, '#1d8ff2');
-      grad.addColorStop(1.0, '#38bdf8');
-    } else {
-      grad.addColorStop(0.0, '#b9c4d2');
-      grad.addColorStop(0.65, '#e2e8f0');
-      grad.addColorStop(0.86, '#d9be8b');
-      grad.addColorStop(1.0, '#f1f5f9');
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, c.width, c.height);
-    // Subtle circumferential brushed metal sheen
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    for (let y = 0; y < 256; y += 6) {
-      ctx.fillRect(0, y, 64, 2);
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    exhaustPipeTexs.push(tex);
-    return tex;
-  };
-
-  const sportStainlessTex = makeExhaustCoatTex(false);
-  const burntTitaniumTex = makeExhaustCoatTex(true);
-
-  const pipeOuterMat = trackExMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: burntTitaniumTex ?? sportStainlessTex,
-      roughness: 0.14,
-      metalness: 0.94,
-    }),
-  );
-  const pipeBoreDarkMat = trackExMat(
-    new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 0.90, metalness: 0.15 }),
-  );
-  const weldRingMat = trackExMat(
-    new THREE.MeshStandardMaterial({ color: 0xd6b47a, roughness: 0.22, metalness: 0.90 }),
-  );
-
-  // Curved upswept double-wall pie-cut performance tailpipe geometry (unit radius=1.0, z=0..1)
-  const buildCurvedTipShellGeo = (): THREE.BufferGeometry => {
-    const radialSegs = 28;
-    const pathSteps = 12;
-    const innerSteps = 4;
-    const totalRings = pathSteps + 1 + innerSteps;
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-
-    // Outer curve: gentle upward upsweep + progressive slight bevel/slash cut toward mouth
-    for (let s = 0; s <= totalRings; s++) {
-      let t = 0;
-      let rRing = 1.0;
-      let bevelZ = 0;
-      if (s <= pathSteps) {
-        t = s / pathSteps;
-        // Slight bell flare near exit
-        rRing = 0.96 + 0.08 * Math.pow(t, 1.35);
-        bevelZ = t > 0.72 ? (t - 0.72) / 0.28 : 0;
-      } else {
-        // Rolled double-wall return back inside barrel
-        const back = (s - pathSteps) / innerSteps;
-        t = 1.0 - back * 0.42;
-        rRing = 0.86 + (1.0 - back) * 0.16;
-        bevelZ = 1.0 - back * 0.65;
-      }
-      const cy = Math.pow(t, 1.65) * 0.22;
-      const tiltSlope = 0.22 * 1.65 * Math.pow(t, 0.65); // dy/dz tangent
-      const baseZ = t;
-      for (let i = 0; i <= radialSegs; i++) {
-        const u = i / radialSegs;
-        const ang = u * Math.PI * 2;
-        const cosA = Math.cos(ang);
-        const sinA = Math.sin(ang);
-        const localY = sinA * rRing;
-        // Slash-cut upper lip protrudes slightly less than lower lip (classic sporty JDM/BMW angled tip)
-        const slashOffset = -sinA * 0.14 * bevelZ;
-        const px = cosA * rRing;
-        const py = cy + localY;
-        const pz = baseZ - localY * tiltSlope * 0.28 + slashOffset;
-        positions.push(px, py, pz);
-        uvs.push(u, s <= pathSteps ? t : 0.98 - (s - pathSteps) * 0.08);
-      }
-    }
-
-    const rowStride = radialSegs + 1;
-    for (let s = 0; s < totalRings; s++) {
-      for (let i = 0; i < radialSegs; i++) {
-        const a = s * rowStride + i;
-        const b = a + 1;
-        const c = a + rowStride;
-        const d = c + 1;
-        indices.push(a, c, b, b, c, d);
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    return geo;
-  };
-
-  interface AftermarketTipNode {
-    group: THREE.Group;
-    baseRadius: number;
-    baseZ: number;
-    outwardYaw: number;
-  }
-  const aftermarketTipNodes: AftermarketTipNode[] = [];
-  const effectiveTips: ExhaustPipeTip[] = exhaustTips;
-
-  const pipeCurvedShellGeo = trackExGeo(buildCurvedTipShellGeo());
-  const pipeBoreGeo = trackExGeo(new THREE.CylinderGeometry(0.84, 0.86, 0.82, 16));
-  pipeBoreGeo.rotateX(Math.PI * 0.5);
-  const weldCollarGeo = trackExGeo(new THREE.TorusGeometry(0.98, 0.065, 8, 20));
-
-  for (let i = 0; i < effectiveTips.length; i++) {
-    const tip = effectiveTips[i];
-    const r = Math.max(0.044, tip.radius);
-    const grp = new THREE.Group();
-    grp.position.set(tip.x, tip.y, tip.zRim);
-    // Subtle sporty outward splay matching side of bumper (center pipes stay straight)
-    const outwardYaw = Math.abs(tip.x) < 0.12 ? 0 : Math.sign(tip.x) * 0.055;
-    grp.rotation.y = outwardYaw;
-
-    const tipLength = 1.95; // normalized units -> ~0.13-0.16m scaled by r
-    const shell = new THREE.Mesh(pipeCurvedShellGeo, pipeOuterMat);
-    shell.scale.set(1, 1, tipLength);
-    shell.position.z = -1.15;
-
-    const weld = new THREE.Mesh(weldCollarGeo, weldRingMat);
-    weld.position.set(0, 0.01, -0.78);
-
-    const bore = new THREE.Mesh(pipeBoreGeo, pipeBoreDarkMat);
-    bore.scale.set(1, 1, tipLength * 0.88);
-    bore.position.set(0, 0.03, -0.45);
-    bore.rotation.x = -0.14;
-
-    // Keep upgraded tips strictly hugging the car's exact real pipes without bulky fake hanging drums
-    grp.add(shell, weld, bore);
-    grp.scale.setScalar(r);
-    exhaustPipesGroup.add(grp);
-    aftermarketTipNodes.push({
-      group: grp,
-      baseRadius: r,
-      baseZ: tip.zRim,
-      outwardYaw,
-    });
-  }
 
   let lastExhaustKey = '';
   const syncExhaustPipesVisual = (upgrade: VehicleUpgradeConfig) => {
     const spec = getExhaustVisualSpec(upgrade);
-    const hasRealTips = effectiveTips.length > 0;
-    const key = `${hasRealTips ? 1 : 0}|${spec.stage}|${spec.extensionZ}|${spec.radiusScale}`;
+    const key = `${spec.stage}`;
     if (key === lastExhaustKey) return;
     lastExhaustKey = key;
 
-    exhaustPipesGroup.visible = hasRealTips && spec.stage > 0;
-    onExhaustExtensionChange?.(hasRealTips ? spec.extensionZ : 0);
-    if (!hasRealTips || spec.stage === 0) return;
-
-    const isTi = spec.stage >= 2;
-    pipeOuterMat.map = isTi ? (burntTitaniumTex ?? sportStainlessTex) : sportStainlessTex;
-    pipeOuterMat.roughness = isTi ? 0.14 : 0.10;
-    pipeOuterMat.metalness = isTi ? 0.94 : 0.96;
-    for (let i = 0; i < aftermarketTipNodes.length; i++) {
-      const node = aftermarketTipNodes[i];
-      const rScaled = node.baseRadius * spec.radiusScale;
-      node.group.position.z = node.baseZ + spec.extensionZ * 0.52;
-      node.group.scale.set(rScaled, rScaled, rScaled * (isTi ? 1.18 : 1.0));
-    }
+    // Always keep fake rig hidden and anchor flames strictly inside the real factory tailpipe mouth
+    exhaustPipesGroup.visible = false;
+    onExhaustExtensionChange?.(0);
   };
 
   // 2. Real-life factory suspension baseline (no fake procedural cylinder struts inside wheel arches)

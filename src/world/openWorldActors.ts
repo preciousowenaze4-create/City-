@@ -2518,16 +2518,29 @@ export async function createOpenWorldActors(options: {
           0.042,
         )
       : 0;
+    // Classic heavy V8 engine torque twist/rock when stabbing throttle (both in P/N and hard launch!)
+    const throttleJumpNow = Math.max(0, throttleInput - carState.prevThrottleInput);
+    const isHeavyV8 =
+      phys.engineProfile === 'dodge_demon_hemi_v8' ||
+      phys.engineProfile === 'american_v8_muscle' ||
+      upg.engineId !== 'stock';
+    const powerRockScale = clamp((eff.horsepower || 500) / 700, 0.55, 1.85);
+    if (!isElectric && engineRunning && throttleJumpNow > 0.14) {
+      carState.chassisRollVel +=
+        (isHeavyV8 ? 0.58 : 0.24) * throttleJumpNow * powerRockScale;
+      carState.chassisPitchVel +=
+        (isHeavyV8 ? 0.34 : 0.14) * throttleJumpNow * powerRockScale;
+    }
     carState.chassisPitchVel +=
       ((targetLocalPitch - carState.chassisPitch) * (112 * stiffnessScale) -
         carState.chassisPitchVel * (19.2 * Math.sqrt(stiffnessScale))) *
       safeDt;
-    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.048, 0.056);
+    carState.chassisPitch = clamp(carState.chassisPitch + carState.chassisPitchVel * safeDt, -0.056, 0.068);
     carState.chassisRollVel +=
       ((targetLocalRoll - carState.chassisRoll) * (116 * stiffnessScale) -
         carState.chassisRollVel * (19.6 * Math.sqrt(stiffnessScale))) *
       safeDt;
-    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.044, 0.044);
+    carState.chassisRoll = clamp(carState.chassisRoll + carState.chassisRollVel * safeDt, -0.056, 0.056);
 
     const roughnessScale =
       localDynamicsActive && (groundSurface === 'gravel' || groundSurface === 'grass')
@@ -2916,7 +2929,18 @@ export async function createOpenWorldActors(options: {
       activeVehicle.root.position.set(carState.x, carState.y, carState.z);
       activeVehicle.root.rotation.set(carState.bodyPitch, carState.yaw, carState.bodyRoll);
 
-      const idleVibration = engineRunning && !isElectric ? Math.sin(elapsed * 48) * 0.0018 : 0;
+      const revFactor = clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1);
+      const isMuscleCar =
+        phys.engineProfile === 'dodge_demon_hemi_v8' ||
+        phys.engineProfile === 'american_v8_muscle' ||
+        upg.engineId !== 'stock';
+      const camRumbleAmp = isMuscleCar ? 0.0038 + revFactor * 0.0034 + upg.exhaustTier * 0.0009 : 0.0018 + revFactor * 0.0014;
+      const tireRumbleAmp = carState.rearWheelSpinSlip > 0.08 ? Math.min(0.0065, carState.rearWheelSpinSlip * 0.008) : 0;
+      const idleVibration =
+        engineRunning && !isElectric
+          ? (Math.sin(elapsed * 48) * 0.65 + Math.sin(elapsed * 23.5) * 0.35) * camRumbleAmp +
+            Math.sin(elapsed * 67) * tireRumbleAmp
+          : Math.sin(elapsed * 67) * tireRumbleAmp;
       const signalPulse = Math.floor(elapsed / 0.42) % 2 === 0;
       const leftBlink = (touch.leftSignal || touch.hazard) && signalPulse;
       const rightBlink = (touch.rightSignal || touch.hazard) && signalPulse;

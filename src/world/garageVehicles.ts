@@ -860,11 +860,19 @@ export function getVehicleExhaustTipCount(
   return 2;
 }
 
-export function getExhaustLayoutLabel(tipCount: number): 'NONE' | 'SINGLE' | 'TWIN' | 'QUAD' {
+export function getExhaustLayoutLabel(tipCount: number): 'NONE' | 'SINGLE' | 'TWIN' | 'TRIPLE' | 'QUAD' {
   if (tipCount <= 0) return 'NONE';
   if (tipCount === 1) return 'SINGLE';
   if (tipCount === 2) return 'TWIN';
+  if (tipCount === 3) return 'TRIPLE';
   return 'QUAD';
+}
+
+export function getExhaustArtKeyForTipCount(tipCount: number): string {
+  if (tipCount <= 1) return 'exhaust_single';
+  if (tipCount === 2) return 'exhaust_twin';
+  if (tipCount === 3) return 'exhaust_triple';
+  return 'exhaust_quad';
 }
 
 export function getOtherUpgradeCatalogForVehicle(
@@ -904,12 +912,14 @@ export function getOtherUpgradeCatalogForVehicle(
     return OTHER_UPGRADE_CATALOG.filter((item) => item.category !== 'exhaust').map(mapTurboItem);
   }
   const layout = getExhaustLayoutLabel(tipCount);
+  const exhaustArtKey = getExhaustArtKeyForTipCount(tipCount);
   return OTHER_UPGRADE_CATALOG.map((rawItem) => {
     const item = mapTurboItem(rawItem);
     if (item.category !== 'exhaust') return item;
     if (item.id === 'exhaust_1') {
       return {
         ...item,
+        artKey: exhaustArtKey,
         titleTop: `${layout} SPORT`,
         titleBottom: 'EXHAUST',
         summaryLine: `+42 HP · ${layout}-PIPE VALVED UPGRADE & POPS`,
@@ -918,14 +928,16 @@ export function getOtherUpgradeCatalogForVehicle(
     if (item.id === 'exhaust_2') {
       return {
         ...item,
+        artKey: exhaustArtKey,
         titleTop: `${layout} RACE`,
         titleBottom: 'EXHAUST',
-        summaryLine: `+85 HP · ${layout}-PIPE TITANIUM & BIG FLAMES`,
+        summaryLine: `+85 HP · ${layout}-PIPE STRAIGHT-PIPE & BIG FLAMES`,
       };
     }
     if (item.id === 'exhaust_burble') {
       return {
         ...item,
+        artKey: exhaustArtKey,
         titleTop: `${layout} PIPE`,
         titleBottom: 'BURBLE',
         summaryLine: `+18 HP · ${layout}-PIPE OVERRUN BURBLE & CRACKLE`,
@@ -934,6 +946,7 @@ export function getOtherUpgradeCatalogForVehicle(
     if (item.id === 'exhaust_shot') {
       return {
         ...item,
+        artKey: exhaustArtKey,
         titleTop: `${layout} PIPE`,
         titleBottom: 'SHOT',
         summaryLine: `+30 HP · ${layout}-PIPE BACKFIRE & FLAME BURST`,
@@ -1205,7 +1218,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offHigh: 4600,
       },
       undefined,
-      '20261226c',
+      '20261226d',
     ),
   },
   american_v8_muscle: {
@@ -1226,7 +1239,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offHigh: 4600,
       },
       undefined,
-      '20261226c',
+      '20261226d',
     ),
   },
   exotic_v10_supercar: {

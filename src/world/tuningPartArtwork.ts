@@ -8,6 +8,10 @@ import tabExteriorSprayUrl from '../assets/images/tab_exterior_spray_17976683904
 import tabGearboxGearsUrl from '../assets/images/tab_gearbox_gears_1797668390846.jpg';
 import tabSuspensionCoiloverUrl from '../assets/images/tab_suspension_coilover_1797668392265.jpg';
 import tabCogBalanceUrl from '../assets/images/tab_cog_balance_1797668394305.jpg';
+import exhaustSingleUrl from '../assets/images/exhaust_single_pipe_1798282163557.jpg';
+import exhaustTwinUrl from '../assets/images/exhaust_twin_pipes_1798282164269.jpg';
+import exhaustTripleUrl from '../assets/images/exhaust_triple_pipes_1798282162987.jpg';
+import exhaustQuadUrl from '../assets/images/exhaust_quad_pipes_1798282165603.jpg';
 
 /**
  * Photorealistic studio sprite-sheet slicer for Engine swaps, Performance parts, and Workshop tabs.
@@ -58,10 +62,16 @@ const SPRITE_ATLAS_MAP: Record<string, SpriteCellSpec> = {
   tyre_sport: { sheetUrl: partsTyresGridUrl, cols: 2, rows: 2, col: 0, row: 1, padFracX: 0.025, padFracY: 0.025, scaleBias: 0.90 },
   tyre_semislick: { sheetUrl: partsTyresGridUrl, cols: 2, rows: 2, col: 1, row: 1, padFracX: 0.025, padFracY: 0.025, scaleBias: 0.90 },
 
+  // Exhaust hardware matching each car's EXACT real pipe count (1, 2, 3, or 4)
+  exhaust_single: { sheetUrl: exhaustSingleUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.94 },
+  exhaust_twin: { sheetUrl: exhaustTwinUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.95 },
+  exhaust_triple: { sheetUrl: exhaustTripleUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.95 },
+  exhaust_quad: { sheetUrl: exhaustQuadUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.95 },
+
   // Tuning Hardware (2 rows x 3 cols)
-  exhaust_2: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.93 },
-  exhaust_burble: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.93 },
-  exhaust_shot: { sheetUrl: partsTurbosExhaustUrl, cols: 2, rows: 2, col: 1, row: 1, padFracX: 0.025, padFracY: 0.025, scaleBias: 0.95 },
+  exhaust_2: { sheetUrl: exhaustTwinUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.94 },
+  exhaust_burble: { sheetUrl: exhaustTwinUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.94 },
+  exhaust_shot: { sheetUrl: exhaustTwinUrl, cols: 1, rows: 1, col: 0, row: 0, padFracX: 0.02, padFracY: 0.02, scaleBias: 0.95 },
   ecu_1: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 1, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.90 },
   brake_1: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 2, row: 0, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.91 },
   brake_2: { sheetUrl: partsTuningHardwareUrl, cols: 3, rows: 2, col: 0, row: 1, padFracX: 0.02, padFracY: 0.03, scaleBias: 0.91 },

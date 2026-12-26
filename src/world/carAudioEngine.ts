@@ -16,6 +16,8 @@ import type {
   VehicleAudioClips,
 } from './vehicleCapabilities';
 
+const DODGE_REV_STAB_URL = '/audio/vehicles/dodge_challenger_srt_demon/rev_stab.wav?v=20261226d';
+
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
@@ -805,6 +807,8 @@ export class CarAudioEngine {
 
   private prevIgnition: EngineIgnitionState = 'off';
   private smoothedLoad = 0;
+  private prevThrottleInput = 0;
+  private lastRevStabMs = 0;
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
   private exhaustPopSeq = 0;
@@ -859,6 +863,9 @@ export class CarAudioEngine {
       urls.add(band.url);
     }
     if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
+    if (this.profile === 'dodge_demon_hemi_v8' || this.profile === 'american_v8_muscle') {
+      urls.add(DODGE_REV_STAB_URL);
+    }
     const scUrl = this.getSuperchargerClipUrl();
     if (scUrl) urls.add(scUrl);
     return Array.from(urls);
@@ -1229,30 +1236,30 @@ export class CarAudioEngine {
       this.tuningEngineId === 'v10_52_exotic';
 
     // Clearly deeper, louder, meaner exhaust roar as player equips engine, exhaust & ECU upgrades
-    const shelfHz = isMuscleOrBig ? 92 : 106 + engineAgg * 12;
+    const shelfHz = isMuscleOrBig ? 88 : 106 + engineAgg * 12;
     const shelfDb =
-      engineTier * 0.42 +
-      effectiveExh * 1.45 +
-      (this.tuningEcuStage >= 1 ? 0.8 : 0) +
-      (this.tuningExhaustShot ? 0.9 : 0);
-    const barkHz = isMuscleOrBig ? 740 : isExotic ? 1020 : 620 + engineAgg * 80;
+      engineTier * 0.56 +
+      effectiveExh * 1.65 +
+      (this.tuningEcuStage >= 1 ? 1.0 : 0) +
+      (this.tuningExhaustShot ? 1.1 : 0);
+    const barkHz = isMuscleOrBig ? 720 : isExotic ? 1020 : 620 + engineAgg * 80;
     const barkDb =
-      engineTier * 0.38 +
-      effectiveExh * 1.38 +
-      (this.tuningEcuStage >= 2 ? 0.85 : 0) +
-      (this.tuningExhaustBurble ? 0.75 : 0);
-    const barkQ = 0.74 + engineAgg * 0.18;
+      engineTier * 0.44 +
+      effectiveExh * 1.48 +
+      (this.tuningEcuStage >= 2 ? 0.95 : 0) +
+      (this.tuningExhaustBurble ? 0.85 : 0);
+    const barkQ = 0.76 + engineAgg * 0.20;
     const driveAmt = clamp(
-      engineTier * 0.036 +
-        effectiveExh * 0.125 +
-        (this.tuningEcuStage >= 2 ? 0.075 : 0) +
-        (this.tuningExhaustShot ? 0.09 : 0),
+      engineTier * 0.042 +
+        effectiveExh * 0.135 +
+        (this.tuningEcuStage >= 2 ? 0.08 : 0) +
+        (this.tuningExhaustShot ? 0.10 : 0),
       0,
-      0.56,
+      0.62,
     );
 
     this.engineLowShelf.frequency.setTargetAtTime(shelfHz, now, 0.04);
-    this.engineLowShelf.gain.setTargetAtTime(clamp(shelfDb, 0, 7.2), now, 0.04);
+    this.engineLowShelf.gain.setTargetAtTime(clamp(shelfDb, 0, 8.6), now, 0.04);
     this.engineBarkPeak.frequency.setTargetAtTime(barkHz, now, 0.04);
     this.engineBarkPeak.Q.setTargetAtTime(barkQ, now, 0.04);
     this.engineBarkPeak.gain.setTargetAtTime(clamp(barkDb, 0, 6.4), now, 0.04);
@@ -2148,6 +2155,7 @@ export class CarAudioEngine {
       this.pendingStartPlay = false;
       this.startupComplete = false;
       this.smoothedLoad = 0;
+      this.prevThrottleInput = 0;
       return;
     }
 
@@ -2254,8 +2262,56 @@ export class CarAudioEngine {
     const safeDt = clampNumber(dt, 0.004, 0.05);
     const baseIdle = Math.max(500, this.idleRpm);
     const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
+    const throttleJump = loadInput - this.prevThrottleInput;
+    this.prevThrottleInput = loadInput;
+
+    // Fire the user's actual explosive V8 rev-stab transient immediately when slamming the gas on Dodge Demon
+    if (
+      !isEv &&
+      (isDodgeDemon || this.profile === 'american_v8_muscle') &&
+      (throttleJump > 0.24 || (loadInput >= 0.65 && safeRpm < baseIdle + 2400)) &&
+      this.ctx &&
+      this.eventsBus &&
+      !this.muted &&
+      this.carVolScale > 0.02
+    ) {
+      const nowMsStab = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowMsStab - this.lastRevStabMs > 380) {
+        const stabBuf = this.bufferCache.get(DODGE_REV_STAB_URL);
+        if (stabBuf) {
+          this.lastRevStabMs = nowMsStab;
+          const upgBoost =
+            1.0 +
+            getEngineAggressionTier(this.tuningEngineId) * 0.045 +
+            this.tuningExhaustTier * 0.12 +
+            (this.tuningExhaustShot ? 0.14 : 0);
+          const src = this.ctx.createBufferSource();
+          src.buffer = stabBuf;
+          src.playbackRate.setValueAtTime(
+            clampNumber(0.95 + (safeRpm - baseIdle) / 6000 * 0.18 + Math.random() * 0.05, 0.92, 1.22),
+            now,
+          );
+          const g = this.ctx.createGain();
+          const stabGain = clampNumber(0.72 * upgBoost * (0.68 + loadInput * 0.32), 0.2, 1.15) * this.carVolScale;
+          g.gain.setValueAtTime(stabGain, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + stabBuf.duration);
+          src.connect(g);
+          g.connect(this.eventsBus);
+          src.onended = () => {
+            try {
+              src.disconnect();
+              g.disconnect();
+            } catch {
+              // Ignore
+            }
+          };
+          src.start(now);
+        }
+      }
+    }
+
     // Snap upward load response immediately when pressing gas so the engine fires at once
-    const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 28.0 : 16.5;
+    const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 32.0 : 16.5;
     this.smoothedLoad +=
       (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
 
