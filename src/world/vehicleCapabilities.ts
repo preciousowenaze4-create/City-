@@ -8,7 +8,6 @@ export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 export type EngineSoundProfile =
   | 'bmw_m2_cs_s58_i6'
   | 'honda_k20a_i4'
-  | 'dodge_demon_hemi_v8'
   | 'polestar_4_ev'
   | 'turbo_i4_sport'
   | 'american_v8_muscle'
@@ -258,12 +257,12 @@ export function inspectModelCapabilities(
   } else {
     caps.hasOnePedalEv = false;
     caps.hasValvedExhaust =
-      /bmw\s*m|m2|m3|m4|m5|m8|amg|porsche|ferrari|lamborghini|mclaren|audi\s*rs|rs6|rs7|rs3|hellcat|demon|mustang|camaro|corvette|gtr|gt-r|supra|aston/.test(
+      /bmw\s*m|m2|m3|m4|m5|m8|amg|porsche|ferrari|lamborghini|mclaren|audi\s*rs|rs6|rs7|rs3|mustang|camaro|corvette|gtr|gt-r|supra|aston/.test(
         metaText,
       );
     caps.hasVtecBoost = /honda|acura|civic|type\s*r|s2000|nsx|integra|vtec/.test(metaText);
     caps.hasDriftMode =
-      /bmw\s*m|m2|m3|m4|m5|m8|amg|mustang|camaro|corvette|hellcat|demon|supra|silvia|skyline|350z|370z|rx-7|rx7|gr86|brz|drift/.test(
+      /bmw\s*m|m2|m3|m4|m5|m8|amg|mustang|camaro|corvette|supra|silvia|skyline|350z|370z|rx-7|rx7|gr86|brz|drift/.test(
         metaText,
       );
   }

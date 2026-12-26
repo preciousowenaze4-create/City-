@@ -105,7 +105,7 @@ test('importing a saved garage without accountStarterSeeded preserves all valid 
   const before = exportGarageStateSnapshot();
   try {
     importGarageStateSnapshot({
-      ownedIds: ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'dodge_challenger_srt_demon_2018'],
+      ownedIds: ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'librecorsa_lc26'],
       selectedOwnedId: 'bmw_m2_cs_2026',
       favoriteIds: ['bmw_m2_cs_2026'],
       customCars: [],
@@ -113,7 +113,7 @@ test('importing a saved garage without accountStarterSeeded preserves all valid 
     });
     assert.deepEqual(
       getOwnedVehicles().map((c) => c.id),
-      ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'dodge_challenger_srt_demon_2018'],
+      ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'librecorsa_lc26'],
     );
     assert.equal(getSelectedVehicleSpec().id, 'bmw_m2_cs_2026');
     assert.equal(exportGarageStateSnapshot().accountStarterSeeded, true);

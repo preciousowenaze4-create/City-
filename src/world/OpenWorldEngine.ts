@@ -3000,33 +3000,10 @@ export class OpenWorldEngine {
           eff.exhaustFlameIntensity,
           this.currentSettings.graphics.vfx,
         );
-        // Heavy V8 torque rock & cammed rumble inside the garage tuning booth when revving!
-        if (this.showroomGroup && !isElectricCar) {
-          const isMuscle =
-            showroomSpec?.physics.engineProfile === 'dodge_demon_hemi_v8' ||
-            showroomSpec?.physics.engineProfile === 'american_v8_muscle' ||
-            eff.upgrade.engineId !== 'stock';
-          const rockTarget =
-            revThrottle > 0.1
-              ? (isMuscle ? 0.022 : 0.009) * (0.5 + 0.5 * Math.sin(elapsedNow * 19.0)) * revThrottle +
-                (this.showroomRevFlame > 0.45 ? Math.sin(elapsedNow * 44) * 0.011 : 0)
-              : Math.sin(elapsedNow * 11.4) * (isMuscle ? 0.0028 : 0.0008);
-          this.showroomGroup.rotation.z = THREE.MathUtils.damp(
-            this.showroomGroup.rotation.z,
-            rockTarget,
-            18,
-            dt,
-          );
-          const rumbleY =
-            Math.sin(elapsedNow * (34 + rpmNorm * 28)) *
-            (isMuscle ? 0.0032 : 0.0014) *
-            (0.35 + rpmNorm * 0.95);
-          this.showroomGroup.position.y = THREE.MathUtils.damp(
-            this.showroomGroup.position.y,
-            rumbleY,
-            24,
-            dt,
-          );
+        // Keep vehicle rock-solid steady in the garage tuning booth so exhaust pipes & flames never shake
+        if (this.showroomGroup) {
+          this.showroomGroup.rotation.z = THREE.MathUtils.damp(this.showroomGroup.rotation.z, 0, 14, dt);
+          this.showroomGroup.position.y = THREE.MathUtils.damp(this.showroomGroup.position.y, 0, 14, dt);
         }
       } else {
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, idleRpm, 8, dt);

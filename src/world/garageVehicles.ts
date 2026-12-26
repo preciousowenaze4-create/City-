@@ -525,99 +525,6 @@ const POLESTAR_EV_ENGINE_OVERRIDES: Record<EngineSwapItem['id'], EngineOverrideP
   },
 };
 
-const DODGE_DEMON_ENGINE_OVERRIDES: Record<EngineSwapItem['id'], EngineOverridePatch> = {
-  i4_20_turbo: {
-    titleTop: '5.7L HEMI',
-    titleBottom: 'R/T CLASSIC V8',
-    aspiration: 'NA 5.7L V8',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: 'DEEP 5.7L HEMI RUMBLE / CRISP POPS',
-    layout: 'V8',
-    coverHex: '#7f1d1d',
-    accentHex: '#ef4444',
-  },
-  i6_25_twincam: {
-    titleTop: '6.4L 392',
-    titleBottom: 'SCAT PACK V8',
-    aspiration: 'NA 6.4L HEMI',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: 'RAW 392 APACHE V8 ROAR / OVERRUN BARK',
-    layout: 'V8',
-    coverHex: '#991b1b',
-    accentHex: '#fb923c',
-  },
-  v6_30_twinturbo: {
-    titleTop: '6.2L HELLCAT',
-    titleBottom: '2.4L BLOWER',
-    aspiration: 'SUPERCHARGED V8',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: 'HELLCAT V8 ROAR / SUPERCHARGER WHINE',
-    layout: 'V8',
-    coverHex: '#b91c1c',
-    accentHex: '#f8fafc',
-  },
-  v6_38_supercharged: {
-    titleTop: '6.2L REDEYE',
-    titleBottom: '2.7L BLOWER',
-    aspiration: 'HIGH-OUTPUT SC V8',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: '797HP REDEYE THUNDER / DEEP POPS',
-    layout: 'V8',
-    coverHex: '#dc2626',
-    accentHex: '#fde047',
-  },
-  v8_50_hemi: {
-    titleTop: '6.2L DEMON',
-    titleBottom: '840HP CRATE',
-    aspiration: 'SUPERCHARGED 6.2L',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: 'AUTHENTIC DEMON 840 BARK / SHOTGUN POPS',
-    layout: 'V8',
-    coverHex: '#7f1d1d',
-    accentHex: '#f97316',
-  },
-  v8_40_biturbo: {
-    titleTop: '6.2L DEMON',
-    titleBottom: '170 E85 1025HP',
-    aspiration: '3.0L BLOWER V8',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: 'BRUTAL 1025HP E85 HEMI / FLAME BURST',
-    layout: 'V8',
-    coverHex: '#1e1b4b',
-    accentHex: '#ef4444',
-  },
-  v10_50_racing: {
-    titleTop: '7.0L 426',
-    titleBottom: 'HELLEPHANT',
-    aspiration: 'SC 426 HEMI V8',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: '1000HP MOPAR CRATE HEMI / TORCH FLAMES',
-    layout: 'V8',
-    coverHex: '#18181b',
-    accentHex: '#f59e0b',
-  },
-  v10_52_exotic: {
-    titleTop: '8.4L VIPER',
-    titleBottom: 'SRT-10 V10',
-    aspiration: 'NA 8.4L V10',
-    soundProfile: 'exotic_v10_supercar',
-    exhaustDesc: 'VIPER V10 HOWL / MULTI-CRACK FLAMES',
-    layout: 'V10',
-    coverHex: '#7c2d12',
-    accentHex: '#facc15',
-  },
-  v12_60_twinturbo: {
-    titleTop: '6.2L DRAG',
-    titleBottom: 'TWIN-TURBO V8',
-    aspiration: 'BILLET TT HEMI',
-    soundProfile: 'dodge_demon_hemi_v8',
-    exhaustDesc: 'PRO-MOD TWIN-TURBO HEMI / AFTERBURNER',
-    layout: 'V8',
-    coverHex: '#991b1b',
-    accentHex: '#fde047',
-  },
-};
-
 export function getEngineUpgradeCatalogForVehicle(
   car: GarageVehicleSpec,
 ): EngineSwapItem[] {
@@ -631,12 +538,6 @@ export function getEngineUpgradeCatalogForVehicle(
     return ENGINE_SWAP_CATALOG.map((item) => ({
       ...item,
       ...POLESTAR_EV_ENGINE_OVERRIDES[item.id],
-    }));
-  }
-  if (/dodge|challenger|charger|hellcat|demon|redeye|scat|hemi/.test(key)) {
-    return ENGINE_SWAP_CATALOG.map((item) => ({
-      ...item,
-      ...DODGE_DEMON_ENGINE_OVERRIDES[item.id],
     }));
   }
   if (/bmw|m2|m3|m4|m5|m8/.test(key)) {
@@ -880,10 +781,9 @@ export function getOtherUpgradeCatalogForVehicle(
   scannedExhaustCount?: number | null,
 ): OtherTuningItem[] {
   const tipCount = getVehicleExhaustTipCount(car, scannedExhaustCount);
-  const key = `${car.brand ?? ''} ${car.name ?? ''} ${car.modelUrl ?? ''}`.toLowerCase();
-  const isSuperchargedMuscle =
-    car.physics.engineProfile === 'dodge_demon_hemi_v8' ||
-    (/dodge|challenger|charger|hellcat|demon|redeye|trackhawk/.test(key) && !/viper/.test(key));
+  const isSuperchargedMuscle = Boolean(
+    car.aspiration && /supercharg|blower|blown/i.test(car.aspiration),
+  );
 
   const mapTurboItem = (item: OtherTuningItem): OtherTuningItem => {
     if (!isSuperchargedMuscle || item.category !== 'turbo') return item;
@@ -1083,13 +983,9 @@ export interface EngineSoundPackMeta {
 }
 
 /**
- * Recorded vehicle audio provenance (Dodge V8, BMW M2 CS, Honda Civic Type R, etc.)
+ * Recorded vehicle audio provenance (BMW M2 CS, Honda Civic Type R, LibreCorsa LC26, etc.)
  * is documented in /public/audio/vehicles/CREDITS.md and /public/audio/vehicles/manifest.json.
- * The Dodge Challenger SRT Demon pack uses the user-provided real 2015 Dodge recording
- * (u_logan-2015-dodgemp3-452473-cut.mp3) exclusively — start, idle, RPM sweep, limiter, and pop —
- * with no extra supercharger overlay clip layered on top.
  */
-export const DODGE_SUPERCHARGER_CLIP_URL = '/audio/vehicles/dodge_challenger_srt_demon/supercharger.wav';
 
 function makeClipSet(
   folder: string,
@@ -1200,46 +1096,23 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       },
     ),
   },
-  dodge_demon_hemi_v8: {
-    id: 'dodge_demon_hemi_v8',
-    label: 'Dodge Challenger SRT Demon (Real V8 Recording)',
-    shortDesc: 'Original Cold-Start + New Real V8 Idle, Open-Pipe Revs & Burble',
-    idleRpm: 680,
-    redlineRpm: 6500,
-    clips: makeClipSet(
-      'dodge_challenger_srt_demon',
-      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
-      [1600, 2400, 3400, 4600, 5800],
-      {
-        idle: 680,
-        onLow: 1500,
-        onHigh: 5800,
-        offLow: 1600,
-        offHigh: 4600,
-      },
-      undefined,
-      '20261226d',
-    ),
-  },
   american_v8_muscle: {
     id: 'american_v8_muscle',
-    label: 'Performance V8 (Muscle Cross-Plane)',
-    shortDesc: 'Balanced Aggressive Cross-Plane V8 Growl & Crisp Exhaust Bark',
-    idleRpm: 680,
+    label: 'Performance V8 (Real Recorded)',
+    shortDesc: 'Aggressive Real Recorded V8 Growl & Crisp Exhaust Bark',
+    idleRpm: 780,
     redlineRpm: 6800,
     clips: makeClipSet(
-      'dodge_challenger_srt_demon',
-      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
-      [1600, 2400, 3400, 4600, 5800],
+      'bmw_m2_cs',
+      [1600, 2200, 3000, 4000, 5000, 6000, 7000],
+      [1800, 2600, 3600, 4800, 6200],
       {
-        idle: 680,
-        onLow: 1500,
-        onHigh: 5800,
-        offLow: 1600,
-        offHigh: 4600,
+        idle: 780,
+        onLow: 1600,
+        onHigh: 5000,
+        offLow: 1800,
+        offHigh: 4800,
       },
-      undefined,
-      '20261226d',
     ),
   },
   exotic_v10_supercar: {
@@ -1337,11 +1210,6 @@ export function resolveEngineProfileForVehicle(input?: {
   // Exotic V10 / V12 / flat-plane V8 supercars (McLaren, Ferrari, Lamborghini, Porsche GT, NSX, R8, Pagani, Bugatti)
   if (/nsx|ferrari|lambo|lamborghini|huracan|aventador|gallardo|mclaren|720s|765lt|750s|600lt|570s|artura|\bp1\b|senna|porsche|gt3|gt2|carrera|audi[\s_-]*r8|\br8\b|\blfa\b|pagani|bugatti|koenigsegg|aston|laferrari|458|488|f8|sf90|v10|v12/.test(haystack)) {
     return 'exotic_v10_supercar';
-  }
-
-  // Dodge Challenger / Charger / SRT Demon / Hellcat / Redeye / HEMI use dedicated Dodge SRT Demon V8 recording
-  if (/challenger|charger|hellcat|demon|redeye|scat[\s_-]*pack|trackhawk|hemi|\bdodge\b/.test(haystack) && !/viper/.test(haystack)) {
-    return 'dodge_demon_hemi_v8';
   }
 
   // American V8 muscle cars, trucks & Mercedes-AMG V8s (including Corsa Vela & Ocean Drive Convertible)
@@ -1888,12 +1756,6 @@ export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
 export const HONDA_CIVIC_TYPE_R_MODEL_URL = HONDA_CIVIC_TYPE_R_LOCAL_URL;
 
-export const DODGE_CHALLENGER_SRT_DEMON_REMOTE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2018_dodge_challenger_srt_demon_animated.glb';
-export const DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL =
-  '/models/vehicles/dodge_challenger_srt_demon.glb';
-export const DODGE_CHALLENGER_SRT_DEMON_MODEL_URL = DODGE_CHALLENGER_SRT_DEMON_LOCAL_URL;
-
 export const LIBRECORSA_LC26_LOCAL_URL = '/models/vehicles/librecorsa_lc26.glb';
 export const LIBRECORSA_LC26_MODEL_URL = LIBRECORSA_LC26_LOCAL_URL;
 
@@ -2030,72 +1892,6 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningHood: true,
       hasOpeningTrunk: true,
       exhaustTipCount: 4,
-    },
-  },
-  {
-    id: 'dodge_challenger_srt_demon_2018',
-    name: 'Challenger SRT Demon (2018)',
-    brand: 'Dodge',
-    modelUrl: DODGE_CHALLENGER_SRT_DEMON_MODEL_URL,
-    thumbnailUrl: '/models/vehicles/thumb_dodge_demon.jpg',
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 840,
-    weightKg: 1939,
-    drivetrain: 'RWD',
-    origin: 'USA',
-    bodyType: 'SPORT',
-    vehicleClass: 'S+',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 1044,
-    dragCoeff: 0.38,
-    aspiration: 'SUPERCHARGED 6.2L HEMI',
-    brakeForce: 1550,
-    shiftTimeSec: 0.12,
-    tyreType: 'SEMI-SLICK',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'dodge_demon_hemi_v8',
-      audioClips: ENGINE_SOUND_PACKS.dodge_demon_hemi_v8.clips,
-      horsepower: 840,
-      weightKg: 1939,
-      topSpeedKmh: 340,
-      zeroToHundredSec: 2.3,
-      redlineRpm: 6500,
-      idleRpm: 680,
-      drivetrain: 'RWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 8,
-      gearRatios: [4.71, 3.14, 2.10, 1.67, 1.29, 1.00, 0.84, 0.67],
-      finalDrive: 3.09,
-      weightDistributionFront: 0.54,
-      tireRadiusM: 0.356,
-      peakTorqueRpm: 4500,
-      peakPowerRpm: 6300,
-      frontalAreaM2: 2.38,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: true,
-      hasHazardLights: true,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: true,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasDriftMode: true,
-      hasOpeningDoors: true,
-      hasOpeningHood: true,
-      hasOpeningTrunk: true,
-      exhaustTipCount: 2,
     },
   },
   {
@@ -2605,18 +2401,6 @@ export function getFactorySuspensionDefaults(
 ): FactorySuspensionSpec {
   const key = `${car.id ?? ''} ${car.brand ?? ''} ${car.name ?? ''} ${car.modelUrl ?? ''}`.toLowerCase();
 
-  // 2018 Dodge Challenger SRT Demon / Hellcat / Redeye — Bilstein Drag Adaptive Damping
-  // Factory-tuned with softer front springs for weight transfer on launch & firmer rear drag springs.
-  if (/challenger|charger|demon|hellcat|redeye|trackhawk/.test(key) && !/viper/.test(key)) {
-    return {
-      travelFront: 0.17,
-      travelRear: 0.15,
-      stiffnessFront: 30000,
-      stiffnessRear: 35000,
-      specLabel: 'BILSTEIN DRAG ADAPTIVE',
-    };
-  }
-
   // LibreCorsa LC26 / Formula Open-Wheel Pushrod Suspension
   if (/librecorsa|lc26|f12026/.test(key)) {
     return {
@@ -2697,38 +2481,9 @@ export function computeSuperchargerAggression(opts: {
 
   if (opts.profile === 'polestar_4_ev' || opts.profile === 'librecorsa_f1_2026') return 0;
 
-  const isDemonProfile = opts.profile === 'dodge_demon_hemi_v8';
   let base = 0;
 
-  if (isDemonProfile) {
-    if (
-      engineId === 'i4_20_turbo' ||
-      engineId === 'i6_25_twincam' ||
-      engineId === 'v10_52_exotic' ||
-      engineId === 'v12_60_twinturbo'
-    ) {
-      // Naturally aspirated 5.7/6.4 HEMI, NA Viper V10, or Billet Twin-Turbo drag swap
-      base = 0;
-    } else if (engineId === 'v6_30_twinturbo') {
-      // 6.2L Hellcat 2.4L Blower
-      base = 0.88;
-    } else if (engineId === 'v6_38_supercharged') {
-      // 6.2L Redeye 2.7L Blower
-      base = 1.06;
-    } else if (engineId === 'v8_50_hemi') {
-      // 6.2L Demon 840HP Crate
-      base = 1.22;
-    } else if (engineId === 'v8_40_biturbo') {
-      // 6.2L Demon 170 E85 1025HP 3.0L Blower
-      base = 1.42;
-    } else if (engineId === 'v10_50_racing') {
-      // 7.0L 426 Hellephant Supercharged Crate
-      base = 1.56;
-    } else {
-      // Stock 2018 Dodge Challenger SRT Demon 2.7L Supercharger
-      base = 1.0;
-    }
-  } else if (engineId === 'v6_38_supercharged' && opts.profile !== 'bmw_m2_cs_s58_i6') {
+  if (engineId === 'v6_38_supercharged' && opts.profile !== 'bmw_m2_cs_s58_i6') {
     base = 0.90;
   } else if (opts.aspiration && /supercharg|blower|blown/i.test(opts.aspiration)) {
     base = 0.95;

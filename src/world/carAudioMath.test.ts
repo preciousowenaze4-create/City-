@@ -123,14 +123,6 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
       ...(clips.supercharger ? [clips.supercharger] : []),
     ];
 
-    if (profile === 'dodge_demon_hemi_v8') {
-      assert.equal(
-        clips.supercharger,
-        undefined,
-        `${profile} must play the user's pure 2015 Dodge recording with zero extra supercharger overlay clip`,
-      );
-    }
-
     for (const url of loopUrls) {
       const { sr, samples } = readWav(url);
       assert.ok(samples.length / sr >= 0.15, `${url} too short`);
@@ -276,9 +268,8 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
   assert.equal(v6Profile, 'modern_gt_v6');
 });
 
-test('Dodge SRT Demon pure user 2015 Dodge recording matches manifest checksums, climbs strictly above idle, keeps distinct limiter, and hands off start cleanly', () => {
+test('audio provenance manifest documents BMW M2 CS and Honda Civic Type R with Dodge removed', () => {
   const vehiclesDir = path.resolve(process.cwd(), 'public/audio/vehicles');
-  const demonDir = path.join(vehiclesDir, 'dodge_challenger_srt_demon');
   const creditsPath = path.join(vehiclesDir, 'CREDITS.md');
   const manifestPath = path.join(vehiclesDir, 'manifest.json');
 
@@ -286,57 +277,17 @@ test('Dodge SRT Demon pure user 2015 Dodge recording matches manifest checksums,
   assert.ok(fs.existsSync(manifestPath), 'manifest.json must exist for audio provenance');
 
   const credits = fs.readFileSync(creditsPath, 'utf8');
-  assert.ok(
-    credits.includes('u_logan-2015-dodgemp3-452473-cut.mp3'),
-    'CREDITS.md must cite the user-provided 2015 Dodge recording',
-  );
   assert.ok(credits.includes('bmw_m2_cs'), 'CREDITS.md must document BMW M2 CS provenance');
   assert.ok(credits.includes('honda_civic_type_r'), 'CREDITS.md must document Honda Civic Type R provenance');
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  const demonPack = manifest.packs.dodge_challenger_srt_demon;
-  assert.ok(demonPack, 'manifest.json must list dodge_challenger_srt_demon');
-  assert.ok(
-    demonPack.sourceFile && demonPack.sourceFile.includes('u_logan-2015-dodgemp3-452473-cut.mp3'),
-    'manifest.json must point to the user-provided 2015 Dodge recording',
-  );
-
-  // Confirm old separate supercharger overlay file is removed
+  assert.equal(manifest.packs.dodge_challenger_srt_demon, undefined, 'Dodge pack must be removed from manifest.json');
+  assert.ok(manifest.packs.bmw_m2_cs, 'manifest.json must list bmw_m2_cs');
+  assert.ok(manifest.packs.honda_civic_type_r, 'manifest.json must list honda_civic_type_r');
+  assert.ok(manifest.packs.american_v8_muscle, 'manifest.json must list american_v8_muscle');
   assert.equal(
-    fs.existsSync(path.join(demonDir, 'supercharger.wav')),
+    fs.existsSync(path.join(vehiclesDir, 'dodge_challenger_srt_demon')),
     false,
-    'Old separate supercharger.wav must be removed so Dodge plays pure user recording',
+    'Dodge audio folder must be deleted',
   );
-
-  const idleMeta = demonPack.files['idle.wav'];
-  assert.ok(idleMeta, 'Manifest missing metadata for idle.wav');
-  const idleSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'idle.wav'))).digest('hex');
-  assert.equal(idleSha, idleMeta.sha256, 'SHA-256 mismatch for idle.wav');
-
-  const onStems = ['on_1500.wav', 'on_2100.wav', 'on_2900.wav', 'on_3800.wav', 'on_4800.wav', 'on_5800.wav', 'on_6600.wav'];
-  let prevF0 = idleMeta.measuredF0Hz;
-  for (const name of onStems) {
-    const full = path.join(demonDir, name);
-    assert.ok(fs.existsSync(full), `Missing Dodge stem: ${name}`);
-    const sha = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
-    const meta = demonPack.files[name];
-    assert.ok(meta, `Manifest missing metadata for ${name}`);
-    assert.equal(sha, meta.sha256, `SHA-256 mismatch for ${name}`);
-    assert.ok(
-      meta.measuredF0Hz > prevF0,
-      `Expected monotonic ascending f0 for ${name}: ${meta.measuredF0Hz} Hz <= ${prevF0} Hz`,
-    );
-    prevF0 = meta.measuredF0Hz;
-  }
-
-  const on6600Sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'on_6600.wav'))).digest('hex');
-  const limiterSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(demonDir, 'limiter.wav'))).digest('hex');
-  assert.notEqual(on6600Sha, limiterSha, 'limiter.wav must be distinct from on_6600.wav');
-
-  // Confirm carAudioEngine disables extra overlay clip on Dodge and lets full 1.48s start flow into idle
-  const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/carAudioEngine.ts'), 'utf8');
-  assert.ok(!engineSrc.includes('heroIdx = this.voiceSet.on.length - 1'), 'Dodge must use multi-band crossfading instead of single-voice hero hack');
-  assert.ok(engineSrc.includes("if (this.profile === 'dodge_demon_hemi_v8') return null;"), 'Dodge must not inject extra supercharger overlay clip');
-  assert.ok(engineSrc.includes('const handoffSec = isDodgeDemon ? 1.48'), 'Dodge start.wav must hand off seamlessly at 1.48s into built-in idle');
-  assert.ok(engineSrc.includes('loadInput < 0.05 || rpmNorm < 0.18'), 'Supercharger must bypass immediately when throttle is released');
 });

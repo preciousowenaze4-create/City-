@@ -427,10 +427,6 @@ export function computeCabinSeatSpec(input: ComputeCabinSeatInput): CabinSeatSpe
     if (swY < floorY + 0.35 * s || swY > roofY - 0.20 * s) {
       swY = input.chassisMin.y + 0.60 * height;
     }
-  } else if (input.vehicleId.includes('dodge_challenger')) {
-    swX = centerX - 0.39 * s;
-    swY = input.chassisMin.y + 0.86 * s;
-    swZ = centerZ - 0.27 * s;
   } else if (input.vehicleId.includes('honda_civic')) {
     swX = centerX + 0.355 * s;
     swY = input.chassisMin.y + 0.82 * s;

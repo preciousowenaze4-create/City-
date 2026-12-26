@@ -56,8 +56,7 @@ function makeBaseSubstepInput(overrides: Partial<BicycleSubstepInput> = {}): Bic
 test('every engine swap tier produces a genuine HP, torque, and top-speed increase over stock without breaking M2 CS 850 HP', () => {
   const m2 = UPLOADED_GARAGE_CARS.find((c) => c.id === 'bmw_m2_cs_2026');
   const civic = UPLOADED_GARAGE_CARS.find((c) => c.id === 'honda_civic_type_r_fd2');
-  const demon = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_demon_2018');
-  assert.ok(m2 && civic && demon);
+  assert.ok(m2 && civic);
 
   // BMW M2 CS (523 HP stock) with V8 4.0L Biturbo stays exact 850 HP
   const m2Stock = getEffectiveVehicleSpecs(m2, {
@@ -83,9 +82,9 @@ test('every engine swap tier produces a genuine HP, torque, and top-speed increa
   assert.equal(m2Stock.horsepower, 523);
   assert.equal(m2Biturbo.horsepower, 850);
 
-  // Every non-stock swap tier increases horsepower, torqueNm, and topSpeedKmh above stock even on an 840+ HP Demon
+  // Every non-stock swap tier increases horsepower, torqueNm, and topSpeedKmh above stock
   const swapIds: EngineSwapId[] = ENGINE_SWAP_CATALOG.map((e) => e.id);
-  for (const car of [civic, m2, demon]) {
+  for (const car of [civic, m2]) {
     const stockSpec = getEffectiveVehicleSpecs(car, {
       engineId: 'stock',
       turboTier: 0,

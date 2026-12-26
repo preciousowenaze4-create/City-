@@ -465,7 +465,7 @@ test('BMW M2 CS and Honda Civic Type R cannot be deleted from garage while custo
   assert.ok(getOwnedVehicles().some((c) => c.id === 'bmw_m2_cs_2026'));
 });
 
-test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 2018 Dodge Challenger SRT Demon remain with real audio', async () => {
+test('Polestar 4 (2026) EV and Dodge Challenger SRT Demon are removed; BMW M2 CS, Honda Civic Type R, and LibreCorsa LC26 remain with real audio', async () => {
   const { UPLOADED_GARAGE_CARS, ENGINE_SOUND_PACKS, getEngineUpgradeCatalogForVehicle } =
     await import('./garageVehicles');
   const evModelPath = path.resolve('public/models/vehicles/polestar_4_2026.glb');
@@ -475,7 +475,7 @@ test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 201
     false,
     'Polestar 4 must not be in UPLOADED_GARAGE_CARS',
   );
-  assert.equal(UPLOADED_GARAGE_CARS.length, 4, 'Exactly 4 built-in cars must exist in catalog');
+  assert.equal(UPLOADED_GARAGE_CARS.length, 3, 'Exactly 3 built-in cars must exist in catalog');
   for (const c of UPLOADED_GARAGE_CARS) {
     assert.equal(c.priceCash, 0, `${c.id} should be free`);
     assert.equal(c.priceCoins, 0, `${c.id} should be free`);
@@ -515,35 +515,24 @@ test('Polestar 4 (2026) EV is removed and BMW M2 CS, Honda Civic Type R, and 201
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/limiter.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/librecorsa_lc26/pop.wav')));
 
-  const demon = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_demon_2018');
-  assert.ok(demon, '2018 Dodge Challenger SRT Demon must be in permanent catalog');
-  assert.equal(demon.horsepower, 840);
-  assert.equal(demon.weightKg, 1939);
-  assert.equal(demon.physics.engineProfile, 'dodge_demon_hemi_v8');
-  assert.equal(demon.capabilities.hasOpeningDoors, true);
-  assert.equal(demon.capabilities.hasOpeningHood, true);
-  assert.equal(demon.capabilities.hasOpeningTrunk, true);
-  assert.equal(demon.capabilities.hasTurnSignals, true);
-
-  const demonModelPath = path.resolve('public/models/vehicles/dodge_challenger_srt_demon.glb');
-  assert.ok(fs.existsSync(demonModelPath), 'Optimized Dodge Demon GLB must exist');
-  const demonStats = fs.statSync(demonModelPath);
-  assert.ok(demonStats.size < 3.0 * 1024 * 1024, 'Dodge Demon GLB should be Draco-compressed < 3MB');
-
-  const demonStartWav = path.resolve('public/audio/vehicles/dodge_challenger_srt_demon/start.wav');
-  assert.ok(fs.existsSync(demonStartWav), 'Dodge Demon start.wav must exist');
-  assert.ok(
-    ENGINE_SOUND_PACKS.dodge_demon_hemi_v8.clips.start.includes('/dodge_challenger_srt_demon/'),
-    'Demon must use dedicated real Dodge SRT V8 audio folder',
+  assert.equal(
+    UPLOADED_GARAGE_CARS.some((c) => c.id === 'dodge_challenger_srt_demon_2018'),
+    false,
+    'Dodge Challenger SRT Demon must be completely removed from catalog',
+  );
+  assert.equal(
+    fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_demon.glb')),
+    false,
+    'Dodge Demon GLB must be deleted',
+  );
+  assert.equal(
+    fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_demon')),
+    false,
+    'Dodge Demon audio directory must be deleted',
   );
   assert.ok(
-    ENGINE_SOUND_PACKS.american_v8_muscle.clips.idle.includes('/dodge_challenger_srt_demon/'),
-    'Muscle V8 profile must use real Dodge SRT V8 audio instead of BMW',
-  );
-  const demonCatalog = getEngineUpgradeCatalogForVehicle(demon);
-  assert.ok(
-    demonCatalog.some((e) => e.titleTop.includes('6.2L DEMON') || e.titleTop.includes('HELLEPHANT')),
-    'Dodge Demon must display HEMI/Demon-specific engine upgrade names',
+    ENGINE_SOUND_PACKS.american_v8_muscle.clips.idle.includes('/bmw_m2_cs/'),
+    'Muscle V8 profile must point to real recorded audio folder (no fake loop)',
   );
 });
 
@@ -687,108 +676,35 @@ test('car-specific engine upgrades have distinct names, shapes, and sound profil
   assert.equal(flyCaps.hasFlyingWings, true);
 });
 
-test('Dodge Demon supercharger scales aggressively with engine/pulley upgrades and is zero on NA/TT/EV swaps', async () => {
+test('supercharger scaling and per-car authentic factory suspension defaults work with zero fake struts', async () => {
   const {
     computeSuperchargerAggression,
-    getEffectiveVehicleSpecs,
     getFactorySuspensionDefaults,
     UPLOADED_GARAGE_CARS,
   } = await import('./garageVehicles');
 
-  const demon = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_demon_2018');
   const bmw = UPLOADED_GARAGE_CARS.find((c) => c.id === 'bmw_m2_cs_2026');
   const honda = UPLOADED_GARAGE_CARS.find((c) => c.id === 'honda_civic_type_r_fd2');
-  assert.ok(demon && bmw && honda);
-
-  resetVehicleUpgradeCategory(demon, 'tuning');
-  const stockAgg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'stock',
-    turboTier: 0,
-    ecuStage: 0,
-  });
-  const hellcatAgg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'v6_30_twinturbo',
-    turboTier: 0,
-    ecuStage: 0,
-  });
-  const redeyeAgg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'v6_38_supercharged',
-    turboTier: 0,
-    ecuStage: 0,
-  });
-  const crateAgg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'v8_50_hemi',
-    turboTier: 0,
-    ecuStage: 0,
-  });
-  const demon170Agg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'v8_40_biturbo',
-    turboTier: 0,
-    ecuStage: 0,
-  });
-  const hellephantAgg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'v10_50_racing',
-    turboTier: 0,
-    ecuStage: 0,
-  });
-  const maxStageAgg = computeSuperchargerAggression({
-    profile: demon.physics.engineProfile,
-    engineId: 'v10_50_racing',
-    turboTier: 3,
-    ecuStage: 2,
-  });
-
-  assert.equal(stockAgg, 1.0);
-  assert.ok(hellcatAgg > 0 && hellcatAgg < stockAgg);
-  assert.ok(redeyeAgg > stockAgg);
-  assert.ok(crateAgg > redeyeAgg);
-  assert.ok(demon170Agg > crateAgg);
-  assert.ok(hellephantAgg > demon170Agg);
-  assert.ok(maxStageAgg > hellephantAgg);
-
-  // NA & Twin-Turbo swaps silence the supercharger
-  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'i4_20_turbo', turboTier: 2, ecuStage: 2 }), 0);
-  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'i6_25_twincam', turboTier: 2, ecuStage: 2 }), 0);
-  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'v10_52_exotic', turboTier: 2, ecuStage: 2 }), 0);
-  assert.equal(computeSuperchargerAggression({ profile: demon.physics.engineProfile, engineId: 'v12_60_twinturbo', turboTier: 3, ecuStage: 2 }), 0);
+  assert.ok(bmw && honda);
 
   // BMW / Honda stock turbo/NA cars stay 0 unless supercharged V6 swap is equipped
   assert.equal(computeSuperchargerAggression({ profile: bmw.physics.engineProfile, engineId: 'stock', turboTier: 3, ecuStage: 2 }), 0);
   assert.equal(computeSuperchargerAggression({ profile: honda.physics.engineProfile, engineId: 'stock', turboTier: 2, ecuStage: 2 }), 0);
   assert.ok(computeSuperchargerAggression({ profile: honda.physics.engineProfile, engineId: 'v6_38_supercharged', turboTier: 0, ecuStage: 0 }) > 0);
 
-  const demonMaxEff = getEffectiveVehicleSpecs(demon, {
-    engineId: 'v10_50_racing',
-    turboTier: 3,
-    ecuStage: 2,
-  });
-  assert.ok(demonMaxEff.superchargerAggression > 1.8);
-  assert.ok(demonMaxEff.aspiration.includes('SUPERCHARGER'));
-
   // Per-car authentic factory suspension defaults & zero fake struts
-  const demonSusp = getFactorySuspensionDefaults(demon);
   const bmwSusp = getFactorySuspensionDefaults(bmw);
   const hondaSusp = getFactorySuspensionDefaults(honda);
-  assert.equal(demonSusp.travelFront, 0.17);
-  assert.equal(demonSusp.travelRear, 0.15);
-  assert.equal(demonSusp.stiffnessFront, 30000);
-  assert.equal(demonSusp.stiffnessRear, 35000);
   assert.equal(bmwSusp.travelFront, 0.13);
   assert.equal(bmwSusp.stiffnessFront, 54000);
   assert.equal(hondaSusp.travelFront, 0.12);
   assert.equal(hondaSusp.stiffnessFront, 48000);
 
-  resetVehicleUpgradeCategory(demon, 'suspension');
-  const demonUpg = getVehicleUpgradeConfig(demon);
-  assert.equal(demonUpg.suspensionTravelFront, 0.17);
-  assert.equal(demonUpg.suspensionStiffnessFront, 30000);
-  assert.equal(demonUpg.showSuspensionStruts, false);
+  resetVehicleUpgradeCategory(bmw, 'suspension');
+  const bmwUpg = getVehicleUpgradeConfig(bmw);
+  assert.equal(bmwUpg.suspensionTravelFront, 0.13);
+  assert.equal(bmwUpg.suspensionStiffnessFront, 54000);
+  assert.equal(bmwUpg.showSuspensionStruts, false);
 
   const playerMgrSrc = fs.readFileSync(path.resolve('src/world/playerVehicleManager.ts'), 'utf8');
   assert.ok(!playerMgrSrc.includes('CoiloverStrut_'), 'Fake CoiloverStrut_ cylinders must be removed');

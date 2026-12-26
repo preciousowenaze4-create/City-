@@ -5,7 +5,6 @@ import {
 } from './carAudioMath';
 import {
   computeSuperchargerAggression,
-  DODGE_SUPERCHARGER_CLIP_URL,
   ENGINE_SOUND_PACKS,
   getEngineAggressionTier,
   type EngineSwapId,
@@ -15,8 +14,6 @@ import type {
   EngineSoundProfile,
   VehicleAudioClips,
 } from './vehicleCapabilities';
-
-const DODGE_REV_STAB_URL = '/audio/vehicles/dodge_challenger_srt_demon/rev_stab.wav?v=20261226d';
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -540,43 +537,6 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
       },
     };
   }
-  if (profile === 'dodge_demon_hemi_v8') {
-    return {
-      worklet: {
-        ...BASE_WORKLET_TEMPLATE,
-        seed: 0x6262,
-        redlineRpm: 6500,
-        firingOrder: [1, 8, 4, 3, 6, 5, 7, 2],
-        bankBFirstCylinder: 2,
-        bankB: { gain: 0.96, timingDeg: 2.5 },
-        exhaust: {
-          ...BASE_WORKLET_TEMPLATE.exhaust,
-          headerA: { delayS: 0.0033, feedback: 0.25, lpHz: 3400 },
-          headerB: { delayS: 0.0036, feedback: 0.25, lpHz: 3400 },
-          main: { delayS: 0.0082, feedback: 0.24, lpHz: 1850 },
-          flapOpenRpm: [2100, 3900],
-          lowpass: { baseHz: 520, perRpmHz: 0.50, loadMin: 0.52, maxHz: 6200, q: 0.74 },
-        },
-        rasp: { ...BASE_WORKLET_TEMPLATE.rasp, startRpm: 3400, fullRpm: 6400, level: 0.19 },
-        mech: { ...BASE_WORKLET_TEMPLATE.mech, orders: [4, 8, 12, 16] },
-        turbo: null,
-        supercharger: null,
-      },
-      mixer: {
-        exhaust: 1.18,
-        intake: 0.82,
-        mech: 0.48,
-        drive: 0.96,
-        width: 0.92,
-        bodyHz: 112,
-        bodyGainDb: 2.6,
-        lowShelf: { hz: 92, gainDb: 1.8 },
-        highShelf: { hz: 3400, gainDb: 0.8 },
-        lowpassHz: 11500,
-        outputGain: 1.05,
-      },
-    };
-  }
   if (profile === 'exotic_v10_supercar') {
     return {
       worklet: {
@@ -808,7 +768,6 @@ export class CarAudioEngine {
   private prevIgnition: EngineIgnitionState = 'off';
   private smoothedLoad = 0;
   private prevThrottleInput = 0;
-  private lastRevStabMs = 0;
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
   private exhaustPopSeq = 0;
@@ -849,10 +808,7 @@ export class CarAudioEngine {
   }
 
   private getSuperchargerClipUrl(): string | null {
-    // User's pure 2015 Dodge recording plays clean with zero separate overlay clip fighting it
-    if (this.profile === 'dodge_demon_hemi_v8') return null;
     if (this.clips.supercharger) return this.clips.supercharger;
-    if (this.getSuperchargerAggression() > 0.25) return DODGE_SUPERCHARGER_CLIP_URL;
     return null;
   }
 
@@ -863,9 +819,6 @@ export class CarAudioEngine {
       urls.add(band.url);
     }
     if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
-    if (this.profile === 'dodge_demon_hemi_v8' || this.profile === 'american_v8_muscle') {
-      urls.add(DODGE_REV_STAB_URL);
-    }
     const scUrl = this.getSuperchargerClipUrl();
     if (scUrl) urls.add(scUrl);
     return Array.from(urls);
@@ -1226,7 +1179,6 @@ export class CarAudioEngine {
     const engineAgg = engineTier / 9;
     const isMuscleOrBig =
       this.profile === 'american_v8_muscle' ||
-      this.profile === 'dodge_demon_hemi_v8' ||
       this.tuningEngineId === 'v8_50_hemi' ||
       this.tuningEngineId === 'v8_40_biturbo' ||
       this.tuningEngineId === 'v12_60_twinturbo';
@@ -2163,7 +2115,6 @@ export class CarAudioEngine {
     this.mountLoopVoices();
 
     const isEv = this.profile === 'polestar_4_ev';
-    const isDodgeDemon = this.profile === 'dodge_demon_hemi_v8';
     const isF1 = this.profile === 'librecorsa_f1_2026';
     const absSpeedKmh = Math.max(0, Math.abs(speedKmh));
 
@@ -2181,12 +2132,12 @@ export class CarAudioEngine {
       // Let start.wav's real crank & catch phase play cleanly before softly pre-warming built-in idle
       const crankElapsed =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
-      const preWarmStart = isDodgeDemon ? 1.20 : 0.36;
+      const preWarmStart = 0.36;
       if (this.startSource && crankElapsed < preWarmStart) {
         this.silenceEngineLoopsOnly(0.012);
       } else if (this.voiceSet?.idle) {
         const preWarm = clampNumber((crankElapsed - preWarmStart) / 0.24, 0, 1);
-        this.applyVoiceTarget(this.voiceSet.idle, preWarm * (isDodgeDemon ? 0.96 : 0.62), isDodgeDemon ? 1.0 : 0.96, now, 0.03);
+        this.applyVoiceTarget(this.voiceSet.idle, preWarm * 0.62, 0.96, now, 0.03);
       }
       return;
     }
@@ -2204,7 +2155,7 @@ export class CarAudioEngine {
     // Seamless startup handoff: pressing gas immediately fires live RPM revving
     if (!this.startupComplete) {
       const earlyHandoff = isEv ? absSpeedKmh > 1.2 : loadInput >= 0.03;
-      const handoffSec = isDodgeDemon ? 1.48 : isEv ? 0.65 : isF1 ? 0.55 : 0.78;
+      const handoffSec = isEv ? 0.65 : isF1 ? 0.55 : 0.78;
       if (
         earlyHandoff ||
         elapsedStart >= handoffSec ||
@@ -2215,8 +2166,8 @@ export class CarAudioEngine {
           this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.045);
         }
       } else {
-        const fadeStart = isDodgeDemon ? 1.20 : 0.24;
-        const fadeDur = isDodgeDemon ? 0.28 : 0.54;
+        const fadeStart = 0.24;
+        const fadeDur = 0.54;
         const idleFade = Math.sin(clampNumber((elapsedStart - fadeStart) / fadeDur, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
           if (isEv) {
@@ -2226,14 +2177,6 @@ export class CarAudioEngine {
               1.0,
               now,
               0.08,
-            );
-          } else if (isDodgeDemon) {
-            this.applyVoiceTarget(
-              this.voiceSet.idle,
-              idleFade * 1.0,
-              1.0,
-              now,
-              0.035,
             );
           } else {
             this.applyVoiceTarget(
@@ -2262,53 +2205,7 @@ export class CarAudioEngine {
     const safeDt = clampNumber(dt, 0.004, 0.05);
     const baseIdle = Math.max(500, this.idleRpm);
     const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
-    const throttleJump = loadInput - this.prevThrottleInput;
     this.prevThrottleInput = loadInput;
-
-    // Fire the user's actual explosive V8 rev-stab transient immediately when slamming the gas on Dodge Demon
-    if (
-      !isEv &&
-      (isDodgeDemon || this.profile === 'american_v8_muscle') &&
-      (throttleJump > 0.24 || (loadInput >= 0.65 && safeRpm < baseIdle + 2400)) &&
-      this.ctx &&
-      this.eventsBus &&
-      !this.muted &&
-      this.carVolScale > 0.02
-    ) {
-      const nowMsStab = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (nowMsStab - this.lastRevStabMs > 380) {
-        const stabBuf = this.bufferCache.get(DODGE_REV_STAB_URL);
-        if (stabBuf) {
-          this.lastRevStabMs = nowMsStab;
-          const upgBoost =
-            1.0 +
-            getEngineAggressionTier(this.tuningEngineId) * 0.045 +
-            this.tuningExhaustTier * 0.12 +
-            (this.tuningExhaustShot ? 0.14 : 0);
-          const src = this.ctx.createBufferSource();
-          src.buffer = stabBuf;
-          src.playbackRate.setValueAtTime(
-            clampNumber(0.95 + (safeRpm - baseIdle) / 6000 * 0.18 + Math.random() * 0.05, 0.92, 1.22),
-            now,
-          );
-          const g = this.ctx.createGain();
-          const stabGain = clampNumber(0.72 * upgBoost * (0.68 + loadInput * 0.32), 0.2, 1.15) * this.carVolScale;
-          g.gain.setValueAtTime(stabGain, now);
-          g.gain.exponentialRampToValueAtTime(0.001, now + stabBuf.duration);
-          src.connect(g);
-          g.connect(this.eventsBus);
-          src.onended = () => {
-            try {
-              src.disconnect();
-              g.disconnect();
-            } catch {
-              // Ignore
-            }
-          };
-          src.start(now);
-        }
-      }
-    }
 
     // Snap upward load response immediately when pressing gas so the engine fires at once
     const loadRate = isEv ? 6.0 : loadInput > this.smoothedLoad ? 32.0 : 16.5;
@@ -2412,9 +2309,7 @@ export class CarAudioEngine {
         ? 5800 + rpmNorm * 5200
         : isF1
           ? 20000
-          : isDodgeDemon
-            ? 2900 + rpmNorm * 5800 + this.smoothedLoad * 9200 + (sportMode ? 850 : 0)
-            : 2950 + rpmNorm * 5800 + this.smoothedLoad * 8800 + (sportMode ? 750 : 0);
+          : 2950 + rpmNorm * 5800 + this.smoothedLoad * 8800 + (sportMode ? 750 : 0);
       const lpHz = outsideView || isF1
         ? Math.min(20000, rawLpHz)
         : clampNumber(rawLpHz * 0.38, 1450, 3400);

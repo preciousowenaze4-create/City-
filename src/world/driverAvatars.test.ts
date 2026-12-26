@@ -115,16 +115,4 @@ test('computeCabinSeatSpec detects LHD BMW/Dodge and RHD Honda and keeps head be
   });
   assert.equal(hondaSeat.isRhd, true);
   assert.ok(hondaSeat.hipPos.y + 0.79 * hondaSeat.avatarScale < 1.43 * s);
-
-  const dodgeSeat = computeCabinSeatSpec({
-    vehicleId: 'dodge_challenger_srt_demon_2018',
-    carUnitScale: s,
-    chassisMin: new THREE.Vector3(-0.99 * s, 0, -2.5 * s),
-    chassisMax: new THREE.Vector3(0.99 * s, 1.45 * s, 2.5 * s),
-    steeringWheelLocalPos: null,
-    frontAxleZ: -1.39 * s,
-    rearAxleZ: 1.55 * s,
-  });
-  assert.equal(dodgeSeat.isRhd, false);
-  assert.ok(dodgeSeat.hipPos.y + 0.79 * dodgeSeat.avatarScale < 1.45 * s);
 });

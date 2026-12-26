@@ -1357,7 +1357,6 @@ export async function createOpenWorldActors(options: {
         // Skip if cars are on completely different vertical decks (highway overpass vs underpass)
         if (Math.abs(carState.y - st.y) > 2.6) continue;
 
-        const isDemon = rec.carId === 'dodge_challenger_srt_demon';
         const hit = resolveCarVsCarCollision(
           {
             x: carState.x,
@@ -1370,8 +1369,8 @@ export async function createOpenWorldActors(options: {
             x: rx,
             z: rz,
             yaw: st.yaw,
-            halfWidth: isDemon ? 1.04 : 0.98,
-            halfLength: isDemon ? 2.48 : 2.28,
+            halfWidth: 0.98,
+            halfLength: 2.28,
           },
         );
         if (!hit) continue;
@@ -1385,7 +1384,7 @@ export async function createOpenWorldActors(options: {
         if (vn < -0.35) {
           const impactSpeed = -vn;
           const mass = activeSpec.physics.weightKg || 1700;
-          const otherMass = isDemon ? 1950 : 1450;
+          const otherMass = 1450;
           const massRatioHit = clamp((otherMass * 2) / (mass + otherMass), 0.72, 1.42);
           const cancelVn = impactSpeed <= 1.2 ? impactSpeed : 1.26 * impactSpeed * massRatioHit;
           carState.velX += hit.nx * cancelVn;
@@ -2521,7 +2520,6 @@ export async function createOpenWorldActors(options: {
     // Classic heavy V8 engine torque twist/rock when stabbing throttle (both in P/N and hard launch!)
     const throttleJumpNow = Math.max(0, throttleInput - carState.prevThrottleInput);
     const isHeavyV8 =
-      phys.engineProfile === 'dodge_demon_hemi_v8' ||
       phys.engineProfile === 'american_v8_muscle' ||
       upg.engineId !== 'stock';
     const powerRockScale = clamp((eff.horsepower || 500) / 700, 0.55, 1.85);
@@ -2931,11 +2929,12 @@ export async function createOpenWorldActors(options: {
 
       const revFactor = clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1);
       const isMuscleCar =
-        phys.engineProfile === 'dodge_demon_hemi_v8' ||
         phys.engineProfile === 'american_v8_muscle' ||
         upg.engineId !== 'stock';
-      const camRumbleAmp = isMuscleCar ? 0.0038 + revFactor * 0.0034 + upg.exhaustTier * 0.0009 : 0.0018 + revFactor * 0.0014;
-      const tireRumbleAmp = carState.rearWheelSpinSlip > 0.08 ? Math.min(0.0065, carState.rearWheelSpinSlip * 0.008) : 0;
+      const camRumbleAmp = isMuscleCar
+        ? 0.0007 + revFactor * 0.0008 + upg.exhaustTier * 0.00015
+        : 0.0004 + revFactor * 0.0005;
+      const tireRumbleAmp = carState.rearWheelSpinSlip > 0.08 ? Math.min(0.0022, carState.rearWheelSpinSlip * 0.0025) : 0;
       const idleVibration =
         engineRunning && !isElectric
           ? (Math.sin(elapsed * 48) * 0.65 + Math.sin(elapsed * 23.5) * 0.35) * camRumbleAmp +
@@ -3939,13 +3938,12 @@ export async function createOpenWorldActors(options: {
           const cz = st.z + rec.vz * ageSec;
           if ((rx - cx) * (rx - cx) + (rz - cz) * (rz - cz) > 8 * 8) continue;
           if (Math.abs(footState.y - st.y) > 2.2) continue;
-          const isDemon = rec.carId === 'dodge_challenger_srt_demon';
           [rx, rz] = resolveCircleVsCarObb(rx, rz, 0.46, {
             x: cx,
             z: cz,
             yaw: st.yaw,
-            halfWidth: isDemon ? 1.08 : 1.02,
-            halfLength: isDemon ? 2.58 : 2.38,
+            halfWidth: 1.02,
+            halfLength: 2.38,
           });
         }
       }

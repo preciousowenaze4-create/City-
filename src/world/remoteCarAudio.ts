@@ -627,7 +627,7 @@ export class RemoteCarAudioEngine {
         }
 
         if (voice.bands.length > 0) {
-          // Exact equal-power multi-band crossfade across real RPM-tagged recordings for every car (including Dodge Demon)
+          // Exact equal-power multi-band crossfade across real RPM-tagged recordings for every car
           const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
           for (let i = 0; i < voice.bands.length; i++) {
             const band = voice.bands[i];
