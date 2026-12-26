@@ -1084,25 +1084,27 @@ function makeClipSet(
   offLoopRpms: readonly number[],
   stemRpms: VehicleAudioClips['stemRpms'],
   superchargerUrl?: string,
+  cacheBuster?: string,
 ): VehicleAudioClips {
   const base = `/audio/vehicles/${folder}`;
+  const q = cacheBuster ? `?v=${cacheBuster}` : '';
   return {
     start: `${base}/start.wav`,
-    idle: `${base}/idle.wav`,
-    onLow: `${base}/on_low.wav`,
-    onHigh: `${base}/on_high.wav`,
-    offLow: `${base}/off_low.wav`,
-    offHigh: `${base}/off_high.wav`,
-    limiter: `${base}/limiter.wav`,
-    pop: `${base}/pop.wav`,
+    idle: `${base}/idle.wav${q}`,
+    onLow: `${base}/on_low.wav${q}`,
+    onHigh: `${base}/on_high.wav${q}`,
+    offLow: `${base}/off_low.wav${q}`,
+    offHigh: `${base}/off_high.wav${q}`,
+    limiter: `${base}/limiter.wav${q}`,
+    pop: `${base}/pop.wav${q}`,
     ...(superchargerUrl ? { supercharger: superchargerUrl } : {}),
     onLoops: onLoopRpms.map((rpm) => ({
       rpm,
-      url: `${base}/on_${rpm}.wav`,
+      url: `${base}/on_${rpm}.wav${q}`,
     })),
     offLoops: offLoopRpms.map((rpm) => ({
       rpm,
-      url: `${base}/off_${rpm}.wav`,
+      url: `${base}/off_${rpm}.wav${q}`,
     })),
     stemRpms,
   };
@@ -1187,8 +1189,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
   },
   dodge_demon_hemi_v8: {
     id: 'dodge_demon_hemi_v8',
-    label: 'Dodge Challenger SRT Demon (Real 2015 Dodge Recording)',
-    shortDesc: 'Pure Real 2015 Dodge V8 Cold-Start, Idle & Full RPM Sweep',
+    label: 'Dodge Challenger SRT Demon (Real V8 Recording)',
+    shortDesc: 'Original Cold-Start + New Real V8 Idle, Open-Pipe Revs & Burble',
     idleRpm: 680,
     redlineRpm: 6500,
     clips: makeClipSet(
@@ -1202,6 +1204,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offLow: 1600,
         offHigh: 4600,
       },
+      undefined,
+      '20261226c',
     ),
   },
   american_v8_muscle: {
@@ -1221,6 +1225,8 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offLow: 1600,
         offHigh: 4600,
       },
+      undefined,
+      '20261226c',
     ),
   },
   exotic_v10_supercar: {

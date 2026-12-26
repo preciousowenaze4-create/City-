@@ -85,7 +85,8 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
   const publicDir = path.resolve(process.cwd(), 'public');
 
   const readWav = (urlPath: string) => {
-    const full = path.join(publicDir, urlPath.replace(/^\//, ''));
+    const cleanPath = urlPath.split('?')[0].replace(/^\//, '');
+    const full = path.join(publicDir, cleanPath);
     assert.ok(fs.existsSync(full), `Missing audio asset: ${urlPath}`);
     const buf = fs.readFileSync(full);
     assert.equal(buf.toString('ascii', 0, 4), 'RIFF', `${urlPath} must be RIFF`);

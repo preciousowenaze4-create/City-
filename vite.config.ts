@@ -183,8 +183,23 @@ export default defineConfig(({ mode }) => {
               },
             },
             {
+              urlPattern: ({ url }) => /^\/audio\//.test(url.pathname),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'garage-audio-assets-v2',
+                networkTimeoutSeconds: 2,
+                expiration: {
+                  maxEntries: 250,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: ({ url }) =>
-                /^\/(models|audio|draco|hud|luts|assets|nyc|miami|ocean-drive|opengeoworld|openworld|sfmap)\//.test(
+                /^\/(models|draco|hud|luts|assets|nyc|miami|ocean-drive|opengeoworld|openworld|sfmap)\//.test(
                   url.pathname,
                 ),
               handler: 'CacheFirst',
