@@ -1705,6 +1705,18 @@ export class OpenWorldEngine {
     };
   }
 
+  public getActiveCityId(): CityId | null {
+    return this.activeCityId;
+  }
+
+  public isBoostHeld(): boolean {
+    return Boolean(this.touchControl.boost);
+  }
+
+  public getDriveCameraIdx(): number {
+    return this.touchControl.driveCameraIdx;
+  }
+
   public toggleRefuel(): void {
     this.unlockAudioOnGesture();
     if (!this.openWorldActors) return;
@@ -1870,8 +1882,8 @@ export class OpenWorldEngine {
         this.upgradeBayKeyLight.intensity = 0;
         this.upgradeBayKeyLight.castShadow = false;
       }
-      this.renderer.toneMappingExposure = 1.04;
-      this.scene.environmentIntensity = 0.94;
+      this.renderer.toneMappingExposure = 1.10;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 1.05 : 0.98;
     }
   }
 

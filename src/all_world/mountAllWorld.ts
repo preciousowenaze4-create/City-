@@ -821,15 +821,15 @@ export async function mountAllWorld(options: {
     if (oceanDrive.root) worldContainer.add(oceanDrive.root);
     worldContainer.visible = true;
 
-    // Grounded exit causeway deck slabs connecting Ocean Drive to NYC / Miami / RISE portals
+    // Grounded exit causeway deck slabs east of Lummus Park connecting Ocean Drive portals
     const odExitMat = new THREE.MeshStandardMaterial({
       color: 0x353b43,
       roughness: 0.9,
       metalness: 0.04,
     });
-    const odExitRampGeo = new THREE.BoxGeometry(110, 0.76, 22);
+    const odExitRampGeo = new THREE.BoxGeometry(102, 0.36, 22);
     const odExitRamp = new THREE.Mesh(odExitRampGeo, odExitMat);
-    odExitRamp.position.set(odOffsetX + 40, 0.38, 24.4);
+    odExitRamp.position.set(odOffsetX + 73, 0.18, 24.4);
     odExitRamp.receiveShadow = !isSoftwareGl;
     worldContainer.add(odExitRamp);
 
@@ -847,14 +847,14 @@ export async function mountAllWorld(options: {
 
     const groundAt = (x: number, z: number): number | null => {
       if (x < odOffsetX - 520 || x > odOffsetX + 900 || Math.abs(z) > 1350) return null;
-      if (Math.abs(x - (odOffsetX + 40)) <= 56 && Math.abs(z - 24.4) <= 12) return 0.76;
+      if (x >= odOffsetX + 22 && x <= odOffsetX + 124 && Math.abs(z - 24.4) <= 12) return 0.36;
       const h = oceanDrive.getMinHeightAt(x, z);
       return Number.isFinite(h) && h > -50 ? h : 0;
     };
 
     const surfaceAt = (x: number, z: number): AllWorldSurfaceTag | null => {
       if (x < odOffsetX - 520 || x > odOffsetX + 900 || Math.abs(z) > 1350) return null;
-      if (Math.abs(x - (odOffsetX + 40)) <= 56 && Math.abs(z - 24.4) <= 12) return 'road';
+      if (x >= odOffsetX + 22 && x <= odOffsetX + 124 && Math.abs(z - 24.4) <= 12) return 'road';
       const h = oceanDrive.getMinHeightAt(x, z);
       if (Number.isFinite(h) && h < -0.55) return 'water';
       const localX = x - odOffsetX;

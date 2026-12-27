@@ -1,0 +1,290 @@
+import type { CityId } from './spawnCatalog';
+import type { DriveTrainMode, EngineIgnitionState, GearMode } from './vehicleCapabilities';
+import type { VehicleExchangePayload } from './garageVehicles';
+
+export const TV_PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const TV_PAIRING_CODE_LEN = 6;
+
+export type DeviceSessionRole = 'standalone' | 'tv_host' | 'phone_controller';
+export type TvSteerStyle = 'arc' | 'arrows';
+
+export interface TvControllerInputPacket {
+  seq: number;
+  ts: number;
+  steer: number; // -1..1
+  throttle: number; // 0..1
+  brake: boolean;
+  brakePressure: number; // 0..1
+  handbrake: boolean;
+  boost: boolean;
+  gear: GearMode;
+  manualGear: number;
+  lowBeam: boolean;
+  highBeam: boolean;
+  leftSignal: boolean;
+  rightSignal: boolean;
+  hazard: boolean;
+  horn: boolean;
+  sportMode: boolean;
+  driftAssist: boolean;
+  driveTrain: DriveTrainMode;
+  doorsOpen: boolean;
+  hoodOpen: boolean;
+  bootOpen: boolean;
+  driveCameraIdx: number;
+}
+
+export type TvControllerAction =
+  | { type: 'toggle_ignition'; ts: number }
+  | { type: 'repair_vehicle'; ts: number }
+  | { type: 'unflip_vehicle'; ts: number }
+  | { type: 'launch_city'; cityId: string; ts: number }
+  | { type: 'return_garage'; ts: number }
+  | { type: 'sync_vehicle'; vehicle: VehicleExchangePayload; cityId?: string; ts: number }
+  | { type: 'ping'; clientSentMs: number }
+  | { type: 'pong'; clientSentMs: number; serverRxMs: number }
+  | { type: 'disconnect'; reason?: string };
+
+export interface TvTelemetryPacket {
+  ts: number;
+  speedKmh: number;
+  rpm: number;
+  redlineRpm: number;
+  gearLabel: string;
+  engineState: EngineIgnitionState;
+  vehicleLabel: string;
+  currentArea: string;
+  cityId: string;
+  inGarage: boolean;
+  boostReserve: number; // 0..1
+  fuelLevel: number; // 0..100
+  isFlipped: boolean;
+  driveCameraIdx: number;
+}
+
+export interface TvSignalPayload {
+  from: 'tv' | 'phone';
+  kind: 'offer' | 'answer' | 'ice';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+export type TvTransportStatus =
+  | 'idle'
+  | 'waiting'
+  | 'connecting'
+  | 'paired_relay'
+  | 'paired_p2p'
+  | 'disconnected'
+  | 'error';
+
+export const SMART_TV_UA_PATTERN =
+  /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|Toshiba/i;
+
+export function isSmartTvUserAgent(ua: string): boolean {
+  if (!ua) return false;
+  return SMART_TV_UA_PATTERN.test(ua);
+}
+
+export function normalizeTvPairingCode(raw: string): string {
+  const cleaned = (raw ?? '')
+    .toUpperCase()
+    .replace(/0/g, 'O')
+    .replace(/1/g, 'I')
+    .replace(/[^A-Z0-9]/g, '');
+  let out = '';
+  for (let i = 0; i < cleaned.length && out.length < TV_PAIRING_CODE_LEN; i++) {
+    const ch = cleaned[i];
+    if (TV_PAIRING_ALPHABET.includes(ch)) {
+      out += ch;
+    } else if (ch === 'O') {
+      out += 'Q';
+    } else if (ch === 'I') {
+      out += 'J';
+    }
+  }
+  return out;
+}
+
+export function isValidTvPairingCode(code: string): boolean {
+  if (!code || code.length !== TV_PAIRING_CODE_LEN) return false;
+  for (let i = 0; i < code.length; i++) {
+    if (!TV_PAIRING_ALPHABET.includes(code[i])) return false;
+  }
+  return true;
+}
+
+export function generateTvPairingCode(randomFn: () => number = Math.random): string {
+  let code = '';
+  for (let i = 0; i < TV_PAIRING_CODE_LEN; i++) {
+    const idx = Math.min(
+      TV_PAIRING_ALPHABET.length - 1,
+      Math.max(0, Math.floor(randomFn() * TV_PAIRING_ALPHABET.length)),
+    );
+    code += TV_PAIRING_ALPHABET[idx];
+  }
+  return code;
+}
+
+export function parseTvUrlIntent(search: string, userAgent: string): {
+  isTvDevice: boolean;
+  startInTvHost: boolean;
+  pairCodeFromUrl: string | null;
+} {
+  const params = new URLSearchParams(search || '');
+  const tvFlag = params.get('tv');
+  const pairRaw = params.get('tvpair') ?? params.get('pair') ?? '';
+  const normalizedPair = normalizeTvPairingCode(pairRaw);
+  const isTvDevice = isSmartTvUserAgent(userAgent) || tvFlag === '1';
+  const startInTvHost = (tvFlag === '1' || isSmartTvUserAgent(userAgent)) && normalizedPair.length === 0;
+  return {
+    isTvDevice,
+    startInTvHost,
+    pairCodeFromUrl: isValidTvPairingCode(normalizedPair) ? normalizedPair : null,
+  };
+}
+
+export function buildTvPairingDeepLink(origin: string, code: string): string {
+  const cleanOrigin = (origin || '').replace(/\/+$/, '');
+  const cleanCode = normalizeTvPairingCode(code);
+  return `${cleanOrigin}/?tvpair=${cleanCode}`;
+}
+
+export function formatTvPairingCodeDisplay(code: string): string {
+  const norm = normalizeTvPairingCode(code);
+  if (norm.length <= 3) return norm;
+  return `${norm.slice(0, 3)} ${norm.slice(3)}`;
+}
+
+export function clampNumber(v: unknown, lo: number, hi: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export function sanitizeTvInputPacket(raw: unknown): TvControllerInputPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const gearRaw = o.gear;
+  const gear: GearMode =
+    gearRaw === 'P' || gearRaw === 'R' || gearRaw === 'N' || gearRaw === 'D' || gearRaw === 'M'
+      ? gearRaw
+      : 'D';
+  const dtRaw = o.driveTrain;
+  const driveTrain: DriveTrainMode =
+    dtRaw === '2H' || dtRaw === '4H' || dtRaw === '4L' || dtRaw === 'AWD' ? dtRaw : '2H';
+
+  return {
+    seq: Math.max(0, Math.round(clampNumber(o.seq, 0, 1_000_000_000, 0))),
+    ts: clampNumber(o.ts, 0, Number.MAX_SAFE_INTEGER, Date.now()),
+    steer: clampNumber(o.steer, -1, 1, 0),
+    throttle: clampNumber(o.throttle, 0, 1, 0),
+    brake: Boolean(o.brake),
+    brakePressure: clampNumber(o.brakePressure, 0, 1, o.brake ? 1 : 0),
+    handbrake: Boolean(o.handbrake),
+    boost: Boolean(o.boost),
+    gear,
+    manualGear: Math.round(clampNumber(o.manualGear, 1, 8, 1)),
+    lowBeam: Boolean(o.lowBeam),
+    highBeam: Boolean(o.highBeam),
+    leftSignal: Boolean(o.leftSignal),
+    rightSignal: Boolean(o.rightSignal),
+    hazard: Boolean(o.hazard),
+    horn: Boolean(o.horn),
+    sportMode: Boolean(o.sportMode),
+    driftAssist: Boolean(o.driftAssist),
+    driveTrain,
+    doorsOpen: Boolean(o.doorsOpen),
+    hoodOpen: Boolean(o.hoodOpen),
+    bootOpen: Boolean(o.bootOpen),
+    driveCameraIdx: Math.round(clampNumber(o.driveCameraIdx, 0, 2, 0)),
+  };
+}
+
+export function sanitizeTvTelemetryPacket(raw: unknown): TvTelemetryPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const eng = o.engineState;
+  const engineState: EngineIgnitionState =
+    eng === 'running' || eng === 'cranking' || eng === 'off' ? eng : 'off';
+  return {
+    ts: clampNumber(o.ts, 0, Number.MAX_SAFE_INTEGER, Date.now()),
+    speedKmh: Math.round(clampNumber(o.speedKmh, 0, 500, 0)),
+    rpm: Math.round(clampNumber(o.rpm, 0, 16000, 0)),
+    redlineRpm: Math.round(clampNumber(o.redlineRpm, 4000, 14000, 7600)),
+    gearLabel: typeof o.gearLabel === 'string' && o.gearLabel.trim() ? o.gearLabel.trim().slice(0, 6) : 'P',
+    engineState,
+    vehicleLabel:
+      typeof o.vehicleLabel === 'string' && o.vehicleLabel.trim()
+        ? o.vehicleLabel.trim().slice(0, 48)
+        : 'Car',
+    currentArea:
+      typeof o.currentArea === 'string' && o.currentArea.trim()
+        ? o.currentArea.trim().slice(0, 48)
+        : 'Midtown NYC',
+    cityId: typeof o.cityId === 'string' && o.cityId.trim() ? o.cityId.trim().slice(0, 24) : 'nyc',
+    inGarage: Boolean(o.inGarage),
+    boostReserve: clampNumber(o.boostReserve, 0, 1, 1),
+    fuelLevel: Math.round(clampNumber(o.fuelLevel, 0, 100, 78)),
+    isFlipped: Boolean(o.isFlipped),
+    driveCameraIdx: Math.round(clampNumber(o.driveCameraIdx, 0, 2, 0)),
+  };
+}
+
+/**
+ * Computes steering (-1 full left .. +1 full right) along a curved vertical thumb arc
+ * matching the phone landscape controller reference (sliding thumb up steers left,
+ * sliding down steers right, or pulling horizontally also sweeps naturally).
+ */
+export function computeSteerFromArcPointer(
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+  deadzone = 0.08,
+): number {
+  const h = Math.max(40, rect.height);
+  const w = Math.max(40, rect.width);
+  const relY = (clientY - (rect.top + h * 0.5)) / (h * 0.42);
+  const relX = (clientX - (rect.left + w * 0.5)) / (w * 0.45);
+  // Upward thumb travel (-relY < 0 -> negative steer = left), downward = right
+  // Slight horizontal assist when dragging along the curved outer arc
+  const raw = clampNumber(relY + relX * 0.16, -1, 1, 0);
+  if (Math.abs(raw) <= deadzone) return 0;
+  const sign = Math.sign(raw);
+  return sign * ((Math.abs(raw) - deadzone) / (1 - deadzone));
+}
+
+export function createDefaultTvControllerInput(): TvControllerInputPacket {
+  return {
+    seq: 0,
+    ts: Date.now(),
+    steer: 0,
+    throttle: 0,
+    brake: false,
+    brakePressure: 0,
+    handbrake: false,
+    boost: false,
+    gear: 'D',
+    manualGear: 1,
+    lowBeam: false,
+    highBeam: false,
+    leftSignal: false,
+    rightSignal: false,
+    hazard: false,
+    horn: false,
+    sportMode: false,
+    driftAssist: false,
+    driveTrain: '2H',
+    doorsOpen: false,
+    hoodOpen: false,
+    bootOpen: false,
+    driveCameraIdx: 0,
+  };
+}
+
+export const TV_CITY_SHORTCUTS: ReadonlyArray<{ id: CityId; label: string }> = [
+  { id: 'nyc', label: 'Midtown NYC' },
+  { id: 'miami', label: 'Miami Beach' },
+  { id: 'ocean-drive', label: 'Ocean Drive' },
+  { id: 'metropolis', label: 'Metropolis' },
+  { id: 'rise-circuit', label: 'RISE Circuit' },
+];

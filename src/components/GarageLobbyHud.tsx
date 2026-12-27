@@ -19,8 +19,10 @@ import {
   Shield,
   ShoppingCart,
   Trash2,
+  Tv,
   UserCheck,
   UserRound,
+  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -38,6 +40,11 @@ import {
   syncCloudProfileNow,
   type AuthSessionState,
 } from '../world/supabaseAuth';
+import {
+  isValidTvPairingCode,
+  normalizeTvPairingCode,
+} from '../world/tvRemoteProtocol';
+import type { TvRemoteState } from '../world/tvRemoteSession';
 import { GarageSettingsOverlay } from './GarageSettingsOverlay';
 import { GarageShowroomViews } from './GarageShowroomViews';
 import { GarageStartFlowModal } from './GarageStartFlowModal';
@@ -66,6 +73,12 @@ interface GarageLobbyHudProps {
   authSession: AuthSessionState;
   onOpenCharacterScreen: (mode?: 'select' | 'auth', authTab?: 'signin' | 'signup') => void;
   onSignOut: () => Promise<void> | void;
+  tvRemoteState: TvRemoteState;
+  onConnectToTv: (code: string) => Promise<boolean> | boolean;
+  onCancelTvConnect: () => void;
+  onEnterTvHostMode: () => void;
+  autoOpenTvCode?: string | null;
+  onConsumeAutoOpenTvCode?: () => void;
 }
 
 function CashBillIcon({ className = 'h-3.5 w-5' }: { className?: string }) {
@@ -217,9 +230,18 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   authSession,
   onOpenCharacterScreen,
   onSignOut,
+  tvRemoteState,
+  onConnectToTv,
+  onCancelTvConnect,
+  onEnterTvHostMode,
+  autoOpenTvCode,
+  onConsumeAutoOpenTvCode,
 }) => {
   const [activePanel, setActivePanel] = useState<LobbyPanelId>(null);
   const [startFlowOpen, setStartFlowOpen] = useState(false);
+  const [tvModalOpen, setTvModalOpen] = useState(false);
+  const [tvCodeInput, setTvCodeInput] = useState('');
+  const [tvLocalError, setTvLocalError] = useState<string | null>(null);
   const [lobbyView, setLobbyView] = useState<'main' | 'garage' | 'new_cars' | 'car_upgrade'>('main');
   const [exteriorWorkshopPhase, setExteriorWorkshopPhase] = useState<'closed' | 'loading' | 'open'>('closed');
   const [tuningOverlayActive, setTuningOverlayActive] = useState(false);
@@ -239,6 +261,17 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
   useEffect(() => {
     return subscribeDriverProfile(setDriverProfileState);
   }, []);
+
+  useEffect(() => {
+    if (!autoOpenTvCode) return;
+    const norm = normalizeTvPairingCode(autoOpenTvCode);
+    if (isValidTvPairingCode(norm)) {
+      setTvCodeInput(norm);
+      setTvLocalError(null);
+      setTvModalOpen(true);
+    }
+    onConsumeAutoOpenTvCode?.();
+  }, [autoOpenTvCode, onConsumeAutoOpenTvCode]);
 
   useEffect(() => {
     engineRef.current?.setMenuPaused(startFlowOpen);
@@ -486,6 +519,30 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
       </nav>
       )}
 
+      {/* Right-Side Compact TV Connect Button (clears top-right rank badge & Create Account) */}
+      {!startFlowOpen &&
+        lobbyView === 'main' &&
+        !activePanel &&
+        !accountSettingsOpen &&
+        !tuningOverlayActive &&
+        !tvModalOpen && (
+          <div className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] top-[16%] short:top-[14%] z-20">
+            <button
+              type="button"
+              data-testid="garage-tv-connect-btn"
+              aria-label="Connect phone to Smart TV"
+              onClick={() => {
+                setTvLocalError(null);
+                setTvModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-[#08101c]/82 px-2.5 py-1.5 short:px-2 short:py-1 text-[11px] short:text-[10px] font-extrabold tracking-wider text-sky-200 uppercase shadow-[0_6px_18px_rgba(0,0,0,0.65)] transition-all hover:border-sky-300 hover:bg-[#0d1c33] hover:text-white active:scale-95 whitespace-nowrap"
+            >
+              <Tv className="h-3.5 w-3.5 short:h-3 short:w-3 text-sky-400 shrink-0" />
+              <span>TV</span>
+            </button>
+          </div>
+        )}
+
       {/* Right-Side Create Account Button — shown ONLY for guests who clicked Continue */}
       {authSession.ready &&
         !authSession.userId &&
@@ -493,7 +550,8 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
         lobbyView === 'main' &&
         !activePanel &&
         !accountSettingsOpen &&
-        !tuningOverlayActive && (
+        !tuningOverlayActive &&
+        !tvModalOpen && (
           <div className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] top-[32%] short:top-[28%] tall-sm:top-[34%] z-20 border-l-[3px] border-[#f5a623] bg-black/48 px-2.5 py-2 short:px-2 short:py-1.5 shadow-lg">
             <button
               type="button"
@@ -505,6 +563,131 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
             </button>
           </div>
         )}
+
+      {/* Smart TV Pairing Modal (triggered from right-side TV button) */}
+      {tvModalOpen && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/82 p-4"
+          onClick={() => {
+            onCancelTvConnect();
+            setTvModalOpen(false);
+          }}
+        >
+          <div
+            data-testid="tv-connect-modal"
+            className="w-full max-w-md rounded-2xl border border-sky-400/40 bg-[#0b1322] p-5 sm:p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/15 text-sky-300">
+                  <Tv className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base sm:text-lg font-black tracking-wide uppercase text-white">
+                    Connect to Smart TV
+                  </h2>
+                  <p className="text-[11px] text-slate-300">
+                    Drive on TV fullscreen &amp; steer with your phone
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close TV pairing"
+                onClick={() => {
+                  onCancelTvConnect();
+                  setTvModalOpen(false);
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-300 hover:bg-white/15 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              className="mt-4 space-y-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const normalized = normalizeTvPairingCode(tvCodeInput);
+                if (!isValidTvPairingCode(normalized)) {
+                  setTvLocalError('Enter all 6 characters shown on your TV screen.');
+                  return;
+                }
+                setTvLocalError(null);
+                await onConnectToTv(normalized);
+              }}
+            >
+              <div>
+                <label
+                  htmlFor="tv-pair-code-input"
+                  className="block text-[11px] font-extrabold uppercase tracking-wider text-sky-300"
+                >
+                  Enter 6-Digit TV Pairing Code
+                </label>
+                <input
+                  id="tv-pair-code-input"
+                  data-testid="tv-pair-code-input"
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  maxLength={7}
+                  value={tvCodeInput}
+                  onChange={(e) => {
+                    setTvLocalError(null);
+                    setTvCodeInput(normalizeTvPairingCode(e.target.value));
+                  }}
+                  placeholder="A B C 2 3 4"
+                  className="select-text mt-2 h-13 w-full rounded-xl border-2 border-sky-400/45 bg-black/65 px-4 text-center font-mono text-2xl font-black tracking-[0.28em] text-white placeholder:text-slate-500 outline-none focus:border-sky-400"
+                />
+              </div>
+
+              {(tvLocalError || (tvRemoteState.status === 'error' && tvRemoteState.errorMessage)) && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-red-400/50 bg-red-950/60 px-3 py-2 text-xs font-medium text-red-200"
+                >
+                  {tvLocalError || tvRemoteState.errorMessage}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={tvRemoteState.status === 'connecting'}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-500 font-display text-sm font-black tracking-wider uppercase text-slate-950 shadow-lg transition-colors hover:bg-sky-400 active:scale-[0.98] disabled:opacity-60"
+              >
+                {tvRemoteState.status === 'connecting' ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Connecting to TV...</span>
+                  </>
+                ) : (
+                  <>
+                    <Wifi className="h-4 w-4" />
+                    <span>Connect Phone to TV</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3">
+              <span className="text-[11px] text-slate-400">Opening on your TV right now?</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTvModalOpen(false);
+                  onEnterTvHostMode();
+                }}
+                className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 hover:text-amber-200"
+              >
+                Use This Screen as TV
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Garage, New Cars & Car Upgrade Showroom Sub-Views */}
       {!startFlowOpen && lobbyView !== 'main' && (

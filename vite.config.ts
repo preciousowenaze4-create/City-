@@ -256,6 +256,110 @@ export default defineConfig(({ mode }) => {
           ],
         },
       }),
+      {
+        name: 'dev-tv-pairing-relay',
+        apply: 'serve',
+        configureServer(server) {
+          type RelayClient = {
+            clientId: string;
+            res: import('http').ServerResponse;
+          };
+          const rooms = new Map<string, Set<RelayClient>>();
+
+          server.middlewares.use('/__tv_relay', (req, res, next) => {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const code = (url.searchParams.get('code') || '')
+              .toUpperCase()
+              .replace(/[^A-Z0-9]/g, '')
+              .slice(0, 6);
+
+            if (!code) {
+              res.statusCode = 400;
+              res.end('Missing code');
+              return;
+            }
+
+            if (req.method === 'GET') {
+              const clientId = url.searchParams.get('clientId') || `c_${Date.now()}`;
+              res.writeHead(200, {
+                'Content-Type': 'text/event-stream',
+                'Cache-Control': 'no-cache, no-transform',
+                Connection: 'keep-alive',
+              });
+              res.write(': connected\n\n');
+
+              const client: RelayClient = { clientId, res };
+              let set = rooms.get(code);
+              if (!set) {
+                set = new Set();
+                rooms.set(code, set);
+              }
+              set.add(client);
+
+              const keepAlive = setInterval(() => {
+                try {
+                  res.write(': ping\n\n');
+                } catch {
+                  // Ignore closed stream
+                }
+              }, 15_000);
+
+              req.on('close', () => {
+                clearInterval(keepAlive);
+                set?.delete(client);
+                if (set && set.size === 0) {
+                  rooms.delete(code);
+                }
+              });
+              return;
+            }
+
+            if (req.method === 'POST') {
+              let body = '';
+              req.on('data', (chunk) => {
+                body += chunk;
+                if (body.length > 131_072) {
+                  res.statusCode = 413;
+                  res.end('Payload too large');
+                }
+              });
+              req.on('end', () => {
+                try {
+                  const parsed = JSON.parse(body || '{}') as {
+                    senderId?: string;
+                    event?: string;
+                    payload?: unknown;
+                  };
+                  const set = rooms.get(code);
+                  if (set) {
+                    const frame = `data: ${JSON.stringify({
+                      event: parsed.event || 'msg',
+                      payload: parsed.payload ?? null,
+                    })}\n\n`;
+                    for (const peer of set) {
+                      if (parsed.senderId && peer.clientId === parsed.senderId) continue;
+                      try {
+                        peer.res.write(frame);
+                      } catch {
+                        // Ignore broken peer
+                      }
+                    }
+                  }
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end('{"ok":true}');
+                } catch {
+                  res.statusCode = 400;
+                  res.end('Invalid JSON');
+                }
+              });
+              return;
+            }
+
+            next();
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

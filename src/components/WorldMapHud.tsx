@@ -56,6 +56,7 @@ interface WorldMapHudProps {
   ) => Promise<{ x: number; z: number; cityName: string } | null>;
   onSelectCity?: (cityOrSpawnId: string) => void;
   onReturnToGarage?: () => void;
+  tvMode?: boolean;
 }
 
 const DEFAULT_CAM_POSE: CameraPose = {
@@ -110,6 +111,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   onSelectZone,
   onSelectCoordinates,
   onSelectCity,
+  tvMode = false,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
   const [filters, setFilters] = useState<Record<MapFilterCategory, boolean>>(() =>
@@ -690,17 +692,27 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const vantages = allWorldSnapRef.current?.districtVantages ?? FALLBACK_VANTAGES;
   const visibleFilterItems = filtersExpanded ? MAP_FILTER_ITEMS : MAP_FILTER_ITEMS.slice(0, 3);
 
-  // --- Closed state: preserve exact existing small circular top-left minimap + distance chip below ---
+  // --- Closed state: circular top-left minimap on phone/desktop, or bottom-left radar on Smart TV ---
   if (!mapOpen) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none">
-        <div className="pointer-events-auto fixed top-[max(env(safe-area-inset-top),6px)] left-[max(calc(env(safe-area-inset-left)*0.18),4px)] flex flex-col items-start gap-1">
+        <div
+          className={`pointer-events-auto fixed flex flex-col items-start gap-1 ${
+            tvMode
+              ? 'bottom-6 left-7'
+              : 'top-[max(env(safe-area-inset-top),6px)] left-[max(calc(env(safe-area-inset-left)*0.18),4px)]'
+          }`}
+        >
           <div className="relative">
             <button
               type="button"
               onClick={() => setMapOpen(true)}
               aria-label="Open map"
-              className="relative block h-[60px] w-[60px] sm:h-[68px] sm:w-[68px] md:h-[78px] md:w-[78px] rounded-full overflow-hidden border border-white/45 bg-neutral-900/40 shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400"
+              className={`relative block overflow-hidden shadow-[0_4px_18px_rgba(0,0,0,0.65)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                tvMode
+                  ? 'h-[124px] w-[124px] lg:h-[144px] lg:w-[144px] rounded-2xl border-2 border-sky-400/55 bg-slate-950/75'
+                  : 'h-[60px] w-[60px] sm:h-[68px] sm:w-[68px] md:h-[78px] md:w-[78px] rounded-full border border-white/45 bg-neutral-900/40'
+              }`}
             >
               <canvas ref={miniCanvasRef} className="block h-full w-full" />
             </button>

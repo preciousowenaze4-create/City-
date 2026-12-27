@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildTvPairingDeepLink,
+  computeSteerFromArcPointer,
+  createDefaultTvControllerInput,
+  formatTvPairingCodeDisplay,
+  generateTvPairingCode,
+  isSmartTvUserAgent,
+  isValidTvPairingCode,
+  normalizeTvPairingCode,
+  parseTvUrlIntent,
+  sanitizeTvInputPacket,
+  sanitizeTvTelemetryPacket,
+} from './tvRemoteProtocol';
+import { generateQrMatrix } from './tvQrMatrix';
+import { resolveAppGateState } from '../lib/pwaEnvironment';
+
+test('TV pairing code generator produces 6 valid uppercase non-ambiguous characters', () => {
+  for (let i = 0; i < 25; i++) {
+    const code = generateTvPairingCode();
+    assert.equal(code.length, 6);
+    assert.equal(isValidTvPairingCode(code), true);
+    assert.equal(/[01OI]/.test(code), false);
+  }
+  assert.equal(normalizeTvPairingCode('ab-c 234'), 'ABC234');
+  assert.equal(formatTvPairingCodeDisplay('ABC234'), 'ABC 234');
+});
+
+test('Smart TV browser detection and URL intent routing work across Samsung/LG/Android TV and query params', () => {
+  assert.equal(
+    isSmartTvUserAgent(
+      'Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/7.0 TV Safari/537.36',
+    ),
+    true,
+  );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36'),
+    true,
+  );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'),
+    false,
+  );
+
+  const tvIntent = parseTvUrlIntent('?tv=1', 'Mozilla/5.0');
+  assert.equal(tvIntent.isTvDevice, true);
+  assert.equal(tvIntent.startInTvHost, true);
+  assert.equal(tvIntent.pairCodeFromUrl, null);
+
+  const phonePairIntent = parseTvUrlIntent('?tvpair=k9m4p2', 'Mozilla/5.0 iPhone');
+  assert.equal(phonePairIntent.isTvDevice, false);
+  assert.equal(phonePairIntent.startInTvHost, false);
+  assert.equal(phonePairIntent.pairCodeFromUrl, 'K9M4P2');
+
+  assert.equal(
+    buildTvPairingDeepLink('https://garage.example.com/', 'k9m 4p2'),
+    'https://garage.example.com/?tvpair=K9M4P2',
+  );
+});
+
+test('resolveAppGateState bypasses mobile install gate for Smart TVs and ?tv=1', () => {
+  assert.equal(
+    resolveAppGateState({ isMobile: true, isInstalled: false, isTvDevice: true }),
+    'ready',
+  );
+  assert.equal(
+    resolveAppGateState({ isMobile: true, isInstalled: false, isTvDevice: false }),
+    'install_gate',
+  );
+});
+
+test('computeSteerFromArcPointer maps top/center/bottom thumb positions symmetrically with deadzone', () => {
+  const rect = { left: 0, top: 100, width: 200, height: 240 };
+  assert.equal(computeSteerFromArcPointer(100, 220, rect), 0);
+  const topLeftSteer = computeSteerFromArcPointer(100, 115, rect);
+  const bottomRightSteer = computeSteerFromArcPointer(100, 325, rect);
+  assert.ok(topLeftSteer < -0.8, `expected < -0.8 got ${topLeftSteer}`);
+  assert.ok(bottomRightSteer > 0.8, `expected > 0.8 got ${bottomRightSteer}`);
+});
+
+test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp out-of-range fields safely', () => {
+  const base = createDefaultTvControllerInput();
+  const parsed = sanitizeTvInputPacket({
+    ...base,
+    steer: -99,
+    throttle: 4.5,
+    gear: 'INVALID',
+    manualGear: 99,
+    driveCameraIdx: -2,
+    horn: 1,
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.steer, -1);
+  assert.equal(parsed.throttle, 1);
+  assert.equal(parsed.gear, 'D');
+  assert.equal(parsed.manualGear, 8);
+  assert.equal(parsed.driveCameraIdx, 0);
+  assert.equal(parsed.horn, true);
+
+  const tel = sanitizeTvTelemetryPacket({
+    speedKmh: 9999,
+    rpm: -50,
+    engineState: 'running',
+    gearLabel: 'S',
+    fuelLevel: 150,
+  });
+  assert.ok(tel);
+  assert.equal(tel.speedKmh, 500);
+  assert.equal(tel.rpm, 0);
+  assert.equal(tel.engineState, 'running');
+  assert.equal(tel.gearLabel, 'S');
+  assert.equal(tel.fuelLevel, 100);
+});
+
+test('generateQrMatrix produces valid square QR matrix with intact 7x7 finder patterns', () => {
+  const qr = generateQrMatrix('https://garage.example.com/?tvpair=K9M4P2');
+  assert.ok(qr.size >= 21 && qr.size <= 41);
+  assert.equal(qr.modules.length, qr.size);
+  assert.equal(qr.modules[0].length, qr.size);
+  // Top-left finder corners + center
+  assert.equal(qr.modules[0][0], true);
+  assert.equal(qr.modules[0][6], true);
+  assert.equal(qr.modules[6][0], true);
+  assert.equal(qr.modules[3][3], true);
+  assert.equal(qr.modules[1][1], false);
+  // Top-right finder
+  assert.equal(qr.modules[0][qr.size - 1], true);
+  assert.equal(qr.modules[3][qr.size - 4], true);
+  // Bottom-left finder
+  assert.equal(qr.modules[qr.size - 1][0], true);
+  assert.equal(qr.modules[qr.size - 4][3], true);
+});
