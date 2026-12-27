@@ -208,11 +208,46 @@ export function isMobileUserAgent(
   return isIOS || /Mobi|Android/i.test(ua);
 }
 
-export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameSettings {
+export function detectDefaultGameSettings(
+  isMobile = isMobileUserAgent(),
+  isSmartTv = typeof navigator !== 'undefined' &&
+    !/iPhone|iPad|iPod/i.test(navigator.userAgent) &&
+    !(/Android/i.test(navigator.userAgent) && /Mobile/i.test(navigator.userAgent)) &&
+    /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|Xbox|PlayStation/i.test(
+      navigator.userAgent,
+    ),
+): GameSettings {
   const base: GameSettings =
     typeof structuredClone === 'function'
       ? structuredClone(DEFAULT_GAME_SETTINGS)
       : (JSON.parse(JSON.stringify(DEFAULT_GAME_SETTINGS)) as GameSettings);
+  if (isSmartTv) {
+    return {
+      ...base,
+      graphics: {
+        ...base.graphics,
+        quality: 'low',
+        resolution: 85,
+        renderDistance: 460,
+        propsDistance: 80,
+        carDetailsDistance: 65,
+        frameRate: 30,
+        shadows: 'off',
+        shadowDistance: 32,
+        antiAliasing: false,
+        ambientOcclusion: false,
+        bloom: false,
+        motionBlur: false,
+        vignette: false,
+        vfx: false,
+      },
+      other: {
+        ...base.other,
+        pedestrianDensity: 6,
+        trafficCarDensity: 12,
+      },
+    };
+  }
   if (!isMobile) return base;
   return {
     ...base,

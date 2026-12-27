@@ -1355,21 +1355,33 @@ function GameApp() {
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center select-none">
           <div className="max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-6 shadow-2xl">
             <h2 className="font-display text-xl font-bold text-white uppercase tracking-wide">
-              Notice
+              {deviceRole === 'tv_host' ? 'TV Graphics Notice' : 'Notice'}
             </h2>
             <p className="mt-2 text-xs text-slate-300 leading-relaxed">
               {errorMessage}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMessage(null);
-                setInGarageLobby(true);
-              }}
-              className="mt-4 rounded-lg bg-red-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-red-500"
-            >
-              Enter Garage Dashboard
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-lg bg-sky-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-500"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMessage(null);
+                  setInGarageLobby(true);
+                  if (deviceRole === 'tv_host') {
+                    setTvEngineReadyToBoot(false);
+                  }
+                }}
+                className="rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-white/20"
+              >
+                {deviceRole === 'tv_host' ? 'Show Pairing Code' : 'Enter Garage Dashboard'}
+              </button>
+            </div>
           </div>
         </div>
       )}

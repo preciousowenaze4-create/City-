@@ -120,7 +120,7 @@ export type TvTransportStatus =
   | 'error';
 
 export const SMART_TV_UA_PATTERN =
-  /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML/i;
+  /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|Xbox|PlayStation/i;
 
 export function isSmartTvUserAgent(ua: string): boolean {
   if (!ua) return false;

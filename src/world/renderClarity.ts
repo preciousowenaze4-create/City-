@@ -29,6 +29,7 @@ export interface TargetPixelRatioParams {
   isSoftwareGl: boolean;
   isIOS: boolean;
   isMobile: boolean;
+  isSmartTv?: boolean;
   garageLocked: boolean;
   devicePixelRatio: number;
   resolutionPercent: number;
@@ -36,18 +37,23 @@ export interface TargetPixelRatioParams {
 
 /**
  * Computes a crisp yet mobile-safe WebGL pixel ratio.
- * Since hardware MSAA stays off on iOS/Android to avoid framebuffer OOM,
- * allowing 1.4x-1.5x Retina DPR eliminates low-res canvas blur without stalling mobile GPUs.
+ * Smart TVs strictly stay at 1.0x DPR (so 1080p/4K TVs never exhaust GPU memory),
+ * while phones use crisp Retina DPR without MSAA framebuffer OOM.
  */
 export function computeTargetRenderPixelRatio({
   isSoftwareGl,
   isIOS,
   isMobile,
+  isSmartTv = false,
   garageLocked,
   devicePixelRatio,
   resolutionPercent,
 }: TargetPixelRatioParams): number {
   if (isSoftwareGl) return 1;
+  if (isSmartTv) {
+    const resScale = Math.max(0.65, Math.min(1, resolutionPercent / 100));
+    return Math.max(0.75, Math.min(1, resScale));
+  }
   const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
   const maxDpr = garageLocked
     ? isIOS
@@ -76,7 +82,16 @@ export interface CityVegetationBudget {
 export function getCityVegetationBudget(opts: {
   desk: boolean;
   isIOS: boolean;
+  isSmartTv?: boolean;
 }): CityVegetationBudget {
+  if (opts.isSmartTv) {
+    return {
+      maxShrubs: 160,
+      maxGrass: 240,
+      nearMax: 18,
+      atlasSize: 512,
+    };
+  }
   if (opts.desk) {
     return {
       maxShrubs: 6000,

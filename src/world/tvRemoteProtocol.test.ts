@@ -49,6 +49,14 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/T
     true,
   );
   assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (Linux armv7l) AppleWebKit/537.36 Chrome/87.0.4280.141 Safari/537.36 OPR/46.0.2207.0 OMI/4.21.0.273.PhilipsTV'),
+    true,
+  );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 Vewd/4.0 TV Safari/537.36'),
+    true,
+  );
+  assert.equal(
     isSmartTvUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'),
     false,
   );

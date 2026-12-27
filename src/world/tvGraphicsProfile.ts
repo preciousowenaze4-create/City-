@@ -1,0 +1,138 @@
+export interface WebGLInitAttempt {
+  label: string;
+  options: {
+    antialias: boolean;
+    powerPreference: 'default' | 'low-power' | 'high-performance';
+    alpha: boolean;
+    depth: boolean;
+    stencil: boolean;
+    preserveDrawingBuffer: boolean;
+    failIfMajorPerformanceCaveat: boolean;
+    precision: 'highp' | 'mediump';
+  };
+}
+
+export const SOFTWARE_GL_RENDERER_PATTERN =
+  /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Subzero/i;
+
+export function detectSoftwareGlRendererString(rendererName: string): boolean {
+  if (!rendererName) return false;
+  return SOFTWARE_GL_RENDERER_PATTERN.test(rendererName);
+}
+
+/**
+ * Ordered WebGLRenderer creation configs so Smart TVs and older low-memory GPUs
+ * gracefully step down instead of crashing with "Failed to initialize 3D graphics".
+ */
+export function getWebGLInitAttempts(params: {
+  isSmartTv: boolean;
+  isMobile: boolean;
+  isIOS: boolean;
+}): WebGLInitAttempt[] {
+  const { isSmartTv, isMobile, isIOS } = params;
+  const lowMem = isSmartTv || isMobile || isIOS;
+
+  if (isSmartTv) {
+    return [
+      {
+        label: 'tv_default',
+        options: {
+          antialias: false,
+          powerPreference: 'default',
+          alpha: false,
+          depth: true,
+          stencil: false,
+          preserveDrawingBuffer: false,
+          failIfMajorPerformanceCaveat: false,
+          precision: 'mediump',
+        },
+      },
+      {
+        label: 'tv_low_power',
+        options: {
+          antialias: false,
+          powerPreference: 'low-power',
+          alpha: false,
+          depth: true,
+          stencil: false,
+          preserveDrawingBuffer: false,
+          failIfMajorPerformanceCaveat: false,
+          precision: 'mediump',
+        },
+      },
+    ];
+  }
+
+  return [
+    {
+      label: lowMem ? 'mobile_primary' : 'desktop_primary',
+      options: {
+        antialias: !lowMem,
+        powerPreference: lowMem ? 'default' : 'high-performance',
+        alpha: false,
+        depth: true,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        failIfMajorPerformanceCaveat: false,
+        precision: 'highp',
+      },
+    },
+    {
+      label: 'safe_low_power',
+      options: {
+        antialias: false,
+        powerPreference: 'low-power',
+        alpha: false,
+        depth: true,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        failIfMajorPerformanceCaveat: false,
+        precision: 'mediump',
+      },
+    },
+    {
+      label: 'safe_minimal',
+      options: {
+        antialias: false,
+        powerPreference: 'default',
+        alpha: false,
+        depth: true,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        failIfMajorPerformanceCaveat: false,
+        precision: 'mediump',
+      },
+    },
+  ];
+}
+
+export function formatTvGraphicsError(params: {
+  err: unknown;
+  isSmartTv: boolean;
+  hasWebGL2: boolean;
+}): string {
+  const { err, isSmartTv, hasWebGL2 } = params;
+  if (!hasWebGL2) {
+    return isSmartTv
+      ? 'This Smart TV browser does not support WebGL2 3D graphics. You can still pair your phone or open the game on a newer TV browser, Chrome/Edge, or a TV stick.'
+      : 'Your browser does not support WebGL2 3D graphics. Please update your browser or enable hardware acceleration.';
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (/context|memory|OOM|failed/i.test(msg)) {
+    return isSmartTv
+      ? 'Your TV ran low on graphics memory while starting 3D mode. Close other TV browser tabs or apps and tap Retry.'
+      : 'Could not start 3D graphics because GPU memory is busy. Close other tabs and tap Retry.';
+  }
+  return isSmartTv
+    ? 'Could not start 3D graphics on this TV browser. Close extra tabs and tap Retry.'
+    : msg || 'Failed to initialize 3D graphics.';
+}
+
+/**
+ * Checks whether the current environment exposes WebGL2 support WITHOUT creating
+ * and wasting a permanent GPU context slot on memory-constrained Smart TVs.
+ */
+export function hasWebGL2Support(): boolean {
+  if (typeof window === 'undefined') return false;
+  return typeof window.WebGL2RenderingContext !== 'undefined';
+}

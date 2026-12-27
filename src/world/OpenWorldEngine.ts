@@ -27,6 +27,13 @@ import {
   type HighwayGantryGroupHandle,
 } from './cityHighwayNetwork';
 import { computeTargetRenderPixelRatio } from './renderClarity';
+import { isSmartTvUserAgent } from './tvRemoteProtocol';
+import {
+  detectSoftwareGlRendererString,
+  formatTvGraphicsError,
+  getWebGLInitAttempts,
+  hasWebGL2Support,
+} from './tvGraphicsProfile';
 import {
   isChunkVisibleFromCamera,
   isDistrictVisibleFromCamera,
@@ -297,8 +304,11 @@ export class OpenWorldEngine {
     typeof navigator !== 'undefined' &&
     (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  private isSmartTv =
+    typeof navigator !== 'undefined' && isSmartTvUserAgent(navigator.userAgent);
   private isMobile =
     this.isIOS ||
+    this.isSmartTv ||
     (typeof navigator !== 'undefined' &&
       /Mobi|Android/i.test(navigator.userAgent));
   private timeMode: TimeMode = 'day';
@@ -491,34 +501,61 @@ export class OpenWorldEngine {
       );
     });
 
-    this.isSoftwareGl =
-      this.isMobile || this.isIOS
-        ? false
-        : (() => {
-            const probe = document.createElement('canvas').getContext('webgl2');
-            if (!probe) return true;
-            const ext = probe.getExtension('WEBGL_debug_renderer_info');
-            const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-            const gpu = String(probe.getParameter(param));
-            probe.getExtension('WEBGL_lose_context')?.loseContext();
-            return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-          })();
+    // Create WebGLRenderer using safe fallback tiers (never waste a throwaway WebGL probe context on Smart TVs).
+    let createdRenderer: THREE.WebGLRenderer | null = null;
+    let lastInitError: unknown = null;
+    const initAttempts = getWebGLInitAttempts({
+      isSmartTv: this.isSmartTv,
+      isMobile: this.isMobile,
+      isIOS: this.isIOS,
+    });
+    for (const attempt of initAttempts) {
+      try {
+        const candidate = new THREE.WebGLRenderer(attempt.options);
+        const testGl = candidate.getContext();
+        if (!testGl || testGl.isContextLost()) {
+          candidate.dispose();
+          throw new Error('WebGL context unavailable');
+        }
+        createdRenderer = candidate;
+        break;
+      } catch (err) {
+        lastInitError = err;
+      }
+    }
+    if (!createdRenderer) {
+      throw new Error(
+        formatTvGraphicsError({
+          err: lastInitError,
+          isSmartTv: this.isSmartTv,
+          hasWebGL2: hasWebGL2Support(),
+        }),
+      );
+    }
+    this.renderer = createdRenderer;
+
+    this.isSoftwareGl = (() => {
+      if (this.isIOS) return false;
+      try {
+        const gl = this.renderer.getContext();
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) ?? '');
+        return detectSoftwareGlRendererString(gpu);
+      } catch {
+        return false;
+      }
+    })();
 
     if (!this.isSoftwareGl && !this.isMobile) {
       installCascadeShadowChunk(2);
     }
 
-    // Keep hardware MSAA off on iOS/mobile so Safari never drops the WebGL context from 4x framebuffer RAM;
-    // deliver sharpness via safe crisp Retina DPR instead (1.35x garage / 1.25x open world).
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobile && !this.isIOS,
-      powerPreference: this.isMobile || this.isIOS ? 'default' : 'high-performance',
-    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.10;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isSmartTv;
     this.renderer.shadowMap.type =
       this.isMobile || this.isIOS ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
@@ -533,70 +570,73 @@ export class OpenWorldEngine {
 
     const maxAnisotropy = Math.min(
       this.renderer.capabilities.getMaxAnisotropy(),
-      8,
+      this.isSmartTv ? 2 : 8,
     );
     this.maxAnisotropy = maxAnisotropy;
 
     this.scene = new THREE.Scene();
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    pmremGenerator.compileEquirectangularShader();
-    const envScene = new RoomEnvironment();
-    this.envRT = pmremGenerator.fromScene(envScene, 0.015);
-    envScene.dispose();
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      pmremGenerator.compileEquirectangularShader();
+      const envScene = new RoomEnvironment();
+      this.envRT = pmremGenerator.fromScene(envScene, 0.015);
+      envScene.dispose();
 
-    // High-contrast sunlit sky + bright cloud strips + crisp city skyline reflection band
-    // baked ONCE at startup into PMREM (zero per-frame GPU cost) so car paint gleams like CPM
-    const outdoorEnvScene = new THREE.Scene();
-    const outdoorSkyGeo = new THREE.SphereGeometry(20, 32, 20);
-    const outdoorSkyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      vertexShader: `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        varying vec3 vDir;
-        void main() {
-          vec3 d = normalize(vDir);
-          float y = d.y;
-          float az = atan(d.z, d.x);
-          vec3 zenith = vec3(0.14, 0.42, 0.92);
-          vec3 horizon = vec3(0.86, 0.93, 1.0);
-          vec3 ground = vec3(0.22, 0.24, 0.28);
-          vec3 col = y >= 0.0
-            ? mix(horizon, zenith, pow(clamp(y, 1e-4, 1.0), 0.48))
-            : mix(vec3(0.55, 0.58, 0.62), ground, smoothstep(0.0, -0.32, y));
-          // Crisp bright sky cloud bands for sweeping specular highlights across hoods & fenders
-          float cloudBand = smoothstep(0.12, 0.22, y) * (1.0 - smoothstep(0.32, 0.56, y));
-          float cloudWave = sin(az * 3.0 + 0.4) * 0.5 + 0.5;
-          float cloudWave2 = sin(az * 7.0 - 1.1) * 0.5 + 0.5;
-          col = mix(col, vec3(1.18, 1.2, 1.24), cloudBand * smoothstep(0.35, 0.8, cloudWave * 0.65 + cloudWave2 * 0.35) * 0.72);
-          // Crisp dark-steel urban skyline reflection silhouette along the horizon line
-          float skylineH = 0.025 + 0.075 * step(0.18, fract(sin(floor(az * 10.0) * 12.9898) * 43758.5453)) * (0.4 + 0.6 * abs(sin(floor(az * 10.0) * 2.1)));
-          if (y > -0.02 && y < skylineH) {
-            float towerTone = 0.20 + 0.16 * fract(sin(floor(az * 10.0) * 78.233) * 43758.5453);
-            col = vec3(towerTone, towerTone * 1.08, towerTone * 1.22);
+      // High-contrast sunlit sky + bright cloud strips + crisp city skyline reflection band
+      // baked ONCE at startup into PMREM (zero per-frame GPU cost) so car paint gleams cleanly
+      const outdoorEnvScene = new THREE.Scene();
+      const outdoorSkyGeo = new THREE.SphereGeometry(20, this.isSmartTv ? 16 : 32, this.isSmartTv ? 10 : 20);
+      const outdoorSkyMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
-          // Bright crisp specular sun highlight disc
-          float sunDot = max(dot(d, normalize(vec3(0.55, 0.68, 0.48))), 0.0);
-          col += vec3(1.35, 1.28, 1.12) * pow(max(sunDot, 1e-4), 28.0) * 2.2;
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    const outdoorSkyMesh = new THREE.Mesh(outdoorSkyGeo, outdoorSkyMat);
-    outdoorEnvScene.add(outdoorSkyMesh);
-    this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.008);
-    outdoorSkyGeo.dispose();
-    outdoorSkyMat.dispose();
+        `,
+        fragmentShader: `
+          varying vec3 vDir;
+          void main() {
+            vec3 d = normalize(vDir);
+            float y = d.y;
+            float az = atan(d.z, d.x);
+            vec3 zenith = vec3(0.14, 0.42, 0.92);
+            vec3 horizon = vec3(0.86, 0.93, 1.0);
+            vec3 ground = vec3(0.22, 0.24, 0.28);
+            vec3 col = y >= 0.0
+              ? mix(horizon, zenith, pow(clamp(y, 1e-4, 1.0), 0.48))
+              : mix(vec3(0.55, 0.58, 0.62), ground, smoothstep(0.0, -0.32, y));
+            float cloudBand = smoothstep(0.12, 0.22, y) * (1.0 - smoothstep(0.32, 0.56, y));
+            float cloudWave = sin(az * 3.0 + 0.4) * 0.5 + 0.5;
+            float cloudWave2 = sin(az * 7.0 - 1.1) * 0.5 + 0.5;
+            col = mix(col, vec3(1.18, 1.2, 1.24), cloudBand * smoothstep(0.35, 0.8, cloudWave * 0.65 + cloudWave2 * 0.35) * 0.72);
+            float skylineH = 0.025 + 0.075 * step(0.18, fract(sin(floor(az * 10.0) * 12.9898) * 43758.5453)) * (0.4 + 0.6 * abs(sin(floor(az * 10.0) * 2.1)));
+            if (y > -0.02 && y < skylineH) {
+              float towerTone = 0.20 + 0.16 * fract(sin(floor(az * 10.0) * 78.233) * 43758.5453);
+              col = vec3(towerTone, towerTone * 1.08, towerTone * 1.22);
+            }
+            float sunDot = max(dot(d, normalize(vec3(0.55, 0.68, 0.48))), 0.0);
+            col += vec3(1.35, 1.28, 1.12) * pow(max(sunDot, 1e-4), 28.0) * 2.2;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      const outdoorSkyMesh = new THREE.Mesh(outdoorSkyGeo, outdoorSkyMat);
+      outdoorEnvScene.add(outdoorSkyMesh);
+      this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.008);
+      outdoorSkyGeo.dispose();
+      outdoorSkyMat.dispose();
 
-    this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
-    pmremGenerator.dispose();
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
+      pmremGenerator.dispose();
+    } catch (envErr) {
+      console.warn('[OpenWorldEngine] Skipping PMREM environment baking on constrained GPU:', envErr);
+      this.envRT = null;
+      this.outdoorEnvRT = null;
+    }
 
     const startAspect = width / Math.max(height, 1);
     this.lastResizeAspect = startAspect;
@@ -671,6 +711,7 @@ export class OpenWorldEngine {
       isSoftwareGl: this.isSoftwareGl,
       isIOS: this.isIOS,
       isMobile: this.isMobile,
+      isSmartTv: this.isSmartTv,
       garageLocked: this.garageLocked,
       resolutionPercent: this.currentSettings.graphics.resolution,
     });
@@ -725,7 +766,7 @@ export class OpenWorldEngine {
     // (preserves crisp car contact AO shadow while avoiding double-rendering entire cities at low FPS)
     const effectiveShadows =
       isMobileLike && !this.garageLocked && g.shadows === 'low' ? 'off' : g.shadows;
-    const wantShadows = !this.isSoftwareGl && effectiveShadows !== 'off';
+    const wantShadows = !this.isSoftwareGl && !this.isSmartTv && effectiveShadows !== 'off';
     const nextShadowType =
       effectiveShadows === 'low'
         ? THREE.BasicShadowMap

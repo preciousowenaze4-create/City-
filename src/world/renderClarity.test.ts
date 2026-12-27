@@ -75,9 +75,36 @@ test('mobile and iOS vegetation budgets stay compact while preserving trees', ()
   const desktop = getCityVegetationBudget({ desk: true, isIOS: false });
   const android = getCityVegetationBudget({ desk: false, isIOS: false });
   const ios = getCityVegetationBudget({ desk: false, isIOS: true });
+  const smartTv = getCityVegetationBudget({ desk: false, isIOS: false, isSmartTv: true });
   assert.ok(desktop.nearMax > android.nearMax);
   assert.ok(android.nearMax > ios.nearMax);
   assert.ok(ios.nearMax >= 20);
+  assert.ok(smartTv.nearMax <= ios.nearMax);
+  assert.ok(smartTv.maxShrubs <= ios.maxShrubs);
+  assert.ok(smartTv.maxGrass <= ios.maxGrass);
   assert.ok(ios.maxShrubs > 0 && ios.maxShrubs < desktop.maxShrubs);
   assert.ok(ios.maxGrass > 0 && ios.maxGrass < android.maxGrass && android.maxGrass < desktop.maxGrass);
+});
+
+test('Smart TV pixel ratio stays strictly capped at 1.0 even on 4K TVs reporting high DPR', () => {
+  const tvFull = computeTargetRenderPixelRatio({
+    devicePixelRatio: 2,
+    isSoftwareGl: false,
+    isIOS: false,
+    isMobile: true,
+    isSmartTv: true,
+    garageLocked: false,
+    resolutionPercent: 100,
+  });
+  const tvLow = computeTargetRenderPixelRatio({
+    devicePixelRatio: 2,
+    isSoftwareGl: false,
+    isIOS: false,
+    isMobile: true,
+    isSmartTv: true,
+    garageLocked: true,
+    resolutionPercent: 85,
+  });
+  assert.equal(tvFull, 1);
+  assert.equal(tvLow, 0.85);
 });
