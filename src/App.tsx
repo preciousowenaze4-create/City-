@@ -290,11 +290,17 @@ function GameApp() {
       const pendingBoot = pendingTvBootActionRef.current;
       if (deviceRole === 'tv_host' && pendingBoot && pendingBoot.kind !== 'view3d') {
         pendingTvBootActionRef.current = null;
+        engine.unlockAudioOnGesture();
+        if (!tvAudioMutedRef.current) {
+          carAudioEngine.setMuted(false);
+        }
         if (pendingBoot.kind === 'drive_solo') {
           window.setTimeout(() => {
             void handleSelectCityRef.current(pendingBoot.cityId).catch((err) => {
               const msg = err instanceof Error ? err.message : 'Unable to launch city on TV.';
               tvLaunchErrorRef.current = msg;
+              setSpawnLoadingVisible(false);
+              setSpawnLoadingProgress(undefined);
               flashTvNotice(msg);
             });
           }, 80);
@@ -334,6 +340,8 @@ function GameApp() {
                     ? err.message
                     : 'Internet connection is required to join an online room.';
                 tvLaunchErrorRef.current = msg;
+                setSpawnLoadingVisible(false);
+                setSpawnLoadingProgress(undefined);
                 flashTvNotice(msg);
               });
           }, 80);
@@ -933,6 +941,8 @@ function GameApp() {
     pendingTvBootActionRef.current = null;
     tvLaunchErrorRef.current = null;
     setErrorMessage(null);
+    setSpawnLoadingVisible(false);
+    setSpawnLoadingProgress(undefined);
     setTvMenuPrompt(undefined);
     setTvScreenMode('menu');
     setInGarageLobby(true);
@@ -991,6 +1001,13 @@ function GameApp() {
       tvLaunchErrorRef.current = null;
       setErrorMessage(null);
       setTvMenuPrompt(undefined);
+      setSpawnLoadingLabel(`Loading ${cityLabel}...`);
+      setSpawnLoadingProgress(0.04);
+      setSpawnLoadingVisible(true);
+      engineRef.current?.unlockAudioOnGesture();
+      if (!tvAudioMutedRef.current) {
+        carAudioEngine.setMuted(false);
+      }
       setTvScreenMode('driving');
       setInGarageLobby(false);
 
@@ -1020,12 +1037,16 @@ function GameApp() {
                   ? err.message
                   : 'Internet connection is required to join an online room.';
               tvLaunchErrorRef.current = msg;
+              setSpawnLoadingVisible(false);
+              setSpawnLoadingProgress(undefined);
               flashTvNotice(msg);
             });
         } else {
           void handleSelectCityRef.current(loc.id).catch((err) => {
             const msg = err instanceof Error ? err.message : 'Unable to launch city on TV.';
             tvLaunchErrorRef.current = msg;
+            setSpawnLoadingVisible(false);
+            setSpawnLoadingProgress(undefined);
             flashTvNotice(msg);
           });
         }

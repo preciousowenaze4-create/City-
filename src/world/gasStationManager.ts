@@ -334,14 +334,15 @@ export function createGasStationManager(options: {
   isMobile: boolean;
   isIOS: boolean;
   isSoftwareGl: boolean;
+  isSmartTv?: boolean;
   maxAnisotropy: number;
 }): GasStationManagerHandle {
-  const { parent, isMobile, isIOS, isSoftwareGl, maxAnisotropy } = options;
-  const lowMem = isMobile || isIOS || isSoftwareGl;
-  const mountRadius = lowMem ? 380 : 580;
-  const evictRadius = lowMem ? 720 : 1150;
-  const maxMounted = lowMem ? 1 : 2;
-  const maxTexDim = isSoftwareGl ? 256 : lowMem ? 512 : 1024;
+  const { parent, isMobile, isIOS, isSoftwareGl, isSmartTv = false, maxAnisotropy } = options;
+  const lowMem = isMobile || isIOS || isSoftwareGl || isSmartTv;
+  const mountRadius = isSmartTv ? 0 : lowMem ? 380 : 580;
+  const evictRadius = isSmartTv ? 0 : lowMem ? 720 : 1150;
+  const maxMounted = isSmartTv ? 0 : lowMem ? 1 : 2;
+  const maxTexDim = isSoftwareGl || isSmartTv ? 128 : lowMem ? 512 : 1024;
 
   const root = new THREE.Group();
   root.name = 'GasStationsRoot';
@@ -714,6 +715,7 @@ export function createGasStationManager(options: {
       return [cx, cz];
     },
     warmAt: (x: number, z: number) => {
+      if (isSmartTv || maxMounted <= 0) return;
       const nearest = findNearestGasStationSite(x, z);
       if (nearest.distanceM <= mountRadius) {
         void mountStation(nearest.site);
@@ -744,31 +746,33 @@ export function createGasStationManager(options: {
       const nearestInfo = findNearestGasStationSite(refX, refZ);
 
       // Stream closest station(s) cleanly and evict distant ones beyond hysteresis radius
-      for (const site of GAS_STATION_SITES) {
-        const dCar = Math.hypot(refX - site.x, refZ - site.z);
-        const dCam = Math.hypot(camRefX - site.x, camRefZ - site.z);
-        const dMin = Math.min(dCar, dCam);
+      if (!isSmartTv && maxMounted > 0) {
+        for (const site of GAS_STATION_SITES) {
+          const dCar = Math.hypot(refX - site.x, refZ - site.z);
+          const dCam = Math.hypot(camRefX - site.x, camRefZ - site.z);
+          const dMin = Math.min(dCar, dCam);
 
-        if (dMin <= mountRadius && !mounted.has(site.id) && !inFlight.has(site.id)) {
-          if (mounted.size >= maxMounted) {
-            let farthestId: GasStationSiteSpec['id'] | null = null;
-            let farthestD = -1;
-            for (const [mId, mSt] of mounted) {
-              const md = Math.hypot(refX - mSt.spec.x, refZ - mSt.spec.z);
-              if (md > farthestD) {
-                farthestD = md;
-                farthestId = mId;
+          if (dMin <= mountRadius && !mounted.has(site.id) && !inFlight.has(site.id)) {
+            if (mounted.size >= maxMounted) {
+              let farthestId: GasStationSiteSpec['id'] | null = null;
+              let farthestD = -1;
+              for (const [mId, mSt] of mounted) {
+                const md = Math.hypot(refX - mSt.spec.x, refZ - mSt.spec.z);
+                if (md > farthestD) {
+                  farthestD = md;
+                  farthestId = mId;
+                }
+              }
+              if (farthestId && farthestD > dMin + 80) {
+                evictStation(farthestId);
               }
             }
-            if (farthestId && farthestD > dMin + 80) {
-              evictStation(farthestId);
+            if (mounted.size < maxMounted) {
+              void mountStation(site);
             }
+          } else if (dMin > evictRadius && mounted.has(site.id)) {
+            evictStation(site.id);
           }
-          if (mounted.size < maxMounted) {
-            void mountStation(site);
-          }
-        } else if (dMin > evictRadius && mounted.has(site.id)) {
-          evictStation(site.id);
         }
       }
 

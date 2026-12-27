@@ -7,8 +7,8 @@ interface ReusableLoadingOverlayProps {
 }
 
 /**
- * Solid pure-black CPM-style loading screen with GPU-composited spinner,
- * live progress bar, and percentage readout (zero backdrop-blur).
+ * High-contrast console-style loading screen with live progress ring,
+ * glowing bar, and percentage readout (zero backdrop-blur for low-RAM TVs).
  */
 export const ReusableLoadingOverlay: React.FC<ReusableLoadingOverlayProps> = ({
   visible,
@@ -27,7 +27,6 @@ export const ReusableLoadingOverlay: React.FC<ReusableLoadingOverlayProps> = ({
       setSmoothPct((prev) => (clamped >= prev ? clamped : clamped === 0 ? 0 : prev));
       return;
     }
-    // Gentle indeterminate ramp when caller does not supply a live fraction
     setSmoothPct((prev) => (prev > 4 ? prev : 6));
     const id = window.setInterval(() => {
       setSmoothPct((prev) => (prev >= 92 ? prev : prev + Math.max(1, Math.round((92 - prev) * 0.12))));
@@ -45,31 +44,38 @@ export const ReusableLoadingOverlay: React.FC<ReusableLoadingOverlayProps> = ({
       aria-live="polite"
       aria-label={label}
       data-testid="reusable-loading-overlay"
-      className="pointer-events-auto fixed inset-0 z-[100] flex flex-col items-center justify-center bg-black px-6 text-white select-none"
+      className="pointer-events-auto fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#040812] px-6 text-white select-none"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse at 50% 40%, #0d2242 0%, #050a14 58%, #020408 100%)',
+      }}
     >
-      <div className="flex w-full max-w-xs flex-col items-center gap-5">
-        <div className="relative flex h-14 w-14 items-center justify-center">
-          <div className="absolute inset-0 rounded-full border-[4px] border-white/15" />
-          <div className="absolute inset-0 animate-spin rounded-full border-[4px] border-transparent border-t-amber-400 border-r-white/80" />
-          <span className="font-display text-xs font-extrabold tracking-tight text-white tabular-nums">
+      <div className="flex w-full max-w-md flex-col items-center gap-6 rounded-3xl border border-sky-400/25 bg-[#071020] px-7 py-8 shadow-2xl">
+        <div className="relative flex h-20 w-20 items-center justify-center">
+          <div className="absolute inset-0 rounded-full border-[5px] border-white/10" />
+          <div className="absolute inset-0 animate-spin rounded-full border-[5px] border-transparent border-t-sky-400 border-r-emerald-400" />
+          <span className="font-display text-lg font-black tracking-tight text-white tabular-nums">
             {pct}%
           </span>
         </div>
 
-        <div className="flex w-full flex-col items-center gap-2.5">
-          <span className="max-w-full truncate text-center font-display text-sm sm:text-base font-extrabold uppercase tracking-[0.18em] text-white">
+        <div className="flex w-full flex-col items-center gap-3">
+          <span className="max-w-full truncate text-center font-display text-lg sm:text-2xl font-black uppercase tracking-[0.14em] text-white">
             {label || 'Loading...'}
           </span>
 
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+          <div className="h-3 w-full overflow-hidden rounded-full border border-white/15 bg-black/70">
             <div
-              className="h-full rounded-full bg-amber-400 transition-[width] duration-150 ease-out"
-              style={{ width: `${pct}%` }}
+              className="h-full rounded-full transition-[width] duration-150 ease-out"
+              style={{
+                width: `${pct}%`,
+                backgroundImage: 'linear-gradient(90deg, #38bdf8 0%, #34d399 100%)',
+              }}
             />
           </div>
 
-          <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-neutral-500">
-            Streaming world assets
+          <span className="text-center text-xs font-bold uppercase tracking-[0.16em] text-sky-200/80">
+            Streaming nearby roads &amp; real sound as you drive
           </span>
         </div>
       </div>

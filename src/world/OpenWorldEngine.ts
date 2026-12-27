@@ -1151,6 +1151,7 @@ export class OpenWorldEngine {
       isIOS: this.isIOS,
       isMobile: this.isMobile,
       isSoftwareGl: this.isSoftwareGl,
+      isSmartTv: this.isSmartTv,
       initialTimeOfDay: this.timeOfDay,
       cityId,
       initialSpawn,
@@ -1413,8 +1414,8 @@ export class OpenWorldEngine {
       this.pendingActiveVehicleSpec = null;
       const targetSpec = pendingSpec ?? getSelectedVehicleSpec();
 
-      // Detach active showroom car; on mobile free showroom rigs & unused GLTFs immediately before spawning a city
-      if (this.isMobile || this.isIOS) {
+      // Detach active showroom car; on mobile & Smart TV free showroom rigs & unused GLTFs immediately before spawning a city
+      if (this.isMobile || this.isIOS || this.isSmartTv) {
         this.clearAllShowroomRigs(true, targetSpec?.modelUrl ?? null);
       } else {
         this.clearShowroomCar();
@@ -1528,7 +1529,11 @@ export class OpenWorldEngine {
         }
 
         onProgress?.(0.88, `Connecting roads to ${spec?.label ?? destLabel}...`);
-        await this.warmWorldAt(tx, tz, this.isMobile || this.isIOS ? 140 : 280);
+        await this.warmWorldAt(
+          tx,
+          tz,
+          this.isSmartTv ? 80 : this.isMobile || this.isIOS ? 140 : 280,
+        );
         if (this.disposed) return;
 
         this.activeZone = dest.zoneId;
@@ -1608,7 +1613,7 @@ export class OpenWorldEngine {
       );
       this.syncAtmosphereImmediate(0.016);
 
-      if (!this.isSoftwareGl && !this.isMobile && !this.isIOS && !this.isContextLost) {
+      if (!this.isSoftwareGl && !this.isMobile && !this.isIOS && !this.isSmartTv && !this.isContextLost) {
         await Promise.race([
           this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
           new Promise<void>((resolve) => window.setTimeout(resolve, 250)),

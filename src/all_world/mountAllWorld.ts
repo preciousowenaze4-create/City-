@@ -769,6 +769,7 @@ export async function mountAllWorld(options: {
   isIOS: boolean;
   isMobile: boolean;
   isSoftwareGl: boolean;
+  isSmartTv?: boolean;
   initialTimeOfDay: number;
   cityId?: CityId;
   initialSpawn?: { x: number; z: number; yaw?: number };
@@ -782,12 +783,13 @@ export async function mountAllWorld(options: {
     isIOS,
     isMobile,
     isSoftwareGl,
+    isSmartTv = false,
     initialTimeOfDay,
     cityId = 'garage',
     initialSpawn,
     onProgress,
   } = options;
-  const desk = !isMobile && !isIOS && !isSoftwareGl;
+  const desk = !isMobile && !isIOS && !isSoftwareGl && !isSmartTv;
 
   // Preserve OpenWorldEngine's authoritative fog and environment
   const prevFog = scene.fog;
@@ -1434,7 +1436,7 @@ export async function mountAllWorld(options: {
     manifestIds: true,
     basisPath: `${base}miami/basis/`,
     proceduralWorkers: desk ? 2 : 1,
-    maxAnisotropy: isSoftwareGl ? 1 : Math.min(8, maxAnisotropy),
+    maxAnisotropy: isSoftwareGl || isSmartTv ? 1 : Math.min(8, maxAnisotropy),
   });
 
   onProgress?.(0.05, isMiamiOnly ? 'Loading Miami Beach' : 'Loading Midtown NYC');
@@ -1591,7 +1593,7 @@ export async function mountAllWorld(options: {
     ...extractedNamedBuildings,
   ];
 
-  const vegBudget = getCityVegetationBudget({ desk, isIOS });
+  const vegBudget = getCityVegetationBudget({ desk, isIOS, isSmartTv });
 
   TextureSets.resetStats();
   const world = new MapWorld({
@@ -1605,10 +1607,10 @@ export async function mountAllWorld(options: {
     atmosphere: { camera },
     spawn: { at: isMiamiOnly ? { x: 666.6, z: -2557.8, heading: 2.948 } : { x: 0, z: 0, heading: 0 } },
     buildings: {
-      fastGlass: isSoftwareGl || !desk,
-      castShadow: desk,
-      lodDist: desk ? 240 : isIOS ? 105 : 125,
-      detailFloors: desk ? 4 : 0,
+      fastGlass: isSoftwareGl || isSmartTv || !desk,
+      castShadow: desk && !isSmartTv,
+      lodDist: isSmartTv ? 72 : desk ? 240 : isIOS ? 105 : 125,
+      detailFloors: desk && !isSmartTv ? 4 : 0,
       style: {
         oldProb: () => 0.35,
         victorianProb: () => 0.02,
@@ -1617,19 +1619,25 @@ export async function mountAllWorld(options: {
       },
     },
     shore: {
-      dressing: desk,
+      dressing: desk && !isSmartTv,
     },
     chunk: desk
       ? undefined
-      : {
-          buildings: 640,
-          structures: 900,
-          ground: 1200,
-        },
+      : isSmartTv
+        ? {
+            buildings: 320,
+            structures: 480,
+            ground: 640,
+          }
+        : {
+            buildings: 640,
+            structures: 900,
+            ground: 1200,
+          },
     props: {
       parkedCars: false,
-      castShadow: desk,
-      signAtlasSize: desk ? 2048 : isIOS ? 512 : 1024,
+      castShadow: desk && !isSmartTv,
+      signAtlasSize: isSmartTv ? 256 : desk ? 2048 : isIOS ? 512 : 1024,
       streets: {
         boulevard: () => true,
         lampStyle: (name: string) => (/^Ocean Drive$/.test(name) ? 'acorn' : null),
@@ -1649,7 +1657,7 @@ export async function mountAllWorld(options: {
             ],
           }
         : {}),
-      impostors: desk,
+      impostors: desk && !isSmartTv,
       nearMax: vegBudget.nearMax,
       atlasSize: vegBudget.atlasSize,
       maxShrubs: vegBudget.maxShrubs,
@@ -1657,31 +1665,34 @@ export async function mountAllWorld(options: {
     },
     traffic: false,
     streaming: {
-      radius: desk ? 520 : isIOS ? 170 : 205,
-      spawnRadius: desk ? 185 : 85,
+      radius: isSmartTv ? 120 : desk ? 520 : isIOS ? 170 : 205,
+      spawnRadius: isSmartTv ? 58 : desk ? 185 : 85,
       fillerRadius: 0,
-      keep: desk ? 200 : isIOS ? 40 : 60,
-      maxReach: desk ? 260 : isIOS ? 95 : 115,
-      openRadius: desk ? 220 : isIOS ? 95 : 110,
-      altitudeScale: 3,
-      detailMargin: desk ? 36 : 12,
-      detailKeep: desk ? 24 : 6,
-      budgetMs: desk ? 2.0 : 0.85,
+      keep: isSmartTv ? 14 : desk ? 200 : isIOS ? 40 : 60,
+      maxReach: isSmartTv ? 68 : desk ? 260 : isIOS ? 95 : 115,
+      openRadius: isSmartTv ? 68 : desk ? 220 : isIOS ? 95 : 110,
+      altitudeScale: isSmartTv ? 1.5 : 3,
+      detailMargin: isSmartTv ? 6 : desk ? 36 : 12,
+      detailKeep: isSmartTv ? 4 : desk ? 24 : 6,
+      budgetMs: isSmartTv ? 0.65 : desk ? 2.0 : 0.85,
       maxConcurrent: desk ? 2 : 1,
-      uploadBytesPerFrame: desk ? 2.2e6 : 0.55e6,
+      uploadBytesPerFrame: isSmartTv ? 220_000 : desk ? 2.2e6 : 0.55e6,
       prewarmAt: initialSpawn ? { x: initialSpawn.x, z: initialSpawn.z } : undefined,
     },
     lights: { clustered: false },
     physics: false,
-    texSize: isSoftwareGl ? 128 : !desk ? 384 : 512,
-    pbrSize: isSoftwareGl ? 96 : !desk ? 256 : 256,
+    texSize: isSmartTv ? 128 : isSoftwareGl ? 128 : !desk ? 384 : 512,
+    pbrSize: isSmartTv ? 64 : isSoftwareGl ? 96 : !desk ? 256 : 256,
   });
 
   await world.load((f: number) =>
     onProgress?.(0.2 + f * 0.72, isMiamiOnly ? 'Building Miami Beach' : 'Building Midtown NYC'),
   );
   const memoryTrimmer = !desk
-    ? world.trimMemory(renderer, { interval: 3, minBytes: 512_000 })
+    ? world.trimMemory(renderer, {
+        interval: isSmartTv ? 1.5 : 3,
+        minBytes: isSmartTv ? 196_000 : 512_000,
+      })
     : null;
 
   // Add merged asphalt road ribbons & center/edge stripes for all connecting highways (3 draw calls total instead of 108)
@@ -1755,7 +1766,7 @@ export async function mountAllWorld(options: {
   if (mergedDeck) {
     const deckMesh = new THREE.Mesh(mergedDeck, bridgeRoadMat);
     deckMesh.name = 'UnifiedHighwayDeck';
-    deckMesh.receiveShadow = !isSoftwareGl;
+    deckMesh.receiveShadow = !isSoftwareGl && !isSmartTv;
     bridgeGroup.add(deckMesh);
     bridgeDisposables.push(mergedDeck);
   }
@@ -1799,6 +1810,7 @@ export async function mountAllWorld(options: {
     isMobile,
     isIOS,
     isSoftwareGl,
+    isSmartTv,
     maxAnisotropy,
   });
 

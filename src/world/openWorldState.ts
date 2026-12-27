@@ -177,6 +177,7 @@ export async function createOpenWorldState(options: {
   isIOS: boolean;
   isMobile: boolean;
   isSoftwareGl: boolean;
+  isSmartTv?: boolean;
   initialTimeOfDay?: number;
   cityId?: CityId;
   initialSpawn?: { x: number; z: number; yaw?: number };
@@ -203,6 +204,7 @@ export async function createOpenWorldState(options: {
     isIOS: options.isIOS,
     isMobile: options.isMobile,
     isSoftwareGl: options.isSoftwareGl,
+    isSmartTv: options.isSmartTv,
     initialTimeOfDay: options.initialTimeOfDay ?? 12.5,
     cityId,
     initialSpawn: options.initialSpawn,

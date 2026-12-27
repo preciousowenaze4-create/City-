@@ -72,6 +72,86 @@ const CONSOLE_TAB_STRIP: ReadonlyArray<{ id: TvConsoleTab; label: string }> = [
   { id: 'drive', label: 'DRIVE' },
 ];
 
+interface DualSenseThumbstickProps {
+  label: string;
+  onDirection: (dir: 'up' | 'down' | 'left' | 'right') => void;
+  onTap?: () => void;
+}
+
+const DualSenseThumbstick: React.FC<DualSenseThumbstickProps> = ({
+  label,
+  onDirection,
+  onTap,
+}) => {
+  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{ startX: number; startY: number; ptrId: number; fired: boolean } | null>(
+    null,
+  );
+
+  const resetStick = () => {
+    dragRef.current = null;
+    setOffset({ x: 0, y: 0 });
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors
+        }
+        dragRef.current = {
+          startX: e.clientX,
+          startY: e.clientY,
+          ptrId: e.pointerId,
+          fired: false,
+        };
+      }}
+      onPointerMove={(e) => {
+        const d = dragRef.current;
+        if (!d || d.ptrId !== e.pointerId) return;
+        const dx = e.clientX - d.startX;
+        const dy = e.clientY - d.startY;
+        const maxR = 14;
+        const dist = Math.hypot(dx, dy);
+        const clamped = dist > maxR ? maxR / dist : 1;
+        setOffset({ x: dx * clamped, y: dy * clamped });
+        if (!d.fired && dist >= 18) {
+          d.fired = true;
+          if (Math.abs(dx) > Math.abs(dy)) {
+            onDirection(dx > 0 ? 'right' : 'left');
+          } else {
+            onDirection(dy > 0 ? 'down' : 'up');
+          }
+        }
+      }}
+      onPointerUp={(e) => {
+        const d = dragRef.current;
+        if (d && d.ptrId === e.pointerId && !d.fired && onTap) {
+          onTap();
+        }
+        resetStick();
+      }}
+      onPointerCancel={resetStick}
+      onLostPointerCapture={resetStick}
+      className="relative flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full border border-white/15 bg-[radial-gradient(circle_at_35%_30%,#2a313d,#0d1016_70%,#050608)] shadow-[inset_0_4px_10px_rgba(0,0,0,0.9),0_6px_14px_rgba(0,0,0,0.65)] touch-none cursor-grab active:cursor-grabbing"
+    >
+      <div
+        className="flex h-11 w-11 sm:h-14 sm:w-14 items-center justify-center rounded-full border border-slate-500/45 bg-[radial-gradient(circle_at_38%_32%,#3c4452,#1a1f28_62%,#090b0f)] shadow-[0_6px_12px_rgba(0,0,0,0.85),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-transform duration-75"
+        style={{ transform: `translate(${Math.round(offset.x)}px, ${Math.round(offset.y)}px)` }}
+      >
+        <div className="h-7 w-7 sm:h-9 sm:w-9 rounded-full border border-white/15 bg-[radial-gradient(circle_at_45%_45%,#12161d,#232934)] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)]" />
+      </div>
+    </div>
+  );
+};
+
 export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   remoteState,
   telemetry,
@@ -237,9 +317,6 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   };
 
   const steerClamped = Math.max(-1, Math.min(1, input.steer));
-  const arcAngleRad = steerClamped * 0.92;
-  const puckOffsetX = Math.cos(arcAngleRad) * 52;
-  const puckOffsetY = Math.sin(arcAngleRad) * 78;
 
   const signalBars = !remoteState.peerConnected
     ? 1
@@ -271,7 +348,7 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   };
 
   // ============================================================================
-  // MODE A1: PS5 DUALSENSE-STYLE MENU PAD (active when TV is on console menus)
+  // MODE A1: SCULPTED PS5 DUALSENSE MENU PAD (active when TV is on console menus)
   // ============================================================================
   if (tvScreenMode === 'menu') {
     const driverName = syncedProfile?.displayName || 'Player 1';
@@ -280,33 +357,31 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
       <div
         data-testid="phone-tv-menu-pad"
         onPointerDown={triggerLandscapeLock}
-        className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0c1426] via-[#080f1d] to-[#04070e] text-white select-none touch-manipulation"
+        className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-[radial-gradient(circle_at_50%_30%,#1b2333_0%,#0b0f18_55%,#04060a_100%)] text-white select-none touch-manipulation"
       >
         {/* Slim Status Bar */}
-        <header className="flex items-center justify-between gap-2 border-b border-sky-400/20 bg-[#0b1528] px-3 sm:px-5 py-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-400/50 bg-sky-500/20 text-sky-300">
-              <Gamepad2 className="h-4.5 w-4.5" />
+        <header className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#070b13]/95 px-3 sm:px-5 py-1.5 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/50 bg-sky-500/20 text-sky-300">
+              <Gamepad2 className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="truncate font-display text-xs sm:text-sm font-black uppercase tracking-wider text-white">
-                  MENU PAD · {driverName}
+                <span className="truncate font-display text-xs font-black uppercase tracking-wider text-white">
+                  {driverName}
                 </span>
                 <div className="flex items-end gap-0.5 h-3 shrink-0">
                   {[1, 2, 3, 4, 5].map((b) => (
                     <span
                       key={b}
                       className={`w-1 rounded-xs ${b <= signalBars ? 'bg-emerald-400' : 'bg-white/20'}`}
-                      style={{ height: `${b * 2.2 + 2}px` }}
+                      style={{ height: `${b * 2 + 2}px` }}
                     />
                   ))}
                 </div>
-              </div>
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-emerald-300">
-                <span>TV LIVE</span>
-                {remoteState.latencyMs !== null && <span>· {remoteState.latencyMs}ms</span>}
-                <span className="text-slate-400">· Look at your TV screen</span>
+                <span className="text-[10px] font-bold uppercase text-emerald-300">
+                  TV LIVE{remoteState.latencyMs !== null ? ` · ${remoteState.latencyMs}ms` : ''}
+                </span>
               </div>
             </div>
           </div>
@@ -315,7 +390,7 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
             type="button"
             aria-label="Disconnect TV controller"
             onClick={onDisconnect}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-red-400/50 bg-red-500/20 px-3 text-[11px] font-extrabold uppercase text-red-200 active:scale-95"
+            className="flex h-8 items-center gap-1 rounded-lg border border-red-400/45 bg-red-500/20 px-2.5 text-[10px] font-extrabold uppercase text-red-200 active:scale-95"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Exit TV</span>
@@ -323,7 +398,7 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
         </header>
 
         {/* Synced TV Tab Strip */}
-        <div className="flex items-center justify-center gap-1.5 border-b border-white/10 bg-[#070d19] px-2 py-1.5 overflow-x-auto shrink-0">
+        <div className="flex items-center justify-center gap-1.5 border-b border-white/10 bg-[#05080f] px-2 py-1 overflow-x-auto shrink-0">
           {CONSOLE_TAB_STRIP.map((tab) => {
             const active = activeConsoleTab === tab.id;
             return (
@@ -335,9 +410,9 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
                   hapticTap(10);
                   onSendAction({ type: 'menu_set_tab', tab: tab.id, ts: Date.now() });
                 }}
-                className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 font-display text-[11px] font-black uppercase tracking-wider transition-all active:scale-95 ${
+                className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 font-display text-[10px] font-black uppercase tracking-wider transition-all active:scale-95 ${
                   active
-                    ? 'bg-sky-500 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+                    ? 'bg-sky-400 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
                     : 'bg-white/8 text-slate-300'
                 }`}
               >
@@ -354,189 +429,308 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
 
         {/* Optional TV Notice Strip */}
         {telemetry?.tvNotice && (
-          <div className="mx-3 mt-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-center text-xs font-bold text-emerald-100">
+          <div className="mx-3 mt-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-center text-[11px] font-bold text-emerald-100 shrink-0">
             {telemetry.tvNotice}
           </div>
         )}
 
-        {/* DualSense-Style Main Pad Area */}
-        <main className="flex flex-1 flex-col justify-between gap-2 p-3 sm:p-5 min-h-0">
-          {/* L1 / R1 Shoulders */}
-          <div className="flex items-center justify-between gap-4">
-            <button
-              type="button"
-              data-testid="pad-btn-l1"
-              onClick={() => sendMenuNav('l1')}
-              className={`flex h-11 flex-1 max-w-[160px] items-center justify-center rounded-2xl border-2 font-display text-sm font-black uppercase tracking-widest transition-transform active:scale-95 ${
-                lastNavPulse === 'l1'
-                  ? 'border-sky-300 bg-sky-500/40 text-white'
-                  : 'border-white/25 bg-[#121f38] text-slate-100'
-              }`}
-            >
-              L1 · Prev Tab
-            </button>
-
-            <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-              <span>Swipe or Tap D-Pad</span>
-            </div>
-
-            <button
-              type="button"
-              data-testid="pad-btn-r1"
-              onClick={() => sendMenuNav('r1')}
-              className={`flex h-11 flex-1 max-w-[160px] items-center justify-center rounded-2xl border-2 font-display text-sm font-black uppercase tracking-widest transition-transform active:scale-95 ${
-                lastNavPulse === 'r1'
-                  ? 'border-sky-300 bg-sky-500/40 text-white'
-                  : 'border-white/25 bg-[#121f38] text-slate-100'
-              }`}
-            >
-              R1 · Next Tab
-            </button>
-          </div>
-
-          {/* Left: Tactile D-Pad + Swipe Touch Zone | Right: PS5 Face Diamond */}
-          <div className="grid flex-1 grid-cols-2 items-center gap-3 sm:gap-8">
-            {/* LEFT: D-Pad + Swipe Pad */}
-            <div className="flex flex-col items-center justify-center gap-2">
-              <div
-                onPointerDown={handleSwipeStart}
-                onPointerMove={handleSwipeMove}
-                onPointerUp={handleSwipeEnd}
-                onPointerCancel={handleSwipeEnd}
-                className="relative grid h-44 w-44 sm:h-56 sm:w-56 grid-cols-3 grid-rows-3 gap-1.5 rounded-full border-2 border-white/15 bg-[#0c1629] p-2.5 shadow-[inset_0_4px_18px_rgba(0,0,0,0.7)] touch-none"
+        {/* SCULPTED PS5 DUALSENSE BODY */}
+        <main className="relative flex flex-1 items-center justify-center p-2 sm:p-4 min-h-0">
+          <div className="relative w-full max-w-[740px] h-full max-h-[340px] sm:max-h-[370px] flex flex-col justify-between">
+            {/* Curved Top Shoulders (L1 / R1) peeking above the white shell */}
+            <div className="relative z-10 flex items-end justify-between px-10 sm:px-16 -mb-3 shrink-0">
+              <button
+                type="button"
+                data-testid="pad-btn-l1"
+                onClick={() => sendMenuNav('l1')}
+                className={`flex h-10 sm:h-11 w-28 sm:w-36 items-center justify-center rounded-t-[26px] rounded-b-lg border border-white/25 bg-[linear-gradient(180deg,#2d333d_0%,#111419_58%,#06080a_100%)] font-display text-xs sm:text-sm font-black uppercase tracking-widest text-slate-100 shadow-[0_-4px_14px_rgba(0,0,0,0.5),inset_0_2px_3px_rgba(255,255,255,0.22)] transition-transform active:translate-y-0.5 ${
+                  lastNavPulse === 'l1' ? 'border-sky-400 text-sky-200 shadow-[0_0_18px_rgba(56,189,248,0.65)]' : ''
+                }`}
               >
-                <div />
-                <button
-                  type="button"
-                  aria-label="Up"
-                  data-testid="pad-btn-up"
-                  onClick={() => sendMenuNav('up')}
-                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
-                    lastNavPulse === 'up'
-                      ? 'border-sky-300 bg-sky-500/50 text-white'
-                      : 'border-white/20 bg-[#172845] text-white'
-                  }`}
-                >
-                  <ChevronUp className="h-7 w-7" />
-                </button>
-                <div />
+                L1 · Prev
+              </button>
 
-                <button
-                  type="button"
-                  aria-label="Left"
-                  data-testid="pad-btn-left"
-                  onClick={() => sendMenuNav('left')}
-                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
-                    lastNavPulse === 'left'
-                      ? 'border-sky-300 bg-sky-500/50 text-white'
-                      : 'border-white/20 bg-[#172845] text-white'
-                  }`}
-                >
-                  <ChevronLeft className="h-7 w-7" />
-                </button>
-                <div className="flex items-center justify-center rounded-xl bg-black/40 text-[9px] font-black uppercase tracking-widest text-slate-400">
-                  SWIPE
+              <button
+                type="button"
+                data-testid="pad-btn-r1"
+                onClick={() => sendMenuNav('r1')}
+                className={`flex h-10 sm:h-11 w-28 sm:w-36 items-center justify-center rounded-t-[26px] rounded-b-lg border border-white/25 bg-[linear-gradient(180deg,#2d333d_0%,#111419_58%,#06080a_100%)] font-display text-xs sm:text-sm font-black uppercase tracking-widest text-slate-100 shadow-[0_-4px_14px_rgba(0,0,0,0.5),inset_0_2px_3px_rgba(255,255,255,0.22)] transition-transform active:translate-y-0.5 ${
+                  lastNavPulse === 'r1' ? 'border-sky-400 text-sky-200 shadow-[0_0_18px_rgba(56,189,248,0.65)]' : ''
+                }`}
+              >
+                R1 · Next
+              </button>
+            </div>
+
+            {/* Curved White DualSense Shell */}
+            <div className="relative flex-1 min-h-0 overflow-hidden rounded-[44px] sm:rounded-[64px] border border-white/40 bg-[linear-gradient(160deg,#f5f7fb_0%,#dce2ec_46%,#bcc6d6_100%)] shadow-[0_20px_50px_rgba(0,0,0,0.85),inset_0_4px_16px_rgba(255,255,255,0.9),inset_0_-12px_28px_rgba(15,23,42,0.35)]">
+              {/* Sculpted Lower Matte-Black Grip Core + Curved Bridge */}
+              <svg
+                viewBox="0 0 740 320"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                <defs>
+                  <linearGradient id="dsCoreGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#1b2029" />
+                    <stop offset="55%" stopColor="#0e1117" />
+                    <stop offset="100%" stopColor="#05070a" />
+                  </linearGradient>
+                  <pattern
+                    id="dsMicroGrip"
+                    width="10"
+                    height="10"
+                    patternUnits="userSpaceOnUse"
+                  >
+                    <circle cx="2.5" cy="2.5" r="0.85" fill="rgba(255,255,255,0.14)" />
+                    <circle cx="7.5" cy="7.5" r="0.7" fill="rgba(255,255,255,0.1)" />
+                  </pattern>
+                </defs>
+                {/* Center lower bridge curving around the two sticks */}
+                <path
+                  d="M 162 128 C 202 182, 238 200, 370 200 C 502 200, 538 182, 578 128 L 598 320 L 142 320 Z"
+                  fill="url(#dsCoreGrad)"
+                />
+                {/* Outer left textured grip */}
+                <path
+                  d="M 0 148 C 46 184, 70 242, 96 320 L 0 320 Z"
+                  fill="#0b0e14"
+                />
+                <path
+                  d="M 0 148 C 46 184, 70 242, 96 320 L 0 320 Z"
+                  fill="url(#dsMicroGrip)"
+                />
+                {/* Outer right textured grip */}
+                <path
+                  d="M 740 148 C 694 184, 670 242, 644 320 L 740 320 Z"
+                  fill="#0b0e14"
+                />
+                <path
+                  d="M 740 148 C 694 184, 670 242, 644 320 L 740 320 Z"
+                  fill="url(#dsMicroGrip)"
+                />
+                {/* Soft inner wing rim shading */}
+                <path
+                  d="M 192 2 Q 212 96 226 142 Q 370 162 514 142 Q 528 96 548 2"
+                  fill="none"
+                  stroke="rgba(15,23,42,0.28)"
+                  strokeWidth="3"
+                />
+              </svg>
+
+              {/* Shell Foreground Grid: Left Wing | Center Touchpad & Sticks | Right Wing */}
+              <div className="relative z-10 grid h-full grid-cols-[1fr_1.3fr_1fr] items-stretch px-3 sm:px-7 py-2 sm:py-3">
+                {/* LEFT WHITE WING: Sculpted Matte-Black D-Pad */}
+                <div className="flex flex-col items-center justify-center">
+                  <div className="relative grid h-36 w-36 sm:h-44 sm:w-44 grid-cols-3 grid-rows-3 gap-1 rounded-full bg-[radial-gradient(circle_at_50%_50%,rgba(15,23,42,0.14)_0%,transparent_72%)] p-1.5">
+                    <div />
+                    <button
+                      type="button"
+                      aria-label="Up"
+                      data-testid="pad-btn-up"
+                      onClick={() => sendMenuNav('up')}
+                      className={`flex items-center justify-center rounded-t-xl rounded-b-md border border-slate-600/80 bg-[linear-gradient(180deg,#303744_0%,#11151d_100%)] text-slate-100 shadow-[0_6px_10px_rgba(0,0,0,0.45),inset_0_1px_2px_rgba(255,255,255,0.28)] active:scale-95 ${
+                        lastNavPulse === 'up' ? 'border-sky-400 text-sky-300 shadow-[0_0_14px_rgba(56,189,248,0.8)]' : ''
+                      }`}
+                    >
+                      <ChevronUp className="h-6 w-6 stroke-[2.8]" />
+                    </button>
+                    <div />
+
+                    <button
+                      type="button"
+                      aria-label="Left"
+                      data-testid="pad-btn-left"
+                      onClick={() => sendMenuNav('left')}
+                      className={`flex items-center justify-center rounded-l-xl rounded-r-md border border-slate-600/80 bg-[linear-gradient(180deg,#303744_0%,#11151d_100%)] text-slate-100 shadow-[0_6px_10px_rgba(0,0,0,0.45),inset_0_1px_2px_rgba(255,255,255,0.28)] active:scale-95 ${
+                        lastNavPulse === 'left' ? 'border-sky-400 text-sky-300 shadow-[0_0_14px_rgba(56,189,248,0.8)]' : ''
+                      }`}
+                    >
+                      <ChevronLeft className="h-6 w-6 stroke-[2.8]" />
+                    </button>
+                    <div className="flex items-center justify-center rounded-md bg-slate-900/20">
+                      <span className="h-2.5 w-2.5 rounded-full bg-slate-700/60" />
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Right"
+                      data-testid="pad-btn-right"
+                      onClick={() => sendMenuNav('right')}
+                      className={`flex items-center justify-center rounded-r-xl rounded-l-md border border-slate-600/80 bg-[linear-gradient(180deg,#303744_0%,#11151d_100%)] text-slate-100 shadow-[0_6px_10px_rgba(0,0,0,0.45),inset_0_1px_2px_rgba(255,255,255,0.28)] active:scale-95 ${
+                        lastNavPulse === 'right' ? 'border-sky-400 text-sky-300 shadow-[0_0_14px_rgba(56,189,248,0.8)]' : ''
+                      }`}
+                    >
+                      <ChevronRight className="h-6 w-6 stroke-[2.8]" />
+                    </button>
+
+                    <div />
+                    <button
+                      type="button"
+                      aria-label="Down"
+                      data-testid="pad-btn-down"
+                      onClick={() => sendMenuNav('down')}
+                      className={`flex items-center justify-center rounded-b-xl rounded-t-md border border-slate-600/80 bg-[linear-gradient(180deg,#303744_0%,#11151d_100%)] text-slate-100 shadow-[0_6px_10px_rgba(0,0,0,0.45),inset_0_1px_2px_rgba(255,255,255,0.28)] active:scale-95 ${
+                        lastNavPulse === 'down' ? 'border-sky-400 text-sky-300 shadow-[0_0_14px_rgba(56,189,248,0.8)]' : ''
+                      }`}
+                    >
+                      <ChevronDown className="h-6 w-6 stroke-[2.8]" />
+                    </button>
+                    <div />
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Right"
-                  data-testid="pad-btn-right"
-                  onClick={() => sendMenuNav('right')}
-                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
-                    lastNavPulse === 'right'
-                      ? 'border-sky-300 bg-sky-500/50 text-white'
-                      : 'border-white/20 bg-[#172845] text-white'
-                  }`}
-                >
-                  <ChevronRight className="h-7 w-7" />
-                </button>
 
-                <div />
-                <button
-                  type="button"
-                  aria-label="Down"
-                  data-testid="pad-btn-down"
-                  onClick={() => sendMenuNav('down')}
-                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
-                    lastNavPulse === 'down'
-                      ? 'border-sky-300 bg-sky-500/50 text-white'
-                      : 'border-white/20 bg-[#172845] text-white'
-                  }`}
-                >
-                  <ChevronDown className="h-7 w-7" />
-                </button>
-                <div />
+                {/* CENTER: Glowing Light-Bar Swipe Touchpad + Speaker Grille + Dual Analog Sticks */}
+                <div className="flex flex-col items-center justify-between gap-2 pb-1">
+                  <div className="flex w-full items-start justify-center gap-2 pt-0.5">
+                    {/* Tiny Create pill */}
+                    <button
+                      type="button"
+                      aria-label="Cycle TV tab back"
+                      onClick={() => sendMenuNav('l1')}
+                      className="mt-2 h-6 w-2.5 rounded-full border border-slate-400/80 bg-gradient-to-b from-white to-slate-300 shadow-sm active:scale-90"
+                    />
+
+                    {/* Sculpted White Swipe Touchpad with Electric Blue Side Light Bars */}
+                    <div
+                      onPointerDown={handleSwipeStart}
+                      onPointerMove={handleSwipeMove}
+                      onPointerUp={handleSwipeEnd}
+                      onPointerCancel={handleSwipeEnd}
+                      className="relative flex h-24 sm:h-28 flex-1 max-w-[235px] flex-col items-center justify-center rounded-b-[26px] rounded-t-lg border border-slate-300/90 bg-[linear-gradient(180deg,#f7f9fc_0%,#e4eaf2_76%,#cdd6e3_100%)] shadow-[inset_0_2px_4px_rgba(255,255,255,0.95),0_8px_18px_rgba(0,0,0,0.4),0_0_16px_rgba(37,99,235,0.55)] touch-none cursor-grab active:cursor-grabbing"
+                    >
+                      {/* Blue Glowing Light-Bar Strips */}
+                      <span className="pointer-events-none absolute left-0 top-1 bottom-4 w-1.5 rounded-full bg-blue-500 shadow-[0_0_12px_3px_rgba(59,130,246,0.95)]" />
+                      <span className="pointer-events-none absolute right-0 top-1 bottom-4 w-1.5 rounded-full bg-blue-500 shadow-[0_0_12px_3px_rgba(59,130,246,0.95)]" />
+                      <span className="pointer-events-none absolute bottom-0 left-1/2 h-1 w-14 -translate-x-1/2 rounded-full bg-sky-300 shadow-[0_0_14px_3px_rgba(56,189,248,0.95)]" />
+
+                      <span className="pointer-events-none font-display text-[10px] sm:text-xs font-black uppercase tracking-[0.2em] text-slate-600/90">
+                        SWIPE PAD
+                      </span>
+                      <span className="pointer-events-none mt-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                        Slide to move on TV
+                      </span>
+                    </div>
+
+                    {/* Tiny Options pill */}
+                    <button
+                      type="button"
+                      aria-label="Cycle TV tab forward"
+                      onClick={() => sendMenuNav('r1')}
+                      className="mt-2 h-6 w-2.5 rounded-full border border-slate-400/80 bg-gradient-to-b from-white to-slate-300 shadow-sm active:scale-90"
+                    />
+                  </div>
+
+                  {/* Speaker Dot Grille */}
+                  <div className="flex flex-col items-center gap-1 -mt-0.5">
+                    <div className="flex gap-1.5">
+                      {[0, 1, 2, 3, 4].map((d) => (
+                        <span key={`sr1-${d}`} className="h-1.5 w-1.5 rounded-full bg-black/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]" />
+                      ))}
+                    </div>
+                    <div className="flex gap-1.5">
+                      {[0, 1, 2, 3, 4].map((d) => (
+                        <span key={`sr2-${d}`} className="h-1.5 w-1.5 rounded-full bg-black/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]" />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Dual Textured Analog Thumbsticks */}
+                  <div className="flex w-full items-center justify-around px-1 sm:px-3 pt-1">
+                    <DualSenseThumbstick
+                      label="Left navigation stick"
+                      onDirection={(dir) => sendMenuNav(dir)}
+                      onTap={() => sendMenuNav('confirm')}
+                    />
+                    <DualSenseThumbstick
+                      label="Right tab stick"
+                      onDirection={(dir) => {
+                        if (dir === 'left') sendMenuNav('l1');
+                        else if (dir === 'right') sendMenuNav('r1');
+                        else sendMenuNav(dir);
+                      }}
+                      onTap={() => {
+                        hapticTap(16);
+                        onSendAction({ type: 'tv_start_drive', ts: Date.now() });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* RIGHT WHITE WING: Glossy Matte-Black Diamond Face Buttons */}
+                <div className="flex flex-col items-center justify-center">
+                  <div className="relative grid h-36 w-36 sm:h-44 sm:w-44 grid-cols-3 grid-rows-3 gap-1">
+                    <div />
+                    <button
+                      type="button"
+                      data-testid="pad-btn-3d"
+                      onClick={() => {
+                        hapticTap(16);
+                        onSendAction({ type: 'tv_view_3d', ts: Date.now() });
+                      }}
+                      className="flex flex-col items-center justify-center rounded-full border border-slate-500/80 bg-[radial-gradient(circle_at_35%_28%,#3b4351,#14181f_70%,#06080b)] text-emerald-300 shadow-[0_6px_12px_rgba(0,0,0,0.6),inset_0_1px_2px_rgba(255,255,255,0.3)] active:scale-90"
+                    >
+                      <Triangle className="h-5 w-5 stroke-[2.2]" />
+                      <span className="text-[8px] font-black uppercase leading-none text-slate-200">
+                        3D
+                      </span>
+                    </button>
+                    <div />
+
+                    <button
+                      type="button"
+                      data-testid="pad-btn-drive"
+                      onClick={() => {
+                        hapticTap(20);
+                        onSendAction({ type: 'tv_start_drive', ts: Date.now() });
+                      }}
+                      className="flex flex-col items-center justify-center rounded-full border border-emerald-400/75 bg-[radial-gradient(circle_at_35%_28%,#1d4b3c,#0e241d_72%,#060d0b)] text-emerald-200 shadow-[0_6px_12px_rgba(0,0,0,0.6),0_0_14px_rgba(16,185,129,0.4),inset_0_1px_2px_rgba(255,255,255,0.3)] active:scale-90"
+                    >
+                      <Square className="h-4 w-4 stroke-[2.4]" />
+                      <span className="text-[8px] font-black uppercase leading-none mt-0.5 text-emerald-100">
+                        DRIVE
+                      </span>
+                    </button>
+                    <div />
+                    <button
+                      type="button"
+                      data-testid="pad-btn-back"
+                      onClick={() => sendMenuNav('back')}
+                      className={`flex flex-col items-center justify-center rounded-full border border-slate-500/80 bg-[radial-gradient(circle_at_35%_28%,#3b4351,#14181f_70%,#06080b)] text-rose-300 shadow-[0_6px_12px_rgba(0,0,0,0.6),inset_0_1px_2px_rgba(255,255,255,0.3)] active:scale-90 ${
+                        lastNavPulse === 'back' ? 'border-rose-400 shadow-[0_0_16px_rgba(244,63,94,0.85)]' : ''
+                      }`}
+                    >
+                      <Circle className="h-4 w-4 stroke-[2.4]" />
+                      <span className="text-[8px] font-black uppercase leading-none mt-0.5 text-slate-200">
+                        BACK
+                      </span>
+                    </button>
+
+                    <div />
+                    <button
+                      type="button"
+                      data-testid="pad-btn-select"
+                      onClick={() => sendMenuNav('confirm')}
+                      className={`flex flex-col items-center justify-center rounded-full border border-sky-300/90 bg-[radial-gradient(circle_at_35%_28%,#2b5876,#10253a_72%,#060c14)] text-sky-200 shadow-[0_6px_12px_rgba(0,0,0,0.6),0_0_18px_rgba(56,189,248,0.5),inset_0_1px_2px_rgba(255,255,255,0.35)] active:scale-90 ${
+                        lastNavPulse === 'confirm' ? 'border-white shadow-[0_0_24px_rgba(56,189,248,0.95)]' : ''
+                      }`}
+                    >
+                      <X className="h-5 w-5 stroke-[2.8]" />
+                      <span className="text-[8px] font-black uppercase leading-none text-white">
+                        OK
+                      </span>
+                    </button>
+                    <div />
+                  </div>
+                </div>
               </div>
             </div>
-
-            {/* RIGHT: Iconic Face Button Diamond */}
-            <div className="flex flex-col items-center justify-center gap-2">
-              <div className="grid h-44 w-44 sm:h-56 sm:w-56 grid-cols-3 grid-rows-3 gap-1.5 rounded-full border-2 border-white/15 bg-[#0c1629] p-2.5 shadow-[inset_0_4px_18px_rgba(0,0,0,0.7)]">
-                <div />
-                <button
-                  type="button"
-                  data-testid="pad-btn-3d"
-                  onClick={() => {
-                    hapticTap(16);
-                    onSendAction({ type: 'tv_view_3d', ts: Date.now() });
-                  }}
-                  className="flex flex-col items-center justify-center gap-0.5 rounded-full border-2 border-amber-400/70 bg-amber-500/20 text-amber-200 active:scale-90"
-                >
-                  <Triangle className="h-5 w-5" />
-                  <span className="text-[9px] font-black uppercase">3D</span>
-                </button>
-                <div />
-
-                <button
-                  type="button"
-                  data-testid="pad-btn-drive"
-                  onClick={() => {
-                    hapticTap(20);
-                    onSendAction({ type: 'tv_start_drive', ts: Date.now() });
-                  }}
-                  className="flex flex-col items-center justify-center gap-0.5 rounded-full border-2 border-emerald-400/80 bg-emerald-500/25 text-emerald-100 active:scale-90"
-                >
-                  <Square className="h-5 w-5" />
-                  <span className="text-[9px] font-black uppercase">DRIVE</span>
-                </button>
-                <div />
-                <button
-                  type="button"
-                  data-testid="pad-btn-back"
-                  onClick={() => sendMenuNav('back')}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded-full border-2 active:scale-90 ${
-                    lastNavPulse === 'back'
-                      ? 'border-rose-300 bg-rose-500/50 text-white'
-                      : 'border-rose-400/70 bg-rose-500/20 text-rose-200'
-                  }`}
-                >
-                  <Circle className="h-5 w-5" />
-                  <span className="text-[9px] font-black uppercase">BACK</span>
-                </button>
-
-                <div />
-                <button
-                  type="button"
-                  data-testid="pad-btn-select"
-                  onClick={() => sendMenuNav('confirm')}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded-full border-2 shadow-[0_0_22px_rgba(56,189,248,0.45)] active:scale-90 ${
-                    lastNavPulse === 'confirm'
-                      ? 'border-white bg-sky-400 text-slate-950'
-                      : 'border-sky-300 bg-sky-500/35 text-white'
-                  }`}
-                >
-                  <X className="h-6 w-6 stroke-[3]" />
-                  <span className="text-[9px] font-black uppercase">OK</span>
-                </button>
-                <div />
-              </div>
-            </div>
-          </div>
-
-          <div className="text-center text-[11px] font-bold text-slate-400">
-            Select cars, maps &amp; friends directly on your TV · Controls auto-switch to Steering &amp; Pedals when you Drive
           </div>
         </main>
+
+        <div className="pb-1.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+          Pick cars, maps &amp; friends on TV · Auto-switches to Steering &amp; Pedals when you Drive
+        </div>
 
         {/* Automatic Phone Keyboard Sheet (ONLY appears when TV asks for a Friend ID) */}
         {promptFriendId && (
@@ -724,20 +918,61 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   }
 
   // ============================================================================
-  // MODE B: FULL DRIVING CONTROLLER (active once TV launches into a city)
+  // MODE B: SCULPTED CURVED COCKPIT DRIVING CONTROLLER
   // ============================================================================
   const speedDisplay = telemetry ? Math.round(telemetry.speedKmh) : 0;
   const activeGearLabel = telemetry?.gearLabel || input.gear;
+  const gaugeLitCount = Math.max(
+    1,
+    Math.min(
+      26,
+      Math.round(
+        (Math.min(1, speedDisplay / 180) * 0.72 +
+          input.throttle * 0.28 +
+          (input.boost ? 0.22 : 0)) *
+          26,
+      ),
+    ),
+  );
+  // Arc puck position along SVG curve (center 42, 160, radius 124)
+  const puckAngleDeg = steerClamped * 44;
+  const puckAngleRad = (puckAngleDeg * Math.PI) / 180;
+  const svgPuckX = 42 + Math.cos(puckAngleRad) * 124;
+  const svgPuckY = 160 + Math.sin(puckAngleRad) * 124;
+
+  const arcRibIndices = Array.from({ length: 18 }, (_, i) => i);
+  const rpmSegments = Array.from({ length: 26 }, (_, i) => {
+    const t = i / 25; // 0 bottom (red) -> 1 top (cyan)
+    const deg = 46 - t * 92;
+    const rad = (deg * Math.PI) / 180;
+    const x1 = 42 + Math.cos(rad) * 184;
+    const y1 = 160 + Math.sin(rad) * 184;
+    const x2 = 42 + Math.cos(rad) * 204;
+    const y2 = 160 + Math.sin(rad) * 204;
+    const color =
+      t < 0.24
+        ? '#f97316'
+        : t < 0.45
+          ? '#facc15'
+          : t < 0.68
+            ? '#4ade80'
+            : '#22d3ee';
+    return { i, x1, y1, x2, y2, color, lit: i < gaugeLitCount };
+  });
 
   return (
     <div
       data-testid="phone-tv-controller"
       onPointerDown={triggerLandscapeLock}
-      className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0b1322] via-[#080e18] to-[#05080f] text-white select-none touch-none"
+      className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-[radial-gradient(ellipse_at_18%_52%,#112a40_0%,#07111e_44%,#03070e_100%)] text-white select-none touch-none"
     >
+      {/* Subtle Ambient Right-Pedal Glow */}
+      <div className="pointer-events-none fixed -bottom-16 right-8 h-64 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div className="pointer-events-none fixed bottom-4 right-44 h-44 w-56 rounded-full bg-red-500/10 blur-3xl" />
+
       {portraitWarn && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200">
-          <span>Turn your phone sideways (landscape) for wider steering &amp; pedals</span>
+        <div className="relative z-30 flex items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[10px] font-bold text-amber-200 shrink-0">
+          <span>Turn phone sideways (landscape) for wider steering &amp; pedals</span>
           <button
             type="button"
             onClick={triggerLandscapeLock}
@@ -749,130 +984,10 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
         </div>
       )}
 
-      {/* TOP BAR: TV CONNECTED · PLAYER 1 | GEAR | SPEED | LATENCY | GARAGE & QUICK ACTIONS */}
-      <header className="flex items-center justify-between gap-2 border-b border-sky-400/20 bg-[#0d172a]/90 px-3 sm:px-5 py-2 shadow-lg">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 text-sky-300">
-            <Wifi className="h-4.5 w-4.5" />
-          </div>
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate font-display text-xs sm:text-sm font-black tracking-wider text-sky-200 uppercase">
-                TV CONNECTED · {syncedProfile?.displayName || 'PLAYER 1'}
-              </span>
-              {telemetry?.inOnlineRoom && (
-                <span className="rounded bg-emerald-500/25 border border-emerald-400/50 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-200">
-                  ONLINE · {Math.max(1, telemetry.onlineRoomCount ?? 1)}
-                </span>
-              )}
-              <div className="flex items-end gap-0.5 h-3.5 shrink-0">
-                {[1, 2, 3, 4, 5].map((b) => (
-                  <span
-                    key={b}
-                    className={`w-1 rounded-xs ${b <= signalBars ? 'bg-emerald-400' : 'bg-white/20'}`}
-                    style={{ height: `${b * 2.5 + 2}px` }}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center gap-2.5 text-[11px] font-bold text-slate-300 tabular-nums">
-              <span>
-                GEAR: <strong className="text-white">{activeGearLabel}</strong>
-              </span>
-              <span>·</span>
-              <span>
-                SPEED: <strong className="text-sky-300">{speedDisplay} KM/H</strong>
-              </span>
-              <span>·</span>
-              <span>
-                LATENCY:{' '}
-                <strong className="text-emerald-300">
-                  {remoteState.latencyMs !== null ? `${remoteState.latencyMs}ms` : remoteState.p2pActive ? 'P2P' : 'LIVE'}
-                </strong>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            aria-label="Toggle engine ignition"
-            onClick={() => onSendAction({ type: 'toggle_ignition', ts: Date.now() })}
-            className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-extrabold uppercase transition-colors active:scale-95 ${
-              telemetry?.engineState === 'running'
-                ? 'border-emerald-400 bg-emerald-600/30 text-emerald-200'
-                : telemetry?.engineState === 'cranking'
-                  ? 'border-amber-400 bg-amber-600/30 text-amber-200'
-                  : 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-            }`}
-          >
-            <KeyRound className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">
-              {telemetry?.engineState === 'running' ? 'Engine On' : 'Start Eng'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-label="Cycle TV camera view"
-            onClick={() => {
-              const nextCam = (input.driveCameraIdx + 1) % 3;
-              commitInput({ driveCameraIdx: nextCam });
-            }}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/8 px-2.5 text-[11px] font-extrabold uppercase text-slate-200 transition-colors hover:bg-white/15 active:scale-95"
-          >
-            <Camera className="h-3.5 w-3.5 text-sky-300" />
-            <span className="hidden sm:inline">Cam {input.driveCameraIdx + 1}</span>
-          </button>
-
-          <button
-            type="button"
-            aria-label="Return to TV Garage"
-            onClick={() => onSendAction({ type: 'return_garage', ts: Date.now() })}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-2.5 text-[11px] font-extrabold uppercase text-sky-200 transition-colors hover:bg-sky-500/25 active:scale-95"
-          >
-            <Warehouse className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Garage</span>
-          </button>
-
-          <button
-            type="button"
-            aria-label="Change city on TV"
-            onClick={() => setCityPickerOpen((prev) => !prev)}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/8 px-2.5 text-[11px] font-extrabold uppercase text-slate-200 transition-colors hover:bg-white/15 active:scale-95"
-          >
-            <MapPin className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden md:inline">City</span>
-          </button>
-
-          {telemetry?.isFlipped && (
-            <button
-              type="button"
-              aria-label="Unflip car"
-              onClick={() => onSendAction({ type: 'unflip_vehicle', ts: Date.now() })}
-              className="flex h-9 items-center gap-1 rounded-xl border border-amber-400 bg-amber-500/25 px-2.5 text-[11px] font-black uppercase text-amber-200 active:scale-95"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Flip</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            aria-label="Disconnect TV controller"
-            onClick={onDisconnect}
-            className="flex h-9 items-center gap-1 rounded-xl border border-red-400/50 bg-red-500/20 px-2.5 text-[11px] font-extrabold uppercase text-red-200 transition-colors hover:bg-red-500/30 active:scale-95"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Exit</span>
-          </button>
-        </div>
-      </header>
-
+      {/* CITY JUMP DRAWER */}
       {cityPickerOpen && (
-        <div className="flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[#0d1729] px-3 py-2">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+        <div className="absolute top-16 left-1/2 z-40 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-sky-400/50 bg-[#081526]/95 px-3 py-2 shadow-2xl">
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">
             Jump TV To:
           </span>
           {TV_CITY_SHORTCUTS.map((city) => (
@@ -883,7 +998,7 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
                 setCityPickerOpen(false);
                 onSendAction({ type: 'launch_city', cityId: city.id, ts: Date.now() });
               }}
-              className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1 text-xs font-bold text-white hover:bg-sky-500/30 active:scale-95"
+              className="rounded-lg border border-sky-400/40 bg-sky-500/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-500/35 active:scale-95"
             >
               {city.label}
             </button>
@@ -891,34 +1006,279 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
         </div>
       )}
 
-      {/* MAIN DUAL-THUMB GAMEPAD STAGE */}
-      <main className="relative flex flex-1 items-center justify-between gap-2 px-3 sm:px-6 py-2 overflow-hidden">
+      {/* MAIN SCULPTED COCKPIT STAGE */}
+      <div className="relative flex flex-1 items-stretch justify-between gap-1 px-1 sm:px-3 py-1 min-h-0">
+        {/* ================= LEFT WING: SCULPTED METALLIC STEER ARC ================= */}
         <section
-          aria-label="Steering and car lights"
-          className="relative flex h-full max-h-[340px] flex-1 max-w-[440px] items-center gap-3"
+          aria-label="Steering arc"
+          className="relative flex h-full w-[40%] max-w-[330px] shrink-0 items-center justify-start"
         >
-          <div className="relative flex h-full flex-1 items-center justify-center">
-            <button
-              type="button"
-              aria-label={steerStyle === 'arc' ? 'Switch to steer arrows' : 'Switch to steer arc'}
-              onClick={() => {
-                commitInput({ steer: 0 });
-                setSteerStyle((s) => (s === 'arc' ? 'arrows' : 'arc'));
-              }}
-              className="absolute top-1 left-0 z-20 flex items-center gap-1 rounded-lg border border-sky-400/45 bg-slate-900/90 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-sky-200 hover:bg-slate-800 active:scale-95"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              <span>{steerStyle === 'arc' ? 'Arc' : 'Arrows'}</span>
-            </button>
+          {/* Steer Mode Toggle */}
+          <button
+            type="button"
+            aria-label={steerStyle === 'arc' ? 'Switch to steer arrows' : 'Switch to steer arc'}
+            onClick={() => {
+              commitInput({ steer: 0 });
+              setSteerStyle((s) => (s === 'arc' ? 'arrows' : 'arc'));
+            }}
+            className="absolute top-1.5 left-2 z-30 flex items-center gap-1 rounded-full border border-sky-400/45 bg-[#091829]/90 px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-sky-200 active:scale-95"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>{steerStyle === 'arc' ? 'Arc' : 'Arrows'}</span>
+          </button>
 
-            {steerStyle === 'arc' ? (
-              <div
-                ref={arcTrackRef}
-                role="slider"
-                aria-label="Steer Arc"
-                aria-valuemin={-100}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(steerClamped * 100)}
+          {steerStyle === 'arc' ? (
+            <div
+              ref={arcTrackRef}
+              role="slider"
+              aria-label="Steer Arc"
+              aria-valuemin={-100}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(steerClamped * 100)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                steerPtrRef.current = e.pointerId;
+                const rect = e.currentTarget.getBoundingClientRect();
+                commitInput({
+                  steer: computeSteerFromArcPointer(e.clientX, e.clientY, rect),
+                });
+              }}
+              onPointerMove={(e) => {
+                if (steerPtrRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                commitInput({
+                  steer: computeSteerFromArcPointer(e.clientX, e.clientY, rect),
+                });
+              }}
+              onPointerUp={(e) => {
+                if (steerPtrRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                steerPtrRef.current = null;
+                commitInput({ steer: 0 });
+              }}
+              onPointerCancel={(e) => {
+                if (steerPtrRef.current !== e.pointerId) return;
+                steerPtrRef.current = null;
+                commitInput({ steer: 0 });
+              }}
+              onLostPointerCapture={(e) => {
+                if (steerPtrRef.current !== e.pointerId) return;
+                steerPtrRef.current = null;
+                commitInput({ steer: 0 });
+              }}
+              className="relative h-full w-full touch-none cursor-grab active:cursor-grabbing"
+            >
+              <svg
+                viewBox="0 0 280 320"
+                preserveAspectRatio="xMinYMid meet"
+                className="pointer-events-none h-full w-full"
+              >
+                <defs>
+                  <linearGradient id="arcMetalGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#465363" />
+                    <stop offset="35%" stopColor="#1e2733" />
+                    <stop offset="70%" stopColor="#35404f" />
+                    <stop offset="100%" stopColor="#0f151f" />
+                  </linearGradient>
+                  <linearGradient id="arcTrackGlow" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#22d3ee" />
+                    <stop offset="50%" stopColor="#60a5fa" />
+                    <stop offset="100%" stopColor="#818cf8" />
+                  </linearGradient>
+                  <radialGradient id="puckGlow" cx="45%" cy="40%" r="58%">
+                    <stop offset="0%" stopColor="#ecfeff" />
+                    <stop offset="35%" stopColor="#22d3ee" />
+                    <stop offset="78%" stopColor="#0284c7" />
+                    <stop offset="100%" stopColor="#1d4ed8" />
+                  </radialGradient>
+                  <filter id="cyanBlur" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="5" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+
+                {/* Outer Machined Gunmetal Housing Arc */}
+                <path
+                  d="M 0 12 A 168 168 0 0 1 0 308 L 0 270 A 130 130 0 0 0 0 50 Z"
+                  fill="url(#arcMetalGrad)"
+                  stroke="rgba(148,163,184,0.45)"
+                  strokeWidth="1.5"
+                />
+
+                {/* Top & Bottom Radial Grip Ribs */}
+                {arcRibIndices.map((idx) => {
+                  const isTop = idx < 9;
+                  const local = isTop ? idx : idx - 9;
+                  const deg = isTop ? -72 + local * 5.6 : 26 + local * 5.6;
+                  const rad = (deg * Math.PI) / 180;
+                  const rx1 = 42 + Math.cos(rad) * 140;
+                  const ry1 = 160 + Math.sin(rad) * 140;
+                  const rx2 = 42 + Math.cos(rad) * 165;
+                  const ry2 = 160 + Math.sin(rad) * 165;
+                  return (
+                    <line
+                      key={`rib-${idx}`}
+                      x1={rx1}
+                      y1={ry1}
+                      x2={rx2}
+                      y2={ry2}
+                      stroke="rgba(9,13,20,0.75)"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+
+                {/* Glowing Track Backplate */}
+                <path
+                  d="M 102 44 A 132 132 0 0 1 102 276"
+                  fill="none"
+                  stroke="rgba(14,165,233,0.18)"
+                  strokeWidth="34"
+                  strokeLinecap="round"
+                />
+
+                {/* Outer Glowing Indigo/Cyan Ring */}
+                <path
+                  d="M 118 32 A 150 150 0 0 1 118 288"
+                  fill="none"
+                  stroke="url(#arcTrackGlow)"
+                  strokeWidth="3.2"
+                  filter="url(#cyanBlur)"
+                />
+
+                {/* Main Inner Glowing Steer Guide Rail */}
+                <path
+                  d="M 96 50 A 124 124 0 0 1 96 270"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  filter="url(#cyanBlur)"
+                />
+
+                {/* Fine Radial Tick Scale inside channel */}
+                {Array.from({ length: 32 }, (_, k) => {
+                  const deg = -54 + (k / 31) * 108;
+                  const rad = (deg * Math.PI) / 180;
+                  const tx1 = 42 + Math.cos(rad) * 108;
+                  const ty1 = 160 + Math.sin(rad) * 108;
+                  const tx2 = 42 + Math.cos(rad) * 138;
+                  const ty2 = 160 + Math.sin(rad) * 138;
+                  return (
+                    <line
+                      key={`tick-${k}`}
+                      x1={tx1}
+                      y1={ty1}
+                      x2={tx2}
+                      y2={ty2}
+                      stroke="rgba(186,230,253,0.28)"
+                      strokeWidth="1.2"
+                    />
+                  );
+                })}
+
+                {/* Top & Bottom Bidirectional Curved Arrow Tips */}
+                <polygon points="103,44 114,58 95,59" fill="#bae6fd" />
+                <polygon points="103,276 114,262 95,261" fill="#bae6fd" />
+
+                {/* Curved Segmented RPM / Speed / Boost Gauge */}
+                <path
+                  d="M 164 46 A 208 208 0 0 1 164 274"
+                  fill="none"
+                  stroke="rgba(15,23,42,0.8)"
+                  strokeWidth="14"
+                  strokeLinecap="round"
+                />
+                {rpmSegments.map((seg) => (
+                  <line
+                    key={`rpm-${seg.i}`}
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
+                    stroke={seg.lit ? seg.color : 'rgba(148,163,184,0.16)'}
+                    strokeWidth="4.2"
+                    strokeLinecap="round"
+                  />
+                ))}
+
+                {/* Labels tucked inside the left dark bowl */}
+                <text
+                  x="16"
+                  y="108"
+                  fill="#cbd5e1"
+                  fontSize="10"
+                  fontWeight="800"
+                  letterSpacing="0.8"
+                >
+                  ◀ STEER
+                </text>
+                <text
+                  x="26"
+                  y="120"
+                  fill="#94a3b8"
+                  fontSize="9"
+                  fontWeight="700"
+                >
+                  LEFT
+                </text>
+                <text
+                  x="16"
+                  y="164"
+                  fill="#f8fafc"
+                  fontSize="13"
+                  fontWeight="900"
+                  letterSpacing="1.2"
+                >
+                  STEER ARC
+                </text>
+                <text
+                  x="16"
+                  y="214"
+                  fill="#cbd5e1"
+                  fontSize="10"
+                  fontWeight="800"
+                  letterSpacing="0.8"
+                >
+                  STEER ▶
+                </text>
+                <text
+                  x="26"
+                  y="226"
+                  fill="#94a3b8"
+                  fontSize="9"
+                  fontWeight="700"
+                >
+                  RIGHT
+                </text>
+
+                {/* Draggable Glowing Cyan Thumb Puck */}
+                <g
+                  transform={`translate(${svgPuckX.toFixed(1)}, ${svgPuckY.toFixed(1)})`}
+                  filter="url(#cyanBlur)"
+                >
+                  <circle r="30" fill="rgba(34,211,238,0.28)" stroke="#a5f3fc" strokeWidth="2.5" />
+                  <circle r="22" fill="url(#puckGlow)" stroke="#e0f2fe" strokeWidth="2" />
+                  <circle r="11" fill="rgba(255,255,255,0.22)" />
+                </g>
+              </svg>
+            </div>
+          ) : (
+            <div className="flex w-full items-center justify-center gap-2.5 pl-2 pt-4">
+              <button
+                type="button"
+                aria-label="Steer Left"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -928,246 +1288,181 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
                     // Ignore
                   }
                   steerPtrRef.current = e.pointerId;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  commitInput({
-                    steer: computeSteerFromArcPointer(e.clientX, e.clientY, rect),
-                  });
+                  commitInput({ steer: -1 });
                 }}
-                onPointerMove={(e) => {
-                  if (steerPtrRef.current !== e.pointerId) return;
-                  e.stopPropagation();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  commitInput({
-                    steer: computeSteerFromArcPointer(e.clientX, e.clientY, rect),
-                  });
-                }}
-                onPointerUp={(e) => {
-                  if (steerPtrRef.current !== e.pointerId) return;
-                  e.stopPropagation();
+                onPointerUp={() => {
                   steerPtrRef.current = null;
                   commitInput({ steer: 0 });
                 }}
-                onPointerCancel={(e) => {
-                  if (steerPtrRef.current !== e.pointerId) return;
+                onPointerCancel={() => {
                   steerPtrRef.current = null;
                   commitInput({ steer: 0 });
                 }}
-                onLostPointerCapture={(e) => {
-                  if (steerPtrRef.current !== e.pointerId) return;
+                onLostPointerCapture={() => {
                   steerPtrRef.current = null;
                   commitInput({ steer: 0 });
                 }}
-                className="relative flex h-[220px] w-[220px] sm:h-[268px] sm:w-[268px] items-center justify-center rounded-full border-2 border-sky-400/35 bg-gradient-to-r from-[#0e1726] via-[#132238] to-[#0a1322] shadow-[0_0_32px_rgba(56,189,248,0.22)] touch-none cursor-grab active:cursor-grabbing"
+                className={`flex h-28 flex-1 flex-col items-center justify-center rounded-2xl border-2 font-display font-black transition-all touch-none ${
+                  input.steer < -0.2
+                    ? 'scale-95 border-cyan-300 bg-cyan-500/35 text-white shadow-[0_0_24px_rgba(34,211,238,0.75)]'
+                    : 'border-sky-400/45 bg-[#0c1d33] text-sky-200'
+                }`}
               >
-                <svg viewBox="0 0 220 220" className="pointer-events-none absolute inset-0 h-full w-full">
-                  <path
-                    d="M 105 22 A 92 92 0 0 1 105 198"
-                    fill="none"
-                    stroke="rgba(56,189,248,0.25)"
-                    strokeWidth="22"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M 105 28 A 86 86 0 0 1 105 192"
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M 122 26 A 96 96 0 0 1 174 110"
-                    fill="none"
-                    stroke="#22d3ee"
-                    strokeWidth="5"
-                    strokeDasharray="3 5"
-                  />
-                  <path
-                    d="M 174 110 A 96 96 0 0 1 122 194"
-                    fill="none"
-                    stroke="#fb923c"
-                    strokeWidth="5"
-                    strokeDasharray="3 5"
-                  />
-                </svg>
+                <span className="text-3xl leading-none">◀</span>
+                <span className="mt-1 text-[10px] uppercase tracking-wider">Left</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Steer Right"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                  steerPtrRef.current = e.pointerId;
+                  commitInput({ steer: 1 });
+                }}
+                onPointerUp={() => {
+                  steerPtrRef.current = null;
+                  commitInput({ steer: 0 });
+                }}
+                onPointerCancel={() => {
+                  steerPtrRef.current = null;
+                  commitInput({ steer: 0 });
+                }}
+                onLostPointerCapture={() => {
+                  steerPtrRef.current = null;
+                  commitInput({ steer: 0 });
+                }}
+                className={`flex h-28 flex-1 flex-col items-center justify-center rounded-2xl border-2 font-display font-black transition-all touch-none ${
+                  input.steer > 0.2
+                    ? 'scale-95 border-cyan-300 bg-cyan-500/35 text-white shadow-[0_0_24px_rgba(34,211,238,0.75)]'
+                    : 'border-sky-400/45 bg-[#0c1d33] text-sky-200'
+                }`}
+              >
+                <span className="text-3xl leading-none">▶</span>
+                <span className="mt-1 text-[10px] uppercase tracking-wider">Right</span>
+              </button>
+            </div>
+          )}
+        </section>
 
-                <span className="pointer-events-none absolute top-4 left-6 text-[10px] font-black tracking-wider text-sky-200 uppercase">
-                  ◀ Steer Left
+        {/* ================= CENTER COLUMN: ANGLED HUD + COCKPIT DOCK ================= */}
+        <section className="flex flex-1 min-w-0 flex-col items-center justify-between py-0.5 gap-1.5 z-20">
+          {/* Sculpted Angled Trapezoid Status HUD */}
+          <div className="w-full max-w-[330px] flex flex-col items-center gap-1.5">
+            <div
+              className="relative w-full border-b-2 border-cyan-300/80 bg-[linear-gradient(180deg,rgba(14,38,62,0.92)_0%,rgba(6,17,30,0.94)_100%)] px-4 sm:px-6 py-1.5 text-center shadow-[0_6px_26px_rgba(34,211,238,0.35)]"
+              style={{ clipPath: 'polygon(0 0, 100% 0, 91% 100%, 9% 100%)' }}
+            >
+              <div className="flex items-center justify-center gap-1.5">
+                <Wifi className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                <span className="truncate font-display text-[11px] sm:text-xs font-black uppercase tracking-wider text-white">
+                  TV CONNECTED · {syncedProfile?.displayName || 'PLAYER 1'}
                 </span>
-                <span className="pointer-events-none absolute left-5 text-xs font-black tracking-widest text-white/90 uppercase">
-                  STEER ARC
-                </span>
-                <span className="pointer-events-none absolute bottom-4 left-6 text-[10px] font-black tracking-wider text-sky-200 uppercase">
-                  Steer Right ▶
-                </span>
-
-                <div
-                  className="pointer-events-none flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full border-2 border-sky-200 bg-gradient-to-br from-sky-300/75 via-cyan-500/55 to-blue-700/70 shadow-[0_0_24px_rgba(56,189,248,0.8)] transition-transform duration-75"
-                  style={{
-                    transform: `translate(${Math.round(puckOffsetX)}px, ${Math.round(puckOffsetY)}px)`,
-                  }}
-                >
-                  <div className="h-7 w-7 rounded-full border border-white/60 bg-white/25" />
+              </div>
+              <div className="mt-0.5 flex items-center justify-center gap-2 text-[10px] font-bold text-slate-200 tabular-nums">
+                <div className="flex items-end gap-0.5 h-3 shrink-0">
+                  {[1, 2, 3, 4, 5].map((b) => (
+                    <span
+                      key={b}
+                      className={`w-1 rounded-xs ${b <= signalBars ? 'bg-emerald-400' : 'bg-white/20'}`}
+                      style={{ height: `${b * 2 + 2}px` }}
+                    />
+                  ))}
                 </div>
+                <span>
+                  GEAR: <strong className="text-white">{activeGearLabel}</strong>
+                </span>
+                <span className="text-cyan-300 font-black">{speedDisplay} KM/H</span>
+                <span className="text-emerald-300">
+                  {remoteState.latencyMs !== null
+                    ? `${remoteState.latencyMs}ms`
+                    : remoteState.p2pActive
+                      ? 'P2P'
+                      : 'LIVE'}
+                </span>
               </div>
-            ) : (
-              <div className="flex w-full items-center justify-center gap-3 sm:gap-4 pt-4">
-                <button
-                  type="button"
-                  aria-label="Steer Left"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    try {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore
-                    }
-                    steerPtrRef.current = e.pointerId;
-                    commitInput({ steer: -1 });
-                  }}
-                  onPointerUp={() => {
-                    steerPtrRef.current = null;
-                    commitInput({ steer: 0 });
-                  }}
-                  onPointerCancel={() => {
-                    steerPtrRef.current = null;
-                    commitInput({ steer: 0 });
-                  }}
-                  onLostPointerCapture={() => {
-                    steerPtrRef.current = null;
-                    commitInput({ steer: 0 });
-                  }}
-                  className={`flex h-28 w-24 sm:h-34 sm:w-28 flex-col items-center justify-center rounded-2xl border-2 font-display font-black transition-all touch-none ${
-                    input.steer < -0.2
-                      ? 'scale-95 border-sky-300 bg-sky-500/35 text-white shadow-[0_0_22px_rgba(56,189,248,0.75)]'
-                      : 'border-sky-400/45 bg-[#101a2e] text-sky-200'
-                  }`}
-                >
-                  <span className="text-3xl leading-none">◀</span>
-                  <span className="mt-1 text-[11px] uppercase tracking-wider">Left</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Steer Right"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    try {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore
-                    }
-                    steerPtrRef.current = e.pointerId;
-                    commitInput({ steer: 1 });
-                  }}
-                  onPointerUp={() => {
-                    steerPtrRef.current = null;
-                    commitInput({ steer: 0 });
-                  }}
-                  onPointerCancel={() => {
-                    steerPtrRef.current = null;
-                    commitInput({ steer: 0 });
-                  }}
-                  onLostPointerCapture={() => {
-                    steerPtrRef.current = null;
-                    commitInput({ steer: 0 });
-                  }}
-                  className={`flex h-28 w-24 sm:h-34 sm:w-28 flex-col items-center justify-center rounded-2xl border-2 font-display font-black transition-all touch-none ${
-                    input.steer > 0.2
-                      ? 'scale-95 border-sky-300 bg-sky-500/35 text-white shadow-[0_0_22px_rgba(56,189,248,0.75)]'
-                      : 'border-sky-400/45 bg-[#101a2e] text-sky-200'
-                  }`}
-                >
-                  <span className="text-3xl leading-none">▶</span>
-                  <span className="mt-1 text-[11px] uppercase tracking-wider">Right</span>
-                </button>
-              </div>
-            )}
-          </div>
+            </div>
 
-          <div className="flex flex-col gap-1.5 shrink-0">
-            <button
-              type="button"
-              aria-label="Low beam headlights"
-              aria-pressed={input.lowBeam}
-              onClick={() => commitInput({ lowBeam: !input.lowBeam })}
-              className={`flex h-10 w-12 flex-col items-center justify-center rounded-xl border text-[9px] font-black uppercase transition-colors active:scale-95 ${
-                input.lowBeam
-                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                  : 'border-white/20 bg-white/8 text-slate-300'
-              }`}
-            >
-              <Lightbulb className="h-3.5 w-3.5" />
-              <span>LOW</span>
-            </button>
-            <button
-              type="button"
-              aria-label="High beam headlights"
-              aria-pressed={input.highBeam}
-              onClick={() => commitInput({ highBeam: !input.highBeam })}
-              className={`flex h-10 w-12 flex-col items-center justify-center rounded-xl border text-[9px] font-black uppercase transition-colors active:scale-95 ${
-                input.highBeam
-                  ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                  : 'border-white/20 bg-white/8 text-slate-300'
-              }`}
-            >
-              <Lightbulb className="h-3.5 w-3.5" />
-              <span>HIGH</span>
-            </button>
-            <div className="grid grid-cols-1 gap-1 pt-0.5">
+            {/* Compact Quick Action Chips */}
+            <div className="flex flex-wrap items-center justify-center gap-1">
               <button
                 type="button"
-                aria-label="Left turn signal"
-                aria-pressed={input.leftSignal}
-                onClick={() =>
-                  commitInput({ leftSignal: !input.leftSignal, rightSignal: false })
-                }
-                className={`h-8 w-12 rounded-lg border text-[11px] font-black transition-colors active:scale-95 ${
-                  input.leftSignal
-                    ? 'border-amber-400 bg-amber-500/30 text-amber-200'
-                    : 'border-white/20 bg-white/8 text-slate-300'
+                aria-label="Toggle engine ignition"
+                onClick={() => onSendAction({ type: 'toggle_ignition', ts: Date.now() })}
+                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  telemetry?.engineState === 'running'
+                    ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-100'
+                    : 'border-amber-400/70 bg-amber-500/20 text-amber-100'
                 }`}
               >
-                ◀ SIG
+                <KeyRound className="h-3 w-3" />
+                <span>{telemetry?.engineState === 'running' ? 'ON' : 'ENG'}</span>
               </button>
+
               <button
                 type="button"
-                aria-label="Hazard lights"
-                aria-pressed={input.hazard}
-                onClick={() => commitInput({ hazard: !input.hazard })}
-                className={`h-8 w-12 rounded-lg border text-[10px] font-black transition-colors active:scale-95 ${
-                  input.hazard
-                    ? 'border-red-400 bg-red-500/30 text-red-200'
-                    : 'border-white/20 bg-white/8 text-slate-300'
-                }`}
+                aria-label="Cycle TV camera view"
+                onClick={() => {
+                  const nextCam = (input.driveCameraIdx + 1) % 3;
+                  commitInput({ driveCameraIdx: nextCam });
+                }}
+                className="flex h-7 items-center gap-1 rounded-lg border border-white/20 bg-[#0d1c30]/90 px-2 text-[9px] font-black uppercase text-slate-200 active:scale-95"
               >
-                HAZ
+                <Camera className="h-3 w-3 text-sky-300" />
+                <span>Cam {input.driveCameraIdx + 1}</span>
               </button>
+
               <button
                 type="button"
-                aria-label="Right turn signal"
-                aria-pressed={input.rightSignal}
-                onClick={() =>
-                  commitInput({ rightSignal: !input.rightSignal, leftSignal: false })
-                }
-                className={`h-8 w-12 rounded-lg border text-[11px] font-black transition-colors active:scale-95 ${
-                  input.rightSignal
-                    ? 'border-amber-400 bg-amber-500/30 text-amber-200'
-                    : 'border-white/20 bg-white/8 text-slate-300'
-                }`}
+                aria-label="Change city on TV"
+                onClick={() => setCityPickerOpen((prev) => !prev)}
+                className="flex h-7 items-center gap-1 rounded-lg border border-white/20 bg-[#0d1c30]/90 px-2 text-[9px] font-black uppercase text-slate-200 active:scale-95"
               >
-                SIG ▶
+                <MapPin className="h-3 w-3 text-amber-300" />
+                <span>City</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Return to TV Garage"
+                onClick={() => onSendAction({ type: 'return_garage', ts: Date.now() })}
+                className="flex h-7 items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/15 px-2 text-[9px] font-black uppercase text-sky-200 active:scale-95"
+              >
+                <Warehouse className="h-3 w-3" />
+                <span>Garage</span>
+              </button>
+
+              {telemetry?.isFlipped && (
+                <button
+                  type="button"
+                  aria-label="Unflip car"
+                  onClick={() => onSendAction({ type: 'unflip_vehicle', ts: Date.now() })}
+                  className="flex h-7 items-center gap-1 rounded-lg border border-amber-400 bg-amber-500/25 px-2 text-[9px] font-black uppercase text-amber-100 active:scale-95"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Flip</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-label="Disconnect TV controller"
+                onClick={onDisconnect}
+                className="flex h-7 items-center gap-1 rounded-lg border border-red-400/50 bg-red-500/20 px-2 text-[9px] font-black uppercase text-red-200 active:scale-95"
+              >
+                <LogOut className="h-3 w-3" />
               </button>
             </div>
           </div>
-        </section>
 
-        <section
-          aria-label="Gears, boost, brake, and accelerator pedals"
-          className="flex h-full max-h-[340px] flex-1 max-w-[440px] flex-col justify-between gap-2"
-        >
-          <div className="flex items-center justify-end gap-1.5">
-            <div className="flex items-center rounded-xl border border-white/20 bg-[#0d1628] p-1 gap-1">
+          {/* Lower Center Dock: Gears + P-Brake + Lights + Hazard + Horn */}
+          <div className="flex flex-col items-center gap-1.5 w-full max-w-[300px] pb-1">
+            <div className="flex items-center justify-center gap-1 rounded-xl border border-slate-500/40 bg-[#071222]/90 p-1 shadow-lg">
               {GEAR_OPTIONS.map((g) => {
                 const active = input.gear === g;
                 return (
@@ -1183,141 +1478,270 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
                         handbrake: g === 'P' ? true : false,
                       })
                     }
-                    className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg font-display text-sm font-black transition-colors active:scale-95 ${
+                    className={`flex h-8 w-8 items-center justify-center rounded-lg font-display text-xs font-black transition-colors active:scale-95 ${
                       active
                         ? g === 'R'
-                          ? 'bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.6)]'
-                          : 'bg-sky-500 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.6)]'
-                        : 'bg-white/6 text-slate-300 hover:bg-white/14'
+                          ? 'bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.65)]'
+                          : 'bg-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.65)]'
+                        : 'bg-white/8 text-slate-300'
                     }`}
                   >
                     {g}
                   </button>
                 );
               })}
+
+              {input.gear === 'M' && (
+                <div className="flex items-center gap-0.5 pl-1 border-l border-white/15">
+                  <button
+                    type="button"
+                    aria-label="Shift down"
+                    onClick={() =>
+                      commitInput({ manualGear: Math.max(1, input.manualGear - 1) })
+                    }
+                    className="flex h-7 w-6 items-center justify-center rounded bg-white/12 text-xs font-black"
+                  >
+                    -
+                  </button>
+                  <span className="w-4 text-center font-mono text-[11px] font-black text-cyan-300">
+                    {input.manualGear}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Shift up"
+                    onClick={() =>
+                      commitInput({ manualGear: Math.min(8, input.manualGear + 1) })
+                    }
+                    className="flex h-7 w-6 items-center justify-center rounded bg-white/12 text-xs font-black"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
             </div>
 
-            {input.gear === 'M' && (
-              <div className="flex items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 p-1">
-                <button
-                  type="button"
-                  aria-label="Shift down"
-                  onClick={() =>
-                    commitInput({ manualGear: Math.max(1, input.manualGear - 1) })
+            <div className="flex flex-wrap items-center justify-center gap-1">
+              <button
+                type="button"
+                aria-label="Handbrake"
+                aria-pressed={input.handbrake}
+                onClick={() => commitInput({ handbrake: !input.handbrake })}
+                className={`h-7 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  input.handbrake
+                    ? 'border-red-400 bg-red-500/35 text-red-100 shadow-[0_0_12px_rgba(248,113,113,0.55)]'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                P-BRAKE
+              </button>
+              <button
+                type="button"
+                aria-label="Low beam headlights"
+                aria-pressed={input.lowBeam}
+                onClick={() => commitInput({ lowBeam: !input.lowBeam })}
+                className={`flex h-7 items-center gap-0.5 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  input.lowBeam
+                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                <Lightbulb className="h-3 w-3" />
+                <span>LOW</span>
+              </button>
+              <button
+                type="button"
+                aria-label="High beam headlights"
+                aria-pressed={input.highBeam}
+                onClick={() => commitInput({ highBeam: !input.highBeam })}
+                className={`flex h-7 items-center gap-0.5 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  input.highBeam
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                <Lightbulb className="h-3 w-3" />
+                <span>HIGH</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Hazard lights"
+                aria-pressed={input.hazard}
+                onClick={() => commitInput({ hazard: !input.hazard })}
+                className={`h-7 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  input.hazard
+                    ? 'border-red-400 bg-red-500/35 text-red-100'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                HAZ
+              </button>
+              <button
+                type="button"
+                aria-label="Car horn"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
                   }
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 font-black text-white active:scale-95"
-                >
-                  -
-                </button>
-                <span className="w-5 text-center font-mono text-xs font-black text-sky-200">
-                  {input.manualGear}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Shift up"
-                  onClick={() =>
-                    commitInput({ manualGear: Math.min(8, input.manualGear + 1) })
-                  }
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 font-black text-white active:scale-95"
-                >
-                  +
-                </button>
-              </div>
-            )}
+                  hornPtrRef.current = e.pointerId;
+                  commitInput({ horn: true });
+                }}
+                onPointerUp={() => {
+                  hornPtrRef.current = null;
+                  commitInput({ horn: false });
+                }}
+                onPointerCancel={() => {
+                  hornPtrRef.current = null;
+                  commitInput({ horn: false });
+                }}
+                onLostPointerCapture={() => {
+                  hornPtrRef.current = null;
+                  commitInput({ horn: false });
+                }}
+                className={`flex h-7 items-center justify-center rounded-lg border px-2 text-[9px] font-black uppercase touch-none ${
+                  input.horn
+                    ? 'border-amber-300 bg-amber-500/35 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.7)]'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-200'
+                }`}
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* ================= RIGHT WING: L/R PADDLES, NITRO, BRAKE & WAISTED GAS ================= */}
+        <section
+          aria-label="Quick-switch paddles, nitro, brake, and accelerator pedals"
+          className="relative flex h-full w-[42%] max-w-[360px] shrink-0 flex-col justify-between gap-2 py-1 pr-1"
+        >
+          {/* Top Row: Angled Sculpted L / R QUICK-SWITCH Paddles */}
+          <div className="grid grid-cols-2 gap-2.5 h-[62px] sm:h-[70px] shrink-0">
+            <button
+              type="button"
+              aria-label={input.gear === 'M' ? 'Shift down' : 'Left turn signal quick switch'}
+              onClick={() => {
+                hapticTap(10);
+                if (input.gear === 'M') {
+                  commitInput({ manualGear: Math.max(1, input.manualGear - 1) });
+                } else {
+                  commitInput({ leftSignal: !input.leftSignal, rightSignal: false });
+                }
+              }}
+              className={`relative flex flex-col items-center justify-center bg-[linear-gradient(180deg,rgba(49,64,86,0.9)_0%,rgba(19,29,43,0.95)_100%)] text-white transition-transform active:scale-95 ${
+                input.leftSignal && input.gear !== 'M' ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.8)]' : ''
+              }`}
+              style={{
+                clipPath: 'polygon(22% 4%, 84% 4%, 98% 96%, 2% 96%)',
+                borderTop: input.leftSignal && input.gear !== 'M' ? '2px solid #fbbf24' : '1.5px solid rgba(148,163,184,0.6)',
+                boxShadow: 'inset 0 2px 12px rgba(255,255,255,0.16)',
+              }}
+            >
+              <span className="font-display text-lg sm:text-xl font-black leading-none">L</span>
+              <span className="mt-0.5 text-[8px] font-extrabold uppercase tracking-wider text-slate-300">
+                {input.gear === 'M' ? 'SHIFT -' : 'QUICK-SWITCH'}
+              </span>
+            </button>
 
             <button
               type="button"
-              aria-label="Handbrake"
-              aria-pressed={input.handbrake}
-              onClick={() => commitInput({ handbrake: !input.handbrake })}
-              className={`h-10 rounded-xl border px-3 text-[11px] font-black uppercase tracking-wider transition-colors active:scale-95 ${
-                input.handbrake
-                  ? 'border-red-400 bg-red-500/35 text-red-100 shadow-[0_0_14px_rgba(248,113,113,0.55)]'
-                  : 'border-white/20 bg-white/8 text-slate-200'
+              aria-label={input.gear === 'M' ? 'Shift up' : 'Right turn signal quick switch'}
+              onClick={() => {
+                hapticTap(10);
+                if (input.gear === 'M') {
+                  commitInput({ manualGear: Math.min(8, input.manualGear + 1) });
+                } else {
+                  commitInput({ rightSignal: !input.rightSignal, leftSignal: false });
+                }
+              }}
+              className={`relative flex flex-col items-center justify-center bg-[linear-gradient(180deg,rgba(49,64,86,0.9)_0%,rgba(19,29,43,0.95)_100%)] text-white transition-transform active:scale-95 ${
+                input.rightSignal && input.gear !== 'M' ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.8)]' : ''
               }`}
+              style={{
+                clipPath: 'polygon(6% 4%, 84% 4%, 98% 96%, 6% 96%)',
+                borderTop: input.rightSignal && input.gear !== 'M' ? '2px solid #fbbf24' : '1.5px solid rgba(148,163,184,0.6)',
+                boxShadow: 'inset 0 2px 12px rgba(255,255,255,0.16)',
+              }}
             >
-              P-BRAKE
+              <span className="font-display text-lg sm:text-xl font-black leading-none">R</span>
+              <span className="mt-0.5 text-[8px] font-extrabold uppercase tracking-wider text-slate-300">
+                {input.gear === 'M' ? 'SHIFT +' : 'QUICK-SWITCH'}
+              </span>
             </button>
           </div>
 
-          <div className="grid flex-1 grid-cols-[1.15fr_0.95fr] gap-2.5 sm:gap-3">
-            <div className="flex flex-col gap-2">
-              <div className="grid grid-cols-[minmax(0,1fr)_58px] sm:grid-cols-[minmax(0,1fr)_68px] gap-2">
-                <button
-                  type="button"
-                  aria-label="Nitro boost"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    try {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore
-                    }
-                    boostPtrRef.current = e.pointerId;
-                    commitInput({ boost: true });
-                  }}
-                  onPointerUp={() => {
-                    boostPtrRef.current = null;
-                    commitInput({ boost: false });
-                  }}
-                  onPointerCancel={() => {
-                    boostPtrRef.current = null;
-                    commitInput({ boost: false });
-                  }}
-                  onLostPointerCapture={() => {
-                    boostPtrRef.current = null;
-                    commitInput({ boost: false });
-                  }}
-                  className={`flex h-14 sm:h-16 min-w-0 items-center justify-center gap-1.5 rounded-2xl border-2 px-2 font-display text-[11px] sm:text-xs font-black uppercase leading-tight tracking-wider transition-all touch-none ${
-                    input.boost
-                      ? 'scale-95 border-sky-200 bg-[#0ea5e9]/65 text-white shadow-[0_0_24px_rgba(56,189,248,0.85)]'
-                      : 'border-sky-400/70 bg-[#0c2340] text-sky-100'
-                  }`}
+          {/* Bottom Sculpted Pedal Cluster: Nitro + Red Brake/Drift | Waisted Green Accel/Gas */}
+          <div className="relative grid flex-1 grid-cols-[1.06fr_0.94fr] gap-2 min-h-0">
+            {/* LEFT SUB-COLUMN: Blue Trapezoid NITRO/BOOST + Red Glowing BRAKE/DRIFT */}
+            <div className="flex flex-col gap-2 min-h-0">
+              {/* NITRO / BOOST Sculpted Blue Trapezoid */}
+              <button
+                type="button"
+                aria-label="Nitro boost"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                  boostPtrRef.current = e.pointerId;
+                  commitInput({ boost: true });
+                }}
+                onPointerUp={() => {
+                  boostPtrRef.current = null;
+                  commitInput({ boost: false });
+                }}
+                onPointerCancel={() => {
+                  boostPtrRef.current = null;
+                  commitInput({ boost: false });
+                }}
+                onLostPointerCapture={() => {
+                  boostPtrRef.current = null;
+                  commitInput({ boost: false });
+                }}
+                className={`relative h-[62px] sm:h-[68px] w-full shrink-0 touch-none transition-transform ${
+                  input.boost ? 'scale-[0.96]' : ''
+                }`}
+              >
+                <svg
+                  viewBox="0 0 180 74"
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 h-full w-full"
                 >
-                  <Flame className="h-4 w-4 shrink-0 text-sky-300" />
-                  <span className="flex flex-col items-center leading-tight">
-                    <span>NITRO /</span>
-                    <span>BOOST</span>
+                  <defs>
+                    <linearGradient id="nitroFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={input.boost ? '#0ea5e9' : '#1d4f80'} />
+                      <stop offset="100%" stopColor={input.boost ? '#0369a1' : '#0b223d'} />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    d="M 28 5 Q 32 3 38 3 L 142 3 Q 148 3 152 5 L 174 56 Q 177 69 162 69 L 18 69 Q 3 69 6 56 Z"
+                    fill="url(#nitroFill)"
+                    stroke={input.boost ? '#bae6fd' : '#60a5fa'}
+                    strokeWidth={input.boost ? '3.5' : '2.6'}
+                  />
+                  <path
+                    d="M 35 11 L 145 11 L 164 57 Q 166 62 159 62 L 21 62 Q 14 62 16 57 Z"
+                    fill="none"
+                    stroke="rgba(186,230,253,0.35)"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+                <span className="relative z-10 flex h-full w-full flex-col items-center justify-center font-display text-xs sm:text-sm font-black uppercase leading-tight tracking-wider text-sky-50">
+                  <span className="flex items-center gap-1">
+                    <Flame className="h-3.5 w-3.5 text-sky-300" />
+                    NITRO /
                   </span>
-                </button>
+                  <span>BOOST</span>
+                </span>
+              </button>
 
-                <button
-                  type="button"
-                  aria-label="Car horn"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    try {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore
-                    }
-                    hornPtrRef.current = e.pointerId;
-                    commitInput({ horn: true });
-                  }}
-                  onPointerUp={() => {
-                    hornPtrRef.current = null;
-                    commitInput({ horn: false });
-                  }}
-                  onPointerCancel={() => {
-                    hornPtrRef.current = null;
-                    commitInput({ horn: false });
-                  }}
-                  onLostPointerCapture={() => {
-                    hornPtrRef.current = null;
-                    commitInput({ horn: false });
-                  }}
-                  className={`flex h-14 sm:h-16 items-center justify-center rounded-2xl border-2 font-display text-xs font-black uppercase transition-all touch-none ${
-                    input.horn
-                      ? 'scale-95 border-amber-300 bg-amber-500/35 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.75)]'
-                      : 'border-white/25 bg-[#121c2e] text-slate-200'
-                  }`}
-                >
-                  <Volume2 className="h-5 w-5" />
-                </button>
-              </div>
-
+              {/* BRAKE / DRIFT Sculpted Red Angled Pedal */}
               <button
                 type="button"
                 aria-label="Brake and drift pedal"
@@ -1350,21 +1774,53 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
                   brakePtrRef.current = null;
                   commitInput({ brake: false, brakePressure: 0 });
                 }}
-                className={`relative flex flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border-2 font-display transition-all touch-none ${
-                  input.brake
-                    ? 'scale-[0.97] border-red-300 bg-[#dc2626] text-white shadow-[0_0_28px_rgba(239,68,68,0.85)]'
-                    : 'border-red-500/85 bg-[#450e14] text-red-50'
+                className={`relative flex-1 min-h-0 w-full touch-none transition-transform ${
+                  input.brake ? 'scale-[0.96]' : ''
                 }`}
               >
-                <span className="text-lg sm:text-xl font-black tracking-wider uppercase leading-tight">
-                  BRAKE /
-                </span>
-                <span className="text-lg sm:text-xl font-black tracking-wider uppercase leading-tight">
-                  DRIFT
+                <svg
+                  viewBox="0 0 185 155"
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                >
+                  <defs>
+                    <linearGradient id="brakeFill" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor={input.brake ? '#ef4444' : '#991b1b'} />
+                      <stop offset="55%" stopColor={input.brake ? '#dc2626' : '#631317'} />
+                      <stop offset="100%" stopColor={input.brake ? '#991b1b' : '#3a0a0d'} />
+                    </linearGradient>
+                    <pattern id="brakeDots" width="8" height="8" patternUnits="userSpaceOnUse">
+                      <circle cx="4" cy="4" r="1" fill="rgba(254,202,202,0.22)" />
+                    </pattern>
+                  </defs>
+                  {/* Angled Red Trapezoid Silhouette */}
+                  <path
+                    d="M 42 7 Q 48 4 56 4 L 146 6 Q 158 6 164 20 L 179 66 Q 182 78 176 92 L 156 142 Q 151 151 139 151 L 22 151 Q 6 151 8 134 L 28 24 Q 31 11 42 7 Z"
+                    fill="url(#brakeFill)"
+                    stroke={input.brake ? '#fecaca' : '#f87171'}
+                    strokeWidth={input.brake ? '4' : '3'}
+                  />
+                  {/* Micro Dot-Grid Grip Texture */}
+                  <path
+                    d="M 46 16 L 146 17 L 166 73 L 146 140 L 24 140 Z"
+                    fill="url(#brakeDots)"
+                  />
+                  {/* Inner Beveled Rim */}
+                  <path
+                    d="M 48 14 L 146 16 Q 152 16 156 26 L 169 68 Q 171 78 166 89 L 148 136 Q 145 142 136 142 L 26 142 Q 16 142 18 130 L 36 28 Q 39 16 48 14 Z"
+                    fill="none"
+                    stroke="rgba(254,202,202,0.42)"
+                    strokeWidth="1.4"
+                  />
+                </svg>
+                <span className="relative z-10 flex h-full w-full flex-col items-center justify-center font-display text-lg sm:text-xl font-black uppercase leading-tight tracking-wider text-red-50 drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]">
+                  <span>BRAKE /</span>
+                  <span>DRIFT</span>
                 </span>
               </button>
             </div>
 
+            {/* RIGHT SUB-COLUMN: Signature Curved Waisted Glowing Green ACCEL / GAS Pedal */}
             <button
               type="button"
               aria-label="Accelerator gas pedal"
@@ -1397,28 +1853,78 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
                 gasPtrRef.current = null;
                 commitInput({ throttle: 0 });
               }}
-              className={`relative flex h-full flex-col items-center justify-center overflow-hidden rounded-2xl border-2 font-display transition-all touch-none ${
-                input.throttle > 0.05
-                  ? 'scale-[0.98] border-emerald-200 bg-[#05523a] text-white shadow-[0_0_30px_rgba(16,185,129,0.85)]'
-                  : 'border-emerald-400/80 bg-[#082e23] text-emerald-50'
+              className={`relative h-full min-h-0 w-full touch-none transition-transform ${
+                input.throttle > 0.05 ? 'scale-[0.97]' : ''
               }`}
             >
-              {input.throttle > 0.02 && (
-                <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-emerald-500/40"
-                  style={{ height: `${Math.round(input.throttle * 100)}%` }}
+              <svg
+                viewBox="0 0 155 235"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                <defs>
+                  <linearGradient id="gasFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={input.throttle > 0.05 ? '#34d399' : '#158059'} />
+                    <stop offset="52%" stopColor={input.throttle > 0.05 ? '#059669' : '#0b4a34'} />
+                    <stop offset="100%" stopColor={input.throttle > 0.05 ? '#047857' : '#062b1f'} />
+                  </linearGradient>
+                  <pattern id="gasDots" width="7" height="7" patternUnits="userSpaceOnUse">
+                    <circle cx="3.5" cy="3.5" r="1" fill="rgba(167,243,208,0.22)" />
+                  </pattern>
+                  <clipPath id="gasClip">
+                    <path d="M 18 6 L 136 6 Q 150 6 150 22 L 150 212 Q 150 229 132 229 L 28 229 Q 12 229 15 210 L 34 114 Q 37 96 28 76 L 6 28 Q -1 6 18 6 Z" />
+                  </clipPath>
+                </defs>
+
+                {/* Base Waisted Pedal Body */}
+                <path
+                  d="M 18 6 L 136 6 Q 150 6 150 22 L 150 212 Q 150 229 132 229 L 28 229 Q 12 229 15 210 L 34 114 Q 37 96 28 76 L 6 28 Q -1 6 18 6 Z"
+                  fill="url(#gasFill)"
+                  stroke={input.throttle > 0.05 ? '#a7f3d0' : '#4ade80'}
+                  strokeWidth={input.throttle > 0.05 ? '4' : '3'}
                 />
-              )}
-              <span className="relative z-10 text-lg sm:text-xl font-black tracking-wider uppercase leading-tight">
-                ACCEL /
-              </span>
-              <span className="relative z-10 text-lg sm:text-xl font-black tracking-wider uppercase leading-tight">
-                GAS
+
+                {/* Clipped Live Throttle Level Fill + Top Dot Grip + Bottom Chevron Tread */}
+                <g clipPath="url(#gasClip)">
+                  {input.throttle > 0.02 && (
+                    <rect
+                      x="0"
+                      y={235 - Math.round(input.throttle * 235)}
+                      width="155"
+                      height={Math.round(input.throttle * 235)}
+                      fill="rgba(52,211,153,0.42)"
+                    />
+                  )}
+                  <rect x="0" y="0" width="155" height="92" fill="url(#gasDots)" />
+                  {/* Diagonal Chevron Tread Grooves (matching Image 2) */}
+                  {[0, 1, 2, 3].map((row) => {
+                    const yy = 160 + row * 15;
+                    return (
+                      <g key={`chev-${row}`} stroke="rgba(167,243,208,0.28)" strokeWidth="4.2" strokeLinecap="round">
+                        <line x1="20" y1={yy + 6} x2="72" y2={yy} />
+                        <line x1="84" y1={yy} x2="140" y2={yy + 6} />
+                      </g>
+                    );
+                  })}
+                </g>
+
+                {/* Inner Bevel Outline */}
+                <path
+                  d="M 22 14 L 134 14 Q 142 14 142 24 L 142 210 Q 142 220 130 220 L 32 220 Q 22 220 24 206 L 42 114 Q 46 95 36 74 L 16 30 Q 11 14 22 14 Z"
+                  fill="none"
+                  stroke="rgba(167,243,208,0.42)"
+                  strokeWidth="1.4"
+                />
+              </svg>
+
+              <span className="relative z-10 flex h-full w-full flex-col items-center justify-center pl-2 pb-4 font-display text-lg sm:text-xl font-black uppercase leading-tight tracking-wider text-emerald-50 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+                <span>ACCEL /</span>
+                <span>GAS</span>
               </span>
             </button>
           </div>
         </section>
-      </main>
+      </div>
     </div>
   );
 };
