@@ -279,6 +279,7 @@ interface LoadingScreenProps {
   spawnReady?: boolean;
   onEnter: () => void;
   onUserTap?: () => void;
+  onOpenTvMode?: () => void;
 }
 
 const LOADING_BG_URL = '/assets/aistudio/IMG_6001_062a0fc4.jpeg';
@@ -293,6 +294,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   spawnReady = false,
   onEnter,
   onUserTap,
+  onOpenTvMode,
 }) => {
   const artwork = useRef<TireArtwork | null>(null);
   if (!artwork.current) {
@@ -301,6 +303,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
   const [displayProgress, setDisplayProgress] = useState(1);
   const [fadingOut, setFadingOut] = useState(false);
+  const [showTvEscape, setShowTvEscape] = useState(false);
   const enteredRef = useRef(false);
   const targetRef = useRef(1);
   const loadedRef = useRef(false);
@@ -384,6 +387,17 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     return () => window.clearTimeout(watchdog);
   }, [isReadyToReveal, onEnter]);
 
+  // If a slow TV browser stalls during loading, surface a one-click escape to zero-3D TV QR pairing mode
+  useEffect(() => {
+    if (!onOpenTvMode || isReadyToReveal || mode !== 'boot') return;
+    const timer = window.setTimeout(() => {
+      if (!enteredRef.current) {
+        setShowTvEscape(true);
+      }
+    }, 5500);
+    return () => window.clearTimeout(timer);
+  }, [onOpenTvMode, isReadyToReveal, mode]);
+
   const handlePointerDown = () => {
     onUserTap?.();
     if (isReadyToReveal && !enteredRef.current) {
@@ -457,6 +471,21 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         <span className="mt-1.5 font-display text-xs sm:text-sm font-bold tabular-nums tracking-[0.2em] text-slate-100">
           {displayProgress}%
         </span>
+
+        {showTvEscape && onOpenTvMode && (
+          <button
+            type="button"
+            data-testid="loading-open-tv-mode"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenTvMode();
+            }}
+            className="pointer-events-auto mt-3 rounded-lg border border-sky-400/60 bg-sky-600/90 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white shadow-lg hover:bg-sky-500"
+          >
+            Open TV QR Code Mode
+          </button>
+        )}
       </div>
     </div>
   );

@@ -4828,7 +4828,7 @@ export class OpenWorldEngine {
   }
 
   private async compileSceneSafe(): Promise<void> {
-    if (this.isSoftwareGl) return;
+    if (this.isSoftwareGl || this.isSmartTv) return;
     try {
       await Promise.race([
         this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),

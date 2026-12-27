@@ -1127,6 +1127,9 @@ function GameApp() {
     pendingTvProfileRef.current = null;
     setSyncedTvProfile(null);
     onlineMultiplayer.setTvPairedPlayerIdentity(null);
+    setErrorMessage(null);
+    setInGarageLobby(true);
+    setTvEngineReadyToBoot(false);
     setLoadingDismissed(true);
     setTvPairingCode(generateTvPairingCode());
     setDeviceRole('tv_host');
@@ -1304,13 +1307,17 @@ function GameApp() {
         </ErrorBoundary>
       )}
 
-      {!loadingDismissed && !errorMessage && (
-        <LoadingScreen
-          stats={stats}
-          onEnter={handleEnterWorld}
-          onUserTap={handleLoadingTap}
-        />
-      )}
+      {!loadingDismissed &&
+        !errorMessage &&
+        tvEngineReadyToBoot &&
+        deviceRole !== 'tv_host' && (
+          <LoadingScreen
+            stats={stats}
+            onEnter={handleEnterWorld}
+            onUserTap={handleLoadingTap}
+            onOpenTvMode={handleEnterTvHostMode}
+          />
+        )}
 
       <AuthLoadingOverlay
         visible={Boolean(authTransition) && !errorMessage}
@@ -1380,6 +1387,18 @@ function GameApp() {
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
+                data-testid="error-switch-tv-mode"
+                onClick={() => {
+                  handleEnterTvHostMode();
+                }}
+                className="rounded-lg bg-sky-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-500"
+              >
+                {deviceRole === 'tv_host'
+                  ? 'Show Pairing Code'
+                  : 'TV Mode (QR Code)'}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   if (typeof window !== 'undefined') {
                     const url = new URL(window.location.href);
@@ -1388,25 +1407,11 @@ function GameApp() {
                     window.location.replace(url.toString());
                   }
                 }}
-                className="rounded-lg bg-sky-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-500"
+                className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-sky-200 hover:bg-sky-500/30"
               >
                 {deviceRole === 'tv_host' || tvIntent.isTvDevice
                   ? 'Retry Ultra-Light TV'
                   : 'Retry Low Memory'}
-              </button>
-              <button
-                type="button"
-                data-testid="error-switch-tv-mode"
-                onClick={() => {
-                  setErrorMessage(null);
-                  setTvEngineReadyToBoot(false);
-                  setDeviceRole('tv_host');
-                }}
-                className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-sky-200 hover:bg-sky-500/30"
-              >
-                {deviceRole === 'tv_host'
-                  ? 'Show Pairing Code'
-                  : 'TV Mode (QR Code)'}
               </button>
               <button
                 type="button"

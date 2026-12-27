@@ -51,11 +51,11 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
   return (
     <div
       data-testid="tv-pairing-screen"
-      className="fixed inset-0 z-30 flex items-center justify-center bg-[#060a12]/90 p-3 sm:p-6 text-white select-none"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#060a12]/90 p-3 sm:p-6 text-white select-none"
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 30,
+        zIndex: 40,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
