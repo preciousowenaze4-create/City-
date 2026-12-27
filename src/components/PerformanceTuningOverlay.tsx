@@ -46,7 +46,7 @@ type TuningSubTab = 'engine' | 'other';
 
 function CashBillDarkIcon({ className = 'h-4 w-5' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 28 18" fill="none" className={className} aria-hidden="true">
+    <svg width="20" height="14" viewBox="0 0 28 18" fill="none" className={className} aria-hidden="true">
       <rect
         x="1.5"
         y="3"
@@ -75,7 +75,7 @@ function CashBillDarkIcon({ className = 'h-4 w-5' }: { className?: string }) {
 
 function GoldCoinDarkIcon({ className = 'h-4 w-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
       <circle cx="11" cy="11" r="9" fill="#3b2d0a" stroke="#facc15" strokeWidth="2" />
       <circle cx="11" cy="11" r="4.8" stroke="#fde047" strokeWidth="1.4" />
     </svg>

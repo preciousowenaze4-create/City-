@@ -83,7 +83,7 @@ interface GarageLobbyHudProps {
 
 function CashBillIcon({ className = 'h-3.5 w-5' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 28 18" fill="none" className={className} aria-hidden="true">
+    <svg width="20" height="14" viewBox="0 0 28 18" fill="none" className={className} aria-hidden="true">
       <rect
         x="1.5"
         y="3.5"
@@ -112,7 +112,7 @@ function CashBillIcon({ className = 'h-3.5 w-5' }: { className?: string }) {
 
 function GoldCoinIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
       <circle cx="11" cy="11" r="9.2" fill="#facc15" stroke="#fde047" strokeWidth="1.6" />
       <circle cx="11" cy="11" r="6" fill="#eab308" stroke="#fef08a" strokeWidth="1.1" />
       <path d="M8.2 7.5L13.5 7.5" stroke="#fef9c3" strokeWidth="1.1" strokeLinecap="round" />
@@ -122,7 +122,7 @@ function GoldCoinIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
 
 function HexRankBadge({ className = 'h-7 w-7' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 40 40" fill="none" className={`${className} drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]`} aria-hidden="true">
+    <svg width="28" height="28" viewBox="0 0 40 40" fill="none" className={`${className} drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]`} aria-hidden="true">
       <polygon
         points="20,2 36,11 36,29 20,38 4,29 4,11"
         fill="#1e293b"
@@ -149,6 +149,8 @@ function HexRankBadge({ className = 'h-7 w-7' }: { className?: string }) {
 function CheckeredFlagIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
   return (
     <svg
+      width="40"
+      height="40"
       viewBox="0 0 48 48"
       fill="none"
       className={`${className} drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]`}
@@ -174,6 +176,8 @@ function CheckeredFlagIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { classNam
 function GarageBayIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
   return (
     <svg
+      width="40"
+      height="40"
       viewBox="0 0 48 48"
       fill="none"
       className={`${className} drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]`}
@@ -195,6 +199,8 @@ function GarageBayIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: 
 function DriverHelmetIcon({ className = 'h-9 w-9 sm:h-11 sm:w-11' }: { className?: string }) {
   return (
     <svg
+      width="40"
+      height="40"
       viewBox="0 0 48 48"
       fill="none"
       className={`${className} drop-shadow-[0_2px_4px_rgba(0,0,0,0.92)]`}
@@ -887,6 +893,8 @@ export const GarageLobbyHud: React.FC<GarageLobbyHudProps> = ({
               className="flex items-center gap-1.5 text-white transition-opacity hover:opacity-85 disabled:opacity-50"
             >
               <svg
+                width="18"
+                height="18"
                 viewBox="0 0 26 24"
                 className="h-4 w-4 tall-sm:h-5 tall-sm:w-5"
                 fill="none"

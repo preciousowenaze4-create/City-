@@ -5,6 +5,7 @@ import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 
 import { VitePWA } from 'vite-plugin-pwa';
+import { transformCssForLegacySmartTv } from './src/lib/legacyTvCss';
 
 function cleanEnvValue(raw: string | undefined): string {
   if (typeof raw !== 'string') return '';
@@ -102,6 +103,21 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'legacy-smart-tv-css',
+        apply: 'build',
+        generateBundle(_options, bundle) {
+          for (const item of Object.values(bundle)) {
+            if (
+              item.type === 'asset' &&
+              item.fileName.endsWith('.css') &&
+              typeof item.source === 'string'
+            ) {
+              item.source = transformCssForLegacySmartTv(item.source);
+            }
+          }
+        },
+      },
       VitePWA({
         registerType: 'prompt',
         devOptions: {

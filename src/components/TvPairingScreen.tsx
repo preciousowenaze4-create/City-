@@ -184,6 +184,8 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
           <div className="flex flex-col items-center justify-center rounded-2xl border border-white/15 bg-white/5 p-4 sm:p-6">
             <div className="rounded-2xl bg-white p-3 shadow-xl">
               <svg
+                width="192"
+                height="192"
                 viewBox={`-2 -2 ${qrMatrix.size + 4} ${qrMatrix.size + 4}`}
                 className="h-36 w-36 sm:h-48 sm:w-48"
                 shapeRendering="crispEdges"
