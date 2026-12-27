@@ -8,6 +8,9 @@ export const TV_PAIRING_CODE_LEN = 6;
 
 export type DeviceSessionRole = 'standalone' | 'tv_host' | 'phone_controller';
 export type TvSteerStyle = 'arc' | 'arrows';
+export type TvScreenMode = 'menu' | 'view3d' | 'driving';
+export type TvConsoleTab = 'home' | 'cars' | 'world' | 'friends' | 'drive';
+export type TvMenuNavCommand = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'l1' | 'r1';
 
 export interface TvControllerInputPacket {
   seq: number;
@@ -78,6 +81,12 @@ export type TvControllerAction =
   | { type: 'cycle_garage_camera'; ts: number }
   | { type: 'reset_garage_camera'; ts: number }
   | { type: 'set_garage_time'; mode: 'day' | 'golden' | 'sunset' | 'night'; ts: number }
+  | { type: 'menu_nav'; cmd: TvMenuNavCommand; ts: number }
+  | { type: 'menu_set_tab'; tab: TvConsoleTab; ts: number }
+  | { type: 'tv_request_text_submit'; field: 'friend_id'; value: string; ts: number }
+  | { type: 'tv_view_3d'; ts: number }
+  | { type: 'tv_start_drive'; ts: number }
+  | { type: 'tv_return_console_home'; ts: number }
   | { type: 'ping'; clientSentMs: number }
   | { type: 'pong'; clientSentMs: number; serverRxMs: number }
   | { type: 'disconnect'; reason?: string };
@@ -101,6 +110,10 @@ export interface TvTelemetryPacket {
   onlineRoomCount?: number;
   onlineRoomLabel?: string;
   launchError?: string;
+  tvScreenMode?: TvScreenMode;
+  tvMenuTab?: TvConsoleTab;
+  tvMenuPrompt?: 'friend_id';
+  tvNotice?: string;
 }
 
 export interface TvSignalPayload {
@@ -387,6 +400,23 @@ export function sanitizeTvTelemetryPacket(raw: unknown): TvTelemetryPacket | nul
     launchError:
       typeof o.launchError === 'string' && o.launchError.trim()
         ? o.launchError.trim().slice(0, 140)
+        : undefined,
+    tvScreenMode:
+      o.tvScreenMode === 'menu' || o.tvScreenMode === 'view3d' || o.tvScreenMode === 'driving'
+        ? o.tvScreenMode
+        : undefined,
+    tvMenuTab:
+      o.tvMenuTab === 'home' ||
+      o.tvMenuTab === 'cars' ||
+      o.tvMenuTab === 'world' ||
+      o.tvMenuTab === 'friends' ||
+      o.tvMenuTab === 'drive'
+        ? o.tvMenuTab
+        : undefined,
+    tvMenuPrompt: o.tvMenuPrompt === 'friend_id' ? 'friend_id' : undefined,
+    tvNotice:
+      typeof o.tvNotice === 'string' && o.tvNotice.trim()
+        ? o.tvNotice.trim().slice(0, 120)
         : undefined,
   };
 }

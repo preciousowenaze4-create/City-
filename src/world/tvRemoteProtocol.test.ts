@@ -172,6 +172,10 @@ test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp fields and prese
     inOnlineRoom: true,
     onlineRoomCount: 6,
     onlineRoomLabel: 'Midtown NYC · GLOBAL',
+    tvScreenMode: 'menu',
+    tvMenuTab: 'friends',
+    tvMenuPrompt: 'friend_id',
+    tvNotice: '  Added friend!  ',
   });
   assert.ok(tel);
   assert.equal(tel.speedKmh, 500);
@@ -182,6 +186,20 @@ test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp fields and prese
   assert.equal(tel.inOnlineRoom, true);
   assert.equal(tel.onlineRoomCount, 6);
   assert.equal(tel.onlineRoomLabel, 'Midtown NYC · GLOBAL');
+  assert.equal(tel.tvScreenMode, 'menu');
+  assert.equal(tel.tvMenuTab, 'friends');
+  assert.equal(tel.tvMenuPrompt, 'friend_id');
+  assert.equal(tel.tvNotice, 'Added friend!');
+
+  const badMenuTel = sanitizeTvTelemetryPacket({
+    tvScreenMode: 'bogus',
+    tvMenuTab: 'settings',
+    tvMenuPrompt: 'password',
+  });
+  assert.ok(badMenuTel);
+  assert.equal(badMenuTel.tvScreenMode, undefined);
+  assert.equal(badMenuTel.tvMenuTab, undefined);
+  assert.equal(badMenuTel.tvMenuPrompt, undefined);
 });
 
 test('sanitizeTvProfileSyncPayload validates identity, provider, balances, and owned cars', () => {

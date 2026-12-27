@@ -1,43 +1,46 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Car,
-  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
+  ChevronUp,
+  Circle,
+  Eye,
   Flame,
+  Gamepad2,
   Globe,
+  Home,
   KeyRound,
   Lightbulb,
-  Lock,
   LogOut,
   MapPin,
   Maximize2,
   Play,
   RotateCcw,
-  Search,
+  Send,
   SlidersHorizontal,
+  Square,
   Sun,
-  UserPlus,
+  Triangle,
   Users,
   Volume2,
   Warehouse,
   Wifi,
+  X,
 } from 'lucide-react';
 import { isPortraitViewport, requestFullscreenAndLockLandscape } from '../lib/pwaEnvironment';
-import {
-  ONLINE_SERVERS,
-  onlineMultiplayer,
-  type OnlineSnapshot,
-} from '../world/onlineMultiplayer';
 import {
   computeSteerFromArcPointer,
   createDefaultTvControllerInput,
   TV_CITY_SHORTCUTS,
+  type TvConsoleTab,
   type TvControllerAction,
   type TvControllerInputPacket,
+  type TvMenuNavCommand,
   type TvProfileSyncPayload,
+  type TvScreenMode,
   type TvSteerStyle,
   type TvTelemetryPacket,
 } from '../world/tvRemoteProtocol';
@@ -61,6 +64,14 @@ const TIME_MODES: ReadonlyArray<{ id: 'day' | 'golden' | 'sunset' | 'night'; lab
   { id: 'night', label: 'Night' },
 ];
 
+const CONSOLE_TAB_STRIP: ReadonlyArray<{ id: TvConsoleTab; label: string }> = [
+  { id: 'home', label: 'GARAGE' },
+  { id: 'cars', label: 'CARS' },
+  { id: 'world', label: 'WORLD' },
+  { id: 'friends', label: 'FRIENDS' },
+  { id: 'drive', label: 'DRIVE' },
+];
+
 export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   remoteState,
   telemetry,
@@ -79,25 +90,14 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
   const [portraitWarn, setPortraitWarn] = useState<boolean>(() => isPortraitViewport());
 
-  // Garage Console Remote state
+  // Dynamic TV console / showroom pad state
   const [selectedCarId, setSelectedCarId] = useState<string>(
     () => syncedProfile?.selectedCarId || syncedProfile?.ownedCars[0]?.carId || '',
   );
   const [garageTimeMode, setGarageTimeMode] = useState<'day' | 'golden' | 'sunset' | 'night'>('day');
-  const [driveMode, setDriveMode] = useState<'solo' | 'online'>('solo');
-  const [selectedCityId, setSelectedCityId] = useState<string>('nyc');
-  const [selectedCountry, setSelectedCountry] = useState<string>(() =>
-    onlineMultiplayer.getSnapshot().myCountry || 'GLOBAL',
-  );
-  const [friendsOnly, setFriendsOnly] = useState(false);
-  const [friendQuery, setFriendQuery] = useState('');
-  const [friendBusy, setFriendBusy] = useState(false);
-  const [friendNotice, setFriendNotice] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState(false);
-  const [launchingCity, setLaunchingCity] = useState<string | null>(null);
-  const [onlineSnap, setOnlineSnap] = useState<OnlineSnapshot>(() =>
-    onlineMultiplayer.getSnapshot(),
-  );
+  const [friendIdDraft, setFriendIdDraft] = useState('');
+  const [lastNavPulse, setLastNavPulse] = useState<string | null>(null);
+  const swipeOriginRef = useRef<{ x: number; y: number; fired: boolean } | null>(null);
 
   const arcTrackRef = useRef<HTMLDivElement | null>(null);
   const steerPtrRef = useRef<number | null>(null);
@@ -117,23 +117,16 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   }, []);
 
   useEffect(() => {
-    const unsub = onlineMultiplayer.subscribe(setOnlineSnap);
-    return () => unsub();
-  }, []);
-
-  useEffect(() => {
     if (syncedProfile?.selectedCarId) {
       setSelectedCarId(syncedProfile.selectedCarId);
     }
   }, [syncedProfile?.selectedCarId]);
 
-  useEffect(() => {
-    if (telemetry && (!telemetry.inGarage || telemetry.launchError)) {
-      setLaunchingCity(null);
-    }
-  }, [telemetry]);
-
-  const isGarageMode = telemetry ? telemetry.inGarage : true;
+  const tvScreenMode: TvScreenMode =
+    telemetry?.tvScreenMode ?? (telemetry && !telemetry.inGarage ? 'driving' : 'menu');
+  const isDrivingMode = tvScreenMode === 'driving';
+  const activeConsoleTab: TvConsoleTab = telemetry?.tvMenuTab ?? 'home';
+  const promptFriendId = telemetry?.tvMenuPrompt === 'friend_id';
 
   const commitInput = useCallback(
     (patch: Partial<TvControllerInputPacket>) => {
@@ -153,7 +146,7 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
 
   // Heartbeat loop while driving inputs are held so TV stays silky smooth
   useEffect(() => {
-    if (isGarageMode) return;
+    if (!isDrivingMode) return;
     const id = window.setInterval(() => {
       const cur = inputRef.current;
       if (
@@ -168,11 +161,73 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
       }
     }, 33);
     return () => window.clearInterval(id);
-  }, [onSendInput, isGarageMode]);
+  }, [onSendInput, isDrivingMode]);
 
   const triggerLandscapeLock = useCallback(() => {
     void requestFullscreenAndLockLandscape();
   }, []);
+
+  const hapticTap = useCallback((ms = 12) => {
+    try {
+      navigator.vibrate?.(ms);
+    } catch {
+      // Ignore unsupported devices
+    }
+  }, []);
+
+  const sendMenuNav = useCallback(
+    (cmd: TvMenuNavCommand) => {
+      hapticTap(cmd === 'confirm' ? 18 : 12);
+      setLastNavPulse(cmd);
+      onSendAction({ type: 'menu_nav', cmd, ts: Date.now() });
+      window.setTimeout(() => {
+        setLastNavPulse((prev) => (prev === cmd ? null : prev));
+      }, 180);
+    },
+    [hapticTap, onSendAction],
+  );
+
+  const handleSwipeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    swipeOriginRef.current = { x: e.clientX, y: e.clientY, fired: false };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+  };
+
+  const handleSwipeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = swipeOriginRef.current;
+    if (!start || start.fired) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const threshold = 34;
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+    start.fired = true;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      sendMenuNav(dx > 0 ? 'right' : 'left');
+    } else {
+      sendMenuNav(dy > 0 ? 'down' : 'up');
+    }
+  };
+
+  const handleSwipeEnd = () => {
+    swipeOriginRef.current = null;
+  };
+
+  const handleSubmitFriendId = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = friendIdDraft.trim();
+    if (!clean) return;
+    hapticTap(18);
+    onSendAction({
+      type: 'tv_request_text_submit',
+      field: 'friend_id',
+      value: clean,
+      ts: Date.now(),
+    });
+    setFriendIdDraft('');
+  };
 
   const computeVerticalPressure = (clientY: number, el: HTMLElement): number => {
     const rect = el.getBoundingClientRect();
@@ -206,6 +261,7 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
     const wrapped = (idx + ownedCars.length) % ownedCars.length;
     const chosen = ownedCars[wrapped];
     if (!chosen) return;
+    hapticTap(14);
     setSelectedCarId(chosen.carId);
     onSendAction({
       type: 'select_garage_car',
@@ -214,118 +270,43 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
     });
   };
 
-  const selectedCityObj =
-    TV_CITY_SHORTCUTS.find((c) => c.id === selectedCityId) ?? TV_CITY_SHORTCUTS[0];
-
-  const friendsList = useMemo(() => {
-    void onlineSnap.onlinePlayers;
-    void onlineSnap.savedFriends;
-    return onlineMultiplayer.getFriendStatuses().sort((a, b) => {
-      if (a.online !== b.online) return a.online ? -1 : 1;
-      return b.addedAt - a.addedAt;
-    });
-  }, [onlineSnap.onlinePlayers, onlineSnap.savedFriends]);
-
-  const handleFindFriend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = friendQuery.trim();
-    if (!q || friendBusy) return;
-    setFriendBusy(true);
-    setFriendNotice(null);
-    try {
-      const res = await onlineMultiplayer.lookupAndAddFriendById(q);
-      setFriendNotice(res.message);
-      if (res.ok) setFriendQuery('');
-    } finally {
-      setFriendBusy(false);
-    }
-  };
-
-  const handleCopyMyId = () => {
-    const pid = syncedProfile?.playerId || onlineSnap.myPlayerId;
-    if (!pid) return;
-    void navigator.clipboard?.writeText(pid).catch(() => {});
-    setCopiedId(true);
-    window.setTimeout(() => setCopiedId(false), 1800);
-  };
-
-  const handleLaunchFromGarage = (followFriendId?: string, overrideCityId?: string, overrideCountry?: string) => {
-    const cityId = overrideCityId || selectedCityObj.id;
-    const cityObj = TV_CITY_SHORTCUTS.find((c) => c.id === cityId) ?? selectedCityObj;
-    setLaunchingCity(cityObj.label);
-    if (driveMode === 'online' || followFriendId) {
-      onSendAction({
-        type: 'launch_online_tv',
-        country: overrideCountry || selectedCountry || 'GLOBAL',
-        cityId: cityObj.id,
-        cityLabel: cityObj.label,
-        friendsOnly,
-        followFriendId,
-        ts: Date.now(),
-      });
-    } else {
-      onSendAction({
-        type: 'launch_city',
-        cityId: cityObj.id,
-        ts: Date.now(),
-      });
-    }
-  };
-
   // ============================================================================
-  // MODE A: CONSOLE GARAGE REMOTE (active while TV is inside the 3D Showroom)
+  // MODE A1: PS5 DUALSENSE-STYLE MENU PAD (active when TV is on console menus)
   // ============================================================================
-  if (isGarageMode) {
-    const driverName = syncedProfile?.displayName || 'Driver';
-    const playerId = syncedProfile?.playerId || onlineSnap.myPlayerId;
+  if (tvScreenMode === 'menu') {
+    const driverName = syncedProfile?.displayName || 'Player 1';
 
     return (
       <div
-        data-testid="phone-tv-garage-remote"
+        data-testid="phone-tv-menu-pad"
         onPointerDown={triggerLandscapeLock}
-        className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0b1322] via-[#080e18] to-[#05080f] text-white select-none"
+        className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0c1426] via-[#080f1d] to-[#04070e] text-white select-none touch-manipulation"
       >
-        {portraitWarn && (
-          <div className="flex items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-200">
-            <span>Turn phone sideways for dual-panel Console Remote</span>
-            <button
-              type="button"
-              onClick={triggerLandscapeLock}
-              className="flex shrink-0 items-center gap-1 rounded-md border border-amber-300/60 bg-amber-500/25 px-2 py-0.5 text-[10px] font-black uppercase text-white"
-            >
-              <Maximize2 className="h-3 w-3" />
-              <span>Fullscreen</span>
-            </button>
-          </div>
-        )}
-
-        {/* Top Header */}
-        <header className="flex items-center justify-between gap-2 border-b border-sky-400/20 bg-[#0d172a]/92 px-3 sm:px-5 py-2 shadow-lg shrink-0">
+        {/* Slim Status Bar */}
+        <header className="flex items-center justify-between gap-2 border-b border-sky-400/20 bg-[#0b1528] px-3 sm:px-5 py-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 text-sky-300">
-              <Warehouse className="h-4.5 w-4.5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-400/50 bg-sky-500/20 text-sky-300">
+              <Gamepad2 className="h-4.5 w-4.5" />
             </div>
-            <div className="flex flex-col min-w-0">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="truncate font-display text-xs sm:text-sm font-black tracking-wider text-sky-200 uppercase">
-                  TV CONSOLE · {driverName}
+                <span className="truncate font-display text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+                  MENU PAD · {driverName}
                 </span>
-                <div className="flex items-end gap-0.5 h-3.5 shrink-0">
+                <div className="flex items-end gap-0.5 h-3 shrink-0">
                   {[1, 2, 3, 4, 5].map((b) => (
                     <span
                       key={b}
                       className={`w-1 rounded-xs ${b <= signalBars ? 'bg-emerald-400' : 'bg-white/20'}`}
-                      style={{ height: `${b * 2.5 + 2}px` }}
+                      style={{ height: `${b * 2.2 + 2}px` }}
                     />
                   ))}
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-[11px] font-bold text-slate-300">
-                <span className="font-mono text-sky-300">ID: {playerId}</span>
-                <span>·</span>
-                <span className="text-emerald-300">
-                  {remoteState.latencyMs !== null ? `${remoteState.latencyMs}ms` : remoteState.p2pActive ? 'WI-FI P2P' : 'LIVE'}
-                </span>
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-emerald-300">
+                <span>TV LIVE</span>
+                {remoteState.latencyMs !== null && <span>· {remoteState.latencyMs}ms</span>}
+                <span className="text-slate-400">· Look at your TV screen</span>
               </div>
             </div>
           </div>
@@ -334,353 +315,409 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
             type="button"
             aria-label="Disconnect TV controller"
             onClick={onDisconnect}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-red-400/50 bg-red-500/20 px-3 text-[11px] font-extrabold uppercase text-red-200 transition-colors hover:bg-red-500/30 active:scale-95"
+            className="flex h-9 items-center gap-1.5 rounded-xl border border-red-400/50 bg-red-500/20 px-3 text-[11px] font-extrabold uppercase text-red-200 active:scale-95"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Exit TV</span>
           </button>
         </header>
 
-        {/* Main 2-Column Console Remote */}
-        <main className="grid flex-1 grid-cols-1 md:grid-cols-2 gap-3 p-3 sm:p-4 overflow-y-auto min-h-0">
-          {/* LEFT PANEL: Car Picker + Camera & Showroom Controls */}
-          <section className="flex flex-col justify-between gap-2.5 rounded-2xl border border-white/15 bg-[#0d1729]/90 p-3 shadow-xl">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-sky-300">
-                  <Car className="h-3.5 w-3.5" />
-                  <span>My Garage ({ownedCars.length})</span>
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Previous car"
-                    onClick={() => handleSelectCarByIndex(activeCarIdx - 1)}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/8 text-white hover:bg-white/15 active:scale-95"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Next car"
-                    onClick={() => handleSelectCarByIndex(activeCarIdx + 1)}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/8 text-white hover:bg-white/15 active:scale-95"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
+        {/* Synced TV Tab Strip */}
+        <div className="flex items-center justify-center gap-1.5 border-b border-white/10 bg-[#070d19] px-2 py-1.5 overflow-x-auto shrink-0">
+          {CONSOLE_TAB_STRIP.map((tab) => {
+            const active = activeConsoleTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`pad-tab-${tab.id}`}
+                onClick={() => {
+                  hapticTap(10);
+                  onSendAction({ type: 'menu_set_tab', tab: tab.id, ts: Date.now() });
+                }}
+                className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 font-display text-[11px] font-black uppercase tracking-wider transition-all active:scale-95 ${
+                  active
+                    ? 'bg-sky-500 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+                    : 'bg-white/8 text-slate-300'
+                }`}
+              >
+                {tab.id === 'home' && <Home className="h-3 w-3" />}
+                {tab.id === 'cars' && <Car className="h-3 w-3" />}
+                {tab.id === 'world' && <Globe className="h-3 w-3" />}
+                {tab.id === 'friends' && <Users className="h-3 w-3" />}
+                {tab.id === 'drive' && <Play className="h-3 w-3" />}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
-              {/* Active Car Highlight */}
-              <div className="mt-2 rounded-xl border border-sky-400/35 bg-black/45 px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {activeCar?.paintHex && (
-                      <span
-                        className="h-3 w-3 shrink-0 rounded-full border border-white/50"
-                        style={{ backgroundColor: activeCar.paintHex }}
-                      />
-                    )}
-                    <span className="truncate font-display text-sm font-black text-white uppercase">
-                      {activeCar?.name || telemetry?.vehicleLabel || 'Active Car'}
-                    </span>
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] font-bold text-sky-300">
-                    {activeCar ? `${activeCar.horsepower} HP · ${activeCar.drivetrain}` : ''}
-                  </span>
-                </div>
-              </div>
+        {/* Optional TV Notice Strip */}
+        {telemetry?.tvNotice && (
+          <div className="mx-3 mt-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-center text-xs font-bold text-emerald-100">
+            {telemetry.tvNotice}
+          </div>
+        )}
 
-              {/* Horizontal Owned Cars Strip OR Spec Summary */}
-              {ownedCars.length > 1 ? (
-                <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                  {ownedCars.map((car, idx) => {
-                    const isSel = car.carId === activeCar?.carId;
-                    return (
-                      <button
-                        key={car.carId}
-                        type="button"
-                        onClick={() => handleSelectCarByIndex(idx)}
-                        className={`shrink-0 rounded-xl border px-2.5 py-1.5 text-left transition-all active:scale-95 ${
-                          isSel
-                            ? 'border-sky-400 bg-sky-500/25 text-white'
-                            : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <div className="text-[11px] font-extrabold uppercase whitespace-nowrap">
-                          {car.name}
-                        </div>
-                        <div className="text-[10px] text-slate-400">{car.horsepower} HP</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                activeCar && (
-                  <div className="mt-2 grid grid-cols-3 gap-1.5 text-center">
-                    <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5">
-                      <div className="text-[9px] font-bold uppercase text-slate-400">Brand</div>
-                      <div className="text-[11px] font-extrabold text-white truncate">{activeCar.brand}</div>
-                    </div>
-                    <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5">
-                      <div className="text-[9px] font-bold uppercase text-slate-400">Weight</div>
-                      <div className="text-[11px] font-extrabold text-white">{activeCar.vehicle.weightKg} kg</div>
-                    </div>
-                    <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5">
-                      <div className="text-[9px] font-bold uppercase text-slate-400">Finish</div>
-                      <div className="text-[11px] font-extrabold text-white truncate">{activeCar.vehicle.exteriorFinish || 'Metallic'}</div>
-                    </div>
-                  </div>
-                )
-              )}
-            </div>
-
-            {/* Camera, Engine & Lighting Controls */}
-            <div className="space-y-2 border-t border-white/10 pt-2">
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSendAction({ type: 'cycle_garage_camera', ts: Date.now() })}
-                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/8 text-[11px] font-extrabold uppercase text-slate-100 hover:bg-white/15 active:scale-95"
-                >
-                  <Camera className="h-3.5 w-3.5 text-sky-300" />
-                  <span>Rotate</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendAction({ type: 'reset_garage_camera', ts: Date.now() })}
-                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/8 text-[11px] font-extrabold uppercase text-slate-100 hover:bg-white/15 active:scale-95"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-slate-300" />
-                  <span>Reset</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendAction({ type: 'toggle_ignition', ts: Date.now() })}
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-extrabold uppercase active:scale-95 ${
-                    telemetry?.engineState === 'running'
-                      ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                      : 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                  }`}
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  <span>{telemetry?.engineState === 'running' ? 'Eng On' : 'Start'}</span>
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  <Sun className="h-3 w-3 text-amber-300" />
-                  <span>Lighting</span>
-                </span>
-                <div className="flex items-center gap-1">
-                  {TIME_MODES.map((tm) => (
-                    <button
-                      key={tm.id}
-                      type="button"
-                      onClick={() => {
-                        setGarageTimeMode(tm.id);
-                        onSendAction({ type: 'set_garage_time', mode: tm.id, ts: Date.now() });
-                      }}
-                      className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold uppercase transition-colors ${
-                        garageTimeMode === tm.id
-                          ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                          : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
-                      }`}
-                    >
-                      {tm.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* RIGHT PANEL: Solo vs Online + Friends + City Launch */}
-          <section className="flex flex-col justify-between gap-2.5 rounded-2xl border border-white/15 bg-[#0d1729]/90 p-3 shadow-xl">
-            <div className="space-y-2">
-              {/* Solo vs Online + Friends Switch */}
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/15 bg-black/40 p-1">
-                <button
-                  type="button"
-                  onClick={() => setDriveMode('solo')}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-black uppercase transition-colors ${
-                    driveMode === 'solo'
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  <span>Solo Drive</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDriveMode('online')}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-black uppercase transition-colors ${
-                    driveMode === 'online'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  <span>Online + Friends</span>
-                </button>
-              </div>
-
-              {/* City Pills */}
-              <div className="flex flex-wrap gap-1.5">
-                {TV_CITY_SHORTCUTS.map((city) => (
-                  <button
-                    key={city.id}
-                    type="button"
-                    onClick={() => setSelectedCityId(city.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase transition-colors active:scale-95 ${
-                      selectedCityId === city.id
-                        ? 'border-sky-400 bg-sky-500/25 text-white'
-                        : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    {city.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Online & Friends Section */}
-              {driveMode === 'online' && (
-                <div className="space-y-2 rounded-xl border border-emerald-400/25 bg-black/35 p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <div className="flex items-center gap-1.5">
-                      <Globe className="h-3.5 w-3.5 text-emerald-300" />
-                      <select
-                        aria-label="Online server region"
-                        value={selectedCountry}
-                        onChange={(e) => {
-                          setSelectedCountry(e.target.value);
-                          onlineMultiplayer.setCountry(e.target.value);
-                        }}
-                        className="rounded-md border border-white/20 bg-slate-900 px-2 py-1 text-[11px] font-bold text-white outline-none"
-                      >
-                        {ONLINE_SERVERS.map((srv) => (
-                          <option key={srv.code} value={srv.code}>
-                            {srv.label}
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => setFriendsOnly((f) => !f)}
-                        className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-extrabold uppercase ${
-                          friendsOnly
-                            ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                            : 'border-white/20 bg-white/8 text-slate-300'
-                        }`}
-                      >
-                        <Lock className="h-3 w-3" />
-                        <span>{friendsOnly ? 'Friends Only' : 'Public'}</span>
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyMyId}
-                      className="flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-1 font-mono text-[10px] font-bold text-sky-200 hover:bg-sky-500/25"
-                    >
-                      {copiedId ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedId ? 'Copied!' : `ID: ${playerId}`}</span>
-                    </button>
-                  </div>
-
-                  {/* Find / Add Friend ID Form */}
-                  <form onSubmit={handleFindFriend} className="flex items-center gap-1.5">
-                    <div className="relative flex-1">
-                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={friendQuery}
-                        onChange={(e) => setFriendQuery(e.target.value)}
-                        placeholder="Friend ID or Name to add / join"
-                        className="h-8 w-full rounded-lg border border-white/20 bg-slate-950/80 pl-8 pr-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={friendBusy || friendQuery.trim().length < 2}
-                      className="flex h-8 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-black uppercase text-slate-950 disabled:opacity-50"
-                    >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      <span>{friendBusy ? '...' : 'Find'}</span>
-                    </button>
-                  </form>
-
-                  {friendNotice && (
-                    <p className="text-[11px] font-semibold text-sky-200 leading-snug">
-                      {friendNotice}
-                    </p>
-                  )}
-
-                  {friendsList.length > 0 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                      {friendsList.slice(0, 6).map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => {
-                            if (f.live) {
-                              handleLaunchFromGarage(
-                                f.id,
-                                f.live.cityId,
-                                f.live.country,
-                              );
-                            } else {
-                              setFriendNotice(`${f.lastKnownName || f.id} is offline right now.`);
-                            }
-                          }}
-                          className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-bold ${
-                            f.online
-                              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
-                              : 'border-white/15 bg-white/5 text-slate-400'
-                          }`}
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              f.online ? 'bg-emerald-400' : 'bg-slate-500'
-                            }`}
-                          />
-                          <span>{f.live?.name || f.lastKnownName || f.id}</span>
-                          {f.online && <span className="text-emerald-300 font-black">· JOIN</span>}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {telemetry?.launchError && !launchingCity && (
-              <p className="rounded-lg border border-red-400/40 bg-red-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-red-200">
-                {telemetry.launchError}
-              </p>
-            )}
-
-            {/* Primary Launch CTA */}
+        {/* DualSense-Style Main Pad Area */}
+        <main className="flex flex-1 flex-col justify-between gap-2 p-3 sm:p-5 min-h-0">
+          {/* L1 / R1 Shoulders */}
+          <div className="flex items-center justify-between gap-4">
             <button
               type="button"
-              data-testid="phone-launch-on-tv-btn"
-              disabled={Boolean(launchingCity)}
-              onClick={() => handleLaunchFromGarage()}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 font-display text-sm font-black uppercase tracking-wider text-slate-950 shadow-[0_8px_24px_rgba(16,185,129,0.4)] transition-transform active:scale-[0.98] disabled:opacity-75"
+              data-testid="pad-btn-l1"
+              onClick={() => sendMenuNav('l1')}
+              className={`flex h-11 flex-1 max-w-[160px] items-center justify-center rounded-2xl border-2 font-display text-sm font-black uppercase tracking-widest transition-transform active:scale-95 ${
+                lastNavPulse === 'l1'
+                  ? 'border-sky-300 bg-sky-500/40 text-white'
+                  : 'border-white/25 bg-[#121f38] text-slate-100'
+              }`}
             >
-              <Play className="h-4.5 w-4.5 fill-slate-950" />
-              <span>
-                {launchingCity
-                  ? `Launching ${launchingCity} on TV...`
-                  : driveMode === 'online'
-                    ? `Launch Online (${selectedCityObj.label})`
-                    : `Launch ${selectedCityObj.label} on TV`}
-              </span>
+              L1 · Prev Tab
             </button>
-          </section>
+
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+              <span>Swipe or Tap D-Pad</span>
+            </div>
+
+            <button
+              type="button"
+              data-testid="pad-btn-r1"
+              onClick={() => sendMenuNav('r1')}
+              className={`flex h-11 flex-1 max-w-[160px] items-center justify-center rounded-2xl border-2 font-display text-sm font-black uppercase tracking-widest transition-transform active:scale-95 ${
+                lastNavPulse === 'r1'
+                  ? 'border-sky-300 bg-sky-500/40 text-white'
+                  : 'border-white/25 bg-[#121f38] text-slate-100'
+              }`}
+            >
+              R1 · Next Tab
+            </button>
+          </div>
+
+          {/* Left: Tactile D-Pad + Swipe Touch Zone | Right: PS5 Face Diamond */}
+          <div className="grid flex-1 grid-cols-2 items-center gap-3 sm:gap-8">
+            {/* LEFT: D-Pad + Swipe Pad */}
+            <div className="flex flex-col items-center justify-center gap-2">
+              <div
+                onPointerDown={handleSwipeStart}
+                onPointerMove={handleSwipeMove}
+                onPointerUp={handleSwipeEnd}
+                onPointerCancel={handleSwipeEnd}
+                className="relative grid h-44 w-44 sm:h-56 sm:w-56 grid-cols-3 grid-rows-3 gap-1.5 rounded-full border-2 border-white/15 bg-[#0c1629] p-2.5 shadow-[inset_0_4px_18px_rgba(0,0,0,0.7)] touch-none"
+              >
+                <div />
+                <button
+                  type="button"
+                  aria-label="Up"
+                  data-testid="pad-btn-up"
+                  onClick={() => sendMenuNav('up')}
+                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
+                    lastNavPulse === 'up'
+                      ? 'border-sky-300 bg-sky-500/50 text-white'
+                      : 'border-white/20 bg-[#172845] text-white'
+                  }`}
+                >
+                  <ChevronUp className="h-7 w-7" />
+                </button>
+                <div />
+
+                <button
+                  type="button"
+                  aria-label="Left"
+                  data-testid="pad-btn-left"
+                  onClick={() => sendMenuNav('left')}
+                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
+                    lastNavPulse === 'left'
+                      ? 'border-sky-300 bg-sky-500/50 text-white'
+                      : 'border-white/20 bg-[#172845] text-white'
+                  }`}
+                >
+                  <ChevronLeft className="h-7 w-7" />
+                </button>
+                <div className="flex items-center justify-center rounded-xl bg-black/40 text-[9px] font-black uppercase tracking-widest text-slate-400">
+                  SWIPE
+                </div>
+                <button
+                  type="button"
+                  aria-label="Right"
+                  data-testid="pad-btn-right"
+                  onClick={() => sendMenuNav('right')}
+                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
+                    lastNavPulse === 'right'
+                      ? 'border-sky-300 bg-sky-500/50 text-white'
+                      : 'border-white/20 bg-[#172845] text-white'
+                  }`}
+                >
+                  <ChevronRight className="h-7 w-7" />
+                </button>
+
+                <div />
+                <button
+                  type="button"
+                  aria-label="Down"
+                  data-testid="pad-btn-down"
+                  onClick={() => sendMenuNav('down')}
+                  className={`flex items-center justify-center rounded-2xl border-2 active:scale-95 ${
+                    lastNavPulse === 'down'
+                      ? 'border-sky-300 bg-sky-500/50 text-white'
+                      : 'border-white/20 bg-[#172845] text-white'
+                  }`}
+                >
+                  <ChevronDown className="h-7 w-7" />
+                </button>
+                <div />
+              </div>
+            </div>
+
+            {/* RIGHT: Iconic Face Button Diamond */}
+            <div className="flex flex-col items-center justify-center gap-2">
+              <div className="grid h-44 w-44 sm:h-56 sm:w-56 grid-cols-3 grid-rows-3 gap-1.5 rounded-full border-2 border-white/15 bg-[#0c1629] p-2.5 shadow-[inset_0_4px_18px_rgba(0,0,0,0.7)]">
+                <div />
+                <button
+                  type="button"
+                  data-testid="pad-btn-3d"
+                  onClick={() => {
+                    hapticTap(16);
+                    onSendAction({ type: 'tv_view_3d', ts: Date.now() });
+                  }}
+                  className="flex flex-col items-center justify-center gap-0.5 rounded-full border-2 border-amber-400/70 bg-amber-500/20 text-amber-200 active:scale-90"
+                >
+                  <Triangle className="h-5 w-5" />
+                  <span className="text-[9px] font-black uppercase">3D</span>
+                </button>
+                <div />
+
+                <button
+                  type="button"
+                  data-testid="pad-btn-drive"
+                  onClick={() => {
+                    hapticTap(20);
+                    onSendAction({ type: 'tv_start_drive', ts: Date.now() });
+                  }}
+                  className="flex flex-col items-center justify-center gap-0.5 rounded-full border-2 border-emerald-400/80 bg-emerald-500/25 text-emerald-100 active:scale-90"
+                >
+                  <Square className="h-5 w-5" />
+                  <span className="text-[9px] font-black uppercase">DRIVE</span>
+                </button>
+                <div />
+                <button
+                  type="button"
+                  data-testid="pad-btn-back"
+                  onClick={() => sendMenuNav('back')}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-full border-2 active:scale-90 ${
+                    lastNavPulse === 'back'
+                      ? 'border-rose-300 bg-rose-500/50 text-white'
+                      : 'border-rose-400/70 bg-rose-500/20 text-rose-200'
+                  }`}
+                >
+                  <Circle className="h-5 w-5" />
+                  <span className="text-[9px] font-black uppercase">BACK</span>
+                </button>
+
+                <div />
+                <button
+                  type="button"
+                  data-testid="pad-btn-select"
+                  onClick={() => sendMenuNav('confirm')}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-full border-2 shadow-[0_0_22px_rgba(56,189,248,0.45)] active:scale-90 ${
+                    lastNavPulse === 'confirm'
+                      ? 'border-white bg-sky-400 text-slate-950'
+                      : 'border-sky-300 bg-sky-500/35 text-white'
+                  }`}
+                >
+                  <X className="h-6 w-6 stroke-[3]" />
+                  <span className="text-[9px] font-black uppercase">OK</span>
+                </button>
+                <div />
+              </div>
+            </div>
+          </div>
+
+          <div className="text-center text-[11px] font-bold text-slate-400">
+            Select cars, maps &amp; friends directly on your TV · Controls auto-switch to Steering &amp; Pedals when you Drive
+          </div>
+        </main>
+
+        {/* Automatic Phone Keyboard Sheet (ONLY appears when TV asks for a Friend ID) */}
+        {promptFriendId && (
+          <div
+            data-testid="phone-friend-id-sheet"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          >
+            <form
+              onSubmit={handleSubmitFriendId}
+              className="w-full max-w-sm rounded-3xl border border-sky-400/60 bg-[#0c1628] p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-black uppercase tracking-wide text-white">
+                  Type Friend’s Player ID
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => sendMenuNav('back')}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mt-1 text-xs font-bold text-slate-300">
+                Enter the ID shown on your friend’s screen and send it straight to your TV.
+              </p>
+              <input
+                type="text"
+                autoFocus
+                value={friendIdDraft}
+                onChange={(e) => setFriendIdDraft(e.target.value.toUpperCase())}
+                placeholder="e.g. AB12CD34"
+                maxLength={24}
+                className="mt-4 h-12 w-full rounded-xl border border-sky-400/50 bg-[#050b16] px-4 font-mono text-base font-black uppercase tracking-widest text-white placeholder:text-slate-500 focus:border-sky-300 focus:outline-none"
+              />
+              <div className="mt-4 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => sendMenuNav('back')}
+                  className="h-11 flex-1 rounded-xl border border-white/20 bg-white/10 text-xs font-extrabold uppercase text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 text-xs font-black uppercase text-slate-950"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>Send to TV</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // MODE A2: 3D SHOWROOM PAD (active while TV is showing the light 3D showroom)
+  // ============================================================================
+  if (tvScreenMode === 'view3d') {
+    return (
+      <div
+        data-testid="phone-tv-showroom-pad"
+        onPointerDown={triggerLandscapeLock}
+        className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0b1322] via-[#080e18] to-[#05080f] text-white select-none"
+      >
+        <header className="flex items-center justify-between gap-2 border-b border-sky-400/20 bg-[#0d172a] px-4 py-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              hapticTap(14);
+              onSendAction({ type: 'tv_return_console_home', ts: Date.now() });
+            }}
+            className="flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-black uppercase text-white active:scale-95"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span>Back to Menu</span>
+          </button>
+
+          <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-sky-300">
+            <Eye className="h-4 w-4" />
+            <span>3D Showroom Pad</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onDisconnect}
+            className="flex h-9 items-center gap-1 rounded-xl border border-red-400/50 bg-red-500/20 px-3 text-[11px] font-extrabold uppercase text-red-200"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </button>
+        </header>
+
+        <main className="flex flex-1 flex-col justify-center gap-4 p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#0d1729] p-4">
+            <button
+              type="button"
+              aria-label="Previous car"
+              onClick={() => handleSelectCarByIndex(activeCarIdx - 1)}
+              className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white active:scale-95"
+            >
+              <ChevronLeft className="h-6 w-6" />
+            </button>
+            <div className="text-center min-w-0">
+              <div className="text-[10px] font-black uppercase tracking-widest text-sky-300">
+                Active Showroom Car
+              </div>
+              <div className="truncate font-display text-lg font-black uppercase text-white">
+                {activeCar?.name || telemetry?.vehicleLabel || 'Active Car'}
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Next car"
+              onClick={() => handleSelectCarByIndex(activeCarIdx + 1)}
+              className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white active:scale-95"
+            >
+              <ChevronRight className="h-6 w-6" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap(12);
+                onSendAction({ type: 'cycle_garage_camera', ts: Date.now() });
+              }}
+              className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[#10203a] font-display text-sm font-black uppercase text-white active:scale-95"
+            >
+              <Camera className="h-5 w-5 text-sky-300" />
+              <span>Rotate Angle</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap(12);
+                onSendAction({ type: 'reset_garage_camera', ts: Date.now() });
+              }}
+              className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-white/20 bg-[#10203a] font-display text-sm font-black uppercase text-white active:scale-95"
+            >
+              <RotateCcw className="h-5 w-5 text-amber-300" />
+              <span>Reset View</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2">
+            {TIME_MODES.map((tm) => (
+              <button
+                key={tm.id}
+                type="button"
+                onClick={() => {
+                  hapticTap(10);
+                  setGarageTimeMode(tm.id);
+                  onSendAction({ type: 'set_garage_time', mode: tm.id, ts: Date.now() });
+                }}
+                className={`flex h-11 items-center justify-center gap-1 rounded-xl border text-xs font-extrabold uppercase ${
+                  garageTimeMode === tm.id
+                    ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                    : 'border-white/15 bg-white/5 text-slate-300'
+                }`}
+              >
+                <Sun className="h-3.5 w-3.5" />
+                <span>{tm.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              hapticTap(20);
+              onSendAction({ type: 'tv_start_drive', ts: Date.now() });
+            }}
+            className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 font-display text-base font-black uppercase tracking-wider text-slate-950 shadow-xl active:scale-[0.98]"
+          >
+            <Play className="h-5 w-5 fill-slate-950" />
+            <span>Drive Now on TV</span>
+          </button>
         </main>
       </div>
     );

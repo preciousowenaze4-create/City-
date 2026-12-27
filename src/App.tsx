@@ -15,7 +15,7 @@ import { PhoneTvController } from './components/PhoneTvController';
 import { PWAOverlay } from './components/PWAOverlay';
 import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
 import { TouchDriveHud } from './components/TouchDriveHud';
-import { TvConsoleGarageHud } from './components/TvConsoleGarageHud';
+import { TvConsoleGarageHud, TV_CONSOLE_TABS } from './components/TvConsoleGarageHud';
 import { TvDriveHud } from './components/TvDriveHud';
 import { TvPairingScreen } from './components/TvPairingScreen';
 import { WorldMapHud } from './components/WorldMapHud';
@@ -53,7 +53,9 @@ import {
   getServerRegionByCode,
   makePrivateRoomId,
   makePublicRoomId,
+  ONLINE_SERVERS,
   onlineMultiplayer,
+  type OnlineSnapshot,
 } from './world/onlineMultiplayer';
 import {
   OpenWorldEngine,
@@ -69,7 +71,11 @@ import {
   parseTvUrlIntent,
   sanitizeTvProfileSyncPayload,
   type DeviceSessionRole,
+  type TvConsoleTab,
+  type TvMenuNavCommand,
+  type TvOwnedCarSummary,
   type TvProfileSyncPayload,
+  type TvScreenMode,
   type TvTelemetryPacket,
 } from './world/tvRemoteProtocol';
 import { tvRemoteSession, type TvRemoteState } from './world/tvRemoteSession';
@@ -166,11 +172,61 @@ function GameApp() {
   const [syncedTvProfile, setSyncedTvProfile] = useState<TvProfileSyncPayload | null>(null);
   const pendingTvProfileRef = useRef<TvProfileSyncPayload | null>(null);
 
+  // PS5-style TV Console menu state (0 WebGL / 0 VRAM while tvScreenMode === 'menu')
+  const [tvScreenMode, setTvScreenMode] = useState<TvScreenMode>('menu');
+  const [tvMenuTab, setTvMenuTab] = useState<TvConsoleTab>('home');
+  const [tvFocusIndex, setTvFocusIndex] = useState(0);
+  const [tvMenuPrompt, setTvMenuPrompt] = useState<'friend_id' | undefined>(undefined);
+  const [tvSelectedCountry, setTvSelectedCountry] = useState<string>(
+    () => onlineMultiplayer.getSnapshot().myCountry || 'GLOBAL',
+  );
+  const [tvSelectedCityId, setTvSelectedCityId] = useState<string>('nyc');
+  const [tvDriveMode, setTvDriveMode] = useState<'solo' | 'online'>('solo');
+  const [tvFriendsOnly, setTvFriendsOnly] = useState(false);
+  const [tvNotice, setTvNotice] = useState<string | undefined>(undefined);
+  const [tvOnlineSnap, setTvOnlineSnap] = useState<OnlineSnapshot>(() =>
+    onlineMultiplayer.getSnapshot(),
+  );
+  const tvNoticeTimerRef = useRef<number | null>(null);
+  const pendingTvBootActionRef = useRef<
+    | null
+    | { kind: 'view3d' }
+    | { kind: 'drive_solo'; cityId: string }
+    | {
+        kind: 'drive_online';
+        country: string;
+        cityId: string;
+        cityLabel: string;
+        friendsOnly: boolean;
+        followFriendId?: string;
+      }
+  >(null);
+
+  const flashTvNotice = useCallback((msg: string, durationMs = 4500) => {
+    setTvNotice(msg);
+    if (tvNoticeTimerRef.current !== null) {
+      window.clearTimeout(tvNoticeTimerRef.current);
+    }
+    tvNoticeTimerRef.current = window.setTimeout(() => {
+      setTvNotice(undefined);
+      tvNoticeTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
   useEffect(() => {
-    if (deviceRole !== 'tv_host' || tvRemoteState.peerConnected) {
+    if (deviceRole !== 'tv_host') return;
+    setTvOnlineSnap(onlineMultiplayer.getSnapshot());
+    const unsub = onlineMultiplayer.subscribe(setTvOnlineSnap);
+    return () => unsub();
+  }, [deviceRole]);
+
+  useEffect(() => {
+    // Only non-TV standalone devices auto-boot the 3D engine immediately.
+    // Smart TV hosts keep WebGL completely off (0 MB VRAM) during pairing & console menus.
+    if (deviceRole !== 'tv_host') {
       setTvEngineReadyToBoot(true);
     }
-  }, [deviceRole, tvRemoteState.peerConnected]);
+  }, [deviceRole]);
 
   useEffect(() => {
     initSupabaseAuth();
@@ -231,28 +287,84 @@ function GameApp() {
       }
       engineRef.current = engine;
 
-      const pendingProfile = pendingTvProfileRef.current;
-      if (pendingProfile) {
-        const chosen =
-          pendingProfile.ownedCars.find((c) => c.carId === pendingProfile.selectedCarId) ??
-          pendingProfile.ownedCars[0];
-        if (chosen) {
-          const applied = receiveExchangedVehicle(chosen.vehicle);
-          if (applied) {
-            void engine.setActiveGarageVehicle(applied).then(() => {
-              void engine.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
-                if (deviceRole === 'tv_host') {
-                  engine.snapShowroomToShowcase();
-                }
-              });
+      const pendingBoot = pendingTvBootActionRef.current;
+      if (deviceRole === 'tv_host' && pendingBoot && pendingBoot.kind !== 'view3d') {
+        pendingTvBootActionRef.current = null;
+        if (pendingBoot.kind === 'drive_solo') {
+          window.setTimeout(() => {
+            void handleSelectCityRef.current(pendingBoot.cityId).catch((err) => {
+              const msg = err instanceof Error ? err.message : 'Unable to launch city on TV.';
+              tvLaunchErrorRef.current = msg;
+              flashTvNotice(msg);
             });
-          }
+          }, 80);
+        } else if (pendingBoot.kind === 'drive_online') {
+          const matchedDest = SPAWN_LOCATIONS.find(
+            (loc) => loc.id === pendingBoot.cityId || loc.destination.cityId === pendingBoot.cityId,
+          )?.destination;
+          const dest: SpawnDestination = matchedDest ?? {
+            kind: 'coords',
+            x: 0,
+            z: 0,
+            areaLabel: pendingBoot.cityLabel,
+            cityId: pendingBoot.cityId as CityId,
+          };
+          const myId = onlineMultiplayer.getSnapshot().myPlayerId;
+          const roomId = pendingBoot.friendsOnly
+            ? makePrivateRoomId(myId)
+            : makePublicRoomId(pendingBoot.country, pendingBoot.cityId);
+          window.setTimeout(() => {
+            void handleLaunchOnlineRef
+              .current({
+                room: {
+                  roomId,
+                  country: pendingBoot.country,
+                  cityId: pendingBoot.cityId,
+                  cityLabel: pendingBoot.cityLabel,
+                  friendsOnly: pendingBoot.friendsOnly,
+                  showCustomBody: true,
+                  hostFriendId: pendingBoot.followFriendId,
+                },
+                dest,
+                followFriendId: pendingBoot.followFriendId,
+              })
+              .catch((err) => {
+                const msg =
+                  err instanceof Error
+                    ? err.message
+                    : 'Internet connection is required to join an online room.';
+                tvLaunchErrorRef.current = msg;
+                flashTvNotice(msg);
+              });
+          }, 80);
         }
-      } else if (deviceRole === 'tv_host') {
-        const selected = getSelectedVehicleSpec();
-        void engine.previewShowroomCar(selected.modelUrl, selected.id).then(() => {
-          engine.snapShowroomToShowcase();
-        });
+      } else {
+        if (pendingBoot?.kind === 'view3d') {
+          pendingTvBootActionRef.current = null;
+        }
+        const pendingProfile = pendingTvProfileRef.current;
+        if (pendingProfile) {
+          const chosen =
+            pendingProfile.ownedCars.find((c) => c.carId === pendingProfile.selectedCarId) ??
+            pendingProfile.ownedCars[0];
+          if (chosen) {
+            const applied = receiveExchangedVehicle(chosen.vehicle);
+            if (applied) {
+              void engine.setActiveGarageVehicle(applied).then(() => {
+                void engine.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+                  if (deviceRole === 'tv_host') {
+                    engine.snapShowroomToShowcase();
+                  }
+                });
+              });
+            }
+          }
+        } else if (deviceRole === 'tv_host') {
+          const selected = getSelectedVehicleSpec();
+          void engine.previewShowroomCar(selected.modelUrl, selected.id).then(() => {
+            engine.snapShowroomToShowcase();
+          });
+        }
       }
 
       return () => {
@@ -789,12 +901,349 @@ function GameApp() {
   const tvBoostReserveRef = useRef(tvBoostReserve);
   tvBoostReserveRef.current = tvBoostReserve;
   const tvLaunchErrorRef = useRef<string | null>(null);
+  const tvScreenModeRef = useRef<TvScreenMode>(tvScreenMode);
+  tvScreenModeRef.current = tvScreenMode;
+  const tvMenuTabRef = useRef<TvConsoleTab>(tvMenuTab);
+  tvMenuTabRef.current = tvMenuTab;
+  const tvFocusIndexRef = useRef<number>(tvFocusIndex);
+  tvFocusIndexRef.current = tvFocusIndex;
+  const tvMenuPromptRef = useRef<'friend_id' | undefined>(tvMenuPrompt);
+  tvMenuPromptRef.current = tvMenuPrompt;
+  const tvSelectedCountryRef = useRef<string>(tvSelectedCountry);
+  tvSelectedCountryRef.current = tvSelectedCountry;
+  const tvSelectedCityIdRef = useRef<string>(tvSelectedCityId);
+  tvSelectedCityIdRef.current = tvSelectedCityId;
+  const tvDriveModeRef = useRef<'solo' | 'online'>(tvDriveMode);
+  tvDriveModeRef.current = tvDriveMode;
+  const tvFriendsOnlyRef = useRef<boolean>(tvFriendsOnly);
+  tvFriendsOnlyRef.current = tvFriendsOnly;
+  const tvNoticeRef = useRef<string | undefined>(tvNotice);
+  tvNoticeRef.current = tvNotice;
   const handleSelectCityRef = useRef(handleSelectCity);
   handleSelectCityRef.current = handleSelectCity;
   const handleLaunchOnlineRef = useRef(handleLaunchOnline);
   handleLaunchOnlineRef.current = handleLaunchOnline;
   const handleReturnToGarageRef = useRef(handleReturnToGarage);
   handleReturnToGarageRef.current = handleReturnToGarage;
+
+  const returnTvToConsoleHome = useCallback(() => {
+    vehicleHornAudio.setActive(false);
+    engineRef.current?.setOnlineRoomActive(false);
+    void onlineMultiplayer.leaveRoom(true);
+    pendingTvBootActionRef.current = null;
+    tvLaunchErrorRef.current = null;
+    setErrorMessage(null);
+    setTvMenuPrompt(undefined);
+    setTvScreenMode('menu');
+    setInGarageLobby(true);
+    // Dispose WebGL cleanly so low-memory Smart TVs return to 0 MB GPU VRAM
+    setTvEngineReadyToBoot(false);
+  }, []);
+
+  const selectTvConsoleCar = useCallback(
+    (car: TvOwnedCarSummary) => {
+      const applied = receiveExchangedVehicle(car.vehicle);
+      setSyncedTvProfile((prev) => (prev ? { ...prev, selectedCarId: car.carId } : prev));
+      if (pendingTvProfileRef.current) {
+        pendingTvProfileRef.current = {
+          ...pendingTvProfileRef.current,
+          selectedCarId: car.carId,
+        };
+      }
+      if (applied && engineRef.current) {
+        void engineRef.current.setActiveGarageVehicle(applied).then(() => {
+          void engineRef.current?.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+            engineRef.current?.snapShowroomToShowcase();
+          });
+        });
+      }
+      flashTvNotice(`Selected ${car.name}`);
+    },
+    [flashTvNotice],
+  );
+
+  const enterTvView3d = useCallback(() => {
+    setErrorMessage(null);
+    setTvMenuPrompt(undefined);
+    pendingTvBootActionRef.current = { kind: 'view3d' };
+    setTvScreenMode('view3d');
+    setInGarageLobby(true);
+    setTvEngineReadyToBoot(true);
+  }, []);
+
+  const launchTvDrive = useCallback(
+    (override?: {
+      mode?: 'solo' | 'online';
+      friendsOnly?: boolean;
+      cityId?: string;
+      country?: string;
+      cityLabel?: string;
+      followFriendId?: string;
+    }) => {
+      const mode = override?.mode ?? tvDriveModeRef.current;
+      const friendsOnly = override?.friendsOnly ?? tvFriendsOnlyRef.current;
+      const cityId = override?.cityId ?? tvSelectedCityIdRef.current;
+      const country = override?.country ?? tvSelectedCountryRef.current;
+      const loc = SPAWN_LOCATIONS.find((l) => l.id === cityId) ?? SPAWN_LOCATIONS[0];
+      const cityLabel = override?.cityLabel ?? loc.title;
+      const followFriendId = override?.followFriendId;
+
+      tvLaunchErrorRef.current = null;
+      setErrorMessage(null);
+      setTvMenuPrompt(undefined);
+      setTvScreenMode('driving');
+      setInGarageLobby(false);
+
+      if (engineRef.current) {
+        if (mode === 'online' || followFriendId) {
+          const myId = onlineMultiplayer.getSnapshot().myPlayerId;
+          const roomId = friendsOnly
+            ? makePrivateRoomId(myId)
+            : makePublicRoomId(country, loc.id);
+          void handleLaunchOnlineRef
+            .current({
+              room: {
+                roomId,
+                country,
+                cityId: loc.id,
+                cityLabel,
+                friendsOnly,
+                showCustomBody: true,
+                hostFriendId: followFriendId,
+              },
+              dest: loc.destination,
+              followFriendId,
+            })
+            .catch((err) => {
+              const msg =
+                err instanceof Error
+                  ? err.message
+                  : 'Internet connection is required to join an online room.';
+              tvLaunchErrorRef.current = msg;
+              flashTvNotice(msg);
+            });
+        } else {
+          void handleSelectCityRef.current(loc.id).catch((err) => {
+            const msg = err instanceof Error ? err.message : 'Unable to launch city on TV.';
+            tvLaunchErrorRef.current = msg;
+            flashTvNotice(msg);
+          });
+        }
+        return;
+      }
+
+      // Lazy-boot 3D engine and run launch immediately once ready
+      pendingTvBootActionRef.current =
+        mode === 'online' || followFriendId
+          ? {
+              kind: 'drive_online',
+              country,
+              cityId: loc.id,
+              cityLabel,
+              friendsOnly,
+              followFriendId,
+            }
+          : { kind: 'drive_solo', cityId: loc.id };
+      setTvEngineReadyToBoot(true);
+    },
+    [flashTvNotice],
+  );
+
+  const handleTvMenuNav = useCallback(
+    (cmd: TvMenuNavCommand) => {
+      const tab = tvMenuTabRef.current;
+      const tabIds = TV_CONSOLE_TABS.map((t) => t.id);
+      const tabIdx = tabIds.indexOf(tab);
+
+      if (cmd === 'l1' || cmd === 'r1') {
+        const nextIdx = (tabIdx + (cmd === 'r1' ? 1 : -1) + tabIds.length) % tabIds.length;
+        setTvMenuPrompt(undefined);
+        setTvMenuTab(tabIds[nextIdx]);
+        setTvFocusIndex(0);
+        return;
+      }
+      if (cmd === 'back') {
+        if (tvMenuPromptRef.current) {
+          setTvMenuPrompt(undefined);
+          return;
+        }
+        if (tab !== 'home') {
+          setTvMenuTab('home');
+          setTvFocusIndex(0);
+        }
+        return;
+      }
+
+      const ownedCars = pendingTvProfileRef.current?.ownedCars ?? [];
+      const friends = onlineMultiplayer
+        .getFriendStatuses()
+        .sort((a, b) => (a.online !== b.online ? (a.online ? -1 : 1) : b.addedAt - a.addedAt));
+
+      const itemCount =
+        tab === 'home'
+          ? 4
+          : tab === 'cars'
+            ? Math.max(1, ownedCars.length)
+            : tab === 'world'
+              ? ONLINE_SERVERS.length + SPAWN_LOCATIONS.length
+              : tab === 'friends'
+                ? 3 + friends.length
+                : 5;
+
+      if (cmd === 'up' || cmd === 'down' || cmd === 'left' || cmd === 'right') {
+        const step =
+          tab === 'home'
+            ? cmd === 'left'
+              ? -1
+              : cmd === 'right'
+                ? 1
+                : cmd === 'up'
+                  ? -2
+                  : 2
+            : tab === 'cars'
+              ? cmd === 'left'
+                ? -1
+                : cmd === 'right'
+                  ? 1
+                  : cmd === 'up'
+                    ? -3
+                    : 3
+              : tab === 'world'
+                ? cmd === 'left'
+                  ? -1
+                  : cmd === 'right'
+                    ? 1
+                    : cmd === 'up'
+                      ? -6
+                      : 6
+                : cmd === 'up' || cmd === 'left'
+                  ? -1
+                  : 1;
+        setTvFocusIndex((prev) => (prev + step + itemCount) % itemCount);
+        return;
+      }
+
+      if (cmd === 'confirm') {
+        const idx = tvFocusIndexRef.current % itemCount;
+        if (tab === 'home') {
+          if (idx === 0) launchTvDrive();
+          else if (idx === 1) enterTvView3d();
+          else if (idx === 2) {
+            setTvMenuTab('cars');
+            setTvFocusIndex(0);
+          } else {
+            setTvMenuTab('friends');
+            setTvFocusIndex(0);
+          }
+          return;
+        }
+        if (tab === 'cars' && ownedCars[idx]) {
+          selectTvConsoleCar(ownedCars[idx]);
+          return;
+        }
+        if (tab === 'world') {
+          if (idx < ONLINE_SERVERS.length) {
+            const srv = ONLINE_SERVERS[idx];
+            setTvSelectedCountry(srv.code);
+            onlineMultiplayer.setCountry(srv.code);
+            flashTvNotice(`Server region: ${srv.label}`);
+          } else {
+            const loc = SPAWN_LOCATIONS[idx - ONLINE_SERVERS.length];
+            if (loc) {
+              setTvSelectedCityId(loc.id);
+              flashTvNotice(`Destination: ${loc.title}`);
+            }
+          }
+          return;
+        }
+        if (tab === 'friends') {
+          if (idx === 0) {
+            setTvMenuPrompt('friend_id');
+          } else if (idx === 1) {
+            launchTvDrive({ mode: 'online', friendsOnly: true });
+          } else if (idx === 2) {
+            launchTvDrive({ mode: 'online', friendsOnly: false });
+          } else {
+            const f = friends[idx - 3];
+            if (f?.online && f.live) {
+              launchTvDrive({
+                mode: 'online',
+                country: f.live.country,
+                cityId: f.live.cityId,
+                cityLabel: f.live.cityLabel,
+                followFriendId: f.id,
+              });
+            } else if (f) {
+              flashTvNotice(`${f.lastKnownName || f.id} is offline right now.`);
+            }
+          }
+          return;
+        }
+        if (tab === 'drive') {
+          if (idx === 0) {
+            setTvDriveMode('solo');
+            setTvFriendsOnly(false);
+          } else if (idx === 1) {
+            setTvDriveMode('online');
+            setTvFriendsOnly(false);
+          } else if (idx === 2) {
+            setTvDriveMode('online');
+            setTvFriendsOnly(true);
+          } else if (idx === 3) {
+            launchTvDrive();
+          } else {
+            enterTvView3d();
+          }
+        }
+      }
+    },
+    [enterTvView3d, flashTvNotice, launchTvDrive, selectTvConsoleCar],
+  );
+
+  const handleTvMenuNavRef = useRef(handleTvMenuNav);
+  handleTvMenuNavRef.current = handleTvMenuNav;
+  const returnTvToConsoleHomeRef = useRef(returnTvToConsoleHome);
+  returnTvToConsoleHomeRef.current = returnTvToConsoleHome;
+  const enterTvView3dRef = useRef(enterTvView3d);
+  enterTvView3dRef.current = enterTvView3d;
+  const launchTvDriveRef = useRef(launchTvDrive);
+  launchTvDriveRef.current = launchTvDrive;
+  const flashTvNoticeRef = useRef(flashTvNotice);
+  flashTvNoticeRef.current = flashTvNotice;
+
+  // Allow LG TV Magic Remote arrow keys / Enter / Back on the zero-WebGL console menu
+  useEffect(() => {
+    if (deviceRole !== 'tv_host' || !tvRemoteState.peerConnected || tvScreenMode !== 'menu') {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        handleTvMenuNavRef.current('up');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        handleTvMenuNavRef.current('down');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleTvMenuNavRef.current('left');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleTvMenuNavRef.current('right');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleTvMenuNavRef.current('confirm');
+      } else if (e.key === 'Escape' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleTvMenuNavRef.current('back');
+      } else if (e.key === 'q' || e.key === 'Q') {
+        handleTvMenuNavRef.current('l1');
+      } else if (e.key === 'e' || e.key === 'E') {
+        handleTvMenuNavRef.current('r1');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deviceRole, tvRemoteState.peerConnected, tvScreenMode]);
 
   // Pause local 3D engine while this device acts purely as the wireless phone controller
   useEffect(() => {
@@ -831,8 +1280,14 @@ function GameApp() {
       onPeerConnected: () => {
         if (cancelled) return;
         setLoadingDismissed(true);
-        setTvEngineReadyToBoot(true);
-        engineRef.current?.setOverlayVisible(false);
+        setErrorMessage(null);
+        // Stay in zero-WebGL PS5 Console Menu until user chooses View 3D or Drive!
+        setInGarageLobby(true);
+        setTvScreenMode('menu');
+        setTvMenuTab('home');
+        setTvFocusIndex(0);
+        setTvMenuPrompt(undefined);
+        setTvEngineReadyToBoot(false);
       },
       onPeerDisconnected: () => {
         if (cancelled) return;
@@ -845,9 +1300,7 @@ function GameApp() {
           handbrake: false,
           boost: false,
         });
-        if (!inGarageLobbyRef.current) {
-          void handleReturnToGarageRef.current();
-        }
+        returnTvToConsoleHomeRef.current();
       },
       onInput: (pkt) => {
         if (cancelled) return;
@@ -953,52 +1406,39 @@ function GameApp() {
           eng?.repairPlayerVehicle();
         } else if (act.type === 'unflip_vehicle') {
           eng?.unflipVehicle();
-        } else if (act.type === 'launch_city') {
-          tvLaunchErrorRef.current = null;
-          void handleSelectCityRef.current(act.cityId).catch((err) => {
-            const msg = err instanceof Error ? err.message : 'Unable to launch city on TV.';
-            tvLaunchErrorRef.current = msg;
-          });
-        } else if (act.type === 'launch_online_tv') {
-          tvLaunchErrorRef.current = null;
-          const matchedDest = SPAWN_LOCATIONS.find(
-            (loc) => loc.destination.cityId === act.cityId,
-          )?.destination;
-          const dest: SpawnDestination = matchedDest ?? {
-            kind: 'coords',
-            x: 0,
-            z: 0,
-            areaLabel: act.cityLabel,
-            cityId: act.cityId as CityId,
-          };
-          const myId = onlineMultiplayer.getSnapshot().myPlayerId;
-          const roomId = act.friendsOnly
-            ? makePrivateRoomId(myId)
-            : makePublicRoomId(act.country, act.cityId);
-          void handleLaunchOnlineRef
-            .current({
-              room: {
-                roomId,
-                country: act.country,
-                cityId: act.cityId,
-                cityLabel: act.cityLabel,
-                friendsOnly: act.friendsOnly,
-                showCustomBody: true,
-                hostFriendId: act.followFriendId,
-              },
-              dest,
-              followFriendId: act.followFriendId,
-            })
-            .catch((err) => {
-              const msg =
-                err instanceof Error
-                  ? err.message
-                  : 'Internet connection is required to join an online room.';
-              tvLaunchErrorRef.current = msg;
+        } else if (act.type === 'menu_nav') {
+          handleTvMenuNavRef.current(act.cmd);
+        } else if (act.type === 'menu_set_tab') {
+          setTvMenuPrompt(undefined);
+          setTvMenuTab(act.tab);
+          setTvFocusIndex(0);
+        } else if (act.type === 'tv_request_text_submit' && act.field === 'friend_id') {
+          setTvMenuPrompt(undefined);
+          const query = act.value.trim();
+          if (query) {
+            void onlineMultiplayer.lookupAndAddFriendById(query).then((res) => {
+              flashTvNoticeRef.current(res.message);
             });
+          }
+        } else if (act.type === 'tv_view_3d') {
+          enterTvView3dRef.current();
+        } else if (act.type === 'tv_start_drive') {
+          launchTvDriveRef.current();
+        } else if (act.type === 'tv_return_console_home') {
+          returnTvToConsoleHomeRef.current();
+        } else if (act.type === 'launch_city') {
+          launchTvDriveRef.current({ mode: 'solo', cityId: act.cityId });
+        } else if (act.type === 'launch_online_tv') {
+          launchTvDriveRef.current({
+            mode: 'online',
+            country: act.country,
+            cityId: act.cityId,
+            cityLabel: act.cityLabel,
+            friendsOnly: act.friendsOnly,
+            followFriendId: act.followFriendId,
+          });
         } else if (act.type === 'return_garage') {
-          tvLaunchErrorRef.current = null;
-          void handleReturnToGarageRef.current();
+          returnTvToConsoleHomeRef.current();
         }
       },
     });
@@ -1050,6 +1490,10 @@ function GameApp() {
           ? `${onlineSnap.activeRoom.cityLabel} · ${getServerRegionByCode(onlineSnap.activeRoom.country).shortLabel}`
           : undefined,
         launchError: tvLaunchErrorRef.current ?? undefined,
+        tvScreenMode: tvScreenModeRef.current,
+        tvMenuTab: tvMenuTabRef.current,
+        tvMenuPrompt: tvMenuPromptRef.current,
+        tvNotice: tvNoticeRef.current,
       });
     }, 85);
     return () => window.clearInterval(id);
@@ -1125,9 +1569,15 @@ function GameApp() {
   const handleEnterTvHostMode = useCallback(() => {
     tvRemoteSession.disconnect(false);
     pendingTvProfileRef.current = null;
+    pendingTvBootActionRef.current = null;
     setSyncedTvProfile(null);
     onlineMultiplayer.setTvPairedPlayerIdentity(null);
     setErrorMessage(null);
+    setTvMenuPrompt(undefined);
+    setTvNotice(undefined);
+    setTvScreenMode('menu');
+    setTvMenuTab('home');
+    setTvFocusIndex(0);
     setInGarageLobby(true);
     setTvEngineReadyToBoot(false);
     setLoadingDismissed(true);
@@ -1212,11 +1662,56 @@ function GameApp() {
               stats={stats}
               remoteState={tvRemoteState}
               profile={syncedTvProfile}
+              screenMode={tvScreenMode === 'view3d' ? 'view3d' : 'menu'}
+              activeTab={tvMenuTab}
+              focusIndex={tvFocusIndex}
+              selectedCountry={tvSelectedCountry}
+              selectedCityId={tvSelectedCityId}
+              driveMode={tvDriveMode}
+              friendsOnly={tvFriendsOnly}
+              onlineSnap={tvOnlineSnap}
+              tvNotice={tvNotice}
+              tvMenuPrompt={tvMenuPrompt}
               audioUnlocked={tvAudioUnlocked}
               audioMuted={tvAudioMuted}
               onUnlockAudio={handleUnlockTvAudio}
               onToggleMute={handleToggleTvMute}
               onDisconnectTv={handleExitTvHostMode}
+              onSelectTab={(tab) => {
+                setTvMenuPrompt(undefined);
+                setTvMenuTab(tab);
+                setTvFocusIndex(0);
+              }}
+              onSelectCar={selectTvConsoleCar}
+              onSelectCountry={(code) => {
+                setTvSelectedCountry(code);
+                onlineMultiplayer.setCountry(code);
+                flashTvNotice(`Server region: ${getServerRegionByCode(code).label}`);
+              }}
+              onSelectCity={(id) => {
+                setTvSelectedCityId(id);
+                const loc = SPAWN_LOCATIONS.find((l) => l.id === id);
+                if (loc) flashTvNotice(`Destination: ${loc.title}`);
+              }}
+              onSetDriveMode={setTvDriveMode}
+              onSetFriendsOnly={setTvFriendsOnly}
+              onPromptFriendId={() => setTvMenuPrompt('friend_id')}
+              onRemoveFriend={(id) => {
+                onlineMultiplayer.removeFriendById(id);
+                flashTvNotice(`Removed ${id}`);
+              }}
+              onJoinFriend={(friendId, country, cityId, cityLabel) =>
+                launchTvDrive({
+                  mode: 'online',
+                  country,
+                  cityId,
+                  cityLabel,
+                  followFriendId: friendId,
+                })
+              }
+              onLaunchDrive={(override) => launchTvDrive(override)}
+              onEnterView3d={enterTvView3d}
+              onReturnHome={returnTvToConsoleHome}
             />
           )
         ) : (
@@ -1385,6 +1880,16 @@ function GameApp() {
               {errorMessage}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              {deviceRole === 'tv_host' && tvRemoteState.peerConnected && (
+                <button
+                  type="button"
+                  data-testid="error-back-tv-garage"
+                  onClick={returnTvToConsoleHome}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-emerald-500"
+                >
+                  Back to TV Garage
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="error-switch-tv-mode"
