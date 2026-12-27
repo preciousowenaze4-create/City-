@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color:#0b1220;color:#f1f5f9;">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -33,8 +33,54 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0b1220] text-slate-100 antialiased overflow-hidden select-none">
-    <div id="root"></div>
+  <body class="bg-[#0b1220] text-slate-100 antialiased overflow-hidden select-none" style="margin:0;background-color:#0b1220;color:#f1f5f9;">
+    <div id="root" style="width:100%;height:100%;background-color:#0b1220;"></div>
+    <div id="boot-fallback" style="display:none;position:fixed;inset:0;z-index:9999;background:#0b1220;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;align-items:center;justify-content:center;padding:24px;text-align:center;">
+      <div style="max-width:440px;border:1px solid rgba(56,189,248,0.35);background:#0f172a;border-radius:16px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,0.75);">
+        <div style="font-size:18px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#38bdf8;">Garage Screen Notice</div>
+        <p id="boot-fallback-msg" style="margin:12px 0 18px;font-size:13px;line-height:1.5;color:#cbd5e1;">Could not finish starting on this browser. Tap Reload or update Chrome on your TV.</p>
+        <button type="button" onclick="window.location.reload()" style="background:#38bdf8;color:#08101c;border:none;border-radius:10px;padding:10px 22px;font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;">Reload</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        if (typeof globalThis !== 'undefined' && typeof globalThis.structuredClone !== 'function') {
+          globalThis.structuredClone = function (v) {
+            return v === undefined ? v : JSON.parse(JSON.stringify(v));
+          };
+        }
+        if (typeof Array !== 'undefined' && typeof Array.prototype.at !== 'function') {
+          Array.prototype.at = function (index) {
+            var i = index < 0 ? this.length + index : index;
+            return i >= 0 && i < this.length ? this[i] : undefined;
+          };
+        }
+        var mounted = false;
+        window.__markAppMounted = function () {
+          mounted = true;
+          var el = document.getElementById('boot-fallback');
+          if (el) el.style.display = 'none';
+        };
+        function showFallback(reason) {
+          if (mounted) return;
+          var el = document.getElementById('boot-fallback');
+          var msg = document.getElementById('boot-fallback-msg');
+          if (msg && reason) msg.textContent = String(reason);
+          if (el) el.style.display = 'flex';
+        }
+        window.addEventListener('error', function (ev) {
+          if (!mounted && ev && ev.message) {
+            showFallback('Browser startup error: ' + ev.message);
+          }
+        });
+        window.setTimeout(function () {
+          var root = document.getElementById('root');
+          if (!mounted && (!root || !root.firstElementChild)) {
+            showFallback('This browser took too long to load the app scripts. Check your connection or update Chrome on this TV, then tap Reload.');
+          }
+        }, 9000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

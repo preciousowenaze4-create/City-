@@ -209,7 +209,10 @@ export function isMobileUserAgent(
 }
 
 export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameSettings {
-  const base = structuredClone(DEFAULT_GAME_SETTINGS);
+  const base: GameSettings =
+    typeof structuredClone === 'function'
+      ? structuredClone(DEFAULT_GAME_SETTINGS)
+      : (JSON.parse(JSON.stringify(DEFAULT_GAME_SETTINGS)) as GameSettings);
   if (!isMobile) return base;
   return {
     ...base,

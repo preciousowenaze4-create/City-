@@ -1267,11 +1267,16 @@ export class OpenWorldEngine {
     if (this.disposed) return;
 
     this.setGarageLocked(true, { skipShowroomMount: true });
-    if (selected?.modelUrl) {
-      await this.previewShowroomCar(selected.modelUrl, selected.id);
-    }
+    await Promise.all([
+      this.customDistricts?.ensureZoneMounted('cpm_garage', 8000),
+      selected?.modelUrl
+        ? this.previewShowroomCar(selected.modelUrl, selected.id)
+        : Promise.resolve(),
+    ]);
     if (this.disposed) return;
 
+    this.updateCustomDistrictVisibility();
+    this.customDistricts?.setMiddleGarageDoorClosed(true, true);
     this.maybeBeginShowroomArrival();
     this.updateGarageShadowMode(true);
     this.syncAtmosphereImmediate(0.016);
@@ -1823,7 +1828,10 @@ export class OpenWorldEngine {
 
   public cycleGarageCornerView(): void {
     this.unlockAudioOnGesture();
-    this.applyGarageViewForCurrentAspect(this.garageViewIdx + 1, false);
+    this.applyGarageViewForCurrentAspect(this.garageViewIdx + 1, this.isSoftwareGl);
+    if (this.isSoftwareGl) {
+      this.renderImmediateFrame();
+    }
   }
 
   public focusGarageView(index: number): void {
@@ -1837,6 +1845,28 @@ export class OpenWorldEngine {
     this.exitExteriorWorkshop(false);
     this.exitCarUpgradeBay();
     this.focusGarageView(0);
+  }
+
+  public snapShowroomToShowcase(): void {
+    this.garageLocked = true;
+    this.freeCam = false;
+    this.carUpgradePhase = 'idle';
+    this.upgradeSeq = null;
+    this.pendingShowroomArrival = false;
+    this.garageArrivalStage = 'parked';
+    this.isFlying = false;
+    this.syncViewportDimensions(true);
+    this.updateCameraFov();
+    this.updateCustomDistrictVisibility();
+    this.customDistricts?.setMiddleGarageDoorClosed(true, true);
+    if (this.showroomArrival) {
+      this.showroomArrival.active = false;
+      this.showroomArrival.applyPose(1, 0, 0, 0, 0, false, true);
+    }
+    this.applyGarageViewForCurrentAspect(0, true);
+    this.updateGarageShadowMode(true);
+    this.syncAtmosphereImmediate(0.016);
+    this.renderImmediateFrame();
   }
 
   private applyUpgradeBayLighting(active: boolean): void {
@@ -4798,8 +4828,14 @@ export class OpenWorldEngine {
               this.garageArrivalStage === 'opening_door'
             ) {
               this.customDistricts?.setMiddleGarageDoorClosed(false, false);
+            } else if (this.garageLocked && this.garageArrivalStage === 'parked') {
+              this.customDistricts?.setMiddleGarageDoorClosed(true, true);
+              this.applyGarageViewForCurrentAspect(this.garageViewIdx, true);
             }
             this.showroomRefreshPose?.();
+            if (this.garageLocked && this.garageArrivalStage === 'parked') {
+              this.renderImmediateFrame();
+            }
           }
         },
         onProgress: (loadedCount) => {

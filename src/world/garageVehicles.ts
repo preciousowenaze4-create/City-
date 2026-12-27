@@ -3088,7 +3088,9 @@ export function applyNewAccountStarterGarage(): void {
 
 export function exportGarageStateSnapshot(): PersistedGarageCarsState {
   hydrateState();
-  return structuredClone(state);
+  return typeof structuredClone === 'function'
+    ? structuredClone(state)
+    : (JSON.parse(JSON.stringify(state)) as PersistedGarageCarsState);
 }
 
 export function importGarageStateSnapshot(raw: unknown): void {

@@ -1,6 +1,7 @@
 import type { CityId } from './spawnCatalog';
+import type { AuthProviderKind } from './supabaseAuth';
 import type { DriveTrainMode, EngineIgnitionState, GearMode } from './vehicleCapabilities';
-import type { VehicleExchangePayload } from './garageVehicles';
+import { sanitizeVehicleExchangePayload, type VehicleExchangePayload } from './garageVehicles';
 
 export const TV_PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const TV_PAIRING_CODE_LEN = 6;
@@ -34,13 +35,49 @@ export interface TvControllerInputPacket {
   driveCameraIdx: number;
 }
 
+export interface TvOwnedCarSummary {
+  carId: string;
+  name: string;
+  brand: string;
+  horsepower: number;
+  drivetrain: 'RWD' | 'FWD' | 'AWD';
+  paintHex: string;
+  vehicle: VehicleExchangePayload;
+}
+
+export interface TvProfileSyncPayload {
+  displayName: string;
+  avatarId: string;
+  playerId: string;
+  signedInEmail: string | null;
+  authProvider: AuthProviderKind | null;
+  selectedCarId: string;
+  ownedCars: TvOwnedCarSummary[];
+  cash: number;
+  coins: number;
+}
+
 export type TvControllerAction =
   | { type: 'toggle_ignition'; ts: number }
   | { type: 'repair_vehicle'; ts: number }
   | { type: 'unflip_vehicle'; ts: number }
   | { type: 'launch_city'; cityId: string; ts: number }
+  | {
+      type: 'launch_online_tv';
+      country: string;
+      cityId: string;
+      cityLabel: string;
+      friendsOnly: boolean;
+      followFriendId?: string;
+      ts: number;
+    }
   | { type: 'return_garage'; ts: number }
   | { type: 'sync_vehicle'; vehicle: VehicleExchangePayload; cityId?: string; ts: number }
+  | { type: 'sync_profile'; profile: TvProfileSyncPayload; ts: number }
+  | { type: 'select_garage_car'; vehicle: VehicleExchangePayload; ts: number }
+  | { type: 'cycle_garage_camera'; ts: number }
+  | { type: 'reset_garage_camera'; ts: number }
+  | { type: 'set_garage_time'; mode: 'day' | 'golden' | 'sunset' | 'night'; ts: number }
   | { type: 'ping'; clientSentMs: number }
   | { type: 'pong'; clientSentMs: number; serverRxMs: number }
   | { type: 'disconnect'; reason?: string };
@@ -60,6 +97,10 @@ export interface TvTelemetryPacket {
   fuelLevel: number; // 0..100
   isFlipped: boolean;
   driveCameraIdx: number;
+  inOnlineRoom?: boolean;
+  onlineRoomCount?: number;
+  onlineRoomLabel?: string;
+  launchError?: string;
 }
 
 export interface TvSignalPayload {
@@ -79,7 +120,7 @@ export type TvTransportStatus =
   | 'error';
 
 export const SMART_TV_UA_PATTERN =
-  /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|Toshiba/i;
+  /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML/i;
 
 export function isSmartTvUserAgent(ua: string): boolean {
   if (!ua) return false;
@@ -273,6 +314,78 @@ export function sanitizeTvTelemetryPacket(raw: unknown): TvTelemetryPacket | nul
     fuelLevel: Math.round(clampNumber(o.fuelLevel, 0, 100, 78)),
     isFlipped: Boolean(o.isFlipped),
     driveCameraIdx: Math.round(clampNumber(o.driveCameraIdx, 0, 2, 0)),
+    inOnlineRoom: Boolean(o.inOnlineRoom),
+    onlineRoomCount:
+      typeof o.onlineRoomCount === 'number' && Number.isFinite(o.onlineRoomCount)
+        ? Math.max(0, Math.round(o.onlineRoomCount))
+        : 0,
+    onlineRoomLabel:
+      typeof o.onlineRoomLabel === 'string' && o.onlineRoomLabel.trim()
+        ? o.onlineRoomLabel.trim().slice(0, 48)
+        : undefined,
+    launchError:
+      typeof o.launchError === 'string' && o.launchError.trim()
+        ? o.launchError.trim().slice(0, 140)
+        : undefined,
+  };
+}
+
+export function sanitizeTvProfileSyncPayload(raw: unknown): TvProfileSyncPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const displayName =
+    typeof o.displayName === 'string' && o.displayName.trim()
+      ? o.displayName.trim().slice(0, 28)
+      : 'Driver';
+  const avatarId =
+    typeof o.avatarId === 'string' && o.avatarId.trim()
+      ? o.avatarId.trim().slice(0, 48)
+      : 'modular_male_01';
+  const rawPid = typeof o.playerId === 'string' ? o.playerId.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  const playerId = rawPid.slice(0, 12) || 'DRIVER';
+  const signedInEmail =
+    typeof o.signedInEmail === 'string' && o.signedInEmail.trim()
+      ? o.signedInEmail.trim().slice(0, 96)
+      : null;
+  const authProvider: AuthProviderKind | null =
+    o.authProvider === 'google' || o.authProvider === 'email' || o.authProvider === 'both'
+      ? o.authProvider
+      : null;
+
+  const ownedCars: TvOwnedCarSummary[] = [];
+  if (Array.isArray(o.ownedCars)) {
+    for (const item of o.ownedCars.slice(0, 16)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const safeVeh = sanitizeVehicleExchangePayload(rec.vehicle);
+      if (!safeVeh) continue;
+      ownedCars.push({
+        carId: safeVeh.carId,
+        name: safeVeh.name,
+        brand: safeVeh.brand,
+        horsepower: safeVeh.horsepower,
+        drivetrain: safeVeh.drivetrain,
+        paintHex: safeVeh.paintHex,
+        vehicle: safeVeh,
+      });
+    }
+  }
+
+  const selectedCarId =
+    typeof o.selectedCarId === 'string' && o.selectedCarId.trim()
+      ? o.selectedCarId.trim().slice(0, 64)
+      : ownedCars[0]?.carId || '';
+
+  return {
+    displayName,
+    avatarId,
+    playerId,
+    signedInEmail,
+    authProvider,
+    selectedCarId,
+    ownedCars,
+    cash: typeof o.cash === 'number' && Number.isFinite(o.cash) ? Math.max(0, Math.round(o.cash)) : 0,
+    coins: typeof o.coins === 'number' && Number.isFinite(o.coins) ? Math.max(0, Math.round(o.coins)) : 0,
   };
 }
 

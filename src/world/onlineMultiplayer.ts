@@ -392,7 +392,12 @@ function getOrCreateDeviceId(): string {
   }
 }
 
+let tvPairedPlayerIdOverride: string | null = null;
+
 export function getMyOnlinePlayerId(): string {
+  if (tvPairedPlayerIdOverride && isValidFriendId(tvPairedPlayerIdOverride)) {
+    return tvPairedPlayerIdOverride;
+  }
   const session = getAuthSessionState();
   if (session.userId) {
     return formatPlayerShortId(session.userId);
@@ -1833,6 +1838,17 @@ class OnlineMultiplayerService {
       if (now - rec.receivedAtMs > STALE_PLAYER_MS) {
         this.remotePlayers.delete(pid);
       }
+    }
+  }
+
+  public setTvPairedPlayerIdentity(playerId: string | null): void {
+    const next = playerId && isValidFriendId(playerId) ? normalizePlayerId(playerId) : null;
+    if (tvPairedPlayerIdOverride === next) return;
+    tvPairedPlayerIdOverride = next;
+    this.lastLobbyIdentitySig = '';
+    this.emit();
+    if (this.lobbyChannel) {
+      void this.trackLobbyPresence();
     }
   }
 }

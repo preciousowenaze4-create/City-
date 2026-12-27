@@ -8,6 +8,8 @@ interface TvDriveHudProps {
   stats: WorldStats;
   remoteState: TvRemoteState;
   boostReserve: number;
+  driverName?: string;
+  playerId?: string;
   audioUnlocked: boolean;
   audioMuted: boolean;
   onUnlockAudio: () => void;
@@ -38,6 +40,8 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
   stats,
   remoteState,
   boostReserve,
+  driverName,
+  playerId,
   audioUnlocked,
   audioMuted,
   onUnlockAudio,
@@ -128,8 +132,13 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
         <div className="flex flex-col leading-tight">
           <div className="flex items-center gap-2">
             <span className="font-display text-sm font-black tracking-wider text-white uppercase">
-              PLAYER 1
+              {driverName ? `${driverName} · P1` : 'PLAYER 1'}
             </span>
+            {playerId && (
+              <span className="rounded bg-sky-500/20 border border-sky-400/35 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-200">
+                ID {playerId}
+              </span>
+            )}
             <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
               {remoteState.p2pActive ? 'WI-FI P2P' : 'RELAY'}
               {remoteState.latencyMs !== null ? ` · ${remoteState.latencyMs}ms` : ''}

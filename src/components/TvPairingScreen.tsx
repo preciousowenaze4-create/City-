@@ -52,8 +52,28 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
     <div
       data-testid="tv-pairing-screen"
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#060a12]/90 p-3 sm:p-6 text-white select-none"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 30,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#060a12',
+        color: '#ffffff',
+        padding: 16,
+      }}
     >
-      <div className="relative w-full max-w-4xl max-h-[94dvh] overflow-y-auto rounded-3xl border border-sky-400/35 bg-gradient-to-br from-[#0b1322] via-[#09101d] to-[#060a12] p-4 sm:p-8 shadow-[0_28px_90px_rgba(0,0,0,0.85)]">
+      <div
+        className="relative w-full max-w-4xl max-h-[94dvh] overflow-y-auto rounded-3xl border border-sky-400/35 bg-gradient-to-br from-[#0b1322] via-[#09101d] to-[#060a12] p-4 sm:p-8 shadow-[0_28px_90px_rgba(0,0,0,0.85)]"
+        style={{
+          width: '100%',
+          maxWidth: 896,
+          backgroundColor: '#0b1322',
+          border: '1px solid rgba(56,189,248,0.35)',
+          borderRadius: 24,
+        }}
+      >
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 sm:pb-4">
           <div className="flex items-center gap-3">

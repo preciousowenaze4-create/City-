@@ -12,6 +12,7 @@ import {
   normalizeTvPairingCode,
   parseTvUrlIntent,
   sanitizeTvInputPacket,
+  sanitizeTvProfileSyncPayload,
   sanitizeTvTelemetryPacket,
 } from './tvRemoteProtocol';
 import { generateQrMatrix } from './tvQrMatrix';
@@ -28,7 +29,7 @@ test('TV pairing code generator produces 6 valid uppercase non-ambiguous charact
   assert.equal(formatTvPairingCodeDisplay('ABC234'), 'ABC 234');
 });
 
-test('Smart TV browser detection and URL intent routing work across Samsung/LG/Android TV and query params', () => {
+test('Smart TV browser detection and URL intent routing work across Samsung/LG/TCL/MiTV/Android TV and mobile', () => {
   assert.equal(
     isSmartTvUserAgent(
       'Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/7.0 TV Safari/537.36',
@@ -37,6 +38,14 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/A
   );
   assert.equal(
     isSmartTvUserAgent('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36'),
+    true,
+  );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (Linux; Android 11; MiTV-MSSP2) AppleWebKit/537.36 Chrome/90.0.4430.210 Safari/537.36'),
+    true,
+  );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (Linux; Android 12; TCL Google TV Leanback) AppleWebKit/537.36 Chrome/96.0.4664.104 Safari/537.36'),
     true,
   );
   assert.equal(
@@ -102,7 +111,7 @@ test('computeSteerFromArcPointer maps top/center/bottom thumb positions symmetri
   assert.ok(bottomRightSteer > 0.8, `expected > 0.8 got ${bottomRightSteer}`);
 });
 
-test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp out-of-range fields safely', () => {
+test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp fields and preserve online room flags', () => {
   const base = createDefaultTvControllerInput();
   const parsed = sanitizeTvInputPacket({
     ...base,
@@ -127,6 +136,9 @@ test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp out-of-range fie
     engineState: 'running',
     gearLabel: 'S',
     fuelLevel: 150,
+    inOnlineRoom: true,
+    onlineRoomCount: 6,
+    onlineRoomLabel: 'Midtown NYC · GLOBAL',
   });
   assert.ok(tel);
   assert.equal(tel.speedKmh, 500);
@@ -134,6 +146,63 @@ test('sanitizeTvInputPacket and sanitizeTvTelemetryPacket clamp out-of-range fie
   assert.equal(tel.engineState, 'running');
   assert.equal(tel.gearLabel, 'S');
   assert.equal(tel.fuelLevel, 100);
+  assert.equal(tel.inOnlineRoom, true);
+  assert.equal(tel.onlineRoomCount, 6);
+  assert.equal(tel.onlineRoomLabel, 'Midtown NYC · GLOBAL');
+});
+
+test('sanitizeTvProfileSyncPayload validates identity, provider, balances, and owned cars', () => {
+  const safe = sanitizeTvProfileSyncPayload({
+    displayName: '   AceDriver   ',
+    avatarId: 'modular_female_01',
+    playerId: 'id: abc-1234',
+    signedInEmail: 'ace@example.com',
+    authProvider: 'google',
+    selectedCarId: 'bmw_m2_cs',
+    cash: -400,
+    coins: 120.6,
+    ownedCars: [
+      {
+        carId: 'bmw_m2_cs',
+        vehicle: {
+          carId: 'bmw_m2_cs',
+          name: 'BMW M2 CS',
+          brand: 'BMW',
+          modelUrl: '/models/bmw_m2_cs.glb',
+          horsepower: 444,
+          torqueNm: 550,
+          weightKg: 1550,
+          drivetrain: 'RWD',
+          engineProfile: 'bmw_m2_cs_s58_i6',
+          paintHex: '#1D4ED8',
+          exteriorFinish: 'Metallic',
+          vinylCount: 0,
+          modCount: 2,
+          upgradePatch: {},
+        },
+      },
+      {
+        // Unsafe javascript: URL must be dropped cleanly
+        carId: 'bad_car',
+        vehicle: {
+          carId: 'bad_car',
+          name: 'Bad',
+          brand: 'X',
+          modelUrl: 'javascript:alert(1)',
+        },
+      },
+    ],
+  });
+  assert.ok(safe);
+  assert.equal(safe.displayName, 'AceDriver');
+  assert.equal(safe.avatarId, 'modular_female_01');
+  assert.equal(safe.playerId, 'IDABC1234');
+  assert.equal(safe.authProvider, 'google');
+  assert.equal(safe.cash, 0);
+  assert.equal(safe.coins, 121);
+  assert.equal(safe.ownedCars.length, 1);
+  assert.equal(safe.ownedCars[0].carId, 'bmw_m2_cs');
+  assert.equal(safe.selectedCarId, 'bmw_m2_cs');
 });
 
 test('generateQrMatrix produces valid square QR matrix with intact 7x7 finder patterns', () => {
@@ -141,16 +210,13 @@ test('generateQrMatrix produces valid square QR matrix with intact 7x7 finder pa
   assert.ok(qr.size >= 21 && qr.size <= 41);
   assert.equal(qr.modules.length, qr.size);
   assert.equal(qr.modules[0].length, qr.size);
-  // Top-left finder corners + center
   assert.equal(qr.modules[0][0], true);
   assert.equal(qr.modules[0][6], true);
   assert.equal(qr.modules[6][0], true);
   assert.equal(qr.modules[3][3], true);
   assert.equal(qr.modules[1][1], false);
-  // Top-right finder
   assert.equal(qr.modules[0][qr.size - 1], true);
   assert.equal(qr.modules[3][qr.size - 4], true);
-  // Bottom-left finder
   assert.equal(qr.modules[qr.size - 1][0], true);
   assert.equal(qr.modules[qr.size - 4][3], true);
 });

@@ -95,6 +95,9 @@ export default defineConfig(({ mode }) => {
       __SUPABASE_URL__: JSON.stringify(resolvedSupabaseUrl),
       __SUPABASE_ANON_KEY__: JSON.stringify(resolvedSupabaseAnonKey),
     },
+    build: {
+      target: ['chrome87', 'safari14', 'edge88', 'firefox88'],
+    },
     assetsInclude: ['**/*.glb', '**/*.gltf', '**/*.fbx', '**/*.obj'],
     plugins: [
       react(),

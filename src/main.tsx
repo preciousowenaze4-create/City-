@@ -1,3 +1,15 @@
+if (typeof globalThis !== 'undefined' && typeof globalThis.structuredClone !== 'function') {
+  (globalThis as unknown as { structuredClone: <T>(v: T) => T }).structuredClone = <T,>(v: T): T =>
+    v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T);
+}
+if (typeof Array !== 'undefined' && typeof Array.prototype.at !== 'function') {
+  // eslint-disable-next-line no-extend-native
+  Array.prototype.at = function <T>(this: T[], index: number): T | undefined {
+    const i = index < 0 ? this.length + index : index;
+    return i >= 0 && i < this.length ? this[i] : undefined;
+  };
+}
+
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
@@ -39,4 +51,8 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>,
 );
+
+if (typeof window !== 'undefined') {
+  (window as unknown as { __markAppMounted?: () => void }).__markAppMounted?.();
+}
 

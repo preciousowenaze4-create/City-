@@ -15,6 +15,7 @@ import { PhoneTvController } from './components/PhoneTvController';
 import { PWAOverlay } from './components/PWAOverlay';
 import { ReusableLoadingOverlay } from './components/ReusableLoadingOverlay';
 import { TouchDriveHud } from './components/TouchDriveHud';
+import { TvConsoleGarageHud } from './components/TvConsoleGarageHud';
 import { TvDriveHud } from './components/TvDriveHud';
 import { TvPairingScreen } from './components/TvPairingScreen';
 import { WorldMapHud } from './components/WorldMapHud';
@@ -22,8 +23,10 @@ import { usePWAInstall } from './hooks/usePWAInstall';
 import { resolveAppGateState } from './lib/pwaEnvironment';
 import { carAudioEngine } from './world/carAudioEngine';
 import {
+  getDriverProfile,
   hasCompletedOnboarding,
   markOnboardingCompleted,
+  setDriverProfile,
 } from './world/driverAvatars';
 import {
   getGameSettings,
@@ -32,6 +35,7 @@ import {
 } from './world/gameSettings';
 import {
   buildVehicleExchangePayload,
+  getOwnedVehicles,
   getSelectedVehicleSpec,
   receiveExchangedVehicle,
 } from './world/garageVehicles';
@@ -46,6 +50,9 @@ import {
 } from './world/supabaseAuth';
 import {
   computeSpawnOffsetNearFriend,
+  getServerRegionByCode,
+  makePrivateRoomId,
+  makePublicRoomId,
   onlineMultiplayer,
 } from './world/onlineMultiplayer';
 import {
@@ -59,7 +66,9 @@ import { SPAWN_LOCATIONS, type SpawnDestination } from './world/spawnCatalog';
 import {
   generateTvPairingCode,
   parseTvUrlIntent,
+  sanitizeTvProfileSyncPayload,
   type DeviceSessionRole,
+  type TvProfileSyncPayload,
   type TvTelemetryPacket,
 } from './world/tvRemoteProtocol';
 import { tvRemoteSession, type TvRemoteState } from './world/tvRemoteSession';
@@ -149,6 +158,17 @@ function GameApp() {
   const [tvAudioUnlocked, setTvAudioUnlocked] = useState(false);
   const [tvAudioMuted, setTvAudioMuted] = useState(false);
   const [tvBoostReserve, setTvBoostReserve] = useState(1);
+  const [tvEngineReadyToBoot, setTvEngineReadyToBoot] = useState<boolean>(
+    () => !tvIntent.startInTvHost,
+  );
+  const [syncedTvProfile, setSyncedTvProfile] = useState<TvProfileSyncPayload | null>(null);
+  const pendingTvProfileRef = useRef<TvProfileSyncPayload | null>(null);
+
+  useEffect(() => {
+    if (deviceRole !== 'tv_host' || tvRemoteState.peerConnected) {
+      setTvEngineReadyToBoot(true);
+    }
+  }, [deviceRole, tvRemoteState.peerConnected]);
 
   useEffect(() => {
     initSupabaseAuth();
@@ -190,6 +210,7 @@ function GameApp() {
   }, [gameSettings.graphics.colorCorrection, gameSettings.graphics.bloom]);
 
   useEffect(() => {
+    if (!tvEngineReadyToBoot) return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -202,11 +223,35 @@ function GameApp() {
       const autostartParam =
         typeof window !== 'undefined' &&
         new URLSearchParams(window.location.search).get('autostart') === '1';
-      engine.setOverlayVisible(!autostartParam);
+      engine.setOverlayVisible(!autostartParam && deviceRole !== 'tv_host');
       if (typeof window !== 'undefined') {
         (window as unknown as { __engine?: unknown }).__engine = engine;
       }
       engineRef.current = engine;
+
+      const pendingProfile = pendingTvProfileRef.current;
+      if (pendingProfile) {
+        const chosen =
+          pendingProfile.ownedCars.find((c) => c.carId === pendingProfile.selectedCarId) ??
+          pendingProfile.ownedCars[0];
+        if (chosen) {
+          const applied = receiveExchangedVehicle(chosen.vehicle);
+          if (applied) {
+            void engine.setActiveGarageVehicle(applied).then(() => {
+              void engine.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+                if (deviceRole === 'tv_host') {
+                  engine.snapShowroomToShowcase();
+                }
+              });
+            });
+          }
+        }
+      } else if (deviceRole === 'tv_host') {
+        const selected = getSelectedVehicleSpec();
+        void engine.previewShowroomCar(selected.modelUrl, selected.id).then(() => {
+          engine.snapShowroomToShowcase();
+        });
+      }
 
       return () => {
         engine.dispose();
@@ -217,7 +262,7 @@ function GameApp() {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to initialize 3D graphics');
       return undefined;
     }
-  }, []);
+  }, [tvEngineReadyToBoot]);
 
   const handleSelectZone = useCallback((zone: WorldZoneId) => {
     engineRef.current?.ensureWorkshopHidden();
@@ -463,13 +508,17 @@ function GameApp() {
       ]);
       setSpawnLoadingProgress(1);
       engine.setOverlayVisible(false);
-      engine.renderImmediateFrame();
+      if (deviceRole === 'tv_host') {
+        engine.snapShowroomToShowcase();
+      } else {
+        engine.renderImmediateFrame();
+      }
       setInGarageLobby(true);
     } finally {
       setSpawnLoadingVisible(false);
       setSpawnLoadingProgress(undefined);
     }
-  }, []);
+  }, [deviceRole]);
 
   const handleCycleGarageView = useCallback(() => {
     engineRef.current?.cycleGarageCornerView();
@@ -737,11 +786,13 @@ function GameApp() {
   tvAudioMutedRef.current = tvAudioMuted;
   const tvBoostReserveRef = useRef(tvBoostReserve);
   tvBoostReserveRef.current = tvBoostReserve;
+  const tvLaunchErrorRef = useRef<string | null>(null);
   const handleSelectCityRef = useRef(handleSelectCity);
   handleSelectCityRef.current = handleSelectCity;
+  const handleLaunchOnlineRef = useRef(handleLaunchOnline);
+  handleLaunchOnlineRef.current = handleLaunchOnline;
   const handleReturnToGarageRef = useRef(handleReturnToGarage);
   handleReturnToGarageRef.current = handleReturnToGarage;
-  const tvLaunchedCityForPeerRef = useRef(false);
 
   // Pause local 3D engine while this device acts purely as the wireless phone controller
   useEffect(() => {
@@ -771,39 +822,18 @@ function GameApp() {
   // Start Smart TV Host listener room while deviceRole === 'tv_host'
   useEffect(() => {
     if (deviceRole !== 'tv_host') return;
-    tvLaunchedCityForPeerRef.current = false;
     let cancelled = false;
-    let fallbackLaunchTimer: number | null = null;
     let lastAutoIgnitionAt = 0;
-
-    const launchDefaultTvCityOnce = (cityId = 'nyc') => {
-      if (cancelled || tvLaunchedCityForPeerRef.current) return;
-      tvLaunchedCityForPeerRef.current = true;
-      if (fallbackLaunchTimer !== null) {
-        window.clearTimeout(fallbackLaunchTimer);
-        fallbackLaunchTimer = null;
-      }
-      if (inGarageLobbyRef.current) {
-        void handleSelectCityRef.current(cityId);
-      }
-    };
 
     void tvRemoteSession.startTvHost(tvPairingCode, {
       onPeerConnected: () => {
         if (cancelled) return;
         setLoadingDismissed(true);
-        // Wait briefly for phone's sync_vehicle action so TV spawns the exact paired car + city
-        fallbackLaunchTimer = window.setTimeout(() => {
-          launchDefaultTvCityOnce('nyc');
-        }, 650);
+        setTvEngineReadyToBoot(true);
+        engineRef.current?.setOverlayVisible(false);
       },
       onPeerDisconnected: () => {
         if (cancelled) return;
-        tvLaunchedCityForPeerRef.current = false;
-        if (fallbackLaunchTimer !== null) {
-          window.clearTimeout(fallbackLaunchTimer);
-          fallbackLaunchTimer = null;
-        }
         vehicleHornAudio.setActive(false);
         engineRef.current?.setTouchControl({
           steer: 0,
@@ -857,14 +887,62 @@ function GameApp() {
       onAction: (act) => {
         if (cancelled) return;
         const eng = engineRef.current;
-        if (act.type === 'sync_vehicle') {
+        if (act.type === 'sync_profile') {
+          const safe = sanitizeTvProfileSyncPayload(act.profile);
+          if (!safe) return;
+          pendingTvProfileRef.current = safe;
+          setSyncedTvProfile(safe);
+          setDriverProfile({
+            displayName: safe.displayName,
+            avatarId: safe.avatarId,
+          });
+          onlineMultiplayer.setTvPairedPlayerIdentity(safe.playerId);
+          const chosen =
+            safe.ownedCars.find((c) => c.carId === safe.selectedCarId) ?? safe.ownedCars[0];
+          if (chosen) {
+            const applied = receiveExchangedVehicle(chosen.vehicle);
+            if (applied && eng) {
+              void eng.setActiveGarageVehicle(applied).then(() => {
+                void eng.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+                  eng.snapShowroomToShowcase();
+                });
+              });
+            }
+          }
+          return;
+        }
+        if (act.type === 'sync_vehicle' || act.type === 'select_garage_car') {
           const applied = receiveExchangedVehicle(act.vehicle);
           if (applied && eng) {
             void eng.setActiveGarageVehicle(applied).then(() => {
-              void eng.previewShowroomCar(applied.modelUrl, applied.id);
+              void eng.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+                eng.snapShowroomToShowcase();
+              });
             });
           }
-          launchDefaultTvCityOnce(act.cityId || 'nyc');
+          if (act.type === 'select_garage_car') {
+            setSyncedTvProfile((prev) =>
+              prev ? { ...prev, selectedCarId: act.vehicle.carId } : prev,
+            );
+            if (pendingTvProfileRef.current) {
+              pendingTvProfileRef.current = {
+                ...pendingTvProfileRef.current,
+                selectedCarId: act.vehicle.carId,
+              };
+            }
+          }
+          return;
+        }
+        if (act.type === 'cycle_garage_camera') {
+          eng?.cycleGarageCornerView();
+          return;
+        }
+        if (act.type === 'reset_garage_camera') {
+          eng?.snapShowroomToShowcase();
+          return;
+        }
+        if (act.type === 'set_garage_time') {
+          eng?.setTimeMode(act.mode);
           return;
         }
         if (act.type === 'toggle_ignition') {
@@ -874,9 +952,50 @@ function GameApp() {
         } else if (act.type === 'unflip_vehicle') {
           eng?.unflipVehicle();
         } else if (act.type === 'launch_city') {
-          tvLaunchedCityForPeerRef.current = true;
-          void handleSelectCityRef.current(act.cityId);
+          tvLaunchErrorRef.current = null;
+          void handleSelectCityRef.current(act.cityId).catch((err) => {
+            const msg = err instanceof Error ? err.message : 'Unable to launch city on TV.';
+            tvLaunchErrorRef.current = msg;
+          });
+        } else if (act.type === 'launch_online_tv') {
+          tvLaunchErrorRef.current = null;
+          const matchedDest = SPAWN_LOCATIONS.find(
+            (loc) => loc.destination.cityId === act.cityId,
+          )?.destination;
+          const dest: SpawnDestination = matchedDest ?? {
+            kind: 'coords',
+            x: 0,
+            z: 0,
+            areaLabel: act.cityLabel,
+            cityId: act.cityId as CityId,
+          };
+          const myId = onlineMultiplayer.getSnapshot().myPlayerId;
+          const roomId = act.friendsOnly
+            ? makePrivateRoomId(myId)
+            : makePublicRoomId(act.country, act.cityId);
+          void handleLaunchOnlineRef
+            .current({
+              room: {
+                roomId,
+                country: act.country,
+                cityId: act.cityId,
+                cityLabel: act.cityLabel,
+                friendsOnly: act.friendsOnly,
+                showCustomBody: true,
+                hostFriendId: act.followFriendId,
+              },
+              dest,
+              followFriendId: act.followFriendId,
+            })
+            .catch((err) => {
+              const msg =
+                err instanceof Error
+                  ? err.message
+                  : 'Internet connection is required to join an online room.';
+              tvLaunchErrorRef.current = msg;
+            });
         } else if (act.type === 'return_garage') {
+          tvLaunchErrorRef.current = null;
           void handleReturnToGarageRef.current();
         }
       },
@@ -884,9 +1003,6 @@ function GameApp() {
 
     return () => {
       cancelled = true;
-      if (fallbackLaunchTimer !== null) {
-        window.clearTimeout(fallbackLaunchTimer);
-      }
       vehicleHornAudio.setActive(false);
     };
   }, [deviceRole, tvPairingCode]);
@@ -910,6 +1026,7 @@ function GameApp() {
       }
       const tel = eng?.getDriveTelemetry();
       const snapStats = statsRef.current;
+      const onlineSnap = onlineMultiplayer.getSnapshot();
       tvRemoteSession.sendTelemetry({
         ts: Date.now(),
         speedKmh: tel?.speedKmh ?? snapStats.speedKmh,
@@ -925,6 +1042,12 @@ function GameApp() {
         fuelLevel: tel?.fuelLevel ?? snapStats.fuelLevel,
         isFlipped: Boolean(snapStats.isFlipped),
         driveCameraIdx: eng?.getDriveCameraIdx() ?? 0,
+        inOnlineRoom: Boolean(onlineSnap.activeRoom),
+        onlineRoomCount: onlineSnap.activeRoom ? Math.max(1, onlineSnap.roomMembers.length) : 0,
+        onlineRoomLabel: onlineSnap.activeRoom
+          ? `${onlineSnap.activeRoom.cityLabel} · ${getServerRegionByCode(onlineSnap.activeRoom.country).shortLabel}`
+          : undefined,
+        launchError: tvLaunchErrorRef.current ?? undefined,
       });
     }, 85);
     return () => window.clearInterval(id);
@@ -935,18 +1058,48 @@ function GameApp() {
     return tvRemoteSession.connectPhone(code, {
       onConnected: () => {
         setDeviceRole('phone_controller');
+        const driver = getDriverProfile();
+        const auth = getAuthSessionState();
+        const owned = getOwnedVehicles();
         const activeSpec = getSelectedVehicleSpec();
-        const payload = buildVehicleExchangePayload(activeSpec);
+        const profilePayload: TvProfileSyncPayload = {
+          displayName: driver.displayName,
+          avatarId: driver.avatarId,
+          playerId: onlineMultiplayer.getSnapshot().myPlayerId,
+          signedInEmail: auth.email,
+          authProvider: auth.authProvider,
+          selectedCarId: activeSpec.id,
+          ownedCars: owned.map((car) => {
+            const v = buildVehicleExchangePayload(car);
+            return {
+              carId: v.carId,
+              name: v.name,
+              brand: v.brand,
+              horsepower: v.horsepower,
+              drivetrain: v.drivetrain,
+              paintHex: v.paintHex,
+              vehicle: v,
+            };
+          }),
+          cash: 0,
+          coins: 0,
+        };
+        setSyncedTvProfile(profilePayload);
+        tvRemoteSession.sendAction({
+          type: 'sync_profile',
+          profile: profilePayload,
+          ts: Date.now(),
+        });
         tvRemoteSession.sendAction({
           type: 'sync_vehicle',
-          vehicle: payload,
-          cityId: 'nyc',
+          vehicle: buildVehicleExchangePayload(activeSpec),
           ts: Date.now(),
         });
       },
       onDisconnected: () => {
         setDeviceRole('standalone');
         setPhoneTelemetry(null);
+        setSyncedTvProfile(null);
       },
       onTelemetry: (tel) => {
         setPhoneTelemetry(tel);
@@ -964,10 +1117,14 @@ function GameApp() {
     tvRemoteSession.disconnect(true);
     setDeviceRole('standalone');
     setPhoneTelemetry(null);
+    setSyncedTvProfile(null);
   }, []);
 
   const handleEnterTvHostMode = useCallback(() => {
     tvRemoteSession.disconnect(false);
+    pendingTvProfileRef.current = null;
+    setSyncedTvProfile(null);
+    onlineMultiplayer.setTvPairedPlayerIdentity(null);
     setLoadingDismissed(true);
     setTvPairingCode(generateTvPairingCode());
     setDeviceRole('tv_host');
@@ -977,7 +1134,11 @@ function GameApp() {
     vehicleHornAudio.setActive(false);
     carAudioEngine.setMuted(false);
     setTvAudioMuted(false);
+    pendingTvProfileRef.current = null;
+    setSyncedTvProfile(null);
+    onlineMultiplayer.setTvPairedPlayerIdentity(null);
     tvRemoteSession.disconnect(true);
+    setTvEngineReadyToBoot(true);
     setDeviceRole('standalone');
     if (!inGarageLobbyRef.current) {
       void handleReturnToGarageRef.current();
@@ -1027,18 +1188,32 @@ function GameApp() {
         <PhoneTvController
           remoteState={tvRemoteState}
           telemetry={phoneTelemetry}
+          syncedProfile={syncedTvProfile}
           onSendInput={(pkt) => tvRemoteSession.sendInput(pkt)}
           onSendAction={(act) => tvRemoteSession.sendAction(act)}
           onDisconnect={handleDisconnectPhoneController}
         />
       ) : deviceRole === 'tv_host' ? (
         inGarageLobby ? (
-          <TvPairingScreen
-            pairingCode={tvPairingCode}
-            remoteState={tvRemoteState}
-            onRegenerateCode={() => setTvPairingCode(generateTvPairingCode())}
-            onExitTvMode={handleExitTvHostMode}
-          />
+          !tvRemoteState.peerConnected ? (
+            <TvPairingScreen
+              pairingCode={tvPairingCode}
+              remoteState={tvRemoteState}
+              onRegenerateCode={() => setTvPairingCode(generateTvPairingCode())}
+              onExitTvMode={handleExitTvHostMode}
+            />
+          ) : (
+            <TvConsoleGarageHud
+              stats={stats}
+              remoteState={tvRemoteState}
+              profile={syncedTvProfile}
+              audioUnlocked={tvAudioUnlocked}
+              audioMuted={tvAudioMuted}
+              onUnlockAudio={handleUnlockTvAudio}
+              onToggleMute={handleToggleTvMute}
+              onDisconnectTv={handleExitTvHostMode}
+            />
+          )
         ) : (
           <>
             <WorldMapHud
@@ -1050,11 +1225,14 @@ function GameApp() {
               onSelectWorldCity={handleSelectWorldCity}
               onSelectCity={handleSelectCity}
             />
+            <OnlineRoomHud onTeleportToFriend={handleTeleportToFriend} />
             <TvDriveHud
               engineRef={engineRef}
               stats={stats}
               remoteState={tvRemoteState}
               boostReserve={tvBoostReserve}
+              driverName={syncedTvProfile?.displayName}
+              playerId={syncedTvProfile?.playerId}
               audioUnlocked={tvAudioUnlocked}
               audioMuted={tvAudioMuted}
               onUnlockAudio={handleUnlockTvAudio}
