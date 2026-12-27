@@ -157,8 +157,9 @@ export function resolveAppGateState(input: {
   isInstalled: boolean;
   isPortrait?: boolean;
   isTvDevice?: boolean;
+  hasTvPairCode?: boolean;
 }): AppGateState {
-  if (input.isTvDevice) return 'ready';
+  if (input.isTvDevice || input.hasTvPairCode) return 'ready';
   if (!input.isMobile) return 'ready';
   if (!input.isInstalled) return 'install_gate';
   return 'ready';

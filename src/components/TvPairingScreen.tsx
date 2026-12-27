@@ -51,21 +51,21 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
   return (
     <div
       data-testid="tv-pairing-screen"
-      className="fixed inset-0 z-30 flex items-center justify-center bg-[#060a12]/90 p-4 sm:p-8 text-white select-none"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-[#060a12]/90 p-3 sm:p-6 text-white select-none"
     >
-      <div className="relative w-full max-w-4xl rounded-3xl border border-sky-400/35 bg-gradient-to-br from-[#0b1322] via-[#09101d] to-[#060a12] p-6 sm:p-10 shadow-[0_28px_90px_rgba(0,0,0,0.85)]">
+      <div className="relative w-full max-w-4xl max-h-[94dvh] overflow-y-auto rounded-3xl border border-sky-400/35 bg-gradient-to-br from-[#0b1322] via-[#09101d] to-[#060a12] p-4 sm:p-8 shadow-[0_28px_90px_rgba(0,0,0,0.85)]">
         {/* Top bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 sm:pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/15 text-sky-300">
-              <Monitor className="h-6 w-6" />
+            <div className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/15 text-sky-300">
+              <Monitor className="h-5 w-5 sm:h-6 sm:w-6" />
             </div>
             <div>
-              <h1 className="font-display text-xl sm:text-2xl font-black tracking-wider uppercase text-white">
+              <h1 className="font-display text-lg sm:text-2xl font-black tracking-wider uppercase text-white">
                 SMART TV SCREEN MODE
               </h1>
               <p className="text-xs sm:text-sm text-slate-300">
-                Connect your phone over Wi-Fi to use it as a full steering &amp; pedal controller
+                Scan this QR code with your phone or enter the TV code on your phone
               </p>
             </div>
           </div>
@@ -73,19 +73,19 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
           <button
             type="button"
             onClick={onExitTvMode}
-            className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/8 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-slate-200 transition-colors hover:bg-white/15 hover:text-white active:scale-95"
+            className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/8 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold uppercase tracking-wider text-slate-200 transition-colors hover:bg-white/15 hover:text-white active:scale-95"
           >
             <X className="h-4 w-4" />
-            <span>Play Solo Instead</span>
+            <span>Back to Garage</span>
           </button>
         </div>
 
         {/* Main 2-column pairing layout */}
-        <div className="mt-6 grid grid-cols-1 items-center gap-6 md:grid-cols-[1.25fr_0.9fr]">
+        <div className="mt-4 sm:mt-6 grid grid-cols-1 items-center gap-4 sm:gap-6 md:grid-cols-[1.25fr_0.9fr]">
           {/* Left: Giant 6-digit code & steps */}
-          <div className="flex flex-col gap-5">
-            <div className="rounded-2xl border border-sky-400/35 bg-black/50 p-5 sm:p-6">
-              <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-4">
+            <div className="rounded-2xl border border-sky-400/35 bg-black/50 p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-sky-300">
                   TV PAIRING CODE
                 </span>
@@ -102,14 +102,14 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
 
               <div
                 data-testid="tv-pairing-code-display"
-                className="mt-3 text-center font-mono text-5xl sm:text-6xl font-black tracking-[0.22em] text-white tabular-nums [text-shadow:0_0_24px_rgba(56,189,248,0.45)]"
+                className="mt-2.5 text-center font-mono text-3xl sm:text-5xl md:text-6xl font-black tracking-[0.18em] whitespace-nowrap text-white tabular-nums [text-shadow:0_0_24px_rgba(56,189,248,0.45)]"
               >
                 {formatTvPairingCodeDisplay(pairingCode)}
               </div>
 
-              <div className="mt-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold">
+              <div className="mt-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold">
                 <Wifi
-                  className={`h-4 w-4 ${
+                  className={`h-4 w-4 shrink-0 ${
                     remoteState.status === 'error'
                       ? 'text-red-400'
                       : remoteState.peerConnected
@@ -132,40 +132,40 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
             </div>
 
             {/* 3 Clear Steps */}
-            <ol className="space-y-2.5 text-sm text-slate-200">
-              <li className="flex items-start gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 font-mono text-xs font-black text-sky-300">
+            <ol className="space-y-2 text-xs sm:text-sm text-slate-200">
+              <li className="flex items-start gap-2.5">
+                <span className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 font-mono text-[11px] sm:text-xs font-black text-sky-300">
                   1
                 </span>
                 <span>
-                  Open your game Garage on your phone (or scan the QR code with your camera).
+                  Point your phone camera at the QR code on your TV, or open the Garage on your phone.
                 </span>
               </li>
-              <li className="flex items-start gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 font-mono text-xs font-black text-sky-300">
+              <li className="flex items-start gap-2.5">
+                <span className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 font-mono text-[11px] sm:text-xs font-black text-sky-300">
                   2
                 </span>
                 <span>
-                  Tap the <strong className="text-amber-300">TV Connect</strong> button on the right side of the Garage screen.
+                  Tap the <strong className="text-sky-300">TV</strong> button on the right side of your phone&apos;s Garage to scan or enter the code.
                 </span>
               </li>
-              <li className="flex items-start gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 font-mono text-xs font-black text-sky-300">
+              <li className="flex items-start gap-2.5">
+                <span className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/50 font-mono text-[11px] sm:text-xs font-black text-sky-300">
                   3
                 </span>
                 <span>
-                  Enter <strong className="font-mono text-white">{pairingCode}</strong> — your TV launches fullscreen &amp; your phone switches to landscape controller!
+                  Type <strong className="font-mono text-white">{pairingCode}</strong> into your phone — your TV goes fullscreen and your phone becomes the controller!
                 </span>
               </li>
             </ol>
           </div>
 
           {/* Right: Crisp Scannable QR Card */}
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-white/15 bg-white/5 p-5 sm:p-6">
-            <div className="rounded-2xl bg-white p-3.5 shadow-xl">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-white/15 bg-white/5 p-4 sm:p-6">
+            <div className="rounded-2xl bg-white p-3 shadow-xl">
               <svg
                 viewBox={`-2 -2 ${qrMatrix.size + 4} ${qrMatrix.size + 4}`}
-                className="h-44 w-44 sm:h-52 sm:w-52"
+                className="h-36 w-36 sm:h-48 sm:w-48"
                 shapeRendering="crispEdges"
                 role="img"
                 aria-label={`QR code to pair phone with TV code ${pairingCode}`}
@@ -180,9 +180,9 @@ export const TvPairingScreen: React.FC<TvPairingScreenProps> = ({
                 <path d={qrPaths} fill="#090d16" />
               </svg>
             </div>
-            <div className="mt-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+            <div className="mt-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
               <Smartphone className="h-4 w-4 text-sky-400" />
-              <span>Scan to Auto-Pair Phone</span>
+              <span>Scan With Your Phone</span>
             </div>
           </div>
         </div>

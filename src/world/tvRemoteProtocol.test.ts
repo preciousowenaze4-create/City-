@@ -4,6 +4,7 @@ import {
   buildTvPairingDeepLink,
   computeSteerFromArcPointer,
   createDefaultTvControllerInput,
+  extractTvPairingCodeFromScan,
   formatTvPairingCodeDisplay,
   generateTvPairingCode,
   isSmartTvUserAgent,
@@ -54,14 +55,36 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/A
   assert.equal(phonePairIntent.pairCodeFromUrl, 'K9M4P2');
 
   assert.equal(
+    isSmartTvUserAgent(
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    ),
+    false,
+  );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15'),
+    false,
+  );
+
+  assert.equal(
+    extractTvPairingCodeFromScan('https://garage.example.com/?tvpair=74v8mn'),
+    '74V8MN',
+  );
+  assert.equal(extractTvPairingCodeFromScan('74V 8MN'), '74V8MN');
+  assert.equal(extractTvPairingCodeFromScan('https://garage.example.com/'), null);
+
+  assert.equal(
     buildTvPairingDeepLink('https://garage.example.com/', 'k9m 4p2'),
     'https://garage.example.com/?tvpair=K9M4P2',
   );
 });
 
-test('resolveAppGateState bypasses mobile install gate for Smart TVs and ?tv=1', () => {
+test('resolveAppGateState bypasses mobile install gate for Smart TVs, ?tv=1, and ?tvpair scans', () => {
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: false, isTvDevice: true }),
+    'ready',
+  );
+  assert.equal(
+    resolveAppGateState({ isMobile: true, isInstalled: false, hasTvPairCode: true }),
     'ready',
   );
   assert.equal(

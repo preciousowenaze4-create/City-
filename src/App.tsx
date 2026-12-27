@@ -1225,6 +1225,7 @@ export default function App() {
     isInstalled,
     isPortrait,
     isTvDevice: tvIntent.isTvDevice,
+    hasTvPairCode: Boolean(tvIntent.pairCodeFromUrl),
   });
 
   if (gateState === 'install_gate') {

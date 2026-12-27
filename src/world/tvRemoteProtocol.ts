@@ -83,6 +83,8 @@ export const SMART_TV_UA_PATTERN =
 
 export function isSmartTvUserAgent(ua: string): boolean {
   if (!ua) return false;
+  if (/iPhone|iPad|iPod/i.test(ua)) return false;
+  if (/Android/i.test(ua) && /Mobile/i.test(ua)) return false;
   return SMART_TV_UA_PATTERN.test(ua);
 }
 
@@ -148,6 +150,50 @@ export function buildTvPairingDeepLink(origin: string, code: string): string {
   const cleanOrigin = (origin || '').replace(/\/+$/, '');
   const cleanCode = normalizeTvPairingCode(code);
   return `${cleanOrigin}/?tvpair=${cleanCode}`;
+}
+
+export function extractTvPairingCodeFromScan(scannedText: string): string | null {
+  const trimmed = (scannedText ?? '').trim();
+  if (!trimmed) return null;
+
+  // 1. Check URL or query string (?tvpair=XXXXXX or ?pair=XXXXXX)
+  try {
+    const asUrl = /^https?:\/\//i.test(trimmed)
+      ? new URL(trimmed)
+      : trimmed.startsWith('/') || trimmed.startsWith('?')
+        ? new URL(trimmed, 'https://localhost')
+        : null;
+    if (asUrl) {
+      const fromQuery = asUrl.searchParams.get('tvpair') ?? asUrl.searchParams.get('pair');
+      if (fromQuery) {
+        const norm = normalizeTvPairingCode(fromQuery);
+        if (isValidTvPairingCode(norm)) return norm;
+      }
+      if (asUrl.hash) {
+        const hashMatch = asUrl.hash.match(/(?:tvpair|pair)=([A-Za-z0-9\- ]{6,10})/i);
+        if (hashMatch?.[1]) {
+          const norm = normalizeTvPairingCode(hashMatch[1]);
+          if (isValidTvPairingCode(norm)) return norm;
+        }
+      }
+    }
+  } catch {
+    // Fall back to direct query/text matching
+  }
+
+  const queryMatch = trimmed.match(/(?:tvpair|pair)=([A-Za-z0-9\- ]{6,10})/i);
+  if (queryMatch?.[1]) {
+    const norm = normalizeTvPairingCode(queryMatch[1]);
+    if (isValidTvPairingCode(norm)) return norm;
+  }
+
+  // 2. Direct 6-character code text (e.g. "74V8MN" or "74V 8MN")
+  const normDirect = normalizeTvPairingCode(trimmed);
+  if (isValidTvPairingCode(normDirect) && trimmed.replace(/[^A-Za-z0-9]/g, '').length <= 8) {
+    return normDirect;
+  }
+
+  return null;
 }
 
 export function formatTvPairingCodeDisplay(code: string): string {
