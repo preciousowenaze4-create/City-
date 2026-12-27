@@ -421,6 +421,7 @@ test('garage video dome repeat and left-bay reverse arrival path stay seamless a
   assert.equal(computeGarageVideoDomeRepeat(1920, 1080), 2); // Landscape 16:9
   assert.equal(computeGarageVideoDomeRepeat(4096, 1500), 1); // Wide equirectangular
 
+  const { SAVED_GARAGE_CONFIG } = await import('./worldLayout');
   const start = sampleGarageArrivalPath(0);
   const mid = sampleGarageArrivalPath(0.5);
   const end = sampleGarageArrivalPath(1);
@@ -428,9 +429,12 @@ test('garage video dome repeat and left-bay reverse arrival path stay seamless a
   assert.ok(Math.abs(start.z - GARAGE_LEFT_BAY_START.z) < 0.05);
   assert.equal(start.isReversing, true);
   assert.equal(mid.isReversing, true);
-  assert.ok(mid.z < start.z - 8, 'Expected car to back out onto open asphalt apron');
+  assert.ok(mid.z < start.z - 5.0, 'Expected car to back out onto open asphalt apron');
   assert.equal(end.isReversing, false);
-  assert.ok(Math.abs(end.x - -197.8) < 0.05 && Math.abs(end.z - 181.2) < 0.05);
+  assert.ok(
+    Math.abs(end.x - SAVED_GARAGE_CONFIG.bayEntry.x) < 0.05 &&
+      Math.abs(end.z - SAVED_GARAGE_CONFIG.bayEntry.z) < 0.05,
+  );
   assert.ok(Math.abs(end.yaw - -Math.PI * 0.5) < 0.01);
 });
 

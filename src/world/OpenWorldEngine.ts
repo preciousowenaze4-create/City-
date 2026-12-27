@@ -1832,16 +1832,16 @@ export class OpenWorldEngine {
     if (active) {
       if (!this.upgradeBayLight) {
         this.upgradeBayLight = new THREE.PointLight(0xf4f8ff, 0, 22, 1.55);
-        this.upgradeBayLight.position.set(-180, 5.1, 199.2);
+        this.upgradeBayLight.position.set(-180, 4.4, 196.0);
         this.scene.add(this.upgradeBayLight);
       }
       this.upgradeBayLight.intensity = 1.9;
 
       if (!this.upgradeBayKeyLight) {
         this.upgradeBayKeyLight = new THREE.DirectionalLight(0xffffff, 0);
-        this.upgradeBayKeyLight.position.set(-182.8, 7.2, 202.2);
+        this.upgradeBayKeyLight.position.set(-182.8, 6.4, 199.0);
         this.upgradeBayKeyTarget = new THREE.Object3D();
-        this.upgradeBayKeyTarget.position.set(-180.0, 0.3, 199.6);
+        this.upgradeBayKeyTarget.position.set(-180.0, 0.3, 196.4);
         this.scene.add(this.upgradeBayKeyTarget);
         this.upgradeBayKeyLight.target = this.upgradeBayKeyTarget;
         const mapDim = this.isMobile || this.isIOS ? 1024 : 2048;
@@ -2632,7 +2632,8 @@ export class OpenWorldEngine {
     if (wasInWorkshop && this.showroomGroup) {
       this.scene.add(this.showroomGroup);
       if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
-        this.showroomArrival?.setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
+        const upgBay = SAVED_GARAGE_CONFIG.upgradeBay;
+        this.showroomArrival?.setWorldPose(upgBay.x, upgBay.z, Math.PI, 0, 0, 0, false);
       } else {
         const bay = SAVED_GARAGE_CONFIG.bayEntry;
         this.showroomArrival?.setWorldPose(bay.x, bay.z, -Math.PI * 0.5, 0, 0, 0, false);
@@ -2764,14 +2765,15 @@ export class OpenWorldEngine {
       const u = rawS * rawS * (3 - 2 * rawS);
 
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
+      const upgBay = SAVED_GARAGE_CONFIG.upgradeBay;
       const p0x = bay.x;
       const p0z = bay.z;
-      const p1x = -186.2;
+      const p1x = -184.5;
       const p1z = bay.z;
-      const p2x = -180.0;
-      const p2z = 185.4;
-      const p3x = -180.0;
-      const p3z = 199.6;
+      const p2x = upgBay.x;
+      const p2z = 185.8;
+      const p3x = upgBay.x;
+      const p3z = upgBay.z;
 
       const inv = 1 - u;
       const x =
@@ -3178,8 +3180,8 @@ export class OpenWorldEngine {
     this.customDistricts?.setMiddleGarageDoorClosed(false, false);
     if (!this.isUserInteracting) {
       const bay = SAVED_GARAGE_CONFIG.bayEntry;
-      this.camera.position.set(GARAGE_LEFT_BAY_START.x + 1.4, bay.y + 2.75, 172.8);
-      this.controls.target.set(GARAGE_LEFT_BAY_START.x, bay.y + 1.45, 191.0);
+      this.camera.position.set(GARAGE_LEFT_BAY_START.x + 1.2, bay.y + 2.2, 177.0);
+      this.controls.target.set(GARAGE_LEFT_BAY_START.x, bay.y + 1.35, 190.2);
       this.controls.update();
     }
     this.updateGarageShadowMode(true);
@@ -3228,8 +3230,8 @@ export class OpenWorldEngine {
         this.garageArrivalStageTimer >= 0.72,
       );
       if (!this.isUserInteracting) {
-        this.camera.position.set(GARAGE_LEFT_BAY_START.x + 1.4, bay.y + 2.75, 172.8);
-        this.controls.target.set(GARAGE_LEFT_BAY_START.x, bay.y + 1.45, 191.0);
+        this.camera.position.set(GARAGE_LEFT_BAY_START.x + 1.2, bay.y + 2.2, 177.0);
+        this.controls.target.set(GARAGE_LEFT_BAY_START.x, bay.y + 1.35, 190.2);
         this.controls.update();
       }
       if (cranked) {
@@ -3314,8 +3316,8 @@ export class OpenWorldEngine {
       carAudioEngine.triggerImpact(maxHitSev, 1650);
     }
 
-    // Automatically close Door2 calmly once the entire car clears the doorway threshold (z < 185.8)
-    if (!this.garageDoorCloseStarted && aiStep.z < 185.8) {
+    // Automatically close Door2 calmly once the entire car clears the doorway threshold (z < 186.4)
+    if (!this.garageDoorCloseStarted && aiStep.z < 186.4) {
       this.garageDoorCloseStarted = true;
       this.customDistricts?.setMiddleGarageDoorClosed(true, false);
     }
@@ -3343,21 +3345,21 @@ export class OpenWorldEngine {
         0,
         1,
       );
-      const startCamX = GARAGE_LEFT_BAY_START.x + 1.4;
-      const startCamY = bay.y + 2.75;
-      const startCamZ = 172.8;
+      const startCamX = GARAGE_LEFT_BAY_START.x + 1.2;
+      const startCamY = bay.y + 2.2;
+      const startCamZ = 177.0;
 
       const camBlend = THREE.MathUtils.smoothstep(progress, 0.50, 1.0);
-      const followCamX = THREE.MathUtils.lerp(startCamX, aiStep.x - 6.8, THREE.MathUtils.smoothstep(progress, 0.14, 0.72));
-      const followCamZ = THREE.MathUtils.lerp(startCamZ, aiStep.z - 8.2, THREE.MathUtils.smoothstep(progress, 0.14, 0.72));
+      const followCamX = THREE.MathUtils.lerp(startCamX, aiStep.x - 5.2, THREE.MathUtils.smoothstep(progress, 0.14, 0.72));
+      const followCamZ = THREE.MathUtils.lerp(startCamZ, aiStep.z - 6.8, THREE.MathUtils.smoothstep(progress, 0.14, 0.72));
       const targetCamX = THREE.MathUtils.lerp(followCamX, finalView.position.x, camBlend);
       const targetCamY = THREE.MathUtils.lerp(startCamY, finalView.position.y, camBlend);
       const targetCamZ = THREE.MathUtils.lerp(followCamZ, finalView.position.z, camBlend);
 
       const leadLookX = THREE.MathUtils.lerp(GARAGE_LEFT_BAY_START.x, aiStep.x, THREE.MathUtils.smoothstep(progress, 0.0, 0.55));
-      const leadLookZ = THREE.MathUtils.lerp(191.0, aiStep.z, THREE.MathUtils.smoothstep(progress, 0.0, 0.55));
+      const leadLookZ = THREE.MathUtils.lerp(190.2, aiStep.z, THREE.MathUtils.smoothstep(progress, 0.0, 0.55));
       const targetLookX = THREE.MathUtils.lerp(leadLookX, finalView.target.x, camBlend);
-      const targetLookY = THREE.MathUtils.lerp(bay.y + 1.45, finalView.target.y, camBlend);
+      const targetLookY = THREE.MathUtils.lerp(bay.y + 1.35, finalView.target.y, camBlend);
       const targetLookZ = THREE.MathUtils.lerp(leadLookZ, finalView.target.z, camBlend);
 
       this.camera.position.set(targetCamX, targetCamY, targetCamZ);
@@ -3487,7 +3489,8 @@ export class OpenWorldEngine {
       this.scene.add(entry.wrapper);
       this.showroomGroup = entry.wrapper;
       if (this.carUpgradePhase === 'ready' || this.carUpgradePhase === 'closing_door') {
-        entry.arrival.setWorldPose(-180.0, 199.6, Math.PI, 0, 0, 0, false);
+        const upgBay = SAVED_GARAGE_CONFIG.upgradeBay;
+        entry.arrival.setWorldPose(upgBay.x, upgBay.z, Math.PI, 0, 0, 0, false);
       } else if (this.pendingShowroomArrival) {
         entry.arrival.applyPose(0, 0, 0, 0, 0, false, false);
         this.maybeBeginShowroomArrival();

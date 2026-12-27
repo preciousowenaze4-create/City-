@@ -17,8 +17,8 @@ const LOT_Y = SAVED_GARAGE_CONFIG.center.y; // 0.24
 
 /**
  * Middle garage doorway (`Door2`) in `cpm_garage_v2.glb`:
- * GLB center: (-180, 0.24, 189), rotY=PI, scale=1.15.
- * Door2 opening spans x in [-185.08, -174.92] => dead center is x = -180.0.
+ * GLB center: (-180, 0.24, 189), rotY=PI, scale=0.68.
+ * Door2 opening spans x in [-184.43, -175.53] => dead center is x = -180.0.
  *
  * The car starts tucked cleanly inside Door2 facing +Z (nose-in, rear behind the closed door),
  * Door2 opens calmly in real time, the engine starts live, then the autonomous driver
@@ -27,22 +27,22 @@ const LOT_Y = SAVED_GARAGE_CONFIG.center.y; // 0.24
  */
 export const GARAGE_LEFT_BAY_START = {
   x: -180.0,
-  z: 196.8,
+  z: 194.2,
 } as const;
 
 export const GARAGE_MIDDLE_BAY_START = GARAGE_LEFT_BAY_START;
 
-const BAY_Z = SAVED_GARAGE_CONFIG.bayEntry.z; // 181.2
-const BAY_X = SAVED_GARAGE_CONFIG.bayEntry.x; // -197.8
-const TURN_RADIUS = 5.4;
-// Straight exit ends at z = 181.2 + 5.4 = 186.6 so the car's nose (~188.8) is fully outside Door2 (189.63) before turning
+const BAY_Z = SAVED_GARAGE_CONFIG.bayEntry.z; // 183.4
+const BAY_X = SAVED_GARAGE_CONFIG.bayEntry.x; // -190.55
+const TURN_RADIUS = 3.5;
+// Straight exit ends at z = 183.4 + 3.5 = 186.9 so the car clears Door2 (189.48) before turning
 const STRAIGHT_OUT_END_Z = BAY_Z + TURN_RADIUS;
 const ARC_CENTER_X = GARAGE_LEFT_BAY_START.x - TURN_RADIUS;
 const ARC_CENTER_Z = STRAIGHT_OUT_END_Z;
 
-const LEN_OUT = GARAGE_LEFT_BAY_START.z - STRAIGHT_OUT_END_Z; // 10.2m
-const LEN_ARC = 0.5 * Math.PI * TURN_RADIUS; // 8.48m
-const LEN_IN = ARC_CENTER_X - BAY_X; // 12.4m
+const LEN_OUT = GARAGE_LEFT_BAY_START.z - STRAIGHT_OUT_END_Z; // 7.3m
+const LEN_ARC = 0.5 * Math.PI * TURN_RADIUS; // 5.50m
+const LEN_IN = ARC_CENTER_X - BAY_X; // 7.05m
 const TOTAL_LEN = LEN_OUT + LEN_ARC + LEN_IN;
 
 const U_OUT_END = LEN_OUT / TOTAL_LEN;

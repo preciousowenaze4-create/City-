@@ -12,6 +12,8 @@ import {
 } from './cameraFraming';
 import { clusterExhaustBins } from './playerVehicleManager';
 
+import { SAVED_GARAGE_CONFIG } from './worldLayout';
+
 test('aspect orientation detection works for portrait vs landscape', () => {
   assert.equal(isLandscapeAspect(390 / 844), false);
   assert.equal(isLandscapeAspect(844 / 390), true);
@@ -22,8 +24,8 @@ test('portrait garage preserves 78 deg showcase FOV and closer view', () => {
   const portraitAspect = 390 / 844;
   assert.equal(computeTargetCameraFov(true, portraitAspect), 78);
   const view = getGarageShowcaseView(0, portraitAspect);
-  assert.equal(view.position.z, 174.8);
-  assert.equal(view.target.y, 1.00);
+  assert.equal(view.position.z, 176.85);
+  assert.equal(view.target.y, 1.02);
 });
 
 test('landscape garage uses wider FOV and clean bollard-free twin-bay framing', () => {
@@ -33,7 +35,7 @@ test('landscape garage uses wider FOV and clean bollard-free twin-bay framing', 
   assert.equal(computeTargetCameraFov(true, desktopLandscape), 53);
 
   const lView = getGarageShowcaseView(0, phoneLandscape);
-  assert.ok(lView.position.z >= 171.0, 'landscape camera sits ahead of foreground bollards/curb');
+  assert.ok(lView.position.z >= 176.4, 'landscape camera sits ahead of foreground bollards/curb');
   const lDist = Math.hypot(
     lView.position.x - lView.target.x,
     lView.position.z - lView.target.z,
@@ -58,13 +60,13 @@ test('shouldReapplyGarageFraming detects portrait <-> landscape switches cleanly
 
 test('upgrade bay camera frames front-3/4 (+Z) open hood & car cleanly above bottom tuning cards', () => {
   const engineCam = getUpgradeBayCameraPreset('tuning_engine', 1280 / 800);
-  assert.ok(engineCam.position.z > 202.0, 'engine bay camera sits on front +Z side of car');
+  assert.ok(engineCam.position.z > SAVED_GARAGE_CONFIG.upgradeBay.z + 4.0, 'engine bay camera sits on front +Z side of car');
   assert.ok(engineCam.position.y >= 1.9, 'engine bay camera is elevated above open hood');
   assert.ok(engineCam.target.y <= 0.55, 'low target.y keeps car positioned above bottom cards');
-  assert.ok(engineCam.target.z > 199.6, 'engine bay target shifts forward into open engine bay');
+  assert.ok(engineCam.target.z > SAVED_GARAGE_CONFIG.upgradeBay.z, 'engine bay target shifts forward into open engine bay');
 
   const otherCam = getUpgradeBayCameraPreset('tuning_other', 844 / 390);
-  assert.ok(otherCam.position.z > 202.0, 'other tuning camera sits on front +Z side of car');
+  assert.ok(otherCam.position.z > SAVED_GARAGE_CONFIG.upgradeBay.z + 4.0, 'other tuning camera sits on front +Z side of car');
   assert.ok(otherCam.target.y <= 0.50, 'low target.y keeps car clear of compact mobile landscape cards');
 
   const portraitCam = getUpgradeBayCameraPreset('tuning_engine', 390 / 844);

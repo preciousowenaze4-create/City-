@@ -99,8 +99,9 @@ export const SAVED_GARAGE_CONFIG = {
   modelUrl: '/models/districts/cpm_garage_v2.glb',
   center: { x: -180, y: 0.24, z: 189 },
   rotY: Math.PI,
-  scale: 1.15,
-  bayEntry: { x: -197.8, y: 0.256, z: 181.2 },
+  scale: 0.68,
+  bayEntry: { x: -190.55, y: 0.256, z: 183.4 },
+  upgradeBay: { x: -180.0, y: 0.256, z: 196.4 },
   spawnOutside: { x: -179, z: 62 },
   clearBounds: { minX: -248, maxX: -112, minZ: 112, maxZ: 234 },
 } as const;
@@ -136,7 +137,7 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
     centerY: 0.24,
     centerZ: 189,
     rotY: Math.PI,
-    scale: 1.15,
+    scale: 0.68,
     centerMode: 'none',
     skipAutoWallColliders: true,
     clearMinX: -248,
@@ -335,18 +336,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-196.4, 1.38, 174.5),
-    target: new THREE.Vector3(-197.8, 0.95, 181.2),
+    position: new THREE.Vector3(-188.4, 1.44, 176.85),
+    target: new THREE.Vector3(-190.55, 1.02, 183.4),
   },
   {
     label: 'Front Quarter Bay',
-    position: new THREE.Vector3(-191.8, 1.4, 175.2),
-    target: new THREE.Vector3(-197.8, 0.92, 181.2),
+    position: new THREE.Vector3(-184.4, 1.42, 177.0),
+    target: new THREE.Vector3(-190.55, 0.96, 183.4),
   },
   {
     label: 'Rear Quarter View',
-    position: new THREE.Vector3(-203.8, 1.4, 175.2),
-    target: new THREE.Vector3(-197.8, 0.92, 181.2),
+    position: new THREE.Vector3(-196.6, 1.42, 177.0),
+    target: new THREE.Vector3(-190.55, 0.96, 183.4),
   },
 ];
 
@@ -354,8 +355,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'Garage',
-    position: new THREE.Vector3(-196.4, 1.38, 174.5),
-    target: new THREE.Vector3(-197.8, 0.95, 181.2),
+    position: new THREE.Vector3(-188.4, 1.44, 176.85),
+    target: new THREE.Vector3(-190.55, 1.02, 183.4),
   },
   ...CUSTOM_DISTRICTS.filter((d) => d.id !== 'cpm_garage').map((d) => {
     const span = Math.max(d.clearMaxX - d.clearMinX, d.clearMaxZ - d.clearMinZ, 90);
