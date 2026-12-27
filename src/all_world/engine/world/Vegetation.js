@@ -103,7 +103,7 @@ const ruleTest = (r, name) => (typeof r.road === 'function' ? !!r.road(name) : r
  *   (VegMaterials.js) on the leaves and impostors: true or its options
  * @returns {TreeMeshes}
  */
-export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = null, seed = 1, rules = [], mix = null, foliageLight = false, impostors = true, castShadow = true, nearMax = 420, atlasSize = 2048 } = {}) {
+export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = null, seed = 1, rules = [], mix = null, foliageLight = false, impostors = true, castShadow = true, nearMax = 420, atlasSize = 2048, maxShrubs = MAX_SHRUBS, maxGrass = MAX_GRASS } = {}) {
   const n = Math.min(placements.length, MAX_TREES);
   if (!n) return { group: null, count: 0, update() {} };
   const t0 = (globalThis.performance || Date).now();
@@ -200,7 +200,7 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
     const interior = parkGrid.count(x, z, 16, 3) >= 2;
     const pk = p.ctx && p.ctx.park;
     const pShrub = pk === 'garden' ? 0.7 : 0.45;
-    if (rnd() < pShrub && SH.length < MAX_SHRUBS * 5) {
+    if (rnd() < pShrub && SH.length < maxShrubs * 5) {
       const k = 1 + ((rnd() * 3) | 0);
       for (let j = 0; j < k; j++) {
         const a = rnd() * 6.28, d = 2.2 + rnd() * (interior ? 4.5 : 2.0);
@@ -209,7 +209,7 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
         if (g !== null) SH.push(sx, g, sz, rnd() * 6.28, 0.7 + rnd() * 0.7);
       }
     }
-    if (rnd() < 0.42 && GR.length < MAX_GRASS * 5) {
+    if (rnd() < 0.42 && GR.length < maxGrass * 5) {
       const a = rnd() * 6.28, d = 1.2 + rnd() * (interior ? 3.5 : 1.5);
       const cx = x + Math.cos(a) * d, cz = z + Math.sin(a) * d;
       const k = 8 + ((rnd() * 12) | 0);
@@ -222,7 +222,7 @@ export function buildTreeMeshes(placements, { groundAt = () => 0, colliders = nu
       }
     }
   }
-  const nSh = Math.min(MAX_SHRUBS, SH.length / 5), nGr = Math.min(MAX_GRASS, GR.length / 5);
+  const nSh = Math.min(maxShrubs, SH.length / 5), nGr = Math.min(maxGrass, GR.length / 5);
 
   const stats = {
     species: Object.fromEntries(SPECIES.map((s, i) => [s, counts[i]])),

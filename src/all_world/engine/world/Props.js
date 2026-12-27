@@ -103,7 +103,7 @@ class FurnitureSet {
 const roadRule = (v, dflt) => (typeof v === 'function' ? v : v instanceof RegExp ? (name) => v.test(name) : () => dflt);
 
 export class Props {
-  constructor({ net, raster, colliders, data, isLand, groundAt, seed = 7, streets = null, signStyle = null, treeRules = null, treeMix = null, lights = null, parkedCars = true, castShadow = true, impostors = true, treeNearMax = 420, vegAtlasSize = 2048, signAtlasSize = 2048 }) {
+  constructor({ net, raster, colliders, data, isLand, groundAt, seed = 7, streets = null, signStyle = null, treeRules = null, treeMix = null, lights = null, parkedCars = true, castShadow = true, impostors = true, treeNearMax = 420, vegAtlasSize = 2048, signAtlasSize = 2048, maxShrubs = 6000, maxGrass = 24000 }) {
     this.net = net; this.raster = raster; this.colliders = colliders; this.data = data; this.isLand = isLand;
     this.gy = groundAt || (() => 0);
     this.seed = seed;
@@ -121,6 +121,8 @@ export class Props {
     this.treeNearMax = treeNearMax;
     this.vegAtlasSize = vegAtlasSize;
     this.signAtlasSize = signAtlasSize;
+    this.maxShrubs = maxShrubs;
+    this.maxGrass = maxGrass;
     this.rnd = mulberry32(seed);
     this.group = new THREE.Group();
     this.group.name = 'props';
@@ -458,7 +460,7 @@ export class Props {
     }
     // ---- rendering is delegated to trees.js (species, LOD, wind); placement stays here
     const placements = T.map(([x, z, s, hue, kind, ctx]) => ({ x, z, s, hue, kind, ctx }));
-    this.trees = buildTreeMeshes(placements, { groundAt: this.gy, colliders: this.colliders, seed: 1234, rules: this.treeRules || [], mix: this.treeMix, impostors: this.impostors, castShadow: this.castShadow, nearMax: this.treeNearMax, atlasSize: this.vegAtlasSize });
+    this.trees = buildTreeMeshes(placements, { groundAt: this.gy, colliders: this.colliders, seed: 1234, rules: this.treeRules || [], mix: this.treeMix, impostors: this.impostors, castShadow: this.castShadow, nearMax: this.treeNearMax, atlasSize: this.vegAtlasSize, maxShrubs: this.maxShrubs, maxGrass: this.maxGrass });
     this.counts.trees = this.trees.count;
     if (this.trees.group) this.group.add(this.trees.group);
   }

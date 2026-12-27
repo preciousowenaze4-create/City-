@@ -1,6 +1,6 @@
 import { type WorldZoneId } from './worldLayout';
 
-export type CityId = 'garage' | 'nyc' | 'metropolis' | 'miami' | 'ocean-drive';
+export type CityId = 'garage' | 'nyc' | 'metropolis' | 'miami' | 'ocean-drive' | 'rise-circuit';
 
 export interface WorldVantageEntry {
   id: string;
@@ -18,7 +18,7 @@ export const WORLD_VANTAGES: readonly WorldVantageEntry[] = [
   { id: 'ocean-drive', cityId: 'ocean-drive', label: 'Ocean Drive', x: -1698, z: 24, yaw: 0 },
   { id: 'miami', cityId: 'miami', label: 'Miami Beach', x: 666.6, z: -2557.8, yaw: 2.948 },
   { id: 'portofino', cityId: 'miami', label: 'Portofino Tower', x: 174.8, z: -1249.1, yaw: -1.795 },
-  { id: 'rise-circuit', cityId: 'nyc', label: 'RISE Circuit', x: 169.1, z: 1620.0, yaw: 1.348 },
+  { id: 'rise-circuit', cityId: 'rise-circuit', label: 'RISE Circuit', x: 169.1, z: 1620.0, yaw: 1.348 },
 ];
 
 export type GameModeId = 'levels' | 'single' | 'online';
@@ -267,7 +267,7 @@ export const SPAWN_LOCATIONS: readonly SpawnLocationSpec[] = [
       z: 1620.0,
       yaw: 1.348,
       areaLabel: 'RISE GP Circuit',
-      cityId: 'nyc',
+      cityId: 'rise-circuit',
     },
     previewCam: {
       x: 166,

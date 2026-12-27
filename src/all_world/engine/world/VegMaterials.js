@@ -22,8 +22,8 @@ vec3 vegTint( vec3 c, float jit, vec4 tint ) {
 }
 `;
 
-const LIGHT_PATCH_FROM = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );\n}';
-const LIGHT_PATCH_TO = /* glsl */`reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+const LIGHT_PATCH_FROM = 'reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );\n}';
+const LIGHT_PATCH_TO = /* glsl */`reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );
 	#ifdef VEG_LIGHTING
 	{
 		float vnl = dot( geometryNormal, directLight.direction );
@@ -135,7 +135,7 @@ varying vec4 vTint;
 ` + COMMON_PARS + TINT_FN;
 
 const VEG_FADE_DISCARD = /* glsl */`
-if ( vFade < 0.999 && vegIGN( gl_FragCoord.xy ) > vFade ) discard;
+if ( vFade <= 0.02 ) discard;
 `;
 
 const VEG_MAP = /* glsl */`
@@ -172,7 +172,7 @@ export function createVegMaterial(atlas, U, fade) {
   const uFade = { value: new THREE.Vector4(fade.start, fade.end, fade.wind ?? 1, fade.drop ?? 0) };
   const m = new THREE.MeshStandardMaterial({
     map: atlas, vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide,
-    alphaTest: 0.5, alphaToCoverage: true, envMapIntensity: 0.9,
+    alphaTest: 0.5, alphaToCoverage: false, envMapIntensity: 0.9,
   });
   m.defines = { VEG_LIGHTING: '', VEG_TINT: '' };
   m.onBeforeCompile = (sh) => {
@@ -184,7 +184,7 @@ export function createVegMaterial(atlas, U, fade) {
       .replace('#include <normal_fragment_begin>', VEG_NORMAL);
     sh.fragmentShader = patchLights(fs);
   };
-  m.customProgramCacheKey = () => 'veg-near-v1';
+  m.customProgramCacheKey = () => 'veg-near-v2';
   m.userData.uFade = uFade;
 
   const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
@@ -195,7 +195,7 @@ export function createVegMaterial(atlas, U, fade) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFade;\n' + COMMON_PARS)
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + VEG_FADE_DISCARD);
   };
-  d.customProgramCacheKey = () => 'veg-depth-v1';
+  d.customProgramCacheKey = () => 'veg-depth-v2';
   m.userData.depth = d;
   return m;
 }
@@ -293,7 +293,7 @@ float vLeaf;
 ` + COMMON_PARS + TINT_FN;
 
 const IMP_FADE_DISCARD = /* glsl */`
-if ( vFade < 0.999 && vegIGN( gl_FragCoord.xy ) <= 1.0 - vFade ) discard;
+if ( vFade <= 0.02 ) discard;
 `;
 
 const IMP_MAP = /* glsl */`
@@ -328,7 +328,7 @@ export function createImpostorMaterial(albedo, normalTex, U, species, layout, fa
   const uSpecies = { value: Array.from({ length: 8 }, (_, i) => { const s = species[i]; return s ? new THREE.Vector4(s.cx, s.cy, s.cz, s.r) : new THREE.Vector4(0, 0, 0, 1); }) };
   const uAtlas = { value: new THREE.Vector4(layout.cols, layout.cellU, layout.cellV, layout.pad) };
   const uNormalAtlas = { value: normalTex };
-  const m = new THREE.MeshStandardMaterial({ map: albedo, roughness: 0.85, metalness: 0, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.9 });
+  const m = new THREE.MeshStandardMaterial({ map: albedo, roughness: 0.85, metalness: 0, alphaTest: 0.5, alphaToCoverage: false, side: THREE.DoubleSide, envMapIntensity: 0.9 });
   m.defines = { VEG_LIGHTING: '' };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uViewPos: U.uViewPos, uFade, uSpecies, uAtlas, uNormalAtlas });
@@ -343,7 +343,7 @@ export function createImpostorMaterial(albedo, normalTex, U, species, layout, fa
       .replace('#include <normal_fragment_begin>', IMP_NORMAL);
     sh.fragmentShader = patchLights(fs);
   };
-  m.customProgramCacheKey = () => 'veg-impostor-v1';
+  m.customProgramCacheKey = () => 'veg-impostor-v2';
   m.userData.uFade = uFade;
   return m;
 }

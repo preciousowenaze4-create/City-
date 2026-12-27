@@ -261,9 +261,11 @@ function GameApp() {
           ? 'Ocean Drive'
           : dest.cityId === 'metropolis'
             ? 'Metropolis'
-            : dest.cityId === 'garage'
-              ? 'Garage'
-              : 'Midtown NYC');
+            : dest.cityId === 'rise-circuit'
+              ? 'RISE Circuit'
+              : dest.cityId === 'garage'
+                ? 'Garage'
+                : 'Midtown NYC');
     setSpawnLoadingLabel(`Loading ${labelName}...`);
     setSpawnLoadingProgress(0.04);
     setSpawnLoadingVisible(true);

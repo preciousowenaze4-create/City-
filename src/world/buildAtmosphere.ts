@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { computeSolarState } from './cityLayoutMath';
+import { computeAtmosphereFogDensity } from './renderClarity';
 
 const FOREST_VALLEY_CENTER = { x: -940, z: 740 };
 
@@ -45,19 +46,19 @@ const _hemiGround = new THREE.Color();
 const _sunDir = new THREE.Vector3(0.42, 0.86, 0.32).normalize();
 
 const _cNightZenith = new THREE.Color(0x040914);
-const _cDayZenith = new THREE.Color(0x1656c4);
+const _cDayZenith = new THREE.Color(0x1a68e0);
 const _cTwilightZenith = new THREE.Color(0x22437d);
 const _cStormZenith = new THREE.Color(0x3a4b63);
 const _cNightHorizon = new THREE.Color(0x162238);
-const _cDayHorizon = new THREE.Color(0x7cb8f2);
+const _cDayHorizon = new THREE.Color(0x90caf9);
 const _cGoldenHorizon = new THREE.Color(0xf6b96d);
 const _cTwilightHorizon = new THREE.Color(0xf47a38);
 const _cStormHorizon = new THREE.Color(0x6d7f96);
 const _cMoonLight = new THREE.Color(0x93c5fd);
-const _cDaySun = new THREE.Color(0xfff7e6);
+const _cDaySun = new THREE.Color(0xfff9ec);
 const _cGoldenSun = new THREE.Color(0xffcf7a);
 const _cSunsetSun = new THREE.Color(0xfb8b38);
-const _cHemiDaySky = new THREE.Color(0x7db7f2);
+const _cHemiDaySky = new THREE.Color(0x8cc6ff);
 const _cHemiDayGround = new THREE.Color(0x353f34);
 const _cHemiNightSky = new THREE.Color(0x334155);
 const _cHemiNightGround = new THREE.Color(0x1e293b);
@@ -206,7 +207,7 @@ export function buildAtmosphere(
   scene.add(rimLight);
 
   scene.background = _cDayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0x7cb8f2, 0.0000001);
+  scene.fog = new THREE.FogExp2(0x90caf9, 0);
 
   let vfxEnabled = true;
   let aoEnabled = false;
@@ -407,13 +408,11 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
-      const distNorm = Math.max(0, Math.min(1, (2000 - currentRenderDist) / 1900));
-      scene.fog.density =
-        storm > 0.05
-          ? 0.0001 + Math.pow(distNorm, 2.0) * 0.00009
-          : solar.daylight > 0.25
-            ? 0.000008 + Math.pow(distNorm, 2.5) * 0.000018
-            : 0.000022;
+      scene.fog.density = computeAtmosphereFogDensity({
+        storm,
+        daylight: solar.daylight,
+        renderDistance: currentRenderDist,
+      });
     }
 
     const starVis = Math.max(0, (solar.nightFactor - 0.18) / 0.82) * (1 - storm * 0.8);

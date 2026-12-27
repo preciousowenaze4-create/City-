@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  computeAtmosphereFogDensity,
+  computeTargetRenderPixelRatio,
+  getCityVegetationBudget,
+} from './renderClarity';
+
+test('clear daytime atmosphere has zero fog across all render distances', () => {
+  for (const renderDistance of [400, 560, 950, 2000]) {
+    assert.equal(
+      computeAtmosphereFogDensity({ storm: 0, daylight: 1.0, renderDistance }),
+      0,
+    );
+    assert.equal(
+      computeAtmosphereFogDensity({ storm: 0, daylight: 0.4, renderDistance }),
+      0,
+    );
+  }
+});
+
+test('night clear sky keeps micro atmospheric depth and storm scales higher without haze wall', () => {
+  const nightClear = computeAtmosphereFogDensity({
+    storm: 0,
+    daylight: 0.0,
+    renderDistance: 950,
+  });
+  const stormLowDist = computeAtmosphereFogDensity({
+    storm: 1.0,
+    daylight: 1.0,
+    renderDistance: 450,
+  });
+  const stormHighDist = computeAtmosphereFogDensity({
+    storm: 1.0,
+    daylight: 1.0,
+    renderDistance: 1600,
+  });
+  assert.equal(nightClear, 0.00001);
+  assert.ok(stormHighDist > nightClear);
+  assert.ok(stormLowDist >= stormHighDist);
+  assert.ok(stormLowDist < 0.0002);
+});
+
+test('render pixel ratio sharpens mobile and iOS open-world views cleanly', () => {
+  const iosPlay = computeTargetRenderPixelRatio({
+    devicePixelRatio: 3,
+    isSoftwareGl: false,
+    isIOS: true,
+    isMobile: true,
+    garageLocked: false,
+    resolutionPercent: 100,
+  });
+  const androidPlay = computeTargetRenderPixelRatio({
+    devicePixelRatio: 3,
+    isSoftwareGl: false,
+    isIOS: false,
+    isMobile: true,
+    garageLocked: false,
+    resolutionPercent: 100,
+  });
+  const software = computeTargetRenderPixelRatio({
+    devicePixelRatio: 2,
+    isSoftwareGl: true,
+    isIOS: false,
+    isMobile: false,
+    garageLocked: false,
+    resolutionPercent: 100,
+  });
+  assert.ok(iosPlay >= 1.25);
+  assert.ok(androidPlay >= 1.35);
+  assert.equal(software, 1);
+});
+
+test('mobile and iOS vegetation budgets stay compact while preserving trees', () => {
+  const desktop = getCityVegetationBudget({ desk: true, isIOS: false });
+  const android = getCityVegetationBudget({ desk: false, isIOS: false });
+  const ios = getCityVegetationBudget({ desk: false, isIOS: true });
+  assert.ok(desktop.nearMax > android.nearMax);
+  assert.ok(android.nearMax > ios.nearMax);
+  assert.ok(ios.nearMax >= 20);
+  assert.ok(ios.maxShrubs > 0 && ios.maxShrubs < desktop.maxShrubs);
+  assert.ok(ios.maxGrass > 0 && ios.maxGrass < android.maxGrass && android.maxGrass < desktop.maxGrass);
+});

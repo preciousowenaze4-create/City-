@@ -20,7 +20,7 @@ export const sunDir = compassToNoonDir(OD_SUN_DEF.azimuthDeg, OD_SUN_DEF.elevati
 export const SUN_COLOR = new THREE.Color().setRGB(1.0, 0.96, 0.90, THREE.LinearSRGBColorSpace);
 export const SUN_INTENSITY = 2.4;
 export const ENV_INTENSITY = 1.0;
-export const FOG_DENSITY = 0.00028;
+export const FOG_DENSITY = 0.000015;
 
 // Shared origin uniform so every Ocean Drive local-space shader aligns seamlessly regardless of X/Z offset
 export const OD_ORIGIN_VEC = new THREE.Vector2(3580, 0);

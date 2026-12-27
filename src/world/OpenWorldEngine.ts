@@ -21,12 +21,12 @@ import {
 } from './customDistrictAssets';
 import {
   buildHighwayPortalGantries,
-  detectCityIdAt,
   findNearbyHighwaySign,
   findTriggeredHighwayPortal,
   type CityHighwayPortalSpec,
   type HighwayGantryGroupHandle,
 } from './cityHighwayNetwork';
+import { computeTargetRenderPixelRatio } from './renderClarity';
 import {
   isChunkVisibleFromCamera,
   isDistrictVisibleFromCamera,
@@ -516,7 +516,7 @@ export class OpenWorldEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.10;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type =
@@ -665,23 +665,15 @@ export class OpenWorldEngine {
   }
 
   private getTargetPixelRatio(): number {
-    if (this.isSoftwareGl) return 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxDpr = this.garageLocked
-      ? this.isIOS
-        ? 1.25
-        : this.isMobile
-          ? 1.35
-          : 2.0
-      : this.isIOS
-        ? 1.0
-        : this.isMobile
-          ? 1.2
-          : 1.85;
-    const baseDpr = Math.min(dpr, maxDpr);
-    const resScale = Math.max(0.65, Math.min(1, this.currentSettings.graphics.resolution / 100));
-    const minDpr = this.isIOS ? 1.0 : this.isMobile ? (this.garageLocked ? 1.0 : 1.0) : 1.0;
-    return Math.max(minDpr, Math.min(maxDpr, baseDpr * resScale));
+    return computeTargetRenderPixelRatio({
+      devicePixelRatio: dpr,
+      isSoftwareGl: this.isSoftwareGl,
+      isIOS: this.isIOS,
+      isMobile: this.isMobile,
+      garageLocked: this.garageLocked,
+      resolutionPercent: this.currentSettings.graphics.resolution,
+    });
   }
 
   private shadowFrameCount = 0;
@@ -767,7 +759,7 @@ export class OpenWorldEngine {
     }
 
     const inUpgradeBay = this.carUpgradePhase !== 'idle';
-    this.renderer.toneMappingExposure = inUpgradeBay ? 0.94 : 1.04;
+    this.renderer.toneMappingExposure = inUpgradeBay ? 0.94 : 1.10;
 
     this.syncRendererShadows();
 
@@ -918,7 +910,7 @@ export class OpenWorldEngine {
           if (this.outdoorEnvRT && this.scene.environment !== this.outdoorEnvRT.texture) {
             this.scene.environment = this.outdoorEnvRT.texture;
           }
-          const baseEnv = this.isMobile || this.isIOS ? 0.85 : 0.78;
+          const baseEnv = this.isMobile || this.isIOS ? 1.05 : 0.98;
           this.scene.environmentIntensity = baseEnv * (0.28 + daylight * 0.72);
         } else if (this.envRT && this.scene.environment !== this.envRT.texture) {
           this.scene.environment = this.envRT.texture;
@@ -928,17 +920,16 @@ export class OpenWorldEngine {
     this.openWorldState?.syncTimeOfDay?.(this.timeOfDay);
   }
 
-  private isUnifiedOpenWorld(cityId: CityId | null): boolean {
-    return cityId === 'nyc' || cityId === 'metropolis' || cityId === 'ocean-drive' || cityId === 'miami';
-  }
-
   private updateCustomDistrictVisibility(): void {
     const showGarage = this.garageLocked || this.activeCityId === 'garage';
-    const showDistricts = showGarage || this.isUnifiedOpenWorld(this.activeCityId);
+    const showMetro = !this.garageLocked && this.activeCityId === 'metropolis';
+    const showDistricts = showGarage || showMetro;
     if (this.customDistricts) {
       this.customDistricts.root.visible = showDistricts;
       this.customDistricts.setZoneAllowed('cpm_garage', showGarage);
       this.customDistricts.setZoneVisible('cpm_garage', showGarage);
+      this.customDistricts.setZoneAllowed('metropolis', showMetro);
+      this.customDistricts.setZoneVisible('metropolis', showMetro);
     }
     this.garageSurroundings.root.visible = showGarage;
     this.garageVideoDome.setActive(
@@ -1009,6 +1000,11 @@ export class OpenWorldEngine {
         yaw: portal.destYaw,
       });
       if (this.disposed || this.garageLocked) return;
+      if (portal.toCityId === 'metropolis' && this.customDistricts) {
+        this.customDistricts.setZoneAllowed('metropolis', true);
+        this.customDistricts.setZoneVisible('metropolis', true);
+        await this.customDistricts.ensureZoneMounted('metropolis', 30_000);
+      }
       const snapped =
         this.openWorldState?.snapToRoad?.(portal.destX, portal.destZ, portal.destYaw, 140) ?? null;
       const arrX = snapped ? snapped.x : portal.destX;
@@ -1020,8 +1016,10 @@ export class OpenWorldEngine {
       this.touchControl.handbrake = false;
       this.openWorldActors?.teleportPlayer(arrX, arrZ, portal.destYaw, carrySpeedMs);
       this.openWorldActors?.resetDriveCamera(this.camera);
-      this.customDistricts?.setBackgroundPaused(false);
-      this.customDistricts?.updateStreaming(arrX, arrZ);
+      this.customDistricts?.setBackgroundPaused(portal.toCityId !== 'metropolis');
+      if (portal.toCityId === 'metropolis') {
+        this.customDistricts?.updateStreaming(arrX, arrZ);
+      }
       this.currentArea = portal.toLabel;
       this.highwayCooldownUntil = this.clock.getElapsedTime() + 4.5;
       this.emitStats(true);
@@ -1060,12 +1058,7 @@ export class OpenWorldEngine {
     initialSpawn?: { x: number; z: number; yaw?: number },
   ): Promise<void> {
     if (this.disposed) return;
-    if (
-      this.openWorldState &&
-      (this.activeCityId === cityId ||
-        (this.isUnifiedOpenWorld(this.activeCityId) && this.isUnifiedOpenWorld(cityId)))
-    ) {
-      this.activeCityId = cityId;
+    if (this.openWorldState && this.activeCityId === cityId) {
       this.updateCustomDistrictVisibility();
       onProgress?.(
         1,
@@ -1075,7 +1068,9 @@ export class OpenWorldEngine {
             ? 'Ocean Drive ready'
             : cityId === 'metropolis'
               ? 'Metropolis ready'
-              : 'City ready',
+              : cityId === 'rise-circuit'
+                ? 'RISE Circuit ready'
+                : 'City ready',
       );
       return;
     }
@@ -1138,7 +1133,7 @@ export class OpenWorldEngine {
     openState.setVisible?.(true);
     this.scene.add(openState.root);
     this.disposeHighwayGantries();
-    this.highwayGantries = buildHighwayPortalGantries(cityId === 'garage' ? 'garage' : 'all');
+    this.highwayGantries = buildHighwayPortalGantries(cityId);
     this.scene.add(this.highwayGantries.group);
     this.openWorldActors?.setWorldState(openState);
     this.updateCustomDistrictVisibility();
@@ -1157,7 +1152,7 @@ export class OpenWorldEngine {
       this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
     } else if (!locked && this.outdoorEnvRT) {
       this.scene.environment = this.outdoorEnvRT.texture;
-      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.85 : 0.78;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 1.05 : 0.98;
     }
     this.syncViewportDimensions(false);
     this.updateCameraFov();
@@ -1330,9 +1325,11 @@ export class OpenWorldEngine {
           ? 'Ocean Drive'
           : dest?.cityId === 'metropolis'
             ? 'Metropolis'
-            : dest?.cityId === 'garage'
-              ? 'Garage'
-              : 'Midtown NYC');
+            : dest?.cityId === 'rise-circuit'
+              ? 'RISE Circuit'
+              : dest?.cityId === 'garage'
+                ? 'Garage'
+                : 'Midtown NYC');
 
     onProgress?.(0.06, `Loading ${destLabel}...`);
 
@@ -1399,6 +1396,10 @@ export class OpenWorldEngine {
         },
         initialSpawn,
       );
+      if (dest?.kind === 'zone' && dest.zoneId === 'metropolis' && this.customDistricts) {
+        this.customDistricts.setZoneAllowed('metropolis', true);
+        this.customDistricts.setZoneVisible('metropolis', true);
+      }
       const zonePreloadP =
         dest?.kind === 'zone' && this.customDistricts
           ? this.customDistricts.ensureZoneMounted(dest.zoneId, 30_000)
@@ -1557,15 +1558,13 @@ export class OpenWorldEngine {
         window.clearTimeout(this.bgResumeTimerId);
         this.bgResumeTimerId = null;
       }
-      // Keep background district downloads paused in standalone garage and defer until near Metropolis
-      const needsDistrictStreaming =
-        this.isUnifiedOpenWorld(this.activeCityId) &&
-        (!this.isMobile && !this.isIOS || this.activeCityId === 'metropolis');
+      // Only allow custom-district downloads when the active isolated world is Metropolis
+      const needsDistrictStreaming = this.activeCityId === 'metropolis';
       if (needsDistrictStreaming && !this.disposed) {
-        const delayMs = this.isMobile || this.isIOS ? 2800 : 1200;
+        const delayMs = this.isMobile || this.isIOS ? 1800 : 800;
         this.bgResumeTimerId = window.setTimeout(() => {
           this.bgResumeTimerId = null;
-          if (!this.disposed && !this.garageLocked) {
+          if (!this.disposed && !this.garageLocked && this.activeCityId === 'metropolis') {
             this.customDistricts?.setBackgroundPaused(false);
           }
         }, delayMs);
@@ -5543,12 +5542,7 @@ export class OpenWorldEngine {
       if (elapsed - this.lastEnvCheck > 0.35) {
         this.lastEnvCheck = elapsed;
         if (mode !== 'garage') {
-          if (this.isUnifiedOpenWorld(this.activeCityId)) {
-            this.activeCityId = detectCityIdAt(focusX, focusZ);
-          }
-          if ((this.isMobile || this.isIOS) && this.isUnifiedOpenWorld(this.activeCityId)) {
-            this.customDistricts?.setBackgroundPaused(focusX < 180 || Math.abs(focusZ) > 1550);
-          }
+          this.customDistricts?.setBackgroundPaused(this.activeCityId !== 'metropolis');
           if (this.customDistricts?.root.visible) {
             this.customDistricts.updateStreaming(focusX, focusZ);
           }
@@ -5559,7 +5553,7 @@ export class OpenWorldEngine {
           describeCameraContext(focusX, focusZ);
         if (mode === 'play') {
           const nearbySign = findNearbyHighwaySign(
-            this.isUnifiedOpenWorld(this.activeCityId) ? 'all' : this.activeCityId,
+            this.activeCityId,
             focusX,
             focusZ,
           );

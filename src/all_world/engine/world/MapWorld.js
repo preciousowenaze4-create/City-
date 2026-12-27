@@ -335,6 +335,7 @@ export class MapWorld {
       lights: LO, parkedCars: PO.parkedCars !== false, castShadow: PO.castShadow !== false,
       impostors: VO.impostors !== false, treeNearMax: VO.nearMax ?? 420,
       vegAtlasSize: VO.atlasSize ?? 2048, signAtlasSize: PO.signAtlasSize ?? 2048,
+      maxShrubs: VO.maxShrubs ?? 6000, maxGrass: VO.maxGrass ?? 24000,
     });
     this.group.add(this.props.build());
     await tick();

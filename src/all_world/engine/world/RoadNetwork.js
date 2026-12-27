@@ -72,7 +72,7 @@ uniform sampler2D uMacro; uniform float uMacroK;`)
 ${pbr ? `{ // procedural patches / cracks / tone over the photo asphalt (8 m tile)
   vec3 mc = texture2D(uMacro, vMapUv * uMacroK * 0.31 + 0.17).rgb;
   vec3 mc2 = texture2D(uMacro, vMapUv * uMacroK * 0.083 + 0.61).rgb;
-  diffuseColor.rgb *= clamp(mc.g / 0.048, 0.6, 1.35) * clamp(mc2.g / 0.048, 0.8, 1.2) * 0.92;
+  diffuseColor.rgb *= clamp(mc.g / 0.048, 0.68, 1.38) * clamp(mc2.g / 0.048, 0.85, 1.2);
 }` : ''}
 float rPaint = 0.0; vec3 rPaintCol = vec3(0.86); float rTrack = 0.0; float rPatchK = 0.0;
 {
@@ -160,9 +160,9 @@ float rPaint = 0.0; vec3 rPaintCol = vec3(0.86); float rTrack = 0.0; float rPatc
       paintWear *= 1.0 - rBand(dI, cw0 - 0.5, st1 + 0.5, aaS) * 0.6;   // crosswalks / stop lines kept crisp
     }
   }
-  float wear = (0.72 + 0.4 * clamp(diffuseColor.g * 3.0, 0.0, 1.0)) * (1.0 - 0.35 * paintWear);
+  float wear = (0.86 + 0.25 * clamp(diffuseColor.g * 3.0, 0.0, 1.0)) * (1.0 - 0.22 * paintWear);
   rPaint = clamp(max(white, yellow) * wear, 0.0, 1.0);
-  rPaintCol = yellow > white ? vec3(0.86, 0.6, 0.08) : vec3(0.9, 0.9, 0.88);
+  rPaintCol = yellow > white ? vec3(0.95, 0.70, 0.12) : vec3(0.96, 0.96, 0.95);
   diffuseColor.rgb = mix(diffuseColor.rgb, rPaintCol, rPaint);
 }`)
       .replace('#include <roughnessmap_fragment>', pbr ? `#include <roughnessmap_fragment>

@@ -30,9 +30,8 @@ export interface CityHighwayPortalSpec {
 }
 
 /**
- * Connected Car Parking Multiplayer-style highway network linking all 5 playable cities
- * (Midtown NYC, Metropolis, Ocean Drive, Miami Beach + Portofino Tower) inside one
- * continuous drivable world with zero loading-screen fades.
+ * Connected Car Parking Multiplayer-style interstate portals linking all isolated cities
+ * (Midtown NYC, Metropolis, Ocean Drive, Miami Beach + Portofino Tower, and RISE Circuit).
  */
 export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
   // 1. Midtown NYC -> Metropolis (East Expressway)
@@ -51,7 +50,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 960,
     destZ: 0,
     destYaw: -Math.PI * 0.5,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 2. Midtown NYC West -> Ocean Drive (Ocean Causeway Bridge)
   {
@@ -69,7 +68,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -1698,
     destZ: 24,
     destYaw: Math.PI * 0.5,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 3. Midtown NYC North -> Miami Beach / Portofino (I-95 North Bay Bridge)
   {
@@ -87,7 +86,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 90.5,
     destZ: -1256,
     destYaw: 0,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 4. Metropolis West -> Midtown NYC
   {
@@ -105,7 +104,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 620,
     destZ: 0,
     destYaw: Math.PI * 0.5,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 5. Metropolis North -> Miami Beach (Northern Coastal Loop)
   {
@@ -123,7 +122,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 608,
     destZ: -2463,
     destYaw: Math.PI * 0.5,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 6. Ocean Drive East -> Midtown NYC (Ocean Causeway Bridge)
   {
@@ -141,7 +140,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -670,
     destZ: 24,
     destYaw: -Math.PI * 0.5,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 7. Ocean Drive North -> Miami Beach (MacArthur Coastal Highway)
   {
@@ -159,7 +158,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -1260,
     destZ: -1675,
     destYaw: -Math.PI * 0.5,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 8. Miami Beach West (MacArthur Causeway) -> Ocean Drive
   {
@@ -177,7 +176,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -1698,
     destZ: -920,
     destYaw: Math.PI,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 9. Miami Beach South (South Pointe) -> Midtown NYC
   {
@@ -195,13 +194,13 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 91,
     destZ: -710,
     destYaw: Math.PI,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
   },
   // 10. Midtown Park Ave S -> RISE Circuit Expressway
   {
     id: 'nyc_park_to_rise_circuit',
     fromCityId: 'nyc',
-    toCityId: 'nyc',
+    toCityId: 'rise-circuit',
     toLabel: 'RISE Circuit',
     routeBadge: 'GP SOUTH',
     signX: 588.9,
@@ -213,14 +212,14 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: true,
-    skipRoadSlab: true,
+    isSeamlessSameWorld: false,
+    skipRoadSlab: false,
   },
   // 11. Midtown 5th Ave S -> RISE Circuit Expressway
   {
     id: 'nyc_fifth_to_rise_circuit',
     fromCityId: 'nyc',
-    toCityId: 'nyc',
+    toCityId: 'rise-circuit',
     toLabel: 'RISE Circuit',
     routeBadge: 'GP LINK',
     signX: 245.2,
@@ -232,14 +231,14 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: true,
-    skipRoadSlab: true,
+    isSeamlessSameWorld: false,
+    skipRoadSlab: false,
   },
   // 12. Metropolis SE -> RISE Circuit Expressway
   {
     id: 'metropolis_to_rise_circuit',
     fromCityId: 'metropolis',
-    toCityId: 'nyc',
+    toCityId: 'rise-circuit',
     toLabel: 'RISE Circuit',
     routeBadge: 'GP SOUTH',
     signX: 732,
@@ -251,14 +250,14 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: true,
-    skipRoadSlab: true,
+    isSeamlessSameWorld: false,
+    skipRoadSlab: false,
   },
   // 13. Ocean Drive S -> RISE Circuit West Bypass
   {
     id: 'ocean_drive_to_rise_circuit',
     fromCityId: 'ocean-drive',
-    toCityId: 'nyc',
+    toCityId: 'rise-circuit',
     toLabel: 'RISE Circuit',
     routeBadge: 'GP EAST',
     signX: -1690,
@@ -270,7 +269,45 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: true,
+    isSeamlessSameWorld: false,
+    skipRoadSlab: false,
+  },
+  // 14. RISE Circuit North Exit -> Midtown NYC
+  {
+    id: 'rise_circuit_to_nyc',
+    fromCityId: 'rise-circuit',
+    toCityId: 'nyc',
+    toLabel: 'Midtown NYC',
+    routeBadge: 'GP NORTH',
+    signX: 588.9,
+    signZ: 760,
+    dirX: 0,
+    dirZ: -1,
+    halfWidth: 65,
+    triggerOffset: 45,
+    destX: 588.9,
+    destZ: 680,
+    destYaw: Math.PI,
+    isSeamlessSameWorld: false,
+    skipRoadSlab: true,
+  },
+  // 15. RISE Circuit 5th Ave North Exit -> Midtown NYC
+  {
+    id: 'rise_circuit_fifth_to_nyc',
+    fromCityId: 'rise-circuit',
+    toCityId: 'nyc',
+    toLabel: 'Midtown NYC',
+    routeBadge: '5TH AVE',
+    signX: 245.2,
+    signZ: 760,
+    dirX: 0,
+    dirZ: -1,
+    halfWidth: 65,
+    triggerOffset: 45,
+    destX: 245.2,
+    destZ: 680,
+    destYaw: Math.PI,
+    isSeamlessSameWorld: false,
     skipRoadSlab: true,
   },
 ];

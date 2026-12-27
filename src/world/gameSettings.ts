@@ -195,7 +195,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 };
 
 const STORAGE_KEY = 'city_online_game_settings_v1';
-const SETTINGS_SCHEMA_VERSION = 11;
+const SETTINGS_SCHEMA_VERSION = 12;
 
 export function isMobileUserAgent(
   ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -217,8 +217,8 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
       ...base.graphics,
       quality: 'medium',
       resolution: 100,
-      renderDistance: 640,
-      propsDistance: 110,
+      renderDistance: 560,
+      propsDistance: 100,
       carDetailsDistance: 85,
       frameRate: 60,
       shadows: 'off',
@@ -231,8 +231,8 @@ export function detectDefaultGameSettings(isMobile = isMobileUserAgent()): GameS
     },
     other: {
       ...base.other,
-      pedestrianDensity: 15,
-      trafficCarDensity: 35,
+      pedestrianDensity: 10,
+      trafficCarDensity: 24,
     },
   };
 }
