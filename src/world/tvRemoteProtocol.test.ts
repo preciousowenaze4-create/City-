@@ -7,6 +7,7 @@ import {
   extractTvPairingCodeFromScan,
   formatTvPairingCodeDisplay,
   generateTvPairingCode,
+  hasSmartTvBrowserGlobal,
   isSmartTvUserAgent,
   isValidTvPairingCode,
   normalizeTvPairingCode,
@@ -41,6 +42,10 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/T
     true,
   );
   assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 LGE/10.0 Safari/537.36'),
+    true,
+  );
+  assert.equal(
     isSmartTvUserAgent('Mozilla/5.0 (Linux; Android 11; MiTV-MSSP2) AppleWebKit/537.36 Chrome/90.0.4430.210 Safari/537.36'),
     true,
   );
@@ -60,11 +65,31 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/T
     isSmartTvUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'),
     false,
   );
+  assert.equal(
+    isSmartTvUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'),
+    false,
+  );
+  assert.equal(hasSmartTvBrowserGlobal({ PalmSystem: {} }), true);
+  assert.equal(hasSmartTvBrowserGlobal({ webOS: {} }), true);
+  assert.equal(hasSmartTvBrowserGlobal({ tizen: {} }), true);
+  assert.equal(hasSmartTvBrowserGlobal({}), false);
 
   const tvIntent = parseTvUrlIntent('?tv=1', 'Mozilla/5.0');
   assert.equal(tvIntent.isTvDevice, true);
   assert.equal(tvIntent.startInTvHost, true);
   assert.equal(tvIntent.pairCodeFromUrl, null);
+
+  const lgGlobalIntent = parseTvUrlIntent(
+    '',
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/108.0.0.0 Safari/537.36',
+    true,
+  );
+  assert.equal(lgGlobalIntent.isTvDevice, true);
+  assert.equal(lgGlobalIntent.startInTvHost, true);
+
+  const tvLowIntent = parseTvUrlIntent('?tvlow=1', 'Mozilla/5.0');
+  assert.equal(tvLowIntent.isTvDevice, true);
+  assert.equal(tvLowIntent.startInTvHost, false);
 
   const phonePairIntent = parseTvUrlIntent('?tvpair=k9m4p2', 'Mozilla/5.0 iPhone');
   assert.equal(phonePairIntent.isTvDevice, false);

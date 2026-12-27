@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  isUltraLowMemoryTvMode,
+  TV_MAX_TEXTURE_COLOR_DIM,
+  TV_MAX_TEXTURE_DATA_DIM,
+} from './tvGraphicsProfile';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   applyDistrictOutlierTrim,
@@ -218,28 +223,33 @@ function sanitizeAndCollectMaterial(
     std.envMapIntensity = isHeroGarage ? 0.36 : 0.46;
   }
 
-  const maxColorDim = isHeroGarage
-    ? isSoftwareGl
-      ? 512
-      : 1024
-    : isSoftwareGl
-      ? 256
-      : isIOS
-        ? 384
-        : isMobile
-          ? 512
-          : 1024;
-  const maxDataDim = isHeroGarage
-    ? isSoftwareGl
-      ? 256
-      : isIOS || isMobile
+  const isTvLowMem = isUltraLowMemoryTvMode();
+  const maxColorDim = isTvLowMem
+    ? TV_MAX_TEXTURE_COLOR_DIM
+    : isHeroGarage
+      ? isSoftwareGl
+        ? 512
+        : 1024
+      : isSoftwareGl
         ? 256
-        : 512
-    : isSoftwareGl
-      ? 128
-      : isIOS || isMobile
+        : isIOS
+          ? 384
+          : isMobile
+            ? 512
+            : 1024;
+  const maxDataDim = isTvLowMem
+    ? TV_MAX_TEXTURE_DATA_DIM
+    : isHeroGarage
+      ? isSoftwareGl
         ? 256
-        : 512;
+        : isIOS || isMobile
+          ? 256
+          : 512
+      : isSoftwareGl
+        ? 128
+        : isIOS || isMobile
+          ? 256
+          : 512;
 
   // Preserve crisp, vibrant building & house surface colors
   const colorTextures = [std.map, std.emissiveMap];
@@ -247,10 +257,17 @@ function sanitizeAndCollectMaterial(
     const tex = colorTextures[i];
     if (tex) {
       downscaleTextureIfOversized(tex, maxColorDim);
-      tex.anisotropy = isHeroGarage
-        ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : isIOS || isMobile ? 4 : 8)
-        : Math.min(maxAnisotropy, isSoftwareGl ? 1 : isIOS || isMobile ? 4 : 8);
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.anisotropy = isTvLowMem
+        ? 1
+        : isHeroGarage
+          ? Math.min(maxAnisotropy, isSoftwareGl ? 2 : isIOS || isMobile ? 4 : 8)
+          : Math.min(maxAnisotropy, isSoftwareGl ? 1 : isIOS || isMobile ? 4 : 8);
+      if (isTvLowMem) {
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+      } else {
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+      }
       tex.magFilter = THREE.LinearFilter;
       if (tex.image) {
         tex.needsUpdate = true;
@@ -259,9 +276,9 @@ function sanitizeAndCollectMaterial(
     }
   }
 
-  // On mobile / iOS / software GL, strip heavy secondary PBR maps on city districts to slash VRAM & shader lag.
-  // Keep core normal/roughness/metalness/ao maps on the compact cpm_garage hero bay so walls and floors stay sharp.
-  const stripSecondaryMaps = (isIOS || isMobile || isSoftwareGl) && !isHeroGarage;
+  // On Smart TVs, strip ALL heavy secondary PBR maps even on cpm_garage to guarantee zero OOM.
+  // On mobile / iOS / software GL, keep core maps on cpm_garage only.
+  const stripSecondaryMaps = isTvLowMem || ((isIOS || isMobile || isSoftwareGl) && !isHeroGarage);
   if (stripSecondaryMaps) {
     const heavyKeys = [
       'normalMap',
@@ -288,6 +305,10 @@ function sanitizeAndCollectMaterial(
     if (std.alphaMap) {
       downscaleTextureIfOversized(std.alphaMap, maxDataDim);
       std.alphaMap.anisotropy = 1;
+      if (isTvLowMem) {
+        std.alphaMap.generateMipmaps = false;
+        std.alphaMap.minFilter = THREE.LinearFilter;
+      }
       if (std.alphaMap.image) {
         std.alphaMap.needsUpdate = true;
       }
@@ -1617,9 +1638,10 @@ export function streamCustomDistricts(
   loader.setCrossOrigin('anonymous');
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
-  const MOUNT_RADIUS = isIOS ? 820 : isMobile || isSoftwareGl ? 960 : 1280;
-  const UNLOAD_RADIUS = isIOS ? 1060 : isMobile || isSoftwareGl ? 1260 : 1620;
-  const MAX_ACTIVE_DISTRICTS = isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
+  const isTvLowMemDistrict = isUltraLowMemoryTvMode();
+  const MOUNT_RADIUS = isTvLowMemDistrict ? 520 : isIOS ? 820 : isMobile || isSoftwareGl ? 960 : 1280;
+  const UNLOAD_RADIUS = isTvLowMemDistrict ? 680 : isIOS ? 1060 : isMobile || isSoftwareGl ? 1260 : 1620;
+  const MAX_ACTIVE_DISTRICTS = isTvLowMemDistrict ? 1 : isIOS ? 2 : isMobile || isSoftwareGl ? 3 : 4;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();

@@ -33,12 +33,14 @@ export interface TargetPixelRatioParams {
   garageLocked: boolean;
   devicePixelRatio: number;
   resolutionPercent: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
 }
 
 /**
  * Computes a crisp yet mobile-safe WebGL pixel ratio.
- * Smart TVs strictly stay at 1.0x DPR (so 1080p/4K TVs never exhaust GPU memory),
- * while phones use crisp Retina DPR without MSAA framebuffer OOM.
+ * Smart TVs strictly cap the actual WebGL backbuffer to <= 960x540 (0.5x on 1080p,
+ * 0.25x on 4K) so low-VRAM TV GPUs like LG webOS never run out of memory.
  */
 export function computeTargetRenderPixelRatio({
   isSoftwareGl,
@@ -48,12 +50,20 @@ export function computeTargetRenderPixelRatio({
   garageLocked,
   devicePixelRatio,
   resolutionPercent,
+  viewportWidth = 0,
+  viewportHeight = 0,
 }: TargetPixelRatioParams): number {
-  if (isSoftwareGl) return 1;
   if (isSmartTv) {
-    const resScale = Math.max(0.65, Math.min(1, resolutionPercent / 100));
-    return Math.max(0.75, Math.min(1, resScale));
+    const resScale = Math.max(0.4, Math.min(0.85, resolutionPercent / 100));
+    let tvCap = Math.min(0.85, resScale);
+    if (viewportWidth > 0 && viewportHeight > 0) {
+      const capW = 960 / viewportWidth;
+      const capH = 540 / viewportHeight;
+      tvCap = Math.min(tvCap, capW, capH);
+    }
+    return Math.max(0.25, Math.min(0.85, tvCap));
   }
+  if (isSoftwareGl) return 1;
   const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
   const maxDpr = garageLocked
     ? isIOS
@@ -86,10 +96,10 @@ export function getCityVegetationBudget(opts: {
 }): CityVegetationBudget {
   if (opts.isSmartTv) {
     return {
-      maxShrubs: 160,
-      maxGrass: 240,
-      nearMax: 18,
-      atlasSize: 512,
+      maxShrubs: 64,
+      maxGrass: 96,
+      nearMax: 8,
+      atlasSize: 256,
     };
   }
   if (opts.desk) {

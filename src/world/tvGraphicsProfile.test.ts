@@ -20,7 +20,8 @@ test('Smart TV WebGL init attempts disable antialias, stencil, and high-performa
     assert.notEqual(attempt.options.powerPreference, 'high-performance');
     assert.equal(attempt.options.precision, 'mediump');
   }
-  assert.equal(tvAttempts[1].options.powerPreference, 'low-power');
+  assert.equal(tvAttempts[0].options.powerPreference, 'low-power');
+  assert.equal(tvAttempts[1].options.powerPreference, 'default');
 });
 
 test('Desktop WebGL init attempts step down to safe low-power fallback if primary fails', () => {

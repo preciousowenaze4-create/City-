@@ -1,3 +1,5 @@
+import { isSmartTvEnvironment } from './tvRemoteProtocol';
+
 export type SteerMode = 'arrow' | 'wheel' | 'tilt';
 export type SpeedUnit = 'kph' | 'mph';
 export type GraphicsQualityPreset = 'fast' | 'low' | 'medium' | 'high' | 'ultra';
@@ -210,12 +212,7 @@ export function isMobileUserAgent(
 
 export function detectDefaultGameSettings(
   isMobile = isMobileUserAgent(),
-  isSmartTv = typeof navigator !== 'undefined' &&
-    !/iPhone|iPad|iPod/i.test(navigator.userAgent) &&
-    !(/Android/i.test(navigator.userAgent) && /Mobile/i.test(navigator.userAgent)) &&
-    /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|Xbox|PlayStation/i.test(
-      navigator.userAgent,
-    ),
+  isSmartTv = isSmartTvEnvironment(),
 ): GameSettings {
   const base: GameSettings =
     typeof structuredClone === 'function'
@@ -226,25 +223,28 @@ export function detectDefaultGameSettings(
       ...base,
       graphics: {
         ...base.graphics,
-        quality: 'low',
-        resolution: 85,
-        renderDistance: 460,
-        propsDistance: 80,
-        carDetailsDistance: 65,
+        quality: 'fast',
+        resolution: 65,
+        renderDistance: 280,
+        propsDistance: 50,
+        carDetailsDistance: 45,
         frameRate: 30,
         shadows: 'off',
-        shadowDistance: 32,
+        shadowDistance: 24,
         antiAliasing: false,
         ambientOcclusion: false,
         bloom: false,
+        showMirrors: false,
+        hideSkidmarks: true,
         motionBlur: false,
         vignette: false,
+        hideSmoke: true,
         vfx: false,
       },
       other: {
         ...base.other,
-        pedestrianDensity: 6,
-        trafficCarDensity: 12,
+        pedestrianDensity: 0,
+        trafficCarDensity: 4,
       },
     };
   }

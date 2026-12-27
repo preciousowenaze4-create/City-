@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  isUltraLowMemoryTvMode,
+  TV_MAX_TEXTURE_COLOR_DIM,
+  TV_MAX_TEXTURE_DATA_DIM,
+} from './tvGraphicsProfile';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
@@ -643,12 +648,17 @@ export function sanitizeVehicleMaterial(
     ) ||
       (typeof std.clearcoat === 'number' && std.clearcoat > 0.25));
 
+  const isTvLowMem = isUltraLowMemoryTvMode();
+  const lowMemTex = isMobile || isTvLowMem;
+
   if (
     !std.transparent &&
     'clearcoat' in std &&
     typeof std.clearcoat === 'number'
   ) {
-    if (isBodyPaint) {
+    if (isTvLowMem) {
+      std.clearcoat = 0;
+    } else if (isBodyPaint) {
       std.clearcoat = Math.max(std.clearcoat || 0, 0.96);
       std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.045, 0.045);
     } else if (isTireOrMatte) {
@@ -657,7 +667,7 @@ export function sanitizeVehicleMaterial(
       std.clearcoat = 0;
     }
   }
-  if (isMobile && 'sheen' in std && typeof std.sheen === 'number') {
+  if (lowMemTex && 'sheen' in std && typeof std.sheen === 'number') {
     std.sheen = 0;
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
@@ -673,14 +683,24 @@ export function sanitizeVehicleMaterial(
       std.envMapIntensity = 0.58;
     }
   }
-  const texAniso = Math.min(maxAnisotropy, isMobile ? 8 : 16);
-  const maxColorDim = isMobile ? (isBodyPaint ? 1024 : 512) : 2048;
-  const maxSecondaryDim = isMobile ? 256 : 1024;
+  const texAniso = isTvLowMem ? 1 : Math.min(maxAnisotropy, isMobile ? 8 : 16);
+  const maxColorDim = isTvLowMem
+    ? TV_MAX_TEXTURE_COLOR_DIM
+    : isMobile
+      ? isBodyPaint
+        ? 1024
+        : 512
+      : 2048;
+  const maxSecondaryDim = isTvLowMem
+    ? TV_MAX_TEXTURE_DATA_DIM
+    : isMobile
+      ? 256
+      : 1024;
   const rec = std as unknown as Record<string, THREE.Texture | null | undefined>;
 
-  if (isMobile) {
-    // Strip heavy auxiliary PBR maps on mobile; also drop normalMap/aoMap on non-paint interior/small parts
-    // so 80+ material cars (e.g. Civic with 102 textures) stay well inside iPhone WebGL VRAM limits.
+  if (lowMemTex) {
+    // Strip heavy auxiliary PBR maps on mobile/TV; on Smart TVs also drop normalMap/aoMap/roughnessMap/metalnessMap
+    // everywhere so 80+ material cars (e.g. Civic with 102 textures) stay tiny inside LG webOS / Smart TV VRAM.
     const stripSlots = [
       'bumpMap',
       'clearcoatMap',
@@ -691,11 +711,17 @@ export function sanitizeVehicleMaterial(
       'thicknessMap',
       'sheenColorMap',
       'sheenRoughnessMap',
-      ...(isBodyPaint || isChromeOrRim ? ([] as const) : (['normalMap', 'aoMap', 'roughnessMap', 'metalnessMap'] as const)),
+      ...(!isTvLowMem && (isBodyPaint || isChromeOrRim)
+        ? ([] as const)
+        : (['normalMap', 'aoMap', 'roughnessMap', 'metalnessMap'] as const)),
     ];
     let stripped = false;
     for (const slot of stripSlots) {
       if (rec[slot]) {
+        const old = rec[slot];
+        if (isTvLowMem && old && typeof old.dispose === 'function') {
+          old.dispose();
+        }
         rec[slot] = null;
         stripped = true;
       }
@@ -709,7 +735,12 @@ export function sanitizeVehicleMaterial(
     const tex = rec[slot];
     if (tex && tex instanceof THREE.Texture) {
       tex.anisotropy = texAniso;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      if (isTvLowMem) {
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+      } else {
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+      }
       tex.magFilter = THREE.LinearFilter;
       downscaleVehicleTextureIfOversized(tex, maxColorDim);
     }
@@ -731,7 +762,12 @@ export function sanitizeVehicleMaterial(
     const tex = rec[slot];
     if (tex && tex instanceof THREE.Texture) {
       tex.anisotropy = texAniso;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      if (isTvLowMem) {
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+      } else {
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+      }
       tex.magFilter = THREE.LinearFilter;
       downscaleVehicleTextureIfOversized(tex, maxSecondaryDim);
     }

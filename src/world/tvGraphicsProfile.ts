@@ -1,3 +1,5 @@
+import { isSmartTvEnvironment } from './tvRemoteProtocol';
+
 export interface WebGLInitAttempt {
   label: string;
   options: {
@@ -20,6 +22,16 @@ export function detectSoftwareGlRendererString(rendererName: string): boolean {
   return SOFTWARE_GL_RENDERER_PATTERN.test(rendererName);
 }
 
+export const TV_MAX_TEXTURE_COLOR_DIM = 256;
+export const TV_MAX_TEXTURE_DATA_DIM = 128;
+export const TV_MAX_FRAMEBUFFER_WIDTH = 960;
+export const TV_MAX_FRAMEBUFFER_HEIGHT = 540;
+
+export function isUltraLowMemoryTvMode(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  return isSmartTvEnvironment(navigator.userAgent, window.location.search);
+}
+
 /**
  * Ordered WebGLRenderer creation configs so Smart TVs and older low-memory GPUs
  * gracefully step down instead of crashing with "Failed to initialize 3D graphics".
@@ -35,10 +47,10 @@ export function getWebGLInitAttempts(params: {
   if (isSmartTv) {
     return [
       {
-        label: 'tv_default',
+        label: 'tv_low_power',
         options: {
           antialias: false,
-          powerPreference: 'default',
+          powerPreference: 'low-power',
           alpha: false,
           depth: true,
           stencil: false,
@@ -48,10 +60,10 @@ export function getWebGLInitAttempts(params: {
         },
       },
       {
-        label: 'tv_low_power',
+        label: 'tv_default',
         options: {
           antialias: false,
-          powerPreference: 'low-power',
+          powerPreference: 'default',
           alpha: false,
           depth: true,
           stencil: false,

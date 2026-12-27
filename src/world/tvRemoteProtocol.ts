@@ -120,13 +120,67 @@ export type TvTransportStatus =
   | 'error';
 
 export const SMART_TV_UA_PATTERN =
-  /SmartTV|SMART-TV|Tizen|Web0S|WEBOS|NetCast|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|Xbox|PlayStation/i;
+  /SmartTV|SMART-TV|Linux\/SmartTV|Tizen|TizenBrowser|Web0S|WEBOS|webOSTV|NetCast|LGE|LG[\s/-]?Browser|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|FireTV|\bSilk\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|tvOS|Xbox|PlayStation|Maple|Espial|Cobalt|Bada|Dolfin|WhaleTV|Fuchsia|\bDTV\b|SetTop|\bSTB\b|X11;\s*Linux\s*(?:armv7l|armv8l|aarch64|mips)/i;
 
 export function isSmartTvUserAgent(ua: string): boolean {
   if (!ua) return false;
   if (/iPhone|iPad|iPod/i.test(ua)) return false;
   if (/Android/i.test(ua) && /Mobile/i.test(ua)) return false;
   return SMART_TV_UA_PATTERN.test(ua);
+}
+
+/**
+ * Checks real TV firmware browser globals injected by LG webOS, NetCast,
+ * Samsung Tizen, and Hisense TVs even when the browser spoofs a generic Chrome UA.
+ */
+export function hasSmartTvBrowserGlobal(win: unknown = typeof window !== 'undefined' ? window : undefined): boolean {
+  if (!win || typeof win !== 'object') return false;
+  const w = win as Record<string, unknown>;
+  return Boolean(
+    w.PalmSystem ||
+      w.webOS ||
+      w.webOSDev ||
+      w.NetCastSystem ||
+      w.lgSystem ||
+      w.tizen ||
+      w.webapis ||
+      w.Hisense ||
+      w.Vidaa,
+  );
+}
+
+export function isSmartTvEnvironment(
+  ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  search: string = typeof window !== 'undefined' ? window.location.search : '',
+): boolean {
+  if (search) {
+    try {
+      const params = new URLSearchParams(search);
+      if (params.get('tv') === '1' || params.get('tvlow') === '1') {
+        return true;
+      }
+    } catch {
+      // Ignore malformed query strings
+    }
+  }
+  if (isSmartTvUserAgent(ua)) return true;
+  if (hasSmartTvBrowserGlobal()) return true;
+  // Remote-only / no-pointer non-desktop TV browsers (e.g. generic Linux TV Chromium with no mouse/touch)
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    !/iPhone|iPad|iPod|Windows|Macintosh|CrOS/i.test(ua) &&
+    !(/Android/i.test(ua) && /Mobile/i.test(ua))
+  ) {
+    const hasNoPointer = window.matchMedia('(pointer: none)').matches;
+    const isLandscapeTvViewport =
+      (window.screen?.width || window.innerWidth || 0) >= 960 &&
+      (window.screen?.height || window.innerHeight || 0) >= 540;
+    if (hasNoPointer && isLandscapeTvViewport) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function normalizeTvPairingCode(raw: string): string {
@@ -169,17 +223,24 @@ export function generateTvPairingCode(randomFn: () => number = Math.random): str
   return code;
 }
 
-export function parseTvUrlIntent(search: string, userAgent: string): {
+export function parseTvUrlIntent(
+  search: string,
+  userAgent: string,
+  isTvGlobal = false,
+): {
   isTvDevice: boolean;
   startInTvHost: boolean;
   pairCodeFromUrl: string | null;
 } {
   const params = new URLSearchParams(search || '');
   const tvFlag = params.get('tv');
+  const tvLowFlag = params.get('tvlow');
   const pairRaw = params.get('tvpair') ?? params.get('pair') ?? '';
   const normalizedPair = normalizeTvPairingCode(pairRaw);
-  const isTvDevice = isSmartTvUserAgent(userAgent) || tvFlag === '1';
-  const startInTvHost = (tvFlag === '1' || isSmartTvUserAgent(userAgent)) && normalizedPair.length === 0;
+  const detectedTv = isTvGlobal || isSmartTvUserAgent(userAgent);
+  const isTvDevice = detectedTv || tvFlag === '1' || tvLowFlag === '1';
+  const startInTvHost =
+    (tvFlag === '1' || detectedTv) && tvLowFlag !== '1' && normalizedPair.length === 0;
   return {
     isTvDevice,
     startInTvHost,

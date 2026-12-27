@@ -65,6 +65,7 @@ import type { CityId } from './all_world/mountAllWorld';
 import { SPAWN_LOCATIONS, type SpawnDestination } from './world/spawnCatalog';
 import {
   generateTvPairingCode,
+  isSmartTvEnvironment,
   parseTvUrlIntent,
   sanitizeTvProfileSyncPayload,
   type DeviceSessionRole,
@@ -131,6 +132,7 @@ function GameApp() {
       parseTvUrlIntent(
         typeof window !== 'undefined' ? window.location.search : '',
         typeof navigator !== 'undefined' ? navigator.userAgent : '',
+        isSmartTvEnvironment(),
       ),
     [],
   );
@@ -1352,34 +1354,66 @@ function GameApp() {
       )}
 
       {errorMessage && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center select-none">
-          <div className="max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-6 shadow-2xl">
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b1220]/95 p-6 text-center select-none"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 40,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#0b1220',
+            padding: 24,
+            textAlign: 'center',
+          }}
+        >
+          <div className="max-w-md rounded-2xl border border-white/15 bg-slate-900 p-6 shadow-2xl">
             <h2 className="font-display text-xl font-bold text-white uppercase tracking-wide">
-              {deviceRole === 'tv_host' ? 'TV Graphics Notice' : 'Notice'}
+              {deviceRole === 'tv_host' || tvIntent.isTvDevice
+                ? 'TV Graphics Notice'
+                : 'Notice'}
             </h2>
-            <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+            <p className="mt-2 text-sm text-slate-300 leading-relaxed">
               {errorMessage}
             </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="rounded-lg bg-sky-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-500"
-              >
-                Retry
-              </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
-                  setErrorMessage(null);
-                  setInGarageLobby(true);
-                  if (deviceRole === 'tv_host') {
-                    setTvEngineReadyToBoot(false);
+                  if (typeof window !== 'undefined') {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('tvlow', '1');
+                    url.searchParams.delete('tv');
+                    window.location.replace(url.toString());
                   }
                 }}
+                className="rounded-lg bg-sky-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-500"
+              >
+                {deviceRole === 'tv_host' || tvIntent.isTvDevice
+                  ? 'Retry Ultra-Light TV'
+                  : 'Retry Low Memory'}
+              </button>
+              <button
+                type="button"
+                data-testid="error-switch-tv-mode"
+                onClick={() => {
+                  setErrorMessage(null);
+                  setTvEngineReadyToBoot(false);
+                  setDeviceRole('tv_host');
+                }}
+                className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-sky-200 hover:bg-sky-500/30"
+              >
+                {deviceRole === 'tv_host'
+                  ? 'Show Pairing Code'
+                  : 'TV Mode (QR Code)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
                 className="rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-white/20"
               >
-                {deviceRole === 'tv_host' ? 'Show Pairing Code' : 'Enter Garage Dashboard'}
+                Reload
               </button>
             </div>
           </div>
@@ -1406,6 +1440,7 @@ export default function App() {
       parseTvUrlIntent(
         typeof window !== 'undefined' ? window.location.search : '',
         typeof navigator !== 'undefined' ? navigator.userAgent : '',
+        isSmartTvEnvironment(),
       ),
     [],
   );

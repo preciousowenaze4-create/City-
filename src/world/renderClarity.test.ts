@@ -86,8 +86,8 @@ test('mobile and iOS vegetation budgets stay compact while preserving trees', ()
   assert.ok(ios.maxGrass > 0 && ios.maxGrass < android.maxGrass && android.maxGrass < desktop.maxGrass);
 });
 
-test('Smart TV pixel ratio stays strictly capped at 1.0 even on 4K TVs reporting high DPR', () => {
-  const tvFull = computeTargetRenderPixelRatio({
+test('Smart TV pixel ratio strictly caps WebGL framebuffer to <= 960x540 on 1080p/4K TVs', () => {
+  const tv720 = computeTargetRenderPixelRatio({
     devicePixelRatio: 2,
     isSoftwareGl: false,
     isIOS: false,
@@ -95,8 +95,21 @@ test('Smart TV pixel ratio stays strictly capped at 1.0 even on 4K TVs reporting
     isSmartTv: true,
     garageLocked: false,
     resolutionPercent: 100,
+    viewportWidth: 1280,
+    viewportHeight: 720,
   });
-  const tvLow = computeTargetRenderPixelRatio({
+  const tv1080 = computeTargetRenderPixelRatio({
+    devicePixelRatio: 2,
+    isSoftwareGl: false,
+    isIOS: false,
+    isMobile: true,
+    isSmartTv: true,
+    garageLocked: true,
+    resolutionPercent: 65,
+    viewportWidth: 1920,
+    viewportHeight: 1080,
+  });
+  const tv4k = computeTargetRenderPixelRatio({
     devicePixelRatio: 2,
     isSoftwareGl: false,
     isIOS: false,
@@ -104,7 +117,10 @@ test('Smart TV pixel ratio stays strictly capped at 1.0 even on 4K TVs reporting
     isSmartTv: true,
     garageLocked: true,
     resolutionPercent: 85,
+    viewportWidth: 3840,
+    viewportHeight: 2160,
   });
-  assert.equal(tvFull, 1);
-  assert.equal(tvLow, 0.85);
+  assert.equal(tv720, 0.75);
+  assert.equal(tv1080, 0.5);
+  assert.equal(tv4k, 0.25);
 });

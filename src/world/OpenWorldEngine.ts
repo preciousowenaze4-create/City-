@@ -27,7 +27,7 @@ import {
   type HighwayGantryGroupHandle,
 } from './cityHighwayNetwork';
 import { computeTargetRenderPixelRatio } from './renderClarity';
-import { isSmartTvUserAgent } from './tvRemoteProtocol';
+import { isSmartTvEnvironment } from './tvRemoteProtocol';
 import {
   detectSoftwareGlRendererString,
   formatTvGraphicsError,
@@ -304,8 +304,7 @@ export class OpenWorldEngine {
     typeof navigator !== 'undefined' &&
     (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-  private isSmartTv =
-    typeof navigator !== 'undefined' && isSmartTvUserAgent(navigator.userAgent);
+  private isSmartTv = isSmartTvEnvironment();
   private isMobile =
     this.isIOS ||
     this.isSmartTv ||
@@ -515,6 +514,8 @@ export class OpenWorldEngine {
         const testGl = candidate.getContext();
         if (!testGl || testGl.isContextLost()) {
           candidate.dispose();
+          candidate.domElement.width = 0;
+          candidate.domElement.height = 0;
           throw new Error('WebGL context unavailable');
         }
         createdRenderer = candidate;
@@ -568,35 +569,44 @@ export class OpenWorldEngine {
     this.renderer.domElement.style.imageRendering = 'auto';
     container.appendChild(this.renderer.domElement);
 
-    const maxAnisotropy = Math.min(
-      this.renderer.capabilities.getMaxAnisotropy(),
-      this.isSmartTv ? 2 : 8,
-    );
+    const maxAnisotropy = this.isSmartTv
+      ? 1
+      : Math.min(this.renderer.capabilities.getMaxAnisotropy(), 8);
     this.maxAnisotropy = maxAnisotropy;
 
     this.scene = new THREE.Scene();
-    try {
-      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-      pmremGenerator.compileEquirectangularShader();
-      const envScene = new RoomEnvironment();
-      this.envRT = pmremGenerator.fromScene(envScene, 0.015);
-      envScene.dispose();
+    if (this.isSmartTv) {
+      // Skip PMREMGenerator cubemap render targets on Smart TVs (saves huge GPU VRAM on LG webOS / TV browsers).
+      // Bright neutral fill lights keep cars and garage readable without floating-point env cubemaps.
+      this.envRT = null;
+      this.outdoorEnvRT = null;
+      this.scene.environment = null;
+      const tvAmbient = new THREE.AmbientLight(0xf3f7fc, 0.88);
+      const tvHemi = new THREE.HemisphereLight(0xf8fbff, 0x4b5563, 0.92);
+      this.scene.add(tvAmbient, tvHemi);
+    } else {
+      try {
+        const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+        pmremGenerator.compileEquirectangularShader();
+        const envScene = new RoomEnvironment();
+        this.envRT = pmremGenerator.fromScene(envScene, 0.015);
+        envScene.dispose();
 
-      // High-contrast sunlit sky + bright cloud strips + crisp city skyline reflection band
-      // baked ONCE at startup into PMREM (zero per-frame GPU cost) so car paint gleams cleanly
-      const outdoorEnvScene = new THREE.Scene();
-      const outdoorSkyGeo = new THREE.SphereGeometry(20, this.isSmartTv ? 16 : 32, this.isSmartTv ? 10 : 20);
-      const outdoorSkyMat = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        vertexShader: `
+        // High-contrast sunlit sky + bright cloud strips + crisp city skyline reflection band
+        // baked ONCE at startup into PMREM (zero per-frame GPU cost) so car paint gleams cleanly
+        const outdoorEnvScene = new THREE.Scene();
+        const outdoorSkyGeo = new THREE.SphereGeometry(20, 32, 20);
+        const outdoorSkyMat = new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          depthWrite: false,
+          vertexShader: `
           varying vec3 vDir;
           void main() {
             vDir = normalize(position);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
         `,
-        fragmentShader: `
+          fragmentShader: `
           varying vec3 vDir;
           void main() {
             vec3 d = normalize(vDir);
@@ -622,20 +632,21 @@ export class OpenWorldEngine {
             gl_FragColor = vec4(col, 1.0);
           }
         `,
-      });
-      const outdoorSkyMesh = new THREE.Mesh(outdoorSkyGeo, outdoorSkyMat);
-      outdoorEnvScene.add(outdoorSkyMesh);
-      this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.008);
-      outdoorSkyGeo.dispose();
-      outdoorSkyMat.dispose();
+        });
+        const outdoorSkyMesh = new THREE.Mesh(outdoorSkyGeo, outdoorSkyMat);
+        outdoorEnvScene.add(outdoorSkyMesh);
+        this.outdoorEnvRT = pmremGenerator.fromScene(outdoorEnvScene, 0.008);
+        outdoorSkyGeo.dispose();
+        outdoorSkyMat.dispose();
 
-      this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
-      pmremGenerator.dispose();
-    } catch (envErr) {
-      console.warn('[OpenWorldEngine] Skipping PMREM environment baking on constrained GPU:', envErr);
-      this.envRT = null;
-      this.outdoorEnvRT = null;
+        this.scene.environment = this.envRT.texture;
+        this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
+        pmremGenerator.dispose();
+      } catch (envErr) {
+        console.warn('[OpenWorldEngine] Skipping PMREM environment baking on constrained GPU:', envErr);
+        this.envRT = null;
+        this.outdoorEnvRT = null;
+      }
     }
 
     const startAspect = width / Math.max(height, 1);
@@ -706,6 +717,14 @@ export class OpenWorldEngine {
 
   private getTargetPixelRatio(): number {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const viewportWidth =
+      this.lastViewportW ||
+      this.container?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 0);
+    const viewportHeight =
+      this.lastViewportH ||
+      this.container?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : 0);
     return computeTargetRenderPixelRatio({
       devicePixelRatio: dpr,
       isSoftwareGl: this.isSoftwareGl,
@@ -714,6 +733,8 @@ export class OpenWorldEngine {
       isSmartTv: this.isSmartTv,
       garageLocked: this.garageLocked,
       resolutionPercent: this.currentSettings.graphics.resolution,
+      viewportWidth,
+      viewportHeight,
     });
   }
 
@@ -2534,7 +2555,7 @@ export class OpenWorldEngine {
     const key = new THREE.DirectionalLight(0xffffff, 2.05);
     key.position.set(3.2, 5.8, 2.4);
     key.target.position.set(0, floorY + 0.5, 4.65);
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.isSmartTv) {
       key.castShadow = true;
       key.shadow.mapSize.set(this.isMobile ? 1024 : 2048, this.isMobile ? 1024 : 2048);
       key.shadow.camera.near = 0.5;
