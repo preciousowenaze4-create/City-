@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getLoadingWallpaperUrl, pickInitialWallpaperIndex } from '../lib/loadingWallpapers';
 
 interface AuthLoadingOverlayProps {
   visible: boolean;
@@ -7,7 +8,7 @@ interface AuthLoadingOverlayProps {
   initialProgress?: number;
 }
 
-const BACKDROP_URL = '/assets/aistudio/IMG_6001_062a0fc4.jpeg';
+const BACKDROP_URL = getLoadingWallpaperUrl(pickInitialWallpaperIndex());
 
 /**
  * Full-screen sign-in / garage-entry transition styled like the CPM auth band

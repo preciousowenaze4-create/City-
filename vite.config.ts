@@ -142,8 +142,8 @@ export default defineConfig(({ mode }) => {
           display: 'fullscreen',
           display_override: ['fullscreen', 'standalone'],
           orientation: 'landscape',
-          background_color: '#0b101b',
-          theme_color: '#0b101b',
+          background_color: '#121212',
+          theme_color: '#121212',
           prefer_related_applications: false,
           categories: ['games', 'racing'],
           launch_handler: {

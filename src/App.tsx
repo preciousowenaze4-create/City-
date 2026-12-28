@@ -730,11 +730,20 @@ function GameApp() {
     engineRef.current?.handleLoadingTap();
   }, []);
 
-  const handleEnterWorld = useCallback(() => {
+  const handlePrepareGarageAudio = useCallback(() => {
+    if (deviceRole === 'phone_controller') return;
+    if (!tvAudioMutedRef.current) {
+      carAudioEngine.setMuted(false);
+    }
     engineRef.current?.unlockAudioOnGesture();
+    carAudioEngine.startGarageEngineOnGesture();
+  }, [deviceRole]);
+
+  const handleEnterWorld = useCallback(() => {
+    handlePrepareGarageAudio();
     engineRef.current?.renderImmediateFrame();
     setLoadingDismissed(true);
-  }, []);
+  }, [handlePrepareGarageAudio]);
 
   const enterGarageWithLoading = useCallback(async (label: string, initialProgress = 64) => {
     if (enteringGarageRef.current) return;
@@ -1966,6 +1975,7 @@ function GameApp() {
             stats={stats}
             onEnter={handleEnterWorld}
             onUserTap={handleLoadingTap}
+            onPrepareGarageAudio={handlePrepareGarageAudio}
             onOpenTvMode={handleEnterTvHostMode}
           />
         )}
@@ -1977,7 +1987,7 @@ function GameApp() {
         initialProgress={authTransition?.initialProgress ?? 14}
       />
 
-      {/* Original yellow-framed loading screen shared across City spawn, District entry, and World City travel */}
+      {/* Clean solid #121212 LOADING... screen shared across City spawn, District entry, and World City travel */}
       <ReusableLoadingOverlay
         visible={(spawnLoadingVisible || cityTravelLoading) && !errorMessage}
         label={spawnLoadingLabel}
