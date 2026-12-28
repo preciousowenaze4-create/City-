@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   computeAtmosphereFogDensity,
+  computeEffectiveDrawDistance,
   computeTargetRenderPixelRatio,
   getCityVegetationBudget,
+  getDeviceDrawDistanceProfile,
 } from './renderClarity';
 
 test('clear daytime atmosphere has zero fog across all render distances', () => {
@@ -123,4 +125,32 @@ test('Smart TV pixel ratio strictly caps WebGL framebuffer to <= 960x540 on 1080
   assert.equal(tv720, 0.75);
   assert.equal(tv1080, 0.5);
   assert.equal(tv4k, 0.25);
+});
+
+test('per-device CPM camera far plane stays tight enough to avoid multi-km lag while protecting garage dome', () => {
+  const tv = getDeviceDrawDistanceProfile({ isSmartTv: true });
+  const ios = getDeviceDrawDistanceProfile({ isIOS: true });
+  const android = getDeviceDrawDistanceProfile({ isAndroid: true });
+  const desktop = getDeviceDrawDistanceProfile({});
+
+  assert.ok(tv.cameraFar <= 600);
+  assert.ok(ios.cameraFar <= 900);
+  assert.ok(android.cameraFar <= 1050);
+  assert.ok(desktop.cameraFar <= 1500);
+  assert.ok(tv.fogFar < tv.cameraFar && ios.fogFar < ios.cameraFar);
+
+  const effGarage = computeEffectiveDrawDistance({
+    profile: tv,
+    renderDistanceSetting: 400,
+    garageLocked: true,
+  });
+  assert.ok(effGarage.cameraFar >= 480);
+
+  const effStorm = computeEffectiveDrawDistance({
+    profile: ios,
+    renderDistanceSetting: 1000,
+    garageLocked: false,
+    storm: 0.7,
+  });
+  assert.ok(effStorm.fogFar < ios.fogFar);
 });

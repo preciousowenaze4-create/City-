@@ -131,6 +131,8 @@ export default defineConfig(({ mode }) => {
           'pwa-512x512.png',
           'pwa-maskable-192x192.png',
           'pwa-maskable-512x512.png',
+          'wallpapers/*.jpg',
+          'world-map/atlas.json',
         ],
         manifest: {
           id: '/',
@@ -187,6 +189,8 @@ export default defineConfig(({ mode }) => {
             '**/*.{js,css,html,ico,svg,woff,woff2}',
             'pwa-*.png',
             'apple-touch-icon.png',
+            'wallpapers/*.jpg',
+            'world-map/atlas.json',
           ],
           runtimeCaching: [
             {
@@ -218,7 +222,7 @@ export default defineConfig(({ mode }) => {
             },
             {
               urlPattern: ({ url }) =>
-                /^\/(models|draco|hud|luts|assets|nyc|miami|ocean-drive|opengeoworld|openworld|sfmap|world-map)\//.test(
+                /^\/(wallpapers|models|draco|hud|luts|assets|nyc|miami|ocean-drive|opengeoworld|openworld|sfmap|world-map)\//.test(
                   url.pathname,
                 ),
               handler: 'CacheFirst',

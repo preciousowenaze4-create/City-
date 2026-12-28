@@ -12,44 +12,63 @@ export const LOADING_WALLPAPERS: readonly LoadingWallpaperItem[] = [
   {
     id: 'nyc',
     city: 'Midtown NYC',
-    url: '/src/assets/images/wallpaper_midtown_nyc_1798483808749.jpg',
+    url: '/wallpapers/nyc.jpg',
   },
   {
     id: 'metropolis',
     city: 'Metropolis',
-    url: '/src/assets/images/wallpaper_metropolis_1798483809703.jpg',
+    url: '/wallpapers/metropolis.jpg',
   },
   {
     id: 'ocean-drive',
     city: 'Ocean Drive',
-    url: '/src/assets/images/wallpaper_ocean_drive_1798483810603.jpg',
+    url: '/wallpapers/ocean-drive.jpg',
   },
   {
     id: 'miami',
     city: 'Miami Beach',
-    url: '/src/assets/images/wallpaper_miami_beach_1798483811035.jpg',
+    url: '/wallpapers/miami.jpg',
   },
   {
     id: 'portofino',
     city: 'Portofino Tower',
-    url: '/src/assets/images/wallpaper_portofino_tower_1798483811160.jpg',
+    url: '/wallpapers/portofino.jpg',
   },
   {
     id: 'rise-circuit',
     city: 'RISE GP Circuit',
-    url: '/src/assets/images/wallpaper_rise_circuit_1798483811443.jpg',
+    url: '/wallpapers/rise-circuit.jpg',
   },
 ] as const;
 
 const LAST_WALLPAPER_KEY = 'cpm_last_loading_wallpaper_idx_v1';
 
+interface BootSplashWindow extends Window {
+  __BOOT_WALLPAPER_IDX?: number;
+}
+
 /**
  * Picks a rotating wallpaper index across launches so opening the app feels fresh every time.
+ * If #instant-splash already picked an index during HTML boot, consumes that exact index first
+ * so React mounts the identical wallpaper with zero visual flash or double-skip.
  */
 export function pickInitialWallpaperIndex(): number {
   const count = LOADING_WALLPAPERS.length;
   if (count === 0) return 0;
   try {
+    if (typeof window !== 'undefined') {
+      const w = window as BootSplashWindow;
+      if (
+        typeof w.__BOOT_WALLPAPER_IDX === 'number' &&
+        Number.isFinite(w.__BOOT_WALLPAPER_IDX) &&
+        w.__BOOT_WALLPAPER_IDX >= 0 &&
+        w.__BOOT_WALLPAPER_IDX < count
+      ) {
+        const chosen = w.__BOOT_WALLPAPER_IDX;
+        delete w.__BOOT_WALLPAPER_IDX;
+        return chosen;
+      }
+    }
     if (typeof window === 'undefined' || !window.localStorage) {
       return Math.floor(Math.random() * count);
     }

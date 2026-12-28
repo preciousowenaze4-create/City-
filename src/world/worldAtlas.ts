@@ -15,6 +15,7 @@ export interface WorldMapAtlas {
   minorRoads: Array<Array<[number, number]>>;
   trackLines: Array<Array<[number, number]>>;
   pitLines: Array<Array<[number, number]>>;
+  landmarks?: AllWorldLandmark[];
 }
 
 let cachedAtlas: WorldMapAtlas | null = null;

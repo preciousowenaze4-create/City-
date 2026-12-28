@@ -115,6 +115,7 @@ export interface WorldMapAtlasData {
   minorRoads: ReadonlyArray<ReadonlyArray<[number, number]>>;
   trackLines: ReadonlyArray<ReadonlyArray<[number, number]>>;
   pitLines: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  landmarks?: ReadonlyArray<AllWorldLandmark>;
 }
 
 export interface WorldMapVectorIndex {
@@ -159,6 +160,8 @@ function landmarkGroupToPinCategory(group: string): MapPinCategory {
   switch (group) {
     case 'fuel':
       return 'fuel';
+    case 'wash':
+      return 'wash';
     case 'garage':
       return 'garage';
     case 'race':
@@ -245,12 +248,39 @@ function indexPolygonList(
   return out;
 }
 
+function mergeAtlasLandmarks(
+  atlasLandmarks?: ReadonlyArray<AllWorldLandmark> | null,
+  rawLandmarks?: ReadonlyArray<AllWorldLandmark> | null,
+): AllWorldLandmark[] {
+  const merged: AllWorldLandmark[] = [];
+  const pushUnique = (lm: AllWorldLandmark) => {
+    const clean = lm.name.trim().toLowerCase();
+    for (let i = 0; i < merged.length; i++) {
+      const m = merged[i];
+      if (
+        Math.hypot(m.x - lm.x, m.z - lm.z) < 42 &&
+        (m.name.trim().toLowerCase() === clean || m.group === lm.group)
+      ) {
+        return;
+      }
+    }
+    merged.push(lm);
+  };
+  if (atlasLandmarks) {
+    for (let i = 0; i < atlasLandmarks.length; i++) pushUnique(atlasLandmarks[i]);
+  }
+  if (rawLandmarks) {
+    for (let i = 0; i < rawLandmarks.length; i++) pushUnique(rawLandmarks[i]);
+  }
+  return merged;
+}
+
 export function buildAtlasVectorIndex(
   atlas: WorldMapAtlasData,
   rawLandmarks?: ReadonlyArray<AllWorldLandmark> | null,
   reuseBase?: WorldMapVectorIndex | null,
 ): WorldMapVectorIndex {
-  const landmarks = indexLandmarks(rawLandmarks);
+  const landmarks = indexLandmarks(mergeAtlasLandmarks(atlas.landmarks, rawLandmarks));
   if (reuseBase && reuseBase.isUnifiedAtlas) {
     return {
       ...reuseBase,
@@ -1023,6 +1053,12 @@ export function renderVectorMapScene(
         if (
           entry.category === 'fuel' &&
           GAS_STATION_FOOTPRINTS.some((g) => Math.hypot(g.x - entry.lm.x, g.z - entry.lm.z) < 35)
+        ) {
+          continue;
+        }
+        if (
+          entry.category === 'wash' &&
+          CAR_WASH_FOOTPRINTS.some((cw) => Math.hypot(cw.bayX - entry.lm.x, cw.bayZ - entry.lm.z) < 35)
         ) {
           continue;
         }

@@ -772,12 +772,12 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       }
     }
 
-    const awSnap = allWorldSnapRef.current;
-    if (awSnap) {
-      for (let i = 0; i < awSnap.landmarks.length; i++) {
-        const lm = awSnap.landmarks[i];
-        const filterId = landmarkGroupToFilter(lm.group);
-        if (!filtersRef.current[filterId]) continue;
+    const vecLandmarks = vectorIndexRef.current?.landmarks;
+    if (vecLandmarks && vecLandmarks.length > 0) {
+      for (let i = 0; i < vecLandmarks.length; i++) {
+        const entry = vecLandmarks[i];
+        const lm = entry.lm;
+        if (!filtersRef.current[entry.filter]) continue;
         const lx = originX + (lm.x - v.centerX) * pxPerMeter;
         const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
         const d = Math.hypot(clickX - lx, clickY - ly);
@@ -789,6 +789,28 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             targetX = lm.x;
             targetZ = lm.z;
             targetLabel = lm.name;
+          }
+        }
+      }
+    } else {
+      const awSnap = allWorldSnapRef.current;
+      if (awSnap) {
+        for (let i = 0; i < awSnap.landmarks.length; i++) {
+          const lm = awSnap.landmarks[i];
+          const filterId = landmarkGroupToFilter(lm.group);
+          if (!filtersRef.current[filterId]) continue;
+          const lx = originX + (lm.x - v.centerX) * pxPerMeter;
+          const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
+          const d = Math.hypot(clickX - lx, clickY - ly);
+          if (d <= 26) {
+            const boost = lm.group === 'fuel' || lm.group === 'garage' ? 5 : lm.group === 'city' ? 3 : 0;
+            const score = d - boost;
+            if (score < bestScore) {
+              bestScore = score;
+              targetX = lm.x;
+              targetZ = lm.z;
+              targetLabel = lm.name;
+            }
           }
         }
       }

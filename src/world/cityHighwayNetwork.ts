@@ -50,7 +50,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 960,
     destZ: 0,
     destYaw: -Math.PI * 0.5,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 2. Midtown NYC West -> Ocean Drive (Ocean Causeway Bridge)
   {
@@ -68,7 +68,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -1698,
     destZ: 24,
     destYaw: Math.PI * 0.5,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 3. Midtown NYC North -> Miami Beach / Portofino (I-95 North Bay Bridge)
   {
@@ -86,7 +86,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 90.5,
     destZ: -1256,
     destYaw: 0,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 4. Metropolis West -> Midtown NYC
   {
@@ -104,7 +104,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 620,
     destZ: 0,
     destYaw: Math.PI * 0.5,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 5. Metropolis North -> Miami Beach (Northern Coastal Loop)
   {
@@ -122,7 +122,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 608,
     destZ: -2463,
     destYaw: Math.PI * 0.5,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 6. Ocean Drive East -> Midtown NYC (Ocean Causeway Bridge)
   {
@@ -140,7 +140,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -670,
     destZ: 24,
     destYaw: -Math.PI * 0.5,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 7. Ocean Drive North -> Miami Beach (MacArthur Coastal Highway)
   {
@@ -158,7 +158,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -1260,
     destZ: -1675,
     destYaw: -Math.PI * 0.5,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 8. Miami Beach West (MacArthur Causeway) -> Ocean Drive
   {
@@ -176,7 +176,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: -1698,
     destZ: -920,
     destYaw: Math.PI,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 9. Miami Beach South (South Pointe) -> Midtown NYC
   {
@@ -194,7 +194,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 91,
     destZ: -710,
     destYaw: Math.PI,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
   },
   // 10. Midtown Park Ave S -> RISE Circuit Expressway
   {
@@ -212,7 +212,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
     skipRoadSlab: false,
   },
   // 11. Midtown 5th Ave S -> RISE Circuit Expressway
@@ -231,7 +231,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
     skipRoadSlab: false,
   },
   // 12. Metropolis SE -> RISE Circuit Expressway
@@ -250,7 +250,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
     skipRoadSlab: false,
   },
   // 13. Ocean Drive S -> RISE Circuit West Bypass
@@ -269,7 +269,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 169.1,
     destZ: 1620.0,
     destYaw: 1.348,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
     skipRoadSlab: false,
   },
   // 14. RISE Circuit North Exit -> Midtown NYC
@@ -288,7 +288,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 588.9,
     destZ: 680,
     destYaw: Math.PI,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
     skipRoadSlab: true,
   },
   // 15. RISE Circuit 5th Ave North Exit -> Midtown NYC
@@ -307,7 +307,7 @@ export const CITY_HIGHWAY_PORTALS: readonly CityHighwayPortalSpec[] = [
     destX: 245.2,
     destZ: 680,
     destYaw: Math.PI,
-    isSeamlessSameWorld: false,
+    isSeamlessSameWorld: true,
     skipRoadSlab: true,
   },
 ];
@@ -318,6 +318,7 @@ export function getPortalsForCity(cityId: CityId | null): CityHighwayPortalSpec[
 }
 
 export function detectCityIdAt(x: number, z: number): CityId {
+  if (z >= 780 && x >= -1450 && x <= 900) return 'rise-circuit';
   if (x <= -1150 && Math.abs(z) <= 1150) return 'ocean-drive';
   if (z <= -980) return 'miami';
   if (x >= 800 && Math.abs(z) <= 1350) return 'metropolis';

@@ -119,6 +119,10 @@ export interface OpenWorldStateHandle {
     maxRadius?: number,
   ) => { x: number; z: number; yaw: number } | null;
   warmAt?: (x: number, z: number, budgetMs?: number) => { pending: number; building: number };
+  ensureRegionReady?: (
+    targetCityId: CityId,
+    onProgress?: (fraction: number, label?: string) => void,
+  ) => Promise<void>;
   update: (
     dt: number,
     elapsed: number,
@@ -220,6 +224,7 @@ export async function createOpenWorldState(options: {
     cityId,
     initialSpawn: options.initialSpawn,
     onProgress: options.onProgress,
+    onMapUpdated: options.onMapDataUpdated,
   });
 
   // All open world environment meshes and houses remain visible for the active city
@@ -332,6 +337,8 @@ export async function createOpenWorldState(options: {
       allWorld.snapToRoad?.(x, z, preferredYaw, maxRadius) ?? null,
     warmAt: (x: number, z: number, budgetMs?: number) =>
       allWorld.warmAt?.(x, z, budgetMs) ?? { pending: 0, building: 0 },
+    ensureRegionReady: (targetCityId: CityId, onProgress?: (fraction: number, label?: string) => void) =>
+      allWorld.ensureRegionReady?.(targetCityId, onProgress) ?? Promise.resolve(),
     update: (
       dt: number,
       elapsed: number,

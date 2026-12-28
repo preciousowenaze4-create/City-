@@ -33,7 +33,8 @@ export interface DeviceDrawDistanceProfile {
 
 /**
  * Per-platform view distance and smooth CPM-style atmospheric fog fade
- * so distant districts never pop harshly or waste GPU memory on Smart TVs and iPhones.
+ * so distant districts stream cleanly within a responsive horizon instead of
+ * rendering 3-6 km offscreen city geometry that causes lag on phones and Smart TVs.
  */
 export function getDeviceDrawDistanceProfile(opts: {
   isSmartTv?: boolean;
@@ -41,15 +42,48 @@ export function getDeviceDrawDistanceProfile(opts: {
   isAndroid?: boolean;
 }): DeviceDrawDistanceProfile {
   if (opts.isSmartTv) {
-    return { cameraFar: 2200, fogNear: 1200, fogFar: 2150 };
+    return { cameraFar: 520, fogNear: 195, fogFar: 490 };
   }
   if (opts.isIOS) {
-    return { cameraFar: 3800, fogNear: 2000, fogFar: 3700 };
+    return { cameraFar: 820, fogNear: 330, fogFar: 780 };
   }
   if (opts.isAndroid) {
-    return { cameraFar: 4600, fogNear: 2400, fogFar: 4500 };
+    return { cameraFar: 940, fogNear: 390, fogFar: 900 };
   }
-  return { cameraFar: 6200, fogNear: 3400, fogFar: 6000 };
+  return { cameraFar: 1380, fogNear: 580, fogFar: 1320 };
+}
+
+/**
+ * Computes the runtime camera far plane and matching fog distances from both
+ * the device cap and user graphics slider, while ensuring the 220m garage dome stays unclipped.
+ */
+export function computeEffectiveDrawDistance(opts: {
+  profile: DeviceDrawDistanceProfile;
+  renderDistanceSetting: number;
+  garageLocked: boolean;
+  storm?: number;
+}): DeviceDrawDistanceProfile {
+  const sliderDist = Math.max(
+    180,
+    Math.min(2000, Number.isFinite(opts.renderDistanceSetting) ? opts.renderDistanceSetting : 1000),
+  );
+  const cameraFar = opts.garageLocked
+    ? Math.max(480, opts.profile.cameraFar)
+    : Math.max(
+        340,
+        Math.min(
+          opts.profile.cameraFar,
+          Math.max(opts.profile.cameraFar * 0.56, sliderDist * 0.92),
+        ),
+      );
+  const stormScale = (opts.storm ?? 0) > 0.05 ? 0.72 : 1.0;
+  const fogFar = Math.min(opts.profile.fogFar, cameraFar * 0.95) * stormScale;
+  const fogNear = Math.min(opts.profile.fogNear, fogFar * 0.48) * stormScale;
+  return {
+    cameraFar: Math.round(cameraFar),
+    fogNear: Math.round(fogNear),
+    fogFar: Math.round(fogFar),
+  };
 }
 
 export interface TargetPixelRatioParams {

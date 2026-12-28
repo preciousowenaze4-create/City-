@@ -34,6 +34,59 @@
     />
   </head>
   <body class="bg-[#121212] text-slate-100 antialiased overflow-hidden select-none" style="margin:0;background-color:#121212;color:#f1f5f9;">
+    <div id="instant-splash" style="position:fixed;inset:0;z-index:9000;overflow:hidden;background:#121212;user-select:none;pointer-events:auto;">
+      <img id="instant-splash-img" alt="City Online" decoding="sync" fetchpriority="high" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;opacity:0;transition:opacity 0.14s ease-out;" />
+      <div style="position:absolute;inset:auto 0 0 0;height:88px;pointer-events:none;background:linear-gradient(to top, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 100%);"></div>
+      <div style="position:absolute;inset:auto 0 18px 0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;font-family:'Chakra Petch',system-ui,-apple-system,sans-serif;">
+        <span style="font-size:18px;font-weight:700;text-transform:uppercase;letter-spacing:0.38em;padding-left:0.38em;color:#ffffff;line-height:1;text-shadow:0 2px 10px rgba(0,0,0,0.85);">LOADING</span>
+        <div style="margin-top:4px;display:flex;align-items:center;justify-content:center;gap:6px;">
+          <img src="/pwa-192x192.png" alt="" style="width:14px;height:14px;border-radius:3px;object-fit:cover;box-shadow:0 1px 3px rgba(0,0,0,0.5);" />
+          <span style="font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:0.32em;padding-left:0.32em;color:rgba(255,255,255,0.95);text-shadow:0 1px 8px rgba(0,0,0,0.9);">CITY ONLINE</span>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var WALLPAPERS = [
+          '/wallpapers/nyc.jpg',
+          '/wallpapers/metropolis.jpg',
+          '/wallpapers/ocean-drive.jpg',
+          '/wallpapers/miami.jpg',
+          '/wallpapers/portofino.jpg',
+          '/wallpapers/rise-circuit.jpg'
+        ];
+        var KEY = 'cpm_last_loading_wallpaper_idx_v1';
+        var splash = document.getElementById('instant-splash');
+        var search = (window.location && window.location.search) || '';
+        var skipInstant = /[?&](autostart|tv|pair|code)=/i.test(search) || /#.*access_token=/i.test(window.location.hash || '');
+        window.__INSTANT_SPLASH_AT = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        window.__hideInstantSplash = function () {
+          var el = document.getElementById('instant-splash');
+          if (!el) return;
+          if (el.parentNode) el.parentNode.removeChild(el);
+        };
+        if (skipInstant) {
+          window.__hideInstantSplash();
+          return;
+        }
+        var idx = 0;
+        try {
+          var raw = window.localStorage.getItem(KEY);
+          var prev = raw !== null ? parseInt(raw, 10) : -1;
+          idx = (isFinite(prev) && prev >= 0 && prev < WALLPAPERS.length) ? ((prev + 1) % WALLPAPERS.length) : 0;
+          window.localStorage.setItem(KEY, String(idx));
+        } catch (e) {
+          idx = 0;
+        }
+        window.__BOOT_WALLPAPER_IDX = idx;
+        var img = document.getElementById('instant-splash-img');
+        if (img) {
+          img.onload = function () { img.style.opacity = '1'; };
+          img.src = WALLPAPERS[idx];
+          if (img.complete && img.naturalWidth > 0) img.style.opacity = '1';
+        }
+      })();
+    </script>
     <div id="root" style="width:100%;height:100%;background-color:#121212;"></div>
     <div id="boot-fallback" style="display:none;position:fixed;inset:0;z-index:9999;background:#0b1220;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;align-items:center;justify-content:center;padding:24px;text-align:center;">
       <div style="max-width:440px;border:1px solid rgba(56,189,248,0.35);background:#0f172a;border-radius:16px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,0.75);">
@@ -63,6 +116,7 @@
         };
         function showFallback(reason) {
           if (mounted) return;
+          if (window.__hideInstantSplash) window.__hideInstantSplash();
           var el = document.getElementById('boot-fallback');
           var msg = document.getElementById('boot-fallback-msg');
           if (msg && reason) msg.textContent = String(reason);

@@ -21,12 +21,12 @@ import {
 } from './customDistrictAssets';
 import {
   buildHighwayPortalGantries,
+  detectCityIdAt,
   findNearbyHighwaySign,
-  findTriggeredHighwayPortal,
-  type CityHighwayPortalSpec,
   type HighwayGantryGroupHandle,
 } from './cityHighwayNetwork';
 import {
+  computeEffectiveDrawDistance,
   computeTargetRenderPixelRatio,
   getDeviceDrawDistanceProfile,
 } from './renderClarity';
@@ -280,9 +280,6 @@ export class OpenWorldEngine {
   private activeCityId: CityId | null = null;
   private mountCitySeq = 0;
   private highwayGantries: HighwayGantryGroupHandle | null = null;
-  private highwayTransitionInFlight = false;
-  private highwayCooldownUntil = 0;
-  private highwayFadeEl: HTMLDivElement | null = null;
   private readonly fallbackAtmoMat = new THREE.MeshStandardMaterial();
   private carWashFrame = {
     nearCarWash: false,
@@ -845,6 +842,25 @@ export class OpenWorldEngine {
       ambientOcclusion: g.ambientOcclusion,
       vfx: g.vfx,
     });
+    this.syncCameraDrawDistance();
+  }
+
+  private syncCameraDrawDistance(): void {
+    const drawProfile = getDeviceDrawDistanceProfile({
+      isSmartTv: this.isSmartTv,
+      isIOS: this.isIOS,
+      isAndroid: this.isAndroid,
+    });
+    const eff = computeEffectiveDrawDistance({
+      profile: drawProfile,
+      renderDistanceSetting: this.currentSettings.graphics.renderDistance,
+      garageLocked: this.garageLocked,
+      storm: this.weather === 'rainy' ? 0.68 : 0,
+    });
+    if (Math.abs(this.camera.far - eff.cameraFar) > 1) {
+      this.camera.far = eff.cameraFar;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private applyGameSettings(settings: GameSettings, initial = false): void {
@@ -1020,7 +1036,7 @@ export class OpenWorldEngine {
 
   private updateCustomDistrictVisibility(): void {
     const showGarage = this.garageLocked || this.activeCityId === 'garage';
-    const showMetro = !this.garageLocked && this.activeCityId === 'metropolis';
+    const showMetro = !this.garageLocked && this.activeCityId !== 'garage';
     const showDistricts = showGarage || showMetro;
     if (this.customDistricts) {
       this.customDistricts.root.visible = showDistricts;
@@ -1040,92 +1056,6 @@ export class OpenWorldEngine {
       this.scene.remove(this.highwayGantries.group);
       this.highwayGantries.dispose();
       this.highwayGantries = null;
-    }
-  }
-
-  private showHighwayFadeOverlay(label: string | null): void {
-    if (typeof document === 'undefined') return;
-    if (label) {
-      if (!this.highwayFadeEl) {
-        const el = document.createElement('div');
-        el.style.position = 'fixed';
-        el.style.inset = '0';
-        el.style.zIndex = '9999';
-        el.style.display = 'flex';
-        el.style.alignItems = 'center';
-        el.style.justifyContent = 'center';
-        el.style.background = 'rgba(7, 11, 20, 0.92)';
-        el.style.color = '#ffffff';
-        el.style.fontFamily = 'system-ui, -apple-system, sans-serif';
-        el.style.fontWeight = '900';
-        el.style.fontSize = 'clamp(16px, 3.2vw, 24px)';
-        el.style.letterSpacing = '0.08em';
-        el.style.textTransform = 'uppercase';
-        el.style.pointerEvents = 'none';
-        el.style.opacity = '0';
-        el.style.transition = 'opacity 140ms ease';
-        this.container.appendChild(el);
-        this.highwayFadeEl = el;
-      }
-      this.highwayFadeEl.textContent = label;
-      void this.highwayFadeEl.offsetWidth;
-      this.highwayFadeEl.style.opacity = '1';
-    } else if (this.highwayFadeEl) {
-      const el = this.highwayFadeEl;
-      el.style.opacity = '0';
-      window.setTimeout(() => {
-        if (this.highwayFadeEl === el && el.style.opacity === '0') {
-          el.remove();
-          this.highwayFadeEl = null;
-        }
-      }, 180);
-    }
-  }
-
-  public async transitionViaHighwayPortal(portal: CityHighwayPortalSpec): Promise<void> {
-    if (this.highwayTransitionInFlight || this.disposed || this.garageLocked) return;
-    this.highwayTransitionInFlight = true;
-    this.highwayCooldownUntil = this.clock.getElapsedTime() + 5.0;
-    const prevSpeedKmh = this.openWorldActors?.getPlayerStatus().speedKmh ?? 0;
-    const carrySpeedMs = Math.max(portal.minArrivalSpeedMs ?? 12, Math.abs(prevSpeedKmh) / 3.6);
-    this.showHighwayFadeOverlay(`${portal.routeBadge}  →  ${portal.toLabel}`);
-    try {
-      await new Promise<void>((r) => window.setTimeout(r, 90));
-      if (this.disposed || this.garageLocked) return;
-      await this.mountCity(portal.toCityId, undefined, {
-        x: portal.destX,
-        z: portal.destZ,
-        yaw: portal.destYaw,
-      });
-      if (this.disposed || this.garageLocked) return;
-      if (portal.toCityId === 'metropolis' && this.customDistricts) {
-        this.customDistricts.setZoneAllowed('metropolis', true);
-        this.customDistricts.setZoneVisible('metropolis', true);
-        await this.customDistricts.ensureZoneMounted('metropolis', 30_000);
-      }
-      const snapped =
-        this.openWorldState?.snapToRoad?.(portal.destX, portal.destZ, portal.destYaw, 140) ?? null;
-      const arrX = snapped ? snapped.x : portal.destX;
-      const arrZ = snapped ? snapped.z : portal.destZ;
-      await this.warmWorldAt(arrX, arrZ, this.isMobile || this.isIOS ? 140 : 260);
-      if (this.disposed || this.garageLocked) return;
-      this.openWorldState?.update(0.016, this.clock.getElapsedTime(), arrX, arrZ);
-      this.touchControl.gear = 'D';
-      this.touchControl.handbrake = false;
-      this.openWorldActors?.teleportPlayer(arrX, arrZ, portal.destYaw, carrySpeedMs);
-      this.openWorldActors?.resetDriveCamera(this.camera);
-      this.customDistricts?.setBackgroundPaused(portal.toCityId !== 'metropolis');
-      if (portal.toCityId === 'metropolis') {
-        this.customDistricts?.updateStreaming(arrX, arrZ);
-      }
-      this.currentArea = portal.toLabel;
-      this.highwayCooldownUntil = this.clock.getElapsedTime() + 4.5;
-      this.emitStats(true);
-    } catch (err) {
-      console.warn('[OpenWorldEngine] Highway portal transition failed:', err);
-    } finally {
-      this.showHighwayFadeOverlay(null);
-      this.highwayTransitionInFlight = false;
     }
   }
 
@@ -1170,6 +1100,21 @@ export class OpenWorldEngine {
                 ? 'RISE Circuit ready'
                 : 'City ready',
       );
+      return;
+    }
+
+    if (
+      this.openWorldState &&
+      this.activeCityId &&
+      this.activeCityId !== 'garage' &&
+      cityId !== 'garage'
+    ) {
+      await this.openWorldState.ensureRegionReady?.(cityId, onProgress);
+      if (this.disposed) return;
+      this.activeCityId = cityId;
+      this.updateCustomDistrictVisibility();
+      this.mapRevision += 1;
+      this.emitStats(true);
       return;
     }
 
@@ -1232,7 +1177,7 @@ export class OpenWorldEngine {
     openState.setVisible?.(true);
     this.scene.add(openState.root);
     this.disposeHighwayGantries();
-    this.highwayGantries = buildHighwayPortalGantries(cityId);
+    this.highwayGantries = buildHighwayPortalGantries(cityId === 'garage' ? 'garage' : 'all');
     this.scene.add(this.highwayGantries.group);
     this.openWorldActors?.setWorldState(openState);
     this.updateCustomDistrictVisibility();
@@ -1666,13 +1611,13 @@ export class OpenWorldEngine {
         window.clearTimeout(this.bgResumeTimerId);
         this.bgResumeTimerId = null;
       }
-      // Only allow custom-district downloads when the active isolated world is Metropolis
-      const needsDistrictStreaming = this.activeCityId === 'metropolis';
+      // Stream custom Metropolis district whenever driving in the connected 6-city open world
+      const needsDistrictStreaming = Boolean(this.activeCityId && this.activeCityId !== 'garage');
       if (needsDistrictStreaming && !this.disposed) {
         const delayMs = this.isMobile || this.isIOS ? 1800 : 800;
         this.bgResumeTimerId = window.setTimeout(() => {
           this.bgResumeTimerId = null;
-          if (!this.disposed && !this.garageLocked && this.activeCityId === 'metropolis') {
+          if (!this.disposed && !this.garageLocked && this.activeCityId !== 'garage') {
             this.customDistricts?.setBackgroundPaused(false);
           }
         }, delayMs);
@@ -5518,6 +5463,7 @@ export class OpenWorldEngine {
   public setWeather(mode: WeatherMode): void {
     this.unlockAudioOnGesture();
     this.weather = mode;
+    this.syncCameraDrawDistance();
     this.emitStats(true);
   }
 
@@ -5741,10 +5687,12 @@ export class OpenWorldEngine {
             elapsed,
           );
         }
-        if (mode === 'play' && playerPt && !this.highwayTransitionInFlight && elapsed >= this.highwayCooldownUntil) {
-          const portal = findTriggeredHighwayPortal(this.activeCityId, playerPt.x, playerPt.z);
-          if (portal) {
-            void this.transitionViaHighwayPortal(portal);
+        if (mode === 'play' && playerPt && this.activeCityId && this.activeCityId !== 'garage') {
+          const detectedCity = detectCityIdAt(playerPt.x, playerPt.z);
+          if (detectedCity !== this.activeCityId) {
+            this.activeCityId = detectedCity;
+            this.mapRevision += 1;
+            this.emitStats(false);
           }
         }
       }
@@ -5752,7 +5700,7 @@ export class OpenWorldEngine {
       if (elapsed - this.lastEnvCheck > 0.35) {
         this.lastEnvCheck = elapsed;
         if (mode !== 'garage') {
-          this.customDistricts?.setBackgroundPaused(this.activeCityId !== 'metropolis');
+          this.customDistricts?.setBackgroundPaused(this.garageLocked || this.activeCityId === 'garage');
           if (this.customDistricts?.root.visible) {
             this.customDistricts.updateStreaming(focusX, focusZ);
           }
@@ -5763,7 +5711,7 @@ export class OpenWorldEngine {
           describeCameraContext(focusX, focusZ);
         if (mode === 'play') {
           const nearbySign = findNearbyHighwaySign(
-            this.activeCityId,
+            this.activeCityId === 'garage' ? 'garage' : 'all',
             focusX,
             focusZ,
           );
@@ -5809,8 +5757,9 @@ export class OpenWorldEngine {
         const cz = this.camera.position.z;
         const children = this.customDistricts.root.children;
         const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
-        const maxLodDist = this.isIOS ? 6500 : Math.max(4800, renderDist * 8);
-        const maxFullDist = this.isIOS ? 1200 : Math.max(850, renderDist * 1.65);
+        const effectiveFar = Math.max(340, this.camera.far);
+        const maxLodDist = Math.min(effectiveFar * 1.15, Math.max(480, renderDist * 1.4));
+        const maxFullDist = Math.min(effectiveFar * 1.05, Math.max(360, renderDist * 1.1));
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
           if (child.name === 'district_cpm_garage' || child.name === 'lod_cpm_garage') {
@@ -6221,8 +6170,6 @@ export class OpenWorldEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.disposeHighwayGantries();
-    this.highwayFadeEl?.remove();
-    this.highwayFadeEl = null;
     this.clearAllShowroomRigs(true);
     clearWorldMapCache();
     this.unloadWorkshopScene();

@@ -181,10 +181,12 @@ export async function loadOceanDriveDistrict({ scene, renderer, offsetX, onProgr
     update(dt, elapsedTime, camera) {
       if (camera && didInit) {
         const dx = camera.position.x - offsetX;
-        const farCull = camera.position.x < offsetX - 2400;
+        const camFar = typeof camera.far === 'number' && camera.far > 0 ? camera.far : 1200;
+        const activeRange = Math.min(1320, camFar + 320);
+        const farCull = Math.abs(dx) > activeRange + 260 || Math.abs(camera.position.z) > 1380;
         root.visible = !farCull;
         if (farCull) return;
-        if (Math.abs(dx) > 1350 || Math.abs(camera.position.z) > 1600) return;
+        if (Math.abs(dx) > activeRange || Math.abs(camera.position.z) > 1220) return;
       }
       didInit = true;
       frameTick++;

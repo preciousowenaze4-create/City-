@@ -726,6 +726,12 @@ function GameApp() {
     }
   }, [loadingDismissed, characterScreenOpen, authBlocksEngine]);
 
+  useEffect(() => {
+    if (loadingDismissed || deviceRole === 'tv_host' || errorMessage) {
+      (window as unknown as { __hideInstantSplash?: () => void }).__hideInstantSplash?.();
+    }
+  }, [loadingDismissed, deviceRole, errorMessage]);
+
   const handleLoadingTap = useCallback(() => {
     engineRef.current?.handleLoadingTap();
   }, []);

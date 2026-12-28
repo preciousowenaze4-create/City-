@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { computeSolarState } from './cityLayoutMath';
 import {
   computeAtmosphereFogDensity,
+  computeEffectiveDrawDistance,
   getDeviceDrawDistanceProfile,
 } from './renderClarity';
 import { isUltraLowMemoryTvMode } from './tvGraphicsProfile';
@@ -331,9 +332,19 @@ export function buildAtmosphere(
     const storm = weather === 'rainy' ? 0.68 : 0;
     _sunDir.set(solar.sunX, solar.sunY, solar.sunZ).normalize();
 
-    // Keep sky dome centered on camera
+    const effDraw = computeEffectiveDrawDistance({
+      profile: drawProfile,
+      renderDistanceSetting: currentRenderDist,
+      garageLocked: false,
+      storm,
+    });
+    const skyScale = Math.max(380, Math.min(4800, effDraw.cameraFar * 0.88)) / 5200;
+
+    // Keep sky dome & stars centered on camera and scaled safely inside camera.far
     skyDome.position.set(cameraPos.x, 0, cameraPos.z);
+    skyDome.scale.setScalar(skyScale);
     stars.position.set(cameraPos.x, 0, cameraPos.z);
+    stars.scale.setScalar(skyScale);
 
     // Snap near cascade shadow center every 2m so car & building shadows track crisply with zero shimmer
     const snapNearX = Math.round(cameraPos.x / 2) * 2;
@@ -428,9 +439,8 @@ export function buildAtmosphere(
     (scene.background as THREE.Color).copy(_horizonColor);
     if (scene.fog instanceof THREE.Fog) {
       scene.fog.color.copy(_horizonColor);
-      const stormScale = storm > 0.05 ? 0.72 : 1.0;
-      scene.fog.near = drawProfile.fogNear * stormScale;
-      scene.fog.far = drawProfile.fogFar * stormScale;
+      scene.fog.near = effDraw.fogNear;
+      scene.fog.far = effDraw.fogFar;
     } else if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
       scene.fog.density = computeAtmosphereFogDensity({

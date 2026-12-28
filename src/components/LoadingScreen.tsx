@@ -16,10 +16,17 @@ interface LoadingScreenProps {
   onOpenTvMode?: () => void;
 }
 
+/** Minimum time Stage 1 city wallpaper + CITY ONLINE stays visible before entering Stage 2. */
+const MIN_WALLPAPER_SHOW_MS = 1150;
 /** Minimum time on the black LOADING... screen while garage engine audio starts making sound. */
 const MIN_BLACK_AUDIO_PREP_MS = 1000;
 /** Subtle wallpaper rotation cadence (every minute while on screen). */
 const WALLPAPER_ROTATE_MS = 60_000;
+
+interface InstantSplashWindow extends Window {
+  __INSTANT_SPLASH_AT?: number;
+  __hideInstantSplash?: () => void;
+}
 
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   stats,
@@ -36,19 +43,46 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const [awaitingSoundTap, setAwaitingSoundTap] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
   const [showTvEscape, setShowTvEscape] = useState(false);
+  const [activeImgLoaded, setActiveImgLoaded] = useState(false);
   const enteredRef = useRef(false);
   const audioPrepStartedRef = useRef(false);
   const prepStartedAtRef = useRef<number>(0);
+  const stageOneStartedAtRef = useRef<number>(
+    typeof window !== 'undefined' &&
+      typeof (window as InstantSplashWindow).__INSTANT_SPLASH_AT === 'number'
+      ? (window as InstantSplashWindow).__INSTANT_SPLASH_AT!
+      : typeof performance !== 'undefined'
+        ? performance.now()
+        : Date.now(),
+  );
 
   const isReadyToReveal = mode === 'boot' ? stats.loaded : spawnReady;
+  const activeWallpaper = LOADING_WALLPAPERS[wallpaperIdx] ?? LOADING_WALLPAPERS[0];
 
-  // Preload next wallpaper cleanly in the background so transitions never flash blank
+  // Cleanly remove pre-React #instant-splash once React LoadingScreen has painted its image (or after a short failsafe)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (activeImgLoaded) {
+      (window as InstantSplashWindow).__hideInstantSplash?.();
+      return;
+    }
+    const failsafe = window.setTimeout(() => {
+      (window as InstantSplashWindow).__hideInstantSplash?.();
+    }, 220);
+    return () => window.clearTimeout(failsafe);
+  }, [activeImgLoaded]);
+
+  // Preload next wallpaper only after active wallpaper finishes decoding (avoids competing at boot)
   useEffect(() => {
     if (typeof window === 'undefined' || LOADING_WALLPAPERS.length < 2) return;
-    const nextIdx = (wallpaperIdx + 1) % LOADING_WALLPAPERS.length;
-    const img = new Image();
-    img.src = LOADING_WALLPAPERS[nextIdx].url;
-  }, [wallpaperIdx]);
+    const delay = activeImgLoaded ? 350 : 1200;
+    const timer = window.setTimeout(() => {
+      const nextIdx = (wallpaperIdx + 1) % LOADING_WALLPAPERS.length;
+      const img = new Image();
+      img.src = LOADING_WALLPAPERS[nextIdx].url;
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [wallpaperIdx, activeImgLoaded]);
 
   // Rotate through our 6 city wallpapers every minute if still on the loading screen
   useEffect(() => {
@@ -59,13 +93,31 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     return () => window.clearInterval(id);
   }, [phase]);
 
-  // Stage 1 -> Stage 2: switch to solid #121212 LOADING... screen when world is loaded
+  // Stage 1 -> Stage 2: switch to solid #121212 LOADING... screen after minimum wallpaper visibility hold
   useEffect(() => {
     if (!isReadyToReveal || audioPrepStartedRef.current) return;
-    audioPrepStartedRef.current = true;
-    prepStartedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    setPhase('black_audio_prep');
-    onPrepareGarageAudio?.();
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const elapsed = Math.max(0, now - stageOneStartedAtRef.current);
+    const waitMs = Math.max(0, MIN_WALLPAPER_SHOW_MS - elapsed);
+
+    const startStage2 = () => {
+      if (audioPrepStartedRef.current) return;
+      audioPrepStartedRef.current = true;
+      prepStartedAtRef.current =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
+      (window as InstantSplashWindow).__hideInstantSplash?.();
+      setPhase('black_audio_prep');
+      onPrepareGarageAudio?.();
+    };
+
+    if (waitMs <= 16) {
+      startStage2();
+      return;
+    }
+
+    const timer = window.setTimeout(startStage2, waitMs);
+    return () => window.clearTimeout(timer);
   }, [isReadyToReveal, onPrepareGarageAudio]);
 
   // Gate garage entry on real garage audio actually running and making noise
@@ -121,6 +173,16 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const handlePointerDown = () => {
     onUserTap?.();
     onPrepareGarageAudio?.();
+    if (phase === 'wallpaper' && isReadyToReveal && !audioPrepStartedRef.current) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - stageOneStartedAtRef.current >= 420) {
+        audioPrepStartedRef.current = true;
+        prepStartedAtRef.current = now;
+        (window as InstantSplashWindow).__hideInstantSplash?.();
+        setPhase('black_audio_prep');
+      }
+      return;
+    }
     if (phase === 'black_audio_prep' && isReadyToReveal && !enteredRef.current) {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const elapsed = now - prepStartedAtRef.current;
@@ -170,22 +232,18 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       onPointerDown={handlePointerDown}
       className={`fixed inset-0 z-50 overflow-hidden bg-[#121212] select-none transition-opacity duration-300 ease-out ${opacityClass}`}
     >
-      {LOADING_WALLPAPERS.map((wp, idx) => {
-        const active = idx === wallpaperIdx;
-        return (
-          <img
-            key={wp.id}
-            src={wp.url}
-            alt={wp.city}
-            referrerPolicy="no-referrer"
-            decoding="sync"
-            draggable={false}
-            className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ease-in-out ${
-              active ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            }`}
-          />
-        );
-      })}
+      {activeWallpaper && (
+        <img
+          key={activeWallpaper.id}
+          src={activeWallpaper.url}
+          alt={activeWallpaper.city}
+          loading="eager"
+          decoding="sync"
+          draggable={false}
+          onLoad={() => setActiveImgLoaded(true)}
+          className="absolute inset-0 h-full w-full object-cover object-center"
+        />
+      )}
 
       {/* Subtle bottom text legibility scrim without darkening the city artwork */}
       <div

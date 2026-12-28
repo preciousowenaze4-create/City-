@@ -157,6 +157,7 @@ test('unified world-map atlas.json contains all 6 connected cities, buildings, r
     minorRoads: Array<Array<[number, number]>>;
     trackLines: Array<Array<[number, number]>>;
     pitLines: Array<Array<[number, number]>>;
+    landmarks?: Array<{ name: string; x: number; z: number; district: string; group: string }>;
   };
   assert.equal(atlas.v, 1);
   assert.equal(atlas.oceanDriveX, -1680);
@@ -169,6 +170,11 @@ test('unified world-map atlas.json contains all 6 connected cities, buildings, r
   assert.ok(atlas.trackLines[0].length > 200, 'RISE GP track loop should be detailed');
   assert.equal(atlas.pitLines.length, 1);
   assert.ok(atlas.pitLines[0].length > 20, 'RISE GP pit lane should be present');
+  assert.ok(Array.isArray(atlas.landmarks) && atlas.landmarks.length >= 100, 'expected >=100 global landmarks in atlas');
+  const lmDistricts = new Set(atlas.landmarks.map((l) => l.district));
+  for (const required of ['nyc', 'metropolis', 'ocean-drive', 'miami', 'rise_gp', 'fuel', 'wash']) {
+    assert.ok(lmDistricts.has(required), `atlas landmarks missing district "${required}"`);
+  }
 
   const pts = atlas.buildings.flat();
   const minX = Math.min(...pts.map((p) => p[0]));
