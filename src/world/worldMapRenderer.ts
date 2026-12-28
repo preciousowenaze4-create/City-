@@ -1,4 +1,6 @@
 import type { AllWorldLandmark, AllWorldMinimapSnapshot } from '../all_world/mountAllWorld';
+import { CAR_WASH_SITES } from './carWashSites';
+import { CITY_HIGHWAY_PORTALS } from './cityHighwayNetwork';
 import {
   landmarkGroupToFilter,
   type MapFilterCategory,
@@ -7,6 +9,23 @@ import { GAS_STATION_FOOTPRINTS, getGarageMapFootprint, type MapRect } from './m
 import type { StreamedOpenGeoWorldSector } from './openGeoWorldTiles';
 import type { OpenWorldMapData } from './openWorldState';
 import { WORLD_HALF_EXTENT, type WorldZoneId } from './worldLayout';
+
+const CONNECTED_CITY_ZONES: ReadonlyArray<{
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  accent: string;
+}> = [
+  { id: 'nyc', label: 'MIDTOWN NYC', x: 0, z: 0, w: 1480, d: 1480, accent: '#38bdf8' },
+  { id: 'metropolis', label: 'METROPOLIS', x: 2060, z: 0, w: 2300, d: 2300, accent: '#0ea5e9' },
+  { id: 'ocean-drive', label: 'OCEAN DRIVE', x: -1698, z: -260, w: 860, d: 1620, accent: '#f59e0b' },
+  { id: 'portofino', label: 'PORTOFINO TOWER', x: 175, z: -1320, w: 680, d: 520, accent: '#a855f7' },
+  { id: 'miami', label: 'MIAMI BEACH', x: 180, z: -2220, w: 2480, d: 1300, accent: '#10b981' },
+  { id: 'rise-circuit', label: 'RISE CIRCUIT', x: 170, z: 1620, w: 1180, d: 980, accent: '#ef4444' },
+];
 
 export type MapPinCategory =
   | 'city'
@@ -327,6 +346,47 @@ export function renderVectorMapScene(
   if (rotRad !== 0) ctx.rotate(rotRad);
   ctx.scale(pxPerMeter, pxPerMeter);
   ctx.translate(-viewX, -viewZ);
+
+  // 1b. Always draw the connected multi-city world network (all 6 cities + interstate highways/bridges)
+  // so every city is clearly visible and connected on the map CPM-style even when zoomed out.
+  {
+    for (let i = 0; i < CONNECTED_CITY_ZONES.length; i++) {
+      const z = CONNECTED_CITY_ZONES[i];
+      const x0 = z.x - z.w * 0.5;
+      const z0 = z.z - z.d * 0.5;
+      if (x0 + z.w < minWX || x0 > maxWX || z0 + z.d < minWZ || z0 > maxWZ) continue;
+      ctx.fillStyle = isMini ? 'rgba(51, 65, 85, 0.22)' : 'rgba(15, 23, 42, 0.30)';
+      ctx.fillRect(x0, z0, z.w, z.d);
+      ctx.strokeStyle = isMini ? 'rgba(148, 163, 184, 0.32)' : `${z.accent}aa`;
+      ctx.lineWidth = Math.max(isMini ? 2.5 * invScale : 1.6 * invScale, 8);
+      ctx.setLineDash([Math.max(18, 14 * invScale), Math.max(12, 10 * invScale)]);
+      ctx.strokeRect(x0, z0, z.w, z.d);
+      ctx.setLineDash([]);
+    }
+
+    // Connected highway / bridge lines between every city
+    ctx.lineCap = 'round';
+    for (let i = 0; i < CITY_HIGHWAY_PORTALS.length; i++) {
+      const p = CITY_HIGHWAY_PORTALS[i];
+      const pMinX = Math.min(p.signX, p.destX);
+      const pMaxX = Math.max(p.signX, p.destX);
+      const pMinZ = Math.min(p.signZ, p.destZ);
+      const pMaxZ = Math.max(p.signZ, p.destZ);
+      if (pMaxX < minWX || pMinX > maxWX || pMaxZ < minWZ || pMinZ > maxWZ) continue;
+      ctx.beginPath();
+      ctx.moveTo(p.signX, p.signZ);
+      ctx.lineTo(p.destX, p.destZ);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = Math.max(isMini ? 4.5 * invScale : 6.5 * invScale, 26);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = Math.max(isMini ? 2 * invScale : 2.8 * invScale, 12);
+      ctx.setLineDash([Math.max(20, 10 * invScale), Math.max(14, 8 * invScale)]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
 
   if (index) {
     const aw = index.source;
@@ -706,6 +766,60 @@ export function renderVectorMapScene(
     const [dx, dy] = worldToScreen(destPin.x, destPin.z);
     if (dx >= -20 && dx <= width + 20 && dy >= -20 && dy <= height + 20) {
       drawDestinationDiamond(ctx, dx, dy, isMini ? 5.2 : 8.5);
+    }
+  }
+
+  // 10b. Connected Car Wash pins (all 6 cities) + Regional City Labels
+  if (!isMini) {
+    for (let i = 0; i < CAR_WASH_SITES.length; i++) {
+      const cw = CAR_WASH_SITES[i];
+      const [wx, wy] = worldToScreen(cw.x, cw.z);
+      if (wx < -28 || wx > width + 28 || wy < -28 || wy > height + 28) continue;
+      ctx.beginPath();
+      ctx.arc(wx, wy, zoom >= 1.1 ? 9.5 : 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#06b6d4';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = '#04121d';
+      ctx.font = `900 ${zoom >= 1.1 ? 8 : 6.5}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('W', wx, wy + 0.4);
+    }
+
+    // Regional city labels clearly visible whenever zoomed out or viewing nearby cities
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const cityFontSize = zoom < 0.55 ? 12 : zoom < 1.2 ? 13 : 11;
+    ctx.font = `900 ${cityFontSize}px sans-serif`;
+    for (let i = 0; i < CONNECTED_CITY_ZONES.length; i++) {
+      const z = CONNECTED_CITY_ZONES[i];
+      const [lx, ly] = worldToScreen(z.x, z.z);
+      if (lx < -80 || lx > width + 80 || ly < -40 || ly > height + 40) continue;
+      // Show compact label pill so connected city names read cleanly over roads & buildings
+      if (zoom <= 1.9 || Math.hypot(lx - width * 0.5, ly - height * 0.5) > 120) {
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+        ctx.strokeText(z.label, lx, ly);
+        ctx.fillStyle = z.accent;
+        ctx.fillText(z.label, lx, ly);
+      }
+    }
+  } else {
+    // Subtle connected-city direction markers on the radar edge
+    for (let i = 0; i < CAR_WASH_SITES.length; i++) {
+      const cw = CAR_WASH_SITES[i];
+      const [sx, sy] = worldToScreen(cw.x, cw.z);
+      if (Math.hypot(sx - cx, sy - cy) > Math.min(cx, cy) - 5) continue;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#22d3ee';
+      ctx.fill();
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
     }
   }
 

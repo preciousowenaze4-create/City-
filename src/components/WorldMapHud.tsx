@@ -74,9 +74,9 @@ const FALLBACK_VANTAGES = WORLD_VANTAGES.map((v) => ({
   z: v.z,
 }));
 
-const MIN_ZOOM = 0.25;
+const MIN_ZOOM = 0.14;
 const MAX_ZOOM = 14.0;
-const BASE_MAP_SPAN_M = 4600;
+const BASE_MAP_SPAN_M = 4800;
 
 function renderFilterBadgeIcon(id: MapFilterCategory): React.ReactNode {
   const cls = 'h-3 w-3 text-white';
@@ -857,8 +857,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           const targetCityId = vantageMeta?.cityId ?? v.id;
           const needsCitySwap =
             Boolean(onSelectCity) &&
-            activeCity === 'garage' &&
-            targetCityId !== 'garage';
+            targetCityId !== activeCity;
           return (
             <button
               key={v.id}
@@ -882,6 +881,15 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             </button>
           );
         })}
+        <button
+          type="button"
+          data-testid="map-view-all-cities-btn"
+          onClick={() => scrollFullMapTo(180, -350, 0.24)}
+          className="flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/25 px-2.5 py-1 text-[11px] font-black text-sky-100 transition-colors hover:bg-sky-500/45 active:scale-95"
+        >
+          <Navigation className="h-3 w-3 text-sky-300" />
+          All Cities
+        </button>
       </div>
 
       {/* Right-side Map Controls: Close X, Recenter, +, - */}

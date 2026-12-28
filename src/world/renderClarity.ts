@@ -41,15 +41,15 @@ export function getDeviceDrawDistanceProfile(opts: {
   isAndroid?: boolean;
 }): DeviceDrawDistanceProfile {
   if (opts.isSmartTv) {
-    return { cameraFar: 420, fogNear: 95, fogFar: 340 };
+    return { cameraFar: 2200, fogNear: 1200, fogFar: 2150 };
   }
   if (opts.isIOS) {
-    return { cameraFar: 920, fogNear: 240, fogFar: 820 };
+    return { cameraFar: 3800, fogNear: 2000, fogFar: 3700 };
   }
   if (opts.isAndroid) {
-    return { cameraFar: 1120, fogNear: 300, fogFar: 980 };
+    return { cameraFar: 4600, fogNear: 2400, fogFar: 4500 };
   }
-  return { cameraFar: 2800, fogNear: 680, fogFar: 2400 };
+  return { cameraFar: 6200, fogNear: 3400, fogFar: 6000 };
 }
 
 export interface TargetPixelRatioParams {

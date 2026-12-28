@@ -1639,9 +1639,9 @@ export function streamCustomDistricts(
 
   // CPM-style 2-Tier On-Demand Streaming: lightweight silhouettes far away, full detailed models fetched & mounted only when near
   const isTvLowMemDistrict = isUltraLowMemoryTvMode();
-  const MOUNT_RADIUS = isTvLowMemDistrict ? 240 : isIOS ? 420 : isMobile || isSoftwareGl ? 540 : 920;
-  const UNLOAD_RADIUS = isTvLowMemDistrict ? 330 : isIOS ? 560 : isMobile || isSoftwareGl ? 720 : 1180;
-  const MAX_ACTIVE_DISTRICTS = isTvLowMemDistrict ? 1 : isIOS ? 1 : isMobile || isSoftwareGl ? 2 : 3;
+  const MOUNT_RADIUS = isTvLowMemDistrict ? 380 : isIOS ? 620 : isMobile || isSoftwareGl ? 760 : 1150;
+  const UNLOAD_RADIUS = isTvLowMemDistrict ? 520 : isIOS ? 820 : isMobile || isSoftwareGl ? 1020 : 1480;
+  const MAX_ACTIVE_DISTRICTS = isTvLowMemDistrict ? 1 : isIOS ? 2 : isMobile || isSoftwareGl ? 2 : 3;
 
   const skylineKit = createSkylineLodKit(textures);
   const lodGroups = new Map<WorldZoneId, THREE.Group>();
