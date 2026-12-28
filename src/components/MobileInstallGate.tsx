@@ -109,11 +109,11 @@ export const MobileInstallGate: React.FC<MobileInstallGateProps> = ({
         <div className="flex flex-col items-center px-5 text-center">
           <img
             src="/pwa-192x192.png"
-            alt="Garage app icon"
+            alt="City Online app icon"
             className="h-20 w-20 short:h-14 short:w-14 rounded-2xl border-2 border-[#f5d90a]/80 bg-[#0b101b] shadow-[0_8px_28px_rgba(0,0,0,0.65)]"
           />
           <h1 className="mt-3 short:mt-2 font-display text-2xl short:text-xl font-bold uppercase tracking-[0.12em] text-white">
-            Garage
+            City Online
           </h1>
           <p className="mt-1 max-w-xs text-xs short:text-[11px] leading-relaxed text-slate-300">
             Install the app on your phone to launch in fullscreen landscape mode.
@@ -178,7 +178,7 @@ export const MobileInstallGate: React.FC<MobileInstallGateProps> = ({
                 </ol>
 
                 <p className="text-center text-[11px] leading-snug text-slate-400">
-                  After adding, launch <strong className="text-slate-200">Garage</strong> from your Home Screen and turn your phone sideways to play.
+                  After adding, launch <strong className="text-slate-200">City Online</strong> from your Home Screen and turn your phone sideways to play.
                 </p>
               </div>
             ) : env.isInAppBrowser ? (
@@ -237,7 +237,7 @@ export const MobileInstallGate: React.FC<MobileInstallGateProps> = ({
                   App Installed
                 </p>
                 <p className="text-xs leading-relaxed text-slate-200">
-                  Close this browser tab and open <strong className="text-white">Garage</strong> from your Home Screen. It will launch automatically in fullscreen landscape.
+                  Close this browser tab and open <strong className="text-white">City Online</strong> from your Home Screen. It will launch automatically in fullscreen landscape.
                 </p>
               </div>
             ) : isInstallable ? (

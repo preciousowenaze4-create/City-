@@ -136,9 +136,9 @@ export default defineConfig(({ mode }) => {
         ],
         manifest: {
           id: '/',
-          name: 'Garage',
-          short_name: 'Garage',
-          description: '3D car garage and workshop.',
+          name: 'City Online',
+          short_name: 'City Online',
+          description: 'City Online Multiplayer — 3D open-world driving, car customization, and online multiplayer.',
           start_url: '/',
           scope: '/',
           display: 'fullscreen',
