@@ -100,17 +100,35 @@ interface BBoxItem<T> {
   maxX: number;
   minZ: number;
   maxZ: number;
+  span: number;
   data: T;
 }
 
+export interface WorldMapAtlasData {
+  v: number;
+  oceanDriveX: number;
+  land: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  water: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  parks: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  buildings: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  majorRoads: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  minorRoads: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  trackLines: ReadonlyArray<ReadonlyArray<[number, number]>>;
+  pitLines: ReadonlyArray<ReadonlyArray<[number, number]>>;
+}
+
 export interface WorldMapVectorIndex {
-  source: AllWorldMinimapSnapshot;
+  source: AllWorldMinimapSnapshot | null;
+  isUnifiedAtlas?: boolean;
+  oceanDriveX?: number;
   land: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
   water: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
   parks: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
   buildings: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
   minorRoads: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
   majorRoads: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
+  trackLines?: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
+  pitLines?: Array<BBoxItem<ReadonlyArray<[number, number]>>>;
   landmarks: Array<{
     lm: AllWorldLandmark;
     filter: MapFilterCategory;
@@ -133,7 +151,8 @@ function computeRingBBox(pts: ReadonlyArray<[number, number]>): BBoxItem<Readonl
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
   }
-  return { minX, maxX, minZ, maxZ, data: pts };
+  const span = Math.max(maxX - minX, maxZ - minZ);
+  return { minX, maxX, minZ, maxZ, span, data: pts };
 }
 
 function landmarkGroupToPinCategory(group: string): MapPinCategory {
@@ -195,34 +214,74 @@ function landmarkPriority(group: string, h: number): number {
   }
 }
 
+function indexLandmarks(
+  raw?: ReadonlyArray<AllWorldLandmark> | null,
+): WorldMapVectorIndex['landmarks'] {
+  if (!raw || raw.length === 0) return [];
+  return raw
+    .map((lm) => {
+      const filter = landmarkGroupToFilter(lm.group);
+      const category = landmarkGroupToPinCategory(lm.group);
+      return {
+        lm,
+        filter,
+        category,
+        priority: landmarkPriority(lm.group, lm.h || 10),
+      };
+    })
+    .sort((a, b) => b.priority - a.priority);
+}
+
+function indexPolygonList(
+  list?: ReadonlyArray<ReadonlyArray<[number, number]>> | null,
+  minVerts = 3,
+): Array<BBoxItem<ReadonlyArray<[number, number]>>> {
+  const out: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
+  if (!list) return out;
+  for (let i = 0; i < list.length; i++) {
+    const b = computeRingBBox(list[i]);
+    if (b && b.data.length >= minVerts) out.push(b);
+  }
+  return out;
+}
+
+export function buildAtlasVectorIndex(
+  atlas: WorldMapAtlasData,
+  rawLandmarks?: ReadonlyArray<AllWorldLandmark> | null,
+  reuseBase?: WorldMapVectorIndex | null,
+): WorldMapVectorIndex {
+  const landmarks = indexLandmarks(rawLandmarks);
+  if (reuseBase && reuseBase.isUnifiedAtlas) {
+    return {
+      ...reuseBase,
+      landmarks,
+    };
+  }
+  return {
+    source: null,
+    isUnifiedAtlas: true,
+    oceanDriveX: Number.isFinite(atlas.oceanDriveX) ? atlas.oceanDriveX : -1680,
+    land: indexPolygonList(atlas.land, 3),
+    water: indexPolygonList(atlas.water, 3),
+    parks: indexPolygonList(atlas.parks, 3),
+    buildings: indexPolygonList(atlas.buildings, 3),
+    minorRoads: indexPolygonList(atlas.minorRoads, 2),
+    majorRoads: indexPolygonList(atlas.majorRoads, 2),
+    trackLines: indexPolygonList(atlas.trackLines, 2),
+    pitLines: indexPolygonList(atlas.pitLines, 2),
+    landmarks,
+  };
+}
+
 export function buildVectorMapIndex(snapshot: AllWorldMinimapSnapshot): WorldMapVectorIndex {
   if (cachedVectorIndex && cachedSnapshotRef === snapshot) {
     return cachedVectorIndex;
   }
 
-  const land: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
-  for (let i = 0; i < (snapshot.land?.length ?? 0); i++) {
-    const b = computeRingBBox(snapshot.land[i]);
-    if (b && b.data.length >= 3) land.push(b);
-  }
-
-  const water: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
-  for (let i = 0; i < (snapshot.water?.length ?? 0); i++) {
-    const b = computeRingBBox(snapshot.water![i]);
-    if (b && b.data.length >= 3) water.push(b);
-  }
-
-  const parks: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
-  for (let i = 0; i < (snapshot.parks?.length ?? 0); i++) {
-    const b = computeRingBBox(snapshot.parks[i]);
-    if (b && b.data.length >= 3) parks.push(b);
-  }
-
-  const buildings: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
-  for (let i = 0; i < (snapshot.buildings?.length ?? 0); i++) {
-    const b = computeRingBBox(snapshot.buildings[i]);
-    if (b && b.data.length >= 3) buildings.push(b);
-  }
+  const land = indexPolygonList(snapshot.land, 3);
+  const water = indexPolygonList(snapshot.water, 3);
+  const parks = indexPolygonList(snapshot.parks, 3);
+  const buildings = indexPolygonList(snapshot.buildings, 3);
 
   const minorRoads: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
   const majorRoads: Array<BBoxItem<ReadonlyArray<[number, number]>>> = [];
@@ -237,28 +296,17 @@ export function buildVectorMapIndex(snapshot: AllWorldMinimapSnapshot): WorldMap
     }
   }
 
-  const landmarks = (snapshot.landmarks ?? [])
-    .map((lm) => {
-      const filter = landmarkGroupToFilter(lm.group);
-      const category = landmarkGroupToPinCategory(lm.group);
-      return {
-        lm,
-        filter,
-        category,
-        priority: landmarkPriority(lm.group, lm.h || 10),
-      };
-    })
-    .sort((a, b) => b.priority - a.priority);
-
   const built: WorldMapVectorIndex = {
     source: snapshot,
+    isUnifiedAtlas: false,
+    oceanDriveX: snapshot.oceanDriveOffsetX,
     land,
     water,
     parks,
     buildings,
     minorRoads,
     majorRoads,
-    landmarks,
+    landmarks: indexLandmarks(snapshot.landmarks),
   };
   cachedVectorIndex = built;
   cachedSnapshotRef = snapshot;
@@ -358,7 +406,10 @@ export function renderVectorMapScene(
   const majorInnerW = Math.max(isMini ? 1.8 * invScale : 1.8 * invScale, majorOuterW * 0.44);
 
   if (index) {
-    const aw = index.source;
+    const isUnifiedAtlas = Boolean(index.isUnifiedAtlas);
+    const oceanDriveX = Number.isFinite(index.oceanDriveX)
+      ? index.oceanDriveX!
+      : index.source?.oceanDriveOffsetX;
 
     // 2. Subtle land polygons
     if (index.land.length > 0) {
@@ -376,8 +427,8 @@ export function renderVectorMapScene(
     }
 
     // Ocean Drive sandy beach strip
-    if (Number.isFinite(aw.oceanDriveOffsetX)) {
-      const bx = aw.oceanDriveOffsetX + 20;
+    if (typeof oceanDriveX === 'number' && Number.isFinite(oceanDriveX)) {
+      const bx = oceanDriveX + 20;
       if (bx + 150 >= minWX && bx <= maxWX && 960 >= minWZ && -960 <= maxWZ) {
         ctx.fillStyle = isMini ? 'rgba(218, 198, 148, 0.38)' : 'rgba(232, 212, 162, 0.32)';
         ctx.fillRect(bx, -960, 140, 1920);
@@ -414,15 +465,21 @@ export function renderVectorMapScene(
       ctx.fill();
     }
 
-    // 5. Crisp dark charcoal building silhouettes right beside road corners (real house/block shapes)
+    // 5. Crisp dark charcoal building silhouettes with zoom LOD (60 FPS even across 5,460 buildings)
     if (filters.buildings && index.buildings.length > 0) {
       ctx.fillStyle = isMini ? 'rgba(54, 60, 68, 0.90)' : 'rgba(52, 58, 66, 0.90)';
       ctx.beginPath();
-      const minSizeM = isMini ? 5 : 1.6 * invScale;
+      const minSizeM = isMini
+        ? 18
+        : pxPerMeter < 0.14
+          ? 22
+          : pxPerMeter < 0.25
+            ? 10
+            : 1.6 * invScale;
       for (let i = 0; i < index.buildings.length; i++) {
         const b = index.buildings[i];
+        if (b.span < minSizeM) continue;
         if (b.maxX < minWX || b.minX > maxWX || b.maxZ < minWZ || b.minZ > maxWZ) continue;
-        if (b.maxX - b.minX < minSizeM && b.maxZ - b.minZ < minSizeM) continue;
         const pts = b.data;
         ctx.moveTo(pts[0][0], pts[0][1]);
         for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
@@ -436,8 +493,8 @@ export function renderVectorMapScene(
       }
     }
 
-    // 5b. Real Metropolis downtown building silhouettes whenever viewing east of Midtown NYC
-    const metroInView = 3280 >= minWX && 840 <= maxWX && 1200 >= minWZ && -1200 <= maxWZ;
+    // 5b. Fallback Metropolis downtown buildings only when atlas is not loaded yet
+    const metroInView = !isUnifiedAtlas && 3280 >= minWX && 840 <= maxWX && 1200 >= minWZ && -1200 <= maxWZ;
     if (filters.buildings && metroInView) {
       ctx.fillStyle = isMini ? 'rgba(54, 60, 68, 0.80)' : 'rgba(52, 58, 66, 0.84)';
       ctx.beginPath();
@@ -455,55 +512,29 @@ export function renderVectorMapScene(
       }
     }
 
-    // 6. Roads — real connecting highways, Metropolis street grid, and active city streets
+    // 6. Roads — all 6 cities unified roads + connecting highways + Metropolis grid
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 6a. Real paved inter-city connecting roads & bridges (white-cased asphalt highways, no dashed lines)
-    ctx.beginPath();
-    for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
-      const seg = DISTRICT_CONNECTING_ROADS[i];
-      if (seg.roadClass !== 'secondary') continue;
-      const pts = seg.points;
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
-    }
-    ctx.strokeStyle = isMini ? 'rgba(241, 245, 249, 0.85)' : 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = minorW;
-    ctx.stroke();
-
-    ctx.beginPath();
-    for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
-      const seg = DISTRICT_CONNECTING_ROADS[i];
-      if (seg.roadClass !== 'primary') continue;
-      const pts = seg.points;
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
-    }
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = majorOuterW;
-    ctx.stroke();
-    ctx.strokeStyle = isMini ? 'rgba(71, 85, 105, 0.86)' : 'rgba(75, 85, 99, 0.90)';
-    ctx.lineWidth = majorInnerW;
-    ctx.stroke();
-
-    // 6b. Real Metropolis downtown avenue grid
-    if (metroInView) {
+    if (!isUnifiedAtlas) {
+      // Fallback connecting roads & Metropolis grid before atlas.json finishes loading
       ctx.beginPath();
-      for (let i = 0; i < METROPOLIS_MAP_GRID.roads.length; i++) {
-        if (METROPOLIS_MAP_GRID.roadClasses[i] === 'primary') continue;
-        const pts = METROPOLIS_MAP_GRID.roads[i];
+      for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
+        const seg = DISTRICT_CONNECTING_ROADS[i];
+        if (seg.roadClass !== 'secondary') continue;
+        const pts = seg.points;
         ctx.moveTo(pts[0][0], pts[0][1]);
         for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
       }
-      ctx.strokeStyle = isMini ? 'rgba(241, 245, 249, 0.86)' : 'rgba(255, 255, 255, 0.92)';
+      ctx.strokeStyle = isMini ? 'rgba(241, 245, 249, 0.85)' : 'rgba(255, 255, 255, 0.92)';
       ctx.lineWidth = minorW;
       ctx.stroke();
 
       ctx.beginPath();
-      for (let i = 0; i < METROPOLIS_MAP_GRID.roads.length; i++) {
-        if (METROPOLIS_MAP_GRID.roadClasses[i] !== 'primary') continue;
-        const pts = METROPOLIS_MAP_GRID.roads[i];
+      for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
+        const seg = DISTRICT_CONNECTING_ROADS[i];
+        if (seg.roadClass !== 'primary') continue;
+        const pts = seg.points;
         ctx.moveTo(pts[0][0], pts[0][1]);
         for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
       }
@@ -513,12 +544,43 @@ export function renderVectorMapScene(
       ctx.strokeStyle = isMini ? 'rgba(71, 85, 105, 0.86)' : 'rgba(75, 85, 99, 0.90)';
       ctx.lineWidth = majorInnerW;
       ctx.stroke();
+
+      if (metroInView) {
+        ctx.beginPath();
+        for (let i = 0; i < METROPOLIS_MAP_GRID.roads.length; i++) {
+          if (METROPOLIS_MAP_GRID.roadClasses[i] === 'primary') continue;
+          const pts = METROPOLIS_MAP_GRID.roads[i];
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+        }
+        ctx.strokeStyle = isMini ? 'rgba(241, 245, 249, 0.86)' : 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = minorW;
+        ctx.stroke();
+
+        ctx.beginPath();
+        for (let i = 0; i < METROPOLIS_MAP_GRID.roads.length; i++) {
+          if (METROPOLIS_MAP_GRID.roadClasses[i] !== 'primary') continue;
+          const pts = METROPOLIS_MAP_GRID.roads[i];
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+        }
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = majorOuterW;
+        ctx.stroke();
+        ctx.strokeStyle = isMini ? 'rgba(71, 85, 105, 0.86)' : 'rgba(75, 85, 99, 0.90)';
+        ctx.lineWidth = majorInnerW;
+        ctx.stroke();
+      }
     }
 
-    const buildRoadPath = (list: Array<BBoxItem<ReadonlyArray<[number, number]>>>) => {
+    const buildRoadPath = (
+      list: Array<BBoxItem<ReadonlyArray<[number, number]>>>,
+      minSpanM = 0,
+    ) => {
       ctx.beginPath();
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
+        if (minSpanM > 0 && b.span < minSpanM) continue;
         if (b.maxX < minWX || b.minX > maxWX || b.maxZ < minWZ || b.minZ > maxWZ) continue;
         const pts = b.data;
         ctx.moveTo(pts[0][0], pts[0][1]);
@@ -529,8 +591,9 @@ export function renderVectorMapScene(
     };
 
     if (index.minorRoads.length > 0) {
-      buildRoadPath(index.minorRoads);
-      if (!isMini) {
+      const minMinorSpan = !isMini && pxPerMeter < 0.08 ? 45 : 0;
+      buildRoadPath(index.minorRoads, minMinorSpan);
+      if (!isMini && pxPerMeter >= 0.14) {
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
         ctx.lineWidth = minorCasingW;
         ctx.stroke();
@@ -547,6 +610,40 @@ export function renderVectorMapScene(
       ctx.stroke();
       ctx.strokeStyle = isMini ? 'rgba(71, 85, 105, 0.86)' : 'rgba(75, 85, 99, 0.90)';
       ctx.lineWidth = majorInnerW;
+      ctx.stroke();
+    }
+
+    // 6c. RISE GP Circuit race track loop + pit lane (motorsport asphalt & red curb accent)
+    if (index.trackLines && index.trackLines.length > 0) {
+      buildRoadPath(index.trackLines);
+      const trackOuterW = Math.max(majorOuterW * 1.38, 22);
+      const trackInnerW = Math.max(majorOuterW * 0.92, 14);
+      const trackStripeW = Math.max(isMini ? 1.1 * invScale : 1.1 * invScale, 2.2);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = trackOuterW;
+      ctx.stroke();
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = trackOuterW * 0.86;
+      ctx.stroke();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = trackInnerW;
+      ctx.stroke();
+      if (!isMini && pxPerMeter >= 0.08) {
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+        ctx.lineWidth = trackStripeW;
+        ctx.stroke();
+      }
+    }
+
+    if (index.pitLines && index.pitLines.length > 0) {
+      buildRoadPath(index.pitLines);
+      const pitOuterW = Math.max(minorW * 1.1, 10);
+      const pitInnerW = Math.max(pitOuterW * 0.58, 5.5);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.90)';
+      ctx.lineWidth = pitOuterW;
+      ctx.stroke();
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = pitInnerW;
       ctx.stroke();
     }
   } else {

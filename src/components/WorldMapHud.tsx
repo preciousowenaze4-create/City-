@@ -46,6 +46,11 @@ import type { OpenGeoWorldCityEntry } from '../world/openGeoWorldTiles';
 import { WORLD_VANTAGES } from '../world/spawnCatalog';
 import { DISTRICT_CONNECTING_ROADS, WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
 import {
+  getAtlasVectorIndex,
+  getCachedWorldMapAtlas,
+  loadWorldMapAtlas,
+} from '../world/worldAtlas';
+import {
   buildVectorMapIndex,
   renderVectorMapScene,
   type WorldMapVectorIndex,
@@ -128,6 +133,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
   const [activeRoute, setActiveRoute] = useState<ActiveMapRoute | null>(null);
   const [remainingDistM, setRemainingDistM] = useState<number>(0);
 
+  const [atlasVersion, setAtlasVersion] = useState(0);
+  const atlasNavBuiltRef = useRef(false);
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fullCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const allWorldSnapRef = useRef<AllWorldMinimapSnapshot | null>(null);
@@ -168,20 +175,77 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     dragging: false,
   });
 
-  // Build culled vector index & road A* nav graph lazily when map snapshot updates
+  // Pre-fetch the compact unified 6-city world atlas once (cached in memory + SW)
+  useEffect(() => {
+    let active = true;
+    const cached = getCachedWorldMapAtlas();
+    if (cached) {
+      vectorIndexRef.current = getAtlasVectorIndex(allWorldSnapRef.current?.landmarks);
+      mapDirtyRef.current = true;
+      return;
+    }
+    void loadWorldMapAtlas().then((loaded) => {
+      if (!active || !loaded) return;
+      vectorIndexRef.current = getAtlasVectorIndex(allWorldSnapRef.current?.landmarks);
+      mapDirtyRef.current = true;
+      setAtlasVersion((v) => v + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep vector index synced with unified atlas (+ active city landmarks) without stalling boot
   useEffect(() => {
     const data = engineRef.current?.getOpenWorldMapData() ?? null;
     const snap = data?.allWorldMap ?? null;
     allWorldSnapRef.current = snap;
-    if (!snap) {
-      vectorIndexRef.current = null;
-      navGraphRef.current = null;
+
+    const atlasIdx = getAtlasVectorIndex(snap?.landmarks);
+    if (atlasIdx) {
+      vectorIndexRef.current = atlasIdx;
       mapDirtyRef.current = true;
+    } else if (snap) {
+      vectorIndexRef.current = buildVectorMapIndex(snap);
+      mapDirtyRef.current = true;
+    } else {
+      vectorIndexRef.current = null;
+      mapDirtyRef.current = true;
+    }
+
+    // Build A* road navigation graph LAZILY only when the fullscreen map is open (eliminates boot/drive lag)
+    if (!mapOpen) return;
+
+    const atlas = getCachedWorldMapAtlas();
+    if (atlas) {
+      if (!atlasNavBuiltRef.current) {
+        const navRoads: Array<ReadonlyArray<readonly [number, number]>> = [
+          ...atlas.majorRoads,
+          ...atlas.minorRoads,
+          ...atlas.trackLines,
+          ...CAR_WASH_FOOTPRINTS.map((cw) => [
+            [cw.roadStartX, cw.roadStartZ] as const,
+            [cw.roadEndX, cw.roadEndZ] as const,
+            [cw.bayX, cw.bayZ] as const,
+          ]),
+        ];
+        const navClasses: string[] = [
+          ...atlas.majorRoads.map(() => 'primary'),
+          ...atlas.minorRoads.map(() => 'secondary'),
+          ...atlas.trackLines.map(() => 'primary'),
+          ...CAR_WASH_FOOTPRINTS.map(() => 'secondary'),
+        ];
+        navGraphRef.current = buildRoadNavGraph(
+          navRoads as Array<Array<[number, number]>>,
+          navClasses,
+        );
+        atlasNavBuiltRef.current = true;
+        mapDirtyRef.current = true;
+      }
       return;
     }
 
-    const buildIndices = () => {
-      vectorIndexRef.current = buildVectorMapIndex(snap);
+    if (snap) {
       const navRoads: Array<ReadonlyArray<readonly [number, number]>> = [
         ...(snap.roads || []),
         ...DISTRICT_CONNECTING_ROADS.map((s) => s.points),
@@ -203,17 +267,8 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         navClasses,
       );
       mapDirtyRef.current = true;
-    };
-
-    if (mapOpen) {
-      buildIndices();
-      return;
     }
-    const isMobile =
-      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    const timer = window.setTimeout(buildIndices, isMobile ? 950 : 320);
-    return () => window.clearTimeout(timer);
-  }, [stats.loaded, stats.mapRevision, engineRef, mapOpen]);
+  }, [stats.loaded, stats.mapRevision, engineRef, mapOpen, atlasVersion]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -278,7 +333,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     const isMobile =
       typeof navigator !== 'undefined' &&
       (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 820);
-    const minRadarIntervalMs = isMobile ? 58 : 36;
+    const minRadarIntervalMs = isMobile ? 80 : 48;
 
     const drawRadar = (nowMs: number) => {
       const elapsed = nowMs - lastRadarDrawMs;
@@ -526,6 +581,19 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     scrollFullMapTo(pose.x, pose.z, 2.0);
   }, [engineRef, scrollFullMapTo]);
 
+  const handleViewAllCities = useCallback(() => {
+    const canvas = fullCanvasRef.current;
+    const cssW = canvas?.clientWidth || window.innerWidth || 1280;
+    const cssH = canvas?.clientHeight || window.innerHeight || 720;
+    // Fit all 6 cities (Ocean Drive -2100..Metropolis 3350, Miami -3850..RISE GP 2250)
+    const worldSpanX = 5600;
+    const worldSpanZ = 6200;
+    const fitPxPerM = Math.min(cssW / worldSpanX, cssH / worldSpanZ) * 0.9;
+    const basePxPerM = Math.min(cssW, cssH) / BASE_MAP_SPAN_M;
+    const fitZoom = fitPxPerM / Math.max(basePxPerM, 1e-4);
+    scrollFullMapTo(590, -802, fitZoom);
+  }, [scrollFullMapTo]);
+
   const allFiltersVisible = MAP_FILTER_ITEMS.every((item) => filters[item.id]);
 
   const handleToggleAllFilters = () => {
@@ -659,11 +727,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         ? 'Metropolis'
         : targetX < -1050
           ? 'Ocean Drive'
-          : targetZ < -980
-            ? targetZ > -1450 && targetX < 420
-              ? 'Portofino Tower'
-              : 'Miami Beach'
-            : 'Midtown NYC';
+          : targetZ > 1050
+            ? 'RISE Circuit'
+            : targetZ < -980
+              ? targetZ > -1450 && targetX < 420
+                ? 'Portofino Tower'
+                : 'Miami Beach'
+              : 'Midtown NYC';
 
     // Snap directly onto any Gas Station, Car Wash, or landmark badge tapped within 30px
     let bestScore = Infinity;
@@ -910,7 +980,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         </div>
       )}
 
-      {/* Bottom 5-City Quick-Jump Strip */}
+      {/* Bottom 6-City Quick-Jump Strip */}
       <div className="pointer-events-auto fixed bottom-3 left-1/2 z-40 -translate-x-1/2 flex max-w-[96vw] flex-wrap items-center justify-center gap-1 rounded-lg border border-white/20 bg-slate-950/88 p-1 shadow-xl pb-safe">
         {vantages.map((v) => {
           const activeCity = allWorldSnapRef.current?.cityId;
@@ -945,7 +1015,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         <button
           type="button"
           data-testid="map-view-all-cities-btn"
-          onClick={() => scrollFullMapTo(180, -350, 0.24)}
+          onClick={handleViewAllCities}
           className="flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/25 px-2.5 py-1 text-[11px] font-black text-sky-100 transition-colors hover:bg-sky-500/45 active:scale-95"
         >
           <Navigation className="h-3 w-3 text-sky-300" />

@@ -146,3 +146,40 @@ test('trimRouteToCar shortens route as car drives and clears on arrival', () => 
   assert.equal(arrived.points.length, 0);
   assert.equal(arrived.remainingM, 0);
 });
+
+test('unified world-map atlas.json contains all 6 connected cities, buildings, roads, and RISE GP track', async () => {
+  const fs = await import('node:fs');
+  const atlas = JSON.parse(fs.readFileSync('public/world-map/atlas.json', 'utf8')) as {
+    v: number;
+    oceanDriveX: number;
+    buildings: Array<Array<[number, number]>>;
+    majorRoads: Array<Array<[number, number]>>;
+    minorRoads: Array<Array<[number, number]>>;
+    trackLines: Array<Array<[number, number]>>;
+    pitLines: Array<Array<[number, number]>>;
+  };
+  assert.equal(atlas.v, 1);
+  assert.equal(atlas.oceanDriveX, -1680);
+  assert.ok(atlas.buildings.length > 4000, `expected >4000 buildings, got ${atlas.buildings.length}`);
+  assert.ok(
+    atlas.majorRoads.length + atlas.minorRoads.length > 800,
+    'expected >800 unified road segments across all 6 cities',
+  );
+  assert.equal(atlas.trackLines.length, 1);
+  assert.ok(atlas.trackLines[0].length > 200, 'RISE GP track loop should be detailed');
+  assert.equal(atlas.pitLines.length, 1);
+  assert.ok(atlas.pitLines[0].length > 20, 'RISE GP pit lane should be present');
+
+  const pts = atlas.buildings.flat();
+  const minX = Math.min(...pts.map((p) => p[0]));
+  const maxX = Math.max(...pts.map((p) => p[0]));
+  const minZ = Math.min(...pts.map((p) => p[1]));
+  const maxZ = Math.max(...pts.map((p) => p[1]));
+  assert.ok(minX < -1600, `Ocean Drive buildings missing (minX=${minX})`);
+  assert.ok(maxX > 3000, `Metropolis buildings missing (maxX=${maxX})`);
+  assert.ok(minZ < -3000, `Miami Beach buildings missing (minZ=${minZ})`);
+  assert.ok(maxZ > 900, `Midtown NYC buildings missing (maxZ=${maxZ})`);
+
+  const trackZ = atlas.trackLines[0].map((p) => p[1]);
+  assert.ok(Math.min(...trackZ) > 1000 && Math.max(...trackZ) > 2000, 'RISE GP track positioned south of NYC');
+});

@@ -218,7 +218,7 @@ export default defineConfig(({ mode }) => {
             },
             {
               urlPattern: ({ url }) =>
-                /^\/(models|draco|hud|luts|assets|nyc|miami|ocean-drive|opengeoworld|openworld|sfmap)\//.test(
+                /^\/(models|draco|hud|luts|assets|nyc|miami|ocean-drive|opengeoworld|openworld|sfmap|world-map)\//.test(
                   url.pathname,
                 ),
               handler: 'CacheFirst',

@@ -900,6 +900,24 @@ export class CarAudioEngine {
     await this.preloadActiveProfileBuffers(this.profileLoadSeq);
   }
 
+  public isAudioContextRunning(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
+  public isGarageAudioReady(): boolean {
+    if (this.muted || this.masterVolScale <= 0.01 || this.carVolScale <= 0.01) {
+      return true;
+    }
+    const ctxRunning = Boolean(this.initialized && this.ctx && this.ctx.state === 'running');
+    if (!ctxRunning || !this.garageEngineActive) {
+      return false;
+    }
+    const hasEngineVoice = Boolean(
+      this.voiceSet?.idle || this.startSource || this.bufferCache.has(this.clips.idle),
+    );
+    return hasEngineVoice;
+  }
+
   public isStartReady(): boolean {
     return Boolean(
       this.initialized &&
@@ -2653,8 +2671,24 @@ export class CarAudioEngine {
   public startGarageEngineOnGesture(): boolean {
     this.garageEngineActive = true;
     this.mountRequested = true;
-    void this.unlock();
-    if (!this.ctx || !this.initialized) return false;
+    void this.unlock().then(() => {
+      if (!this.garageEngineActive || !this.ctx || !this.initialized) return;
+      if (this.ctx.state !== 'running') return;
+      this.mountLoopVoices();
+      if (this.prevIgnition === 'off') {
+        this.prevIgnition = 'running';
+        this.beginStartupSequence();
+      }
+      this.updateGarageEngine({
+        rpm: Math.max(760, this.idleRpm),
+        throttle: 0.08,
+        speedKmh: 0,
+        dt: 0.016,
+      });
+    });
+    if (!this.ctx || !this.initialized || this.ctx.state !== 'running') {
+      return false;
+    }
     this.mountLoopVoices();
     if (this.prevIgnition === 'off') {
       this.prevIgnition = 'running';

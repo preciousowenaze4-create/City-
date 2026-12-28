@@ -3343,7 +3343,12 @@ export class OpenWorldEngine {
       undefined,
       false,
     );
-    carAudioEngine.cancelGarageArrivalSound(false);
+    // Preserve live garage sound if already running from loading screen; otherwise prep calmly
+    if (carAudioEngine.isGarageEngineActive() && carAudioEngine.isGarageAudioReady()) {
+      this.arrivalSoundPlayed = true;
+    } else {
+      carAudioEngine.cancelGarageArrivalSound(false);
+    }
     // Start closed, then calmly open Door2 upward in real time
     this.customDistricts?.setMiddleGarageDoorClosed(true, true);
     this.customDistricts?.setMiddleGarageDoorClosed(false, false);
@@ -3362,10 +3367,21 @@ export class OpenWorldEngine {
 
     const bay = SAVED_GARAGE_CONFIG.bayEntry;
 
-    // 1. Calmly open middle bay door (Door2) FIRST while engine is off inside
+    // 1. Calmly open middle bay door (Door2) FIRST while engine sound keeps idling live
     // Car pose and camera are already set on stage entry in maybeBeginShowroomArrival().
     if (this.garageArrivalStage === 'opening_door') {
       this.garageArrivalStageTimer += dt;
+      if (carAudioEngine.isGarageEngineActive()) {
+        const showroomSpec =
+          this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
+          getSelectedVehicleSpec();
+        carAudioEngine.updateGarageEngine({
+          rpm: showroomSpec?.physics.idleRpm || 780,
+          throttle: 0.04,
+          speedKmh: 0,
+          dt,
+        });
+      }
       const isOpen = this.customDistricts?.isMiddleGarageDoorOpen() ?? false;
       if (isOpen || this.garageArrivalStageTimer >= 6.0) {
         this.garageArrivalStage = 'starting_engine';

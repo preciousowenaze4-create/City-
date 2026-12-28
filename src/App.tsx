@@ -737,6 +737,18 @@ function GameApp() {
     }
     engineRef.current?.unlockAudioOnGesture();
     carAudioEngine.startGarageEngineOnGesture();
+    if (carAudioEngine.isAudioContextRunning()) {
+      carAudioEngine.updateGarageEngine({ rpm: 820, throttle: 0.08, speedKmh: 0, dt: 0.016 });
+    }
+  }, [deviceRole]);
+
+  const handleCheckGarageAudioReady = useCallback(() => {
+    if (deviceRole === 'phone_controller' || tvAudioMutedRef.current) return true;
+    const ready = carAudioEngine.isGarageAudioReady();
+    if (ready) {
+      carAudioEngine.updateGarageEngine({ rpm: 820, throttle: 0.06, speedKmh: 0, dt: 0.032 });
+    }
+    return ready;
   }, [deviceRole]);
 
   const handleEnterWorld = useCallback(() => {
@@ -1976,6 +1988,7 @@ function GameApp() {
             onEnter={handleEnterWorld}
             onUserTap={handleLoadingTap}
             onPrepareGarageAudio={handlePrepareGarageAudio}
+            onCheckGarageAudioReady={handleCheckGarageAudioReady}
             onOpenTvMode={handleEnterTvHostMode}
           />
         )}
