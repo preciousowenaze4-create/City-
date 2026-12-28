@@ -456,6 +456,7 @@ function GameApp() {
       setSpawnLoadingProgress(1);
       setInGarageLobby(false);
       engine.setOverlayVisible(false);
+      engine.renderImmediateFrame();
       await waitTwoFrames();
     } catch (err) {
       console.error('[App] Failed to launch explore world:', err);
@@ -519,6 +520,7 @@ function GameApp() {
         setSpawnLoadingProgress(1);
         setInGarageLobby(false);
         engine.setOverlayVisible(false);
+        engine.renderImmediateFrame();
         await waitTwoFrames();
       } else {
         setInGarageLobby(false);
@@ -646,6 +648,7 @@ function GameApp() {
       } else {
         engine.renderImmediateFrame();
       }
+      await waitTwoFrames();
       setInGarageLobby(true);
     } finally {
       setSpawnLoadingVisible(false);

@@ -218,9 +218,9 @@ function sanitizeAndCollectMaterial(
     std.roughness = Math.min(std.roughness ?? 0.1, 0.12);
     std.metalness = Math.max(std.metalness ?? 0.1, 0.12);
     std.depthWrite = false;
-    std.envMapIntensity = 0.78;
+    std.envMapIntensity = 0.72;
   } else if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = isHeroGarage ? 0.36 : 0.46;
+    std.envMapIntensity = isHeroGarage ? 0.34 : 0.32;
   }
 
   const isTvLowMem = isUltraLowMemoryTvMode();
@@ -233,9 +233,9 @@ function sanitizeAndCollectMaterial(
       : isSoftwareGl
         ? 256
         : isIOS
-          ? 384
+          ? 512
           : isMobile
-            ? 512
+            ? 640
             : 1024;
   const maxDataDim = isTvLowMem
     ? TV_MAX_TEXTURE_DATA_DIM
@@ -276,22 +276,34 @@ function sanitizeAndCollectMaterial(
     }
   }
 
-  // On Smart TVs, strip ALL heavy secondary PBR maps even on cpm_garage to guarantee zero OOM.
-  // On mobile / iOS / software GL, keep core maps on cpm_garage only.
-  const stripSecondaryMaps = isTvLowMem || ((isIOS || isMobile || isSoftwareGl) && !isHeroGarage);
-  if (stripSecondaryMaps) {
-    const heavyKeys = [
-      'normalMap',
-      'roughnessMap',
-      'metalnessMap',
-      'aoMap',
-      'bumpMap',
-      'clearcoatMap',
-      'clearcoatRoughnessMap',
-      'clearcoatNormalMap',
-      'specularColorMap',
-      'transmissionMap',
-    ] as const;
+  // On Smart TVs and software GL, strip all heavy secondary PBR maps to guarantee zero OOM.
+  // On iOS/mobile districts, keep compact 256px normalMap + roughnessMap so houses/walls keep crisp depth instead of looking like flat blocks.
+  const stripAllSecondary = isTvLowMem || isSoftwareGl;
+  const stripExtraPbr = stripAllSecondary || ((isIOS || isMobile) && !isHeroGarage);
+  if (stripExtraPbr) {
+    const heavyKeys = stripAllSecondary
+      ? ([
+          'normalMap',
+          'roughnessMap',
+          'metalnessMap',
+          'aoMap',
+          'bumpMap',
+          'clearcoatMap',
+          'clearcoatRoughnessMap',
+          'clearcoatNormalMap',
+          'specularColorMap',
+          'transmissionMap',
+        ] as const)
+      : ([
+          'metalnessMap',
+          'aoMap',
+          'bumpMap',
+          'clearcoatMap',
+          'clearcoatRoughnessMap',
+          'clearcoatNormalMap',
+          'specularColorMap',
+          'transmissionMap',
+        ] as const);
     for (let i = 0; i < heavyKeys.length; i++) {
       const k = heavyKeys[i];
       const tex = std[k];
@@ -302,6 +314,20 @@ function sanitizeAndCollectMaterial(
     }
     if ('clearcoat' in std && typeof std.clearcoat === 'number') std.clearcoat = 0;
     if ('sheen' in std && typeof std.sheen === 'number') std.sheen = 0;
+    if (!stripAllSecondary) {
+      const keepMobileData = [std.normalMap, std.roughnessMap];
+      for (let i = 0; i < keepMobileData.length; i++) {
+        const tex = keepMobileData[i];
+        if (tex) {
+          downscaleTextureIfOversized(tex, maxDataDim);
+          tex.anisotropy = 1;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          if (tex.image) tex.needsUpdate = true;
+          disposables.add(tex);
+        }
+      }
+    }
     if (std.alphaMap) {
       downscaleTextureIfOversized(std.alphaMap, maxDataDim);
       std.alphaMap.anisotropy = 1;

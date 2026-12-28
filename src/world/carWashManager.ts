@@ -35,6 +35,7 @@ export interface CarWashManager {
     muted?: boolean,
   ) => CarWashFrameState;
   startWash: (carX: number, carZ: number) => boolean;
+  warmAt: (x: number, z: number) => void;
   groundAt: (x: number, z: number) => number | null;
   dispose: () => void;
 }
@@ -595,6 +596,22 @@ export function createCarWashManager(options: {
     }
   };
 
+  const warmAt = (x: number, z: number): void => {
+    if (isSmartTv || mountRadius <= 0) return;
+    let best: MountedSiteVisual | null = null;
+    let bestDist = mountRadius;
+    for (const vis of mountedVisuals.values()) {
+      const d = Math.hypot(x - vis.bayX, z - vis.bayZ);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = vis;
+      }
+    }
+    if (best) {
+      maybeStreamRemoteSite(best, bestDist);
+    }
+  };
+
   const update = (
     dt: number,
     elapsed: number,
@@ -713,6 +730,7 @@ export function createCarWashManager(options: {
   return {
     update,
     startWash,
+    warmAt,
     groundAt,
     dispose,
   };

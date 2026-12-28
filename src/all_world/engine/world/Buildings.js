@@ -187,7 +187,7 @@ if (fMode == 0 || fMode == 2) {
 #endif
 #ifdef FAST_GLASS
       float tintVar = 0.72 + 0.5 * fHash(id + 1.3);
-      vec3 room = vec3(0.55, 0.53, 0.50) * tintVar * (0.045 * fDayR * (1.0 + store) + lc * lit * 0.72);
+      vec3 room = vec3(0.28, 0.31, 0.36) * tintVar * (0.04 * fDayR * (1.0 + store) + lc * lit * 0.72);
 #else
       float glow = 0.0;
       vec3 room = fRoom(id, f, fRt, vInfo.z, lit, lc, fDayR, store, glow);
@@ -211,12 +211,12 @@ if (fMode == 0 || fMode == 2) {
       fEmis = mix(room, avg, far);
 #endif
       fGlass = 1.0;
-      fCol = vec3(0.06, 0.08, 0.11);
-      fRough = 0.05;
+      fCol = vec3(0.05, 0.07, 0.10);
+      fRough = 0.08;
       fSpec = vec3(0.08, 0.10, 0.13);
-      fEnv = 1.5;
+      fEnv = 1.0;
       float fPaneFres = pow(max(1.0 - max(dot(fNg, fRd), 0.0), 1e-4), 2.5);
-      fEmis += mix(vec3(0.03, 0.055, 0.095), vec3(0.11, 0.18, 0.28), fPaneFres) * fDay;
+      fEmis += mix(vec3(0.02, 0.04, 0.075), vec3(0.07, 0.12, 0.20), fPaneFres) * fDay * 0.55;
       fNxy = (vec2(fHash(id + 0.3), fHash(id + 0.7)) - 0.5) * 0.035;
       fNStr = 1.0;
 #ifdef FACADE_DETAIL
@@ -504,7 +504,7 @@ export function createFacadeMaterials(tex, pbr, opts = {}) {
     uFd: { value: new THREE.Vector4(0, 0, 0, 0) }, uFd2: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   const make = (inst) => {
-    const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 0.72 });
+    const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 0.38 });
     if (fastGlass) m.defines = { FAST_GLASS: '' };
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);

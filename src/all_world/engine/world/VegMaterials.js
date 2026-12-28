@@ -16,9 +16,9 @@ float vegHash( vec2 p ) { return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) )
 // leaf colour: per-tree jitter + season tint (shared by near models and impostors)
 const TINT_FN = /* glsl */`
 vec3 vegTint( vec3 c, float jit, vec4 tint ) {
-  c *= ( 0.86 + 0.28 * jit ) * mix( vec3( 1.05, 1.03, 0.86 ), vec3( 0.93, 1.0, 1.08 ), fract( jit * 7.7 ) );
+  c *= ( 0.82 + 0.24 * jit ) * mix( vec3( 1.02, 1.01, 0.84 ), vec3( 0.91, 0.98, 1.04 ), fract( jit * 7.7 ) );
   float l = dot( c, vec3( 0.299, 0.587, 0.114 ) );
-  return mix( c, l * tint.rgb * 2.4, tint.a );
+  return mix( c, l * tint.rgb * 1.55, tint.a );
 }
 `;
 
@@ -29,7 +29,7 @@ const LIGHT_PATCH_TO = /* glsl */`reflectedLight.directDiffuse += irradiance * d
 		float vnl = dot( geometryNormal, directLight.direction );
 		float vWrap = saturate( ( vnl + 0.8 ) / 1.8 ) - saturate( vnl );
 		float vBack = pow( saturate( dot( - geometryViewDir, directLight.direction ) ), 3.0 );
-		reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * vLeaf * ( vWrap + vBack * 1.1 * vec3( 1.0, 1.15, 0.5 ) );
+		reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * vLeaf * ( vWrap * 0.65 + vBack * 0.55 * vec3( 0.9, 1.05, 0.45 ) );
 	}
 	#endif
 	#ifdef FOLIAGE_LIGHT
@@ -40,8 +40,8 @@ const LIGHT_PATCH_TO = /* glsl */`reflectedLight.directDiffuse += irradiance * d
 		float fBack = pow( fToward, 4.0 ) * 0.7 + pow( fToward, 16.0 ) * 0.6;
 		float fRim = pow( 1.0 - saturate( abs( dot( geometryNormal, geometryViewDir ) ) ), 2.5 ) * ( 0.25 + 0.75 * fToward );
 		vec3 fAlb = material.diffuseColor;
-		reflectedLight.directDiffuse += directLight.color * ( BRDF_Lambert( fAlb ) * ( fWrap + fBack * uFoliage.y * uFoliageTint * 3.0 )
-			+ fRim * uFoliage.z * ( fAlb * 0.6 + 0.03 ) * uFoliageTint );
+		reflectedLight.directDiffuse += directLight.color * ( BRDF_Lambert( fAlb ) * ( fWrap + fBack * uFoliage.y * uFoliageTint * 1.45 )
+			+ fRim * uFoliage.z * ( fAlb * 0.5 + 0.02 ) * uFoliageTint );
 	}
 	#endif
 }`;
@@ -171,8 +171,8 @@ function patchVertex(vs, withWorldPos) {
 export function createVegMaterial(atlas, U, fade) {
   const uFade = { value: new THREE.Vector4(fade.start, fade.end, fade.wind ?? 1, fade.drop ?? 0) };
   const m = new THREE.MeshStandardMaterial({
-    map: atlas, vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide,
-    alphaTest: 0.5, alphaToCoverage: false, envMapIntensity: 0.9,
+    map: atlas, vertexColors: true, roughness: 0.84, metalness: 0, side: THREE.DoubleSide,
+    alphaTest: 0.5, alphaToCoverage: false, envMapIntensity: 0.32,
   });
   m.defines = { VEG_LIGHTING: '', VEG_TINT: '' };
   m.onBeforeCompile = (sh) => {
@@ -328,7 +328,7 @@ export function createImpostorMaterial(albedo, normalTex, U, species, layout, fa
   const uSpecies = { value: Array.from({ length: 8 }, (_, i) => { const s = species[i]; return s ? new THREE.Vector4(s.cx, s.cy, s.cz, s.r) : new THREE.Vector4(0, 0, 0, 1); }) };
   const uAtlas = { value: new THREE.Vector4(layout.cols, layout.cellU, layout.cellV, layout.pad) };
   const uNormalAtlas = { value: normalTex };
-  const m = new THREE.MeshStandardMaterial({ map: albedo, roughness: 0.85, metalness: 0, alphaTest: 0.5, alphaToCoverage: false, side: THREE.DoubleSide, envMapIntensity: 0.9 });
+  const m = new THREE.MeshStandardMaterial({ map: albedo, roughness: 0.88, metalness: 0, alphaTest: 0.5, alphaToCoverage: false, side: THREE.DoubleSide, envMapIntensity: 0.32 });
   m.defines = { VEG_LIGHTING: '' };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uViewPos: U.uViewPos, uFade, uSpecies, uAtlas, uNormalAtlas });
@@ -354,7 +354,7 @@ export function createImpostorMaterial(albedo, normalTex, U, species, layout, fa
  * light seen through leaves when looking toward a light (scaled by `tint`, the colour leaves pass), `rim` the bright
  * edge of a plant against a light, `ambient` lifts the sky light a plant receives (leaves are lit from all sides).
  */
-export const DEFAULT_FOLIAGE_LIGHT = { wrap: 0.6, translucency: 0.7, rim: 1.2, ambient: 0.35, tint: [1.0, 0.82, 0.5] };
+export const DEFAULT_FOLIAGE_LIGHT = { wrap: 0.45, translucency: 0.42, rim: 0.55, ambient: 0.16, tint: [0.92, 0.84, 0.48] };
 
 /**
  * Light foliage like foliage instead of like solid, opaque cards: wrap diffuse, light through the leaves toward each

@@ -72,13 +72,13 @@ function fallbackImage(file, rgb) {
 export function shoreTextures(renderer) {
   if (_tex) return _tex;
   _tex = {
-    rock: loadMap(renderer, 'rock_boulder_dry', 'diff', true, [150, 145, 135]),
+    rock: loadMap(renderer, 'rock_boulder_dry', 'diff', true, [92, 88, 82]),
     rockN: loadMap(renderer, 'rock_boulder_dry', 'nor_gl', false),
-    dry: loadMap(renderer, 'withered_grass', 'diff', true, [150, 125, 80]),
+    dry: loadMap(renderer, 'withered_grass', 'diff', true, [96, 86, 52]),
     dryN: loadMap(renderer, 'withered_grass', 'nor_gl', false),
-    aer: loadMap(renderer, 'aerial_grass_rock', 'diff', true, [120, 110, 60]),
-    ter: loadMap(renderer, 'rocky_terrain_02', 'diff', true, [80, 95, 50]),
-    conc: loadMap(renderer, 'concrete_wall_008', 'diff', true, [160, 158, 150]),
+    aer: loadMap(renderer, 'aerial_grass_rock', 'diff', true, [74, 84, 46]),
+    ter: loadMap(renderer, 'rocky_terrain_02', 'diff', true, [56, 74, 42]),
+    conc: loadMap(renderer, 'concrete_wall_008', 'diff', true, [112, 110, 104]),
     concN: loadMap(renderer, 'concrete_wall_008', 'nor_gl', false),
   };
   return _tex;
@@ -98,7 +98,7 @@ float shHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453
  */
 export function createGroundMaterial(urbanMap, renderer) {
   const tx = shoreTextures(renderer);
-  const m = new THREE.MeshStandardMaterial({ map: urbanMap, roughness: 0.95, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ map: urbanMap, roughness: 0.96, metalness: 0, envMapIntensity: 0.24 });
   const u = {
     uClass: { value: null }, uClassRect: { value: new THREE.Vector4(0, 0, 1, 1) },
     uGrid: { value: new THREE.Vector4(0, 0, 1e6, 0) }, uAng: { value: new THREE.Vector4() },
@@ -123,7 +123,7 @@ float gNat = 0.0, gDet = 0.0, gStreet = 0.0;
 {
   vec2 p = vGWP.xz;
   float dist = distance(cameraPosition, vGWP);
-  vec3 urb = diffuseColor.rgb * (0.78 + 0.5 * texture2D(map, vMapUv * 0.037 + 0.31).g);
+  vec3 urb = diffuseColor.rgb * (0.72 + 0.42 * texture2D(map, vMapUv * 0.037 + 0.31).g);
   vec4 cls = texture2D(uClass, (p - uClassRect.xy) * uClassRect.zw);
   float urban = cls.r;
   bool inCity = p.x > uCity.x && p.x < uCity.z && p.y > uCity.y && p.y < uCity.w;

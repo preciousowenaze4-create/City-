@@ -557,10 +557,10 @@ export class MapWorld {
 
   /** Sidewalks / kerbs / bridge concrete: PBR paving on up-facing faces, rough cast concrete on vertical faces. */
   _makeConcreteMaterial(T, sw) {
-    if (!sw || !T.pbr) return new THREE.MeshStandardMaterial({ map: T.paving, vertexColors: true, roughness: 0.88, metalness: 0 });
+    if (!sw || !T.pbr) return new THREE.MeshStandardMaterial({ map: T.paving, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.28 });
     const rep = 6 / (sw.size || 1.8); // SolidBuf(6) uv = metres / 6
     for (const t of [sw.map, sw.normalMap, sw.roughnessMap]) if (t) t.repeat.set(rep, rep);
-    const m = new THREE.MeshStandardMaterial({ map: sw.map, normalMap: sw.normalMap, roughnessMap: sw.roughnessMap, vertexColors: true, roughness: 1, metalness: 0 });
+    const m = new THREE.MeshStandardMaterial({ map: sw.map, normalMap: sw.normalMap, roughnessMap: sw.roughnessMap, vertexColors: true, roughness: 1, metalness: 0, envMapIntensity: 0.28 });
     m.normalScale.set(0.8, 0.8);
     const u = { uPA: { value: T.pbr.albedo }, uPN: { value: T.pbr.normal }, uLayer: { value: PBR.CONCRETE_ROUGH }, uSize: { value: T.pbr.sizes[PBR.CONCRETE_ROUGH] || 2.7 } };
     m.onBeforeCompile = (sh) => {
@@ -580,18 +580,18 @@ vec2 cWu = vRawUv * 6.0 / uSize, cWx = dFdx(cWu), cWy = dFdy(cWu);
 vec4 cWall = vec4(0.0);
 if (cFlat < 1.0) cWall = textureGrad(uPA, vec3(cWu, uLayer), cWx, cWy);
 #include <map_fragment>
-diffuseColor.rgb = mix(cWall.rgb * vec3(1.0, 0.99, 0.97) * cWall.a, diffuseColor.rgb, cFlat);
-diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix(1.0, 1.16, cFlat); // crisp concrete sidewalks`)
+diffuseColor.rgb = mix(cWall.rgb * vec3(0.92, 0.91, 0.89) * cWall.a, diffuseColor.rgb, cFlat);
+diffuseColor.rgb *= (0.80 + 0.24 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix(0.90, 0.96, cFlat); // grounded concrete sidewalks`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.92, roughnessFactor, cFlat);')
         .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * cFlat;');
     };
-    m.customProgramCacheKey = () => 'roadster-concrete-pbr-1';
+    m.customProgramCacheKey = () => 'roadster-concrete-pbr-2';
     return m;
   }
 
   /** Parks: photo grass with a large-scale tone variation that hides the tiling. */
   _makeGrassMaterial(T, gs) {
-    const opts = { roughness: 0.96, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 };
+    const opts = { roughness: 0.96, metalness: 0, envMapIntensity: 0.24, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 };
     if (!gs) return new THREE.MeshStandardMaterial({ map: T.grass, ...opts });
     const rep = 4 / (gs.size || 2); // SolidBuf(4)
     for (const t of [gs.map, gs.normalMap, gs.roughnessMap]) if (t) t.repeat.set(rep, rep);
@@ -601,7 +601,7 @@ diffuseColor.rgb *= (0.85 + 0.3 * texture2D(map, vMapUv * 0.071 + 0.13).g) * mix
 {
   float mac = texture2D(map, vMapUv * 0.061 + 0.27).g;
   float mac2 = texture2D(map, vMapUv * 0.013 + 0.61).r;
-  diffuseColor.rgb *= (0.75 + 0.6 * mac) * mix(vec3(1.0), vec3(1.08, 1.0, 0.82), smoothstep(0.1, 0.3, mac2));
+  diffuseColor.rgb *= (0.68 + 0.52 * mac) * mix(vec3(0.84, 0.96, 0.76), vec3(0.96, 0.88, 0.68), smoothstep(0.1, 0.3, mac2));
 }`);
     };
     m.customProgramCacheKey = () => 'roadster-grass-pbr-1';

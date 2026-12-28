@@ -948,14 +948,15 @@ export async function mountAllWorld(options: {
   worldContainer.add(connectorRoadProps.root);
 
   gasStations.warmAt(warmOrigin.x, warmOrigin.z);
+  carWashes.warmAt(warmOrigin.x, warmOrigin.z);
   for (const reg of regions.values()) {
     reg.warmAt(warmOrigin.x, warmOrigin.z);
   }
   onProgress?.(1, 'World ready');
 
   const maxLoadedRegions = isSmartTv || isMobile || isIOS || isSoftwareGl ? 2 : 3;
-  const streamMountRadius = isSmartTv ? 620 : isMobile || isIOS ? 820 : 1250;
-  const streamEvictRadius = isSmartTv ? 920 : isMobile || isIOS ? 1180 : 1750;
+  const streamMountRadius = isSmartTv ? 540 : isMobile || isIOS ? 680 : 1150;
+  const streamEvictRadius = isSmartTv ? 820 : isMobile || isIOS ? 960 : 1550;
   let lastStreamCheckElapsed = -1;
 
   const evictFarthestIfNeeded = (fx: number, fz: number) => {
@@ -1092,6 +1093,7 @@ export async function mountAllWorld(options: {
 
   const warmAt = (x: number, z: number, budgetMs = desk ? 24 : 10) => {
     gasStations.warmAt(x, z);
+    carWashes.warmAt(x, z);
     let pending = 0;
     let building = 0;
     for (const reg of regions.values()) {

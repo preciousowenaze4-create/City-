@@ -109,7 +109,7 @@ function asphaltTextures() {
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       const i = y * S + x;
-      let v = 152 + (f[(y >> 1) * 256 + (x >> 1)] - 0.5) * 18;
+      let v = 86 + (f[(y >> 1) * 256 + (x >> 1)] - 0.5) * 16;
       const r = rnd();
       let h = f[(y >> 1) * 256 + (x >> 1)] * 0.3;
       if (r < 0.05) { v += 10 + rnd() * 12; h += 0.4; }          // fine pale aggregate
@@ -223,9 +223,9 @@ function roadMesh() {
         {
           vec3 odVd = normalize(vOdFogOffset);
           float odAway = smoothstep(0.2, -1.0, dot(normalize(odVd.xz + 1e-5), normalize(OD_SUN.xz))) * (1.0 - abs(odVd.y));
-          reflectedLight.directDiffuse *= 1.5 + 0.4 * odAway;
+          reflectedLight.directDiffuse *= 0.90 + 0.16 * odAway;
           vec3 odI = reflectedLight.indirectDiffuse;
-          reflectedLight.indirectDiffuse = mix(odI, vec3(dot(odI, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.97, 0.98, 1.0), 0.6) * 0.85;
+          reflectedLight.indirectDiffuse = mix(odI, vec3(dot(odI, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.92, 0.94, 0.98), 0.6) * 0.78;
         }`);
   };
   mat.customProgramCacheKey = () => 'street-asphalt-v2';

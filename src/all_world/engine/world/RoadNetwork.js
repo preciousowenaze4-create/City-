@@ -44,7 +44,7 @@ export function roadStyle(r) {
 /** asphalt: procedural canvas texture (8 m tile); pbr (optional): {map, normalMap, roughnessMap, size} photo set
  *  tiled at its real-world size, with the procedural texture kept as a large-scale patch / crack layer. */
 export function createRoadMaterial(asphalt, pbr = null) {
-  const m = new THREE.MeshStandardMaterial({ map: pbr ? pbr.map : asphalt, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const m = new THREE.MeshStandardMaterial({ map: pbr ? pbr.map : asphalt, roughness: 0.92, metalness: 0, envMapIntensity: 0.32, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   const macro = { uMacro: { value: asphalt }, uMacroK: { value: 1 } };
   if (pbr) {
     const r = 8 / (pbr.size || 3); // ribbon uv = metres / 8
@@ -72,8 +72,8 @@ uniform sampler2D uMacro; uniform float uMacroK;`)
 ${pbr ? `{ // procedural patches / cracks / tone over the photo asphalt (8 m tile)
   vec3 mc = texture2D(uMacro, vMapUv * uMacroK * 0.31 + 0.17).rgb;
   vec3 mc2 = texture2D(uMacro, vMapUv * uMacroK * 0.083 + 0.61).rgb;
-  diffuseColor.rgb *= clamp(mc.g / 0.048, 0.68, 1.38) * clamp(mc2.g / 0.048, 0.85, 1.2);
-}` : ''}
+  diffuseColor.rgb *= clamp(mc.g / 0.048, 0.62, 1.14) * clamp(mc2.g / 0.048, 0.80, 1.08) * 0.84;
+}` : 'diffuseColor.rgb *= 0.84;'}
 float rPaint = 0.0; vec3 rPaintCol = vec3(0.86); float rTrack = 0.0; float rPatchK = 0.0;
 {
   float ac = vRoad.x, s = vRoad.y, hw = vRoad.z, pw = vRoad.w;

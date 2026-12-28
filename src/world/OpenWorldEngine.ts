@@ -582,7 +582,7 @@ export class OpenWorldEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.10;
+    this.renderer.toneMappingExposure = 0.94;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isSmartTv;
     this.renderer.shadowMap.type =
@@ -649,14 +649,14 @@ export class OpenWorldEngine {
             float cloudBand = smoothstep(0.12, 0.22, y) * (1.0 - smoothstep(0.32, 0.56, y));
             float cloudWave = sin(az * 3.0 + 0.4) * 0.5 + 0.5;
             float cloudWave2 = sin(az * 7.0 - 1.1) * 0.5 + 0.5;
-            col = mix(col, vec3(1.18, 1.2, 1.24), cloudBand * smoothstep(0.35, 0.8, cloudWave * 0.65 + cloudWave2 * 0.35) * 0.72);
+            col = mix(col, vec3(0.95, 0.97, 1.0), cloudBand * smoothstep(0.35, 0.8, cloudWave * 0.65 + cloudWave2 * 0.35) * 0.72);
             float skylineH = 0.025 + 0.075 * step(0.18, fract(sin(floor(az * 10.0) * 12.9898) * 43758.5453)) * (0.4 + 0.6 * abs(sin(floor(az * 10.0) * 2.1)));
             if (y > -0.02 && y < skylineH) {
               float towerTone = 0.20 + 0.16 * fract(sin(floor(az * 10.0) * 78.233) * 43758.5453);
               col = vec3(towerTone, towerTone * 1.08, towerTone * 1.22);
             }
             float sunDot = max(dot(d, normalize(vec3(0.55, 0.68, 0.48))), 0.0);
-            col += vec3(1.35, 1.28, 1.12) * pow(max(sunDot, 1e-4), 28.0) * 2.2;
+            col += vec3(1.15, 1.08, 0.96) * pow(max(sunDot, 1e-4), 28.0) * 1.15;
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -816,10 +816,7 @@ export class OpenWorldEngine {
   private syncRendererShadows(): void {
     const g = this.currentSettings.graphics;
     const isMobileLike = this.isMobile || this.isIOS;
-    // Skip real-time Open World city shadow pass on mobile when quality/shadows is at 'low'
-    // (preserves crisp car contact AO shadow while avoiding double-rendering entire cities at low FPS)
-    const effectiveShadows =
-      isMobileLike && !this.garageLocked && g.shadows === 'low' ? 'off' : g.shadows;
+    const effectiveShadows = g.shadows;
     const wantShadows = !this.isSoftwareGl && !this.isSmartTv && effectiveShadows !== 'off';
     const nextShadowType =
       effectiveShadows === 'low'
@@ -873,7 +870,7 @@ export class OpenWorldEngine {
     }
 
     const inUpgradeBay = this.carUpgradePhase !== 'idle';
-    this.renderer.toneMappingExposure = inUpgradeBay ? 0.94 : 1.10;
+    this.renderer.toneMappingExposure = 0.94;
 
     this.syncRendererShadows();
 
@@ -1024,7 +1021,7 @@ export class OpenWorldEngine {
           if (this.outdoorEnvRT && this.scene.environment !== this.outdoorEnvRT.texture) {
             this.scene.environment = this.outdoorEnvRT.texture;
           }
-          const baseEnv = this.isMobile || this.isIOS ? 1.05 : 0.98;
+          const baseEnv = this.isMobile || this.isIOS ? 0.58 : 0.55;
           this.scene.environmentIntensity = baseEnv * (0.28 + daylight * 0.72);
         } else if (this.envRT && this.scene.environment !== this.envRT.texture) {
           this.scene.environment = this.envRT.texture;
@@ -1196,7 +1193,7 @@ export class OpenWorldEngine {
       this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.82 : 0.68;
     } else if (!locked && this.outdoorEnvRT) {
       this.scene.environment = this.outdoorEnvRT.texture;
-      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 1.05 : 0.98;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.58 : 0.55;
     }
     this.syncViewportDimensions(false);
     this.updateCameraFov();
@@ -1321,10 +1318,22 @@ export class OpenWorldEngine {
 
     this.updateCustomDistrictVisibility();
     this.customDistricts?.setMiddleGarageDoorClosed(true, true);
+    this.customDistricts?.updateStreaming(
+      SAVED_GARAGE_CONFIG.center.x,
+      SAVED_GARAGE_CONFIG.center.z,
+    );
     this.maybeBeginShowroomArrival();
     this.updateGarageShadowMode(true);
     this.syncAtmosphereImmediate(0.016);
+    if (!this.isSoftwareGl && !this.isSmartTv && !this.isContextLost) {
+      await Promise.race([
+        this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 300)),
+      ]);
+    }
+    if (this.disposed) return;
     this.renderImmediateFrame();
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     this.emitStats(true);
   }
 
@@ -1445,13 +1454,21 @@ export class OpenWorldEngine {
         },
         initialSpawn,
       );
-      if (dest?.kind === 'zone' && dest.zoneId === 'metropolis' && this.customDistricts) {
+      const preloadZoneId: WorldZoneId | null =
+        dest?.kind === 'zone'
+          ? dest.zoneId
+          : targetCityId === 'metropolis'
+            ? 'metropolis'
+            : targetCityId === 'garage'
+              ? 'cpm_garage'
+              : null;
+      if (preloadZoneId === 'metropolis' && this.customDistricts) {
         this.customDistricts.setZoneAllowed('metropolis', true);
         this.customDistricts.setZoneVisible('metropolis', true);
       }
       const zonePreloadP =
-        dest?.kind === 'zone' && this.customDistricts
-          ? this.customDistricts.ensureZoneMounted(dest.zoneId, 30_000)
+        preloadZoneId && this.customDistricts
+          ? this.customDistricts.ensureZoneMounted(preloadZoneId, 30_000)
           : Promise.resolve(true);
 
       await Promise.all([mountP, zonePreloadP]);
@@ -1513,7 +1530,8 @@ export class OpenWorldEngine {
         await this.warmWorldAt(
           tx,
           tz,
-          this.isSmartTv ? 80 : this.isMobile || this.isIOS ? 140 : 280,
+          this.isSmartTv ? 600 : this.isMobile || this.isIOS ? 1800 : 2400,
+          this.isSmartTv ? 16 : this.isMobile || this.isIOS ? 24 : 45,
         );
         if (this.disposed) return;
 
@@ -1523,13 +1541,23 @@ export class OpenWorldEngine {
         this.openWorldActors?.teleportPlayer(tx, tz, 0);
         this.openWorldActors?.resetDriveCamera(this.camera);
         this.customDistricts?.prioritizeZone(dest.zoneId);
+        this.customDistricts?.updateStreaming(tx, tz);
       } else if (dest?.cityId === 'garage') {
         const gx = SAVED_GARAGE_CONFIG.spawnOutside.x;
         const gz = SAVED_GARAGE_CONFIG.spawnOutside.z;
         onProgress?.(0.84, 'Connecting Garage driveway...');
-        await this.warmWorldAt(gx, gz);
+        await this.warmWorldAt(
+          gx,
+          gz,
+          this.isSmartTv ? 600 : this.isMobile || this.isIOS ? 1800 : 2400,
+          this.isSmartTv ? 16 : this.isMobile || this.isIOS ? 24 : 45,
+        );
         if (this.disposed) return;
         this.teleportPlayer(gx, gz, 0, true);
+        this.openWorldState?.update(0.016, this.clock.getElapsedTime(), gx, gz);
+        if (this.customDistricts?.root.visible) {
+          this.customDistricts.updateStreaming(gx, gz);
+        }
       } else {
         const fallbackSp = this.openWorldState?.getSpawnPoint();
         let rawX = fallbackSp?.x ?? 0;
@@ -1564,10 +1592,19 @@ export class OpenWorldEngine {
               : 0;
 
         onProgress?.(0.84, `Streaming ${destLabel}...`);
-        await this.warmWorldAt(finalX, finalZ);
+        await this.warmWorldAt(
+          finalX,
+          finalZ,
+          this.isSmartTv ? 700 : this.isMobile || this.isIOS ? 2400 : 3000,
+          this.isSmartTv ? 16 : this.isMobile || this.isIOS ? 24 : 45,
+        );
         if (this.disposed) return;
 
         this.teleportPlayer(finalX, finalZ, finalYaw, true);
+        this.openWorldState?.update(0.016, this.clock.getElapsedTime(), finalX, finalZ);
+        if (this.customDistricts?.root.visible) {
+          this.customDistricts.updateStreaming(finalX, finalZ);
+        }
       }
 
       if (dest?.areaLabel && dest.areaLabel.trim()) {
@@ -1594,15 +1631,15 @@ export class OpenWorldEngine {
       );
       this.syncAtmosphereImmediate(0.016);
 
-      if (!this.isSoftwareGl && !this.isMobile && !this.isIOS && !this.isSmartTv && !this.isContextLost) {
+      if (!this.isSoftwareGl && !this.isSmartTv && !this.isContextLost) {
         await Promise.race([
           this.renderer.compileAsync(this.scene, this.camera).catch(() => {}),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 350)),
         ]);
       }
       if (!this.disposed) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         this.renderImmediateFrame();
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
         this.emitStats(true);
       }
       onProgress?.(1, `${destLabel} ready`);
@@ -1985,8 +2022,8 @@ export class OpenWorldEngine {
         this.upgradeBayKeyLight.intensity = 0;
         this.upgradeBayKeyLight.castShadow = false;
       }
-      this.renderer.toneMappingExposure = 1.10;
-      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 1.05 : 0.98;
+      this.renderer.toneMappingExposure = 0.94;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.58 : 0.55;
     }
   }
 
@@ -5758,8 +5795,8 @@ export class OpenWorldEngine {
         const children = this.customDistricts.root.children;
         const renderDist = Math.max(250, this.currentSettings.graphics.renderDistance);
         const effectiveFar = Math.max(340, this.camera.far);
-        const maxLodDist = Math.min(effectiveFar * 1.15, Math.max(480, renderDist * 1.4));
-        const maxFullDist = Math.min(effectiveFar * 1.05, Math.max(360, renderDist * 1.1));
+        const maxLodDist = Math.min(effectiveFar * 1.12, Math.max(440, renderDist * 1.25));
+        const maxFullDist = Math.min(effectiveFar * 1.0, Math.max(320, renderDist * 0.98));
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
           if (child.name === 'district_cpm_garage' || child.name === 'lod_cpm_garage') {

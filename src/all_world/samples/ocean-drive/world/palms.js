@@ -163,15 +163,15 @@ function frondAtlas() {
     }
     const g = c.createLinearGradient(0, 0, 256, 0);
     const brown = rnd() < 0.18;
-    g.addColorStop(0, '#b8cfa6'); g.addColorStop(0.7, '#cfdcac');
-    g.addColorStop(1, brown ? '#b39462' : '#dcdca6');
+    g.addColorStop(0, '#366126'); g.addColorStop(0.7, '#4d7c30');
+    g.addColorStop(1, brown ? '#866b3c' : '#638f3a');
     c.fillStyle = g;
     c.beginPath();
     c.moveTo(pts[0][0], pts[0][1]);
     for (const p of pts) c.lineTo(p[0], p[1]);
     for (let i = back.length - 1; i >= 0; i--) c.lineTo(back[i][0], back[i][1]);
     c.closePath(); c.fill();
-    c.strokeStyle = 'rgba(245,244,210,0.8)'; c.lineWidth = 3;
+    c.strokeStyle = 'rgba(130,162,84,0.52)'; c.lineWidth = 2.6;
     c.beginPath(); c.moveTo(6, y0); c.lineTo(L * 0.9, y0 + (y1 - y0) * 0.9); c.stroke();
   }
   c.restore();
@@ -180,22 +180,22 @@ function frondAtlas() {
   b2.filter = 'blur(1.6px)';
   b2.drawImage(lc, 0, 0);
   c.drawImage(bc, 0, 128, 256, 512, 0, 0, 256, 512);
-  c.fillStyle = '#c9cc9a'; c.fillRect(0, 0, 7, 512);   // leaflet bases along the rachis
+  c.fillStyle = '#536c31'; c.fillRect(0, 0, 7, 512);   // leaflet bases along the rachis
   // sabal fan: segments joined to ~half radius, split tapering tips beyond
   const segs = 36, sh = 512 / segs;
   for (let i = 0; i < segs; i++) {
     const y = i * sh, rs = (0.42 + rnd() * 0.18) * 256, rt = (0.86 + rnd() * 0.14) * 256;
-    const l = 0.82 + rnd() * 0.18;
-    c.fillStyle = `rgb(${Math.round(196 * l)},${Math.round(212 * l)},${Math.round(160 * l)})`;
+    const l = 0.78 + rnd() * 0.22;
+    c.fillStyle = `rgb(${Math.round(82 * l)},${Math.round(122 * l)},${Math.round(54 * l)})`;
     c.fillRect(256, y, rs, sh + 0.5);
     c.beginPath();
     c.moveTo(256 + rs - 2, y + 1.5); c.lineTo(256 + rt, y + sh * 0.5); c.lineTo(256 + rs - 2, y + sh - 1.5);
     c.closePath(); c.fill();
-    c.fillStyle = 'rgba(255,255,230,0.35)';
+    c.fillStyle = 'rgba(148,176,102,0.35)';
     c.fillRect(256, y + sh * 0.45, rs, 1.5);
   }
   const rg = c.createLinearGradient(512, 0, 768, 0);
-  rg.addColorStop(0, '#b9b27c'); rg.addColorStop(1, '#d6cf98');
+  rg.addColorStop(0, '#6d6b3b'); rg.addColorStop(1, '#8b8a4b');
   c.fillStyle = rg; c.fillRect(512, 0, 256, 512);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -513,7 +513,7 @@ const MAP_REPLACE = `
 
 function frondMaterial(atlas) {
   const m = new THREE.MeshStandardMaterial({
-    map: atlas, roughness: 0.52, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true,
+    map: atlas, roughness: 0.72, metalness: 0, envMapIntensity: 0.34, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: false,
   });
   m.onBeforeCompile = (shader) => {
     injectOdShader(shader);
@@ -545,13 +545,13 @@ varying float vOdK;`)
           odNg *= sign(dot(odNg, odV));
           float odFace = dot(odNg, OD_SUN);
           float odLit = smoothstep(-0.1, 0.3, odFace);
-          reflectedLight.directDiffuse *= mix(0.25, 1.0, odLit);
+          reflectedLight.directDiffuse *= mix(0.32, 1.0, odLit);
           reflectedLight.directSpecular *= odLit;
-          reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * 0.1 * odLit;
+          reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * 0.035 * odLit;
           float odT = max(-odFace, 0.0) * pow(max(dot(-odV, OD_SUN), 0.0), 3.0);
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.85, 0.75, 0.2) * directLight.color * 0.1 * odT;
-          reflectedLight.indirectDiffuse *= 0.45 + 0.55 * vOdK;
-          reflectedLight.directDiffuse *= 0.65 + 0.35 * vOdK;
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.55, 0.62, 0.18) * directLight.color * 0.055 * odT;
+          reflectedLight.indirectDiffuse *= 0.42 + 0.50 * vOdK;
+          reflectedLight.directDiffuse *= 0.62 + 0.35 * vOdK;
         }`);
   };
   m.customProgramCacheKey = () => 'palm-frond-v3';

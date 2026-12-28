@@ -78,7 +78,7 @@ export function computeEffectiveDrawDistance(opts: {
       );
   const stormScale = (opts.storm ?? 0) > 0.05 ? 0.72 : 1.0;
   const fogFar = Math.min(opts.profile.fogFar, cameraFar * 0.95) * stormScale;
-  const fogNear = Math.min(opts.profile.fogNear, fogFar * 0.48) * stormScale;
+  const fogNear = Math.min(opts.profile.fogNear, fogFar * 0.62) * stormScale;
   return {
     cameraFar: Math.round(cameraFar),
     fogNear: Math.round(fogNear),

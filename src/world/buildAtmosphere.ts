@@ -163,20 +163,20 @@ export function buildAtmosphere(
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
 
   // 4. Crisp Dynamic Sunlight Rig + Cascaded Cast Shadows
-  const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x6d7a55, 1.05);
+  const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x3b4432, 0.56);
   scene.add(hemiLight);
 
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xfff5dc, 3.35);
+  const sunLight = new THREE.DirectionalLight(0xfff5dc, 2.25);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
   const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 2048;
   sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 18;
   sunLight.shadow.camera.far = isMobile ? 260 : 680;
-  const nearBox = isSoftwareGl ? 64 : isMobile ? 24 : 48;
+  const nearBox = isSoftwareGl ? 64 : isMobile ? 32 : 48;
   sunLight.shadow.camera.left = -nearBox;
   sunLight.shadow.camera.right = nearBox;
   sunLight.shadow.camera.top = nearBox;
@@ -207,7 +207,7 @@ export function buildAtmosphere(
     scene.add(farSunLight.target);
   }
 
-  const rimLight = new THREE.DirectionalLight(0x9bd0ff, 0.52);
+  const rimLight = new THREE.DirectionalLight(0x9bd0ff, 0.28);
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
@@ -459,17 +459,17 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.85 + solar.daylight * 3.05) * (1 - storm * 0.28) * (aoEnabled ? 1.08 : 1);
+    sunLight.intensity = (0.72 + solar.daylight * 1.55) * (1 - storm * 0.25) * (aoEnabled ? 1.04 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
-    // Crisp dark underside bounce so cars & bridges look heavily grounded on concrete
-    _hemiGround.multiplyScalar(aoEnabled ? 0.58 : 0.74);
+    // Crisp dark underside bounce so cars, houses & bridges look heavily grounded
+    _hemiGround.multiplyScalar(aoEnabled ? 0.48 : 0.60);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = (0.50 + solar.daylight * 0.18) * (aoEnabled ? 0.88 : 1);
+    hemiLight.intensity = (0.38 + solar.daylight * 0.14) * (aoEnabled ? 0.88 : 1);
 
-    rimLight.intensity = (0.20 + solar.daylight * 0.20) * (aoEnabled ? 0.86 : 1);
+    rimLight.intensity = (0.14 + solar.daylight * 0.12) * (aoEnabled ? 0.86 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;

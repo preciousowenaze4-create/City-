@@ -681,8 +681,8 @@ export async function loadMapWorldRegion(
     buildings: {
       fastGlass: ctx.isSoftwareGl || ctx.isSmartTv || !ctx.desk,
       castShadow: ctx.desk && !ctx.isSmartTv,
-      lodDist: ctx.isSmartTv ? 72 : ctx.desk ? 240 : ctx.isIOS ? 105 : 125,
-      detailFloors: ctx.desk && !ctx.isSmartTv ? 4 : 0,
+      lodDist: ctx.isSmartTv ? 72 : ctx.desk ? 240 : ctx.isIOS ? 130 : 155,
+      detailFloors: ctx.isSmartTv ? 0 : ctx.desk ? 4 : 2,
       style: {
         oldProb: () => 0.35,
         victorianProb: () => 0.02,
@@ -696,8 +696,8 @@ export async function loadMapWorldRegion(
     chunk: ctx.desk
       ? undefined
       : ctx.isSmartTv
-        ? { buildings: 320, structures: 480, ground: 640 }
-        : { buildings: 640, structures: 900, ground: 1200 },
+        ? { buildings: 180, structures: 180, ground: 280 }
+        : { buildings: 220, structures: 220, ground: 360 },
     props: {
       parkedCars: false,
       castShadow: ctx.desk && !ctx.isSmartTv,
@@ -729,7 +729,7 @@ export async function loadMapWorldRegion(
     },
     traffic: false,
     streaming: {
-      radius: ctx.isSmartTv ? 120 : ctx.desk ? 480 : ctx.isIOS ? 165 : 200,
+      radius: ctx.isSmartTv ? 120 : ctx.desk ? 480 : ctx.isIOS ? 180 : 220,
       spawnRadius: ctx.isSmartTv ? 56 : ctx.desk ? 180 : 85,
       fillerRadius: 0,
       keep: ctx.isSmartTv ? 14 : ctx.desk ? 180 : ctx.isIOS ? 40 : 60,
@@ -745,7 +745,7 @@ export async function loadMapWorldRegion(
     },
     lights: { clustered: false },
     physics: false,
-    texSize: ctx.isSmartTv ? 128 : ctx.isSoftwareGl ? 128 : !ctx.desk ? 384 : 512,
+    texSize: ctx.isSmartTv ? 128 : ctx.isSoftwareGl ? 128 : 512,
     pbrSize: ctx.isSmartTv ? 64 : ctx.isSoftwareGl ? 96 : !ctx.desk ? 256 : 256,
   });
 
