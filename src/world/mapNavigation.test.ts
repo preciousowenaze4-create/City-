@@ -12,6 +12,7 @@ import {
 } from './mapNavigation';
 import {
   buildMetropolisMapGrid,
+  CAR_WASH_FOOTPRINTS,
   GAS_STATION_FOOTPRINTS,
   getGarageMapFootprint,
 } from './mapShapes';
@@ -58,6 +59,20 @@ test('getGarageMapFootprint includes apron, shell, and 3 bay markers', () => {
   assert.equal(gf.bays.length, 3);
   assert.ok(gf.building.w > 20 && gf.building.d > 15);
   assert.ok(gf.lot.w > gf.building.w);
+});
+
+test('CAR_WASH_FOOTPRINTS includes all 6 car washes with tunnel, doors, brushes, buildings, and roads', () => {
+  assert.equal(CAR_WASH_FOOTPRINTS.length, 6);
+  for (const cw of CAR_WASH_FOOTPRINTS) {
+    assert.ok(cw.name.length > 0 && cw.shortLabel.length > 0);
+    assert.ok(cw.pad.w >= 60 && cw.pad.d >= 60);
+    assert.ok(cw.tunnel.w >= 10 && cw.tunnel.d >= 13);
+    assert.equal(cw.doors.length, 2);
+    assert.equal(cw.brushes.length, 3);
+    assert.ok(cw.sideBuildings.length >= 2);
+    assert.ok(cw.roadWidth >= 12);
+    assert.ok(Number.isFinite(cw.bayX) && Number.isFinite(cw.bayZ));
+  }
 });
 
 test('buildMetropolisMapGrid creates street grid and building silhouettes within bounds', () => {

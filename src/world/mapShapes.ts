@@ -1,3 +1,10 @@
+import {
+  CAR_WASH_BAY_HALF_LENGTH_M,
+  CAR_WASH_BAY_HALF_WIDTH_M,
+  CAR_WASH_SITES,
+  getCarWashBayWorldCenter,
+  type CarWashSiteSpec,
+} from './carWashSites';
 import { GAS_STATION_SITES, type GasStationSiteSpec } from './gasStationSites';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
 
@@ -236,3 +243,97 @@ export function buildMetropolisMapGrid(): {
 
   return { roads, roadClasses, buildings };
 }
+
+export interface CarWashMapFootprint {
+  id: CarWashSiteSpec['id'];
+  name: string;
+  shortLabel: string;
+  variant: CarWashSiteSpec['variant'];
+  x: number;
+  z: number;
+  bayX: number;
+  bayZ: number;
+  rotY: number;
+  roadStartX: number;
+  roadStartZ: number;
+  roadEndX: number;
+  roadEndZ: number;
+  roadWidth: number;
+  /** Local-space shapes centered on the wash bay (rotated by -rotY on 2D canvas). */
+  pad: MapRect;
+  sideBuildings: MapRect[];
+  tunnel: MapRect;
+  doors: MapRect[];
+  brushes: MapCircle[];
+}
+
+export function buildCarWashMapFootprints(): CarWashMapFootprint[] {
+  return CAR_WASH_SITES.map((site) => {
+    const bay = getCarWashBayWorldCenter(site);
+    const isBig = site.variant === 'big_city_zones';
+    const tunnelW = Math.max(10.0, CAR_WASH_BAY_HALF_WIDTH_M * 2 + 0.8);
+    const tunnelD = Math.max(13.6, CAR_WASH_BAY_HALF_LENGTH_M * 2 - 1.6);
+    const doorZ = tunnelD * 0.5 - 0.5;
+    const padHalfW = site.padWidth * 0.5;
+    const padHalfD = site.padDepth * 0.5;
+
+    // Real compound buildings flanking the drive-through wash tunnel on each GLB lot
+    const sideBuildings: MapRect[] = isBig
+      ? [
+          { x: -16.5, z: -2.0, w: 14.0, d: 24.0, fill: '#1e293b', stroke: '#94a3b8' },
+          { x: 16.5, z: 3.0, w: 12.5, d: 18.0, fill: '#1e293b', stroke: '#94a3b8' },
+          { x: -13.0, z: Math.min(padHalfD - 10, 20.5), w: 18.0, d: 8.5, fill: '#334155', stroke: '#94a3b8' },
+        ]
+      : [
+          { x: -15.5, z: 0, w: 12.0, d: 22.0, fill: '#1e293b', stroke: '#94a3b8' },
+          { x: 15.0, z: -3.5, w: 11.5, d: 16.5, fill: '#1e293b', stroke: '#94a3b8' },
+        ];
+
+    return {
+      id: site.id,
+      name: site.label,
+      shortLabel: site.shortLabel,
+      variant: site.variant,
+      x: site.x,
+      z: site.z,
+      bayX: bay.x,
+      bayZ: bay.z,
+      rotY: site.rotY,
+      roadStartX: site.roadStartX,
+      roadStartZ: site.roadStartZ,
+      roadEndX: site.roadEndX,
+      roadEndZ: site.roadEndZ,
+      roadWidth: site.roadWidth,
+      pad: {
+        x: 0,
+        z: 0,
+        w: Math.max(site.padWidth, padHalfW * 2),
+        d: Math.max(site.padDepth, padHalfD * 2),
+        fill: 'rgba(148, 163, 184, 0.34)',
+        stroke: 'rgba(255, 255, 255, 0.48)',
+      },
+      sideBuildings,
+      tunnel: {
+        x: 0,
+        z: 0,
+        w: tunnelW,
+        d: tunnelD,
+        fill: '#0f2d45',
+        stroke: '#38bdf8',
+      },
+      doors: [
+        { x: 0, z: -doorZ, w: 8.4, d: 1.4, fill: '#22d3ee' },
+        { x: 0, z: doorZ, w: 8.4, d: 1.4, fill: '#22d3ee' },
+      ],
+      brushes: [
+        { x: -2.6, z: -1.4, r: 1.55, fill: '#38bdf8', stroke: '#e0f2fe' },
+        { x: 2.6, z: -1.4, r: 1.55, fill: '#38bdf8', stroke: '#e0f2fe' },
+        { x: 0, z: 1.8, r: 1.75, fill: '#06b6d4', stroke: '#e0f2fe' },
+      ],
+    };
+  });
+}
+
+export const CAR_WASH_FOOTPRINTS: readonly CarWashMapFootprint[] =
+  buildCarWashMapFootprints();
+

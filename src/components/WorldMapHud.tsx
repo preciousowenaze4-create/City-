@@ -36,15 +36,22 @@ import {
   type MapFilterCategory,
   type RoadNavGraph,
 } from '../world/mapNavigation';
+import {
+  buildMetropolisMapGrid,
+  CAR_WASH_FOOTPRINTS,
+  GAS_STATION_FOOTPRINTS,
+} from '../world/mapShapes';
 import type { CameraPose, OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { OpenGeoWorldCityEntry } from '../world/openGeoWorldTiles';
 import { WORLD_VANTAGES } from '../world/spawnCatalog';
-import { WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
+import { DISTRICT_CONNECTING_ROADS, WORLD_HALF_EXTENT, type WorldZoneId } from '../world/worldLayout';
 import {
   buildVectorMapIndex,
   renderVectorMapScene,
   type WorldMapVectorIndex,
 } from '../world/worldMapRenderer';
+
+const METROPOLIS_NAV_GRID = buildMetropolisMapGrid();
 
 interface WorldMapHudProps {
   engineRef: React.RefObject<OpenWorldEngine | null>;
@@ -175,7 +182,26 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
 
     const buildIndices = () => {
       vectorIndexRef.current = buildVectorMapIndex(snap);
-      navGraphRef.current = buildRoadNavGraph(snap.roads || [], snap.roadClasses || []);
+      const navRoads: Array<ReadonlyArray<readonly [number, number]>> = [
+        ...(snap.roads || []),
+        ...DISTRICT_CONNECTING_ROADS.map((s) => s.points),
+        ...METROPOLIS_NAV_GRID.roads,
+        ...CAR_WASH_FOOTPRINTS.map((cw) => [
+          [cw.roadStartX, cw.roadStartZ] as const,
+          [cw.roadEndX, cw.roadEndZ] as const,
+          [cw.bayX, cw.bayZ] as const,
+        ]),
+      ];
+      const navClasses: string[] = [
+        ...(snap.roadClasses || []),
+        ...DISTRICT_CONNECTING_ROADS.map((s) => s.roadClass),
+        ...METROPOLIS_NAV_GRID.roadClasses,
+        ...CAR_WASH_FOOTPRINTS.map(() => 'secondary'),
+      ];
+      navGraphRef.current = buildRoadNavGraph(
+        navRoads as Array<Array<[number, number]>>,
+        navClasses,
+      );
       mapDirtyRef.current = true;
     };
 
@@ -639,10 +665,45 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               : 'Miami Beach'
             : 'Midtown NYC';
 
-    // Snap nicely onto visible landmark icon if tapped within 24px
+    // Snap directly onto any Gas Station, Car Wash, or landmark badge tapped within 30px
+    let bestScore = Infinity;
+
+    if (filtersRef.current.fuel) {
+      for (let i = 0; i < GAS_STATION_FOOTPRINTS.length; i++) {
+        const gs = GAS_STATION_FOOTPRINTS[i];
+        const lx = originX + (gs.x - v.centerX) * pxPerMeter;
+        const ly = originY + (gs.z - v.centerZ) * pxPerMeter;
+        const d = Math.hypot(clickX - lx, clickY - ly);
+        if (d <= 32) {
+          const score = d - 8;
+          if (score < bestScore) {
+            bestScore = score;
+            targetX = gs.x;
+            targetZ = gs.z;
+            targetLabel = gs.name;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < CAR_WASH_FOOTPRINTS.length; i++) {
+      const cw = CAR_WASH_FOOTPRINTS[i];
+      const lx = originX + (cw.bayX - v.centerX) * pxPerMeter;
+      const ly = originY + (cw.bayZ - v.centerZ) * pxPerMeter;
+      const d = Math.hypot(clickX - lx, clickY - ly);
+      if (d <= 32) {
+        const score = d - 8;
+        if (score < bestScore) {
+          bestScore = score;
+          targetX = cw.bayX;
+          targetZ = cw.bayZ;
+          targetLabel = cw.name;
+        }
+      }
+    }
+
     const awSnap = allWorldSnapRef.current;
     if (awSnap) {
-      let bestScore = Infinity;
       for (let i = 0; i < awSnap.landmarks.length; i++) {
         const lm = awSnap.landmarks[i];
         const filterId = landmarkGroupToFilter(lm.group);
@@ -650,7 +711,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         const lx = originX + (lm.x - v.centerX) * pxPerMeter;
         const ly = originY + (lm.z - v.centerZ) * pxPerMeter;
         const d = Math.hypot(clickX - lx, clickY - ly);
-        if (d <= 24) {
+        if (d <= 26) {
           const boost = lm.group === 'fuel' || lm.group === 'garage' ? 5 : lm.group === 'city' ? 3 : 0;
           const score = d - boost;
           if (score < bestScore) {

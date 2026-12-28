@@ -1977,7 +1977,7 @@ function GameApp() {
         initialProgress={authTransition?.initialProgress ?? 14}
       />
 
-      {/* Solid Pure-Black Loading Screen shared across City spawn, District entry, and World City travel */}
+      {/* Original yellow-framed loading screen shared across City spawn, District entry, and World City travel */}
       <ReusableLoadingOverlay
         visible={(spawnLoadingVisible || cityTravelLoading) && !errorMessage}
         label={spawnLoadingLabel}

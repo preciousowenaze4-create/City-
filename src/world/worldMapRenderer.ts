@@ -1,35 +1,40 @@
 import type { AllWorldLandmark, AllWorldMinimapSnapshot } from '../all_world/mountAllWorld';
-import { CAR_WASH_SITES } from './carWashSites';
-import { CITY_HIGHWAY_PORTALS } from './cityHighwayNetwork';
 import {
   landmarkGroupToFilter,
   type MapFilterCategory,
 } from './mapNavigation';
-import { GAS_STATION_FOOTPRINTS, getGarageMapFootprint, type MapRect } from './mapShapes';
+import {
+  buildMetropolisMapGrid,
+  CAR_WASH_FOOTPRINTS,
+  GAS_STATION_FOOTPRINTS,
+  getGarageMapFootprint,
+  type MapRect,
+} from './mapShapes';
 import type { StreamedOpenGeoWorldSector } from './openGeoWorldTiles';
 import type { OpenWorldMapData } from './openWorldState';
-import { WORLD_HALF_EXTENT, type WorldZoneId } from './worldLayout';
+import { DISTRICT_CONNECTING_ROADS, WORLD_HALF_EXTENT, type WorldZoneId } from './worldLayout';
 
-const CONNECTED_CITY_ZONES: ReadonlyArray<{
+const METROPOLIS_MAP_GRID = buildMetropolisMapGrid();
+
+const DISTRICT_LABELS: ReadonlyArray<{
   id: string;
   label: string;
   x: number;
   z: number;
-  w: number;
-  d: number;
   accent: string;
 }> = [
-  { id: 'nyc', label: 'MIDTOWN NYC', x: 0, z: 0, w: 1480, d: 1480, accent: '#38bdf8' },
-  { id: 'metropolis', label: 'METROPOLIS', x: 2060, z: 0, w: 2300, d: 2300, accent: '#0ea5e9' },
-  { id: 'ocean-drive', label: 'OCEAN DRIVE', x: -1698, z: -260, w: 860, d: 1620, accent: '#f59e0b' },
-  { id: 'portofino', label: 'PORTOFINO TOWER', x: 175, z: -1320, w: 680, d: 520, accent: '#a855f7' },
-  { id: 'miami', label: 'MIAMI BEACH', x: 180, z: -2220, w: 2480, d: 1300, accent: '#10b981' },
-  { id: 'rise-circuit', label: 'RISE CIRCUIT', x: 170, z: 1620, w: 1180, d: 980, accent: '#ef4444' },
+  { id: 'nyc', label: 'MIDTOWN NYC', x: 0, z: 0, accent: '#e2e8f0' },
+  { id: 'metropolis', label: 'METROPOLIS', x: 2060, z: 0, accent: '#7dd3fc' },
+  { id: 'ocean-drive', label: 'OCEAN DRIVE', x: -1698, z: -260, accent: '#fde68a' },
+  { id: 'portofino', label: 'PORTOFINO TOWER', x: 175, z: -1320, accent: '#e9d5ff' },
+  { id: 'miami', label: 'MIAMI BEACH', x: 180, z: -2220, accent: '#a7f3d0' },
+  { id: 'rise-circuit', label: 'RISE CIRCUIT', x: 170, z: 1620, accent: '#fecaca' },
 ];
 
 export type MapPinCategory =
   | 'city'
   | 'fuel'
+  | 'wash'
   | 'garage'
   | 'race'
   | 'hotel'
@@ -347,46 +352,10 @@ export function renderVectorMapScene(
   ctx.scale(pxPerMeter, pxPerMeter);
   ctx.translate(-viewX, -viewZ);
 
-  // 1b. Always draw the connected multi-city world network (all 6 cities + interstate highways/bridges)
-  // so every city is clearly visible and connected on the map CPM-style even when zoomed out.
-  {
-    for (let i = 0; i < CONNECTED_CITY_ZONES.length; i++) {
-      const z = CONNECTED_CITY_ZONES[i];
-      const x0 = z.x - z.w * 0.5;
-      const z0 = z.z - z.d * 0.5;
-      if (x0 + z.w < minWX || x0 > maxWX || z0 + z.d < minWZ || z0 > maxWZ) continue;
-      ctx.fillStyle = isMini ? 'rgba(51, 65, 85, 0.22)' : 'rgba(15, 23, 42, 0.30)';
-      ctx.fillRect(x0, z0, z.w, z.d);
-      ctx.strokeStyle = isMini ? 'rgba(148, 163, 184, 0.32)' : `${z.accent}aa`;
-      ctx.lineWidth = Math.max(isMini ? 2.5 * invScale : 1.6 * invScale, 8);
-      ctx.setLineDash([Math.max(18, 14 * invScale), Math.max(12, 10 * invScale)]);
-      ctx.strokeRect(x0, z0, z.w, z.d);
-      ctx.setLineDash([]);
-    }
-
-    // Connected highway / bridge lines between every city
-    ctx.lineCap = 'round';
-    for (let i = 0; i < CITY_HIGHWAY_PORTALS.length; i++) {
-      const p = CITY_HIGHWAY_PORTALS[i];
-      const pMinX = Math.min(p.signX, p.destX);
-      const pMaxX = Math.max(p.signX, p.destX);
-      const pMinZ = Math.min(p.signZ, p.destZ);
-      const pMaxZ = Math.max(p.signZ, p.destZ);
-      if (pMaxX < minWX || pMinX > maxWX || pMaxZ < minWZ || pMinZ > maxWZ) continue;
-      ctx.beginPath();
-      ctx.moveTo(p.signX, p.signZ);
-      ctx.lineTo(p.destX, p.destZ);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.lineWidth = Math.max(isMini ? 4.5 * invScale : 6.5 * invScale, 26);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = Math.max(isMini ? 2 * invScale : 2.8 * invScale, 12);
-      ctx.setLineDash([Math.max(20, 10 * invScale), Math.max(14, 8 * invScale)]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
+  const minorW = Math.max(isMini ? 2.2 * invScale : 1.7 * invScale, 9.5);
+  const minorCasingW = minorW + 1.5 * invScale;
+  const majorOuterW = Math.max(isMini ? 4.4 * invScale : 4.2 * invScale, 17);
+  const majorInnerW = Math.max(isMini ? 1.8 * invScale : 1.8 * invScale, majorOuterW * 0.44);
 
   if (index) {
     const aw = index.source;
@@ -445,11 +414,11 @@ export function renderVectorMapScene(
       ctx.fill();
     }
 
-    // 5. Crisp dark charcoal building silhouettes right beside road corners (CPM style!)
+    // 5. Crisp dark charcoal building silhouettes right beside road corners (real house/block shapes)
     if (filters.buildings && index.buildings.length > 0) {
-      ctx.fillStyle = isMini ? 'rgba(54, 60, 68, 0.90)' : 'rgba(60, 64, 70, 0.88)';
+      ctx.fillStyle = isMini ? 'rgba(54, 60, 68, 0.90)' : 'rgba(52, 58, 66, 0.90)';
       ctx.beginPath();
-      const minSizeM = isMini ? 5 : 2.2 * invScale;
+      const minSizeM = isMini ? 5 : 1.6 * invScale;
       for (let i = 0; i < index.buildings.length; i++) {
         const b = index.buildings[i];
         if (b.maxX < minWX || b.minX > maxWX || b.maxZ < minWZ || b.minZ > maxWZ) continue;
@@ -460,11 +429,91 @@ export function renderVectorMapScene(
         ctx.closePath();
       }
       ctx.fill();
+      if (!isMini && pxPerMeter >= 0.4) {
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.30)';
+        ctx.lineWidth = Math.max(0.55 * invScale, 0.4);
+        ctx.stroke();
+      }
     }
 
-    // 6. Roads — two crisp passes (white local streets + white-cased dark-core highways)
+    // 5b. Real Metropolis downtown building silhouettes whenever viewing east of Midtown NYC
+    const metroInView = 3280 >= minWX && 840 <= maxWX && 1200 >= minWZ && -1200 <= maxWZ;
+    if (filters.buildings && metroInView) {
+      ctx.fillStyle = isMini ? 'rgba(54, 60, 68, 0.80)' : 'rgba(52, 58, 66, 0.84)';
+      ctx.beginPath();
+      for (let i = 0; i < METROPOLIS_MAP_GRID.buildings.length; i++) {
+        const pts = METROPOLIS_MAP_GRID.buildings[i];
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+        ctx.closePath();
+      }
+      ctx.fill();
+      if (!isMini) {
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.28)';
+        ctx.lineWidth = Math.max(0.6 * invScale, 0.8);
+        ctx.stroke();
+      }
+    }
+
+    // 6. Roads — real connecting highways, Metropolis street grid, and active city streets
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // 6a. Real paved inter-city connecting roads & bridges (white-cased asphalt highways, no dashed lines)
+    ctx.beginPath();
+    for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
+      const seg = DISTRICT_CONNECTING_ROADS[i];
+      if (seg.roadClass !== 'secondary') continue;
+      const pts = seg.points;
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    }
+    ctx.strokeStyle = isMini ? 'rgba(241, 245, 249, 0.85)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = minorW;
+    ctx.stroke();
+
+    ctx.beginPath();
+    for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
+      const seg = DISTRICT_CONNECTING_ROADS[i];
+      if (seg.roadClass !== 'primary') continue;
+      const pts = seg.points;
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    }
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = majorOuterW;
+    ctx.stroke();
+    ctx.strokeStyle = isMini ? 'rgba(71, 85, 105, 0.86)' : 'rgba(75, 85, 99, 0.90)';
+    ctx.lineWidth = majorInnerW;
+    ctx.stroke();
+
+    // 6b. Real Metropolis downtown avenue grid
+    if (metroInView) {
+      ctx.beginPath();
+      for (let i = 0; i < METROPOLIS_MAP_GRID.roads.length; i++) {
+        if (METROPOLIS_MAP_GRID.roadClasses[i] === 'primary') continue;
+        const pts = METROPOLIS_MAP_GRID.roads[i];
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+      }
+      ctx.strokeStyle = isMini ? 'rgba(241, 245, 249, 0.86)' : 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = minorW;
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let i = 0; i < METROPOLIS_MAP_GRID.roads.length; i++) {
+        if (METROPOLIS_MAP_GRID.roadClasses[i] !== 'primary') continue;
+        const pts = METROPOLIS_MAP_GRID.roads[i];
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = majorOuterW;
+      ctx.stroke();
+      ctx.strokeStyle = isMini ? 'rgba(71, 85, 105, 0.86)' : 'rgba(75, 85, 99, 0.90)';
+      ctx.lineWidth = majorInnerW;
+      ctx.stroke();
+    }
 
     const buildRoadPath = (list: Array<BBoxItem<ReadonlyArray<[number, number]>>>) => {
       ctx.beginPath();
@@ -479,9 +528,6 @@ export function renderVectorMapScene(
       }
     };
 
-    const minorW = Math.max(isMini ? 2.2 * invScale : 1.7 * invScale, 9.5);
-    const minorCasingW = minorW + 1.5 * invScale;
-
     if (index.minorRoads.length > 0) {
       buildRoadPath(index.minorRoads);
       if (!isMini) {
@@ -494,9 +540,6 @@ export function renderVectorMapScene(
       ctx.stroke();
     }
 
-    const majorOuterW = Math.max(isMini ? 4.4 * invScale : 4.2 * invScale, 17);
-    const majorInnerW = Math.max(isMini ? 1.8 * invScale : 1.8 * invScale, majorOuterW * 0.44);
-
     if (index.majorRoads.length > 0) {
       buildRoadPath(index.majorRoads);
       ctx.strokeStyle = '#ffffff';
@@ -506,6 +549,22 @@ export function renderVectorMapScene(
       ctx.lineWidth = majorInnerW;
       ctx.stroke();
     }
+  } else {
+    // Even before OSM index finishes loading, draw real connecting highways & Metropolis silhouettes
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < DISTRICT_CONNECTING_ROADS.length; i++) {
+      const pts = DISTRICT_CONNECTING_ROADS[i].points;
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    }
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = majorOuterW;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(75, 85, 99, 0.90)';
+    ctx.lineWidth = majorInnerW;
+    ctx.stroke();
   }
 
   // 7. Exact Garage footprint (apron, building shell, 3 orange bay strips)
@@ -553,6 +612,64 @@ export function renderVectorMapScene(
     }
   }
 
+  // 8b. Exact 6 Car Wash footprints (paved connector approach road, rotated lot pad,
+  // compound side buildings, wash tunnel roof, roll-up doors, and cyan spinning brushes)
+  {
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(0.8 * invScale, 0.55);
+    for (let i = 0; i < CAR_WASH_FOOTPRINTS.length; i++) {
+      const cw = CAR_WASH_FOOTPRINTS[i];
+      const padReach = Math.max(cw.pad.w, cw.pad.d) * 0.65;
+      const cMinX = Math.min(cw.bayX - padReach, cw.roadStartX, cw.roadEndX);
+      const cMaxX = Math.max(cw.bayX + padReach, cw.roadStartX, cw.roadEndX);
+      const cMinZ = Math.min(cw.bayZ - padReach, cw.roadStartZ, cw.roadEndZ);
+      const cMaxZ = Math.max(cw.bayZ + padReach, cw.roadStartZ, cw.roadEndZ);
+      if (cMaxX < minWX || cMinX > maxWX || cMaxZ < minWZ || cMinZ > maxWZ) continue;
+
+      // Paved connector approach road linking city street into the wash bay
+      const roadLen = Math.hypot(cw.roadEndX - cw.roadStartX, cw.roadEndZ - cw.roadStartZ);
+      if (roadLen > 2) {
+        ctx.beginPath();
+        ctx.moveTo(cw.roadStartX, cw.roadStartZ);
+        ctx.lineTo(cw.roadEndX, cw.roadEndZ);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = Math.max(cw.roadWidth + 2, minorW);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(71, 85, 105, 0.90)';
+        ctx.lineWidth = Math.max(cw.roadWidth - 2, minorW * 0.58);
+        ctx.stroke();
+      }
+
+      // Rotated real Car Wash compound footprint aligned to the 3D GLB orientation (-rotY)
+      ctx.save();
+      ctx.translate(cw.bayX, cw.bayZ);
+      ctx.rotate(-cw.rotY);
+      ctx.lineWidth = Math.max(0.8 * invScale, 0.6);
+
+      drawWorldRect(ctx, cw.pad);
+      for (let b = 0; b < cw.sideBuildings.length; b++) {
+        drawWorldRect(ctx, cw.sideBuildings[b]);
+      }
+      drawWorldRect(ctx, cw.tunnel);
+      for (let d = 0; d < cw.doors.length; d++) {
+        drawWorldRect(ctx, cw.doors[d]);
+      }
+      for (let br = 0; br < cw.brushes.length; br++) {
+        const brush = cw.brushes[br];
+        ctx.beginPath();
+        ctx.arc(brush.x, brush.z, brush.r, 0, Math.PI * 2);
+        ctx.fillStyle = brush.fill;
+        ctx.fill();
+        if (brush.stroke) {
+          ctx.strokeStyle = brush.stroke;
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
+  }
+
   // 9. Active Blue GPS Route Line following roads (requested blue instead of CPM orange)
   if (routePts && routePts.length >= 2) {
     ctx.lineCap = 'round';
@@ -590,39 +707,211 @@ export function renderVectorMapScene(
     ];
   };
 
-  if (index) {
-    if (isMini) {
+  // --- Always-visible labeled Gas Station & Car Wash pins + crisp landmark badges ---
+  if (isMini) {
+    const maxR = Math.min(cx, cy) - 4.5;
+    if (index) {
       // Compact vivid radar pips clamped inside circular edge for major landmarks
-      const maxR = Math.min(cx, cy) - 4.5;
       for (let i = 0; i < index.landmarks.length; i++) {
         const entry = index.landmarks[i];
         if (!filters[entry.filter]) continue;
-        // On small minimap keep pins clean: only gas stations, garage, cities, race, and close hotels
         if (entry.priority < 55) continue;
+        const isFuel = entry.category === 'fuel';
+        if (isFuel && GAS_STATION_FOOTPRINTS.some((g) => Math.hypot(g.x - entry.lm.x, g.z - entry.lm.z) < 35)) {
+          continue;
+        }
         const [sx, sy] = worldToScreen(entry.lm.x, entry.lm.z);
         const rx = sx - cx;
         const ry = sy - cy;
         const d = Math.hypot(rx, ry);
-        const isFuel = entry.category === 'fuel';
         const isGarage = entry.category === 'garage';
-        if (d > maxR && !isFuel && !isGarage) continue;
+        if (d > maxR && !isGarage) continue;
         const px = d > maxR ? cx + (rx / d) * maxR : sx;
         const py = d > maxR ? cy + (ry / d) * maxR : sy;
-        const r = isFuel ? (d > maxR ? 3.2 : 4.2) : isGarage ? 3.5 : 2.6;
+        const r = isGarage ? 3.5 : 2.6;
         ctx.beginPath();
         ctx.arc(px, py, r, 0, Math.PI * 2);
         ctx.fillStyle = entry.lm.color || '#0ea5e9';
         ctx.fill();
-        if (isFuel || isGarage) {
+        if (isGarage) {
           ctx.lineWidth = 1;
           ctx.strokeStyle = '#ffffff';
           ctx.stroke();
         }
       }
-    } else {
-      // Fullscreen crisp CPM icon badges + collision-free labels
-      const placedIcons: Array<{ x: number; y: number; r: number }> = [];
-      const placedLabels: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+    }
+
+    // All 3 Gas Stations (rim-clamped so fuel is always easy to locate)
+    if (filters.fuel) {
+      for (let i = 0; i < GAS_STATION_FOOTPRINTS.length; i++) {
+        const gs = GAS_STATION_FOOTPRINTS[i];
+        const [sx, sy] = worldToScreen(gs.x, gs.z);
+        const rx = sx - cx;
+        const ry = sy - cy;
+        const d = Math.hypot(rx, ry);
+        const px = d > maxR ? cx + (rx / d) * maxR : sx;
+        const py = d > maxR ? cy + (ry / d) * maxR : sy;
+        ctx.beginPath();
+        ctx.arc(px, py, d > maxR ? 3.2 : 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+    }
+
+    // All 6 Car Washes on minimap
+    for (let i = 0; i < CAR_WASH_FOOTPRINTS.length; i++) {
+      const cw = CAR_WASH_FOOTPRINTS[i];
+      const [sx, sy] = worldToScreen(cw.bayX, cw.bayZ);
+      if (Math.hypot(sx - cx, sy - cy) > maxR) continue;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#06b6d4';
+      ctx.fill();
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
+  } else {
+    // Fullscreen crisp icon badges + collision-free labels
+    const placedIcons: Array<{ x: number; y: number; r: number }> = [];
+    const placedLabels: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+
+    const iconOverlaps = (x: number, y: number, r: number, pad: number): boolean => {
+      for (let i = 0; i < placedIcons.length; i++) {
+        const p = placedIcons[i];
+        if (Math.hypot(p.x - x, p.y - y) < p.r + r + pad) return true;
+      }
+      return false;
+    };
+
+    const labelOverlaps = (x0: number, y0: number, x1: number, y1: number): boolean => {
+      for (let i = 0; i < placedLabels.length; i++) {
+        const b = placedLabels[i];
+        if (x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) return true;
+      }
+      for (let i = 0; i < placedIcons.length; i++) {
+        const p = placedIcons[i];
+        if (x0 < p.x + p.r + 2 && x1 > p.x - p.r - 2 && y0 < p.y + p.r + 1 && y1 > p.y - p.r - 1) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const drawPinLabel = (
+      sx: number,
+      sy: number,
+      radius: number,
+      label: string,
+      color: string,
+      font: string,
+      force = false,
+    ): void => {
+      ctx.font = font;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      const tw = ctx.measureText(label).width;
+      const candidates = [
+        { tx: sx + radius + 6, ty: sy + 4 },
+        { tx: sx - radius - tw - 6, ty: sy + 4 },
+        { tx: sx - tw * 0.5, ty: sy + radius + 13 },
+        { tx: sx - tw * 0.5, ty: sy - radius - 6 },
+      ];
+      let chosen: { tx: number; ty: number; box: { x0: number; y0: number; x1: number; y1: number } } | null = null;
+      for (let c = 0; c < candidates.length; c++) {
+        const { tx, ty } = candidates[c];
+        const box = { x0: tx - 3, y0: ty - 11, x1: tx + tw + 3, y1: ty + 4 };
+        if (box.x0 < 10 || box.x1 > width - 10 || box.y0 < 10 || box.y1 > height - 10) continue;
+        if (!labelOverlaps(box.x0, box.y0, box.x1, box.y1)) {
+          chosen = { tx, ty, box };
+          break;
+        }
+      }
+      if (!chosen && force) {
+        const tx = Math.max(12, Math.min(width - tw - 12, sx + radius + 6));
+        const ty = Math.max(20, Math.min(height - 14, sy + 4));
+        chosen = { tx, ty, box: { x0: tx - 3, y0: ty - 11, x1: tx + tw + 3, y1: ty + 4 } };
+      }
+      if (!chosen) return;
+      placedLabels.push(chosen.box);
+
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = 'rgba(10, 15, 28, 0.94)';
+      ctx.strokeText(label, chosen.tx, chosen.ty);
+      ctx.fillStyle = color;
+      ctx.fillText(label, chosen.tx, chosen.ty);
+    };
+
+    // Priority A: Always draw ALL 3 Gas Stations with fuel badge + readable name
+    const priorityPins: Array<{
+      sx: number;
+      sy: number;
+      radius: number;
+      label: string;
+      textColor: string;
+      category: 'fuel' | 'wash';
+    }> = [];
+
+    if (filters.fuel) {
+      for (let i = 0; i < GAS_STATION_FOOTPRINTS.length; i++) {
+        const gs = GAS_STATION_FOOTPRINTS[i];
+        const [sx, sy] = worldToScreen(gs.x, gs.z);
+        if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+        const radius = zoom >= 1.1 ? 12 : 9.5;
+        const isDest = Boolean(destPin) && Math.hypot(gs.x - destPin!.x, gs.z - destPin!.z) < 12;
+        drawMapIconBadge(ctx, 'fuel', sx, sy, radius, '#0ea5e9', isDest);
+        placedIcons.push({ x: sx, y: sy, r: radius });
+        priorityPins.push({
+          sx,
+          sy,
+          radius,
+          label: gs.shortLabel,
+          textColor: '#7dd3fc',
+          category: 'fuel',
+        });
+      }
+    }
+
+    // Priority B: Always draw ALL 6 Car Washes with wash droplet badge + readable name
+    for (let i = 0; i < CAR_WASH_FOOTPRINTS.length; i++) {
+      const cw = CAR_WASH_FOOTPRINTS[i];
+      const [sx, sy] = worldToScreen(cw.bayX, cw.bayZ);
+      if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+      const radius = zoom >= 1.1 ? 11.5 : 9;
+      const isDest = Boolean(destPin) && Math.hypot(cw.bayX - destPin!.x, cw.bayZ - destPin!.z) < 14;
+      drawMapIconBadge(ctx, 'wash', sx, sy, radius, '#06b6d4', isDest);
+      placedIcons.push({ x: sx, y: sy, r: radius });
+      priorityPins.push({
+        sx,
+        sy,
+        radius,
+        label: cw.shortLabel,
+        textColor: '#67e8f9',
+        category: 'wash',
+      });
+    }
+
+    // Draw Gas Station & Car Wash labels first so they are ALWAYS readable
+    if (showLabels) {
+      for (let i = 0; i < priorityPins.length; i++) {
+        const pin = priorityPins[i];
+        drawPinLabel(
+          pin.sx,
+          pin.sy,
+          pin.radius,
+          pin.label,
+          pin.textColor,
+          '800 11.5px system-ui, -apple-system, sans-serif',
+          true,
+        );
+      }
+    }
+
+    // Priority C: Real OSM / city landmarks (skip duplicate fuel pins near GAS_STATION_FOOTPRINTS)
+    if (index) {
       const toDraw: Array<{
         entry: (typeof index.landmarks)[number];
         sx: number;
@@ -631,36 +920,18 @@ export function renderVectorMapScene(
         isKey: boolean;
       }> = [];
 
-      const iconOverlaps = (x: number, y: number, r: number, pad: number): boolean => {
-        for (let i = 0; i < placedIcons.length; i++) {
-          const p = placedIcons[i];
-          if (Math.hypot(p.x - x, p.y - y) < p.r + r + pad) return true;
-        }
-        return false;
-      };
-
-      const labelOverlaps = (x0: number, y0: number, x1: number, y1: number): boolean => {
-        for (let i = 0; i < placedLabels.length; i++) {
-          const b = placedLabels[i];
-          if (x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) return true;
-        }
-        for (let i = 0; i < placedIcons.length; i++) {
-          const p = placedIcons[i];
-          if (x0 < p.x + p.r + 2 && x1 > p.x - p.r - 2 && y0 < p.y + p.r + 1 && y1 > p.y - p.r - 1) {
-            return true;
-          }
-        }
-        return false;
-      };
-
-      // Pass 1: Place non-overlapping icons (key landmarks first)
       for (let i = 0; i < index.landmarks.length; i++) {
         const entry = index.landmarks[i];
         if (!filters[entry.filter]) continue;
+        if (
+          entry.category === 'fuel' &&
+          GAS_STATION_FOOTPRINTS.some((g) => Math.hypot(g.x - entry.lm.x, g.z - entry.lm.z) < 35)
+        ) {
+          continue;
+        }
 
         const isKey = entry.priority >= 90;
         if (!isKey) {
-          // Keep overview clean & CPM-crisp; reveal detail buildings smoothly as user zooms in
           if (entry.priority >= 60 && zoom < 1.35) continue;
           if (entry.priority >= 52 && zoom < 2.25) continue;
           if (entry.priority >= 48 && zoom < 3.0) continue;
@@ -681,13 +952,11 @@ export function renderVectorMapScene(
                   ? 7.5
                   : zoom >= 3.2 ? 8.5 : 7;
 
-        // Avoid cluttering icons over each other (key landmarks allow tight spacing only)
         if (iconOverlaps(sx, sy, radius, isKey ? 4 : zoom >= 3.2 ? 18 : 26)) continue;
         placedIcons.push({ x: sx, y: sy, r: radius });
         toDraw.push({ entry, sx, sy, radius, isKey });
       }
 
-      // Draw icons
       for (let i = 0; i < toDraw.length; i++) {
         const { entry, sx, sy, radius } = toDraw[i];
         const isDest =
@@ -703,7 +972,6 @@ export function renderVectorMapScene(
         );
       }
 
-      // Pass 2: Draw collision-free labels avoiding both other labels AND icons
       if (showLabels) {
         for (let i = 0; i < toDraw.length; i++) {
           const { entry, sx, sy, radius, isKey } = toDraw[i];
@@ -720,34 +988,7 @@ export function renderVectorMapScene(
           const font = isKey
             ? '800 11.5px system-ui, -apple-system, sans-serif'
             : '700 10px system-ui, -apple-system, sans-serif';
-          ctx.font = font;
-          const label = entry.lm.name;
-          const tw = ctx.measureText(label).width;
-
-          // Try right of icon first, then left, then below for clean non-overlapping placement
-          const candidates = [
-            { tx: sx + radius + 6, ty: sy + 4 },
-            { tx: sx - radius - tw - 6, ty: sy + 4 },
-            { tx: sx - tw * 0.5, ty: sy + radius + 13 },
-            { tx: sx - tw * 0.5, ty: sy - radius - 6 },
-          ];
-          let chosen: { tx: number; ty: number; box: { x0: number; y0: number; x1: number; y1: number } } | null = null;
-          for (let c = 0; c < candidates.length; c++) {
-            const { tx, ty } = candidates[c];
-            const box = { x0: tx - 3, y0: ty - 11, x1: tx + tw + 3, y1: ty + 4 };
-            if (box.x0 < 10 || box.x1 > width - 10 || box.y0 < 10 || box.y1 > height - 10) continue;
-            if (!labelOverlaps(box.x0, box.y0, box.x1, box.y1)) {
-              chosen = { tx, ty, box };
-              break;
-            }
-          }
-          if (!chosen) continue;
-          placedLabels.push(chosen.box);
-
-          ctx.lineWidth = 3.5;
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
-          ctx.strokeText(label, chosen.tx, chosen.ty);
-          ctx.fillStyle =
+          const color =
             entry.category === 'fuel'
               ? '#7dd3fc'
               : entry.category === 'garage'
@@ -755,71 +996,36 @@ export function renderVectorMapScene(
                 : entry.category === 'race'
                   ? '#fca5a5'
                   : '#f8fafc';
-          ctx.fillText(label, chosen.tx, chosen.ty);
+          drawPinLabel(sx, sy, radius, entry.lm.name, color, font, false);
         }
       }
     }
-  }
 
-  // 10. Blue Destination Diamond Pin (CPM IMG_6650 style, blue per user request)
-  if (destPin) {
-    const [dx, dy] = worldToScreen(destPin.x, destPin.z);
-    if (dx >= -20 && dx <= width + 20 && dy >= -20 && dy <= height + 20) {
-      drawDestinationDiamond(ctx, dx, dy, isMini ? 5.2 : 8.5);
-    }
-  }
-
-  // 10b. Connected Car Wash pins (all 6 cities) + Regional City Labels
-  if (!isMini) {
-    for (let i = 0; i < CAR_WASH_SITES.length; i++) {
-      const cw = CAR_WASH_SITES[i];
-      const [wx, wy] = worldToScreen(cw.x, cw.z);
-      if (wx < -28 || wx > width + 28 || wy < -28 || wy > height + 28) continue;
-      ctx.beginPath();
-      ctx.arc(wx, wy, zoom >= 1.1 ? 9.5 : 7, 0, Math.PI * 2);
-      ctx.fillStyle = '#06b6d4';
-      ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
-      ctx.fillStyle = '#04121d';
-      ctx.font = `900 ${zoom >= 1.1 ? 8 : 6.5}px sans-serif`;
+    // Subtle district names (NO dashed rectangles around them)
+    if (showLabels && zoom <= 2.4) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('W', wx, wy + 0.4);
-    }
-
-    // Regional city labels clearly visible whenever zoomed out or viewing nearby cities
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const cityFontSize = zoom < 0.55 ? 12 : zoom < 1.2 ? 13 : 11;
-    ctx.font = `900 ${cityFontSize}px sans-serif`;
-    for (let i = 0; i < CONNECTED_CITY_ZONES.length; i++) {
-      const z = CONNECTED_CITY_ZONES[i];
-      const [lx, ly] = worldToScreen(z.x, z.z);
-      if (lx < -80 || lx > width + 80 || ly < -40 || ly > height + 40) continue;
-      // Show compact label pill so connected city names read cleanly over roads & buildings
-      if (zoom <= 1.9 || Math.hypot(lx - width * 0.5, ly - height * 0.5) > 120) {
+      const cityFontSize = zoom < 0.55 ? 11.5 : 12.5;
+      ctx.font = `900 ${cityFontSize}px system-ui, -apple-system, sans-serif`;
+      for (let i = 0; i < DISTRICT_LABELS.length; i++) {
+        const z = DISTRICT_LABELS[i];
+        const [lx, ly] = worldToScreen(z.x, z.z);
+        if (lx < -80 || lx > width + 80 || ly < -40 || ly > height + 40) continue;
+        if (zoom > 1.35 && Math.hypot(lx - width * 0.5, ly - height * 0.5) < 150) continue;
         ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+        ctx.strokeStyle = 'rgba(6, 10, 18, 0.90)';
         ctx.strokeText(z.label, lx, ly);
         ctx.fillStyle = z.accent;
         ctx.fillText(z.label, lx, ly);
       }
     }
-  } else {
-    // Subtle connected-city direction markers on the radar edge
-    for (let i = 0; i < CAR_WASH_SITES.length; i++) {
-      const cw = CAR_WASH_SITES[i];
-      const [sx, sy] = worldToScreen(cw.x, cw.z);
-      if (Math.hypot(sx - cx, sy - cy) > Math.min(cx, cy) - 5) continue;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#22d3ee';
-      ctx.fill();
-      ctx.lineWidth = 0.8;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
+  }
+
+  // 10. Blue Destination Diamond Pin
+  if (destPin) {
+    const [dx, dy] = worldToScreen(destPin.x, destPin.z);
+    if (dx >= -20 && dx <= width + 20 && dy >= -20 && dy <= height + 20) {
+      drawDestinationDiamond(ctx, dx, dy, isMini ? 5.2 : 8.5);
     }
   }
 
@@ -908,6 +1114,19 @@ export function drawMapIconBadge(
     ctx.moveTo(s * 0.3, -s * 0.3);
     ctx.lineTo(s * 0.68, -s * 0.08);
     ctx.lineTo(s * 0.68, s * 0.52);
+    ctx.stroke();
+  } else if (category === 'wash') {
+    // Crisp water droplet glyph for Car Wash bays
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.78);
+    ctx.bezierCurveTo(s * 0.62, -s * 0.05, s * 0.68, s * 0.72, 0, s * 0.72);
+    ctx.bezierCurveTo(-s * 0.68, s * 0.72, -s * 0.62, -s * 0.05, 0, -s * 0.78);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.0, radius * 0.12);
+    ctx.beginPath();
+    ctx.arc(-s * 0.18, s * 0.18, s * 0.16, Math.PI * 0.5, Math.PI * 1.15);
     ctx.stroke();
   } else if (category === 'garage') {
     // Archway garage glyph
