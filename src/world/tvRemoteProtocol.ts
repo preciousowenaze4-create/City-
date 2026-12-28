@@ -48,6 +48,12 @@ export interface TvOwnedCarSummary {
   vehicle: VehicleExchangePayload;
 }
 
+export interface TvCatalogCarSummary extends TvOwnedCarSummary {
+  priceNaira: number;
+  priceCoins: number;
+  owned: boolean;
+}
+
 export interface TvProfileSyncPayload {
   displayName: string;
   avatarId: string;
@@ -56,6 +62,7 @@ export interface TvProfileSyncPayload {
   authProvider: AuthProviderKind | null;
   selectedCarId: string;
   ownedCars: TvOwnedCarSummary[];
+  catalogCars?: TvCatalogCarSummary[];
   cash: number;
   coins: number;
 }
@@ -87,6 +94,14 @@ export type TvControllerAction =
   | { type: 'tv_view_3d'; ts: number }
   | { type: 'tv_start_drive'; ts: number }
   | { type: 'tv_return_console_home'; ts: number }
+  | { type: 'trigger_car_wash'; ts: number }
+  | { type: 'buy_car'; carId: string; ts: number }
+  | { type: 'remove_friend'; friendId: string; ts: number }
+  | { type: 'toggle_enter_exit_car'; ts: number }
+  | { type: 'toggle_hood'; ts: number }
+  | { type: 'toggle_boot'; ts: number }
+  | { type: 'on_foot_move'; x: number; y: number; run: boolean; ts: number }
+  | { type: 'on_foot_orbit'; dx: number; dy: number; ts: number }
   | { type: 'ping'; clientSentMs: number }
   | { type: 'pong'; clientSentMs: number; serverRxMs: number }
   | { type: 'disconnect'; reason?: string };
@@ -114,6 +129,16 @@ export interface TvTelemetryPacket {
   tvMenuTab?: TvConsoleTab;
   tvMenuPrompt?: 'friend_id';
   tvNotice?: string;
+  dirtLevel?: number;
+  nearCarWash?: boolean;
+  isWashing?: boolean;
+  carWashProgress?: number;
+  onFoot?: boolean;
+  nearDriverDoor?: boolean;
+  playerMode?: string;
+  doorsOpen?: boolean;
+  hoodOpen?: boolean;
+  bootOpen?: boolean;
 }
 
 export interface TvSignalPayload {
@@ -162,6 +187,45 @@ export function hasSmartTvBrowserGlobal(win: unknown = typeof window !== 'undefi
   );
 }
 
+export const TV_DEVICE_PREF_KEY = 'cpm_is_tv_device_v1';
+
+export function getRememberedTvDevice(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(TV_DEVICE_PREF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setRememberedTvDevice(isTv: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (isTv) localStorage.setItem(TV_DEVICE_PREF_KEY, '1');
+    else localStorage.removeItem(TV_DEVICE_PREF_KEY);
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export type AppPlatformClass = 'tv' | 'ios' | 'android' | 'desktop';
+
+export function detectPlatformClass(
+  ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  search: string = typeof window !== 'undefined' ? window.location.search : '',
+): AppPlatformClass {
+  if (isSmartTvEnvironment(ua, search)) return 'tv';
+  if (
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (typeof navigator !== 'undefined' &&
+      navigator.platform === 'MacIntel' &&
+      navigator.maxTouchPoints > 1)
+  ) {
+    return 'ios';
+  }
+  if (/Android/i.test(ua)) return 'android';
+  return 'desktop';
+}
+
 export function isSmartTvEnvironment(
   ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
   search: string = typeof window !== 'undefined' ? window.location.search : '',
@@ -172,13 +236,17 @@ export function isSmartTvEnvironment(
       if (params.get('tv') === '1' || params.get('tvlow') === '1') {
         return true;
       }
+      if (params.get('notv') === '1') {
+        return false;
+      }
     } catch {
       // Ignore malformed query strings
     }
   }
+  if (getRememberedTvDevice()) return true;
   if (isSmartTvUserAgent(ua)) return true;
   if (hasSmartTvBrowserGlobal()) return true;
-  // Remote-only / no-pointer non-desktop TV browsers (e.g. generic Linux TV Chromium with no mouse/touch)
+  // Remote-only / no-pointer non-desktop TV browsers (e.g. generic Linux TV Chromium / LG webOS spoofing desktop UA)
   if (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
@@ -186,10 +254,12 @@ export function isSmartTvEnvironment(
     !(/Android/i.test(ua) && /Mobile/i.test(ua))
   ) {
     const hasNoPointer = window.matchMedia('(pointer: none)').matches;
+    const hasNoHover = window.matchMedia('(hover: none)').matches;
+    const noTouch = typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) === 0;
     const isLandscapeTvViewport =
       (window.screen?.width || window.innerWidth || 0) >= 960 &&
       (window.screen?.height || window.innerHeight || 0) >= 540;
-    if (hasNoPointer && isLandscapeTvViewport) {
+    if ((hasNoPointer || (hasNoHover && noTouch)) && isLandscapeTvViewport) {
       return true;
     }
   }
@@ -386,6 +456,10 @@ export function sanitizeTvTelemetryPacket(raw: unknown): TvTelemetryPacket | nul
     inGarage: Boolean(o.inGarage),
     boostReserve: clampNumber(o.boostReserve, 0, 1, 1),
     fuelLevel: Math.round(clampNumber(o.fuelLevel, 0, 100, 78)),
+    dirtLevel: Math.round(clampNumber(o.dirtLevel, 0, 100, 0)),
+    nearCarWash: Boolean(o.nearCarWash),
+    isWashing: Boolean(o.isWashing),
+    carWashProgress: clampNumber(o.carWashProgress, 0, 1, 0),
     isFlipped: Boolean(o.isFlipped),
     driveCameraIdx: Math.round(clampNumber(o.driveCameraIdx, 0, 2, 0)),
     inOnlineRoom: Boolean(o.inOnlineRoom),
@@ -418,6 +492,15 @@ export function sanitizeTvTelemetryPacket(raw: unknown): TvTelemetryPacket | nul
       typeof o.tvNotice === 'string' && o.tvNotice.trim()
         ? o.tvNotice.trim().slice(0, 120)
         : undefined,
+    onFoot: Boolean(o.onFoot),
+    nearDriverDoor: Boolean(o.nearDriverDoor),
+    playerMode:
+      typeof o.playerMode === 'string' && o.playerMode.trim()
+        ? o.playerMode.trim().slice(0, 24)
+        : undefined,
+    doorsOpen: Boolean(o.doorsOpen),
+    hoodOpen: Boolean(o.hoodOpen),
+    bootOpen: Boolean(o.bootOpen),
   };
 }
 
@@ -445,7 +528,7 @@ export function sanitizeTvProfileSyncPayload(raw: unknown): TvProfileSyncPayload
 
   const ownedCars: TvOwnedCarSummary[] = [];
   if (Array.isArray(o.ownedCars)) {
-    for (const item of o.ownedCars.slice(0, 16)) {
+    for (const item of o.ownedCars.slice(0, 32)) {
       if (!item || typeof item !== 'object') continue;
       const rec = item as Record<string, unknown>;
       const safeVeh = sanitizeVehicleExchangePayload(rec.vehicle);
@@ -457,6 +540,34 @@ export function sanitizeTvProfileSyncPayload(raw: unknown): TvProfileSyncPayload
         horsepower: safeVeh.horsepower,
         drivetrain: safeVeh.drivetrain,
         paintHex: safeVeh.paintHex,
+        vehicle: safeVeh,
+      });
+    }
+  }
+
+  const catalogCars: TvCatalogCarSummary[] = [];
+  if (Array.isArray(o.catalogCars)) {
+    for (const item of o.catalogCars.slice(0, 48)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const safeVeh = sanitizeVehicleExchangePayload(rec.vehicle);
+      if (!safeVeh) continue;
+      catalogCars.push({
+        carId: safeVeh.carId,
+        name: safeVeh.name,
+        brand: safeVeh.brand,
+        horsepower: safeVeh.horsepower,
+        drivetrain: safeVeh.drivetrain,
+        paintHex: safeVeh.paintHex,
+        priceNaira:
+          typeof rec.priceNaira === 'number' && Number.isFinite(rec.priceNaira)
+            ? Math.max(0, Math.round(rec.priceNaira))
+            : 0,
+        priceCoins:
+          typeof rec.priceCoins === 'number' && Number.isFinite(rec.priceCoins)
+            ? Math.max(0, Math.round(rec.priceCoins))
+            : 0,
+        owned: Boolean(rec.owned),
         vehicle: safeVeh,
       });
     }
@@ -475,6 +586,7 @@ export function sanitizeTvProfileSyncPayload(raw: unknown): TvProfileSyncPayload
     authProvider,
     selectedCarId,
     ownedCars,
+    catalogCars: catalogCars.length > 0 ? catalogCars : undefined,
     cash: typeof o.cash === 'number' && Number.isFinite(o.cash) ? Math.max(0, Math.round(o.cash)) : 0,
     coins: typeof o.coins === 'number' && Number.isFinite(o.coins) ? Math.max(0, Math.round(o.coins)) : 0,
   };

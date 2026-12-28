@@ -21,6 +21,10 @@ import {
   createGasStationManager,
   type GasStationFrameResult,
 } from '../world/gasStationManager';
+import {
+  createCarWashManager,
+  type CarWashFrameState,
+} from '../world/carWashManager';
 import { classifyBuildingPinCategory } from '../world/mapNavigation';
 import { carAudioEngine } from '../world/carAudioEngine';
 import {
@@ -117,6 +121,16 @@ export interface AllWorldHandle {
       outNormal: THREE.Vector3,
     ) => boolean,
   ) => GasStationFrameResult;
+  updateCarWashes?: (
+    dt: number,
+    elapsed: number,
+    carX: number,
+    carZ: number,
+    carSpeedKmh: number,
+    dirtLevelPct: number,
+    muted?: boolean,
+  ) => CarWashFrameState;
+  startCarWash?: (carX: number, carZ: number) => boolean;
   getMinimapSnapshot: () => AllWorldMinimapSnapshot;
   setVisible: (visible: boolean) => void;
   dispose: () => void;
@@ -1814,6 +1828,20 @@ export async function mountAllWorld(options: {
     maxAnisotropy,
   });
 
+  const carWashes = createCarWashManager({
+    parent: worldContainer,
+    isMobile,
+    isIOS,
+    isSoftwareGl,
+    isSmartTv,
+    maxAnisotropy,
+    sampleGroundY: (gx, gz) => {
+      const h = world.getGroundHeight(gx, gz, undefined, 2.0);
+      return Number.isFinite(h) ? h : 0;
+    },
+  });
+  let carWashUpdatedThisFrame = false;
+
   // Warm tick at the actual spawn point so nearby buildings/roads stream immediately
   const warmOrigin = initialSpawn ?? spawnPoint;
   world.update(0.016, new THREE.Vector3(warmOrigin.x, 12, warmOrigin.z));
@@ -1851,6 +1879,10 @@ export async function mountAllWorld(options: {
   }> = [];
 
   const groundAt = (x: number, z: number, hintY?: number): number | null => {
+    const washGround = carWashes.groundAt(x, z);
+    if (washGround !== null) {
+      return washGround;
+    }
     if (!isInsideAllWorldFootprint(x, z)) return null;
     const gasGround = gasStations.groundAt(x, z);
     if (gasGround !== null) {
@@ -1866,6 +1898,9 @@ export async function mountAllWorld(options: {
   };
 
   const surfaceAt = (x: number, z: number, hintY?: number): AllWorldSurfaceTag | null => {
+    if (carWashes.groundAt(x, z) !== null) {
+      return 'road';
+    }
     if (!isInsideAllWorldFootprint(x, z)) return null;
     if (gasStations.groundAt(x, z) !== null || isOnCausewayBridgeCorridor(x, z)) {
       return 'road';
@@ -2374,6 +2409,19 @@ export async function mountAllWorld(options: {
         resolveFuelPortToward,
       );
     },
+    updateCarWashes: (
+      dt: number,
+      elapsed: number,
+      carX: number,
+      carZ: number,
+      carSpeedKmh: number,
+      dirtLevelPct: number,
+      muted = false,
+    ): CarWashFrameState => {
+      carWashUpdatedThisFrame = true;
+      return carWashes.update(dt, elapsed, carX, carZ, carSpeedKmh, dirtLevelPct, muted);
+    },
+    startCarWash: (carX: number, carZ: number): boolean => carWashes.startWash(carX, carZ),
     update: (dt: number, elapsed: number, cam: THREE.Camera | null) => {
       const camPos = cam ? cam.position : null;
       if (camPos) {
@@ -2386,6 +2434,10 @@ export async function mountAllWorld(options: {
         gasStations.update(dt, lastCamX, lastCamZ, lastCamX, lastCamZ, 0, null, null, false);
       }
       gasUpdatedThisFrame = false;
+      if (!carWashUpdatedThisFrame) {
+        carWashes.update(dt, elapsed, lastCamX, lastCamZ, 0, 0, true);
+      }
+      carWashUpdatedThisFrame = false;
       if (fallingProps.length > 0) {
         stepFallingProps(dt);
       }
@@ -2417,6 +2469,7 @@ export async function mountAllWorld(options: {
     }),
     dispose: () => {
       gasStations.dispose();
+      carWashes.dispose();
       cityRoadProps.dispose();
       for (const d of bridgeDisposables) d.dispose();
       const disposedTex = new Set<THREE.Texture>();

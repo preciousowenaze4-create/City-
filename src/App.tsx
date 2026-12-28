@@ -34,7 +34,9 @@ import {
   type GameSettings,
 } from './world/gameSettings';
 import {
+  acquireGarageVehicle,
   buildVehicleExchangePayload,
+  getCatalogVehicles,
   getOwnedVehicles,
   getSelectedVehicleSpec,
   receiveExchangedVehicle,
@@ -70,7 +72,9 @@ import {
   isSmartTvEnvironment,
   parseTvUrlIntent,
   sanitizeTvProfileSyncPayload,
+  setRememberedTvDevice,
   type DeviceSessionRole,
+  type TvCatalogCarSummary,
   type TvConsoleTab,
   type TvMenuNavCommand,
   type TvOwnedCarSummary,
@@ -223,8 +227,14 @@ function GameApp() {
   useEffect(() => {
     // Only non-TV standalone devices auto-boot the 3D engine immediately.
     // Smart TV hosts keep WebGL completely off (0 MB VRAM) during pairing & console menus.
-    if (deviceRole !== 'tv_host') {
+    // Paired phone controllers also shut down their own 3D engine and mute local sound
+    // so 100% of graphics and audio run strictly on the TV.
+    if (deviceRole === 'standalone') {
       setTvEngineReadyToBoot(true);
+    } else if (deviceRole === 'phone_controller') {
+      setTvEngineReadyToBoot(false);
+      carAudioEngine.setMuted(true);
+      vehicleHornAudio.setActive(false);
     }
   }, [deviceRole]);
 
@@ -277,6 +287,7 @@ function GameApp() {
         onStatsChange: setStats,
         onContextLost: setContextLost,
         onError: setErrorMessage,
+        forceSmartTv: deviceRole === 'tv_host',
       });
       const autostartParam =
         typeof window !== 'undefined' &&
@@ -1096,6 +1107,8 @@ function GameApp() {
       }
 
       const ownedCars = pendingTvProfileRef.current?.ownedCars ?? [];
+      const catalogCars = pendingTvProfileRef.current?.catalogCars ?? [];
+      const displayCars = catalogCars.length > 0 ? catalogCars : ownedCars;
       const friends = onlineMultiplayer
         .getFriendStatuses()
         .sort((a, b) => (a.online !== b.online ? (a.online ? -1 : 1) : b.addedAt - a.addedAt));
@@ -1104,7 +1117,7 @@ function GameApp() {
         tab === 'home'
           ? 4
           : tab === 'cars'
-            ? Math.max(1, ownedCars.length)
+            ? Math.max(1, displayCars.length)
             : tab === 'world'
               ? ONLINE_SERVERS.length + SPAWN_LOCATIONS.length
               : tab === 'friends'
@@ -1158,8 +1171,32 @@ function GameApp() {
           }
           return;
         }
-        if (tab === 'cars' && ownedCars[idx]) {
-          selectTvConsoleCar(ownedCars[idx]);
+        if (tab === 'cars' && displayCars[idx]) {
+          const picked = displayCars[idx];
+          if ('owned' in picked && !picked.owned) {
+            acquireGarageVehicle(picked.carId);
+            const updatedProfile = pendingTvProfileRef.current;
+            if (updatedProfile) {
+              const nextOwned = updatedProfile.ownedCars.some((c) => c.carId === picked.carId)
+                ? updatedProfile.ownedCars
+                : [...updatedProfile.ownedCars, picked];
+              const nextCatalog = updatedProfile.catalogCars?.map((c) =>
+                c.carId === picked.carId ? { ...c, owned: true } : c,
+              );
+              const nextP: TvProfileSyncPayload = {
+                ...updatedProfile,
+                selectedCarId: picked.carId,
+                ownedCars: nextOwned,
+                catalogCars: nextCatalog,
+              };
+              pendingTvProfileRef.current = nextP;
+              setSyncedTvProfile(nextP);
+            }
+            selectTvConsoleCar(picked);
+            flashTvNoticeRef.current(`Bought ${picked.name} (₦0 Free)!`);
+          } else {
+            selectTvConsoleCar(picked);
+          }
           return;
         }
         if (tab === 'world') {
@@ -1427,6 +1464,45 @@ function GameApp() {
           eng?.repairPlayerVehicle();
         } else if (act.type === 'unflip_vehicle') {
           eng?.unflipVehicle();
+        } else if (act.type === 'trigger_car_wash') {
+          eng?.triggerCarWash();
+        } else if (act.type === 'toggle_enter_exit_car') {
+          eng?.enterOrExitVehicle();
+        } else if (act.type === 'toggle_hood') {
+          eng?.toggleHood();
+        } else if (act.type === 'toggle_boot') {
+          eng?.toggleBoot();
+        } else if (act.type === 'on_foot_move') {
+          eng?.setOnFootMove(act.x, act.y, act.run);
+        } else if (act.type === 'on_foot_orbit') {
+          eng?.orbitOnFootCamera(act.dx, act.dy);
+        } else if (act.type === 'remove_friend') {
+          onlineMultiplayer.removeFriendById(act.friendId);
+          flashTvNoticeRef.current(`Removed ${act.friendId}`);
+        } else if (act.type === 'buy_car') {
+          const ok = acquireGarageVehicle(act.carId);
+          if (ok) {
+            const prof = pendingTvProfileRef.current;
+            const foundCat = prof?.catalogCars?.find((c) => c.carId === act.carId);
+            if (prof && foundCat) {
+              const nextOwned = prof.ownedCars.some((c) => c.carId === foundCat.carId)
+                ? prof.ownedCars
+                : [...prof.ownedCars, foundCat];
+              const nextCatalog = prof.catalogCars?.map((c) =>
+                c.carId === foundCat.carId ? { ...c, owned: true } : c,
+              );
+              const nextP: TvProfileSyncPayload = {
+                ...prof,
+                selectedCarId: foundCat.carId,
+                ownedCars: nextOwned,
+                catalogCars: nextCatalog,
+              };
+              pendingTvProfileRef.current = nextP;
+              setSyncedTvProfile(nextP);
+              selectTvConsoleCar(foundCat);
+              flashTvNoticeRef.current(`Bought ${foundCat.name} (₦0 Free)!`);
+            }
+          }
         } else if (act.type === 'menu_nav') {
           handleTvMenuNavRef.current(act.cmd);
         } else if (act.type === 'menu_set_tab') {
@@ -1503,6 +1579,10 @@ function GameApp() {
         inGarage: inGarageLobbyRef.current,
         boostReserve: nextReserve,
         fuelLevel: tel?.fuelLevel ?? snapStats.fuelLevel,
+        dirtLevel: snapStats.dirtLevel ?? 0,
+        nearCarWash: Boolean(snapStats.nearCarWash),
+        isWashing: Boolean(snapStats.isWashing),
+        carWashProgress: snapStats.carWashProgress ?? 0,
         isFlipped: Boolean(snapStats.isFlipped),
         driveCameraIdx: eng?.getDriveCameraIdx() ?? 0,
         inOnlineRoom: Boolean(onlineSnap.activeRoom),
@@ -1515,6 +1595,12 @@ function GameApp() {
         tvMenuTab: tvMenuTabRef.current,
         tvMenuPrompt: tvMenuPromptRef.current,
         tvNotice: tvNoticeRef.current,
+        onFoot: Boolean(tel?.onFoot),
+        nearDriverDoor: Boolean(tel?.nearDriverDoor),
+        playerMode: tel?.playerMode,
+        doorsOpen: Boolean(tel?.doorsOpen),
+        hoodOpen: Boolean(tel?.hoodOpen),
+        bootOpen: Boolean(tel?.bootOpen),
       });
     }, 85);
     return () => window.clearInterval(id);
@@ -1525,10 +1611,30 @@ function GameApp() {
     return tvRemoteSession.connectPhone(code, {
       onConnected: () => {
         setDeviceRole('phone_controller');
+        setTvEngineReadyToBoot(false);
+        carAudioEngine.setMuted(true);
+        vehicleHornAudio.setActive(false);
         const driver = getDriverProfile();
         const auth = getAuthSessionState();
         const owned = getOwnedVehicles();
+        const ownedIdSet = new Set(owned.map((c) => c.id));
+        const catalog = getCatalogVehicles();
         const activeSpec = getSelectedVehicleSpec();
+        const catalogCars: TvCatalogCarSummary[] = catalog.map((car) => {
+          const v = buildVehicleExchangePayload(car);
+          return {
+            carId: v.carId,
+            name: v.name,
+            brand: v.brand,
+            horsepower: v.horsepower,
+            drivetrain: v.drivetrain,
+            paintHex: v.paintHex,
+            priceNaira: 0,
+            priceCoins: 0,
+            owned: ownedIdSet.has(car.id),
+            vehicle: v,
+          };
+        });
         const profilePayload: TvProfileSyncPayload = {
           displayName: driver.displayName,
           avatarId: driver.avatarId,
@@ -1548,6 +1654,7 @@ function GameApp() {
               vehicle: v,
             };
           }),
+          catalogCars,
           cash: 0,
           coins: 0,
         };
@@ -1564,7 +1671,9 @@ function GameApp() {
         });
       },
       onDisconnected: () => {
+        carAudioEngine.setMuted(false);
         setDeviceRole('standalone');
+        setTvEngineReadyToBoot(true);
         setPhoneTelemetry(null);
         setSyncedTvProfile(null);
       },
@@ -1582,12 +1691,15 @@ function GameApp() {
 
   const handleDisconnectPhoneController = useCallback(() => {
     tvRemoteSession.disconnect(true);
+    carAudioEngine.setMuted(false);
     setDeviceRole('standalone');
+    setTvEngineReadyToBoot(true);
     setPhoneTelemetry(null);
     setSyncedTvProfile(null);
   }, []);
 
   const handleEnterTvHostMode = useCallback(() => {
+    setRememberedTvDevice(true);
     tvRemoteSession.disconnect(false);
     pendingTvProfileRef.current = null;
     pendingTvBootActionRef.current = null;
@@ -1607,6 +1719,7 @@ function GameApp() {
   }, []);
 
   const handleExitTvHostMode = useCallback(() => {
+    setRememberedTvDevice(false);
     vehicleHornAudio.setActive(false);
     carAudioEngine.setMuted(false);
     setTvAudioMuted(false);
@@ -1704,6 +1817,28 @@ function GameApp() {
                 setTvFocusIndex(0);
               }}
               onSelectCar={selectTvConsoleCar}
+              onBuyCar={(car) => {
+                acquireGarageVehicle(car.carId);
+                setSyncedTvProfile((prev) => {
+                  if (!prev) return prev;
+                  const nextOwned = prev.ownedCars.some((c) => c.carId === car.carId)
+                    ? prev.ownedCars
+                    : [...prev.ownedCars, car];
+                  const nextCatalog = prev.catalogCars?.map((c) =>
+                    c.carId === car.carId ? { ...c, owned: true } : c,
+                  );
+                  const nextP: TvProfileSyncPayload = {
+                    ...prev,
+                    selectedCarId: car.carId,
+                    ownedCars: nextOwned,
+                    catalogCars: nextCatalog,
+                  };
+                  pendingTvProfileRef.current = nextP;
+                  return nextP;
+                });
+                selectTvConsoleCar(car);
+                flashTvNotice(`Bought ${car.name} (₦0 Free)!`);
+              }}
               onSelectCountry={(code) => {
                 setTvSelectedCountry(code);
                 onlineMultiplayer.setCountry(code);

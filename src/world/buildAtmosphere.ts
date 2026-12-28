@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { computeSolarState } from './cityLayoutMath';
-import { computeAtmosphereFogDensity } from './renderClarity';
+import {
+  computeAtmosphereFogDensity,
+  getDeviceDrawDistanceProfile,
+} from './renderClarity';
+import { isUltraLowMemoryTvMode } from './tvGraphicsProfile';
 
 const FOREST_VALLEY_CENTER = { x: -940, z: 740 };
 
@@ -206,8 +210,24 @@ export function buildAtmosphere(
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
+  const isTvAtmo = isUltraLowMemoryTvMode();
+  const isIOSAtmo =
+    typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const isAndroidAtmo = !isIOSAtmo && typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  const drawProfile = getDeviceDrawDistanceProfile({
+    isSmartTv: isTvAtmo,
+    isIOS: isIOSAtmo,
+    isAndroid: isAndroidAtmo,
+  });
+
+  if (isTvAtmo) {
+    sunLight.castShadow = false;
+  }
+
   scene.background = _cDayHorizon.clone();
-  scene.fog = new THREE.FogExp2(0x90caf9, 0);
+  scene.fog = new THREE.Fog(0x90caf9, drawProfile.fogNear, drawProfile.fogFar);
 
   let vfxEnabled = true;
   let aoEnabled = false;
@@ -229,7 +249,7 @@ export function buildAtmosphere(
     aoEnabled = opts.ambientOcclusion;
     currentRenderDist = Math.max(100, Math.min(2000, opts.renderDistance));
 
-    const shadowsOn = opts.shadows !== 'off';
+    const shadowsOn = !isTvAtmo && opts.shadows !== 'off';
     sunLight.castShadow = shadowsOn;
 
     if (opts.shadows !== lastAppliedShadowLevel) {
@@ -406,7 +426,12 @@ export function buildAtmosphere(
     }
 
     (scene.background as THREE.Color).copy(_horizonColor);
-    if (scene.fog instanceof THREE.FogExp2) {
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.color.copy(_horizonColor);
+      const stormScale = storm > 0.05 ? 0.72 : 1.0;
+      scene.fog.near = drawProfile.fogNear * stormScale;
+      scene.fog.far = drawProfile.fogFar * stormScale;
+    } else if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_horizonColor);
       scene.fog.density = computeAtmosphereFogDensity({
         storm,

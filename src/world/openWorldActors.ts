@@ -43,12 +43,15 @@ import {
 import { resolveGarageCarCollision } from './garageDriverBrain';
 import { onlineMultiplayer } from './onlineMultiplayer';
 import {
+  computeDirtGainPerSec,
   computeFuelDrainPerSec,
   FUEL_FILL_RATE_PCT_PER_SEC,
   FUEL_PRICE_PER_LITER,
   FUEL_TANK_LITERS,
-  readStoredFuelLevel,
-  writeStoredFuelLevel,
+  readCarDirtLevel,
+  readCarFuelLevel,
+  writeCarDirtLevel,
+  writeCarFuelLevel,
 } from './gasStationSites';
 
 export type PlayerMode =
@@ -142,6 +145,9 @@ export interface PlayerActorStatus {
   fuelLitersSession: number;
   fuelCostSession: number;
   fuelNotice: string | null;
+  dirtLevel: number;
+  isWashing: boolean;
+  carWashLocked: boolean;
 }
 
 export interface TrafficDotInfo {
@@ -201,6 +207,7 @@ export interface OpenWorldActorsHandle {
   setFuelCapOpen: (open: boolean) => void;
   setRefuelingActive: (active: boolean) => void;
   buyEmergencyFuel: () => number;
+  setCarWashLocked: (locked: boolean, progress01?: number, cleanComplete?: boolean) => void;
   summonCarNearPlayer: () => void;
   teleportPlayer: (x: number, z: number, yaw?: number, preserveSpeedMs?: number) => void;
   resetDriveCamera: (camera: THREE.PerspectiveCamera) => void;
@@ -457,7 +464,7 @@ export async function createOpenWorldActors(options: {
     camLagDistVel: 0,
     camLatLag: 0,
     lastCameraTouchAt: -10,
-    fuelLevel: readStoredFuelLevel(),
+    fuelLevel: readCarFuelLevel(activeSpec.id),
     isRefueling: false,
     fuelCapHoldTimer: 0,
     fuelLitersSession: 0,
@@ -465,6 +472,11 @@ export async function createOpenWorldActors(options: {
     fuelNotice: null as string | null,
     fuelNoticeTimer: 0,
     lastFuelPersistAt: -10,
+    dirtLevel: readCarDirtLevel(activeSpec.id),
+    lastDirtPersistAt: -10,
+    lastAppliedDirtVis: -1,
+    isWashing: false,
+    carWashLocked: false,
   };
   let onWorldImpact: ((hitX: number, hitZ: number, impX: number, impZ: number) => void) | null = null;
 
@@ -751,8 +763,19 @@ export async function createOpenWorldActors(options: {
   };
 
   const mountVehicleSpec = async (spec: GarageVehicleSpec) => {
+    // Save outgoing car's own fuel & dirt before loading the newly selected car
+    if (activeSpec.id && activeSpec.id !== spec.id) {
+      writeCarFuelLevel(activeSpec.id, carState.fuelLevel);
+      writeCarDirtLevel(activeSpec.id, carState.dirtLevel);
+    }
     const seq = ++vehicleLoadSeq;
     activeSpec = spec;
+    carState.fuelLevel = readCarFuelLevel(spec.id);
+    carState.dirtLevel = readCarDirtLevel(spec.id);
+    carState.lastAppliedDirtVis = -1;
+    carState.isWashing = false;
+    carState.carWashLocked = false;
+    carState.isRefueling = false;
     cachedEffSpecs = getEffectiveVehicleSpecs(spec);
     syncActiveVehicleAudio(spec, cachedEffSpecs);
     // On mobile/iOS, free the previous car & its GLTF before loading a new one so 2 cars never coexist
@@ -790,6 +813,8 @@ export async function createOpenWorldActors(options: {
       activeVehicle = instance;
       activeVehicle.root.visible = currentMode !== 'garage';
       activeVehicle.setDamageVisual(0);
+      activeVehicle.setDirtLevel?.(carState.dirtLevel / 100);
+      carState.lastAppliedDirtVis = Math.round(carState.dirtLevel);
       cachedEffSpecs = getEffectiveVehicleSpecs(spec);
       activeVehicle.applyTuningVisuals(cachedEffSpecs.upgrade);
       applyVehicleGeometryMetrics(instance);
@@ -988,9 +1013,12 @@ export async function createOpenWorldActors(options: {
       carState.wrecked = false;
       activeVehicle?.setDamageVisual(0);
     }
-    if (carState.fuelLevel < 8) {
-      carState.fuelLevel = 78;
-      writeStoredFuelLevel(carState.fuelLevel);
+    if (carState.fuelLevel <= 0.1) {
+      carState.engineState = 'off';
+      carState.rpm = 0;
+      carState.fuelNotice = `${activeSpec.name} is Out of Fuel — switch cars or refuel!`;
+      carState.fuelNoticeTimer = 3.2;
+      return;
     }
     const baseIdle = activeSpec.physics.idleRpm || 780;
     carState.engineState = 'running';
@@ -1581,7 +1609,7 @@ export async function createOpenWorldActors(options: {
         carState.fuelLevel = Math.min(100, carState.fuelLevel);
         carState.isRefueling = false;
         carState.fuelCapHoldTimer = 1.6;
-        writeStoredFuelLevel(carState.fuelLevel);
+        writeCarFuelLevel(activeSpec.id, carState.fuelLevel);
         if (carState.fuelLevel >= 99.9) {
           carState.fuelNotice = `Full Tank (${Math.round(FUEL_TANK_LITERS)}L · $${carState.fuelCostSession})`;
           carState.fuelNoticeTimer = 2.8;
@@ -1595,7 +1623,7 @@ export async function createOpenWorldActors(options: {
         carState.fuelCapHoldTimer = 1.8;
         if (carState.fuelLevel >= 100) {
           carState.isRefueling = false;
-          writeStoredFuelLevel(100);
+          writeCarFuelLevel(activeSpec.id, 100);
           carState.fuelNotice = `Tank Full! ${carState.fuelLitersSession.toFixed(1)}L · $${carState.fuelCostSession}`;
           carState.fuelNoticeTimer = 2.8;
         }
@@ -1613,12 +1641,35 @@ export async function createOpenWorldActors(options: {
         carState.fuelLevel = 0;
         carState.engineState = 'off';
         carState.rpm = 0;
-        writeStoredFuelLevel(0);
-        carState.fuelNotice = 'Out of Fuel — tap Fuel icon beside speedometer';
+        writeCarFuelLevel(activeSpec.id, 0);
+        carState.fuelNotice = 'Out of Fuel — switch cars in Garage or tap Fuel icon';
         carState.fuelNoticeTimer = 3.5;
       } else if (elapsed - carState.lastFuelPersistAt >= 3.0) {
         carState.lastFuelPersistAt = elapsed;
-        writeStoredFuelLevel(carState.fuelLevel);
+        writeCarFuelLevel(activeSpec.id, carState.fuelLevel);
+      }
+    }
+
+    // Real-time dirt buildup (faster off-road & higher speeds; cleans cleanly inside car wash)
+    if (!carState.isWashing && !carState.carWashLocked && Math.abs(carState.speed) > 0.8) {
+      const surf = worldState?.surfaceAt?.(carState.x, carState.z, carState.y) ?? 'road';
+      const offRoadNow = surf === 'grass' || surf === 'gravel';
+      const dirtGain = computeDirtGainPerSec({
+        speedMs: carState.speed,
+        offRoad: offRoadNow,
+        wetWeather: false,
+      });
+      if (dirtGain > 0) {
+        carState.dirtLevel = Math.min(100, carState.dirtLevel + dirtGain * dt);
+        const roundedDirt = Math.round(carState.dirtLevel);
+        if (Math.abs(roundedDirt - carState.lastAppliedDirtVis) >= 2) {
+          carState.lastAppliedDirtVis = roundedDirt;
+          activeVehicle?.setDirtLevel?.(carState.dirtLevel / 100);
+        }
+        if (elapsed - carState.lastDirtPersistAt >= 5.0) {
+          carState.lastDirtPersistAt = elapsed;
+          writeCarDirtLevel(activeSpec.id, carState.dirtLevel);
+        }
       }
     }
 
@@ -1626,13 +1677,19 @@ export async function createOpenWorldActors(options: {
       carState.fuelCapHoldTimer = Math.max(0, carState.fuelCapHoldTimer - dt);
     }
 
-    const engineRunning = carState.engineState === 'running' && carState.fuelLevel > 0;
+    const engineRunning =
+      carState.engineState === 'running' && carState.fuelLevel > 0 && !carState.carWashLocked;
     const keyThrottle = keys['KeyW'] || keys['ArrowUp'] ? 1 : 0;
     const keyBrake = Boolean(keys['KeyS'] || keys['ArrowDown']);
     const throttleInput = engineRunning
       ? clamp(Math.max(touch.throttle, Math.max(0, touch.moveY), keyThrottle, gp.throttle), 0, 1)
       : 0;
-    const brakeInput = touch.brake || touch.moveY < -0.15 || keyBrake || gp.brake > 0.12;
+    const brakeInput = carState.carWashLocked
+      ? true
+      : touch.brake || touch.moveY < -0.15 || keyBrake || gp.brake > 0.12;
+    if (carState.carWashLocked) {
+      carState.speed = 0;
+    }
     const handbrakeInput = touch.handbrake || Boolean(keys['Space']) || gp.handbrake;
 
     // Progressive hydraulic brake pressure builds smoothly (honors Analog Brake when enabled)
@@ -4196,7 +4253,7 @@ export async function createOpenWorldActors(options: {
         activeVehicle?.setFuelCapOpen?.(true);
       } else if (!active && carState.isRefueling) {
         carState.fuelCapHoldTimer = 1.6;
-        writeStoredFuelLevel(carState.fuelLevel);
+        writeCarFuelLevel(activeSpec.id, carState.fuelLevel);
       }
       carState.isRefueling = active;
     },
@@ -4204,11 +4261,32 @@ export async function createOpenWorldActors(options: {
       if (carState.fuelLevel >= 99.5) return 0;
       const before = carState.fuelLevel;
       carState.fuelLevel = Math.min(100, before + 30);
-      writeStoredFuelLevel(carState.fuelLevel);
+      writeCarFuelLevel(activeSpec.id, carState.fuelLevel);
       const added = Math.round(carState.fuelLevel - before);
       carState.fuelNotice = `Emergency Canister +${added}% Fuel`;
       carState.fuelNoticeTimer = 2.5;
       return added;
+    },
+    setCarWashLocked: (locked: boolean, progress01 = 0, cleanComplete = false) => {
+      carState.isWashing = locked;
+      carState.carWashLocked = locked;
+      if (locked) {
+        carState.speed = 0;
+        carState.engineState = 'off';
+        carState.rpm = 0;
+        // Smoothly wash dirt off toward 0% during the animated cycle
+        const nextDirt = Math.max(0, carState.dirtLevel * (1 - Math.min(1, progress01)));
+        carState.dirtLevel = nextDirt;
+        activeVehicle?.setDirtLevel?.(nextDirt / 100);
+        carState.lastAppliedDirtVis = Math.round(nextDirt);
+      } else if (cleanComplete) {
+        carState.dirtLevel = 0;
+        carState.lastAppliedDirtVis = 0;
+        activeVehicle?.setDirtLevel?.(0);
+        writeCarDirtLevel(activeSpec.id, 0);
+        carState.fuelNotice = 'Car Wash Complete! Start engine & drive out';
+        carState.fuelNoticeTimer = 3.2;
+      }
     },
     summonCarNearPlayer: () => {
       if (playerMode === 'on_foot') {
@@ -4299,6 +4377,9 @@ export async function createOpenWorldActors(options: {
         fuelLitersSession: carState.fuelLitersSession,
         fuelCostSession: carState.fuelCostSession,
         fuelNotice: carState.fuelNotice,
+        dirtLevel: carState.dirtLevel,
+        isWashing: carState.isWashing,
+        carWashLocked: carState.carWashLocked,
       };
     },
     getTrafficPositions: () => [],

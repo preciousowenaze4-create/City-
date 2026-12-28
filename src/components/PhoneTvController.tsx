@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Droplets,
   Eye,
   Flame,
   Gamepad2,
@@ -177,6 +178,12 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   const [garageTimeMode, setGarageTimeMode] = useState<'day' | 'golden' | 'sunset' | 'night'>('day');
   const [friendIdDraft, setFriendIdDraft] = useState('');
   const [lastNavPulse, setLastNavPulse] = useState<string | null>(null);
+  const [forceDrivePadOverride, setForceDrivePadOverride] = useState(false);
+  const [onFootRun, setOnFootRun] = useState(false);
+  const [footStick, setFootStick] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const footMovePtrRef = useRef<number | null>(null);
+  const footLookPtrRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const prevOnFootRef = useRef<boolean>(false);
   const swipeOriginRef = useRef<{ x: number; y: number; fired: boolean } | null>(null);
 
   const arcTrackRef = useRef<HTMLDivElement | null>(null);
@@ -205,8 +212,20 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
   const tvScreenMode: TvScreenMode =
     telemetry?.tvScreenMode ?? (telemetry && !telemetry.inGarage ? 'driving' : 'menu');
   const isDrivingMode = tvScreenMode === 'driving';
+  const isOnFootLive = Boolean(telemetry?.onFoot);
   const activeConsoleTab: TvConsoleTab = telemetry?.tvMenuTab ?? 'home';
   const promptFriendId = telemetry?.tvMenuPrompt === 'friend_id';
+
+  useEffect(() => {
+    if (isOnFootLive !== prevOnFootRef.current) {
+      prevOnFootRef.current = isOnFootLive;
+      setForceDrivePadOverride(false);
+      if (!isOnFootLive) {
+        setFootStick({ x: 0, y: 0 });
+        onSendAction({ type: 'on_foot_move', x: 0, y: 0, run: false, ts: Date.now() });
+      }
+    }
+  }, [isOnFootLive, onSendAction]);
 
   const commitInput = useCallback(
     (patch: Partial<TvControllerInputPacket>) => {
@@ -960,6 +979,179 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
     return { i, x1, y1, x2, y2, color, lit: i < gaugeLitCount };
   });
 
+  if (isDrivingMode && isOnFootLive && !forceDrivePadOverride) {
+    const updateFootStick = (clientX: number, clientY: number, el: HTMLDivElement) => {
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const maxR = Math.max(24, Math.min(r.width, r.height) * 0.42);
+      const dx = Math.max(-1, Math.min(1, (clientX - cx) / maxR));
+      const dy = Math.max(-1, Math.min(1, (clientY - cy) / maxR));
+      setFootStick({ x: dx, y: dy });
+      onSendAction({ type: 'on_foot_move', x: dx, y: -dy, run: onFootRun, ts: Date.now() });
+    };
+    const resetFootStick = () => {
+      footMovePtrRef.current = null;
+      setFootStick({ x: 0, y: 0 });
+      onSendAction({ type: 'on_foot_move', x: 0, y: 0, run: false, ts: Date.now() });
+    };
+
+    return (
+      <div
+        data-testid="phone-tv-onfoot-pad"
+        onPointerDown={triggerLandscapeLock}
+        className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#060c18] text-white select-none touch-none"
+      >
+        {/* Top bar */}
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/15 bg-[#091324] px-3">
+          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-sky-300">
+            <Gamepad2 className="h-4 w-4" />
+            <span>On-Foot PC Pad</span>
+            <span className="rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] text-emerald-300">
+              LIVE
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setForceDrivePadOverride(true)}
+              className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-black uppercase text-slate-200"
+            >
+              Car Pad
+            </button>
+            <button
+              type="button"
+              onClick={() => onSendAction({ type: 'return_garage', ts: Date.now() })}
+              className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-black uppercase text-slate-200"
+            >
+              Garage
+            </button>
+          </div>
+        </div>
+
+        {/* Main PC Controller Surface */}
+        <div className="grid flex-1 grid-cols-[1fr_auto_1fr] items-center gap-3 p-4">
+          {/* Left: Walk / Run Analog Stick */}
+          <div className="flex flex-col items-center justify-center gap-2">
+            <div
+              role="application"
+              aria-label="Walk joystick"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                footMovePtrRef.current = e.pointerId;
+                updateFootStick(e.clientX, e.clientY, e.currentTarget);
+              }}
+              onPointerMove={(e) => {
+                if (footMovePtrRef.current !== e.pointerId) return;
+                updateFootStick(e.clientX, e.clientY, e.currentTarget);
+              }}
+              onPointerUp={resetFootStick}
+              onPointerCancel={resetFootStick}
+              className="relative flex h-44 w-44 items-center justify-center rounded-full border-2 border-sky-400/45 bg-[#0b182c]"
+            >
+              <div
+                className="h-16 w-16 rounded-full border-2 border-sky-300 bg-sky-500/35"
+                style={{
+                  transform: `translate(${footStick.x * 52}px, ${footStick.y * 52}px)`,
+                }}
+              />
+            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">
+              Move · Drag
+            </span>
+          </div>
+
+          {/* Center Actions: Enter Car + Sprint + Doors */}
+          <div className="flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="onfoot-enter-car-btn"
+              onClick={() => {
+                hapticTap(16);
+                onSendAction({ type: 'toggle_enter_exit_car', ts: Date.now() });
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-500 px-5 py-3 text-xs font-black uppercase tracking-wider text-slate-950 active:scale-95"
+            >
+              <Car className="h-4 w-4" />
+              <span>{telemetry?.nearDriverDoor ? 'Enter Car' : 'Car'}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={onFootRun}
+              onClick={() => {
+                hapticTap(10);
+                setOnFootRun((r) => !r);
+              }}
+              className={`rounded-xl border px-4 py-2 text-[11px] font-black uppercase tracking-wider active:scale-95 ${
+                onFootRun
+                  ? 'border-amber-400 bg-amber-500/35 text-amber-100'
+                  : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+              }`}
+            >
+              {onFootRun ? 'Sprint: ON' : 'Sprint'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => commitInput({ doorsOpen: !input.doorsOpen })}
+              className={`rounded-xl border px-4 py-2 text-[11px] font-black uppercase tracking-wider active:scale-95 ${
+                input.doorsOpen
+                  ? 'border-sky-400 bg-sky-500/30 text-sky-100'
+                  : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+              }`}
+            >
+              {input.doorsOpen ? 'Close Doors' : 'Open Doors'}
+            </button>
+          </div>
+
+          {/* Right: Camera Look Swipe Trackpad */}
+          <div className="flex flex-col items-center justify-center gap-2">
+            <div
+              role="application"
+              aria-label="Camera look pad"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                footLookPtrRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+              }}
+              onPointerMove={(e) => {
+                const cur = footLookPtrRef.current;
+                if (!cur || cur.id !== e.pointerId) return;
+                const dx = e.clientX - cur.x;
+                const dy = e.clientY - cur.y;
+                cur.x = e.clientX;
+                cur.y = e.clientY;
+                onSendAction({ type: 'on_foot_orbit', dx, dy, ts: Date.now() });
+              }}
+              onPointerUp={() => {
+                footLookPtrRef.current = null;
+              }}
+              onPointerCancel={() => {
+                footLookPtrRef.current = null;
+              }}
+              className="flex h-44 w-44 flex-col items-center justify-center rounded-2xl border-2 border-white/20 bg-[#0b182c]"
+            >
+              <Eye className="h-8 w-8 text-sky-300/75" />
+              <span className="mt-1 text-[10px] font-black uppercase tracking-widest text-slate-300">
+                Look · Swipe
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="phone-tv-controller"
@@ -1564,6 +1756,36 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
               </button>
               <button
                 type="button"
+                aria-label="Left turn signal"
+                aria-pressed={input.leftSignal}
+                onClick={() =>
+                  commitInput({ leftSignal: !input.leftSignal, rightSignal: false })
+                }
+                className={`h-7 rounded-lg border px-1.5 text-[9px] font-black uppercase active:scale-95 ${
+                  input.leftSignal
+                    ? 'border-amber-400 bg-amber-500/35 text-amber-100'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                L◀
+              </button>
+              <button
+                type="button"
+                aria-label="Right turn signal"
+                aria-pressed={input.rightSignal}
+                onClick={() =>
+                  commitInput({ rightSignal: !input.rightSignal, leftSignal: false })
+                }
+                className={`h-7 rounded-lg border px-1.5 text-[9px] font-black uppercase active:scale-95 ${
+                  input.rightSignal
+                    ? 'border-amber-400 bg-amber-500/35 text-amber-100'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                ▶R
+              </button>
+              <button
+                type="button"
                 aria-label="Hazard lights"
                 aria-pressed={input.hazard}
                 onClick={() => commitInput({ hazard: !input.hazard })}
@@ -1575,6 +1797,65 @@ export const PhoneTvController: React.FC<PhoneTvControllerProps> = ({
               >
                 HAZ
               </button>
+              <button
+                type="button"
+                aria-label={input.doorsOpen ? 'Close car doors' : 'Open car doors'}
+                aria-pressed={input.doorsOpen}
+                onClick={() => commitInput({ doorsOpen: !input.doorsOpen })}
+                className={`h-7 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  input.doorsOpen
+                    ? 'border-sky-400 bg-sky-500/30 text-sky-100'
+                    : 'border-white/20 bg-[#0d1a2d] text-slate-300'
+                }`}
+              >
+                DOORS
+              </button>
+              <button
+                type="button"
+                data-testid="cockpit-exit-car-btn"
+                aria-label={isOnFootLive ? 'Enter car' : 'Exit car'}
+                onClick={() => {
+                  hapticTap(14);
+                  setForceDrivePadOverride(false);
+                  onSendAction({ type: 'toggle_enter_exit_car', ts: Date.now() });
+                }}
+                className={`flex h-7 items-center gap-0.5 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                  isOnFootLive
+                    ? 'border-emerald-400 bg-emerald-500/35 text-emerald-100'
+                    : 'border-white/25 bg-[#12243d] text-white'
+                }`}
+              >
+                <LogOut className="h-3 w-3" />
+                <span>{isOnFootLive ? 'IN' : 'EXIT'}</span>
+              </button>
+              {(telemetry?.nearCarWash || telemetry?.isWashing || (telemetry?.dirtLevel ?? 0) >= 20) && (
+                <button
+                  type="button"
+                  aria-label={telemetry?.isWashing ? 'Washing car on TV' : 'Wash car on TV'}
+                  onClick={() => {
+                    if (!telemetry?.isWashing && telemetry?.nearCarWash) {
+                      hapticTap(16);
+                      onSendAction({ type: 'trigger_car_wash', ts: Date.now() });
+                    }
+                  }}
+                  className={`flex h-7 items-center gap-0.5 rounded-lg border px-2 text-[9px] font-black uppercase active:scale-95 ${
+                    telemetry?.isWashing
+                      ? 'border-cyan-300 bg-sky-500/80 text-white animate-pulse'
+                      : telemetry?.nearCarWash
+                        ? 'border-cyan-300 bg-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.75)]'
+                        : 'border-amber-400/55 bg-amber-950/75 text-amber-200'
+                  }`}
+                >
+                  <Droplets className="h-3 w-3" />
+                  <span>
+                    {telemetry?.isWashing
+                      ? `${Math.round((telemetry.carWashProgress ?? 0) * 100)}%`
+                      : telemetry?.nearCarWash
+                        ? 'WASH'
+                        : `${Math.round(telemetry?.dirtLevel ?? 0)}%`}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Car horn"

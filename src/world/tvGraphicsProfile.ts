@@ -27,7 +27,14 @@ export const TV_MAX_TEXTURE_DATA_DIM = 128;
 export const TV_MAX_FRAMEBUFFER_WIDTH = 960;
 export const TV_MAX_FRAMEBUFFER_HEIGHT = 540;
 
+let forcedSmartTvMode = false;
+
+export function setForcedSmartTvMode(active: boolean): void {
+  forcedSmartTvMode = Boolean(active);
+}
+
 export function isUltraLowMemoryTvMode(): boolean {
+  if (forcedSmartTvMode) return true;
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   return isSmartTvEnvironment(navigator.userAgent, window.location.search);
 }

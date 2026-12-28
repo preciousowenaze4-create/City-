@@ -25,6 +25,33 @@ export function computeAtmosphereFogDensity({
   return 0.00001;
 }
 
+export interface DeviceDrawDistanceProfile {
+  cameraFar: number;
+  fogNear: number;
+  fogFar: number;
+}
+
+/**
+ * Per-platform view distance and smooth CPM-style atmospheric fog fade
+ * so distant districts never pop harshly or waste GPU memory on Smart TVs and iPhones.
+ */
+export function getDeviceDrawDistanceProfile(opts: {
+  isSmartTv?: boolean;
+  isIOS?: boolean;
+  isAndroid?: boolean;
+}): DeviceDrawDistanceProfile {
+  if (opts.isSmartTv) {
+    return { cameraFar: 420, fogNear: 95, fogFar: 340 };
+  }
+  if (opts.isIOS) {
+    return { cameraFar: 920, fogNear: 240, fogFar: 820 };
+  }
+  if (opts.isAndroid) {
+    return { cameraFar: 1120, fogNear: 300, fogFar: 980 };
+  }
+  return { cameraFar: 2800, fogNear: 680, fogFar: 2400 };
+}
+
 export interface TargetPixelRatioParams {
   isSoftwareGl: boolean;
   isIOS: boolean;

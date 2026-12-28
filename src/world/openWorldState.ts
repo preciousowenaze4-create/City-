@@ -7,6 +7,7 @@ import {
   type CityId,
   type KnockedPropHit,
 } from '../all_world/mountAllWorld';
+import type { CarWashFrameState } from './carWashManager';
 import {
   DAVIS_ORIGIN_LAT,
   DAVIS_ORIGIN_LON,
@@ -142,6 +143,16 @@ export interface OpenWorldStateHandle {
       outNormal: THREE.Vector3,
     ) => boolean,
   ) => GasStationFrameResult;
+  updateCarWashes?: (
+    dt: number,
+    elapsed: number,
+    carX: number,
+    carZ: number,
+    carSpeedKmh: number,
+    dirtLevelPct: number,
+    muted?: boolean,
+  ) => CarWashFrameState;
+  startCarWash?: (carX: number, carZ: number) => boolean;
   groundAt: (x: number, z: number, hintY?: number) => number;
   surfaceAt: (x: number, z: number, hintY?: number) => GroundSurface;
   onRoad: (x: number, z: number, pad?: number) => boolean;
@@ -367,6 +378,33 @@ export async function createOpenWorldState(options: {
         parkHint: null,
       };
     },
+    updateCarWashes: (
+      dt: number,
+      elapsed: number,
+      carX: number,
+      carZ: number,
+      carSpeedKmh: number,
+      dirtLevelPct: number,
+      muted = false,
+    ): CarWashFrameState => {
+      if (allWorld.updateCarWashes) {
+        return allWorld.updateCarWashes(dt, elapsed, carX, carZ, carSpeedKmh, dirtLevelPct, muted);
+      }
+      return {
+        nearCarWash: false,
+        insideCarWash: false,
+        canWash: false,
+        isWashing: false,
+        washProgress01: 0,
+        washLocked: false,
+        nearestSiteId: 'nyc_wash',
+        nearestSiteLabel: 'Car Wash',
+        nearestSiteDistM: 9999,
+        washCompletedJustNow: false,
+      };
+    },
+    startCarWash: (carX: number, carZ: number): boolean =>
+      allWorld.startCarWash ? allWorld.startCarWash(carX, carZ) : false,
     groundAt,
     surfaceAt,
     onRoad: (x: number, z: number, pad = 0) => {

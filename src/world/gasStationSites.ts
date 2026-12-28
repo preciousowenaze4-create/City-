@@ -111,6 +111,89 @@ export function writeStoredFuelLevel(level: number): void {
   }
 }
 
+export const FUEL_BY_CAR_STORAGE_KEY = 'cpm_fuel_by_car_v2';
+export const DIRT_BY_CAR_STORAGE_KEY = 'cpm_dirt_by_car_v1';
+
+function readNumericMap(key: string): Record<string, number> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeNumericMap(key: string, map: Record<string, number>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+/** Reads fuel level (0..100) stored specifically for this car ID. */
+export function readCarFuelLevel(carId: string): number {
+  const cleanId = (carId || 'default').trim();
+  const map = readNumericMap(FUEL_BY_CAR_STORAGE_KEY);
+  if (Object.prototype.hasOwnProperty.call(map, cleanId)) {
+    return Math.min(100, Math.max(0, map[cleanId]));
+  }
+  return readStoredFuelLevel();
+}
+
+/** Persists fuel level (0..100) for a single car without affecting any other car. */
+export function writeCarFuelLevel(carId: string, level: number): void {
+  const cleanId = (carId || 'default').trim();
+  const clamped = Math.round(Math.min(100, Math.max(0, level)) * 10) / 10;
+  const map = readNumericMap(FUEL_BY_CAR_STORAGE_KEY);
+  map[cleanId] = clamped;
+  writeNumericMap(FUEL_BY_CAR_STORAGE_KEY, map);
+}
+
+/** Reads real-time dirt level (0..100) stored specifically for this car ID. */
+export function readCarDirtLevel(carId: string): number {
+  const cleanId = (carId || 'default').trim();
+  const map = readNumericMap(DIRT_BY_CAR_STORAGE_KEY);
+  if (Object.prototype.hasOwnProperty.call(map, cleanId)) {
+    return Math.min(100, Math.max(0, map[cleanId]));
+  }
+  return 0;
+}
+
+/** Persists real-time dirt level (0..100) for a single car. */
+export function writeCarDirtLevel(carId: string, level: number): void {
+  const cleanId = (carId || 'default').trim();
+  const clamped = Math.round(Math.min(100, Math.max(0, level)) * 10) / 10;
+  const map = readNumericMap(DIRT_BY_CAR_STORAGE_KEY);
+  map[cleanId] = clamped;
+  writeNumericMap(DIRT_BY_CAR_STORAGE_KEY, map);
+}
+
+/** Real-time dirt buildup (% per second) scaled by speed, off-road surface, and weather. */
+export function computeDirtGainPerSec(params: {
+  speedMs: number;
+  offRoad: boolean;
+  wetWeather: boolean;
+}): number {
+  const speedKmh = Math.abs(params.speedMs) * 3.6;
+  if (speedKmh < 3) return 0;
+  const speedFactor = Math.min(1.4, speedKmh / 65);
+  const baseRate = params.offRoad ? 0.85 : 0.14;
+  const weatherMult = params.wetWeather ? 2.1 : 1.0;
+  return baseRate * speedFactor * weatherMult;
+}
+
 export function computeFuelDrainPerSec(params: {
   engineRunning: boolean;
   isElectric: boolean;

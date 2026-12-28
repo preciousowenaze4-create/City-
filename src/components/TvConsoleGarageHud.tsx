@@ -31,6 +31,7 @@ import {
 } from '../world/onlineMultiplayer';
 import { SPAWN_LOCATIONS } from '../world/spawnCatalog';
 import type {
+  TvCatalogCarSummary,
   TvConsoleTab,
   TvOwnedCarSummary,
   TvProfileSyncPayload,
@@ -77,6 +78,7 @@ interface TvConsoleGarageHudProps {
   onDisconnectTv: () => void;
   onSelectTab: (tab: TvConsoleTab) => void;
   onSelectCar: (car: TvOwnedCarSummary) => void;
+  onBuyCar?: (car: TvCatalogCarSummary) => void;
   onSelectCountry: (countryCode: string) => void;
   onSelectCity: (cityId: string) => void;
   onSetDriveMode: (mode: 'solo' | 'online') => void;
@@ -113,6 +115,7 @@ export const TvConsoleGarageHud: React.FC<TvConsoleGarageHudProps> = ({
   onDisconnectTv,
   onSelectTab,
   onSelectCar,
+  onBuyCar,
   onSelectCountry,
   onSelectCity,
   onSetDriveMode,
@@ -126,6 +129,9 @@ export const TvConsoleGarageHud: React.FC<TvConsoleGarageHudProps> = ({
 }) => {
   const avatar = getAvatarPresetById(profile?.avatarId);
   const ownedCars = profile?.ownedCars ?? [];
+  const catalogCars = profile?.catalogCars ?? [];
+  const displayCars: Array<TvOwnedCarSummary | TvCatalogCarSummary> =
+    catalogCars.length > 0 ? catalogCars : ownedCars;
   const activeCarIdx = Math.max(
     0,
     ownedCars.findIndex((c) => c.carId === profile?.selectedCarId),
@@ -580,29 +586,34 @@ export const TvConsoleGarageHud: React.FC<TvConsoleGarageHudProps> = ({
           </div>
         )}
 
-        {/* ---------------- TAB 2: CARS ---------------- */}
+        {/* ---------------- TAB 2: CARS & STORE (₦0 FREE) ---------------- */}
         {activeTab === 'cars' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
                 <h2 className="font-display text-2xl sm:text-3xl font-black uppercase tracking-wide text-white">
-                  Your Garage ({ownedCars.length})
+                  Garage & Store ({ownedCars.length} Owned · {displayCars.length} Total)
                 </h2>
                 <p className="text-xs sm:text-sm font-bold text-slate-300">
-                  Use D-Pad on your phone to browse cars and press X to select.
+                  Browse with D-Pad · Press X to select owned cars or buy new cars for ₦0 (Free).
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onEnterView3d}
-                className="flex items-center gap-2 rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-black uppercase tracking-wider text-sky-100"
-              >
-                <Eye className="h-4 w-4" />
-                <span>Inspect Active Car in 3D</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 font-mono text-xs font-black text-amber-200">
+                  COINS: {profile?.coins ?? 0} · ₦0 MODE
+                </div>
+                <button
+                  type="button"
+                  onClick={onEnterView3d}
+                  className="flex items-center gap-2 rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-black uppercase tracking-wider text-sky-100"
+                >
+                  <Eye className="h-4 w-4" />
+                  <span>Inspect in 3D</span>
+                </button>
+              </div>
             </div>
 
-            {ownedCars.length === 0 ? (
+            {displayCars.length === 0 ? (
               <div className="flex h-56 flex-col items-center justify-center rounded-3xl border border-white/15 bg-[#0b1526] text-center p-6">
                 <Car className="h-12 w-12 text-sky-400/60" />
                 <p className="mt-3 font-display text-lg font-black uppercase text-white">
@@ -611,8 +622,9 @@ export const TvConsoleGarageHud: React.FC<TvConsoleGarageHudProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {ownedCars.map((car, idx) => {
-                  const isSelected = car.carId === activeCar?.carId;
+                {displayCars.map((car, idx) => {
+                  const isOwned = 'owned' in car ? car.owned : true;
+                  const isSelected = isOwned && car.carId === activeCar?.carId;
                   const isFocused = focusIndex === idx;
                   const thumb = resolveTvCarThumbnail(car);
                   return (
@@ -620,13 +632,21 @@ export const TvConsoleGarageHud: React.FC<TvConsoleGarageHudProps> = ({
                       key={car.carId}
                       type="button"
                       data-testid={`tv-car-card-${car.carId}`}
-                      onClick={() => onSelectCar(car)}
+                      onClick={() => {
+                        if (!isOwned && 'owned' in car) {
+                          onBuyCar?.(car);
+                        } else {
+                          onSelectCar(car);
+                        }
+                      }}
                       className={`group flex flex-col overflow-hidden rounded-2xl border bg-[#0b1526] text-left transition-all ${
                         isFocused
                           ? FOCUS_RING
                           : isSelected
                             ? 'border-emerald-400/80 ring-2 ring-emerald-400/50'
-                            : 'border-white/15 hover:border-white/40'
+                            : !isOwned
+                              ? 'border-amber-400/45 hover:border-amber-300'
+                              : 'border-white/15 hover:border-white/40'
                       }`}
                     >
                       <div className="relative h-40 w-full overflow-hidden bg-[#060c18]">
@@ -641,10 +661,18 @@ export const TvConsoleGarageHud: React.FC<TvConsoleGarageHudProps> = ({
                             <Car className="h-14 w-14 text-sky-400/60" />
                           </div>
                         )}
-                        {isSelected && (
+                        {isSelected ? (
                           <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1 text-[10px] font-black uppercase text-slate-950">
                             <Check className="h-3 w-3" />
                             Selected
+                          </span>
+                        ) : !isOwned ? (
+                          <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[10px] font-black uppercase text-slate-950">
+                            BUY · ₦0 FREE
+                          </span>
+                        ) : (
+                          <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-slate-900/90 border border-white/25 px-2.5 py-1 text-[10px] font-black uppercase text-emerald-300">
+                            Owned
                           </span>
                         )}
                       </div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Droplets,
   Fuel,
   Mic,
   Play,
@@ -2668,6 +2669,47 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     <Fuel className="h-3.5 w-3.5 sm:h-4 sm:w-4 stroke-[2.2]" />
                     <span className="mt-0.5 font-mono text-[8px] sm:text-[9px] font-extrabold leading-none tabular-nums">
                       {stats.isRefueling ? 'STOP' : canBayRefuel ? 'BUY' : `${fuelPct}%`}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Compact Car Wash Button & Real-Time Dirt Indicator */}
+            {(() => {
+              const dirtPct = Math.round(Math.max(0, Math.min(100, stats.dirtLevel ?? 0)));
+              const isWashing = Boolean(stats.isWashing);
+              const nearWash = Boolean(stats.nearCarWash);
+              const canWash = Boolean(stats.carWashCanStart);
+              const washPct = Math.round((stats.carWashProgress ?? 0) * 100);
+              if (!isWashing && !nearWash && dirtPct < 20) return null;
+              return (
+                <div className="relative ml-1 mb-1 flex flex-col items-start gap-1">
+                  {isWashing && (
+                    <div className="pointer-events-none absolute bottom-full left-0 mb-1.5 w-max rounded-lg border border-sky-400/50 bg-slate-950/92 px-2 py-1 text-[9px] font-bold tracking-wide text-sky-200 shadow-lg">
+                      Doors Locked · Washing {washPct}%
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="hud-car-wash-btn"
+                    aria-label={isWashing ? `Washing car ${washPct}%` : nearWash ? 'Start car wash' : `Car dirt ${dirtPct}%`}
+                    onClick={() => {
+                      if (!isWashing && (nearWash || canWash)) {
+                        engineRef.current?.triggerCarWash();
+                      }
+                    }}
+                    className={`flex h-[34px] w-[44px] sm:h-[38px] sm:w-[48px] md:h-[40px] md:w-[50px] flex-col items-center justify-center rounded-xl border px-1 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-colors active:scale-90 ${
+                      isWashing
+                        ? 'border-cyan-300 bg-sky-600/90 text-white animate-pulse'
+                        : nearWash
+                          ? 'border-cyan-300 bg-cyan-500/90 text-slate-950'
+                          : 'border-amber-400/60 bg-amber-950/80 text-amber-200'
+                    }`}
+                  >
+                    <Droplets className="h-3.5 w-3.5 sm:h-4 sm:w-4 stroke-[2.2]" />
+                    <span className="mt-0.5 font-mono text-[8px] sm:text-[9px] font-extrabold leading-none tabular-nums">
+                      {isWashing ? `${washPct}%` : nearWash ? 'WASH' : `${dirtPct}%`}
                     </span>
                   </button>
                 </div>

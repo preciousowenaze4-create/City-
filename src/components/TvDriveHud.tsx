@@ -123,51 +123,50 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
       data-testid="tv-drive-hud"
       className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden font-sans"
     >
-      {/* Top-Left: PLAYER 1 · PHONE CONNECTED Badge (matches reference image 3) */}
-      <div className="pointer-events-auto fixed top-5 left-6 flex items-center gap-3 rounded-xl border border-white/20 bg-[#080d16]/85 px-4 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.6)]">
-        <div className="flex h-9 w-11 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-500/20 text-emerald-400">
-          <Gamepad2 className="h-5 w-5" />
+      {/* Top-Left: Compact Player 1 Badge tucked cleanly to screen corner */}
+      <div className="pointer-events-auto fixed top-2 left-2.5 flex items-center gap-2 rounded-lg border border-white/20 bg-[#080d16]/90 px-2.5 py-1.5">
+        <div className="flex h-6 w-7 items-center justify-center rounded border border-emerald-400/50 bg-emerald-500/20 text-emerald-400">
+          <Gamepad2 className="h-3.5 w-3.5" />
         </div>
 
-        <div className="flex flex-col leading-tight">
-          <div className="flex items-center gap-2">
-            <span className="font-display text-sm font-black tracking-wider text-white uppercase">
-              {driverName ? `${driverName} · P1` : 'PLAYER 1'}
+        <div className="flex flex-col leading-none gap-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-display text-[11px] font-black tracking-wide text-white uppercase">
+              {driverName ? `${driverName} · P1` : 'P1'}
             </span>
             {playerId && (
-              <span className="rounded bg-sky-500/20 border border-sky-400/35 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-200">
-                ID {playerId}
+              <span className="rounded bg-sky-500/20 border border-sky-400/30 px-1 py-0.5 font-mono text-[9px] font-bold text-sky-200">
+                {playerId}
               </span>
             )}
-            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
-              {remoteState.p2pActive ? 'WI-FI P2P' : 'RELAY'}
-              {remoteState.latencyMs !== null ? ` · ${remoteState.latencyMs}ms` : ''}
+            <span className="font-mono text-[9px] font-bold text-sky-300">
+              {remoteState.latencyMs !== null ? `${remoteState.latencyMs}ms` : remoteState.p2pActive ? 'P2P' : 'LIVE'}
             </span>
           </div>
-          <span className="text-[11px] font-extrabold tracking-widest text-emerald-300 uppercase">
-            {remoteState.peerConnected ? 'PHONE CONNECTED' : 'RECONNECTING PHONE...'}
+          <span className="text-[9px] font-bold tracking-wider text-emerald-300 uppercase">
+            {remoteState.peerConnected ? 'CONNECTED' : 'RECONNECTING'}
           </span>
         </div>
 
         {/* Live Signal Bars */}
-        <div className="ml-1 flex items-end gap-0.5 h-5" aria-label={`Signal bars ${signalBars} of 4`}>
+        <div className="ml-0.5 flex items-end gap-0.5 h-3.5" aria-label={`Signal bars ${signalBars} of 4`}>
           {[1, 2, 3, 4].map((bar) => (
             <span
               key={bar}
-              className={`w-1.5 rounded-sm ${
+              className={`w-1 rounded-sm ${
                 bar <= signalBars ? 'bg-emerald-400' : 'bg-white/20'
               }`}
-              style={{ height: `${bar * 4 + 2}px` }}
+              style={{ height: `${bar * 3 + 2}px` }}
             />
           ))}
         </div>
       </div>
 
-      {/* Top-Right: Vehicle / District chip + TV Audio & Exit Controls */}
-      <div className="pointer-events-auto fixed top-5 right-6 flex items-center gap-2">
-        <div className="hidden sm:flex items-center gap-2 rounded-xl border border-white/20 bg-[#080d16]/94 px-3.5 py-2 text-xs font-bold text-slate-200 shadow-xl">
+      {/* Top-Right: Compact Vehicle chip + TV Audio & Exit Controls */}
+      <div className="pointer-events-auto fixed top-2 right-2.5 flex items-center gap-1.5">
+        <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#080d16]/90 px-2.5 py-1.5 text-[10px] font-bold text-slate-200">
           <span className="text-white font-extrabold">{stats.vehicleLabel}</span>
-          <span className="h-3 w-px bg-white/20" />
+          <span className="h-2.5 w-px bg-white/20" />
           <span className="text-sky-300 uppercase tracking-wide">{stats.currentArea}</span>
         </div>
 
@@ -175,10 +174,10 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
           <button
             type="button"
             onClick={onUnlockAudio}
-            className="flex items-center gap-1.5 rounded-xl border border-amber-400 bg-[#1a1306]/95 px-3 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-xl transition-colors hover:bg-[#2a1f09]"
+            className="flex items-center gap-1 rounded-lg border border-amber-400 bg-[#1a1306] px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300"
           >
-            <Volume2 className="h-4 w-4 shrink-0" />
-            <span>Enable TV Sound</span>
+            <Volume2 className="h-3.5 w-3.5 shrink-0" />
+            <span>Sound</span>
           </button>
         )}
 
@@ -186,38 +185,38 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
           type="button"
           onClick={onToggleMute}
           aria-label={audioMuted ? 'Unmute TV sound' : 'Mute TV sound'}
-          className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/20 bg-[#080d16]/94 text-white shadow-xl transition-colors hover:bg-slate-800 active:scale-95"
+          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-[#080d16]/90 text-white active:scale-95"
         >
-          {audioMuted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-sky-300" />}
+          {audioMuted ? <VolumeX className="h-3.5 w-3.5 text-red-400" /> : <Volume2 className="h-3.5 w-3.5 text-sky-300" />}
         </button>
 
         <button
           type="button"
           onClick={onDisconnectTv}
           aria-label="Disconnect phone controller"
-          className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-[#080d16]/94 px-3 py-2 text-xs font-bold uppercase tracking-wider text-slate-100 shadow-xl transition-colors hover:border-red-400/60 hover:text-red-300 active:scale-95"
+          className="flex items-center gap-1 rounded-lg border border-white/20 bg-[#080d16]/90 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-100 active:scale-95"
         >
-          <LogOut className="h-4 w-4 shrink-0" />
-          <span className="hidden md:inline">Exit TV</span>
+          <LogOut className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden md:inline">Exit</span>
         </button>
       </div>
 
-      {/* Bottom-Right: Sharp Circular Speedometer + RPM Redline Ring + Gear + Nitro Gauge (Reference Image 3) */}
-      <div className="pointer-events-none fixed bottom-5 right-6 flex items-end gap-2">
-        {/* NITRO curved side gauge */}
-        <div className="mb-3 flex flex-col items-center">
-          <svg viewBox="0 0 88 96" className="h-22 w-20 drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)]">
+      {/* Bottom-Right: Compact Sharp Corner Speedometer + Nitro Bar */}
+      <div className="pointer-events-none fixed bottom-2 right-2.5 flex items-end gap-1.5">
+        {/* Compact flat NITRO gauge */}
+        <div className="mb-1 flex flex-col items-center">
+          <svg viewBox="0 0 88 96" className="h-12 w-11">
             <path
               d={describeArc(64, 52, 42, -140, -52)}
               fill="none"
-              stroke="rgba(15,23,42,0.85)"
+              stroke="rgba(15,23,42,0.9)"
               strokeWidth="12"
               strokeLinecap="round"
             />
             <path
               d={describeArc(64, 52, 42, -140, -52)}
               fill="none"
-              stroke="rgba(255,255,255,0.22)"
+              stroke="rgba(255,255,255,0.2)"
               strokeWidth="8"
               strokeLinecap="round"
             />
@@ -230,42 +229,33 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
                 strokeLinecap="round"
               />
             )}
-            <circle cx="52" cy="52" r="16" fill="#09111e" stroke="#38bdf8" strokeWidth="2.2" />
-            <path
-              d="M52 43 L48 53 H53 L50 61 L58 50 H53 Z"
-              fill="#7dd3fc"
-            />
+            <circle cx="52" cy="52" r="15" fill="#080d16" stroke="#38bdf8" strokeWidth="2" />
+            <path d="M52 43 L48 53 H53 L50 61 L58 50 H53 Z" fill="#7dd3fc" />
             <text
               x="52"
               y="84"
               textAnchor="middle"
               fill="#e0f2fe"
-              stroke="#060a12"
-              strokeWidth="3.5"
-              paintOrder="stroke"
-              fontSize="10.5"
+              fontSize="11"
               fontWeight="900"
-              letterSpacing="1.2"
+              letterSpacing="1"
             >
-              NITRO
+              NOS
             </text>
           </svg>
         </div>
 
-        {/* Main Circular Speedometer + Tachometer Cluster */}
-        <div className="relative h-[184px] w-[184px] sm:h-[214px] sm:w-[214px]">
-          <svg
-            viewBox="0 0 224 224"
-            className="h-full w-full drop-shadow-[0_10px_28px_rgba(0,0,0,0.85)]"
-          >
-            {/* Dark dial backdrop */}
+        {/* Compact flat Speedometer Cluster */}
+        <div className="relative h-[112px] w-[112px] sm:h-[126px] sm:w-[126px]">
+          <svg viewBox="0 0 224 224" className="h-full w-full">
+            {/* Flat high-contrast dial backdrop */}
             <circle
               cx={cx}
               cy={cy}
               r={102}
-              fill="rgba(7,12,22,0.84)"
-              stroke="rgba(255,255,255,0.18)"
-              strokeWidth="2"
+              fill="rgba(7,12,22,0.9)"
+              stroke="rgba(255,255,255,0.22)"
+              strokeWidth="2.5"
             />
 
             {/* Base Track Arc */}
@@ -356,23 +346,21 @@ export const TvDriveHud: React.FC<TvDriveHudProps> = ({
           </svg>
 
           {/* Center Digital Speed + Gear Readout */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center pt-3">
+          <div className="absolute inset-0 flex flex-col items-center justify-center pt-2">
             <span
               data-testid="tv-speed-readout"
-              className="font-display text-4xl sm:text-5xl font-black leading-none text-white tabular-nums [text-shadow:0_2px_10px_rgba(0,0,0,0.9)]"
+              className="font-display text-2xl sm:text-3xl font-black leading-none text-white tabular-nums"
             >
               {speedDisplay}
             </span>
-            <span className="mt-0.5 text-[10px] font-extrabold tracking-[0.22em] text-sky-300 uppercase">
+            <span className="mt-0.5 text-[8px] font-extrabold tracking-[0.2em] text-sky-300 uppercase">
               KM/H
             </span>
-            <div className="mt-2 flex items-center gap-1.5 rounded-md bg-black/55 px-2.5 py-0.5 border border-white/15">
-              <span className="text-[10px] font-bold tracking-wider text-slate-300 uppercase">
-                GEAR:
-              </span>
+            <div className="mt-1 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 border border-white/20">
+              <span className="text-[8px] font-bold text-slate-300 uppercase">G:</span>
               <span
                 data-testid="tv-gear-readout"
-                className="font-display text-base font-black text-white tabular-nums"
+                className="font-display text-xs font-black text-white tabular-nums"
               >
                 {liveGauge.gearLabel}
               </span>

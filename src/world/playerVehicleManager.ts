@@ -311,6 +311,7 @@ export interface PlayerVehicleInstance {
     towardWorld?: THREE.Vector3,
   ) => boolean;
   setDamageVisual: (damage01: number) => void;
+  setDirtLevel?: (dirt01: number) => void;
   applyImpactDeformation: (localPoint: THREE.Vector3, localDir: THREE.Vector3, intensity01: number) => void;
   resetDeformation: () => void;
   applyTuningVisuals: (upgrade: VehicleUpgradeConfig) => void;
@@ -2332,7 +2333,7 @@ export interface VehicleTuningController {
   ) => { camberDeg: number; offsetM: number; travelM: number; stiffness: number };
   getBodyBoundsLocal: () => { min: THREE.Vector3; size: THREE.Vector3 };
   getPaintMeshes: () => THREE.Mesh[];
-  applyFinish: (finish: string, charFactor?: number, customHex?: string) => void;
+  applyFinish: (finish: string, charFactor?: number, customHex?: string, dirt01?: number) => void;
   dispose: () => void;
 }
 
@@ -3207,10 +3208,14 @@ export function createVehicleTuningController(params: {
   let lastVinylSignature = '';
   let lastTireTextSignature = '';
   let lastCharApplied = 1;
+  let lastDirtApplied = 0;
   const _tmpCol = new THREE.Color();
+  const _dirtColor = new THREE.Color(0x6e5a42);
 
-  const applyFinish = (finish: string, charFactor = 1, customHex = '') => {
+  const applyFinish = (finish: string, charFactor = 1, customHex = '', dirt01 = lastDirtApplied) => {
     lastCharApplied = charFactor;
+    lastDirtApplied = Math.max(0, Math.min(1, dirt01));
+    const dirtAmt = lastDirtApplied;
     const preset = EXTERIOR_FINISH_PRESETS[finish] ?? EXTERIOR_FINISH_PRESETS.Original;
     const hasHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
     const envIntensity =
@@ -3231,25 +3236,31 @@ export function createVehicleTuningController(params: {
       if (hasHex) {
         // Swap to cached 1x1 white map instead of null so USE_MAP stays unchanged (zero shader recompile/black flash)
         entry.mat.map = entry.origMap ? whiteMap : null;
-        entry.mat.color.set(customHex).multiplyScalar(charFactor);
+        _tmpCol.set(customHex).multiplyScalar(charFactor);
       } else if (typeof preset.hex === 'number') {
         entry.mat.map = entry.origMap ? whiteMap : null;
-        entry.mat.color.setHex(preset.hex).multiplyScalar(charFactor);
+        _tmpCol.setHex(preset.hex).multiplyScalar(charFactor);
       } else if (finish === 'Chrome') {
         entry.mat.map = entry.origMap ? whiteMap : null;
-        entry.mat.color.setHex(0xdce4ef).multiplyScalar(charFactor);
+        _tmpCol.setHex(0xdce4ef).multiplyScalar(charFactor);
       } else {
         entry.mat.map = entry.origMap;
-        entry.mat.color.copy(entry.baseColor).multiplyScalar(charFactor);
+        _tmpCol.copy(entry.baseColor).multiplyScalar(charFactor);
       }
-      entry.mat.envMapIntensity = envIntensity;
-      entry.mat.roughness = preset.roughness ?? entry.baseRoughness;
-      entry.mat.metalness = preset.metalness ?? entry.baseMetalness;
+      if (dirtAmt > 0.01) {
+        _tmpCol.lerp(_dirtColor, dirtAmt * 0.42);
+      }
+      entry.mat.color.copy(_tmpCol);
+      entry.mat.envMapIntensity = envIntensity * (1 - dirtAmt * 0.55);
+      entry.mat.roughness = Math.min(1, (preset.roughness ?? entry.baseRoughness) + dirtAmt * 0.36);
+      entry.mat.metalness = (preset.metalness ?? entry.baseMetalness) * (1 - dirtAmt * 0.48);
       const physMat = entry.mat as THREE.MeshPhysicalMaterial;
       if ('clearcoat' in physMat && typeof physMat.clearcoat === 'number') {
-        physMat.clearcoat = preset.clearcoat ?? entry.baseClearcoat;
-        physMat.clearcoatRoughness =
-          preset.clearcoatRoughness ?? entry.baseClearcoatRoughness;
+        physMat.clearcoat = (preset.clearcoat ?? entry.baseClearcoat) * (1 - dirtAmt * 0.85);
+        physMat.clearcoatRoughness = Math.min(
+          1,
+          (preset.clearcoatRoughness ?? entry.baseClearcoatRoughness) + dirtAmt * 0.45,
+        );
       }
     }
   };
@@ -5695,6 +5706,16 @@ export async function createPlayerVehicleInstance(
         lastAppliedUpgrade?.exteriorFinish ?? 'Original',
         lastCharFactor,
         lastAppliedUpgrade?.exteriorPaintHex ?? '',
+      );
+      syncFuelDoorPaint();
+    },
+    setDirtLevel: (dirt01: number) => {
+      const clamped = Math.min(1, Math.max(0, dirt01));
+      tuningController.applyFinish(
+        lastAppliedUpgrade?.exteriorFinish ?? 'Original',
+        lastCharFactor,
+        lastAppliedUpgrade?.exteriorPaintHex ?? '',
+        clamped,
       );
       syncFuelDoorPaint();
     },

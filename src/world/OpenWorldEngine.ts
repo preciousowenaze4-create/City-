@@ -26,13 +26,17 @@ import {
   type CityHighwayPortalSpec,
   type HighwayGantryGroupHandle,
 } from './cityHighwayNetwork';
-import { computeTargetRenderPixelRatio } from './renderClarity';
+import {
+  computeTargetRenderPixelRatio,
+  getDeviceDrawDistanceProfile,
+} from './renderClarity';
 import { isSmartTvEnvironment } from './tvRemoteProtocol';
 import {
   detectSoftwareGlRendererString,
   formatTvGraphicsError,
   getWebGLInitAttempts,
   hasWebGL2Support,
+  setForcedSmartTvMode,
 } from './tvGraphicsProfile';
 import {
   isChunkVisibleFromCamera,
@@ -177,6 +181,13 @@ export interface WorldStats {
   fuelCostSession: number;
   fuelNotice: string | null;
   gasParkHint?: string | null;
+  dirtLevel?: number;
+  nearCarWash?: boolean;
+  isWashing?: boolean;
+  carWashProgress?: number;
+  carWashLabel?: string;
+  nearestCarWashDistM?: number;
+  carWashCanStart?: boolean;
 }
 
 export interface CameraPose {
@@ -191,6 +202,7 @@ export interface OpenWorldListeners {
   onStatsChange: (stats: WorldStats) => void;
   onContextLost: (lost: boolean) => void;
   onError: (msg: string) => void;
+  forceSmartTv?: boolean;
 }
 
 const _camFlyPos = new THREE.Vector3();
@@ -272,6 +284,18 @@ export class OpenWorldEngine {
   private highwayCooldownUntil = 0;
   private highwayFadeEl: HTMLDivElement | null = null;
   private readonly fallbackAtmoMat = new THREE.MeshStandardMaterial();
+  private carWashFrame = {
+    nearCarWash: false,
+    insideCarWash: false,
+    canWash: false,
+    isWashing: false,
+    washProgress01: 0,
+    washLocked: false,
+    nearestSiteId: 'nyc_wash',
+    nearestSiteLabel: 'Midtown Wash',
+    nearestSiteDistM: 9999,
+    washCompletedJustNow: false,
+  };
   private gasStationFrame = {
     nearestStationName: 'I-95 Fuel Plaza',
     nearestStationDistM: 1000,
@@ -304,12 +328,14 @@ export class OpenWorldEngine {
     typeof navigator !== 'undefined' &&
     (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  private isAndroid =
+    !this.isIOS && typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
   private isSmartTv = isSmartTvEnvironment();
   private isMobile =
     this.isIOS ||
+    this.isAndroid ||
     this.isSmartTv ||
-    (typeof navigator !== 'undefined' &&
-      /Mobi|Android/i.test(navigator.userAgent));
+    (typeof navigator !== 'undefined' && /Mobi/i.test(navigator.userAgent));
   private timeMode: TimeMode = 'day';
   private timeOfDay = 12.5;
   private weather: WeatherMode = 'clear';
@@ -488,6 +514,11 @@ export class OpenWorldEngine {
   constructor(container: HTMLElement, listeners: OpenWorldListeners) {
     this.container = container;
     this.listeners = listeners;
+    this.isSmartTv = Boolean(listeners.forceSmartTv || isSmartTvEnvironment());
+    if (this.isSmartTv) {
+      this.isMobile = true;
+    }
+    setForcedSmartTvMode(this.isSmartTv);
     this.unsubscribeExhaustCrack = carAudioEngine.onExhaustCrack((intensity) => {
       if (this.disposed || !this.showroomUpgradeTab?.startsWith('tuning')) return;
       this.showroomRevFlame = Math.max(
@@ -652,7 +683,12 @@ export class OpenWorldEngine {
     const startAspect = width / Math.max(height, 1);
     this.lastResizeAspect = startAspect;
     const startFov = this.computeTargetFov(startAspect);
-    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.6, 7500);
+    const drawProfile = getDeviceDrawDistanceProfile({
+      isSmartTv: this.isSmartTv,
+      isIOS: this.isIOS,
+      isAndroid: this.isAndroid,
+    });
+    this.camera = new THREE.PerspectiveCamera(startFov, startAspect, 0.6, drawProfile.cameraFar);
     const startPreset = CAMERA_PRESETS[0];
     const startView = getGarageShowcaseView(0, startAspect);
     this.activeZone = startPreset.id;
@@ -1762,6 +1798,12 @@ export class OpenWorldEngine {
     engineState: EngineIgnitionState;
     fuelLevel: number;
     isRefueling: boolean;
+    onFoot: boolean;
+    nearDriverDoor: boolean;
+    playerMode: string;
+    doorsOpen: boolean;
+    hoodOpen: boolean;
+    bootOpen: boolean;
   } {
     const pStatus = this.openWorldActors?.getPlayerStatus();
     return {
@@ -1774,6 +1816,12 @@ export class OpenWorldEngine {
       engineState: pStatus?.engineState ?? 'off',
       fuelLevel: pStatus?.fuelLevel ?? 78,
       isRefueling: Boolean(pStatus?.isRefueling),
+      onFoot: Boolean(pStatus?.onFoot),
+      nearDriverDoor: Boolean(pStatus?.nearDriverDoor),
+      playerMode: pStatus?.playerMode ?? 'driving',
+      doorsOpen: Boolean(pStatus?.doorsOpen),
+      hoodOpen: Boolean(pStatus?.hoodOpen),
+      bootOpen: Boolean(pStatus?.bootOpen),
     };
   }
 
@@ -1808,6 +1856,19 @@ export class OpenWorldEngine {
     const added = this.openWorldActors?.buyEmergencyFuel() ?? 0;
     this.emitStats(true);
     return added;
+  }
+
+  public triggerCarWash(): boolean {
+    this.unlockAudioOnGesture();
+    if (!this.openWorldActors || !this.openWorldState?.startCarWash) return false;
+    const p = this.openWorldActors.getPlayerStatus();
+    if (p.isWashing) return false;
+    const ok = this.openWorldState.startCarWash(p.x, p.z);
+    if (ok) {
+      this.openWorldActors.setCarWashLocked(true, 0, false);
+      this.emitStats(true);
+    }
+    return ok;
   }
 
   public enterOrExitVehicle(): void {
@@ -5594,6 +5655,24 @@ export class OpenWorldEngine {
           this.openWorldActors.setRefuelingActive(false);
         }
       }
+      if (mode === 'play' && this.openWorldActors && this.openWorldState?.updateCarWashes) {
+        const pWash = this.openWorldActors.getPlayerStatus();
+        const prevFrame = this.carWashFrame;
+        this.carWashFrame = this.openWorldState.updateCarWashes(
+          dt,
+          elapsed,
+          pWash.x,
+          pWash.z,
+          pWash.speedKmh,
+          pWash.dirtLevel ?? 0,
+          carAudioEngine.isMuted(),
+        );
+        if (this.carWashFrame.isWashing) {
+          this.openWorldActors.setCarWashLocked(true, this.carWashFrame.washProgress01, false);
+        } else if (this.carWashFrame.washCompletedJustNow || prevFrame.isWashing) {
+          this.openWorldActors.setCarWashLocked(false, 1, this.carWashFrame.washCompletedJustNow);
+        }
+      }
       if (mode !== 'garage') {
         if (this.onlineRoomActive && this.openWorldActors) {
           const p = this.openWorldActors.getPlayerStatus();
@@ -6018,7 +6097,12 @@ export class OpenWorldEngine {
     const fuelCostNow = Math.round(pStatus?.fuelCostSession ?? 0);
     const fuelNoteNow = pStatus?.fuelNotice ?? '';
     const gasParkHintNow = this.gasStationFrame.parkHint ?? '';
-    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}|${fuelPctRounded}|${isRefuelingNow ? 1 : 0}|${nearGasBayNow ? 1 : 0}|${nozzleConn ? 1 : 0}|${fuelCostNow}|${this.gasStationFrame.nearestStationDistM}|${fuelNoteNow}|${gasParkHintNow}`;
+    const dirtRounded = Math.round(pStatus?.dirtLevel ?? 0);
+    const isWashingNow = Boolean(this.carWashFrame.isWashing);
+    const nearWashNow = Boolean(this.carWashFrame.nearCarWash);
+    const canWashNow = Boolean(this.carWashFrame.canWash);
+    const washPctNow = Math.round(this.carWashFrame.washProgress01 * 100);
+    const sig = `${this.isLoaded}|${Math.round(this.loadProgress * 100)}|${this.connectionPaused}|${this.districtsLoaded}|${this.peopleCount}|${this.timeMode}|${Math.round(this.timeOfDay * 10)}|${this.weather}|${this.currentArea}|${this.activeZone}|${pStatus?.vehicleLabel ?? ''}|${healthRounded}|${engineState}|${gearLbl}|${maxGears}|${isFlipped}|${this.touchControl.driveTrain}|${this.freeCam}|${this.mapRevision}|${this.carUpgradePhase}|${pMode}|${nearDrv ? 1 : 0}|${nearPass ? 1 : 0}|${nearHd ? 1 : 0}|${nearTrk ? 1 : 0}|${hoodOp ? 1 : 0}|${bootOp ? 1 : 0}|${isStopped ? 1 : 0}|${fuelPctRounded}|${isRefuelingNow ? 1 : 0}|${nearGasBayNow ? 1 : 0}|${nozzleConn ? 1 : 0}|${fuelCostNow}|${this.gasStationFrame.nearestStationDistM}|${fuelNoteNow}|${gasParkHintNow}|${dirtRounded}|${isWashingNow ? 1 : 0}|${nearWashNow ? 1 : 0}|${canWashNow ? 1 : 0}|${washPctNow}`;
     if (!force && sig === this.lastStatsSig) {
       return;
     }
@@ -6072,6 +6156,13 @@ export class OpenWorldEngine {
       fuelCostSession: fuelCostNow,
       fuelNotice: pStatus?.fuelNotice ?? null,
       gasParkHint: this.gasStationFrame.parkHint ?? null,
+      dirtLevel: dirtRounded,
+      nearCarWash: nearWashNow,
+      isWashing: isWashingNow,
+      carWashProgress: this.carWashFrame.washProgress01,
+      carWashLabel: this.carWashFrame.nearestSiteLabel,
+      nearestCarWashDistM: this.carWashFrame.nearestSiteDistM,
+      carWashCanStart: canWashNow,
     });
   }
 
