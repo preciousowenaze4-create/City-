@@ -2130,6 +2130,14 @@ export class OpenWorldEngine {
     this.showroomTuning?.applyVinylsFast(vinyls);
   }
 
+  public previewShowroomBodyKitDirect(selections: Record<string, string>, instant = false): void {
+    this.showroomTuning?.applyBodyKitFast(selections, instant);
+  }
+
+  public getActiveBodyKitCatalog() {
+    return this.showroomTuning?.getBuiltInBodyKits() ?? null;
+  }
+
   public setShowroomOrbitEnabled(enabled: boolean): void {
     this.controls.enabled = enabled;
   }
@@ -3178,6 +3186,7 @@ export class OpenWorldEngine {
           dt,
         });
       }
+      this.showroomTuning?.updateBodyKitAnimation(dt);
     }
   }
 

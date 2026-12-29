@@ -475,7 +475,7 @@ test('Polestar 4 (2026) EV and Dodge Challenger SRT Demon are removed; BMW M2 CS
     false,
     'Polestar 4 must not be in UPLOADED_GARAGE_CARS',
   );
-  assert.equal(UPLOADED_GARAGE_CARS.length, 3, 'Exactly 3 built-in cars must exist in catalog');
+  assert.equal(UPLOADED_GARAGE_CARS.length, 4, 'Exactly 4 built-in cars must exist in catalog');
   for (const c of UPLOADED_GARAGE_CARS) {
     assert.equal(c.priceCash, 0, `${c.id} should be free`);
     assert.equal(c.priceCoins, 0, `${c.id} should be free`);
@@ -533,6 +533,43 @@ test('Polestar 4 (2026) EV and Dodge Challenger SRT Demon are removed; BMW M2 CS
   assert.ok(
     ENGINE_SOUND_PACKS.american_v8_muscle.clips.idle.includes('/bmw_m2_cs/'),
     'Muscle V8 profile must point to real recorded audio folder (no fake loop)',
+  );
+
+  // Newly uploaded Dodge Challenger SRT Hellcat (with real-time weight, HP, built-in animated body swaps & real Hellcat video audio)
+  const hellcat = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_hellcat');
+  assert.ok(hellcat, 'Dodge Challenger SRT Hellcat must be in catalog');
+  assert.equal(hellcat.brand, 'Dodge');
+  assert.equal(hellcat.horsepower, 717);
+  assert.equal(hellcat.weightKg, 2015);
+  assert.equal(hellcat.torqueNm, 889);
+  assert.equal(hellcat.drivetrain, 'RWD');
+  assert.equal(hellcat.physics.engineProfile, 'dodge_hellcat_v8');
+  assert.equal(hellcat.physics.redlineRpm, 6200);
+  assert.equal(hellcat.physics.idleRpm, 720);
+  assert.ok(hellcat.builtInBodyKits && hellcat.builtInBodyKits.slots.length === 8);
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_hellcat.glb')));
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/thumb_hellcat.jpg')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/start.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/on_1500.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/on_6600.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/pop.wav')));
+  assert.equal(
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.supercharger,
+    '/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav',
+  );
+  assert.equal(
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.start.includes('/bmw_m2_cs/'),
+    false,
+    'Hellcat start.wav must NOT use BMW audio',
+  );
+  const { computeSuperchargerAggression: calcScAgg, resolveEngineProfileForVehicle: resolveProf } =
+    await import('./garageVehicles');
+  assert.equal(resolveProf({ brand: 'Dodge', name: 'Challenger SRT Hellcat' }), 'dodge_hellcat_v8');
+  assert.ok(
+    calcScAgg({ profile: 'dodge_hellcat_v8', engineId: 'stock', turboTier: 0, ecuStage: 0 }) >= 1.0,
+    'Dodge Hellcat must have active supercharger whine even stock',
   );
 });
 

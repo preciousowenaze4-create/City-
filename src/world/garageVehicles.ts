@@ -4,6 +4,10 @@ import type {
   VehicleCapabilities,
   VehiclePhysicsProfile,
 } from './vehicleCapabilities';
+import {
+  DODGE_HELLCAT_BODY_KIT_CATALOG,
+  type BuiltInBodyKitCatalog,
+} from './bodyKitSwaps';
 
 export type VehicleOrigin = 'EUROPE' | 'JAPAN' | 'USA';
 export type VehicleBodyType = 'SEDAN' | 'SPORT' | 'OFFROAD';
@@ -929,6 +933,7 @@ export interface VehicleUpgradeConfig {
   tireTextColorHex: string;
   tireTextSize: number;
   vinyls: VehicleVinylLayer[];
+  bodyKitSlots?: Record<string, string>;
 }
 
 // 2026 BMW M2 CS (G87) ZF 8HP 8-speed M Steptronic factory gear ratios & final drive
@@ -958,6 +963,7 @@ export interface GarageVehicleSpec {
   origin?: VehicleOrigin;
   bodyType?: VehicleBodyType;
   vehicleClass?: string;
+  builtInBodyKits?: BuiltInBodyKitCatalog;
   isNew?: boolean;
   isPremium?: boolean;
   torqueNm?: number;
@@ -1115,6 +1121,26 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
       },
     ),
   },
+  dodge_hellcat_v8: {
+    id: 'dodge_hellcat_v8',
+    label: 'Dodge SRT Hellcat (6.2L Supercharged HEMI V8)',
+    shortDesc: 'Real Recorded Hellcat V8 Grumble, Cold Start & Live Supercharger Whine',
+    idleRpm: 720,
+    redlineRpm: 6200,
+    clips: makeClipSet(
+      'dodge_challenger_srt_hellcat',
+      [1500, 2100, 2900, 3800, 4800, 5800, 6600],
+      [1600, 2400, 3400, 4600, 5800],
+      {
+        idle: 720,
+        onLow: 1500,
+        onHigh: 5800,
+        offLow: 1600,
+        offHigh: 4600,
+      },
+      '/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav',
+    ),
+  },
   exotic_v10_supercar: {
     id: 'exotic_v10_supercar',
     label: 'Exotic V10 / V12 (Real Recorded)',
@@ -1210,6 +1236,11 @@ export function resolveEngineProfileForVehicle(input?: {
   // Exotic V10 / V12 / flat-plane V8 supercars (McLaren, Ferrari, Lamborghini, Porsche GT, NSX, R8, Pagani, Bugatti)
   if (/nsx|ferrari|lambo|lamborghini|huracan|aventador|gallardo|mclaren|720s|765lt|750s|600lt|570s|artura|\bp1\b|senna|porsche|gt3|gt2|carrera|audi[\s_-]*r8|\br8\b|\blfa\b|pagani|bugatti|koenigsegg|aston|laferrari|458|488|f8|sf90|v10|v12/.test(haystack)) {
     return 'exotic_v10_supercar';
+  }
+
+  // Dodge SRT Hellcat / Demon / Charger / Challenger use the real supercharged HEMI V8 pack
+  if (/hellcat|demon|redeye|jailbreak|challenger|charger|srt|hemi|\bdodge\b/.test(haystack)) {
+    return 'dodge_hellcat_v8';
   }
 
   // American V8 muscle cars, trucks & Mercedes-AMG V8s (including Corsa Vela & Ocean Drive Convertible)
@@ -1759,6 +1790,11 @@ export const HONDA_CIVIC_TYPE_R_MODEL_URL = HONDA_CIVIC_TYPE_R_LOCAL_URL;
 export const LIBRECORSA_LC26_LOCAL_URL = '/models/vehicles/librecorsa_lc26.glb';
 export const LIBRECORSA_LC26_MODEL_URL = LIBRECORSA_LC26_LOCAL_URL;
 
+export const DODGE_HELLCAT_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/hellcat_upgradable_v2.glb';
+export const DODGE_HELLCAT_LOCAL_URL = '/models/vehicles/dodge_challenger_srt_hellcat.glb';
+export const DODGE_HELLCAT_MODEL_URL = DODGE_HELLCAT_LOCAL_URL;
+
 /**
  * Built-in uploaded user vehicles catalog.
  * Each vehicle has its own authentic specs, capabilities, and dedicated real recorded engine audio pack.
@@ -1959,6 +1995,73 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasSpoilerWing: true,
       hasActiveAeroWing: true,
       exhaustTipCount: 1,
+    },
+  },
+  {
+    id: 'dodge_challenger_srt_hellcat',
+    name: 'Challenger SRT Hellcat',
+    brand: 'Dodge',
+    modelUrl: DODGE_HELLCAT_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_hellcat.jpg',
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 717,
+    weightKg: 2015,
+    drivetrain: 'RWD',
+    origin: 'USA',
+    bodyType: 'SPORT',
+    vehicleClass: 'S+',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 889,
+    dragCoeff: 0.38,
+    aspiration: '6.2L SUPERCHARGED HEMI V8',
+    brakeForce: 1580,
+    shiftTimeSec: 0.145,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    builtInBodyKits: DODGE_HELLCAT_BODY_KIT_CATALOG,
+    physics: {
+      engineProfile: 'dodge_hellcat_v8',
+      audioClips: ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips,
+      horsepower: 717,
+      weightKg: 2015,
+      topSpeedKmh: 327,
+      zeroToHundredSec: 3.5,
+      redlineRpm: 6200,
+      idleRpm: 720,
+      drivetrain: 'RWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 8,
+      gearRatios: [4.71, 3.14, 2.10, 1.67, 1.29, 1.00, 0.84, 0.67],
+      finalDrive: 2.62,
+      weightDistributionFront: 0.57,
+      tireRadiusM: 0.354,
+      peakTorqueRpm: 4800,
+      peakPowerRpm: 6000,
+      frontalAreaM2: 2.48,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: true,
+      hasOpeningTrunk: true,
+      hasDriftMode: true,
+      exhaustTipCount: 2,
     },
   },
 ];
@@ -2483,7 +2586,9 @@ export function computeSuperchargerAggression(opts: {
 
   let base = 0;
 
-  if (engineId === 'v6_38_supercharged' && opts.profile !== 'bmw_m2_cs_s58_i6') {
+  if (opts.profile === 'dodge_hellcat_v8') {
+    base = 1.18;
+  } else if (engineId === 'v6_38_supercharged' && opts.profile !== 'bmw_m2_cs_s58_i6') {
     base = 0.90;
   } else if (opts.aspiration && /supercharg|blower|blown/i.test(opts.aspiration)) {
     base = 0.95;
@@ -2553,6 +2658,7 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     tireTextColorHex: '#FFFFFF',
     tireTextSize: 1.0,
     vinyls: [],
+    bodyKitSlots: {},
   };
 }
 
@@ -2632,6 +2738,15 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
     gearboxTier: (safeNum(saved.gearboxTier, defaults.gearboxTier, 0, 1) as 0 | 1),
     gearRatios: savedRatios,
     vinyls: savedVinyls,
+    bodyKitSlots:
+      saved.bodyKitSlots && typeof saved.bodyKitSlots === 'object' && !Array.isArray(saved.bodyKitSlots)
+        ? Object.fromEntries(
+            Object.entries(saved.bodyKitSlots).filter(
+              (entry): entry is [string, string] =>
+                typeof entry[0] === 'string' && typeof entry[1] === 'string',
+            ),
+          )
+        : {},
     exteriorPaintHex: typeof saved.exteriorPaintHex === 'string' ? saved.exteriorPaintHex : '',
     windowPaintHex: typeof saved.windowPaintHex === 'string' ? saved.windowPaintHex : '',
     wheelStyleId:
@@ -2948,6 +3063,14 @@ export function updateVehicleUpgrade(
       [vehicleId]: {
         ...prev,
         ...patch,
+        ...(patch.bodyKitSlots !== undefined
+          ? {
+              bodyKitSlots: {
+                ...(prev.bodyKitSlots && typeof prev.bodyKitSlots === 'object' ? prev.bodyKitSlots : {}),
+                ...patch.bodyKitSlots,
+              },
+            }
+          : {}),
       },
     },
   };

@@ -11,6 +11,7 @@ export type EngineSoundProfile =
   | 'polestar_4_ev'
   | 'turbo_i4_sport'
   | 'american_v8_muscle'
+  | 'dodge_hellcat_v8'
   | 'exotic_v10_supercar'
   | 'modern_gt_v6'
   | 'librecorsa_f1_2026';

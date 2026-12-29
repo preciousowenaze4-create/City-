@@ -2587,6 +2587,7 @@ export async function createOpenWorldActors(options: {
     const throttleJumpNow = Math.max(0, throttleInput - carState.prevThrottleInput);
     const isHeavyV8 =
       phys.engineProfile === 'american_v8_muscle' ||
+      phys.engineProfile === 'dodge_hellcat_v8' ||
       upg.engineId !== 'stock';
     const powerRockScale = clamp((eff.horsepower || 500) / 700, 0.55, 1.85);
     if (!isElectric && engineRunning && throttleJumpNow > 0.14) {
@@ -2996,6 +2997,7 @@ export async function createOpenWorldActors(options: {
       const revFactor = clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1);
       const isMuscleCar =
         phys.engineProfile === 'american_v8_muscle' ||
+        phys.engineProfile === 'dodge_hellcat_v8' ||
         upg.engineId !== 'stock';
       const camRumbleAmp = isMuscleCar
         ? 0.0007 + revFactor * 0.0008 + upg.exhaustTier * 0.00015

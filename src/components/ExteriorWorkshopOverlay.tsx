@@ -45,14 +45,20 @@ import {
   type VinylShapeDefinition,
 } from '../world/vinylDecalLibrary';
 import { getWheelThumbnailUrl, WHEEL_CATALOG } from '../world/wheelCatalog';
+import {
+  matchesBodyKitPreset,
+  type BuiltInBodyKitCatalog,
+  type BuiltInBodyKitPreset,
+} from '../world/bodyKitSwaps';
 
 type PaintTargetMode = 'CAR' | 'WINDOW' | 'WHEELS' | 'CALIPERS' | 'VINYL';
 type CarFinishMode = 'MAIN' | 'METALLIC' | 'MATTE' | 'SATIN' | 'CHROME' | 'ORIGINAL';
-type WorkshopTrayMode = 'VINYLS' | 'WHEELS' | 'FLAGS' | 'STICKERS' | 'EDIT';
+type WorkshopTrayMode = 'VINYLS' | 'BODY' | 'WHEELS' | 'FLAGS' | 'STICKERS' | 'EDIT';
 type WheelAxleScope = 'R' | 'ALL' | 'F';
 
 const PAINT_TARGETS: readonly PaintTargetMode[] = ['CAR', 'WINDOW', 'WHEELS', 'CALIPERS', 'VINYL'];
-const TRAY_MODES: readonly WorkshopTrayMode[] = ['VINYLS', 'WHEELS', 'FLAGS', 'STICKERS', 'EDIT'];
+const BASE_TRAY_MODES: readonly WorkshopTrayMode[] = ['VINYLS', 'WHEELS', 'FLAGS', 'STICKERS', 'EDIT'];
+const BODY_TRAY_MODES: readonly WorkshopTrayMode[] = ['VINYLS', 'BODY', 'WHEELS', 'FLAGS', 'STICKERS', 'EDIT'];
 const CAR_FINISH_MODES: readonly CarFinishMode[] = [
   'MAIN',
   'METALLIC',
@@ -226,12 +232,28 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   const upgradeRef = useRef(upgrade);
   upgradeRef.current = upgrade;
 
+  const bodyKitCatalog = useMemo<BuiltInBodyKitCatalog | null>(
+    () => car.builtInBodyKits ?? engineRef.current?.getActiveBodyKitCatalog() ?? null,
+    [car.builtInBodyKits, car.id, engineRef],
+  );
+  const availableTrayModes = bodyKitCatalog ? BODY_TRAY_MODES : BASE_TRAY_MODES;
+
+  // Reset BODY tab cleanly if user switches to a car without built-in body swaps
+  useEffect(() => {
+    if (trayMode === 'BODY' && !bodyKitCatalog) {
+      setTrayMode('VINYLS');
+    }
+  }, [bodyKitCatalog, trayMode]);
+
   // Auto-switch paint target to RIMS when entering WHEELS mode (matching IMG_6415)
   useEffect(() => {
     if (trayMode === 'WHEELS') {
       setPendingPlaceShape(null);
       setShowGizmo(false);
       setPaintTarget('WHEELS');
+    } else if (trayMode === 'BODY') {
+      setPendingPlaceShape(null);
+      setShowGizmo(false);
     } else if (trayMode === 'EDIT' && activeLayer) {
       setShowGizmo(true);
       setPaintTarget('VINYL');
@@ -547,10 +569,26 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   };
 
   const handleCycleTrayMode = (dir: -1 | 1) => {
-    const idx = TRAY_MODES.indexOf(trayMode);
-    const nextIdx = (idx + dir + TRAY_MODES.length) % TRAY_MODES.length;
-    setTrayMode(TRAY_MODES[nextIdx]);
+    const idx = availableTrayModes.indexOf(trayMode);
+    const nextIdx = (idx + dir + availableTrayModes.length) % availableTrayModes.length;
+    setTrayMode(availableTrayModes[nextIdx]);
     setBarCollapsed(false);
+  };
+
+  const handleSelectBodyKitOption = (slotId: string, optionId: string, label: string) => {
+    const nextSlots: Record<string, string> = {
+      ...(upgrade.bodyKitSlots ?? {}),
+      [slotId]: optionId,
+    };
+    engineRef.current?.previewShowroomBodyKitDirect(nextSlots, false);
+    updateVehicleUpgrade(car.id, { bodyKitSlots: { [slotId]: optionId } });
+    setNotice(`Body: ${label}`);
+  };
+
+  const handleSelectBodyKitPreset = (preset: BuiltInBodyKitPreset) => {
+    engineRef.current?.previewShowroomBodyKitDirect(preset.selections, false);
+    updateVehicleUpgrade(car.id, { bodyKitSlots: { ...preset.selections } });
+    setNotice(`Body Preset: ${preset.label}`);
   };
 
   const currentCarFinishMode = configStringToFinishMode(upgrade.exteriorFinish);
@@ -1020,7 +1058,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             : currentCarFinishMode;
 
   const isTextLayerActive = activeLayer?.shapeId === 'letter_t';
-  const showActiveDecalControls = Boolean(activeLayer && showGizmo && trayMode !== 'WHEELS' && !pendingPlaceShape);
+  const showActiveDecalControls = Boolean(
+    activeLayer && showGizmo && trayMode !== 'WHEELS' && trayMode !== 'BODY' && !pendingPlaceShape,
+  );
   const activeLayerThumb = activeLayer ? getDecalThumbnailUrl(activeLayer.shapeId, '#FFFFFF') : '';
 
   return (
@@ -1871,6 +1911,30 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                   />
                 </button>
               </div>
+            ) : trayMode === 'BODY' && bodyKitCatalog ? (
+              <div className="flex items-center gap-1">
+                {bodyKitCatalog.presets.map((preset) => {
+                  const isActivePreset = matchesBodyKitPreset(
+                    bodyKitCatalog,
+                    preset,
+                    upgrade.bodyKitSlots,
+                  );
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectBodyKitPreset(preset)}
+                      className={`rounded-[2px] border px-2 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-colors ${
+                        isActivePreset
+                          ? 'border-[#22c55e] bg-emerald-600/85 text-white'
+                          : 'border-white/55 bg-slate-950/75 text-white hover:bg-white/15'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
             ) : trayMode !== 'WHEELS' && trayMode !== 'EDIT' ? (
               <div className="flex overflow-hidden rounded-[2px] border border-white/55 bg-slate-950/75">
                 <button
@@ -1901,10 +1965,10 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             )}
           </div>
 
-          {/* Center-right Mode Switcher (< VINYLS | WHEELS | FLAGS | STICKERS | EDIT >) */}
+          {/* Center-right Mode Switcher (< VINYLS | [BODY] | WHEELS | FLAGS | STICKERS | EDIT >) */}
           <div className="flex items-center gap-1">
             <div className="hidden xl:flex items-center overflow-hidden rounded-[2px] border border-white/45 bg-slate-950/75">
-              {TRAY_MODES.map((m) => (
+              {availableTrayModes.map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -2019,8 +2083,51 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
         )}
 
+        {/* Built-in Animated Body Swaps Strip (only shown for vehicles with built-in Upgrade_* parts) */}
+        {!barCollapsed && trayMode === 'BODY' && bodyKitCatalog && (
+          <div
+            data-testid="workshop-bodykit-strip"
+            className="pointer-events-auto flex items-stretch gap-1.5 overflow-x-auto no-scrollbar bg-transparent p-0"
+          >
+            {bodyKitCatalog.slots.map((slot) => {
+              const currentOptId = upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId;
+              return (
+                <div
+                  key={slot.id}
+                  className="flex shrink-0 flex-col justify-between rounded-[2px] border border-white/45 bg-slate-950/75 px-1.5 py-1 text-white"
+                >
+                  <span className="mb-1 text-center font-display text-[8px] font-extrabold uppercase tracking-wider text-sky-200">
+                    {slot.shortLabel}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {slot.options.map((opt) => {
+                      const active = currentOptId === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
+                          aria-label={`${slot.label}: ${opt.label}`}
+                          aria-pressed={active}
+                          className={`rounded-[2px] border px-2 py-1 font-display text-[9px] font-extrabold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'border-[#22c55e] bg-emerald-500/30 text-white shadow-[0_0_0_1px_rgba(34,197,94,0.6)]'
+                              : 'border-white/35 bg-white/10 text-white/90 hover:border-white hover:bg-white/20'
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Compact Virtualized Horizontal Strip */}
-        {!barCollapsed && trayMode !== 'EDIT' && (
+        {!barCollapsed && trayMode !== 'EDIT' && trayMode !== 'BODY' && (
           <div
             ref={stripScrollRef}
             onScroll={(e) => setScrollLeftPx(e.currentTarget.scrollLeft)}

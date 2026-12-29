@@ -19,6 +19,11 @@ import {
   type VehicleVinylLayer,
 } from './garageVehicles';
 import { fetchGlbWithProgress, getCachedGlb } from './glbCache';
+import {
+  discoverBuiltInBodyKitsFromNodeNames,
+  resolveBodyKitNodeStates,
+  type BuiltInBodyKitCatalog,
+} from './bodyKitSwaps';
 import { renderVinylAtlasCanvas } from './vinylDecalLibrary';
 import {
   buildCustom3DWheelGroup,
@@ -2323,6 +2328,9 @@ export interface VehicleTuningController {
     caliperPaintHex?: string;
   }) => void;
   applyVinylsFast: (vinyls: readonly VehicleVinylLayer[]) => void;
+  applyBodyKitFast: (selections: Record<string, string>, instant?: boolean) => void;
+  updateBodyKitAnimation: (dt: number) => void;
+  getBuiltInBodyKits: () => BuiltInBodyKitCatalog | null;
   updateStruts: (shockOffsets?: readonly number[]) => void;
   getRideHeightOffset: () => number;
   getWheelRadiusAvgDelta: () => number;
@@ -2426,6 +2434,88 @@ export function createVehicleTuningController(params: {
     remoteLightweight = false,
   } = params;
   root.updateMatrixWorld(true);
+
+  // 0. Discover built-in GLB body swap slots (Slot_* / Upgrade_* / Stock_*)
+  const bodyKitNodeNames: string[] = [];
+  const bodyKitNodeMap = new Map<string, THREE.Object3D[]>();
+  model.traverse((obj) => {
+    if (!obj.name) return;
+    bodyKitNodeNames.push(obj.name);
+    const list = bodyKitNodeMap.get(obj.name);
+    if (list) list.push(obj);
+    else bodyKitNodeMap.set(obj.name, [obj]);
+  });
+  const builtInBodyKits =
+    discoverBuiltInBodyKitsFromNodeNames(bodyKitNodeNames) ??
+    params.vehicleSpec?.builtInBodyKits ??
+    null;
+
+  interface BodyKitAnimState {
+    obj: THREE.Object3D;
+    baseScale: THREE.Vector3;
+    current: number;
+    target: number;
+  }
+  const bodyKitAnimNodes: BodyKitAnimState[] = [];
+  if (builtInBodyKits) {
+    const tracked = new Set<string>();
+    for (const slot of builtInBodyKits.slots) {
+      for (const opt of slot.options) {
+        for (const n of opt.showNodes) tracked.add(n);
+        for (const n of opt.hideNodes) tracked.add(n);
+      }
+    }
+    const initStates = resolveBodyKitNodeStates(builtInBodyKits, {});
+    for (const nodeName of tracked) {
+      const objs = bodyKitNodeMap.get(nodeName);
+      if (!objs) continue;
+      const shouldShow = initStates.show.has(nodeName);
+      for (const obj of objs) {
+        const s = obj.scale;
+        const looksHidden = Math.abs(s.x) < 0.01 && Math.abs(s.y) < 0.01 && Math.abs(s.z) < 0.01;
+        const baseScale = looksHidden ? new THREE.Vector3(1, 1, 1) : s.clone();
+        const cur = shouldShow ? 1 : 0;
+        obj.scale.copy(baseScale).multiplyScalar(shouldShow ? 1 : 0.0001);
+        obj.visible = shouldShow;
+        bodyKitAnimNodes.push({ obj, baseScale, current: cur, target: cur });
+      }
+    }
+  }
+  let lastBodyKitSig = '';
+  const applyBodyKitFast = (selections: Record<string, string>, instant = false) => {
+    if (!builtInBodyKits || bodyKitAnimNodes.length === 0) return;
+    const states = resolveBodyKitNodeStates(builtInBodyKits, selections);
+    for (let i = 0; i < bodyKitAnimNodes.length; i++) {
+      const entry = bodyKitAnimNodes[i];
+      const nextTarget = states.show.has(entry.obj.name) ? 1 : 0;
+      entry.target = nextTarget;
+      if (instant) {
+        entry.current = nextTarget;
+        entry.obj.scale.copy(entry.baseScale).multiplyScalar(nextTarget > 0.5 ? 1 : 0.0001);
+        entry.obj.visible = nextTarget > 0.5;
+      } else if (nextTarget > 0.5) {
+        entry.obj.visible = true;
+      }
+    }
+  };
+  const updateBodyKitAnimation = (dt: number) => {
+    if (bodyKitAnimNodes.length === 0) return;
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    if (safeDt <= 0) return;
+    const k = 1 - Math.exp(-14 * safeDt);
+    for (let i = 0; i < bodyKitAnimNodes.length; i++) {
+      const entry = bodyKitAnimNodes[i];
+      const diff = entry.target - entry.current;
+      if (Math.abs(diff) < 0.003) {
+        entry.current = entry.target;
+      } else {
+        entry.current += diff * k;
+      }
+      const s = entry.current <= 0.005 ? 0.0001 : entry.current;
+      entry.obj.scale.copy(entry.baseScale).multiplyScalar(s);
+      entry.obj.visible = entry.current > 0.015;
+    }
+  };
 
   // 1. Live EngineA lift/hide via vertex shader + visibility toggle for standalone engine meshes
   const engineEntries: Array<{
@@ -3509,6 +3599,17 @@ export function createVehicleTuningController(params: {
       }
     }
 
+    // Built-in animated body swaps (e.g. Dodge Challenger SRT Hellcat Upgrade_* nodes)
+    if (builtInBodyKits) {
+      const bkSlots = upgrade.bodyKitSlots ?? {};
+      const bkSig = JSON.stringify(bkSlots);
+      if (bkSig !== lastBodyKitSig) {
+        const isFirstApply = lastBodyKitSig === '';
+        lastBodyKitSig = bkSig;
+        applyBodyKitFast(bkSlots, isFirstApply);
+      }
+    }
+
     updateStruts();
   };
 
@@ -3536,6 +3637,9 @@ export function createVehicleTuningController(params: {
     applyUpgrade,
     applyPaintFast,
     applyVinylsFast,
+    applyBodyKitFast,
+    updateBodyKitAnimation,
+    getBuiltInBodyKits: () => builtInBodyKits,
     updateStruts,
     getWheelRadiusAvgDelta,
     getWheelRadiusCornerDelta,
@@ -5799,6 +5903,7 @@ export async function createPlayerVehicleInstance(
     updateAnimation: (dt: number) => {
       mixer.update(dt);
       const safeDt = Math.min(Math.max(dt, 0), 0.05);
+      tuningController.updateBodyKitAnimation(safeDt);
       if (driverMount && !driverUpdatedByDynamics) {
         driverElapsed += safeDt;
         driverDynState.elapsed = driverElapsed;

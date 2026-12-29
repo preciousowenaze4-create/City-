@@ -501,7 +501,7 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
       },
     };
   }
-  if (profile === 'american_v8_muscle') {
+  if (profile === 'american_v8_muscle' || profile === 'dodge_hellcat_v8') {
     return {
       worklet: {
         ...BASE_WORKLET_TEMPLATE,
@@ -1197,6 +1197,7 @@ export class CarAudioEngine {
     const engineAgg = engineTier / 9;
     const isMuscleOrBig =
       this.profile === 'american_v8_muscle' ||
+      this.profile === 'dodge_hellcat_v8' ||
       this.tuningEngineId === 'v8_50_hemi' ||
       this.tuningEngineId === 'v8_40_biturbo' ||
       this.tuningEngineId === 'v12_60_twinturbo';
@@ -1249,23 +1250,24 @@ export class CarAudioEngine {
       return;
     }
     const extraAgg = Math.max(0, agg - 0.9);
+    const isHellcat = this.profile === 'dodge_hellcat_v8';
     this.superchargerFilter.frequency.setTargetAtTime(
-      clamp(650 - extraAgg * 30, 580, 680),
+      clamp((isHellcat ? 780 : 650) - extraAgg * 30, 580, 900),
       now,
       0.04,
     );
     this.superchargerPresence.frequency.setTargetAtTime(
-      clamp(1100 + extraAgg * 160, 1050, 1320),
+      clamp((isHellcat ? 2150 : 1100) + extraAgg * (isHellcat ? 280 : 160), 1050, 2900),
       now,
       0.04,
     );
     this.superchargerPresence.gain.setTargetAtTime(
-      clamp(1.8 + extraAgg * 2.0, 1.5, 4.2),
+      clamp((isHellcat ? 4.4 : 1.8) + extraAgg * (isHellcat ? 2.6 : 2.0), 1.5, 7.2),
       now,
       0.04,
     );
     this.superchargerLowpass.frequency.setTargetAtTime(
-      clamp(2250 + extraAgg * 340, 2100, 2700),
+      clamp((isHellcat ? 5400 : 2250) + extraAgg * (isHellcat ? 600 : 340), 2100, 6800),
       now,
       0.04,
     );
@@ -2283,17 +2285,20 @@ export class CarAudioEngine {
       }
     }
 
-    // Twin-screw supercharger whine on equipped vehicles
+    // Twin-screw supercharger whine ('cry') on equipped vehicles — real-time RPM & lift-off tracking
     if (this.voiceSet.supercharger) {
       const scAgg = isEv ? 0 : this.getSuperchargerAggression();
-      const atQuietIdle = loadInput < 0.05 || rpmNorm < 0.18;
+      const isHellcat = this.profile === 'dodge_hellcat_v8';
+      const atQuietIdle = loadInput < 0.04 || rpmNorm < (isHellcat ? 0.11 : 0.18);
       if (scAgg <= 0 || atQuietIdle) {
-        this.applyVoiceTarget(this.voiceSet.supercharger, 0, 1, now, 0.022);
+        this.applyVoiceTarget(this.voiceSet.supercharger, 0, isHellcat ? 0.72 : 1, now, isHellcat ? 0.055 : 0.022);
       } else {
         const pulleyPitchScale =
           0.96 + clampNumber((scAgg - 0.85) * 0.16, 0, 0.24);
-        const scRate = clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42);
-        const boostRpm = clampNumber((rpmNorm - 0.14) / 0.86, 0, 1);
+        const scRate = isHellcat
+          ? clampNumber((0.58 + rpmNorm * 0.92) * pulleyPitchScale, 0.56, 1.62)
+          : clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42);
+        const boostRpm = clampNumber((rpmNorm - (isHellcat ? 0.08 : 0.14)) / (isHellcat ? 0.92 : 0.86), 0, 1);
         const blowerLoad = clampNumber(
           this.smoothedLoad * (0.35 + 0.65 * loadInput),
           0,
@@ -2301,15 +2306,15 @@ export class CarAudioEngine {
         );
         const aggScale = 0.94 + (scAgg - 1.0) * 0.48;
         const scGain = clampNumber(
-          Math.pow(boostRpm, 0.86) *
-            Math.pow(blowerLoad, 1.02) *
-            0.66 *
+          Math.pow(boostRpm, isHellcat ? 0.76 : 0.86) *
+            Math.pow(blowerLoad, isHellcat ? 0.85 : 1.02) *
+            (isHellcat ? 0.78 : 0.66) *
             aggScale *
-            (sportMode ? 1.08 : 1.0),
+            (sportMode ? 1.12 : 1.0),
           0,
-          0.85,
+          isHellcat ? 1.0 : 0.85,
         );
-        this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, 0.024);
+        this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, isHellcat ? 0.03 : 0.024);
       }
     }
 

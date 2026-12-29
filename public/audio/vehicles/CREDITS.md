@@ -17,4 +17,9 @@ This directory contains recorded vehicle engine audio stems (44.1 kHz, 16-bit mo
 - `modern_gt_v6/`, `turbo_i4_sport/`, `american_v8_muscle/` (legacy folder), `exotic_v10_supercar/` (legacy folder): Recorded stems carried over from the imported GitHub repository (exact upstream URLs not preserved without `.git` history).
 - `polestar_4/`: EV sound stems bundled in the imported GitHub repository.
 
+## Dodge Challenger SRT Hellcat (`dodge_challenger_srt_hellcat/`)
+- **Used by profiles:** `dodge_hellcat_v8`
+- **Source:** Real-time driving V8 rumble, rev bands, lift-off settle, exhaust downshift bark (`pop.wav`), and isolated supercharger whine (`supercharger.wav`) extracted directly from the user-uploaded Dodge Challenger SRT Hellcat video (`public/assets/aistudio/v14044g50000d8acun7og65spfnha4jg_8520673a.mov`). `start.wav` is tuned from the existing recorded `american_v8_muscle/start.wav` starter crank (non-BMW) to match the deeper 6.2L HEMI roar.
+- **Verified properties:** 44.1 kHz, 16-bit mono PCM WAV seamless equal-power crossfaded loops (exact durations, RMS, peak, and SHA-256 checksums in `manifest.json`).
+
 See [`manifest.json`](./manifest.json) for machine-readable source metadata and SHA-256 checksums for every `.wav` file.
