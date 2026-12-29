@@ -2122,6 +2122,7 @@ export class OpenWorldEngine {
     windowPaintHex?: string;
     wheelPaintHex?: string;
     caliperPaintHex?: string;
+    bodyKitPaintHex?: string;
   }): void {
     this.showroomTuning?.applyPaintFast(opts);
   }

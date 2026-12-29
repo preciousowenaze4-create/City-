@@ -161,7 +161,7 @@ export function inspectModelCapabilities(
     .toLowerCase();
   const isEv =
     Boolean(vehicleMeta?.isElectric) ||
-    /polestar|tesla|taycan|rimac|lucid|rivian|ev6|ioniq|etron|e-tron|model\s*[s3xy]|cybertruck|\bev\b/.test(
+    /polestar|tesla|taycan|rimac|lucid|rivian|ev6|ioniq|etron|e-tron|\bmodel\s+[s3xy]\b|cybertruck|\bev\b/.test(
       metaText,
     );
 
@@ -205,8 +205,12 @@ export function inspectModelCapabilities(
     caps.hasHazardLights = true;
   }
 
-  // Police / emergency siren & lightbar
-  if (/siren|police_light|lightbar|beacon|emergency/.test(allText) || /police|sheriff|interceptor|ambulance|swat|patrol/.test(metaText)) {
+  // Police / emergency siren & lightbar (exclude cosmetic aftermarket roof lightbar body-kit swaps)
+  const emergencyText = allText.replace(/(?:upgrade_|preview_)?roof_lightbar/gi, ' ');
+  if (
+    /siren|police_light|police_lightbar|emergency_light|beacon|emergency/.test(emergencyText) ||
+    /police|sheriff|interceptor|ambulance|swat|patrol/.test(metaText)
+  ) {
     caps.hasSiren = true;
   }
 

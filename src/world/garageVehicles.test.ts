@@ -711,6 +711,61 @@ test('car-specific engine upgrades have distinct names, shapes, and sound profil
 
   const flyCaps = inspectModelCapabilities(null, ['rotor_blade_spin'], {}, { brand: 'Aero', name: 'Flying Car eVTOL' });
   assert.equal(flyCaps.hasFlyingWings, true);
+
+  // Regression: local /models/vehicles/ paths must never match EV regex "model\s*[s3xy]"
+  // and Hellcat Upgrade_Roof_LightBar must never trigger police siren.
+  const { UPLOADED_GARAGE_CARS } = await import('./garageVehicles');
+  const hellcatCar = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_hellcat');
+  const civicCar = UPLOADED_GARAGE_CARS.find((c) => c.id === 'honda_civic_type_r_fd2');
+  const bmwCar = UPLOADED_GARAGE_CARS.find((c) => c.id === 'bmw_m2_cs_2026');
+  assert.ok(hellcatCar && civicCar && bmwCar);
+
+  const hellcatCaps = inspectModelCapabilities(
+    null,
+    ['Upgrade_Roof_LightBar', 'Preview_Roof_LightBar', 'Stock_hood', 'Stock_trunk'],
+    hellcatCar.capabilities,
+    {
+      brand: 'Dodge',
+      name: 'Challenger SRT Hellcat',
+      modelUrl: '/models/vehicles/dodge_challenger_srt_hellcat.glb',
+      isElectric: false,
+      drivetrain: 'RWD',
+    },
+  );
+  assert.equal(hellcatCaps.hasSiren, false);
+  assert.equal(hellcatCaps.hasOnePedalEv, false);
+  assert.equal(hellcatCaps.hasOpeningHood, true);
+  assert.equal(hellcatCaps.hasOpeningTrunk, true);
+
+  const civicLocalCaps = inspectModelCapabilities(
+    null,
+    [],
+    civicCar.capabilities,
+    {
+      brand: civicCar.brand,
+      name: civicCar.name,
+      modelUrl: '/models/vehicles/honda_civic_type_r_fd2.glb',
+      isElectric: false,
+      drivetrain: 'FWD',
+    },
+  );
+  assert.equal(civicLocalCaps.hasOnePedalEv, false);
+  assert.equal(civicLocalCaps.hasVtecBoost, true);
+
+  const bmwLocalCaps = inspectModelCapabilities(
+    null,
+    [],
+    bmwCar.capabilities,
+    {
+      brand: bmwCar.brand,
+      name: bmwCar.name,
+      modelUrl: '/models/vehicles/bmw_m2_cs_2026.glb',
+      isElectric: false,
+      drivetrain: 'RWD',
+    },
+  );
+  assert.equal(bmwLocalCaps.hasOnePedalEv, false);
+  assert.equal(bmwLocalCaps.hasValvedExhaust, true);
 });
 
 test('supercharger scaling and per-car authentic factory suspension defaults work with zero fake struts', async () => {

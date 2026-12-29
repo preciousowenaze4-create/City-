@@ -664,9 +664,10 @@ export function sanitizeVehicleMaterial(
   ) {
     if (isTvLowMem) {
       std.clearcoat = 0;
-    } else if (isBodyPaint) {
-      std.clearcoat = Math.max(std.clearcoat || 0, 0.96);
-      std.clearcoatRoughness = Math.min(std.clearcoatRoughness ?? 0.045, 0.045);
+    } else if (isBodyPaint && std.clearcoat > 0.25) {
+      // Respect the GLB's authored clearcoat rather than forcing ultra-gloss glaze onto untextured paint
+      std.clearcoat = Math.min(std.clearcoat, 0.72);
+      std.clearcoatRoughness = Math.max(std.clearcoatRoughness ?? 0.08, 0.065);
     } else if (isTireOrMatte) {
       std.clearcoat = 0;
     } else if (isMobile) {
@@ -678,13 +679,14 @@ export function sanitizeVehicleMaterial(
   }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
     if (std.transparent) {
-      std.envMapIntensity = 1.2;
+      std.envMapIntensity = 1.05;
     } else if (isTireOrMatte) {
       std.envMapIntensity = 0.28;
     } else if (isChromeOrRim) {
-      std.envMapIntensity = 1.22;
+      std.envMapIntensity = 1.1;
     } else if (isBodyPaint) {
-      std.envMapIntensity = 1.38;
+      // Keep GLB paint color rich & saturated without blowing out low-roughness paint under sky reflections
+      std.envMapIntensity = std.map ? 0.96 : 0.78;
     } else {
       std.envMapIntensity = 0.58;
     }
@@ -1459,12 +1461,88 @@ export function rigVehicleWheelsAndParts(
         wheelObj.parent.attach(caliperObj);
       }
 
-      const wBox = computeExactVertexBox(wheelObj);
-      const wCenter = wBox.getCenter(new THREE.Vector3());
-      const radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
+      root.updateMatrixWorld(true);
+      const isSpinNode = /^spin_(fl|fr|rl|rr)$/i.test(wheelObj.name || '');
+      let wCenter = new THREE.Vector3();
+      let radius = 0.36;
+      let wBox = computeExactVertexBox(wheelObj);
+
+      if (isSpinNode) {
+        // Use the GLB's authored axle pivot directly so shifted child meshes never induce eccentric wobble
+        const axleWorld = new THREE.Vector3();
+        wheelObj.getWorldPosition(axleWorld);
+        wCenter = root.worldToLocal(axleWorld.clone());
+        const invWheelWorld = wheelObj.matrixWorld.clone().invert();
+        const wheelWorldScale = wheelObj.getWorldScale(new THREE.Vector3());
+        const avgScaleY = Math.max(0.01, Math.abs(wheelWorldScale.y));
+        const avgScaleZ = Math.max(0.01, Math.abs(wheelWorldScale.z));
+
+        // Re-center any off-axis wheel sub-mesh (e.g. Hellcat front rim/tire shifted by (0, +0.40, -0.37))
+        // and measure the true circular tire radius from axle-centered tread/tire meshes.
+        let bestRadius = 0;
+        const candidateMeshes: THREE.Mesh[] = [];
+        wheelObj.traverse((child) => {
+          const cm = child as THREE.Mesh;
+          if (!cm.isMesh || !cm.geometry) return;
+          candidateMeshes.push(cm);
+        });
+
+        for (const cm of candidateMeshes) {
+          const mBoxW = computeExactVertexBox(cm);
+          if (mBoxW.isEmpty()) continue;
+          const mCenterW = mBoxW.getCenter(new THREE.Vector3());
+          const mCenterLocal = mCenterW.clone().applyMatrix4(invWheelWorld);
+          const mSizeW = mBoxW.getSize(new THREE.Vector3());
+          const rY = mSizeW.y * 0.5;
+          const rZ = mSizeW.z * 0.5;
+          const radialOffset = Math.hypot(mCenterLocal.y * avgScaleY, mCenterLocal.z * avgScaleZ);
+          const looksLikeTireOrRim =
+            Math.abs(rY - rZ) < 0.08 && Math.max(rY, rZ) >= 0.28 && Math.max(rY, rZ) <= 0.65;
+
+          if (looksLikeTireOrRim && radialOffset > 0.08) {
+            const shiftTarget: THREE.Object3D =
+              cm.parent && cm.parent !== wheelObj && cm.parent.children.length === 1 ? cm.parent : cm;
+            const invParent = (shiftTarget.parent ?? wheelObj).matrixWorld.clone().invert();
+            const originP = axleWorld.clone().applyMatrix4(invParent);
+            const centerP = mCenterW.clone().applyMatrix4(invParent);
+            shiftTarget.position.y -= centerP.y - originP.y;
+            shiftTarget.position.z -= centerP.z - originP.z;
+            shiftTarget.updateMatrixWorld(true);
+          }
+
+          if (looksLikeTireOrRim && Math.max(rY, rZ) > bestRadius) {
+            bestRadius = Math.max(rY, rZ);
+          }
+        }
+
+        // Recompute bounds after any sub-mesh re-centering
+        root.updateMatrixWorld(true);
+        wBox = computeExactVertexBox(wheelObj);
+        if (bestRadius >= 0.24) {
+          radius = bestRadius;
+        } else {
+          radius = Math.max(0.24, Math.min(wBox.max.y - wBox.min.y, wBox.max.z - wBox.min.z) * 0.5);
+        }
+        // Mirror right-side thin sidewall stripe outward so both sides display consistently
+        const isRightSideWheel = def.label === 'fr' || def.label === 'rr';
+        if (isRightSideWheel) {
+          for (const cm of candidateMeshes) {
+            if (/^tire_stripe$/i.test(cm.name || '')) {
+              cm.scale.x = -Math.abs(cm.scale.x || 1);
+            }
+          }
+        }
+        void avgScaleZ;
+        globalWheelBottomY = Math.min(globalWheelBottomY, wCenter.y - radius);
+        wheelBottoms[def.label] = wCenter.y - radius;
+      } else {
+        wCenter = wBox.getCenter(new THREE.Vector3());
+        radius = Math.max(0.24, (wBox.max.y - wBox.min.y) * 0.5);
+        globalWheelBottomY = Math.min(globalWheelBottomY, wBox.min.y);
+        wheelBottoms[def.label] = wBox.min.y;
+      }
+
       minWheelRadius = Math.min(minWheelRadius, radius);
-      globalWheelBottomY = Math.min(globalWheelBottomY, wBox.min.y);
-      wheelBottoms[def.label] = wBox.min.y;
 
       const steerPivot = new THREE.Group();
       steerPivot.name = `WheelSteerPivot_${def.label}`;
@@ -2164,6 +2242,7 @@ export interface ExteriorPaintEntry {
   baseMetalness: number;
   baseClearcoat: number;
   baseClearcoatRoughness: number;
+  baseEnvMapIntensity: number;
 }
 
 export interface WindowGlassEntry {
@@ -2207,9 +2286,11 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
       origMap: std.map ?? null,
       baseRoughness: std.roughness ?? 0.2,
       baseMetalness: std.metalness ?? 0.5,
-      baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0.85,
+      baseClearcoat: typeof physMat.clearcoat === 'number' ? physMat.clearcoat : 0,
       baseClearcoatRoughness:
-        typeof physMat.clearcoatRoughness === 'number' ? physMat.clearcoatRoughness : 0.12,
+        typeof physMat.clearcoatRoughness === 'number' ? physMat.clearcoatRoughness : 0.08,
+      baseEnvMapIntensity:
+        typeof std.envMapIntensity === 'number' ? std.envMapIntensity : 0.85,
     });
   };
 
@@ -2326,6 +2407,7 @@ export interface VehicleTuningController {
     windowPaintHex?: string;
     wheelPaintHex?: string;
     caliperPaintHex?: string;
+    bodyKitPaintHex?: string;
   }) => void;
   applyVinylsFast: (vinyls: readonly VehicleVinylLayer[]) => void;
   applyBodyKitFast: (selections: Record<string, string>, instant?: boolean) => void;
@@ -2457,6 +2539,7 @@ export function createVehicleTuningController(params: {
     target: number;
   }
   const bodyKitAnimNodes: BodyKitAnimState[] = [];
+  const bodyKitPaintEntries: ExteriorPaintEntry[] = [];
   if (builtInBodyKits) {
     const tracked = new Set<string>();
     for (const slot of builtInBodyKits.slots) {
@@ -2465,12 +2548,52 @@ export function createVehicleTuningController(params: {
         for (const n of opt.hideNodes) tracked.add(n);
       }
     }
+    const basePaintSet = new Set<THREE.Material>(exteriorPaintMats.map((e) => e.mat));
+    const clonedBodyKitMatMap = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
     const initStates = resolveBodyKitNodeStates(builtInBodyKits, {});
     for (const nodeName of tracked) {
       const objs = bodyKitNodeMap.get(nodeName);
       if (!objs) continue;
       const shouldShow = initStates.show.has(nodeName);
+      const isUpgradePart = /^Upgrade_/i.test(nodeName);
       for (const obj of objs) {
+        if (isUpgradePart) {
+          // Clone paint materials on Upgrade_* body-kit parts so users can tint BODY KIT independently
+          // while preserving the exact GLB paint color by default.
+          obj.traverse((sub) => {
+            const m = sub as THREE.Mesh;
+            if (!m.isMesh || !m.material) return;
+            const remapMat = (raw: THREE.Material): THREE.Material => {
+              if (!basePaintSet.has(raw)) return raw;
+              const std = raw as THREE.MeshStandardMaterial;
+              let cloned = clonedBodyKitMatMap.get(std);
+              if (!cloned) {
+                cloned = std.clone();
+                clonedBodyKitMatMap.set(std, cloned);
+                const physCloned = cloned as THREE.MeshPhysicalMaterial;
+                const srcEntry = exteriorPaintMats.find((e) => e.mat === std);
+                bodyKitPaintEntries.push({
+                  mat: cloned,
+                  baseColor: srcEntry ? srcEntry.baseColor.clone() : cloned.color.clone(),
+                  origMap: srcEntry ? srcEntry.origMap : (cloned.map ?? null),
+                  baseRoughness: srcEntry ? srcEntry.baseRoughness : (cloned.roughness ?? 0.2),
+                  baseMetalness: srcEntry ? srcEntry.baseMetalness : (cloned.metalness ?? 0.5),
+                  baseClearcoat: srcEntry
+                    ? srcEntry.baseClearcoat
+                    : (typeof physCloned.clearcoat === 'number' ? physCloned.clearcoat : 0),
+                  baseClearcoatRoughness: srcEntry
+                    ? srcEntry.baseClearcoatRoughness
+                    : (typeof physCloned.clearcoatRoughness === 'number' ? physCloned.clearcoatRoughness : 0.08),
+                  baseEnvMapIntensity: srcEntry
+                    ? srcEntry.baseEnvMapIntensity
+                    : (typeof cloned.envMapIntensity === 'number' ? cloned.envMapIntensity : 0.85),
+                });
+              }
+              return cloned;
+            };
+            m.material = Array.isArray(m.material) ? m.material.map(remapMat) : remapMat(m.material);
+          });
+        }
         const s = obj.scale;
         const looksHidden = Math.abs(s.x) < 0.01 && Math.abs(s.y) < 0.01 && Math.abs(s.z) < 0.01;
         const baseScale = looksHidden ? new THREE.Vector3(1, 1, 1) : s.clone();
@@ -3299,32 +3422,45 @@ export function createVehicleTuningController(params: {
   let lastTireTextSignature = '';
   let lastCharApplied = 1;
   let lastDirtApplied = 0;
+  let lastBodyKitHexApplied = '';
   const _tmpCol = new THREE.Color();
   const _dirtColor = new THREE.Color(0x6e5a42);
 
-  const applyFinish = (finish: string, charFactor = 1, customHex = '', dirt01 = lastDirtApplied) => {
+  const applyFinish = (
+    finish: string,
+    charFactor = 1,
+    customHex = '',
+    dirt01 = lastDirtApplied,
+    bodyKitHex = lastBodyKitHexApplied,
+  ) => {
     lastCharApplied = charFactor;
     lastDirtApplied = Math.max(0, Math.min(1, dirt01));
+    lastBodyKitHexApplied = bodyKitHex;
     const dirtAmt = lastDirtApplied;
     const preset = EXTERIOR_FINISH_PRESETS[finish] ?? EXTERIOR_FINISH_PRESETS.Original;
     const hasHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
+    const isOriginalUntouched = finish === 'Original' && !hasHex;
     const envIntensity =
       finish === 'Chrome'
-        ? 2.0
+        ? 1.85
         : finish === 'Metallic'
-          ? 1.65
+          ? 1.45
           : finish === 'Gloss' || finish === 'Main'
-            ? 1.45
+            ? 1.25
             : finish === 'Satin'
-              ? 1.35
+              ? 1.15
               : finish === 'Matte'
-                ? 1.1
-                : 1.4;
+                ? 0.9
+                : 0.85;
     const whiteMap = getWhitePaintMap();
 
-    for (const entry of exteriorPaintMats) {
-      if (hasHex) {
+    const applyEntryPaint = (entry: ExteriorPaintEntry, overrideHex = '') => {
+      const useOverrideHex = /^#[0-9a-fA-F]{6}$/.test(overrideHex);
+      if (useOverrideHex) {
         // Swap to cached 1x1 white map instead of null so USE_MAP stays unchanged (zero shader recompile/black flash)
+        entry.mat.map = entry.origMap ? whiteMap : null;
+        _tmpCol.set(overrideHex).multiplyScalar(charFactor);
+      } else if (hasHex) {
         entry.mat.map = entry.origMap ? whiteMap : null;
         _tmpCol.set(customHex).multiplyScalar(charFactor);
       } else if (typeof preset.hex === 'number') {
@@ -3341,17 +3477,43 @@ export function createVehicleTuningController(params: {
         _tmpCol.lerp(_dirtColor, dirtAmt * 0.42);
       }
       entry.mat.color.copy(_tmpCol);
-      entry.mat.envMapIntensity = envIntensity * (1 - dirtAmt * 0.55);
-      entry.mat.roughness = Math.min(1, (preset.roughness ?? entry.baseRoughness) + dirtAmt * 0.36);
-      entry.mat.metalness = (preset.metalness ?? entry.baseMetalness) * (1 - dirtAmt * 0.48);
+      const targetEnv =
+        isOriginalUntouched && !useOverrideHex ? entry.baseEnvMapIntensity : envIntensity;
+      entry.mat.envMapIntensity = targetEnv * (1 - dirtAmt * 0.55);
+      entry.mat.roughness = Math.min(
+        1,
+        (isOriginalUntouched && !useOverrideHex
+          ? entry.baseRoughness
+          : (preset.roughness ?? entry.baseRoughness)) +
+          dirtAmt * 0.36,
+      );
+      entry.mat.metalness =
+        (isOriginalUntouched && !useOverrideHex
+          ? entry.baseMetalness
+          : (preset.metalness ?? entry.baseMetalness)) *
+        (1 - dirtAmt * 0.48);
       const physMat = entry.mat as THREE.MeshPhysicalMaterial;
       if ('clearcoat' in physMat && typeof physMat.clearcoat === 'number') {
-        physMat.clearcoat = (preset.clearcoat ?? entry.baseClearcoat) * (1 - dirtAmt * 0.85);
+        physMat.clearcoat =
+          (isOriginalUntouched && !useOverrideHex
+            ? entry.baseClearcoat
+            : (preset.clearcoat ?? entry.baseClearcoat)) *
+          (1 - dirtAmt * 0.85);
         physMat.clearcoatRoughness = Math.min(
           1,
-          (preset.clearcoatRoughness ?? entry.baseClearcoatRoughness) + dirtAmt * 0.45,
+          (isOriginalUntouched && !useOverrideHex
+            ? entry.baseClearcoatRoughness
+            : (preset.clearcoatRoughness ?? entry.baseClearcoatRoughness)) +
+            dirtAmt * 0.45,
         );
       }
+    };
+
+    for (const entry of exteriorPaintMats) {
+      applyEntryPaint(entry);
+    }
+    for (const entry of bodyKitPaintEntries) {
+      applyEntryPaint(entry, bodyKitHex);
     }
   };
 
@@ -3361,8 +3523,9 @@ export function createVehicleTuningController(params: {
     windowHex: string,
     wheelHex: string,
     caliperHex: string,
+    bodyKitHex = '',
   ) => {
-    applyFinish(finish, lastCharApplied, paintHex);
+    applyFinish(finish, lastCharApplied, paintHex, lastDirtApplied, bodyKitHex);
 
     // Window / Glass Tint & Color (always keep transmission=0 & transparent=true to avoid expensive shader recompiles)
     const hasWindowHex = /^#[0-9a-fA-F]{6}$/.test(windowHex);
@@ -3422,9 +3585,10 @@ export function createVehicleTuningController(params: {
     const windowHex = opts.windowPaintHex ?? currentUpgrade?.windowPaintHex ?? '';
     const wheelHex = opts.wheelPaintHex ?? currentUpgrade?.wheelPaintHex ?? '';
     const caliperHex = opts.caliperPaintHex ?? currentUpgrade?.caliperPaintHex ?? '';
+    const bodyKitHex = opts.bodyKitPaintHex ?? currentUpgrade?.bodyKitPaintHex ?? '';
     const wheelStyleId = currentUpgrade?.wheelStyleId || 'stock';
-    lastFinishKey = `${finish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${wheelStyleId}`;
-    applyPaintColorsOnly(finish, paintHex, windowHex, wheelHex, caliperHex);
+    lastFinishKey = `${finish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${bodyKitHex}|${wheelStyleId}`;
+    applyPaintColorsOnly(finish, paintHex, windowHex, wheelHex, caliperHex, bodyKitHex);
   };
 
   const applyVinylsFast: VehicleTuningController['applyVinylsFast'] = (vinyls) => {
@@ -3463,9 +3627,10 @@ export function createVehicleTuningController(params: {
     const windowHex = upgrade.windowPaintHex || '';
     const wheelHex = upgrade.wheelPaintHex || '';
     const caliperHex = upgrade.caliperPaintHex || '';
+    const bodyKitHex = upgrade.bodyKitPaintHex || '';
     const wheelStyleId = upgrade.wheelStyleId || 'stock';
     const tyreCompound = upgrade.tyreCompound || 'TOURING';
-    const finishKey = `${upgrade.exteriorFinish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${wheelStyleId}`;
+    const finishKey = `${upgrade.exteriorFinish}|${paintHex}|${windowHex}|${wheelHex}|${caliperHex}|${bodyKitHex}|${wheelStyleId}`;
 
     // Real-time 3D Wheel / Rim swap across all 4 hubs
     if (wheelStyleId !== lastWheelStyleId) {
@@ -3536,16 +3701,21 @@ export function createVehicleTuningController(params: {
           cm.sidewallTextMesh.position.set(0, 0, effW * 0.425 + 0.004);
           cm.sidewallTextMesh.scale.set(effR * 0.99, effR * 0.99, effW * 0.65);
         } else {
-          // Stock wheel visibly reflects tire compound width, sidewall stance & user's WIDTH slider
+          // Keep stock wheels strictly uniform (no non-uniform shear/wobble when spinning) unless user tunes width
+          const isFactorySize = Math.abs(wWidth - 1) < 0.005 && Math.abs(wSize - 1) < 0.005;
           const compRadiusMul =
-            tyreCompound === 'OFFROAD' ? 1.045 : tyreCompound === 'SEMI-SLICK' ? 0.992 : 1.0;
+            tyreCompound === 'OFFROAD' ? 1.04 : 1.0;
           const compWidthMul =
-            tyreCompound === 'OFFROAD' ? 1.08 : tyreCompound === 'SEMI-SLICK' ? 1.06 : tyreCompound === 'SPORT' ? 1.02 : 1.0;
-          cm.unit.spinPivot.scale.set(
-            wWidth * compWidthMul,
-            wSize * compRadiusMul,
-            wSize * compRadiusMul,
-          );
+            tyreCompound === 'OFFROAD' ? 1.06 : tyreCompound === 'SEMI-SLICK' ? 1.04 : 1.0;
+          if (isFactorySize && compRadiusMul === 1 && compWidthMul === 1) {
+            cm.unit.spinPivot.scale.setScalar(1);
+          } else {
+            cm.unit.spinPivot.scale.set(
+              wWidth * compWidthMul,
+              wSize * compRadiusMul,
+              wSize * compRadiusMul,
+            );
+          }
           // MountGroup inherits spinPivot scale, so place at rest-pose half-width + tiny bias
           cm.sidewallTextMesh.position.set(0, 0, cm.baseWidth * 0.495 + 0.005);
           cm.sidewallTextMesh.scale.set(cm.baseRadius * 0.99, cm.baseRadius * 0.99, 0.25);
@@ -3581,7 +3751,7 @@ export function createVehicleTuningController(params: {
 
     if (finishKey !== lastFinishKey) {
       lastFinishKey = finishKey;
-      applyPaintColorsOnly(upgrade.exteriorFinish, paintHex, windowHex, wheelHex, caliperHex);
+      applyPaintColorsOnly(upgrade.exteriorFinish, paintHex, windowHex, wheelHex, caliperHex, bodyKitHex);
     }
 
     // Vinyl decal compositor update (lazy canvas allocation only when vinyls are present)

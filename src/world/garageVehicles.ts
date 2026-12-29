@@ -934,6 +934,7 @@ export interface VehicleUpgradeConfig {
   tireTextSize: number;
   vinyls: VehicleVinylLayer[];
   bodyKitSlots?: Record<string, string>;
+  bodyKitPaintHex?: string;
 }
 
 // 2026 BMW M2 CS (G87) ZF 8HP 8-speed M Steptronic factory gear ratios & final drive
@@ -2061,6 +2062,8 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningHood: true,
       hasOpeningTrunk: true,
       hasDriftMode: true,
+      hasSiren: false,
+      hasOnePedalEv: false,
       exhaustTipCount: 2,
     },
   },
@@ -2587,7 +2590,7 @@ export function computeSuperchargerAggression(opts: {
   let base = 0;
 
   if (opts.profile === 'dodge_hellcat_v8') {
-    base = 1.18;
+    base = 1.0;
   } else if (engineId === 'v6_38_supercharged' && opts.profile !== 'bmw_m2_cs_s58_i6') {
     base = 0.90;
   } else if (opts.aspiration && /supercharg|blower|blown/i.test(opts.aspiration)) {
@@ -2659,6 +2662,7 @@ export function createDefaultVehicleUpgradeConfig(car: GarageVehicleSpec): Vehic
     tireTextSize: 1.0,
     vinyls: [],
     bodyKitSlots: {},
+    bodyKitPaintHex: '',
   };
 }
 
@@ -2747,6 +2751,10 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
             ),
           )
         : {},
+    bodyKitPaintHex:
+      typeof saved.bodyKitPaintHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(saved.bodyKitPaintHex)
+        ? saved.bodyKitPaintHex.toUpperCase()
+        : '',
     exteriorPaintHex: typeof saved.exteriorPaintHex === 'string' ? saved.exteriorPaintHex : '',
     windowPaintHex: typeof saved.windowPaintHex === 'string' ? saved.windowPaintHex : '',
     wheelStyleId:
@@ -3184,6 +3192,7 @@ export function resetVehicleUpgradeCategory(
       tireTextColorHex: '#FFFFFF',
       tireTextSize: 1.0,
       vinyls: [],
+      bodyKitPaintHex: '',
     });
   }
 }
@@ -3323,7 +3332,7 @@ export function buildVehicleExchangePayload(
     drivetrain: car.drivetrain,
     engineProfile: car.physics.engineProfile,
     paintHex: upg.exteriorPaintHex || '',
-    exteriorFinish: upg.exteriorFinish || 'Metallic',
+    exteriorFinish: upg.exteriorFinish || 'Original',
     vinylCount: Array.isArray(upg.vinyls) ? upg.vinyls.length : 0,
     modCount: countVehicleModifications(upg),
     upgradePatch,
@@ -3354,7 +3363,7 @@ export function sanitizeVehicleExchangePayload(raw: unknown): VehicleExchangePay
     exteriorFinish:
       typeof patchRaw.exteriorFinish === 'string' && patchRaw.exteriorFinish.trim()
         ? patchRaw.exteriorFinish.trim().slice(0, 24)
-        : 'Metallic',
+        : 'Original',
     exteriorPaintHex: hexOk(patchRaw.exteriorPaintHex),
     windowPaintHex: hexOk(patchRaw.windowPaintHex),
     wheelPaintHex: hexOk(patchRaw.wheelPaintHex),
@@ -3380,7 +3389,7 @@ export function sanitizeVehicleExchangePayload(raw: unknown): VehicleExchangePay
     drivetrain: dt,
     engineProfile: typeof o.engineProfile === 'string' && o.engineProfile in ENGINE_SOUND_PACKS ? (o.engineProfile as EngineSoundProfile) : undefined,
     paintHex: hexOk(o.paintHex),
-    exteriorFinish: typeof o.exteriorFinish === 'string' && o.exteriorFinish.trim() ? o.exteriorFinish.trim().slice(0, 24) : 'Metallic',
+    exteriorFinish: typeof o.exteriorFinish === 'string' && o.exteriorFinish.trim() ? o.exteriorFinish.trim().slice(0, 24) : 'Original',
     vinylCount: typeof o.vinylCount === 'number' && Number.isFinite(o.vinylCount) ? Math.max(0, Math.min(200, Math.round(o.vinylCount))) : 0,
     modCount: typeof o.modCount === 'number' && Number.isFinite(o.modCount) ? Math.max(0, Math.min(99, Math.round(o.modCount))) : 0,
     upgradePatch,
