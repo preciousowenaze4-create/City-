@@ -1891,6 +1891,27 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       if (!std || !('emissive' in std)) continue;
       const matName = (std.name || '').toLowerCase();
 
+      // CRITICAL: Never allow body paint, carbon, metal, interior, wheel, tire, grille, badge,
+      // or window materials to be hijacked into headlight/taillight/signal emissive arrays.
+      // (Fixes Hellcat Upgrade_Headlight_Brows sharing Paint_Material1 and turning the whole car white!)
+      const isDefinitelyNonLightMat =
+        /paint|bodycolor|exterior|carpaint|carbon|steel|exhaust|metal|chrome|caliper|calliper|wheel|tire|tyre|rubber|interior|leather|alcantara|carpet|fabric|seat|dash|grille|badge|plate|window|tilling|base_material/i.test(
+          matName,
+        );
+      if (isDefinitelyNonLightMat) continue;
+
+      const isInsideUpgradePart = hasAncestorNamed(mesh, /^Upgrade_/i, 4);
+      const isExplicitLightMat = /light|lamp|drl|head|tail|brake|reverse|blinker|indicator|signal|led|glow|emiss|glassred|red_glass|orange_glass|amber/i.test(
+        matName,
+      );
+      if (isInsideUpgradePart && !isExplicitLightMat) continue;
+
+      const isPaintedTrimNode =
+        /brow|eyebrow|eyelid|housing|bezel|surround|frame|trim|cover|bucket|shroud|mask|spoiler|bumper|fender|skirt|hood|trunk|door/i.test(
+          nodeName,
+        );
+      const allowNodeNameLightMatch = !isPaintedTrimNode && !isInsideUpgradePart;
+
       if (isHondaHeadNode || matName === 'light_head_on') {
         pushUniqueMat(hondaHeadMats, std, true);
         continue;
@@ -1909,19 +1930,21 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
 
       // Polestar 4 discrete front Dual-Blade lights, rear full-width lightbar & side/door ambient lights
-      const isPolestarDoorLight = /^doorlights\d+/i.test(rawName) || /mirrorlight|sidelight|doorlight/.test(nodeName);
+      const isPolestarDoorLight =
+        allowNodeNameLightMatch &&
+        (/^doorlights\d+/i.test(rawName) || /mirrorlight|sidelight|doorlight/.test(nodeName));
       const isPolestarHeadGlow =
         matName === 'whiteglowfx' ||
         matName === 'clearglassglowfx_friendly' ||
-        /^headlightglow/i.test(rawName);
+        (allowNodeNameLightMatch && /^headlightglow/i.test(rawName));
       const isPolestarRearWhite = matName === 'whitetaillightglassemissive';
       const isPolestarRearGlow =
         matName === 'polestar_rendermaterial_redlight' ||
         matName === 'material_166__tinted' ||
         matName === 'material_2798__tinted' ||
         matName === 'redbumpplasticlightcase' ||
-        /^rearlightglows/i.test(rawName) ||
-        /^rearredreflectivebreaklight/i.test(rawName);
+        (allowNodeNameLightMatch && /^rearlightglows/i.test(rawName)) ||
+        (allowNodeNameLightMatch && /^rearredreflectivebreaklight/i.test(rawName));
 
       if (isPolestarDoorLight) {
         pushUniqueMat(polestarSideLightMats, std);
@@ -1960,9 +1983,10 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName.includes('blinker') ||
         matName.includes('indicator') ||
         matName.includes('turn_signal') ||
-        nodeName.includes('blinker') ||
-        nodeName.includes('turn_signal') ||
-        nodeName.includes('indicator_')
+        (allowNodeNameLightMatch &&
+          (nodeName.includes('blinker') ||
+            nodeName.includes('turn_signal') ||
+            nodeName.includes('indicator_')))
       ) {
         if (spanX > 0.6) {
           const splitSigMat = std.clone();
@@ -2086,13 +2110,17 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName === 'headlamp' ||
         matName === 'drl' ||
         matName === 'lens' ||
-        nodeName.includes('headlight') ||
-        nodeName.includes('headlamp') ||
-        nodeName.includes('drl') ||
-        nodeName.includes('chassislight')
+        (allowNodeNameLightMatch &&
+          (nodeName.includes('headlight') ||
+            nodeName.includes('headlamp') ||
+            nodeName.includes('drl') ||
+            nodeName.includes('chassislight')))
       ) {
         pushUniqueMat(frontLightMats, std, true);
-      } else if (matName.includes('reverse') || nodeName.includes('reverse_light')) {
+      } else if (
+        matName.includes('reverse') ||
+        (allowNodeNameLightMatch && nodeName.includes('reverse_light'))
+      ) {
         pushUniqueMat(reverseLightMats, std, true);
       } else if (
         matName === 'glassred' ||
@@ -2103,7 +2131,11 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName.includes('emiss_g')
       ) {
         pushUniqueMat(brakeLightMats, std);
-      } else if (matName.includes('light_glass1') || nodeName.includes('taillight') || nodeName.includes('taillamp')) {
+      } else if (
+        matName.includes('light_glass1') ||
+        (allowNodeNameLightMatch &&
+          (nodeName.includes('taillight') || nodeName.includes('taillamp')))
+      ) {
         pushUniqueMat(tailGlassMats, std);
       }
     }
@@ -2413,6 +2445,7 @@ export interface VehicleTuningController {
   applyBodyKitFast: (selections: Record<string, string>, instant?: boolean) => void;
   updateBodyKitAnimation: (dt: number) => void;
   getBuiltInBodyKits: () => BuiltInBodyKitCatalog | null;
+  getBodyKitNodeMap: () => Map<string, THREE.Object3D[]>;
   updateStruts: (shockOffsets?: readonly number[]) => void;
   getRideHeightOffset: () => number;
   getWheelRadiusAvgDelta: () => number;
@@ -2607,6 +2640,7 @@ export function createVehicleTuningController(params: {
   let lastBodyKitSig = '';
   const applyBodyKitFast = (selections: Record<string, string>, instant = false) => {
     if (!builtInBodyKits || bodyKitAnimNodes.length === 0) return;
+    lastBodyKitSig = JSON.stringify(selections ?? {});
     const states = resolveBodyKitNodeStates(builtInBodyKits, selections);
     for (let i = 0; i < bodyKitAnimNodes.length; i++) {
       const entry = bodyKitAnimNodes[i];
@@ -3810,6 +3844,7 @@ export function createVehicleTuningController(params: {
     applyBodyKitFast,
     updateBodyKitAnimation,
     getBuiltInBodyKits: () => builtInBodyKits,
+    getBodyKitNodeMap: () => bodyKitNodeMap,
     updateStruts,
     getWheelRadiusAvgDelta,
     getWheelRadiusCornerDelta,

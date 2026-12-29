@@ -3006,12 +3006,13 @@ export function getEffectiveVehicleSpecs(
           ? 'OFFROAD (ALL-TERRAIN)'
           : 'TOURING (STREET)';
 
-  const swapSoundProfile: EngineSoundProfile = swapMeta
-    ? swapMeta.soundProfile
-    : car.physics.engineProfile;
-  const swapAudioClips: VehicleAudioClips = swapMeta
-    ? (ENGINE_SOUND_PACKS[swapMeta.soundProfile]?.clips ?? car.physics.audioClips)
-    : car.physics.audioClips;
+  const keepNativeAudio = car.physics.engineProfile === 'dodge_hellcat_v8';
+  const swapSoundProfile: EngineSoundProfile =
+    swapMeta && !keepNativeAudio ? swapMeta.soundProfile : car.physics.engineProfile;
+  const swapAudioClips: VehicleAudioClips =
+    swapMeta && !keepNativeAudio
+      ? (ENGINE_SOUND_PACKS[swapMeta.soundProfile]?.clips ?? car.physics.audioClips)
+      : car.physics.audioClips;
   const effectiveEngineLayout: EngineLayoutShape | null = swapMeta ? swapMeta.layout : null;
   const effectiveEngineCoverHex: string | null = swapMeta ? swapMeta.coverHex : null;
   const effectiveEngineAccentHex: string | null = swapMeta ? swapMeta.accentHex : null;

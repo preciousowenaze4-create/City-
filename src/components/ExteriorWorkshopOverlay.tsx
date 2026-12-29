@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -50,7 +51,6 @@ import {
   type BuiltInBodyKitCatalog,
   type BuiltInBodyKitPreset,
 } from '../world/bodyKitSwaps';
-import { BodyKitPartIcon, CarZoneSilhouetteIcon } from './BodyKitPartIcons';
 
 type PaintTargetMode = 'CAR' | 'BODY KIT' | 'WINDOW' | 'WHEELS' | 'CALIPERS' | 'VINYL';
 type CarFinishMode = 'MAIN' | 'METALLIC' | 'MATTE' | 'SATIN' | 'CHROME' | 'ORIGINAL';
@@ -60,7 +60,7 @@ type WheelAxleScope = 'R' | 'ALL' | 'F';
 const BASE_PAINT_TARGETS: readonly PaintTargetMode[] = ['CAR', 'WINDOW', 'WHEELS', 'CALIPERS', 'VINYL'];
 const BODY_PAINT_TARGETS: readonly PaintTargetMode[] = ['CAR', 'BODY KIT', 'WINDOW', 'WHEELS', 'CALIPERS', 'VINYL'];
 const BASE_TRAY_MODES: readonly WorkshopTrayMode[] = ['VINYLS', 'WHEELS', 'FLAGS', 'STICKERS', 'EDIT'];
-const BODY_TRAY_MODES: readonly WorkshopTrayMode[] = ['VINYLS', 'BODY', 'WHEELS', 'FLAGS', 'STICKERS', 'EDIT'];
+const BODY_TRAY_MODES: readonly WorkshopTrayMode[] = ['VINYLS', 'WHEELS', 'BODY', 'FLAGS', 'STICKERS', 'EDIT'];
 const CAR_FINISH_MODES: readonly CarFinishMode[] = [
   'MAIN',
   'METALLIC',
@@ -240,7 +240,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   );
   const availableTrayModes = bodyKitCatalog ? BODY_TRAY_MODES : BASE_TRAY_MODES;
   const availablePaintTargets = bodyKitCatalog ? BODY_PAINT_TARGETS : BASE_PAINT_TARGETS;
-  const [selectedBodySlotId, setSelectedBodySlotId] = useState<string>('all');
+  const [bodyKitThumbs, setBodyKitThumbs] = useState<Record<string, string>>({});
 
   // Reset BODY tab cleanly if user switches to a car without built-in body swaps
   useEffect(() => {
@@ -252,9 +252,32 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     }
   }, [bodyKitCatalog, paintTarget, trayMode]);
 
+  // Pull real 3D WebGL thumbnails rendered straight from this car's loaded GLB parts
   useEffect(() => {
-    setSelectedBodySlotId('all');
+    setBodyKitThumbs({});
   }, [car.id]);
+
+  useEffect(() => {
+    if (trayMode !== 'BODY' || !bodyKitCatalog) return;
+    let cancelled = false;
+    let timerId = 0;
+    const tryLoadThumbs = (attemptsLeft: number) => {
+      if (cancelled) return;
+      const thumbs = engineRef.current?.getShowroomBodyKitPartThumbnails() ?? {};
+      if (Object.keys(thumbs).length > 0) {
+        setBodyKitThumbs(thumbs);
+        return;
+      }
+      if (attemptsLeft > 0) {
+        timerId = window.setTimeout(() => tryLoadThumbs(attemptsLeft - 1), 220);
+      }
+    };
+    tryLoadThumbs(12);
+    return () => {
+      cancelled = true;
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [trayMode, bodyKitCatalog, car.id, engineRef]);
 
   // Auto-switch paint target cleanly when entering WHEELS / BODY / EDIT mode (matching CPM)
   useEffect(() => {
@@ -605,13 +628,13 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       ...(upgrade.bodyKitSlots ?? {}),
       [slotId]: optionId,
     };
-    engineRef.current?.previewShowroomBodyKitDirect(nextSlots, false);
+    engineRef.current?.previewShowroomBodyKitDirect(nextSlots, true);
     updateVehicleUpgrade(car.id, { bodyKitSlots: { [slotId]: optionId } });
     setNotice(`Body: ${label}`);
   };
 
   const handleSelectBodyKitPreset = (preset: BuiltInBodyKitPreset) => {
-    engineRef.current?.previewShowroomBodyKitDirect(preset.selections, false);
+    engineRef.current?.previewShowroomBodyKitDirect(preset.selections, true);
     updateVehicleUpgrade(car.id, { bodyKitSlots: { ...preset.selections } });
     setNotice(`Body Preset: ${preset.label}`);
   };
@@ -2119,104 +2142,67 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
         )}
 
-        {/* CPM-Style Built-in Animated Body Swaps Strip (visual part icons + #1/#2/#3 zone silhouettes) */}
-        {!barCollapsed && trayMode === 'BODY' && bodyKitCatalog && (() => {
-          const visibleSlots =
-            selectedBodySlotId === 'all'
-              ? bodyKitCatalog.slots
-              : bodyKitCatalog.slots.filter((s) => s.id === selectedBodySlotId);
-          return (
-            <div
-              data-testid="workshop-bodykit-strip"
-              className="pointer-events-auto flex items-end justify-between gap-2"
-            >
-              {/* Left Strip: Visual part thumbnail cards (tap to immediately swap on 3D car) */}
-              <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                {visibleSlots.map((slot) => {
-                  const currentOptId = upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId;
-                  return slot.options.map((opt) => {
-                    const active = currentOptId === opt.id;
-                    return (
-                      <button
-                        key={`${slot.id}:${opt.id}`}
-                        type="button"
-                        onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
-                        aria-label={`${slot.label}: ${opt.label}`}
-                        aria-pressed={active}
-                        className={`group flex h-[54px] w-[60px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-950/88 p-0.5 text-white transition-all cursor-pointer ${
-                          active
-                            ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
-                            : 'border-white/55 hover:border-white'
-                        }`}
-                      >
-                        <div className="flex flex-1 items-center justify-center">
-                          <BodyKitPartIcon
-                            slotId={slot.id}
-                            optionId={opt.id}
-                            className="h-7 w-12 transition-transform group-active:scale-95"
-                          />
+        {/* Real Built-in GLB Body Swaps Strip (all real parts arranged together with actual 3D GLB previews) */}
+        {!barCollapsed && trayMode === 'BODY' && bodyKitCatalog && (
+          <div
+            data-testid="workshop-bodykit-strip"
+            className="pointer-events-auto flex items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5"
+          >
+            {bodyKitCatalog.slots.flatMap((slot) => {
+              const currentOptId = upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId;
+              return slot.options.map((opt) => {
+                const active = currentOptId === opt.id;
+                const thumbKey = `${slot.id}:${opt.id}`;
+                const thumbSrc = bodyKitThumbs[thumbKey];
+                const isNoneStock = opt.showNodes.length === 0;
+                return (
+                  <button
+                    key={thumbKey}
+                    type="button"
+                    onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
+                    aria-label={`${slot.label}: ${opt.label}`}
+                    aria-pressed={active}
+                    title={`${slot.label} — ${opt.label}`}
+                    className={`group flex h-[60px] w-[68px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-950/90 p-0.5 text-white transition-all cursor-pointer ${
+                      active
+                        ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.75)]'
+                        : 'border-white/55 hover:border-white'
+                    }`}
+                  >
+                    <div className="flex flex-1 w-full items-center justify-center overflow-hidden">
+                      {thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt={`${slot.label} ${opt.label}`}
+                          className="h-10 w-full object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-transform group-active:scale-95"
+                          draggable={false}
+                        />
+                      ) : isNoneStock ? (
+                        <div className="flex flex-col items-center justify-center text-white/60">
+                          <Ban className="h-4 w-4 mb-0.5" />
+                          <span className="font-display text-[6px] font-bold uppercase tracking-wider">
+                            NONE
+                          </span>
                         </div>
-                        <span
-                          className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
-                            active ? 'bg-[#22c55e] text-slate-950' : 'bg-white/10 text-white/90'
-                          }`}
-                        >
-                          {opt.id === 'stock' ? slot.shortLabel : opt.shortLabel}
+                      ) : (
+                        <span className="font-display text-[7px] font-bold uppercase text-white/70">
+                          {opt.shortLabel}
                         </span>
-                      </button>
-                    );
-                  });
-                })}
-              </div>
-
-              {/* Right Strip: #1 / #2 / #3... Car-Zone Silhouette Selector (matches IMG_6873) */}
-              <div className="hidden sm:flex shrink-0 items-stretch gap-1 overflow-x-auto no-scrollbar max-w-[270px] pb-0.5">
-                {bodyKitCatalog.slots.map((slot, idx) => {
-                  const isZoneSelected = selectedBodySlotId === slot.id;
-                  const equippedNonStock =
-                    (upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId) !== slot.defaultOptionId;
-                  return (
-                    <button
-                      key={slot.id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedBodySlotId((prev) => (prev === slot.id ? 'all' : slot.id))
-                      }
-                      aria-label={`Filter zone ${slot.label}`}
-                      aria-pressed={isZoneSelected}
-                      title={`${slot.label} (#${idx + 1})`}
-                      className={`relative flex h-[54px] w-[58px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-950/90 p-0.5 transition-all cursor-pointer ${
-                        isZoneSelected
-                          ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
-                          : equippedNonStock
-                            ? 'border-sky-300/90'
-                            : 'border-white/50 hover:border-white'
+                      )}
+                    </div>
+                    <span
+                      className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
+                        active ? 'bg-[#22c55e] text-slate-950' : 'bg-white/10 text-white/90'
                       }`}
                     >
-                      <span className="absolute right-1 top-0.5 font-display text-[8px] font-black text-white/95">
-                        #{idx + 1}
-                      </span>
-                      <div className="flex flex-1 items-center justify-center pt-1">
-                        <CarZoneSilhouetteIcon slotId={slot.id} className="h-6 w-12" />
-                      </div>
-                      <span
-                        className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
-                          isZoneSelected
-                            ? 'bg-[#22c55e] text-slate-950'
-                            : equippedNonStock
-                              ? 'bg-sky-500/35 text-sky-100'
-                              : 'bg-white/10 text-white/80'
-                        }`}
-                      >
-                        {slot.shortLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })()}
+                      {opt.id === 'stock' ? `${slot.shortLabel}` : opt.shortLabel}
+                    </span>
+                  </button>
+                );
+              });
+            })}
+          </div>
+        )}
 
         {/* Compact Virtualized Horizontal Strip */}
         {!barCollapsed && trayMode !== 'EDIT' && trayMode !== 'BODY' && (

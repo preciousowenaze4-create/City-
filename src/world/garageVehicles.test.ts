@@ -802,4 +802,50 @@ test('supercharger scaling and per-car authentic factory suspension defaults wor
   assert.ok(!playerMgrSrc.includes('CoiloverStrut_'), 'Fake CoiloverStrut_ cylinders must be removed');
 });
 
+test('Dodge Hellcat paint never turns white when engine starts and engine upgrades keep native Hellcat audio', async () => {
+  const THREE = await import('three');
+  const { setupVehicleLightsController } = await import('./playerVehicleManager');
+  const { UPLOADED_GARAGE_CARS, getEffectiveVehicleSpecs } = await import('./garageVehicles');
 
+  const hellcat = UPLOADED_GARAGE_CARS.find((c) => c.id === 'dodge_challenger_srt_hellcat');
+  assert.ok(hellcat);
+
+  // 1. Engine upgrades must preserve the car's own real recorded Hellcat V8 audio
+  for (const engineId of ['v8_50_hemi', 'v8_40_biturbo', 'v10_52_exotic', 'v12_60_twinturbo'] as const) {
+    const eff = getEffectiveVehicleSpecs(hellcat, { engineId });
+    assert.equal(eff.swapSoundProfile, 'dodge_hellcat_v8', `Engine ${engineId} must keep Hellcat audio`);
+    assert.equal(eff.swapAudioClips?.idle, hellcat.physics.audioClips.idle);
+  }
+
+  // 2. Shared Paint_Material1 referenced by Upgrade_Headlight_Brows must NEVER be lit white
+  const root = new THREE.Group();
+  const paintMat = new THREE.MeshStandardMaterial({
+    name: 'HellcatDodge_ChallengerSRTHellcat_2015Paint_Material1',
+    color: new THREE.Color(0.2402, 0.7666, 0.0),
+    emissive: new THREE.Color(0x000000),
+    emissiveIntensity: 0,
+  });
+  const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), paintMat);
+  bodyMesh.name = 'Stock_fbump';
+  const upgradeGroup = new THREE.Group();
+  upgradeGroup.name = 'Upgrade_Headlight_Brows';
+  const browMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.1), paintMat);
+  browMesh.name = 'Headlight_Brows_part0';
+  upgradeGroup.add(browMesh);
+
+  const lightMat = new THREE.MeshStandardMaterial({
+    name: 'HellcatDodge_ChallengerSRTHellcat_2015LightA_Material1',
+    color: 0xffffff,
+  });
+  const lightMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), lightMat);
+  lightMesh.name = 'Hellcat:Light_Geo_lo_F';
+
+  root.add(bodyMesh, upgradeGroup, lightMesh);
+
+  const lightsCtrl = setupVehicleLightsController(root);
+  lightsCtrl.apply(true, true, false, true, false, false, false);
+
+  assert.equal(paintMat.emissive.getHex(), 0x000000, 'Body paint emissive must stay 0x000000 when engine/lights are ON');
+  assert.equal(paintMat.emissiveIntensity, 0, 'Body paint emissiveIntensity must stay 0 when engine/lights are ON');
+  assert.ok(lightMat.emissiveIntensity > 0, 'Actual headlight lens material must still glow when lights are ON');
+});

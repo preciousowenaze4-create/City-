@@ -436,6 +436,7 @@ export class OpenWorldEngine {
   private upgradeBayKeyLight: THREE.DirectionalLight | null = null;
   private upgradeBayKeyTarget: THREE.Object3D | null = null;
   private showroomTuning: VehicleTuningController | null = null;
+  private showroomBodyKitThumbsCache = new Map<string, Record<string, string>>();
   private showroomExhaustRig: ExhaustFlameRig | null = null;
   private showroomDriverMount: SeatedDriverMount | null = null;
   private showroomDriverTick: ((steerRad: number, elapsed: number, dt: number) => void) | null = null;
@@ -2137,6 +2138,211 @@ export class OpenWorldEngine {
 
   public getActiveBodyKitCatalog() {
     return this.showroomTuning?.getBuiltInBodyKits() ?? null;
+  }
+
+  /**
+   * Renders real 3D offscreen thumbnails directly from the loaded showroom GLB's actual
+   * Stock_* and Upgrade_* body swap nodes (zero fake SVGs). Cached per model URL.
+   */
+  public getShowroomBodyKitPartThumbnails(): Record<string, string> {
+    const modelUrl = this.showroomCurrentUrl;
+    const tuning = this.showroomTuning;
+    if (!modelUrl || !tuning || !this.renderer) return {};
+    const cached = this.showroomBodyKitThumbsCache.get(modelUrl);
+    if (cached) return cached;
+
+    const catalog = tuning.getBuiltInBodyKits();
+    const nodeMap = tuning.getBodyKitNodeMap();
+    if (!catalog || nodeMap.size === 0) return {};
+
+    // Ensure world matrices are fresh on the active showroom car before cloning parts
+    this.showroomGroup?.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4();
+    if (this.showroomGroup) {
+      rootInv.copy(this.showroomGroup.matrixWorld).invert();
+    }
+
+    const w = 144;
+    const h = 108;
+    const rt = new THREE.WebGLRenderTarget(w, h, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: true,
+    });
+    const pixels = new Uint8Array(w * h * 4);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = w;
+    outCanvas.height = h;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) {
+      rt.dispose();
+      return {};
+    }
+
+    const partScene = new THREE.Scene();
+    partScene.environment = this.scene.environment;
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x8ea0b5, 1.85);
+    const key = new THREE.DirectionalLight(0xffffff, 2.35);
+    key.position.set(4, 5, 6);
+    const fill = new THREE.DirectionalLight(0xdcebff, 1.35);
+    fill.position.set(-5, 3, -4);
+    const rim = new THREE.DirectionalLight(0xffffff, 1.1);
+    rim.position.set(0, 4, -6);
+    partScene.add(hemi, key, fill, rim);
+
+    const cam = new THREE.PerspectiveCamera(32, w / h, 0.05, 50);
+    const partHolder = new THREE.Group();
+    partScene.add(partHolder);
+
+    const prevRT = this.renderer.getRenderTarget();
+    const prevClearColor = new THREE.Color();
+    this.renderer.getClearColor(prevClearColor);
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    const prevAutoClear = this.renderer.autoClear;
+    const lut = LINEAR_TO_SRGB_LUT;
+
+    // Detect front direction in showroomGroup local space from front/rear bumper nodes
+    const getNodeLocalZ = (slotId: string): number | null => {
+      const slot = catalog.slots.find((s) => s.id === slotId);
+      if (!slot) return null;
+      const optWithNodes = slot.options.find((o) => o.showNodes.length > 0);
+      if (!optWithNodes) return null;
+      const objs = nodeMap.get(optWithNodes.showNodes[0]);
+      if (!objs || objs.length === 0) return null;
+      const p = new THREE.Vector3();
+      objs[0].getWorldPosition(p).applyMatrix4(rootInv);
+      return p.z;
+    };
+    const fZ = getNodeLocalZ('front_bumper');
+    const rZ = getNodeLocalZ('rear_bumper');
+    const frontSignZ = fZ !== null && rZ !== null ? (fZ >= rZ ? 1 : -1) : 1;
+
+    const results: Record<string, string> = {};
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3();
+    const parentWorld = new THREE.Matrix4();
+    const localUnscaled = new THREE.Matrix4();
+    const finalMat = new THREE.Matrix4();
+
+    try {
+      this.renderer.setRenderTarget(rt);
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(0x000000, 0);
+
+      for (const slot of catalog.slots) {
+        for (const opt of slot.options) {
+          if (opt.showNodes.length === 0) continue;
+
+          while (partHolder.children.length > 0) {
+            partHolder.remove(partHolder.children[0]);
+          }
+
+          let added = 0;
+          for (const nodeName of opt.showNodes) {
+            const objs = nodeMap.get(nodeName);
+            if (!objs) continue;
+            for (const src of objs) {
+              const clone = src.clone(true);
+              clone.visible = true;
+              clone.traverse((sub) => {
+                sub.visible = true;
+              });
+              // Compose transform relative to showroomGroup with src's own scale restored to (1,1,1)
+              // so Upgrade_* parts hidden at scale 0.0001 render at full true 3D size and angle.
+              if (src.parent) {
+                parentWorld.copy(src.parent.matrixWorld);
+              } else {
+                parentWorld.identity();
+              }
+              localUnscaled.compose(src.position, src.quaternion, tmpScale.set(1, 1, 1));
+              finalMat.copy(rootInv).multiply(parentWorld).multiply(localUnscaled);
+              finalMat.decompose(tmpPos, tmpQuat, tmpScale);
+              clone.position.copy(tmpPos);
+              clone.quaternion.copy(tmpQuat);
+              clone.scale.copy(tmpScale);
+              clone.updateMatrixWorld(true);
+              partHolder.add(clone);
+              added++;
+            }
+          }
+
+          if (added === 0) continue;
+          partHolder.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(partHolder);
+          if (box.isEmpty()) continue;
+
+          const size = box.getSize(new THREE.Vector3());
+          const center = box.getCenter(new THREE.Vector3());
+          // Center every part neatly at origin
+          for (const child of partHolder.children) {
+            child.position.sub(center);
+          }
+          partHolder.updateMatrixWorld(true);
+
+          const maxDim = Math.max(size.x, size.y, size.z, 0.2);
+          const dist = maxDim * 1.48;
+          const sid = slot.id;
+          if (sid === 'rear_bumper' || sid === 'spoiler') {
+            cam.position.set(dist * 0.56, dist * 0.42, -frontSignZ * dist * 0.92);
+          } else if (sid === 'fenders' || sid === 'side_skirts') {
+            cam.position.set(dist * 0.96, dist * 0.34, frontSignZ * dist * 0.45);
+          } else if (sid === 'roof') {
+            cam.position.set(dist * 0.52, dist * 0.55, frontSignZ * dist * 0.92);
+          } else if (sid === 'hood') {
+            cam.position.set(dist * 0.48, dist * 0.72, frontSignZ * dist * 0.78);
+          } else {
+            cam.position.set(dist * 0.52, dist * 0.34, frontSignZ * dist * 0.96);
+          }
+          cam.lookAt(0, 0, 0);
+          cam.updateMatrixWorld(true);
+
+          this.renderer.clear(true, true, true);
+          this.renderer.render(partScene, cam);
+          this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+
+          const imgData = ctx.createImageData(w, h);
+          const dst = imgData.data;
+          const rowBytes = w * 4;
+          for (let y = 0; y < h; y++) {
+            const srcOffset = (h - 1 - y) * rowBytes;
+            const dstOffset = y * rowBytes;
+            for (let i = 0; i < rowBytes; i += 4) {
+              const a = pixels[srcOffset + i + 3];
+              if (a === 0) {
+                dst[dstOffset + i] = 0;
+                dst[dstOffset + i + 1] = 0;
+                dst[dstOffset + i + 2] = 0;
+                dst[dstOffset + i + 3] = 0;
+              } else if (a === 255) {
+                dst[dstOffset + i] = lut[pixels[srcOffset + i]];
+                dst[dstOffset + i + 1] = lut[pixels[srcOffset + i + 1]];
+                dst[dstOffset + i + 2] = lut[pixels[srcOffset + i + 2]];
+                dst[dstOffset + i + 3] = 255;
+              } else {
+                const invA = 255 / a;
+                dst[dstOffset + i] = lut[Math.min(255, Math.round(pixels[srcOffset + i] * invA))];
+                dst[dstOffset + i + 1] = lut[Math.min(255, Math.round(pixels[srcOffset + i + 1] * invA))];
+                dst[dstOffset + i + 2] = lut[Math.min(255, Math.round(pixels[srcOffset + i + 2] * invA))];
+                dst[dstOffset + i + 3] = a;
+              }
+            }
+          }
+          ctx.putImageData(imgData, 0, 0);
+          results[`${slot.id}:${opt.id}`] = outCanvas.toDataURL('image/png');
+        }
+      }
+    } finally {
+      this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+      this.renderer.autoClear = prevAutoClear;
+      this.renderer.setRenderTarget(prevRT);
+      rt.dispose();
+    }
+
+    if (Object.keys(results).length > 0) {
+      this.showroomBodyKitThumbsCache.set(modelUrl, results);
+    }
+    return results;
   }
 
   public setShowroomOrbitEnabled(enabled: boolean): void {
