@@ -1,4 +1,4 @@
-const THUMB_STORAGE_KEY = 'city_online_car_thumbs_v1';
+const THUMB_STORAGE_KEY = 'city_online_car_thumbs_v2';
 const thumbMap = new Map<string, string>();
 const listeners = new Set<() => void>();
 let hydrated = false;

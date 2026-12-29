@@ -640,7 +640,7 @@ export function sanitizeVehicleMaterial(
   }
   const matN = (mat.name || '').toLowerCase();
   const isTireOrMatte =
-    /tire|tyre|rubber|sidewall|tread|interior|leather|alcantara|carpet|fabric|seat|dash|plastic|matte|grille|mesh|under|chassis|brake_pad|exhaust_in/.test(
+    /tire|tyre|rubber|sidewall|tread|interior|int_color|tilling|leather|alcantara|carpet|fabric|seat|dash|plastic|matte|grille|mesh|under|chassis|brake_pad|exhaust_in/.test(
       matN,
     );
   const isChromeOrRim =
@@ -677,8 +677,14 @@ export function sanitizeVehicleMaterial(
   if (lowMemTex && 'sheen' in std && typeof std.sheen === 'number') {
     std.sheen = 0;
   }
+  if (isTireOrMatte && /interior|int_color|tilling/.test(matN) && typeof std.metalness === 'number') {
+    std.metalness = Math.min(std.metalness, 0.22);
+    if (typeof std.roughness === 'number') {
+      std.roughness = Math.max(std.roughness, 0.56);
+    }
+  }
   if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    if (std.transparent) {
+    if (std.transparent && !isTireOrMatte) {
       std.envMapIntensity = 1.05;
     } else if (isTireOrMatte) {
       std.envMapIntensity = 0.28;

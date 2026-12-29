@@ -187,9 +187,34 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     });
   }, []);
 
-  // Eager GPU thumbnail readbacks (readRenderTargetPixels) are disabled to prevent
-  // lag spikes, VRAM exhaustion, and mobile tab reloads when opening the garage or switching cars.
-  // Cached thumbnails from storage render immediately; uncached cars show their crisp silhouette icon.
+  // Capture authentic 3D GLB thumbnail on demand for the Dodge Challenger SRT Hellcat
+  // (single cached render — avoids bulk readbacks for all cars while showing exact GLB shape & paint).
+  useEffect(() => {
+    const hellcat =
+      catalogCars.find((c) => c.id === 'dodge_challenger_srt_hellcat') ??
+      ownedCars.find((c) => c.id === 'dodge_challenger_srt_hellcat');
+    if (!hellcat || vehicleThumbs[hellcat.modelUrl]) return;
+    let cancelled = false;
+    let attempts = 0;
+    let timer: number | null = null;
+    const capture = () => {
+      if (cancelled) return;
+      const eng = engineRef.current;
+      if (!eng) {
+        if (attempts < 12) {
+          attempts += 1;
+          timer = window.setTimeout(capture, 350);
+        }
+        return;
+      }
+      void eng.ensureVehicleThumbnail(hellcat.modelUrl);
+    };
+    timer = window.setTimeout(capture, 250);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [catalogCars, ownedCars, vehicleThumbs, engineRef]);
 
   const selectedOwnedCar = useMemo<GarageVehicleSpec | null>(() => {
     if (ownedCars.length === 0) return null;
@@ -857,7 +882,10 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             >
               {filteredCatalogCars.map((car, index) => {
                 const selected = index === clampedSwipeIdx;
-                const thumbSrc = car.thumbnailUrl ?? vehicleThumbs[car.modelUrl];
+                const thumbSrc =
+                  car.id === 'dodge_challenger_srt_hellcat'
+                    ? (vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl)
+                    : (car.thumbnailUrl ?? vehicleThumbs[car.modelUrl]);
                 const carOwned = inv.ownedIds.includes(car.id);
                 return (
                   <button
@@ -2016,7 +2044,10 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
             displayedOwnedCars.map((car) => {
               const isSelected = selectedOwnedCar?.id === car.id;
               const isFav = inv.favoriteIds.includes(car.id);
-              const thumbSrc = car.thumbnailUrl ?? vehicleThumbs[car.modelUrl];
+              const thumbSrc =
+                car.id === 'dodge_challenger_srt_hellcat'
+                  ? (vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl)
+                  : (car.thumbnailUrl ?? vehicleThumbs[car.modelUrl]);
               const eff = getEffectiveVehicleSpecs(car);
               const shortName = car.name.replace(/\s*\([^)]*\)\s*$/, '');
               return (

@@ -523,17 +523,17 @@ export function buildWorkletConfigForProfile(profile: EngineSoundProfile = 'bmw_
         turbo: null,
       },
       mixer: {
-        exhaust: 1.38,
-        intake: 0.68,
-        mech: 0.34,
-        drive: 1.12,
-        width: 0.98,
+        exhaust: 1.32,
+        intake: 0.62,
+        mech: 0.30,
+        drive: 1.05,
+        width: 0.96,
         bodyHz: 94,
-        bodyGainDb: 5.6,
-        lowShelf: { hz: 108, gainDb: 5.5 },
-        highShelf: { hz: 4000, gainDb: -3.4 },
-        lowpassHz: 7600,
-        outputGain: 1.18,
+        bodyGainDb: 3.4,
+        lowShelf: { hz: 104, gainDb: 3.0 },
+        highShelf: { hz: 4000, gainDb: -2.2 },
+        lowpassHz: 7800,
+        outputGain: 1.12,
       },
     };
   }
@@ -2303,12 +2303,16 @@ export class CarAudioEngine {
       );
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
+      const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
+      const baseLoadFloor = isHellcatVoice ? 0.22 : 0.44;
+      const loadSpan = isHellcatVoice ? 0.88 : 0.68;
       const loadPresence =
-        0.44 +
-        this.smoothedLoad * 0.68 +
+        baseLoadFloor +
+        this.smoothedLoad * loadSpan +
         (inGear ? 0.04 : 0) +
         (sportMode ? 0.05 : 0);
-      const drivePresence = driveWeight * clampNumber(loadPresence, 0.42, 1.18) * evDriveScale;
+      const drivePresence =
+        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.20 : 0.42, 1.18) * evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const band = this.voiceSet.on[i];
@@ -2325,9 +2329,11 @@ export class CarAudioEngine {
     if (this.voiceSet.supercharger) {
       const scAgg = isEv ? 0 : this.getSuperchargerAggression();
       const isHellcat = this.profile === 'dodge_hellcat_v8';
-      const atQuietIdle = loadInput < 0.04 || rpmNorm < (isHellcat ? 0.11 : 0.18);
+      const atQuietIdle = isHellcat
+        ? loadInput < 0.05 || this.smoothedLoad < 0.04 || rpmNorm < 0.13
+        : loadInput < 0.04 || rpmNorm < 0.18;
       if (scAgg <= 0 || atQuietIdle) {
-        this.applyVoiceTarget(this.voiceSet.supercharger, 0, isHellcat ? 0.72 : 1, now, isHellcat ? 0.055 : 0.022);
+        this.applyVoiceTarget(this.voiceSet.supercharger, 0, isHellcat ? 0.78 : 1, now, isHellcat ? 0.045 : 0.022);
       } else {
         const pulleyPitchScale =
           0.96 + clampNumber((scAgg - 0.85) * 0.16, 0, 0.24);

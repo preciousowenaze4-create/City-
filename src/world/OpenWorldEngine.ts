@@ -4946,6 +4946,14 @@ export class OpenWorldEngine {
       );
       model.visible = true;
       model.rotation.y = Math.PI;
+      // Show only clean stock factory trim when capturing card thumbnails (avoid stacking all Upgrade_* parts)
+      model.traverse((node) => {
+        if (/^Upgrade_/i.test(node.name)) {
+          node.visible = false;
+        } else if (/^Stock_/i.test(node.name)) {
+          node.visible = true;
+        }
+      });
 
       const wrapper = new THREE.Group();
       wrapper.add(model);
@@ -4960,16 +4968,32 @@ export class OpenWorldEngine {
           }
         });
       };
+      const computeVisibleBox = (root: THREE.Object3D): THREE.Box3 => {
+        const out = new THREE.Box3();
+        root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || !mesh.geometry) return;
+          let cur: THREE.Object3D | null = mesh;
+          while (cur) {
+            if (!cur.visible) return;
+            cur = cur.parent;
+          }
+          out.expandByObject(mesh);
+        });
+        return out;
+      };
       wrapper.updateMatrixWorld(true);
       updateSkeletons();
 
-      const box = new THREE.Box3().setFromObject(model);
+      let box = computeVisibleBox(model);
+      if (box.isEmpty()) box = new THREE.Box3().setFromObject(model);
       const rawSize = box.getSize(new THREE.Vector3());
       if (rawSize.length() > 0.01 && rawSize.length() < 1.0) {
         model.scale.setScalar(100);
         wrapper.updateMatrixWorld(true);
         updateSkeletons();
-        box.setFromObject(model);
+        box = computeVisibleBox(model);
+        if (box.isEmpty()) box = new THREE.Box3().setFromObject(model);
       }
 
       const center = box.getCenter(new THREE.Vector3());
@@ -4977,7 +5001,9 @@ export class OpenWorldEngine {
       wrapper.updateMatrixWorld(true);
       updateSkeletons();
 
-      const size = new THREE.Box3().setFromObject(wrapper).getSize(new THREE.Vector3());
+      let sizeBox = computeVisibleBox(wrapper);
+      if (sizeBox.isEmpty()) sizeBox = new THREE.Box3().setFromObject(wrapper);
+      const size = sizeBox.getSize(new THREE.Vector3());
 
       // Illuminate front DRL headlights & rear tails subtly so car looks alive in card preview
       const thumbLightsCtrl = setupVehicleLightsController(wrapper);
@@ -4987,13 +5013,13 @@ export class OpenWorldEngine {
       thumbScene.environment = this.scene.environment;
       thumbScene.add(wrapper);
 
-      // Clean bright daylight showroom studio lighting (preserves exact car paint color)
-      const hemi = new THREE.HemisphereLight(0xf8fbff, 0xd4dde8, 1.5);
-      const key = new THREE.DirectionalLight(0xffffff, 2.25);
+      // Balanced daylight showroom studio lighting (preserves rich GLB paint & dark interior without glare)
+      const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x9aa8b8, 1.25);
+      const key = new THREE.DirectionalLight(0xffffff, 1.9);
       key.position.set(-6, 7.5, -8);
-      const fill = new THREE.DirectionalLight(0xe4f0ff, 1.25);
+      const fill = new THREE.DirectionalLight(0xdceaff, 1.0);
       fill.position.set(7, 4.5, -5);
-      const rim = new THREE.DirectionalLight(0xffffff, 0.95);
+      const rim = new THREE.DirectionalLight(0xffffff, 0.85);
       rim.position.set(2, 5.5, 8);
       thumbScene.add(hemi, key, fill, rim);
 
