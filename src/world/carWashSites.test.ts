@@ -28,6 +28,12 @@ test('CAR_WASH_SITES places 6 sites covering both uploaded Supabase GLB variants
     assert.ok(s.roadWidth >= 14, `${s.id} should have drivable road width`);
     assert.ok(s.padWidth >= 50 && s.padDepth >= 50, `${s.id} should have solid wash pad`);
   }
+  const riseWash = CAR_WASH_SITES.find((s) => s.id === 'rise_wash');
+  assert.ok(riseWash, 'rise_wash must exist');
+  assert.ok(
+    riseWash.x >= 680 && riseWash.z <= 1200,
+    `rise_wash should sit off the RISE circuit on the east access spur, got (${riseWash.x}, ${riseWash.z})`,
+  );
 });
 
 test('evaluateCarWashBay detects inside/near/outside accurately across rotated sites', () => {

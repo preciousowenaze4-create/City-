@@ -196,6 +196,7 @@ export interface CameraPose {
   camX: number;
   camZ: number;
   yaw: number;
+  carYaw?: number;
 }
 
 export interface OpenWorldListeners {
@@ -5068,16 +5069,17 @@ export class OpenWorldEngine {
     const lenSq = dx * dx + dz * dz;
     let yaw = 0;
     if (lenSq > 1e-4) {
-      yaw = Math.atan2(dx, -dz);
+      yaw = Math.atan2(-dx, -dz);
     } else {
       _forwardXZ.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      yaw = Math.atan2(_forwardXZ.x, -_forwardXZ.z);
+      yaw = Math.atan2(-_forwardXZ.x, -_forwardXZ.z);
     }
     out.x = this.controls.target.x;
     out.z = this.controls.target.z;
     out.camX = this.camera.position.x;
     out.camZ = this.camera.position.z;
     out.yaw = yaw;
+    out.carYaw = yaw;
     return out;
   }
 

@@ -384,9 +384,6 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   // Rest state shows ONLY the active gear (e.g. D); holding & dragging reveals P/R/N/D.
   // =========================================================================
   const activeAutoSlot: GearMode = gear === 'M' ? 'D' : gear;
-  const activeIndex = Math.max(0, AUTO_SLOTS.indexOf(activeAutoSlot));
-  // Each slot occupies 44px step (36/40px button + 6/8px gap)
-  const slotStepPx = 46;
   const computeSlotFromPointerY = (clientY: number): GearMode => {
     const rect = autoColRef.current?.getBoundingClientRect();
     if (!rect || rect.height < 8) return activeAutoSlot;
@@ -461,10 +458,6 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
   };
 
   const displayAutoSlot = hoverAutoSlot ?? activeAutoSlot;
-  // Anchor the expanded rail to the slot where the press began so it never jumps mid-drag
-  const anchorSlot: GearMode = autoDragging ? autoStartSlotRef.current : activeAutoSlot;
-  const anchorIndex = Math.max(0, AUTO_SLOTS.indexOf(anchorSlot));
-  const bottomOffsetPx = -(AUTO_SLOTS.length - 1 - anchorIndex) * slotStepPx;
 
   return (
     <div
@@ -490,7 +483,7 @@ export const GearShifterWidget: React.FC<GearShifterWidgetProps> = ({
       {autoDragging && (
         <div
           className="pointer-events-none absolute right-0 z-30 flex items-end justify-end"
-          style={{ bottom: `${Math.min(0, bottomOffsetPx)}px` }}
+          style={{ bottom: '0px' }}
         >
           <div
             className={`mr-2.5 mb-0.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-2 border-dashed border-sky-300/85 font-display text-sm font-black text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.6)] ${

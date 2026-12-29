@@ -176,6 +176,7 @@ export interface OpenWorldActorsHandle {
       camX: number;
       camZ: number;
       yaw: number;
+      carYaw?: number;
     },
     camera: THREE.PerspectiveCamera,
   ) => void;
@@ -2269,7 +2270,8 @@ export async function createOpenWorldActors(options: {
                 carState.velY +
                 (-lz * _localUp.y - (ly - cgY) * _localUp.z) * carState.bodyPitchVel +
                 (lx * _localUp.y - (ly - cgY) * _localUp.x) * carState.bodyRollVel;
-              const springF = Math.max(0, (pen + effSag) * kWheel - vPtY * cWheel);
+              const effPen = Math.min(pen, maxCompress * 1.45);
+              const springF = Math.max(0, (effPen + effSag) * kWheel - vPtY * cWheel);
               vertAcc += springF;
               // Torque = r x (localUp * springF)
               pitchAcc += ((ly - cgY) * _localUp.z - lz * _localUp.y) * (springF / Ipitch);
@@ -2317,6 +2319,13 @@ export async function createOpenWorldActors(options: {
               }
             }
           }
+        }
+
+        // Substep hard floor safety clamp prevents sinking underground on sharp steps
+        const centerFloorY = groundAtSafe(carState.x, carState.z, carState.y);
+        if (carState.y < centerFloorY - 0.12) {
+          carState.y = centerFloorY - 0.12;
+          if (carState.velY < 0) carState.velY = 0;
         }
 
         // 8-point lower-bumper & roof rigid-body ground contact (skip when upright & cleanly suspended)
@@ -3451,7 +3460,7 @@ export async function createOpenWorldActors(options: {
       camDist: dynamicDist,
       camMode: camMode === 2 ? 0 : camMode,
       aspect,
-      groundAt: (x, z) => groundAtSafe(x, z, carState.y),
+      groundAt: (x, z) => groundAtSafe(x, z, carState.y + 1.8),
       resolveObstacle: (x, z, r) => resolveCircleSafe(x, z, r, null, carState.y),
     });
 
@@ -3504,8 +3513,10 @@ export async function createOpenWorldActors(options: {
   const teleportPlayer = (x: number, z: number, yaw?: number, preserveSpeedMs = 0) => {
     const [rx, rz] = resolveCircleSafe(x, z, 2.5, null);
     const ny = typeof yaw === 'number' && Number.isFinite(yaw) ? yaw : carState.yaw;
-    // Anchor at street level first so spawning beneath an overpass stays on the road, not the upper deck.
-    const centerGround = groundAtSafe(rx, rz, 0);
+    // Anchor at street level in cities so spawning beneath an overpass stays on the road,
+    // but let elevated RISE Circuit segments use their natural track height.
+    const inRiseZone = rz >= 1000 && rx >= -650 && rx <= 900;
+    const centerGround = groundAtSafe(rx, rz, inRiseZone ? undefined : 0);
     const sample = sampleWheelGrounds(rx, rz, ny, centerGround);
     const pose = computeGroundedPose(sample.gH, 0.24);
     const ry = pose.baseY;
@@ -4143,6 +4154,7 @@ export async function createOpenWorldActors(options: {
         out.camX = camera.position.x;
         out.camZ = camera.position.z;
         out.yaw = onFootNow ? footState.camYaw : carState.camYaw;
+        out.carYaw = onFootNow ? footState.yaw : carState.yaw;
       }
     },
     setWorldState: (next) => {

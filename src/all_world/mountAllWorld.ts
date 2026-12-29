@@ -1015,10 +1015,23 @@ export async function mountAllWorld(options: {
 
   const groundAt = (x: number, z: number, hintY?: number): number | null => {
     const washGround = carWashes.groundAt(x, z);
-    if (washGround !== null) return washGround;
+    const gasGround = isInsideAllWorldFootprint(x, z) ? gasStations.groundAt(x, z) : null;
+    const padGround = washGround !== null ? washGround : gasGround;
+    if (padGround !== null) {
+      const terrainH = terrainGroundAt(x, z, hintY);
+      if (terrainH !== null) {
+        if (terrainH > padGround + 1.2) return terrainH;
+        if (
+          typeof hintY === 'number' &&
+          Number.isFinite(hintY) &&
+          Math.abs(terrainH - hintY) + 0.5 < Math.abs(padGround - hintY)
+        ) {
+          return terrainH;
+        }
+      }
+      return padGround;
+    }
     if (!isInsideAllWorldFootprint(x, z)) return null;
-    const gasGround = gasStations.groundAt(x, z);
-    if (gasGround !== null) return gasGround;
     return terrainGroundAt(x, z, hintY);
   };
 

@@ -139,6 +139,24 @@ test('chase camera supports zooming closer (pinch in) and farther (pinch out) ar
   assert.ok(farD > 13.0, `Expected far zoom > 13.0m, got ${farD}`);
 });
 
+test('chase camera clears terrain crests halfway between car and camera', () => {
+  const { camPos } = computeChaseCameraFraming({
+    carX: 0,
+    carY: 0,
+    carZ: 0,
+    camYaw: 0,
+    camPitch: DEFAULT_CHASE_PITCH_RAD,
+    camDist: 8.0,
+    camMode: 0,
+    aspect: 16 / 9,
+    groundAt: (_x, z) => (z >= 2.5 && z <= 5.5 ? 3.2 : 0),
+  });
+  assert.ok(
+    camPos.y >= 3.2 + 0.48,
+    `expected camera to clear midpoint crest (3.68m), got ${camPos.y}`,
+  );
+});
+
 test('clusterExhaustBins extracts real exhaust pipe barrel tips from vertex clusters', () => {
   const pts: Array<{ x: number; y: number; z: number }> = [];
 

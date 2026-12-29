@@ -480,15 +480,22 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
       setParktronicDist(null);
       return;
     }
-    const poseBuf = { x: 0, z: 0, camX: 0, camZ: 0, yaw: 0 };
+    const poseBuf: { x: number; z: number; camX: number; camZ: number; yaw: number; carYaw?: number } = {
+      x: 0,
+      z: 0,
+      camX: 0,
+      camZ: 0,
+      yaw: 0,
+    };
     const id = window.setInterval(() => {
       if (settings.interface.showFps && engineRef.current) {
         setFpsReadout(engineRef.current.getFps());
       }
       if (settings.graphics.showMirrors && engineRef.current) {
         engineRef.current.getCameraPose(poseBuf);
+        const headingYaw = poseBuf.carYaw ?? poseBuf.yaw;
         setMirrorHeadingDeg(
-          Math.round(((((-poseBuf.yaw * 180) / Math.PI) % 360) + 360) % 360),
+          Math.round(((((-headingYaw * 180) / Math.PI) % 360) + 360) % 360),
         );
       }
       if (settings.car.parktronic && engineRef.current) {

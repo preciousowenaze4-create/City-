@@ -52,6 +52,8 @@ import {
 } from '../world/worldAtlas';
 import {
   buildVectorMapIndex,
+  computeMinimapNorthAngleRad,
+  computeMinimapRotationRad,
   renderVectorMapScene,
   type WorldMapVectorIndex,
 } from '../world/worldMapRenderer';
@@ -327,6 +329,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
     let lastDrawnX = NaN;
     let lastDrawnZ = NaN;
     let lastDrawnYaw = NaN;
+    let lastDrawnCarYaw = NaN;
     let lastIndexRef: WorldMapVectorIndex | null = null;
     let lastRouteRef: ActiveMapRoute | null = null;
 
@@ -351,7 +354,10 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           pose.x - (isNaN(lastDrawnX) ? 0 : lastDrawnX),
           pose.z - (isNaN(lastDrawnZ) ? 0 : lastDrawnZ),
         ) > 0.22;
-      const turned = Math.abs(pose.yaw - (isNaN(lastDrawnYaw) ? 0 : lastDrawnYaw)) > 0.012;
+      const carHeading = pose.carYaw ?? pose.yaw;
+      const turned =
+        Math.abs(pose.yaw - (isNaN(lastDrawnYaw) ? 0 : lastDrawnYaw)) > 0.012 ||
+        Math.abs(carHeading - (isNaN(lastDrawnCarYaw) ? 0 : lastDrawnCarYaw)) > 0.012;
       const dataChanged = currentIndex !== lastIndexRef || currentRoute !== lastRouteRef || mapDirtyRef.current;
 
       if (!moved && !turned && !dataChanged && elapsed < 320) {
@@ -363,6 +369,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
       lastDrawnX = pose.x;
       lastDrawnZ = pose.z;
       lastDrawnYaw = pose.yaw;
+      lastDrawnCarYaw = carHeading;
       lastIndexRef = currentIndex;
       lastRouteRef = currentRoute;
       mapDirtyRef.current = false;
@@ -423,7 +430,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             viewX: pose.x,
             viewZ: pose.z,
             pxPerMeter,
-            rotRad: -pose.yaw,
+            rotRad: computeMinimapRotationRad(pose.yaw),
             width: cssW,
             height: cssH,
             filters: filtersRef.current,
@@ -434,13 +441,13 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
             zoom: 1,
             playerX: pose.x,
             playerZ: pose.z,
-            playerYaw: pose.yaw,
+            playerYaw: carHeading,
           });
 
           ctx.restore();
 
           // Subtle rotating N compass pip on circular rim
-          const northAngle = -pose.yaw - Math.PI * 0.5;
+          const northAngle = computeMinimapNorthAngleRad(pose.yaw);
           const nx = cx + Math.cos(northAngle) * (radius - 2.5);
           const ny = cy + Math.sin(northAngle) * (radius - 2.5);
           ctx.save();
@@ -512,6 +519,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
         const currentIndex = vectorIndexRef.current;
         const currentRoute = activeRouteRef.current;
 
+        const carHeading = pose.carYaw ?? pose.yaw;
         const viewChanged =
           mapDirtyRef.current ||
           v.dragging ||
@@ -520,7 +528,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           Math.abs(v.zoom - lastZoom) > 0.0005 ||
           Math.abs(pose.x - lastPx) > 0.1 ||
           Math.abs(pose.z - lastPz) > 0.1 ||
-          Math.abs(pose.yaw - lastPyaw) > 0.01 ||
+          Math.abs(carHeading - lastPyaw) > 0.01 ||
           currentIndex !== lastIndexRef ||
           currentRoute !== lastRouteRef;
 
@@ -531,7 +539,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
           lastZoom = v.zoom;
           lastPx = pose.x;
           lastPz = pose.z;
-          lastPyaw = pose.yaw;
+          lastPyaw = carHeading;
           lastIndexRef = currentIndex;
           lastRouteRef = currentRoute;
 
@@ -560,7 +568,7 @@ export const WorldMapHud: React.FC<WorldMapHudProps> = ({
               zoom: v.zoom,
               playerX: pose.x,
               playerZ: pose.z,
-              playerYaw: pose.yaw,
+              playerYaw: carHeading,
             });
 
             ctx.restore();

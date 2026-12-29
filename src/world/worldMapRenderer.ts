@@ -16,6 +16,31 @@ import { DISTRICT_CONNECTING_ROADS, WORLD_HALF_EXTENT, type WorldZoneId } from '
 
 const METROPOLIS_MAP_GRID = buildMetropolisMapGrid();
 
+/**
+ * Minimap rotation angle (canvas clockwise rad) that keeps the camera's forward
+ * direction (-sin(yaw), -cos(yaw)) pointing straight UP on screen.
+ */
+export function computeMinimapRotationRad(cameraYaw: number): number {
+  return cameraYaw;
+}
+
+/**
+ * Screen angle (rad from +X toward +Y) for the rotating 'N' compass pip on the
+ * circular minimap rim, matching the rotated world north vector (0, -1).
+ */
+export function computeMinimapNorthAngleRad(cameraYaw: number): number {
+  return cameraYaw - Math.PI * 0.5;
+}
+
+/**
+ * Player arrow screen rotation (canvas clockwise rad) so the arrow points along
+ * the vehicle's true forward heading (-sin(playerYaw), -cos(playerYaw)) on both
+ * North-up fullscreen maps (rotRad=0) and heading-up minimaps (rotRad=cameraYaw).
+ */
+export function computeMapArrowAngleRad(rotRad: number, playerYaw: number): number {
+  return rotRad - playerYaw;
+}
+
 const DISTRICT_LABELS: ReadonlyArray<{
   id: string;
   label: string;
@@ -946,6 +971,10 @@ export function renderVectorMapScene(
         { tx: sx - radius - tw - 6, ty: sy + 4 },
         { tx: sx - tw * 0.5, ty: sy + radius + 13 },
         { tx: sx - tw * 0.5, ty: sy - radius - 6 },
+        { tx: sx + radius + 4, ty: sy - radius - 4 },
+        { tx: sx - radius - tw - 4, ty: sy - radius - 4 },
+        { tx: sx + radius + 4, ty: sy + radius + 12 },
+        { tx: sx - radius - tw - 4, ty: sy + radius + 12 },
       ];
       let chosen: { tx: number; ty: number; box: { x0: number; y0: number; x1: number; y1: number } } | null = null;
       for (let c = 0; c < candidates.length; c++) {
@@ -1032,7 +1061,7 @@ export function renderVectorMapScene(
           pin.label,
           pin.textColor,
           '800 11.5px system-ui, -apple-system, sans-serif',
-          true,
+          false,
         );
       }
     }
@@ -1145,6 +1174,15 @@ export function renderVectorMapScene(
         const [lx, ly] = worldToScreen(z.x, z.z);
         if (lx < -80 || lx > width + 80 || ly < -40 || ly > height + 40) continue;
         if (zoom > 1.35 && Math.hypot(lx - width * 0.5, ly - height * 0.5) < 150) continue;
+        const tw = ctx.measureText(z.label).width;
+        const box = {
+          x0: lx - tw * 0.5 - 4,
+          y0: ly - cityFontSize * 0.6 - 2,
+          x1: lx + tw * 0.5 + 4,
+          y1: ly + cityFontSize * 0.6 + 2,
+        };
+        if (labelOverlaps(box.x0, box.y0, box.x1, box.y1)) continue;
+        placedLabels.push(box);
         ctx.lineWidth = 4;
         ctx.strokeStyle = 'rgba(6, 10, 18, 0.90)';
         ctx.strokeText(z.label, lx, ly);
@@ -1164,7 +1202,7 @@ export function renderVectorMapScene(
 
   // 11. Player directional arrow
   const [px, py] = worldToScreen(playerX, playerZ);
-  const arrowYaw = isMini ? 0 : playerYaw + rotRad;
+  const arrowYaw = computeMapArrowAngleRad(rotRad, playerYaw);
   drawPlayerArrow(ctx, px, py, arrowYaw, isMini ? 6.2 : 10);
 }
 

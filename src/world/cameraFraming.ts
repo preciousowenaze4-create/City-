@@ -187,8 +187,11 @@ export function computeChaseCameraFraming(params: {
 
   const camX = lookTarget.x + dirX * pullDist;
   const camZ = lookTarget.z + dirZ * pullDist;
+  const midX = (lookTarget.x + camX) * 0.5;
+  const midZ = (lookTarget.z + camZ) * 0.5;
   const camY = Math.max(
     lookTarget.y + sp * pullDist,
+    groundAt(midX, midZ) + 0.48,
     groundAt(camX, camZ) + 0.65,
   );
   return {

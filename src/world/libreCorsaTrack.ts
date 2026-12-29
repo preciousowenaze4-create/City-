@@ -119,30 +119,35 @@ function makeChequeredTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makePortalSignTexture(title: string, subtitle: string): THREE.CanvasTexture {
+function makePortalSignTexture(
+  title: string,
+  subtitle: string,
+  maxAnisotropy: number,
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = 1024;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 512, 128);
+    ctx.fillRect(0, 0, 1024, 256);
     ctx.fillStyle = '#ef4444';
-    ctx.fillRect(0, 0, 18, 128);
-    ctx.fillRect(494, 0, 18, 128);
+    ctx.fillRect(0, 0, 36, 256);
+    ctx.fillRect(988, 0, 36, 256);
     ctx.fillStyle = '#22d3ee';
-    ctx.fillRect(18, 108, 476, 8);
+    ctx.fillRect(36, 216, 952, 16);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.font = 'bold 84px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, 256, 52);
+    ctx.fillText(title, 512, 104);
     ctx.fillStyle = '#cbd5e1';
-    ctx.font = '600 20px system-ui, sans-serif';
-    ctx.fillText(subtitle, 256, 88);
+    ctx.font = '600 40px system-ui, sans-serif';
+    ctx.fillText(subtitle, 512, 176);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -557,8 +562,8 @@ export async function mountLibreCorsaTrack(options: {
   const gravelTex = loadRepeatingTex(texLoader, '/surface/gravel-nr.jpg', maxAnisotropy, 1, 1, true);
   const grassTex = loadRepeatingTex(texLoader, '/surface/grass-nr.jpg', maxAnisotropy, 1, 1, true);
   const chequeredTex = makeChequeredTexture();
-  const gantrySignTex = makePortalSignTexture('RISE MOTORDROME', 'GRAND PRIX CIRCUIT · SECTOR 1');
-  const gateSignTex = makePortalSignTexture('CIRCUIT PADDOCK ENTRY', 'UNLIMITED ACCESS · FREE LAP');
+  const gantrySignTex = makePortalSignTexture('RISE MOTORDROME', 'GRAND PRIX CIRCUIT · SECTOR 1', maxAnisotropy);
+  const gateSignTex = makePortalSignTexture('CIRCUIT PADDOCK ENTRY', 'UNLIMITED ACCESS · FREE LAP', maxAnisotropy);
 
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,

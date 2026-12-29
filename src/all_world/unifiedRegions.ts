@@ -23,6 +23,8 @@ import { makeFurnitureGeometry } from './engine/world/Furniture.js';
 import { mountLibreCorsaTrack } from '../world/libreCorsaTrack';
 import { LIBRE_CORSA_TRACK_CENTER } from '../world/libreCorsaTrackMath';
 import { getCityVegetationBudget } from '../world/renderClarity';
+import { CAR_WASH_SITES, getCarWashBayWorldCenter } from '../world/carWashSites';
+import { filterMapWorldRegionData } from './regionDataFilter';
 
 export type StreamRegionId = 'nyc' | 'miami' | 'ocean-drive' | 'rise-circuit';
 
@@ -348,44 +350,6 @@ function prepareMapWorldRegionData(
   isolatedCity: 'nyc' | 'miami',
 ): void {
   if (isolatedCity === 'nyc') {
-    const metroBox = CUSTOM_DISTRICTS.find((d) => d.id === 'metropolis');
-    const clearBoxes = metroBox
-      ? [
-          {
-            minX: metroBox.clearMinX,
-            maxX: metroBox.clearMaxX,
-            minZ: metroBox.clearMinZ,
-            maxZ: metroBox.clearMaxZ,
-          },
-        ]
-      : [];
-
-    if (clearBoxes.length > 0) {
-      map.buildings = map.buildings.filter(
-        (b: { p?: Array<[number, number]> }) =>
-          !clearBoxes.some((box) => polyOverlapsWorldBox(b?.p, 0, 0, box)),
-      );
-      const overlapsBox = (p: { p?: Array<[number, number]> } | undefined) =>
-        clearBoxes.some((box) => polyOverlapsWorldBox(p?.p, 0, 0, box));
-      map.parks = map.parks.filter((p: { p?: Array<[number, number]> }) => !overlapsBox(p));
-      map.water = map.water.filter((w: { p?: Array<[number, number]> }) => !overlapsBox(w));
-      map.piers = map.piers.filter((p: { p?: Array<[number, number]> }) => !overlapsBox(p));
-      map.parking = map.parking.filter((p: { p?: Array<[number, number]> }) => !overlapsBox(p));
-      map.plazas = map.plazas.filter((p: { p?: Array<[number, number]> }) => !overlapsBox(p));
-    }
-
-    const isPropBlocked = (pt: [number, number]): boolean => {
-      const wx = pt[0];
-      const wz = pt[1];
-      return (
-        wz >= 736 &&
-        wz <= 820 &&
-        (Math.abs(wx - 588.9) <= 22 || Math.abs(wx - 245.2) <= 20)
-      );
-    };
-    map.trees = map.trees.filter((t: [number, number]) => !isPropBlocked(t));
-    map.signals = map.signals.filter((s: [number, number]) => !isPropBlocked(s));
-    map.lamps = map.lamps.filter((l: [number, number]) => !isPropBlocked(l));
     map.roads = map.roads.filter((r: { p?: Array<[number, number]> }) => Boolean(r?.p && r.p.length >= 2));
 
     const existingLand = Array.isArray(map.land)
@@ -488,23 +452,7 @@ function prepareMapWorldRegionData(
     }
   }
 
-  if (Array.isArray(map.buildings)) {
-    const kept: Array<{ p?: Array<[number, number]>; h?: number; mh?: number; t?: string }> = [];
-    for (let i = 0; i < map.buildings.length; i++) {
-      const b = map.buildings[i];
-      if (!b) continue;
-      const h = Number(b.h) || 0;
-      const mh = Number(b.mh) || 0;
-      if (mh > 0.5) {
-        if (b.t === 'roof' && h - mh <= 3.0) {
-          continue;
-        }
-        b.mh = 0;
-      }
-      kept.push(b);
-    }
-    map.buildings = kept;
-  }
+  filterMapWorldRegionData(map);
 }
 
 export async function loadMapWorldRegion(
@@ -1446,10 +1394,29 @@ export async function loadOceanDriveRegion(ctx: RegionLoadContext): Promise<Stre
     odOffsetX,
     (oceanDrive as { beachColliders?: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> }).beachColliders,
   );
+  const oceanWashSite = CAR_WASH_SITES.find((s) => s.id === 'ocean_wash');
+  const oceanWashBay = oceanWashSite ? getCarWashBayWorldCenter(oceanWashSite) : null;
   const odHotelBoxes = rawOdBoxes.filter((b) => {
+    // Keep Causeway bridge crossing & exit ramp unobstructed
     const touchesBridgeCross =
-      b.minZ <= 37 && b.maxZ >= 12 && b.maxX >= odOffsetX + 2 && b.minX <= odOffsetX + 24;
-    return !touchesBridgeCross;
+      b.minZ <= 42 && b.maxZ >= 6 && b.maxX >= odOffsetX - 24 && b.minX <= odOffsetX + 132;
+    if (touchesBridgeCross) return false;
+    // Keep main Ocean Drive carriageway (localX in [-24, -14]) unobstructed
+    const touchesCarriageway =
+      b.maxX >= odOffsetX - 24 && b.minX <= odOffsetX - 14 && b.maxZ >= -950 && b.minZ <= 950;
+    if (touchesCarriageway) return false;
+    // Keep ocean_wash bay & pad unobstructed
+    if (oceanWashSite && oceanWashBay) {
+      const hw = oceanWashSite.padWidth * 0.5 + 8;
+      const hd = oceanWashSite.padDepth * 0.5 + 8;
+      const touchesWash =
+        b.maxX >= oceanWashBay.x - hw &&
+        b.minX <= oceanWashBay.x + hw &&
+        b.maxZ >= oceanWashBay.z - hd &&
+        b.minZ <= oceanWashBay.z + hd;
+      if (touchesWash) return false;
+    }
+    return true;
   });
 
   const groundAt = (x: number, z: number): number | null => {
