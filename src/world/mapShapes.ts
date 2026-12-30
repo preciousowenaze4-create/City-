@@ -125,15 +125,13 @@ export function getGarageMapFootprint(): {
 } {
   const c = SAVED_GARAGE_CONFIG.center;
   const s = SAVED_GARAGE_CONFIG.scale;
-  // cpm_garage_v2.glb rotated PI around Y: interior at lz[-31.7..-0.5], lx[-23.1..23.1]
+  // city_online_garage.glb (rotY = 0, scale = 1.0): pavers [-34..36] x [-45..45], checker [-6..18] x [45..69]
   return {
-    lot: { x: c.x, z: c.z - 33 * s, w: 116 * s, d: 66 * s, fill: 'rgba(148,163,184,0.28)' },
-    apron: { x: c.x, z: c.z - 9 * s, w: 77 * s, d: 19 * s, fill: 'rgba(203,213,225,0.42)' },
-    building: { x: c.x, z: c.z + 16.2 * s, w: 46.8 * s, d: 31.6 * s, fill: '#334155', stroke: '#f8fafc' },
+    lot: { x: c.x + 1 * s, z: c.z, w: 70 * s, d: 90 * s, fill: 'rgba(148,163,184,0.28)' },
+    apron: { x: c.x + 1 * s, z: c.z + 28 * s, w: 54 * s, d: 34 * s, fill: 'rgba(203,213,225,0.42)' },
+    building: { x: c.x + 6 * s, z: c.z + 57 * s, w: 24 * s, d: 24 * s, fill: '#334155', stroke: '#f8fafc' },
     bays: [
-      { x: c.x + 10.5 * s, z: c.z + 1.2 * s, w: 8.6 * s, d: 3.2 * s, fill: '#f97316' },
-      { x: c.x, z: c.z + 1.2 * s, w: 8.6 * s, d: 3.2 * s, fill: '#fb923c' },
-      { x: c.x - 10.5 * s, z: c.z + 1.2 * s, w: 8.6 * s, d: 3.2 * s, fill: '#f97316' },
+      { x: c.x + 2 * s, z: c.z + 45.2 * s, w: 13 * s, d: 3.0 * s, fill: '#f97316' },
     ],
   };
 }

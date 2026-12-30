@@ -96,12 +96,12 @@ export interface CustomDistrictSpec {
 
 export const SAVED_GARAGE_CONFIG = {
   id: 'cpm_garage' as const,
-  modelUrl: '/models/districts/cpm_garage_v2.glb',
-  center: { x: -180, y: 0.24, z: 189 },
-  rotY: Math.PI,
-  scale: 0.68,
-  bayEntry: { x: -190.55, y: 0.256, z: 183.4 },
-  upgradeBay: { x: -180.0, y: 0.256, z: 196.4 },
+  modelUrl: '/models/garage/city_online_garage.glb',
+  center: { x: -180, y: 0.24, z: 144.0 },
+  rotY: 0,
+  scale: 1.0,
+  bayEntry: { x: -182.6, y: 0.27, z: 176.8 },
+  upgradeBay: { x: -178.0, y: 0.27, z: 198.0 },
   spawnOutside: { x: -179, z: 62 },
   clearBounds: { minX: -248, maxX: -112, minZ: 112, maxZ: 234 },
 } as const;
@@ -131,13 +131,13 @@ export const CUSTOM_DISTRICTS: readonly CustomDistrictSpec[] = [
   {
     id: 'cpm_garage',
     label: 'Garage',
-    url: '/models/districts/cpm_garage_v2.glb',
+    url: '/models/garage/city_online_garage.glb',
     dedupeKey: 'cpm_garage',
     centerX: -180,
     centerY: 0.24,
-    centerZ: 189,
-    rotY: Math.PI,
-    scale: 0.68,
+    centerZ: 144.0,
+    rotY: 0,
+    scale: 1.0,
     centerMode: 'none',
     skipAutoWallColliders: true,
     clearMinX: -248,
@@ -336,18 +336,18 @@ export const GARAGE_SHOWCASE_VIEWS: ReadonlyArray<{
 }> = [
   {
     label: 'Garage Showcase',
-    position: new THREE.Vector3(-188.4, 1.44, 176.85),
-    target: new THREE.Vector3(-190.55, 1.02, 183.4),
+    position: new THREE.Vector3(-177.2, 1.56, 169.6),
+    target: new THREE.Vector3(-181.6, 1.04, 177.4),
   },
   {
     label: 'Front Quarter Bay',
-    position: new THREE.Vector3(-184.4, 1.42, 177.0),
-    target: new THREE.Vector3(-190.55, 0.96, 183.4),
+    position: new THREE.Vector3(-174.8, 1.52, 171.2),
+    target: new THREE.Vector3(-182.2, 1.0, 176.9),
   },
   {
     label: 'Rear Quarter View',
-    position: new THREE.Vector3(-196.6, 1.42, 177.0),
-    target: new THREE.Vector3(-190.55, 0.96, 183.4),
+    position: new THREE.Vector3(-189.4, 1.52, 170.8),
+    target: new THREE.Vector3(-182.0, 1.0, 177.0),
   },
 ];
 
@@ -355,8 +355,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'cpm_garage',
     label: 'Garage',
-    position: new THREE.Vector3(-188.4, 1.44, 176.85),
-    target: new THREE.Vector3(-190.55, 1.02, 183.4),
+    position: new THREE.Vector3(-177.2, 1.56, 169.6),
+    target: new THREE.Vector3(-181.6, 1.04, 177.4),
   },
   ...CUSTOM_DISTRICTS.filter((d) => d.id !== 'cpm_garage').map((d) => {
     const span = Math.max(d.clearMaxX - d.clearMinX, d.clearMaxZ - d.clearMinZ, 90);

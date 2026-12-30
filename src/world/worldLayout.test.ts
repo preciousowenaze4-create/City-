@@ -414,9 +414,9 @@ test('WORLD_VANTAGES aligns all 6 playable spawn buttons (5 cities + RISE Circui
   assert.ok(Math.hypot(miami.x - portofino.x, miami.z - portofino.z) > 500);
 });
 
-test('garage video dome repeat and left-bay reverse arrival path stay seamless and accurate', async () => {
+test('garage video dome repeat and right-corner forward arrival path stay seamless and accurate', async () => {
   const { computeGarageVideoDomeRepeat } = await import('./garageVideoDome');
-  const { GARAGE_LEFT_BAY_START, sampleGarageArrivalPath } = await import('./buildGarageSurroundings');
+  const { GARAGE_RIGHT_CORNER_START, sampleGarageArrivalPath } = await import('./buildGarageSurroundings');
   assert.equal(computeGarageVideoDomeRepeat(568, 1012), 4); // Portrait 9:16 video
   assert.equal(computeGarageVideoDomeRepeat(1920, 1080), 2); // Landscape 16:9
   assert.equal(computeGarageVideoDomeRepeat(4096, 1500), 1); // Wide equirectangular
@@ -425,11 +425,11 @@ test('garage video dome repeat and left-bay reverse arrival path stay seamless a
   const start = sampleGarageArrivalPath(0);
   const mid = sampleGarageArrivalPath(0.5);
   const end = sampleGarageArrivalPath(1);
-  assert.ok(Math.abs(start.x - GARAGE_LEFT_BAY_START.x) < 0.05);
-  assert.ok(Math.abs(start.z - GARAGE_LEFT_BAY_START.z) < 0.05);
-  assert.equal(start.isReversing, true);
-  assert.equal(mid.isReversing, true);
-  assert.ok(mid.z < start.z - 5.0, 'Expected car to back out onto open asphalt apron');
+  assert.ok(Math.abs(start.x - GARAGE_RIGHT_CORNER_START.x) < 0.05);
+  assert.ok(Math.abs(start.z - GARAGE_RIGHT_CORNER_START.z) < 0.05);
+  assert.equal(start.isReversing, false);
+  assert.equal(mid.isReversing, false);
+  assert.ok(mid.x > start.x + 5.0, 'Expected car to drive forward from right corner toward quarter-right parking');
   assert.equal(end.isReversing, false);
   assert.ok(
     Math.abs(end.x - SAVED_GARAGE_CONFIG.bayEntry.x) < 0.05 &&

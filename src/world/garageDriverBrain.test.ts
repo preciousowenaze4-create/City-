@@ -7,33 +7,30 @@ import {
 } from './garageDriverBrain';
 import { SAVED_GARAGE_CONFIG } from './worldLayout';
 
-test('solid garage pillar stops vehicle hull from passing through Door1/Door2 divider', () => {
-  const pillar = GARAGE_SOLID_OBSTACLES.find((o) => o.id === 'pillar_door1_door2');
-  assert.ok(pillar, 'Expected pillar_door1_door2 collider');
-  // Drive straight into the divider pillar center
+test('solid garage front wall stops vehicle hull from passing through building wall flanking GarageDoor', () => {
+  const wall = GARAGE_SOLID_OBSTACLES.find((o) => o.id === 'front_wall_left');
+  assert.ok(wall, 'Expected front_wall_left collider');
   const res = resolveGarageCarCollision(
-    (pillar.minX + pillar.maxX) * 0.5,
-    (pillar.minZ + pillar.maxZ) * 0.5,
+    (wall.minX + wall.maxX) * 0.5,
+    (wall.minZ + wall.maxZ) * 0.5,
     Math.PI,
     0.96,
     2.25,
   );
   assert.equal(res.hit, true);
-  assert.equal(res.obstacleKind, 'pillar');
+  assert.equal(res.obstacleKind, 'wall');
   assert.ok(res.penetration > 0);
-  // Second pass after push-out must be clear
   const after = resolveGarageCarCollision(res.x, res.z, Math.PI, 0.96, 2.25);
   assert.ok(!after.hit || after.penetration < 0.05);
 });
 
-test('GarageAiDriver reverses out of Door2, maneuvers cleanly, and parks in P at bayEntry', () => {
+test('GarageAiDriver drives forward from right corner and parks cleanly in P at quarter-right bayEntry', () => {
   const ai = new GarageAiDriver();
   const seenGears = new Set<string>();
   let steps = 0;
   let res = ai.step(0.05);
   while (!res.parked && steps < 600) {
     seenGears.add(res.gear);
-    // Ensure car stays inside reasonable bounds and never clips deep into divider pillar
     const check = resolveGarageCarCollision(res.x, res.z, res.yaw, 0.96, 2.25);
     assert.ok(
       !check.hit || check.penetration < 0.15,
@@ -45,19 +42,19 @@ test('GarageAiDriver reverses out of Door2, maneuvers cleanly, and parks in P at
   assert.equal(res.parked, true, `Driver failed to park within ${steps} steps (pos=${res.x.toFixed(2)},${res.z.toFixed(2)}, yaw=${res.yaw.toFixed(2)})`);
   assert.ok(ai.elapsed < 18, `Driver took too long (${ai.elapsed.toFixed(1)}s) — likely fell back`);
   assert.equal(res.gear, 'P');
-  assert.ok(seenGears.has('R'), 'Expected AI driver to use Reverse gear');
+  assert.ok(seenGears.has('D'), 'Expected AI driver to use Drive gear');
   assert.ok(Math.abs(res.x - SAVED_GARAGE_CONFIG.bayEntry.x) < 0.35);
   assert.ok(Math.abs(res.z - SAVED_GARAGE_CONFIG.bayEntry.z) < 0.35);
 });
 
-test('GarageAiDriver stops and enters recovery if blocked by an iron post', () => {
+test('GarageAiDriver stops and enters recovery if blocked by an obstacle', () => {
   const customObstacle = [
     ...GARAGE_SOLID_OBSTACLES,
-    { id: 'test_iron_block', kind: 'iron' as const, minX: -181.5, maxX: -178.5, minZ: 192.2, maxZ: 193.0 },
+    { id: 'test_iron_block', kind: 'iron' as const, minX: -194.0, maxX: -193.0, minZ: 174.5, maxZ: 178.0 },
   ];
   const ai = new GarageAiDriver({ obstacles: customObstacle });
   let sawHit = false;
-  let switchedToDrive = false;
+  let switchedToReverse = false;
   for (let i = 0; i < 160; i++) {
     const res = ai.step(0.05);
     if (res.hit) {
@@ -65,11 +62,11 @@ test('GarageAiDriver stops and enters recovery if blocked by an iron post', () =
       assert.equal(res.hitObstacleKind, 'iron');
       assert.equal(res.speedMs, 0);
     }
-    if (sawHit && res.gear === 'D') {
-      switchedToDrive = true;
+    if (sawHit && res.gear === 'R') {
+      switchedToReverse = true;
       break;
     }
   }
   assert.equal(sawHit, true, 'Expected driver to register solid contact with iron block');
-  assert.equal(switchedToDrive, true, 'Expected driver brain to shift into D to recover after hit');
+  assert.equal(switchedToReverse, true, 'Expected driver brain to shift into R to recover after hit');
 });

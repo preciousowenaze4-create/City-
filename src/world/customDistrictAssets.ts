@@ -94,7 +94,7 @@ interface ActiveDistrictInstance {
 }
 
 const EXPECTED_BYTES: Record<string, number> = {
-  cpm_garage: 461_276,
+  cpm_garage: 24_160_000,
   metropolis: 1_620_296,
 };
 
@@ -671,7 +671,7 @@ async function parseAndBakeTemplate(
       const fullName = getHierarchicalName(mesh);
       const isGarageClutterOrDirt =
         spec.dedupeKey === 'cpm_garage' &&
-        (/garage_grime|dumpster|pallet|crate|barrel|cone|tirestack|mulch|grime|tiremarks|oil|cracks|cardboard|drum_|chainlink|wire_?fence|fence_?net|mesh_?fence|vegetation|bush|rock/i.test(
+        (/garage_grime|dumpster|cardboard|drum_|chainlink|wire_?fence|fence_?net|mesh_?fence/i.test(
           fullName,
         ) ||
           /grime|mulch|tiremarks|oil|cracks|dumpster|cardboard|drum_|chainlink|wire_?fence|fence_?net|netting/i.test(
@@ -692,19 +692,20 @@ async function parseAndBakeTemplate(
           );
         }
       }
-      const isGroundOrRoad = /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement/i.test(
-        fullName,
-      );
+      const isGroundOrNoCast =
+        /road|asphalt|terrain|grass|soil|sidewalk|ground|floor|pavement|city_pavers|city_asphalt|city_checker|city_sand|city_soil|city_hill|groundshadow|tree|bush|foliage|leaf|leaves/i.test(
+          fullName,
+        );
       const maxHoriz = Math.max(size.x, size.z);
       mesh.visible = !isGarageClutterOrDirt && !isSkyBackdrop;
       mesh.castShadow =
         mesh.visible &&
         !isSoftwareGl &&
         !isMobile &&
-        !isGroundOrRoad &&
+        !isGroundOrNoCast &&
         size.y >= 1.8 &&
         maxHoriz < 140;
-      mesh.receiveShadow = mesh.visible;
+      mesh.receiveShadow = mesh.visible && !/groundshadow|tree|bush|city_hill/i.test(fullName);
     });
 
     return {
@@ -1230,25 +1231,11 @@ async function parseAndBakeTemplate(
 }
 
 function addLocalEdgeCompletionProps(
-  group: THREE.Group,
-  dedupeKey: string,
-  disposables: Set<{ dispose: () => void }>,
+  _group: THREE.Group,
+  _dedupeKey: string,
+  _disposables: Set<{ dispose: () => void }>,
 ): void {
-  if (dedupeKey !== 'cpm_garage') return;
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x353940,
-    roughness: 0.88,
-    metalness: 0.03,
-    envMapIntensity: 0.32,
-  });
-  const geo = new THREE.PlaneGeometry(118, 108);
-  geo.rotateX(-Math.PI / 2);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0, -0.04, 15);
-  mesh.receiveShadow = true;
-  group.add(mesh);
-  disposables.add(mat);
-  disposables.add(geo);
+  // city_online_garage.glb ships its own full courtyard pavers, asphalt roads, and rolling hills.
 }
 
 interface SkylineLodKit {
@@ -1434,6 +1421,7 @@ function createGarageDoorShowcaseController(
   dispose: () => void;
 } | undefined {
   if (clips.length === 0) return undefined;
+  const singleDoorClip = clips.find((c) => /^GarageDoor_Open$/i.test(c.name));
   const door1Open = clips.find((c) => /^Door1_Open$/i.test(c.name));
   const door2Open = clips.find((c) => /^Door2_Open$/i.test(c.name));
   const door3Open = clips.find((c) => /^Door3_Open$/i.test(c.name));
@@ -1444,6 +1432,90 @@ function createGarageDoorShowcaseController(
     clips[0];
 
   const mixer = new THREE.AnimationMixer(sceneObj);
+
+  // Single rolling door clip in city_online_garage.glb (GarageDoor_Open: 3.0s scale.y 1.0 -> 0.07)
+  if (singleDoorClip) {
+    const doorAction = mixer.clipAction(singleDoorClip);
+    doorAction.setLoop(THREE.LoopOnce, 1);
+    doorAction.clampWhenFinished = true;
+    doorAction.reset().play();
+    doorAction.paused = true;
+    doorAction.time = 0;
+    mixer.update(0);
+
+    let closedTarget = true;
+    let doorLocked = true;
+    let doorOpen = false;
+    let settled = true;
+
+    return {
+      update: (dt: number) => {
+        if (dt <= 0 || settled) return;
+        mixer.update(dt);
+        if (closedTarget) {
+          if (!doorAction.isRunning() || doorAction.time <= 0.02) {
+            doorAction.time = 0;
+            doorAction.paused = true;
+            mixer.update(0);
+            doorLocked = true;
+            doorOpen = false;
+            settled = true;
+          }
+        } else if (!doorAction.isRunning() || doorAction.time >= singleDoorClip.duration - 0.02) {
+          doorAction.time = singleDoorClip.duration;
+          doorAction.paused = true;
+          mixer.update(0);
+          doorLocked = false;
+          doorOpen = true;
+          settled = true;
+        }
+      },
+      setMiddleDoorClosed: (closed: boolean, immediate = false) => {
+        closedTarget = closed;
+        if (closed) {
+          doorOpen = false;
+          if (immediate || doorAction.time <= 0.01) {
+            doorAction.play();
+            doorAction.paused = true;
+            doorAction.time = 0;
+            doorAction.timeScale = 1;
+            mixer.update(0);
+            doorLocked = true;
+            settled = true;
+          } else {
+            doorAction.paused = false;
+            doorAction.timeScale = -1.55;
+            doorAction.play();
+            doorLocked = false;
+            settled = false;
+          }
+        } else {
+          doorLocked = false;
+          if (immediate || doorAction.time >= singleDoorClip.duration - 0.01) {
+            doorAction.play();
+            doorAction.paused = true;
+            doorAction.time = singleDoorClip.duration;
+            doorAction.timeScale = 1;
+            mixer.update(0);
+            doorOpen = true;
+            settled = true;
+          } else {
+            doorAction.paused = false;
+            doorAction.timeScale = 1.45;
+            doorAction.play();
+            doorOpen = false;
+            settled = false;
+          }
+        }
+      },
+      isMiddleDoorClosed: () => doorLocked,
+      isMiddleDoorOpen: () => doorOpen,
+      dispose: () => {
+        mixer.stopAllAction();
+        mixer.uncacheRoot(sceneObj);
+      },
+    };
+  }
 
   if (door1Open && door2Open && door3Open && door2Close) {
     const a1 = mixer.clipAction(door1Open);
@@ -1456,7 +1528,6 @@ function createGarageDoorShowcaseController(
       act.clampWhenFinished = true;
     }
 
-    // Start all 3 doors cleanly CLOSED so only the middle bay door (Door2) opens calmly on entry
     a1.reset().play();
     a1.paused = true;
     a1.time = 0;

@@ -24,32 +24,32 @@ test('portrait garage preserves 78 deg showcase FOV and closer view', () => {
   const portraitAspect = 390 / 844;
   assert.equal(computeTargetCameraFov(true, portraitAspect), 78);
   const view = getGarageShowcaseView(0, portraitAspect);
-  assert.equal(view.position.z, 176.85);
-  assert.equal(view.target.y, 1.02);
+  assert.equal(view.position.z, 169.2);
+  assert.equal(view.target.y, 1.04);
 });
 
-test('landscape garage uses wider FOV and clean bollard-free twin-bay framing', () => {
+test('landscape garage uses wider FOV and clean courtyard storefront framing', () => {
   const phoneLandscape = 844 / 390;
   const desktopLandscape = 1440 / 900;
   assert.equal(computeTargetCameraFov(true, phoneLandscape), 55);
   assert.equal(computeTargetCameraFov(true, desktopLandscape), 53);
 
   const lView = getGarageShowcaseView(0, phoneLandscape);
-  assert.ok(lView.position.z >= 176.4, 'landscape camera sits ahead of foreground bollards/curb');
+  assert.ok(lView.position.z >= 169.0, 'landscape camera sits cleanly inside the open courtyard');
   const lDist = Math.hypot(
     lView.position.x - lView.target.x,
     lView.position.z - lView.target.z,
   );
 
-  // Verify the car floor (y=0.256), garage bay lintel, and both bays stay cleanly in frame
+  // Verify the car floor (y=0.27), rolling garage door, and storefront header stay cleanly in frame
   const vFovRad = (computeTargetCameraFov(true, phoneLandscape) * Math.PI) / 180;
   const halfSpanAtCar = lDist * Math.tan(vFovRad * 0.5);
   const halfHorizAtCar = halfSpanAtCar * phoneLandscape;
   const bottomVisibleY = lView.target.y - halfSpanAtCar;
   const topVisibleY = lView.target.y + halfSpanAtCar;
-  assert.ok(bottomVisibleY < -2.0, `concrete apron must remain visible below car, got ${bottomVisibleY}`);
-  assert.ok(topVisibleY > 4.4, `car roof and garage line must remain visible above car, got ${topVisibleY}`);
-  assert.ok(halfHorizAtCar > 7.2, `both bays must fit horizontally, got ${halfHorizAtCar}`);
+  assert.ok(bottomVisibleY < -2.0, `courtyard pavers must remain visible below car, got ${bottomVisibleY}`);
+  assert.ok(topVisibleY > 4.4, `car roof and garage header must remain visible above car, got ${topVisibleY}`);
+  assert.ok(halfHorizAtCar > 7.2, `wide garage doorway must fit horizontally, got ${halfHorizAtCar}`);
 });
 
 test('shouldReapplyGarageFraming detects portrait <-> landscape switches cleanly', () => {

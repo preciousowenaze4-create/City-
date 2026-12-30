@@ -27,27 +27,21 @@ const G_CZ = SAVED_GARAGE_CONFIG.center.z;
 const G_S = SAVED_GARAGE_CONFIG.scale;
 
 /**
- * Exact solid world-space bounding boxes matching `cpm_garage_v2.glb`
- * scaled dynamically around SAVED_GARAGE_CONFIG (center -180, 189 | scale 0.68).
+ * Exact solid world-space bounding boxes matching `city_online_garage.glb`
+ * around SAVED_GARAGE_CONFIG (center -180, 0.24, 144.0 | rotY = 0 | scale 1.0).
+ * GarageDoor spans x in [-184.5, -171.5] at z = 188.88.
+ * Interior floor spans x in [-186.0, -162.0], z in [189.0, 213.0].
  */
 export const GARAGE_SOLID_OBSTACLES: readonly GarageObstacleBox[] = [
-  // Front wall left wing (outside Door1)
-  { id: 'front_wall_left', kind: 'wall', minX: G_CX + 22.11 * G_S, maxX: G_CX + 23.8 * G_S, minZ: G_CZ + 0.35 * G_S, maxZ: G_CZ + 1.45 * G_S },
-  // Concrete/iron divider pillar between Door1 and Door2
-  { id: 'pillar_door1_door2', kind: 'pillar', minX: G_CX + 6.57 * G_S, maxX: G_CX + 9.03 * G_S, minZ: G_CZ + 0.35 * G_S, maxZ: G_CZ + 1.45 * G_S },
-  // Concrete/iron divider pillar between Door2 and Door3
-  { id: 'pillar_door2_door3', kind: 'pillar', minX: G_CX - 9.03 * G_S, maxX: G_CX - 6.57 * G_S, minZ: G_CZ + 0.35 * G_S, maxZ: G_CZ + 1.45 * G_S },
-  // Front wall right wing (outside Door3)
-  { id: 'front_wall_right', kind: 'wall', minX: G_CX - 23.8 * G_S, maxX: G_CX - 22.05 * G_S, minZ: G_CZ + 0.35 * G_S, maxZ: G_CZ + 1.45 * G_S },
+  // Front wall left wing (screen left = +X, flanking GarageDoor east edge)
+  { id: 'front_wall_left', kind: 'wall', minX: G_CX + 8.5 * G_S, maxX: G_CX + 18.0 * G_S, minZ: G_CZ + 44.5 * G_S, maxZ: G_CZ + 45.6 * G_S },
+  // Front wall right wing (screen right = -X, flanking GarageDoor west edge)
+  { id: 'front_wall_right', kind: 'wall', minX: G_CX - 6.0 * G_S, maxX: G_CX - 4.5 * G_S, minZ: G_CZ + 44.5 * G_S, maxZ: G_CZ + 45.6 * G_S },
   // Back interior wall
-  { id: 'back_wall', kind: 'wall', minX: G_CX - 23.8 * G_S, maxX: G_CX + 23.8 * G_S, minZ: G_CZ + 31.6 * G_S, maxZ: G_CZ + 33.2 * G_S },
+  { id: 'back_wall', kind: 'wall', minX: G_CX - 6.5 * G_S, maxX: G_CX + 18.5 * G_S, minZ: G_CZ + 68.5 * G_S, maxZ: G_CZ + 70.0 * G_S },
   // Side interior walls
-  { id: 'side_wall_left', kind: 'wall', minX: G_CX + 22.8 * G_S, maxX: G_CX + 24.4 * G_S, minZ: G_CZ + 0.35 * G_S, maxZ: G_CZ + 33.2 * G_S },
-  { id: 'side_wall_right', kind: 'wall', minX: G_CX - 24.4 * G_S, maxX: G_CX - 22.8 * G_S, minZ: G_CZ + 0.35 * G_S, maxZ: G_CZ + 33.2 * G_S },
-  // Interior structural iron lift posts flanking bays
-  { id: 'iron_post_d1_l', kind: 'iron', minX: G_CX + 21.8 * G_S, maxX: G_CX + 22.8 * G_S, minZ: G_CZ + 9.2 * G_S, maxZ: G_CZ + 10.2 * G_S },
-  { id: 'iron_post_d1_r', kind: 'iron', minX: G_CX + 6.9 * G_S, maxX: G_CX + 7.9 * G_S, minZ: G_CZ + 9.2 * G_S, maxZ: G_CZ + 10.2 * G_S },
-  { id: 'iron_post_d2_r', kind: 'iron', minX: G_CX - 7.9 * G_S, maxX: G_CX - 6.9 * G_S, minZ: G_CZ + 9.2 * G_S, maxZ: G_CZ + 10.2 * G_S },
+  { id: 'side_wall_left', kind: 'wall', minX: G_CX + 17.5 * G_S, maxX: G_CX + 19.0 * G_S, minZ: G_CZ + 44.5 * G_S, maxZ: G_CZ + 70.0 * G_S },
+  { id: 'side_wall_right', kind: 'wall', minX: G_CX - 7.0 * G_S, maxX: G_CX - 5.5 * G_S, minZ: G_CZ + 44.5 * G_S, maxZ: G_CZ + 70.0 * G_S },
 ];
 
 const CAR_HULL_POINTS: ReadonlyArray<readonly [number, number]> = [
@@ -192,12 +186,12 @@ export interface GarageAiStepResult {
   hitObstacleKind: GarageObstacleBox['kind'] | null;
 }
 
-type DriverPhase = 'exit_bay' | 'reverse_curve' | 'align_drive' | 'reverse_park' | 'recover' | 'parked';
+type DriverPhase = 'drive_in' | 'recover' | 'parked';
 
 /**
  * Real stateful autonomous garage driver ("AI brain") using bicycle kinematics,
  * steering-rate limits, solid obstacle collision checks, gear switching (R / D / P),
- * and recovery maneuvering if anything gets bumped. Zero hardcoded path playback!
+ * and recovery maneuvering if anything gets bumped.
  */
 export class GarageAiDriver {
   public x: number;
@@ -206,18 +200,18 @@ export class GarageAiDriver {
   public speedMs = 0;
   public steerRad = 0;
   public wheelRollAngle = 0;
-  public gear: GarageGear = 'R';
+  public gear: GarageGear = 'D';
   public throttle = 0;
   public braking = false;
   public brakePitch = 0;
   public parked = false;
   public elapsed = 0;
 
-  private phase: DriverPhase = 'exit_bay';
+  private phase: DriverPhase = 'drive_in';
   private recoverTimer = 0;
-  private recoverGear: GarageGear = 'D';
+  private recoverGear: GarageGear = 'R';
   private recoverSteer = 0;
-  private resumePhase: DriverPhase = 'reverse_curve';
+  private resumePhase: DriverPhase = 'drive_in';
   private readonly wheelbaseM: number;
   private readonly targetBayX: number;
   private readonly targetBayZ: number;
@@ -237,29 +231,29 @@ export class GarageAiDriver {
     targetBayZ?: number;
     obstacles?: readonly GarageObstacleBox[];
   }) {
-    this.x = options?.startX ?? -180.0;
-    this.z = options?.startZ ?? 194.2;
-    this.yaw = options?.startYaw ?? Math.PI;
+    this.x = options?.startX ?? -199.0;
+    this.z = options?.startZ ?? 176.2;
+    this.yaw = options?.startYaw ?? -Math.PI * 0.5;
     this.wheelbaseM = options?.wheelbaseM ?? 2.7;
     this.targetBayX = options?.targetBayX ?? SAVED_GARAGE_CONFIG.bayEntry.x;
     this.targetBayZ = options?.targetBayZ ?? SAVED_GARAGE_CONFIG.bayEntry.z;
     this.obstacles = options?.obstacles ?? GARAGE_SOLID_OBSTACLES;
   }
 
-  public reset(startX = -180.0, startZ = 194.2, startYaw = Math.PI): void {
+  public reset(startX = -199.0, startZ = 176.2, startYaw = -Math.PI * 0.5): void {
     this.x = startX;
     this.z = startZ;
     this.yaw = startYaw;
     this.speedMs = 0;
     this.steerRad = 0;
     this.wheelRollAngle = 0;
-    this.gear = 'R';
+    this.gear = 'D';
     this.throttle = 0;
     this.braking = false;
     this.brakePitch = 0;
     this.parked = false;
     this.elapsed = 0;
-    this.phase = 'exit_bay';
+    this.phase = 'drive_in';
     this.recoverTimer = 0;
   }
 
@@ -325,12 +319,8 @@ export class GarageAiDriver {
       };
     }
 
-    // Front bumper Z in world space (facing +Z means nose is at z + cos(-yaw)*halfLength = z + halfLength)
-    const fwdZ = -Math.cos(this.yaw);
-    const frontZ = this.z + fwdZ * this.halfLength;
-    const distToBayX = this.x - this.targetBayX; // positive when car is still on Door1 (+X) side of bayEntry
+    const dxToBay = this.targetBayX - this.x;
     const zErr = this.targetBayZ - this.z;
-    const yawErrToBay = wrapAngle(this.targetBayYaw - this.yaw);
 
     if (this.phase === 'recover') {
       this.recoverTimer -= dt;
@@ -340,57 +330,16 @@ export class GarageAiDriver {
       if (this.recoverTimer <= 0) {
         this.phase = this.resumePhase;
       }
-    } else if (this.phase === 'exit_bay') {
-      // Calm, straight reverse out of Door2 until front fenders clear the inner threshold cleanly
-      this.gear = 'R';
-      this.steerToward(0, dt);
-      this.controlSpeed(-3.2, dt);
-      if (frontZ <= G_CZ + 0.7 && this.z <= 187.4) {
-        this.phase = 'reverse_curve';
-      }
-    } else if (this.phase === 'reverse_curve') {
-      // Real bicycle reverse turn steering toward the staging lane (z = targetBayZ)
-      // In Three.js yaw: reverse speed < 0 => negative steerRad increases yaw (180° -> 270° == -90°)
-      this.gear = 'R';
-      const dx = this.targetBayX - this.x;
-      const dz = this.targetBayZ - this.z;
-      const desiredReverseHeading = Math.atan2(dx, dz); // yaw = atan2(dx, dz) points rear toward (dx, dz)
-      const errYaw = wrapAngle(desiredReverseHeading - this.yaw);
-      const desiredSteer = clamp(-errYaw * 1.65, -this.maxSteerRad, this.maxSteerRad);
-      this.steerToward(desiredSteer, dt);
-      this.controlSpeed(-3.4, dt);
-
-      if (Math.abs(yawErrToBay) < 0.36 || this.x <= this.targetBayX + 5.2) {
-        if (Math.abs(zErr) > 1.8 && distToBayX < 4.5) {
-          this.phase = 'align_drive';
-        } else {
-          this.phase = 'reverse_park';
-        }
-      }
-    } else if (this.phase === 'align_drive') {
-      // Real D-gear corrective pull forward to square up smoothly with the white parking slot
+    } else if (this.phase === 'drive_in') {
+      // Smooth forward drive from the right courtyard corner to quarter-right bayEntry
       this.gear = 'D';
-      const desiredYaw = wrapAngle(this.targetBayYaw + clamp(zErr * 0.25, -0.35, 0.35));
-      const yawErr = wrapAngle(desiredYaw - this.yaw);
-      const corrSteer = clamp(yawErr * 1.25, -0.42, 0.42);
-      this.steerToward(corrSteer, dt);
-      this.controlSpeed(2.2, dt);
-      if ((Math.abs(yawErrToBay) < 0.18 && Math.abs(zErr) < 0.55) || this.x >= -177.8) {
-        this.phase = 'reverse_park';
-      }
-    } else if (this.phase === 'reverse_park') {
-      // Controlled reverse roll straight into bayEntry with smooth real braking to a stop -> P
-      // Moving in R with speedMs < 0: dz/dt = -cos(yaw) * speedMs = +|v| * cos(yaw),
-      // so yaw = -PI/2 + lateralAim steers the rear toward +Z when zErr > 0 and toward -Z when zErr < 0.
-      this.gear = 'R';
-      const errX = this.x - this.targetBayX;
-      const lateralAim = clamp(zErr * 0.22, -0.40, 0.40);
-      const desiredYaw = wrapAngle(this.targetBayYaw + lateralAim);
+      const lateralAim = clamp(zErr * 0.25, -0.32, 0.32);
+      const desiredYaw = wrapAngle(this.targetBayYaw - lateralAim);
       const errYaw = wrapAngle(desiredYaw - this.yaw);
-      const parkSteer = clamp(-errYaw * 1.45, -0.42, 0.42);
-      this.steerToward(parkSteer, dt);
+      const desiredSteer = clamp(errYaw * 1.45, -this.maxSteerRad, this.maxSteerRad);
+      this.steerToward(desiredSteer, dt);
 
-      if (errX <= 0.14) {
+      if (dxToBay <= 0.2) {
         this.controlSpeed(0, dt);
         if (Math.abs(this.speedMs) < 0.22) {
           this.x = this.targetBayX;
@@ -402,7 +351,7 @@ export class GarageAiDriver {
           this.parked = true;
         }
       } else {
-        const crawlTarget = -clamp(errX * 0.85, 0.7, 4.2);
+        const crawlTarget = clamp(dxToBay * 0.9, 1.0, 4.4);
         this.controlSpeed(crawlTarget, dt);
       }
     }
@@ -437,7 +386,7 @@ export class GarageAiDriver {
       hitSeverity = clamp(impactSpeed / 5.5, 0.2, 1.0);
       hitObstacleKind = col.obstacleKind;
       if (this.phase !== 'recover') {
-        this.resumePhase = this.phase === 'exit_bay' ? 'exit_bay' : 'reverse_park';
+        this.resumePhase = 'drive_in';
         this.phase = 'recover';
         this.recoverTimer = 0.85;
         this.recoverGear = this.gear === 'R' ? 'D' : 'R';

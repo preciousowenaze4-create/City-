@@ -156,31 +156,29 @@ export function isInsideAllWorldFootprint(x: number, z: number): boolean {
 }
 
 /**
- * Exact analytic floor height of cpm_garage_v2.glb transformed by SAVED_GARAGE_CONFIG
- * (center: (-180, 0.24, 189), rotY: PI, scale: 1.15):
- * - interior `floor` and exterior apron `pad` top sit at local y = 0.0142 -> world y = 0.25633
- * - outer `asphalt` parking lot sits at local y = 0.0 -> world y = 0.24
+ * Exact analytic floor height of city_online_garage.glb transformed by SAVED_GARAGE_CONFIG
+ * (center: (-180, 0.24, 144.0), rotY: 0, scale: 1.0):
+ * - interior `City_checker` floor [-6..18, 45..69] and `City_pavers` courtyard [-34..36, -45..45] sit at local y = 0.03
+ * - surrounding `City_asphalt` sits at local y = 0.012
  * Returns null outside the garage pad footprint.
  */
 export function getGaragePadFloorY(x: number, z: number, pad = 0): number | null {
   const c = SAVED_GARAGE_CONFIG.center;
   const s = SAVED_GARAGE_CONFIG.scale;
-  // rotY = Math.PI => localX = -(x - c.x) / s, localZ = -(z - c.z) / s
-  const lx = -(x - c.x) / s;
-  const lz = -(z - c.z) / s;
+  const lx = (x - c.x) / s;
+  const lz = (z - c.z) / s;
 
-  // Interior floor: x in [-23.088, 23.088], z in [-31.744, -0.496]
-  if (lx >= -23.15 && lx <= 23.15 && lz >= -31.8 && lz <= 0.1) {
-    return c.y + 0.0142 * s;
+  // Interior checkered floor: x in [-6.0, 18.0], z in [45.0, 69.0]
+  if (lx >= -6.1 && lx <= 18.1 && lz >= 44.8 && lz <= 69.2) {
+    return c.y + 0.03 * s;
   }
-  // Exterior concrete apron pad: x in [-38.48, 38.48], z in [-0.62, 18.6]
-  if (lx >= -38.55 && lx <= 38.55 && lz >= -0.7 && lz <= 18.65) {
-    return c.y + 0.0142 * s;
+  // Exterior paver courtyard: x in [-34.0, 36.0], z in [-45.0, 45.0]
+  if (lx >= -34.2 && lx <= 36.2 && lz >= -45.2 && lz <= 45.2) {
+    return c.y + 0.03 * s;
   }
-  // Outer asphalt parking lot: x in [-58, 58], z in [0, 66]
   const g = SAVED_GARAGE_CONFIG.clearBounds;
   if (x >= g.minX - pad && x <= g.maxX + pad && z >= g.minZ - pad && z <= g.maxZ + pad) {
-    return c.y;
+    return c.y + 0.012 * s;
   }
   return null;
 }
@@ -202,21 +200,21 @@ function buildCpmGarageWallColliders(): Array<{
 }> {
   const { center, scale } = SAVED_GARAGE_CONFIG;
   const toWorld = (lx0: number, lx1: number, lz0: number, lz1: number) => ({
-    minX: center.x - scale * Math.max(lx0, lx1),
-    maxX: center.x - scale * Math.min(lx0, lx1),
-    minZ: center.z - scale * Math.max(lz0, lz1),
-    maxZ: center.z - scale * Math.min(lz0, lz1),
+    minX: center.x + scale * Math.min(lx0, lx1),
+    maxX: center.x + scale * Math.max(lx0, lx1),
+    minZ: center.z + scale * Math.min(lz0, lz1),
+    maxZ: center.z + scale * Math.max(lz0, lz1),
     minY: -0.5,
     maxY: 10.5,
   });
   return [
-    toWorld(-23.68, -23.09, -32.24, 0.05),
-    toWorld(23.09, 23.68, -32.24, 0.05),
-    toWorld(-23.68, 23.68, -32.24, -31.74),
-    toWorld(-23.68, -14.94, -0.65, 0.05),
-    toWorld(-6.06, -4.44, -0.65, 0.05),
-    toWorld(4.44, 6.06, -0.65, 0.05),
-    toWorld(14.94, 23.68, -0.65, 0.05),
+    // Garage side & back walls
+    toWorld(-6.6, -5.8, 44.5, 69.5),
+    toWorld(17.8, 18.6, 44.5, 69.5),
+    toWorld(-6.6, 18.6, 68.7, 69.6),
+    // Front wings flanking GarageDoor (x in [-4.5, 8.5] at z = 44.88)
+    toWorld(-6.6, -4.5, 44.5, 45.4),
+    toWorld(8.5, 18.6, 44.5, 45.4),
   ];
 }
 
