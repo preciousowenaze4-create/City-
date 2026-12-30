@@ -2761,21 +2761,11 @@ export async function createOpenWorldActors(options: {
         targetRpm = phys.idleRpm;
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const atLimiter = throttleInput > 0.85 && carState.rpm > liveRedlineRpm - 210;
-        const limiterBounce = atLimiter ? Math.sin(elapsed * 34) * 115 : 0;
-        const limCooldown = upg.exhaustShot ? 0.14 : hasAggressiveExhaust ? 0.19 : 0.27;
-        if (!isElectric && atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
-          carState.lastLimiterPopAt = elapsed;
-          const limFlame = upg.exhaustShot ? 1.18 : hasAggressiveExhaust ? 1.0 : 0.72;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.22 : hasAggressiveExhaust ? 0.17 : 0.12);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, limFlame);
-          carAudioEngine.triggerShiftPop(hasAggressiveExhaust ? 0.96 : 0.72, upg.exhaustShot, false);
-        }
+        // Smooth free-rev in Park/Neutral — never bounce or fire gear-shift-like pops
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          throttleInput * (liveRedlineRpm - phys.idleRpm) +
-          limiterBounce;
+          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.94;
       } else if (isElectric && activeGear === 'R') {
         // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
@@ -2889,7 +2879,7 @@ export async function createOpenWorldActors(options: {
         const rpmDampRate = inCatchSurge
           ? 24
           : clampedTarget >= carState.rpm
-            ? (activeGear === 'P' || activeGear === 'N' ? 29.0 : throttleInput > 0.25 ? 21.5 : 14.5)
+            ? (activeGear === 'P' || activeGear === 'N' ? 11.5 : throttleInput > 0.25 ? 21.5 : 14.5)
             : 6.4;
         carState.rpm = damp(carState.rpm, clampedTarget, rpmDampRate, dt);
       }

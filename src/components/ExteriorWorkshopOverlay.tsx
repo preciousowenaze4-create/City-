@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Ban,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -241,6 +240,17 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   const availableTrayModes = bodyKitCatalog ? BODY_TRAY_MODES : BASE_TRAY_MODES;
   const availablePaintTargets = bodyKitCatalog ? BODY_PAINT_TARGETS : BASE_PAINT_TARGETS;
   const [bodyKitThumbs, setBodyKitThumbs] = useState<Record<string, string>>({});
+  const [pendingBodyKit, setPendingBodyKit] = useState<{
+    slotId: string;
+    prevOptionId: string;
+    nextOptionId: string;
+    label: string;
+  } | null>(null);
+  const [pendingWheel, setPendingWheel] = useState<{
+    prevWheelId: string;
+    nextWheelId: string;
+    label: string;
+  } | null>(null);
 
   // Reset BODY tab cleanly if user switches to a car without built-in body swaps
   useEffect(() => {
@@ -624,16 +634,51 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   };
 
   const handleSelectBodyKitOption = (slotId: string, optionId: string, label: string) => {
+    const savedOptionId = upgrade.bodyKitSlots?.[slotId] || 'stock';
+    // Track original saved option so tapping X cancels the preview (or removes an already-equipped part back to stock)
+    const prevOptionId =
+      pendingBodyKit && pendingBodyKit.slotId === slotId
+        ? pendingBodyKit.prevOptionId
+        : savedOptionId === optionId
+          ? 'stock'
+          : savedOptionId;
     const nextSlots: Record<string, string> = {
       ...(upgrade.bodyKitSlots ?? {}),
       [slotId]: optionId,
     };
     engineRef.current?.previewShowroomBodyKitDirect(nextSlots, true);
-    updateVehicleUpgrade(car.id, { bodyKitSlots: { [slotId]: optionId } });
-    setNotice(`Body: ${label}`);
+    setPendingBodyKit({ slotId, prevOptionId, nextOptionId: optionId, label });
+    setNotice(`Preview: ${label}`);
+  };
+
+  const handleConfirmPendingBodyKit = () => {
+    if (!pendingBodyKit) return;
+    const { slotId, nextOptionId, label } = pendingBodyKit;
+    const nextSlots: Record<string, string> = {
+      ...(upgrade.bodyKitSlots ?? {}),
+      [slotId]: nextOptionId,
+    };
+    engineRef.current?.previewShowroomBodyKitDirect(nextSlots, true);
+    updateVehicleUpgrade(car.id, { bodyKitSlots: { [slotId]: nextOptionId } });
+    setPendingBodyKit(null);
+    setNotice(`Installed: ${label}`);
+  };
+
+  const handleCancelPendingBodyKit = () => {
+    if (!pendingBodyKit) return;
+    const { slotId, prevOptionId } = pendingBodyKit;
+    const revertSlots: Record<string, string> = {
+      ...(upgrade.bodyKitSlots ?? {}),
+      [slotId]: prevOptionId,
+    };
+    engineRef.current?.previewShowroomBodyKitDirect(revertSlots, true);
+    updateVehicleUpgrade(car.id, { bodyKitSlots: { [slotId]: prevOptionId } });
+    setPendingBodyKit(null);
+    setNotice('Removed / Cancelled');
   };
 
   const handleSelectBodyKitPreset = (preset: BuiltInBodyKitPreset) => {
+    setPendingBodyKit(null);
     engineRef.current?.previewShowroomBodyKitDirect(preset.selections, true);
     updateVehicleUpgrade(car.id, { bodyKitSlots: { ...preset.selections } });
     setNotice(`Body Preset: ${preset.label}`);
@@ -786,8 +831,29 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   };
 
   const handleSelectWheel = (wheelId: string, wheelName: string) => {
+    const savedWheelId = upgrade.wheelStyleId || 'stock';
+    const prevWheelId = pendingWheel
+      ? pendingWheel.prevWheelId
+      : savedWheelId === wheelId
+        ? 'stock'
+        : savedWheelId;
     updateVehicleUpgrade(car.id, { wheelStyleId: wheelId });
-    setNotice(`Rim: ${wheelName}`);
+    setPendingWheel({ prevWheelId, nextWheelId: wheelId, label: wheelName });
+    setNotice(`Preview Rim: ${wheelName}`);
+  };
+
+  const handleConfirmPendingWheel = () => {
+    if (!pendingWheel) return;
+    const { label } = pendingWheel;
+    setPendingWheel(null);
+    setNotice(`Installed Rim: ${label}`);
+  };
+
+  const handleCancelPendingWheel = () => {
+    if (!pendingWheel) return;
+    updateVehicleUpgrade(car.id, { wheelStyleId: pendingWheel.prevWheelId });
+    setPendingWheel(null);
+    setNotice('Rim Cancelled');
   };
 
   const handleDeleteActiveVinyl = () => {
@@ -1459,6 +1525,44 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 })}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          CPM-Style Floating X (Cancel/Remove) & Check (Confirm/Install) Stack
+          Appears beside the car when tapping a body swap or wheel option!
+      ==================================================================== */}
+      {((trayMode === 'BODY' && pendingBodyKit) || (trayMode === 'WHEELS' && pendingWheel)) && (
+        <div
+          data-testid="workshop-confirm-stack"
+          className="pointer-events-auto fixed left-[14%] sm:left-[20%] top-1/2 -translate-y-1/2 z-40 flex flex-col gap-1 rounded-[4px] bg-slate-950/60 p-1 shadow-[0_6px_22px_rgba(0,0,0,0.55)] backdrop-blur-[2px]"
+        >
+          <button
+            type="button"
+            data-testid="workshop-cancel-part"
+            aria-label="Cancel or remove part"
+            title="Cancel / Remove"
+            onClick={() => {
+              if (trayMode === 'BODY') handleCancelPendingBodyKit();
+              else handleCancelPendingWheel();
+            }}
+            className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-[3px] bg-white text-black shadow hover:bg-slate-100 active:scale-95 transition-transform cursor-pointer"
+          >
+            <X className="h-7 w-7 stroke-[3.8]" />
+          </button>
+          <button
+            type="button"
+            data-testid="workshop-confirm-part"
+            aria-label="Confirm and install part"
+            title="Confirm / Install"
+            onClick={() => {
+              if (trayMode === 'BODY') handleConfirmPendingBodyKit();
+              else handleConfirmPendingWheel();
+            }}
+            className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-[3px] bg-[#1471a1] text-white shadow hover:bg-[#1982b8] active:scale-95 transition-transform cursor-pointer"
+          >
+            <Check className="h-7 w-7 stroke-[3.8]" />
+          </button>
         </div>
       )}
 
@@ -2142,64 +2246,61 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
         )}
 
-        {/* Real Built-in GLB Body Swaps Strip (all real parts arranged together with actual 3D GLB previews) */}
+        {/* Real Built-in GLB Body Swaps Strip (only real upgrade parts — cancel/remove via floating X / ✓ buttons) */}
         {!barCollapsed && trayMode === 'BODY' && bodyKitCatalog && (
           <div
             data-testid="workshop-bodykit-strip"
             className="pointer-events-auto flex items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5"
           >
             {bodyKitCatalog.slots.flatMap((slot) => {
-              const currentOptId = upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId;
-              return slot.options.map((opt) => {
-                const active = currentOptId === opt.id;
-                const thumbKey = `${slot.id}:${opt.id}`;
-                const thumbSrc = bodyKitThumbs[thumbKey];
-                const isNoneStock = opt.showNodes.length === 0;
-                return (
-                  <button
-                    key={thumbKey}
-                    type="button"
-                    onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
-                    aria-label={`${slot.label}: ${opt.label}`}
-                    aria-pressed={active}
-                    title={`${slot.label} — ${opt.label}`}
-                    className={`group flex h-[60px] w-[68px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-950/90 p-0.5 text-white transition-all cursor-pointer ${
-                      active
-                        ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.75)]'
-                        : 'border-white/55 hover:border-white'
-                    }`}
-                  >
-                    <div className="flex flex-1 w-full items-center justify-center overflow-hidden">
-                      {thumbSrc ? (
-                        <img
-                          src={thumbSrc}
-                          alt={`${slot.label} ${opt.label}`}
-                          className="h-10 w-full object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-transform group-active:scale-95"
-                          draggable={false}
-                        />
-                      ) : isNoneStock ? (
-                        <div className="flex flex-col items-center justify-center text-white/60">
-                          <Ban className="h-4 w-4 mb-0.5" />
-                          <span className="font-display text-[6px] font-bold uppercase tracking-wider">
-                            NONE
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="font-display text-[7px] font-bold uppercase text-white/70">
-                          {opt.shortLabel}
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
-                        active ? 'bg-[#22c55e] text-slate-950' : 'bg-white/10 text-white/90'
+              const currentOptId =
+                pendingBodyKit && pendingBodyKit.slotId === slot.id
+                  ? pendingBodyKit.nextOptionId
+                  : upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId;
+              return slot.options
+                .filter((opt) => opt.id !== 'stock' && opt.showNodes.length > 0)
+                .map((opt) => {
+                  const active = currentOptId === opt.id;
+                  const thumbKey = `${slot.id}:${opt.id}`;
+                  const thumbSrc = bodyKitThumbs[thumbKey];
+                  return (
+                    <button
+                      key={thumbKey}
+                      type="button"
+                      onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
+                      aria-label={`${slot.label}: ${opt.label}`}
+                      aria-pressed={active}
+                      title={`${slot.label} — ${opt.label}`}
+                      className={`group flex h-[60px] w-[68px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-950/90 p-0.5 text-white transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.75)]'
+                          : 'border-white/55 hover:border-white'
                       }`}
                     >
-                      {opt.id === 'stock' ? `${slot.shortLabel}` : opt.shortLabel}
-                    </span>
-                  </button>
-                );
-              });
+                      <div className="flex flex-1 w-full items-center justify-center overflow-hidden">
+                        {thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={`${slot.label} ${opt.label}`}
+                            className="h-10 w-full object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-transform group-active:scale-95"
+                            draggable={false}
+                          />
+                        ) : (
+                          <span className="font-display text-[7px] font-bold uppercase text-white/80">
+                            {opt.shortLabel}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
+                          active ? 'bg-[#22c55e] text-slate-950' : 'bg-white/10 text-white/90'
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </span>
+                    </button>
+                  );
+                });
             })}
           </div>
         )}

@@ -1005,7 +1005,7 @@ function makeClipSet(
   const base = `/audio/vehicles/${folder}`;
   const q = cacheBuster ? `?v=${cacheBuster}` : '';
   return {
-    start: `${base}/start.wav`,
+    start: `${base}/start.wav${q}`,
     idle: `${base}/idle.wav${q}`,
     onLow: `${base}/on_low.wav${q}`,
     onHigh: `${base}/on_high.wav${q}`,
@@ -1013,7 +1013,7 @@ function makeClipSet(
     offHigh: `${base}/off_high.wav${q}`,
     limiter: `${base}/limiter.wav${q}`,
     pop: `${base}/pop.wav${q}`,
-    ...(superchargerUrl ? { supercharger: superchargerUrl } : {}),
+    ...(superchargerUrl ? { supercharger: `${superchargerUrl}${q}` } : {}),
     onLoops: onLoopRpms.map((rpm) => ({
       rpm,
       url: `${base}/on_${rpm}.wav${q}`,
@@ -1140,6 +1140,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offHigh: 4600,
       },
       '/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav',
+      'hellcat3',
     ),
   },
   exotic_v10_supercar: {
@@ -1792,215 +1793,18 @@ export const LIBRECORSA_LC26_LOCAL_URL = '/models/vehicles/librecorsa_lc26.glb';
 export const LIBRECORSA_LC26_MODEL_URL = LIBRECORSA_LC26_LOCAL_URL;
 
 export const DODGE_HELLCAT_REMOTE_URL =
-  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/hellcat_upgradable_v2.glb';
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/Dodge_Challenger_Hellcat_2015.glb';
 export const DODGE_HELLCAT_LOCAL_URL = '/models/vehicles/dodge_challenger_srt_hellcat.glb';
 export const DODGE_HELLCAT_MODEL_URL = DODGE_HELLCAT_LOCAL_URL;
 
 /**
  * Built-in uploaded user vehicles catalog.
- * Each vehicle has its own authentic specs, capabilities, and dedicated real recorded engine audio pack.
+ * Replaced with the user's upgraded Dodge Challenger SRT Hellcat (2015) with all 10 built-in body swap slots.
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
-    id: 'honda_civic_type_r_fd2',
-    name: 'Civic Type R (FD2)',
-    brand: 'Honda',
-    modelUrl: HONDA_CIVIC_TYPE_R_MODEL_URL,
-    thumbnailUrl: '/models/vehicles/thumb_civic_fd2.jpg',
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 222,
-    weightKg: 1270,
-    drivetrain: 'FWD',
-    origin: 'JAPAN',
-    bodyType: 'SPORT',
-    vehicleClass: 'T2',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 215,
-    dragCoeff: 0.31,
-    aspiration: 'NA 2.0L i-VTEC',
-    brakeForce: 1350,
-    shiftTimeSec: 0.16,
-    tyreType: 'SPORT',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'honda_k20a_i4',
-      audioClips: ENGINE_SOUND_PACKS.honda_k20a_i4.clips,
-      horsepower: 222,
-      weightKg: 1270,
-      topSpeedKmh: 240,
-      zeroToHundredSec: 6.3,
-      redlineRpm: 8600,
-      idleRpm: 880,
-      drivetrain: 'FWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 6,
-      gearRatios: [3.266, 2.130, 1.517, 1.147, 0.921, 0.738, 0.738, 0.738],
-      finalDrive: 5.062,
-      weightDistributionFront: 0.59,
-      tireRadiusM: 0.319,
-      peakTorqueRpm: 6100,
-      peakPowerRpm: 8000,
-      frontalAreaM2: 2.18,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: true,
-      hasHazardLights: true,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: true,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasOpeningDoors: true,
-      hasOpeningHood: false,
-      hasOpeningTrunk: false,
-      exhaustTipCount: 1,
-    },
-  },
-  {
-    id: 'bmw_m2_cs_2026',
-    name: 'M2 CS (2026)',
-    brand: 'BMW',
-    modelUrl: BMW_M2_CS_MODEL_URL,
-    thumbnailUrl: '/models/vehicles/thumb_bmw_m2_cs.jpg',
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 523,
-    weightKg: 1700,
-    drivetrain: 'RWD',
-    origin: 'EUROPE',
-    bodyType: 'SPORT',
-    vehicleClass: 'S',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 650,
-    dragCoeff: 0.34,
-    aspiration: 'TWIN TURBO 3.0L I6',
-    brakeForce: 1400,
-    shiftTimeSec: 0.14,
-    tyreType: 'SPORT',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'bmw_m2_cs_s58_i6',
-      audioClips: ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips,
-      horsepower: 523,
-      weightKg: 1700,
-      topSpeedKmh: 302,
-      zeroToHundredSec: 3.8,
-      redlineRpm: 7200,
-      idleRpm: 780,
-      drivetrain: 'RWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 8,
-      gearRatios: [5.00, 3.20, 2.14, 1.72, 1.31, 1.00, 0.82, 0.64],
-      finalDrive: 3.15,
-      weightDistributionFront: 0.529,
-      tireRadiusM: 0.339,
-      peakTorqueRpm: 4250,
-      peakPowerRpm: 6250,
-      frontalAreaM2: 2.24,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: true,
-      hasHighBeamLights: true,
-      hasTurnSignals: false,
-      hasHazardLights: false,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: true,
-      hasManualShifter: true,
-      hasCruiseControl: true,
-      hasTractionControl: true,
-      hasOpeningDoors: true,
-      hasOpeningHood: true,
-      hasOpeningTrunk: true,
-      exhaustTipCount: 4,
-    },
-  },
-  {
-    id: 'librecorsa_lc26',
-    name: 'LC26 Prototype',
-    brand: 'LibreCorsa',
-    modelUrl: LIBRECORSA_LC26_MODEL_URL,
-    thumbnailUrl: '/models/vehicles/thumb_librecorsa_lc26.webp',
-    priceCash: 0,
-    priceCoins: 0,
-    horsepower: 980,
-    weightKg: 768,
-    drivetrain: 'RWD',
-    origin: 'EUROPE',
-    bodyType: 'SPORT',
-    vehicleClass: 'S+',
-    isNew: true,
-    isPremium: false,
-    torqueNm: 760,
-    dragCoeff: 0.72,
-    aspiration: '1.6L TURBO HYBRID V6',
-    brakeForce: 2600,
-    shiftTimeSec: 0.065,
-    tyreType: 'SEMI-SLICK',
-    mileageKm: 0.0,
-    physics: {
-      engineProfile: 'librecorsa_f1_2026',
-      audioClips: ENGINE_SOUND_PACKS.librecorsa_f1_2026.clips,
-      horsepower: 980,
-      weightKg: 768,
-      topSpeedKmh: 355,
-      zeroToHundredSec: 2.1,
-      redlineRpm: 13000,
-      idleRpm: 4000,
-      drivetrain: 'RWD',
-      maxSteerDeg: DEFAULT_STEER_DEG,
-      gears: 8,
-      gearRatios: [3.45, 2.55, 2.02, 1.66, 1.40, 1.20, 1.04, 0.91],
-      finalDrive: 3.72,
-      weightDistributionFront: 0.46,
-      tireRadiusM: 0.359,
-      peakTorqueRpm: 9200,
-      peakPowerRpm: 12200,
-      frontalAreaM2: 1.48,
-    },
-    capabilities: {
-      hasSteerableFrontWheels: true,
-      hasLowBeamLights: false,
-      hasHighBeamLights: false,
-      hasTurnSignals: false,
-      hasHazardLights: false,
-      hasHorn: true,
-      hasHandbrake: true,
-      hasParkingBrake: true,
-      hasSportMode: true,
-      hasNitrous: true,
-      hasDrivetrainSwitch: false,
-      hasDoorLocks: false,
-      hasManualShifter: true,
-      hasCruiseControl: false,
-      hasTractionControl: true,
-      hasOpeningDoors: false,
-      hasOpeningHood: false,
-      hasOpeningTrunk: false,
-      hasSpoilerWing: true,
-      hasActiveAeroWing: true,
-      exhaustTipCount: 1,
-    },
-  },
-  {
     id: 'dodge_challenger_srt_hellcat',
-    name: 'Challenger SRT Hellcat',
+    name: 'Challenger SRT Hellcat (2015)',
     brand: 'Dodge',
     modelUrl: DODGE_HELLCAT_MODEL_URL,
     thumbnailUrl: '/models/vehicles/thumb_hellcat.jpg',
@@ -2069,7 +1873,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   },
 ];
 
-export const STARTER_VEHICLE_ID = 'honda_civic_type_r_fd2';
+export const STARTER_VEHICLE_ID = 'dodge_challenger_srt_hellcat';
 
 export interface PersistedGarageCarsState {
   ownedIds: string[];
@@ -2083,7 +1887,7 @@ export interface PersistedGarageCarsState {
   upgradeOverrides: Record<string, Partial<VehicleUpgradeConfig>>;
 }
 
-const STORAGE_KEY = 'city_online_garage_vehicles_v3';
+const STORAGE_KEY = 'city_online_garage_vehicles_v4';
 
 let state: PersistedGarageCarsState = {
   ownedIds: [STARTER_VEHICLE_ID],
@@ -2216,6 +2020,7 @@ function hydrateState(): void {
   hydrated = true;
   try {
     window.localStorage.removeItem('city_online_garage_vehicles_v2');
+    window.localStorage.removeItem('city_online_garage_vehicles_v3');
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;

@@ -4045,7 +4045,7 @@ export class OpenWorldEngine {
       const size = box.getSize(new THREE.Vector3());
 
       // Match big muscular CPM stance (and 100x safeguard if model was 0.01 scale)
-      let showroomScale = 1.28;
+      let showroomScale = 1.56;
       if (size.length() > 0.01 && size.length() < 1.0) {
         showroomScale *= 100;
       }

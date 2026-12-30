@@ -262,7 +262,7 @@ export interface ChassisDynamicsInput {
   dt?: number;
 }
 
-export const VEHICLE_WORLD_SCALE = 1.42;
+export const VEHICLE_WORLD_SCALE = 1.78;
 
 export interface PlayerVehicleInstance {
   spec: GarageVehicleSpec;
@@ -812,10 +812,13 @@ export function cloneVehicleSceneWithUniqueMaterials(
 ): THREE.Group {
   const cloned = SkeletonUtils.clone(src) as THREE.Group;
   cloned.visible = true;
-  // Strip duplicate _L1 LOD hierarchies (e.g. convertible_L1, wheel_*_L1) so LOD0 alone renders cleanly
+  // Strip duplicate _L1 LOD hierarchies and dormant GLB flame/fire helper nodes so cars stay clean and fast
   const lodRemovals: THREE.Object3D[] = [];
   cloned.traverse((node) => {
-    if (node.name && /_L1$/i.test(node.name)) {
+    if (
+      node.name &&
+      (/_L1$/i.test(node.name) || /^(Fire_puff|Fire_GroundGlow|FirePoint_|Flame_)/i.test(node.name))
+    ) {
       lodRemovals.push(node);
     } else if (node.name && /^Wheel(Front|Rear)(L|R)$/i.test(node.name)) {
       // Clear baked showcase steer/roll pose so runtime driving & showroom steering start aligned

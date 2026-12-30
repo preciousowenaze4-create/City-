@@ -72,40 +72,40 @@ function makeSyntheticJwt(role: string): string {
   return `${header}.${payload}.synthetic_signature`;
 }
 
-test('new account starter snapshot grants only the lowest car (Honda Civic Type R) and does not re-add others on import', () => {
+test('new account starter snapshot grants the upgraded Dodge Challenger SRT Hellcat and strips removed cars on import', () => {
   const before = exportGarageStateSnapshot();
   try {
     const starter = createNewAccountStarterGarageSnapshot();
-    assert.equal(STARTER_VEHICLE_ID, 'honda_civic_type_r_fd2');
-    assert.deepEqual(starter.ownedIds, ['honda_civic_type_r_fd2']);
-    assert.equal(starter.selectedOwnedId, 'honda_civic_type_r_fd2');
+    assert.equal(STARTER_VEHICLE_ID, 'dodge_challenger_srt_hellcat');
+    assert.deepEqual(starter.ownedIds, ['dodge_challenger_srt_hellcat']);
+    assert.equal(starter.selectedOwnedId, 'dodge_challenger_srt_hellcat');
     assert.equal(starter.accountStarterSeeded, true);
 
     importGarageStateSnapshot(starter);
     const owned = getOwnedVehicles();
     assert.equal(owned.length, 1);
-    assert.equal(owned[0].id, 'honda_civic_type_r_fd2');
-    assert.equal(getSelectedVehicleSpec().id, 'honda_civic_type_r_fd2');
+    assert.equal(owned[0].id, 'dodge_challenger_srt_hellcat');
+    assert.equal(getSelectedVehicleSpec().id, 'dodge_challenger_srt_hellcat');
 
-    // Re-importing with a removed or unknown car ID strips invalid IDs and keeps only valid cars
+    // Re-importing with removed or unknown car IDs strips invalid IDs and keeps only valid cars
     importGarageStateSnapshot({
       ...starter,
-      ownedIds: ['polestar_4_2026', 'honda_civic_type_r_fd2', 'nonexistent_car'],
+      ownedIds: ['polestar_4_2026', 'honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'dodge_challenger_srt_hellcat', 'nonexistent_car'],
     });
     assert.deepEqual(
       getOwnedVehicles().map((c) => c.id),
-      ['honda_civic_type_r_fd2'],
+      ['dodge_challenger_srt_hellcat'],
     );
   } finally {
     importGarageStateSnapshot(before);
   }
 });
 
-test('importing a saved garage without accountStarterSeeded preserves all valid owned cars', () => {
+test('importing a saved garage without accountStarterSeeded preserves valid owned cars and removes deleted models', () => {
   const before = exportGarageStateSnapshot();
   try {
     importGarageStateSnapshot({
-      ownedIds: ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'librecorsa_lc26'],
+      ownedIds: ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'librecorsa_lc26', 'dodge_challenger_srt_hellcat'],
       selectedOwnedId: 'bmw_m2_cs_2026',
       favoriteIds: ['bmw_m2_cs_2026'],
       customCars: [],
@@ -113,9 +113,9 @@ test('importing a saved garage without accountStarterSeeded preserves all valid 
     });
     assert.deepEqual(
       getOwnedVehicles().map((c) => c.id),
-      ['honda_civic_type_r_fd2', 'bmw_m2_cs_2026', 'librecorsa_lc26'],
+      ['dodge_challenger_srt_hellcat'],
     );
-    assert.equal(getSelectedVehicleSpec().id, 'bmw_m2_cs_2026');
+    assert.equal(getSelectedVehicleSpec().id, 'dodge_challenger_srt_hellcat');
     assert.equal(exportGarageStateSnapshot().accountStarterSeeded, true);
   } finally {
     importGarageStateSnapshot(before);
