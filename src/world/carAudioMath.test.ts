@@ -106,21 +106,6 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
 
   for (const [profile, pack] of Object.entries(ENGINE_SOUND_PACKS)) {
     const { clips } = pack;
-    if (profile === 'dodge_hellcat_v8') {
-      assert.equal(pack.idleRpm, 800);
-      assert.equal(pack.redlineRpm, 6600);
-      assert.ok(clips.start.startsWith('/assets/aistudio/sounds-data_0921f761.js'));
-      assert.ok(clips.idle.startsWith('/assets/aistudio/sounds-data_0921f761.js'));
-      assert.ok(clips.onLow.startsWith('/assets/aistudio/sounds-data_0921f761.js'));
-      assert.equal(
-        fs.existsSync(path.join(publicDir, 'audio/vehicles/dodge_challenger_srt_hellcat')),
-        false,
-        'Old Dodge Hellcat WAV folder must be removed',
-      );
-      assert.ok(fs.existsSync(path.join(publicDir, 'assets/aistudio/engine-sound_1320f181.js')));
-      assert.ok(fs.existsSync(path.join(publicDir, 'assets/aistudio/sounds-data_0921f761.js')));
-      continue;
-    }
     if (profile === 'librecorsa_f1_2026') {
       assert.ok(clips.onLoops && clips.onLoops.length >= 10, `${profile} must preserve >= 10 real onLoops stems`);
       assert.ok(clips.limiter, `${profile} must include limiter stem`);
@@ -247,6 +232,29 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
     prevHondaHz = effHz;
   }
 
+  // Dodge Hellcat V8 multi-band stem weights climb strictly monotonically from 760 idle to 6600 redline
+  const hellcatPack = ENGINE_SOUND_PACKS.dodge_hellcat_v8;
+  let prevHellcatHz = 0;
+  for (let rpm = hellcatPack.idleRpm; rpm <= hellcatPack.redlineRpm; rpm += 200) {
+    const mix = computeEngineStemMix({
+      rpm,
+      throttle: 0.9,
+      smoothedLoad: 0.9,
+      idleRpm: hellcatPack.idleRpm,
+      redlineRpm: hellcatPack.redlineRpm,
+      stemRpms: hellcatPack.clips.stemRpms!,
+      inGear: true,
+      sportMode: true,
+    });
+    const effHz = estimateEffectivePitchHz(mix, {
+      idle: 62.0,
+      onLow: 94.0,
+      onHigh: 382.0,
+    });
+    assert.ok(effHz > prevHellcatHz, `Expected Hellcat monotonic pitch at ${rpm} RPM`);
+    prevHellcatHz = effHz;
+  }
+
   // BMW M2 CS must receive bmw_m2_cs_s58_i6
   const bmwProfile = resolveEngineProfileForVehicle({
     brand: 'BMW',
@@ -283,7 +291,7 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
   assert.equal(v6Profile, 'modern_gt_v6');
 });
 
-test('audio provenance manifest documents BMW M2 CS and Honda Civic Type R with Dodge removed', () => {
+test('audio provenance manifest documents Dodge Challenger SRT Hellcat, BMW M2 CS, and Honda Civic Type R with Demon removed', () => {
   const vehiclesDir = path.resolve(process.cwd(), 'public/audio/vehicles');
   const creditsPath = path.join(vehiclesDir, 'CREDITS.md');
   const manifestPath = path.join(vehiclesDir, 'manifest.json');
@@ -292,12 +300,18 @@ test('audio provenance manifest documents BMW M2 CS and Honda Civic Type R with 
   assert.ok(fs.existsSync(manifestPath), 'manifest.json must exist for audio provenance');
 
   const credits = fs.readFileSync(creditsPath, 'utf8');
+  assert.ok(credits.includes('dodge_challenger_srt_hellcat'), 'CREDITS.md must document Dodge Hellcat provenance');
   assert.ok(credits.includes('bmw_m2_cs'), 'CREDITS.md must document BMW M2 CS provenance');
   assert.ok(credits.includes('honda_civic_type_r'), 'CREDITS.md must document Honda Civic Type R provenance');
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.packs.dodge_challenger_srt_demon, undefined, 'Dodge Demon pack must be removed from manifest.json');
-  assert.equal(manifest.packs.dodge_challenger_srt_hellcat, undefined, 'Old Dodge Hellcat WAV pack must be removed from manifest.json');
+  assert.ok(manifest.packs.dodge_challenger_srt_hellcat, 'manifest.json must list dodge_challenger_srt_hellcat');
+  assert.equal(
+    Object.keys(manifest.packs.dodge_challenger_srt_hellcat.files).length,
+    21,
+    'dodge_challenger_srt_hellcat pack must catalog all 21 CPM WAV stems',
+  );
   assert.ok(manifest.packs.bmw_m2_cs, 'manifest.json must list bmw_m2_cs');
   assert.ok(manifest.packs.honda_civic_type_r, 'manifest.json must list honda_civic_type_r');
   assert.ok(manifest.packs.american_v8_muscle, 'manifest.json must list american_v8_muscle');
@@ -306,9 +320,8 @@ test('audio provenance manifest documents BMW M2 CS and Honda Civic Type R with 
     false,
     'Old Dodge Demon audio folder must be deleted',
   );
-  assert.equal(
-    fs.existsSync(path.join(vehiclesDir, 'dodge_challenger_srt_hellcat')),
-    false,
-    'Old Dodge Hellcat audio folder must be deleted',
+  assert.ok(
+    fs.existsSync(path.join(vehiclesDir, 'dodge_challenger_srt_hellcat/start.wav')),
+    'Dodge Hellcat CPM audio folder and stems must exist on disk',
   );
 });

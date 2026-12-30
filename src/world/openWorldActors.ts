@@ -987,9 +987,8 @@ export async function createOpenWorldActors(options: {
       const isEv = Boolean(
         activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev',
       );
-      const isDodgeDemon = activeSpec.physics.engineProfile === 'dodge_hellcat_v8';
       carState.engineState = 'cranking';
-      carState.crankTimer = isEv ? 0.14 : isDodgeDemon ? 4.0 : 0.36;
+      carState.crankTimer = isEv ? 0.14 : 0.36;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
       carState.rpm = isEv ? activeSpec.physics.idleRpm || 780 : 220;
@@ -2763,17 +2762,24 @@ export async function createOpenWorldActors(options: {
         targetRpm = phys.idleRpm;
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const dodgeRpm = phys.engineProfile === 'dodge_hellcat_v8' ? carAudioEngine.getDodgeModelRpm() : null;
-        if (dodgeRpm !== null) {
-          targetRpm = dodgeRpm;
-          carState.rpm = dodgeRpm;
-        } else {
-          // Smooth free-rev in Park/Neutral — never bounce or fire gear-shift-like pops
-          targetRpm =
-            phys.idleRpm +
-            flareBoost +
-            throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.94;
+        const atNeutralLimiter = throttleInput > 0.88 && carState.rpm > liveRedlineRpm - 320;
+        const neutralLimiterRipple = atNeutralLimiter ? Math.sin(elapsed * 38) * 38 : 0;
+        if (
+          atNeutralLimiter &&
+          (hasAggressiveExhaust || phys.engineProfile === 'dodge_hellcat_v8') &&
+          elapsed - carState.lastLimiterPopAt > 0.22
+        ) {
+          carState.lastLimiterPopAt = elapsed;
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.16);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.86);
+          carAudioEngine.triggerShiftPop(0.80, false, false);
         }
+        // Smooth CPM free-rev in Park/Neutral up to sustained redline without restarts or phantom gear shifts
+        targetRpm =
+          phys.idleRpm +
+          flareBoost +
+          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.96 +
+          neutralLimiterRipple;
       } else if (isElectric && activeGear === 'R') {
         // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
@@ -2859,8 +2865,12 @@ export async function createOpenWorldActors(options: {
           (activeGear === 'M' || activeGearNum >= liveGears || carState.airborne) &&
           throttleInput > 0.88 &&
           carState.rpm > liveRedlineRpm - 190;
-        const limiterBounce = atLimiter ? Math.sin(elapsed * 32) * 90 : 0;
-        if (atLimiter && hasAggressiveExhaust && elapsed - carState.lastLimiterPopAt > 0.24) {
+        const limiterBounce = atLimiter ? Math.sin(elapsed * 38) * 42 : 0;
+        if (
+          atLimiter &&
+          (hasAggressiveExhaust || phys.engineProfile === 'dodge_hellcat_v8') &&
+          elapsed - carState.lastLimiterPopAt > 0.24
+        ) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
           carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.90);
@@ -2906,12 +2916,9 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      const isDodgeDemonAudio = phys.engineProfile === 'dodge_hellcat_v8';
-
-      // Overrun pops & exhaust flames only on aftermarket/tuned exhausts (Dodge Demon pops come directly from DodgeDemonEngineVoice)
+      // Overrun pops & exhaust flames on aftermarket/tuned exhausts
       const overrunCooldown = upg.exhaustShot ? 0.16 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.22 : 0.28;
       if (
-        !isDodgeDemonAudio &&
         hasAggressiveExhaust &&
         carState.prevThrottleInput > 0.28 &&
         throttleInput <= 0.06 &&
@@ -2943,13 +2950,11 @@ export async function createOpenWorldActors(options: {
         carState.exhaustFlame = 0;
         carState.flameHoldTimer = 0;
       } else {
-        const continuousBoostFlame = isDodgeDemonAudio
-          ? carAudioEngine.getContinuousExhaustFlame()
-          : (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.80 && rpmNorm > 0.76
+        const continuousBoostFlame =
+          (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.80 && rpmNorm > 0.76
             ? 0.62 + Math.sin(elapsed * 48) * 0.18
             : 0;
         carState.exhaustFlame = Math.max(
-          carAudioEngine.getContinuousExhaustFlame(),
           continuousBoostFlame,
           damp(carState.exhaustFlame, 0, 8.8, dt),
         );

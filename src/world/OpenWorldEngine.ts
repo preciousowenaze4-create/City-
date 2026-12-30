@@ -3330,57 +3330,53 @@ export class OpenWorldEngine {
       const isTuningTab = Boolean(this.showroomUpgradeTab?.startsWith('tuning'));
 
       if (isTuningTab) {
-        const isDodgeDemon = showroomSpec?.physics.engineProfile === 'dodge_hellcat_v8';
         const isElectricCar = Boolean(
           showroomSpec?.physics.isElectric || showroomSpec?.physics.engineProfile === 'polestar_4_ev',
         );
         const hasShowroomPopExhaust =
           !isElectricCar &&
-          !isDodgeDemon &&
           (eff.upgrade.exhaustTier >= 1 ||
             eff.upgrade.exhaustBurble ||
             eff.upgrade.exhaustShot ||
             eff.upgrade.ecuStage >= 2 ||
             eff.upgrade.engineId !== 'stock');
 
-        if (!isDodgeDemon) {
-          const atLimiter = revThrottle > 0.85 && this.showroomRevRpm > redlineRpm - 210;
-          const limiterBounce = atLimiter ? Math.sin(elapsedNow * 34) * 120 : 0;
-          const targetRpm =
-            idleRpm +
-            revThrottle * (redlineRpm - idleRpm) +
-            limiterBounce;
-          const rate = targetRpm >= this.showroomRevRpm ? 26.0 : 5.8;
-          this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
+        const atLimiter = revThrottle > 0.85 && this.showroomRevRpm > redlineRpm - 210;
+        const limiterBounce = atLimiter ? Math.sin(elapsedNow * 38) * 45 : 0;
+        const targetRpm =
+          idleRpm +
+          revThrottle * (redlineRpm - idleRpm) +
+          limiterBounce;
+        const rate = targetRpm >= this.showroomRevRpm ? 26.0 : 5.8;
+        this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
 
-          // Fire crisp blue-orange limiter crack & flame even on stock cars when held to redline; bigger on upgrades!
-          if (
-            !isElectricCar &&
-            atLimiter &&
-            elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.19 : 0.28)
-          ) {
-            this.showroomRevLastPopAt = elapsedNow;
-            const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.72;
-            this.showroomRevFlame = limIntensity;
-            this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.24 : hasShowroomPopExhaust ? 0.18 : 0.12);
-            carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.96 : 0.74, eff.upgrade.exhaustShot, false);
-          }
-          if (
-            hasShowroomPopExhaust &&
-            this.showroomRevPrevThrottle > 0.28 &&
-            revThrottle <= 0.05 &&
-            this.showroomRevRpm > idleRpm + 1400
-          ) {
-            this.showroomRevFlame = eff.upgrade.exhaustShot ? 1.18 : 1.0;
-            this.showroomRevFlameHold = Math.max(
-              this.showroomRevFlameHold,
-              eff.upgrade.exhaustShot ? 0.34 : eff.upgrade.exhaustBurble ? 0.28 : 0.22,
-            );
-            if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
-              carAudioEngine.triggerOverrunBurble(0.95);
-            } else {
-              carAudioEngine.triggerShiftPop(0.96, eff.upgrade.exhaustShot, false);
-            }
+        // Fire crisp blue-orange limiter crack & flame even on stock cars when held to redline; bigger on upgrades!
+        if (
+          !isElectricCar &&
+          atLimiter &&
+          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.19 : 0.28)
+        ) {
+          this.showroomRevLastPopAt = elapsedNow;
+          const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.72;
+          this.showroomRevFlame = limIntensity;
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.24 : hasShowroomPopExhaust ? 0.18 : 0.12);
+          carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.96 : 0.74, eff.upgrade.exhaustShot, false);
+        }
+        if (
+          hasShowroomPopExhaust &&
+          this.showroomRevPrevThrottle > 0.28 &&
+          revThrottle <= 0.05 &&
+          this.showroomRevRpm > idleRpm + 1400
+        ) {
+          this.showroomRevFlame = eff.upgrade.exhaustShot ? 1.18 : 1.0;
+          this.showroomRevFlameHold = Math.max(
+            this.showroomRevFlameHold,
+            eff.upgrade.exhaustShot ? 0.34 : eff.upgrade.exhaustBurble ? 0.28 : 0.22,
+          );
+          if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
+            carAudioEngine.triggerOverrunBurble(0.95);
+          } else {
+            carAudioEngine.triggerShiftPop(0.96, eff.upgrade.exhaustShot, false);
           }
         }
         this.showroomRevPrevThrottle = revThrottle;
@@ -3393,12 +3389,6 @@ export class OpenWorldEngine {
           brake: false,
           dt,
         });
-        if (isDodgeDemon) {
-          const dodgeRpm = carAudioEngine.getDodgeModelRpm();
-          if (dodgeRpm !== null) {
-            this.showroomRevRpm = dodgeRpm;
-          }
-        }
 
         const rpmNorm = THREE.MathUtils.clamp((this.showroomRevRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm), 0, 1);
         this.showroomRevHeat = THREE.MathUtils.clamp(
@@ -3410,14 +3400,13 @@ export class OpenWorldEngine {
           this.showroomRevFlameHold = Math.max(0, this.showroomRevFlameHold - dt);
           this.showroomRevFlame = Math.max(this.showroomRevFlame, 0.84 + 0.16 * Math.sin(elapsedNow * 42));
         } else {
-          const dodgeFlame = isDodgeDemon ? carAudioEngine.getContinuousExhaustFlame() : 0;
-          const legacyFlame =
-            !isDodgeDemon && revThrottle > 0.8 && rpmNorm > 0.80 && (eff.upgrade.exhaustTier >= 2 || eff.upgrade.exhaustShot)
+          const sustainedFlame =
+            !isElectricCar && revThrottle > 0.8 && rpmNorm > 0.80 && (eff.upgrade.exhaustTier >= 2 || eff.upgrade.exhaustShot)
               ? 0.78
               : 0;
           this.showroomRevFlame = Math.max(
-            dodgeFlame,
-            THREE.MathUtils.damp(this.showroomRevFlame, Math.max(dodgeFlame, legacyFlame), 6.5, dt),
+            sustainedFlame,
+            THREE.MathUtils.damp(this.showroomRevFlame, sustainedFlame, 6.5, dt),
           );
         }
 

@@ -9,12 +9,6 @@ import {
   getEngineAggressionTier,
   type EngineSwapId,
 } from './garageVehicles';
-import {
-  DodgeDemonEngineVoice,
-  getDecodedDodgeBuffersSync,
-  loadDodgeSoundsData,
-  preloadDodgeDemonBuffers,
-} from './dodgeDemonSound';
 import type {
   EngineIgnitionState,
   EngineSoundProfile,
@@ -777,13 +771,6 @@ export class CarAudioEngine {
   private startSource: AudioBufferSourceNode | null = null;
   private startGain: GainNode | null = null;
 
-  // Dedicated Dodge SRT Demon / Hellcat voice (`engine-sound_1320f181.js` + `sounds-data_0921f761.js`)
-  private dodgeVoice: DodgeDemonEngineVoice | null = null;
-  private dodgeLowpass: BiquadFilterNode | null = null;
-  private dodgeOutGain: GainNode | null = null;
-  private dodgeFlameLevel = 0;
-  private dodgePendingStart: 'none' | 'full' | 'immediate' = 'none';
-
   // Tire screech & ground surface rolling/gravel-stone noise layers (non-engine FX)
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
@@ -861,51 +848,7 @@ export class CarAudioEngine {
     return null;
   }
 
-  private isDodgeDemonProfile(): boolean {
-    return this.profile === 'dodge_hellcat_v8';
-  }
-
-  private computeDodgeScaleGain(): number {
-    const effectiveExh = Math.max(
-      this.tuningExhaustTier,
-      this.tuningExhaustShot ? 2 : this.tuningExhaustBurble ? 1 : 0,
-    );
-    const exhaustScale = effectiveExh >= 2 ? 1.24 : effectiveExh === 1 ? 1.12 : 1.0;
-    return clamp(this.carVolScale * exhaustScale, 0, 1.45);
-  }
-
-  private ensureDodgeVoice(): DodgeDemonEngineVoice | null {
-    if (!this.ctx || !this.dodgeLowpass || !this.isDodgeDemonProfile()) return null;
-    if (this.dodgeVoice) return this.dodgeVoice;
-    const bufs = getDecodedDodgeBuffersSync(this.ctx);
-    if (!bufs) {
-      void this.preloadActiveProfileBuffers(this.profileLoadSeq);
-      return null;
-    }
-    const voice = new DodgeDemonEngineVoice(this.ctx, this.dodgeLowpass, bufs);
-    voice.onPop = (strength) => {
-      this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
-      this.emitExhaustCrack(0, clampNumber(0.45 + strength * 0.75, 0.35, 1.2));
-    };
-    voice.onFlame = (level) => {
-      this.dodgeFlameLevel = level;
-    };
-    this.dodgeVoice = voice;
-    return voice;
-  }
-
-  public getDodgeModelRpm(): number | null {
-    if (!this.isDodgeDemonProfile() || !this.dodgeVoice) return null;
-    return this.dodgeVoice.rpm();
-  }
-
-  public getContinuousExhaustFlame(): number {
-    if (!this.isDodgeDemonProfile()) return 0;
-    return this.dodgeFlameLevel;
-  }
-
   private getActiveClipUrls(): string[] {
-    if (this.isDodgeDemonProfile()) return [];
     const clipsSnapshot = this.clips;
     const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
     for (const band of resolveOnBands(clipsSnapshot)) {
@@ -943,10 +886,6 @@ export class CarAudioEngine {
   }
 
   private prefetchRawStemsForActiveProfile(): void {
-    if (this.isDodgeDemonProfile()) {
-      void loadDodgeSoundsData();
-      return;
-    }
     const urls = this.getActiveClipUrls();
     for (const url of urls) {
       void this.fetchRawBytes(url);
@@ -1009,9 +948,6 @@ export class CarAudioEngine {
     if (!ctxRunning || !this.garageEngineActive) {
       return false;
     }
-    if (this.isDodgeDemonProfile()) {
-      return Boolean(this.dodgeVoice || (this.ctx && getDecodedDodgeBuffersSync(this.ctx)));
-    }
     const hasEngineVoice = Boolean(
       this.voiceSet?.idle || this.startSource || this.bufferCache.has(this.clips.idle),
     );
@@ -1019,14 +955,6 @@ export class CarAudioEngine {
   }
 
   public isStartReady(): boolean {
-    if (this.isDodgeDemonProfile()) {
-      return Boolean(
-        this.initialized &&
-          this.ctx &&
-          this.ctx.state === 'running' &&
-          getDecodedDodgeBuffersSync(this.ctx),
-      );
-    }
     return Boolean(
       this.initialized &&
         this.ctx &&
@@ -1084,27 +1012,6 @@ export class CarAudioEngine {
 
   private async preloadActiveProfileBuffers(seq: number): Promise<void> {
     if (!this.ctx) return;
-    if (this.isDodgeDemonProfile()) {
-      const bufs = await preloadDodgeDemonBuffers(this.ctx);
-      if (!bufs || seq !== this.profileLoadSeq || !this.isDodgeDemonProfile()) {
-        return;
-      }
-      const voice = this.ensureDodgeVoice();
-      if (
-        voice &&
-        !voice.isActive() &&
-        (this.prevIgnition !== 'off' || this.garageEngineActive)
-      ) {
-        if (this.dodgePendingStart === 'full') {
-          voice.start();
-          this.dodgePendingStart = 'none';
-        } else if (this.dodgePendingStart === 'immediate') {
-          voice.startImmediateRunning();
-          this.dodgePendingStart = 'none';
-        }
-      }
-      return;
-    }
 
     const clipsSnapshot = this.clips;
     const keySnapshot = this.activeClipKey;
@@ -1244,18 +1151,9 @@ export class CarAudioEngine {
     const masterVolume = ctx.createGain();
     masterVolume.gain.value = this.muted ? 0 : 1.0 * this.masterVolScale;
 
-    const dodgeLowpass = ctx.createBiquadFilter();
-    dodgeLowpass.type = 'lowpass';
-    dodgeLowpass.frequency.value = 20000;
-    dodgeLowpass.Q.value = 0.65;
-
-    const dodgeOutGain = ctx.createGain();
-    dodgeOutGain.gain.value = this.computeDodgeScaleGain();
-
     engineOutGain.connect(comp);
     eventsBus.connect(comp);
     comp.connect(lim).connect(ceiling).connect(masterVolume).connect(ctx.destination);
-    dodgeLowpass.connect(dodgeOutGain).connect(masterVolume);
 
     this.engineBus = engineBus;
     this.engineCutGain = engineCutGain;
@@ -1272,8 +1170,6 @@ export class CarAudioEngine {
     this.startGain = startGain;
     this.eventsBus = eventsBus;
     this.masterVolume = masterVolume;
-    this.dodgeLowpass = dodgeLowpass;
-    this.dodgeOutGain = dodgeOutGain;
 
     this.mixerNodes = [
       engineBus,
@@ -1290,8 +1186,6 @@ export class CarAudioEngine {
       superchargerBusGain,
       startGain,
       eventsBus,
-      dodgeLowpass,
-      dodgeOutGain,
       comp,
       lim,
       ceiling,
@@ -1305,8 +1199,9 @@ export class CarAudioEngine {
       this.tuningExhaustTier,
       this.tuningExhaustShot ? 2 : this.tuningExhaustBurble ? 1 : 0,
     );
+    const isHellcat = this.profile === 'dodge_hellcat_v8';
     const presenceScale =
-      1.26 +
+      (isHellcat ? 1.38 : 1.26) +
       engineTier * 0.055 +
       effectiveExh * 0.095 +
       (this.tuningEcuStage >= 1 ? 0.04 : 0) +
@@ -1452,14 +1347,6 @@ export class CarAudioEngine {
     if (!changed) return;
     this.applyExhaustToneProfile();
     this.applySuperchargerToneProfile();
-    if (this.dodgeOutGain && this.ctx) {
-      this.dodgeOutGain.gain.setTargetAtTime(
-        this.computeDodgeScaleGain(),
-        this.ctx.currentTime,
-        0.04,
-      );
-    }
-    if (this.isDodgeDemonProfile()) return;
 
     const scUrl = this.getSuperchargerClipUrl();
     if (scUrl) {
@@ -2002,9 +1889,6 @@ export class CarAudioEngine {
     if (this.engineOutGain) {
       this.engineOutGain.gain.setTargetAtTime(this.computeEngineOutputGain(), now, 0.025);
     }
-    if (this.dodgeOutGain) {
-      this.dodgeOutGain.gain.setTargetAtTime(this.computeDodgeScaleGain(), now, 0.025);
-    }
     if (this.eventsBus) {
       this.eventsBus.gain.setTargetAtTime(1.08 * this.sfxVolScale, now, 0.025);
     }
@@ -2060,15 +1944,6 @@ export class CarAudioEngine {
       this.activeClipKey = nextKey;
       this.profileLoadSeq += 1;
       this.stopStartClip(true);
-      if (!this.isDodgeDemonProfile() && this.dodgeVoice) {
-        this.dodgeVoice.dispose();
-        this.dodgeVoice = null;
-        this.dodgeFlameLevel = 0;
-        this.dodgePendingStart = 'none';
-      }
-      if (this.isDodgeDemonProfile()) {
-        this.disposeLoopVoices();
-      }
       if (this.bufferCache.size > 44 || this.rawBytesCache.size > 44) {
         const keepUrls = new Set<string>(this.getActiveClipUrls());
         for (const k of Array.from(this.bufferCache.keys())) {
@@ -2085,7 +1960,7 @@ export class CarAudioEngine {
       this.prefetchRawStemsForActiveProfile();
       if (this.ctx) {
         // Mount immediately if stems are already cached; otherwise keep smoothly crossfading until decode finishes
-        if (!this.isDodgeDemonProfile() && this.bufferCache.has(resolvedClips.idle)) {
+        if (this.bufferCache.has(resolvedClips.idle)) {
           this.mountLoopVoices();
         }
         void this.preloadActiveProfileBuffers(this.profileLoadSeq);
@@ -2267,9 +2142,6 @@ export class CarAudioEngine {
         this.stopStartClip(false);
         this.silenceAllVoices(0.045);
       }
-      this.dodgePendingStart = 'none';
-      this.dodgeVoice?.stop(false);
-      this.dodgeFlameLevel = 0;
       this.prevIgnition = 'off';
       this.pendingStartPlay = false;
       this.startupComplete = false;
@@ -2291,9 +2163,6 @@ export class CarAudioEngine {
         this.stopStartClip(false);
         this.silenceEngineLoopsOnly(0.045);
       }
-      this.dodgePendingStart = 'none';
-      this.dodgeVoice?.stop(false);
-      this.dodgeFlameLevel = 0;
       this.prevIgnition = 'off';
       this.pendingStartPlay = false;
       this.startupComplete = false;
@@ -2302,52 +2171,12 @@ export class CarAudioEngine {
       return;
     }
 
-    if (this.isDodgeDemonProfile()) {
-      if (this.dodgeLowpass) {
-        this.dodgeLowpass.frequency.setTargetAtTime(outsideView ? 20000 : 3200, now, 0.04);
-      }
-      const resolvedGear = typeof gearNumber === 'number' ? gearNumber : (inGear ? 1 : 0);
-      if (ignition === 'cranking') {
-        if (this.prevIgnition !== 'cranking') {
-          this.dodgePendingStart = 'full';
-          const v = this.ensureDodgeVoice();
-          if (v) {
-            v.start();
-            this.dodgePendingStart = 'none';
-          }
-        }
-        this.prevIgnition = 'cranking';
-        if (this.dodgeVoice) {
-          this.dodgeVoice.setInput({ throttle: 0, gear: resolvedGear });
-          this.dodgeVoice.update(dt);
-        }
-        return;
-      }
-
-      this.prevIgnition = 'running';
-      const v = this.ensureDodgeVoice();
-      if (v) {
-        if (!v.isActive()) {
-          if (this.dodgePendingStart === 'full') {
-            v.start();
-          } else {
-            v.startImmediateRunning();
-          }
-          this.dodgePendingStart = 'none';
-        }
-        v.setInput({ throttle, gear: resolvedGear });
-        v.update(dt);
-      } else if (this.dodgePendingStart === 'none') {
-        this.dodgePendingStart = 'immediate';
-      }
-      return;
-    }
-
     this.mountRequested = true;
     this.mountLoopVoices();
 
     const isEv = this.profile === 'polestar_4_ev';
     const isF1 = this.profile === 'librecorsa_f1_2026';
+    const isHellcat = this.profile === 'dodge_hellcat_v8';
     const absSpeedKmh = Math.max(0, Math.abs(speedKmh));
 
     if (ignition === 'cranking') {
@@ -2364,7 +2193,7 @@ export class CarAudioEngine {
       // Let start.wav's real crank & catch phase play cleanly before softly pre-warming built-in idle
       const crankElapsed =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
-      const preWarmStart = 0.36;
+      const preWarmStart = isHellcat ? 0.42 : 0.36;
       if (this.startSource && crankElapsed < preWarmStart) {
         this.silenceEngineLoopsOnly(0.012);
       } else if (this.voiceSet?.idle) {
@@ -2387,7 +2216,7 @@ export class CarAudioEngine {
     // Seamless startup handoff: pressing gas immediately fires live RPM revving
     if (!this.startupComplete) {
       const earlyHandoff = isEv ? absSpeedKmh > 1.2 : loadInput >= 0.03;
-      const handoffSec = isEv ? 0.65 : isF1 ? 0.55 : 0.78;
+      const handoffSec = isEv ? 0.65 : isF1 ? 0.55 : isHellcat ? 0.92 : 0.78;
       if (
         earlyHandoff ||
         elapsedStart >= handoffSec ||
@@ -2398,8 +2227,8 @@ export class CarAudioEngine {
           this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.045);
         }
       } else {
-        const fadeStart = 0.24;
-        const fadeDur = 0.54;
+        const fadeStart = isHellcat ? 0.42 : 0.24;
+        const fadeDur = isHellcat ? 0.50 : 0.54;
         const idleFade = Math.sin(clampNumber((elapsedStart - fadeStart) / fadeDur, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
           if (isEv) {
@@ -2480,15 +2309,15 @@ export class CarAudioEngine {
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
-      const baseLoadFloor = isHellcatVoice ? 0.22 : 0.44;
-      const loadSpan = isHellcatVoice ? 0.88 : 0.68;
+      const baseLoadFloor = isHellcatVoice ? 0.42 : 0.44;
+      const loadSpan = isHellcatVoice ? 0.72 : 0.68;
       const loadPresence =
         baseLoadFloor +
         this.smoothedLoad * loadSpan +
         (inGear ? 0.04 : 0) +
         (sportMode ? 0.05 : 0);
       const drivePresence =
-        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.20 : 0.42, 1.18) * evDriveScale;
+        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.40 : 0.42, 1.22) * evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const band = this.voiceSet.on[i];
@@ -2504,7 +2333,6 @@ export class CarAudioEngine {
     // Twin-screw supercharger whine ('cry') on equipped vehicles — real-time RPM & lift-off tracking
     if (this.voiceSet.supercharger) {
       const scAgg = isEv ? 0 : this.getSuperchargerAggression();
-      const isHellcat = this.profile === 'dodge_hellcat_v8';
       const atQuietIdle = isHellcat
         ? loadInput < 0.05 || this.smoothedLoad < 0.04 || rpmNorm < 0.13
         : loadInput < 0.04 || rpmNorm < 0.18;
@@ -2513,10 +2341,8 @@ export class CarAudioEngine {
       } else {
         const pulleyPitchScale =
           0.96 + clampNumber((scAgg - 0.85) * 0.16, 0, 0.24);
-        const scRate = isHellcat
-          ? clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42)
-          : clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42);
-        const boostRpm = clampNumber((rpmNorm - (isHellcat ? 0.14 : 0.14)) / (isHellcat ? 0.86 : 0.86), 0, 1);
+        const scRate = clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42);
+        const boostRpm = clampNumber((rpmNorm - 0.14) / 0.86, 0, 1);
         const blowerLoad = clampNumber(
           this.smoothedLoad * (0.35 + 0.65 * loadInput),
           0,
@@ -2524,13 +2350,13 @@ export class CarAudioEngine {
         );
         const aggScale = 0.90 + (scAgg - 1.0) * 0.34;
         const scGain = clampNumber(
-          Math.pow(boostRpm, isHellcat ? 0.92 : 0.86) *
-            Math.pow(blowerLoad, isHellcat ? 1.05 : 1.02) *
-            (isHellcat ? 0.38 : 0.56) *
+          Math.pow(boostRpm, isHellcat ? 0.90 : 0.86) *
+            Math.pow(blowerLoad, isHellcat ? 1.02 : 1.02) *
+            (isHellcat ? 0.48 : 0.56) *
             aggScale *
             (sportMode ? 1.08 : 1.0),
           0,
-          isHellcat ? 0.44 : 0.68,
+          isHellcat ? 0.56 : 0.68,
         );
         this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, isHellcat ? 0.036 : 0.024);
       }
@@ -2564,7 +2390,7 @@ export class CarAudioEngine {
    * recorded crack when `EXHAUST SHOT` is equipped (zero synthetic oscillator thump).
    */
   public triggerShiftPop(intensity = 0.85, forceShotgun = false, cutEngine = true): boolean {
-    if (this.profile === 'polestar_4_ev' || this.isDodgeDemonProfile()) return false;
+    if (this.profile === 'polestar_4_ev') return false;
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2663,7 +2489,7 @@ export class CarAudioEngine {
   }
 
   public triggerOverrunBurble(intensity = 0.85): boolean {
-    if (this.profile === 'polestar_4_ev' || this.isDodgeDemonProfile()) return false;
+    if (this.profile === 'polestar_4_ev') return false;
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     if (this.tuningExhaustShot) {
@@ -2894,31 +2720,6 @@ export class CarAudioEngine {
   public startGarageEngineOnGesture(): boolean {
     this.garageEngineActive = true;
     this.mountRequested = true;
-    if (this.isDodgeDemonProfile()) {
-      if (this.prevIgnition === 'off') {
-        this.dodgePendingStart = 'full';
-      }
-      void this.unlock().then(() => {
-        if (!this.garageEngineActive || !this.ctx || !this.initialized) return;
-        if (this.ctx.state !== 'running' || !this.isDodgeDemonProfile()) return;
-        const v = this.ensureDodgeVoice();
-        if (v && !v.isActive() && this.dodgePendingStart === 'full') {
-          v.start();
-          this.dodgePendingStart = 'none';
-          this.prevIgnition = 'running';
-        }
-      });
-      if (this.ctx && this.initialized && this.ctx.state === 'running') {
-        const v = this.ensureDodgeVoice();
-        if (v && !v.isActive() && this.dodgePendingStart === 'full') {
-          v.start();
-          this.dodgePendingStart = 'none';
-          this.prevIgnition = 'running';
-        }
-        return true;
-      }
-      return false;
-    }
 
     void this.unlock().then(() => {
       if (!this.garageEngineActive || !this.ctx || !this.initialized) return;
@@ -2951,31 +2752,6 @@ export class CarAudioEngine {
     this.mountRequested = true;
     this.startupComplete = true;
     this.pendingStartPlay = false;
-    if (this.isDodgeDemonProfile()) {
-      if (this.dodgePendingStart === 'none') {
-        this.dodgePendingStart = 'immediate';
-      }
-      void this.unlock().then(() => {
-        if (!this.ctx || !this.initialized || !this.isDodgeDemonProfile()) return;
-        const v = this.ensureDodgeVoice();
-        if (v && !v.isActive()) {
-          if (this.dodgePendingStart === 'full') v.start();
-          else v.startImmediateRunning();
-          this.dodgePendingStart = 'none';
-        }
-        this.prevIgnition = 'running';
-      });
-      if (this.ctx && this.initialized) {
-        const v = this.ensureDodgeVoice();
-        if (v && !v.isActive()) {
-          if (this.dodgePendingStart === 'full') v.start();
-          else v.startImmediateRunning();
-          this.dodgePendingStart = 'none';
-        }
-        this.prevIgnition = 'running';
-      }
-      return;
-    }
 
     void this.unlock().then(() => {
       if (!this.ctx || !this.initialized) return;
@@ -3019,18 +2795,6 @@ export class CarAudioEngine {
     if (!this.ctx || !this.initialized || this.ctx.state !== 'running') {
       return false;
     }
-    if (this.isDodgeDemonProfile()) {
-      const v = this.ensureDodgeVoice();
-      if (v && !v.isActive()) {
-        if (this.dodgePendingStart === 'full') v.start();
-        else v.startImmediateRunning();
-        this.dodgePendingStart = 'none';
-      } else if (!v && this.dodgePendingStart === 'none') {
-        this.dodgePendingStart = 'immediate';
-      }
-      this.prevIgnition = 'running';
-      return true;
-    }
 
     this.mountLoopVoices();
     if (this.prevIgnition === 'off') {
@@ -3047,18 +2811,11 @@ export class CarAudioEngine {
     if (stopEngine && this.prevIgnition !== 'off') {
       this.stopStartClip(false);
       this.silenceAllVoices(0.04);
-      this.dodgePendingStart = 'none';
-      this.dodgeVoice?.stop(false);
-      this.dodgeFlameLevel = 0;
       this.prevIgnition = 'off';
     }
   }
 
   public dispose(): void {
-    this.dodgePendingStart = 'none';
-    this.dodgeVoice?.dispose();
-    this.dodgeVoice = null;
-    this.dodgeFlameLevel = 0;
     this.stopStartClip(true);
     this.silenceAllVoices(0.01);
     this.disposeLoopVoices();
@@ -3125,8 +2882,6 @@ export class CarAudioEngine {
     this.startGain = null;
     this.masterVolume = null;
     this.eventsBus = null;
-    this.dodgeLowpass = null;
-    this.dodgeOutGain = null;
 
     this.rawBytesCache.clear();
     this.pendingRawFetches.clear();

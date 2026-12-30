@@ -17,8 +17,10 @@ This directory contains recorded vehicle engine audio stems (44.1 kHz, 16-bit mo
 - `modern_gt_v6/`, `turbo_i4_sport/`, `american_v8_muscle/` (legacy folder), `exotic_v10_supercar/` (legacy folder): Recorded stems carried over from the imported GitHub repository (exact upstream URLs not preserved without `.git` history).
 - `polestar_4/`: EV sound stems bundled in the imported GitHub repository.
 
-## Dodge Challenger SRT Hellcat / Demon (`dodge_hellcat_v8`)
+## Dodge Challenger SRT Hellcat (`dodge_challenger_srt_hellcat/`)
 - **Used by profiles:** `dodge_hellcat_v8`
-- **Source:** Uses the user-provided embedded audio module (`/assets/aistudio/sounds-data_0921f761.js` with `start`, `idle`, and `load` stems) driven by the exact engine-sound specification (`/assets/aistudio/engine-sound_1320f181.js`). The legacy `dodge_challenger_srt_hellcat/` WAV folder has been removed.
+- **Source:** Authentic 44.1 kHz 16-bit mono PCM stems extracted cleanly from the user-supplied Hellcat videos (`/assets/aistudio/v12044gd0000cue1ecvog65naajo895g_81767551.mov` for starter crank, cold-start V8 catch bark, and steady boiling idle; `/assets/aistudio/v14044g50000d8acun7og65spfnha4jg_cc6acf89.mov` for uninterrupted pull bands `on_1500.wav`–`on_6600.wav`, `limiter.wav`, and isolated twin-screw `supercharger.wav`).
+- **Verified properties:** Gear-shift dips and throttle blips stripped; period-aligned equal-power seamless loops (`ratio50 <= 1.29`, zero-crossing seam `< 0.0001`) ascending monotonically in pitch across RPM bands (exact SHA-256 checksums in `manifest.json`).
 
 See [`manifest.json`](./manifest.json) for machine-readable source metadata and SHA-256 checksums for every `.wav` file.
+
