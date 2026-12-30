@@ -70,3 +70,27 @@ test('GarageAiDriver stops and enters recovery if blocked by an obstacle', () =>
   assert.equal(sawHit, true, 'Expected driver to register solid contact with iron block');
   assert.equal(switchedToReverse, true, 'Expected driver brain to shift into R to recover after hit');
 });
+
+test('upgradeBay sits cleanly clear of red two-post lift columns while lift posts block contact', () => {
+  const clearCheck = resolveGarageCarCollision(
+    SAVED_GARAGE_CONFIG.upgradeBay.x,
+    SAVED_GARAGE_CONFIG.upgradeBay.z,
+    Math.PI,
+    1.71,
+    4.0,
+  );
+  assert.equal(clearCheck.hit, false, `Expected upgradeBay clear of all pillars/walls, hit ${clearCheck.obstacleId}`);
+
+  const westPost = GARAGE_SOLID_OBSTACLES.find((o) => o.id === 'lift_post_west');
+  assert.ok(westPost, 'Expected lift_post_west collider');
+  const hitPost = resolveGarageCarCollision(
+    (westPost.minX + westPost.maxX) * 0.5,
+    (westPost.minZ + westPost.maxZ) * 0.5,
+    Math.PI,
+    1.48,
+    3.65,
+  );
+  assert.equal(hitPost.hit, true);
+  assert.equal(hitPost.obstacleKind, 'pillar');
+});
+

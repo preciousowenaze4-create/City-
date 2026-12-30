@@ -227,7 +227,8 @@ export type UpgradeBayCameraTab =
 
 /**
  * Computes Front-3/4 (+Z side) Upgrade Bay camera framing for the parked car on the
- * `city_online_garage.glb` checkered interior floor at (-178.0, 198.0) facing +Z (`yaw = Math.PI`).
+ * `city_online_garage.glb` checkered interior floor at (-178.0, 194.6) facing +Z (`yaw = Math.PI`),
+ * well clear of the red two-post car lift at z = 201.63..202.38.
  * Uses a low target.y bias so the open hood, engine, wheels, and full body sit cleanly above the bottom carousel.
  */
 export function getUpgradeBayCameraPreset(
@@ -241,13 +242,13 @@ export function getUpgradeBayCameraPreset(
     return portrait
       ? {
           label: 'Engine Bay',
-          position: { x: -181.6, y: 2.15, z: 203.9 },
-          target: { x: -178.0, y: 0.44, z: 198.8 },
+          position: { x: -181.6, y: 2.15, z: 200.4 },
+          target: { x: -178.0, y: 0.44, z: 195.4 },
         }
       : {
           label: 'Engine Bay',
-          position: { x: -180.9, y: 1.98, z: 202.6 },
-          target: { x: -178.0, y: 0.48, z: 198.8 },
+          position: { x: -180.9, y: 1.98, z: 199.2 },
+          target: { x: -178.0, y: 0.48, z: 195.4 },
         };
   }
 
@@ -255,13 +256,13 @@ export function getUpgradeBayCameraPreset(
     return portrait
       ? {
           label: 'Performance Parts',
-          position: { x: -182.2, y: 1.68, z: 204.1 },
-          target: { x: -178.0, y: 0.42, z: 198.1 },
+          position: { x: -182.2, y: 1.68, z: 200.7 },
+          target: { x: -178.0, y: 0.42, z: 194.7 },
         }
       : {
           label: 'Performance Parts',
-          position: { x: -181.4, y: 1.52, z: 202.8 },
-          target: { x: -178.0, y: 0.44, z: 198.1 },
+          position: { x: -181.4, y: 1.52, z: 199.4 },
+          target: { x: -178.0, y: 0.44, z: 194.7 },
         };
   }
 
@@ -269,13 +270,13 @@ export function getUpgradeBayCameraPreset(
     return portrait
       ? {
           label: 'Suspension Stance',
-          position: { x: -182.9, y: 1.58, z: 203.2 },
-          target: { x: -178.0, y: 0.44, z: 198.0 },
+          position: { x: -182.9, y: 1.58, z: 199.8 },
+          target: { x: -178.0, y: 0.44, z: 194.6 },
         }
       : {
           label: 'Suspension Stance',
-          position: { x: -182.2, y: 1.38, z: 202.2 },
-          target: { x: -178.0, y: 0.45, z: 198.0 },
+          position: { x: -182.2, y: 1.38, z: 198.8 },
+          target: { x: -178.0, y: 0.45, z: 194.6 },
         };
   }
 
@@ -283,26 +284,26 @@ export function getUpgradeBayCameraPreset(
     return portrait
       ? {
           label: 'Center of Gravity',
-          position: { x: -182.9, y: 1.28, z: 199.5 },
-          target: { x: -178.0, y: 0.52, z: 198.0 },
+          position: { x: -182.9, y: 1.28, z: 196.1 },
+          target: { x: -178.0, y: 0.52, z: 194.6 },
         }
       : {
           label: 'Center of Gravity',
-          position: { x: -182.9, y: 1.22, z: 199.25 },
-          target: { x: -178.0, y: 0.52, z: 198.25 },
+          position: { x: -182.9, y: 1.22, z: 195.85 },
+          target: { x: -178.0, y: 0.52, z: 194.85 },
         };
   }
 
   return portrait
     ? {
         label: 'Upgrade Bay',
-        position: { x: -182.7, y: 1.66, z: 204.8 },
-        target: { x: -178.0, y: 0.58, z: 198.4 },
+        position: { x: -182.7, y: 1.66, z: 201.0 },
+        target: { x: -178.0, y: 0.58, z: 195.0 },
       }
     : {
         label: 'Upgrade Bay',
-        position: { x: -182.4, y: 1.55, z: 204.2 },
-        target: { x: -178.0, y: 0.62, z: 198.4 },
+        position: { x: -182.4, y: 1.55, z: 200.4 },
+        target: { x: -178.0, y: 0.62, z: 195.0 },
       };
 }
 

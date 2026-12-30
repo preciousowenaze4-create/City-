@@ -42,6 +42,17 @@ export const GARAGE_SOLID_OBSTACLES: readonly GarageObstacleBox[] = [
   // Side interior walls
   { id: 'side_wall_left', kind: 'wall', minX: G_CX + 17.5 * G_S, maxX: G_CX + 19.0 * G_S, minZ: G_CZ + 44.5 * G_S, maxZ: G_CZ + 70.0 * G_S },
   { id: 'side_wall_right', kind: 'wall', minX: G_CX - 7.0 * G_S, maxX: G_CX - 5.5 * G_S, minZ: G_CZ + 44.5 * G_S, maxZ: G_CZ + 70.0 * G_S },
+  // Red two-post car lift columns (City_red + City_black)
+  { id: 'lift_post_west', kind: 'pillar', minX: G_CX + 1.93 * G_S, maxX: G_CX + 2.54 * G_S, minZ: G_CZ + 57.63 * G_S, maxZ: G_CZ + 58.38 * G_S },
+  { id: 'lift_post_east', kind: 'pillar', minX: G_CX + 9.46 * G_S, maxX: G_CX + 10.07 * G_S, minZ: G_CZ + 57.63 * G_S, maxZ: G_CZ + 58.38 * G_S },
+  // Interior benches, tool chests, carts & cabinets
+  { id: 'west_green_prop', kind: 'iron', minX: G_CX - 5.54 * G_S, maxX: G_CX - 4.46 * G_S, minZ: G_CZ + 46.07 * G_S, maxZ: G_CZ + 47.13 * G_S },
+  { id: 'west_yellow_cart', kind: 'iron', minX: G_CX - 5.0 * G_S, maxX: G_CX - 3.8 * G_S, minZ: G_CZ + 48.1 * G_S, maxZ: G_CZ + 49.9 * G_S },
+  { id: 'west_black_rack', kind: 'iron', minX: G_CX - 5.36 * G_S, maxX: G_CX - 4.64 * G_S, minZ: G_CZ + 62.35 * G_S, maxZ: G_CZ + 64.35 * G_S },
+  { id: 'east_green_bench', kind: 'iron', minX: G_CX + 12.73 * G_S, maxX: G_CX + 16.17 * G_S, minZ: G_CZ + 48.15 * G_S, maxZ: G_CZ + 49.15 * G_S },
+  { id: 'east_red_chest', kind: 'iron', minX: G_CX + 16.26 * G_S, maxX: G_CX + 17.34 * G_S, minZ: G_CZ + 53.47 * G_S, maxZ: G_CZ + 55.93 * G_S },
+  { id: 'east_steel_frame', kind: 'iron', minX: G_CX + 11.3 * G_S, maxX: G_CX + 12.7 * G_S, minZ: G_CZ + 59.6 * G_S, maxZ: G_CZ + 60.4 * G_S },
+  { id: 'east_black_cabinet', kind: 'iron', minX: G_CX + 16.44 * G_S, maxX: G_CX + 17.16 * G_S, minZ: G_CZ + 61.25 * G_S, maxZ: G_CZ + 63.35 * G_S },
 ];
 
 const CAR_HULL_POINTS: ReadonlyArray<readonly [number, number]> = [

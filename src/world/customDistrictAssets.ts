@@ -220,7 +220,10 @@ function sanitizeAndCollectMaterial(
     std.depthWrite = false;
     std.envMapIntensity = 0.72;
   } else if ('envMapIntensity' in std && typeof std.envMapIntensity === 'number') {
-    std.envMapIntensity = isHeroGarage ? 0.34 : 0.32;
+    std.envMapIntensity = isHeroGarage ? 0.52 : 0.36;
+  }
+  if (/groundshadow/i.test(mat.name || '')) {
+    std.depthWrite = false;
   }
 
   const isTvLowMem = isUltraLowMemoryTvMode();

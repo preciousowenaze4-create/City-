@@ -10,11 +10,7 @@ import {
   sampleGarageArrivalPath,
   type GarageSurroundingsHandle,
 } from './buildGarageSurroundings';
-import {
-  buildGarageVideoDome,
-  type GarageVideoDomeHandle,
-} from './garageVideoDome';
-import { GarageAiDriver } from './garageDriverBrain';
+import { GarageAiDriver, resolveGarageCarCollision } from './garageDriverBrain';
 import {
   streamCustomDistricts,
   type CustomDistrictsHandle,
@@ -270,7 +266,7 @@ export class OpenWorldEngine {
   private textures: WorldTextureSet;
   private atmosphere: AtmosphereHandle;
   private garageSurroundings: GarageSurroundingsHandle;
-  private garageVideoDome: GarageVideoDomeHandle;
+  private showroomGroundY: number = SAVED_GARAGE_CONFIG.bayEntry.y;
   private voices: AmbientVoicesEngine;
   private maxAnisotropy: number;
   private customDistricts: CustomDistrictsHandle | null = null;
@@ -723,9 +719,6 @@ export class OpenWorldEngine {
     this.textures = createWorldTextures(maxAnisotropy);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
 
-    this.garageVideoDome = buildGarageVideoDome({ deferPreload: true });
-    this.scene.add(this.garageVideoDome.root);
-
     this.garageSurroundings = buildGarageSurroundings(
       this.maxAnisotropy,
       this.isMobile || this.isIOS || this.isSoftwareGl,
@@ -918,7 +911,6 @@ export class OpenWorldEngine {
   };
 
   public unlockAudioOnGesture = (): void => {
-    this.garageVideoDome.ensurePlaying();
     this.remotePlayers?.unlockAudio();
     void carAudioEngine.unlock().then(() => {
       if (
@@ -1046,8 +1038,6 @@ export class OpenWorldEngine {
       this.customDistricts.setZoneVisible('metropolis', showMetro);
     }
     this.garageSurroundings.root.visible = showGarage;
-    // city_online_garage.glb provides a full 360° city, hills, and courtyard; keep legacy video dome off for zero lag.
-    this.garageVideoDome.setActive(false);
   }
 
   private disposeHighwayGantries(): void {
@@ -1982,40 +1972,43 @@ export class OpenWorldEngine {
   }
 
   private applyUpgradeBayLighting(active: boolean): void {
+    const upgBay = SAVED_GARAGE_CONFIG.upgradeBay;
     if (active) {
       if (!this.upgradeBayLight) {
-        this.upgradeBayLight = new THREE.PointLight(0xf4f8ff, 0, 24, 1.45);
-        this.upgradeBayLight.position.set(-178.0, 4.6, 198.0);
+        this.upgradeBayLight = new THREE.PointLight(0xfffaf2, 0, 28, 1.35);
         this.scene.add(this.upgradeBayLight);
       }
-      this.upgradeBayLight.intensity = 2.0;
+      this.upgradeBayLight.position.set(upgBay.x, 4.9, upgBay.z);
+      this.upgradeBayLight.intensity = 2.85;
 
       if (!this.upgradeBayKeyLight) {
-        this.upgradeBayKeyLight = new THREE.DirectionalLight(0xffffff, 0);
-        this.upgradeBayKeyLight.position.set(-180.8, 6.4, 200.6);
+        this.upgradeBayKeyLight = new THREE.DirectionalLight(0xfffdf8, 0);
         this.upgradeBayKeyTarget = new THREE.Object3D();
-        this.upgradeBayKeyTarget.position.set(-178.0, 0.3, 198.0);
         this.scene.add(this.upgradeBayKeyTarget);
         this.upgradeBayKeyLight.target = this.upgradeBayKeyTarget;
         const mapDim = this.isMobile || this.isIOS ? 1024 : 2048;
         this.upgradeBayKeyLight.shadow.mapSize.set(mapDim, mapDim);
-        this.upgradeBayKeyLight.shadow.camera.left = -4.6;
-        this.upgradeBayKeyLight.shadow.camera.right = 4.6;
-        this.upgradeBayKeyLight.shadow.camera.top = 4.6;
-        this.upgradeBayKeyLight.shadow.camera.bottom = -4.6;
+        this.upgradeBayKeyLight.shadow.camera.left = -5.2;
+        this.upgradeBayKeyLight.shadow.camera.right = 5.2;
+        this.upgradeBayKeyLight.shadow.camera.top = 5.2;
+        this.upgradeBayKeyLight.shadow.camera.bottom = -5.2;
         this.upgradeBayKeyLight.shadow.camera.near = 1.5;
-        this.upgradeBayKeyLight.shadow.camera.far = 16.0;
+        this.upgradeBayKeyLight.shadow.camera.far = 18.0;
         this.upgradeBayKeyLight.shadow.bias = -0.0004;
         this.upgradeBayKeyLight.shadow.normalBias = 0.025;
         this.upgradeBayKeyLight.shadow.camera.updateProjectionMatrix();
         this.scene.add(this.upgradeBayKeyLight);
       }
-      this.upgradeBayKeyLight.intensity = 2.15;
+      this.upgradeBayKeyLight.position.set(upgBay.x - 2.8, 6.4, upgBay.z + 2.8);
+      if (this.upgradeBayKeyTarget) {
+        this.upgradeBayKeyTarget.position.set(upgBay.x, upgBay.y, upgBay.z);
+      }
+      this.upgradeBayKeyLight.intensity = 2.75;
       this.upgradeBayKeyLight.castShadow =
         !this.isSoftwareGl && this.currentSettings.graphics.shadows !== 'off';
 
-      this.renderer.toneMappingExposure = 0.98;
-      this.scene.environmentIntensity = 0.6;
+      this.renderer.toneMappingExposure = 1.08;
+      this.scene.environmentIntensity = 0.82;
     } else {
       if (this.upgradeBayLight) {
         this.upgradeBayLight.intensity = 0;
@@ -2024,8 +2017,8 @@ export class OpenWorldEngine {
         this.upgradeBayKeyLight.intensity = 0;
         this.upgradeBayKeyLight.castShadow = false;
       }
-      this.renderer.toneMappingExposure = 0.94;
-      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.58 : 0.55;
+      this.renderer.toneMappingExposure = 1.06;
+      this.scene.environmentIntensity = this.isMobile || this.isIOS ? 0.76 : 0.74;
     }
   }
 
@@ -2043,7 +2036,6 @@ export class OpenWorldEngine {
     // Keep GarageDoor closed initially and animate it OPEN first before driving the car inside!
     this.customDistricts?.setMiddleGarageDoorClosed(true, true);
     this.customDistricts?.setMiddleGarageDoorClosed(false, false);
-    this.garageVideoDome.setActive(false);
 
     this.applyUpgradeBayLighting(true);
 
@@ -2945,7 +2937,6 @@ export class OpenWorldEngine {
         if (this.showroomArrival) {
           this.showroomArrival.active = false;
         }
-        this.garageVideoDome.setActive(false);
         this.showroomHoodState.target = 0;
         this.showroomSteerPreviewTarget = 0;
 
@@ -3422,10 +3413,11 @@ export class OpenWorldEngine {
           eff.exhaustFlameIntensity,
           this.currentSettings.graphics.vfx,
         );
-        // Keep vehicle rock-solid steady in the garage tuning booth so exhaust pipes & flames never shake
+        // Keep vehicle rock-solid steady ON TOP of the active floor (never damp down to y=0 inside the checkered floor!)
         if (this.showroomGroup) {
+          const targetGroundY = this.inExteriorWorkshop ? this.workshopFloorY : this.showroomGroundY;
           this.showroomGroup.rotation.z = THREE.MathUtils.damp(this.showroomGroup.rotation.z, 0, 14, dt);
-          this.showroomGroup.position.y = THREE.MathUtils.damp(this.showroomGroup.position.y, 0, 14, dt);
+          this.showroomGroup.position.y = THREE.MathUtils.damp(this.showroomGroup.position.y, targetGroundY, 14, dt);
         }
       } else {
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, idleRpm, 8, dt);
@@ -3433,8 +3425,9 @@ export class OpenWorldEngine {
         this.showroomRevHeat = 0;
         this.showroomRevPrevThrottle = 0;
         if (this.showroomGroup) {
+          const targetGroundY = this.inExteriorWorkshop ? this.workshopFloorY : this.showroomGroundY;
           this.showroomGroup.rotation.z = THREE.MathUtils.damp(this.showroomGroup.rotation.z, 0, 12, dt);
-          this.showroomGroup.position.y = THREE.MathUtils.damp(this.showroomGroup.position.y, 0, 12, dt);
+          this.showroomGroup.position.y = THREE.MathUtils.damp(this.showroomGroup.position.y, targetGroundY, 12, dt);
         }
         this.showroomExhaustRig?.setExhaustFx(0, 0, elapsedNow, 1, false);
         carAudioEngine.updateGarageEngine({
@@ -4146,20 +4139,30 @@ export class OpenWorldEngine {
         py?: number,
         reversing = false,
       ) => {
+        let safePx = px;
+        let safePz = pz;
+        if (!this.inExteriorWorkshop) {
+          const col = resolveGarageCarCollision(px, pz, yaw, 1.48, 3.65);
+          if (col.hit) {
+            safePx = col.x;
+            safePz = col.z;
+          }
+        }
         const resolvedPy =
           typeof py === 'number' && Number.isFinite(py)
             ? py
-            : (getGaragePadFloorY(px, pz, 2) ?? bay.y);
-        lastPx = px;
+            : (getGaragePadFloorY(safePx, safePz, 2) ?? bay.y);
+        lastPx = safePx;
         lastPyExplicit = typeof py === 'number' && Number.isFinite(py) ? py : undefined;
-        lastPz = pz;
+        lastPz = safePz;
         lastYaw = yaw;
         lastRoll = rollAngle;
         lastSteer = steerRad;
         lastPitch = brakePitch;
         lastBraking = braking;
+        this.showroomGroundY = resolvedPy;
 
-        wrapper.position.set(px, resolvedPy, pz);
+        wrapper.position.set(safePx, resolvedPy, safePz);
         wrapper.rotation.set(0, yaw, 0);
 
         const activeTuning = tuningCtrl;
@@ -4286,9 +4289,18 @@ export class OpenWorldEngine {
             }
           } else {
             // Non-bone wheels sit directly under `wrapper`, NOT `chassisGroup`
+            const effScaleX = Math.max(0.5, Math.abs(w.spinPivot.scale.x || 1));
+            const effScaleY = Math.max(0.5, Math.abs(w.spinPivot.scale.y || 1));
+            const effScaleZ = Math.max(0.5, Math.abs(w.spinPivot.scale.z || 1));
+            const effR = w.radius * Math.max(effScaleY, effScaleZ);
+            const effHW = (w.halfWidth ?? 0.145) * effScaleX;
+            const camberAbs = Math.abs(camberRadSigned);
+            const minRequiredAxleY = effR * Math.cos(camberAbs) + effHW * Math.sin(camberAbs);
             w.steerPivot.position.x = w.basePos.x + lateralShift;
-            w.steerPivot.position.y =
-              w.basePos.y + camberGroundLift + cornerRadiusDelta + restOffset;
+            w.steerPivot.position.y = Math.max(
+              w.basePos.y + camberGroundLift + cornerRadiusDelta + restOffset,
+              minRequiredAxleY,
+            );
             w.steerPivot.rotation.set(
               0,
               isFront ? -appliedSteer : 0,
@@ -6374,7 +6386,6 @@ export class OpenWorldEngine {
     this.controls.dispose();
     this.atmosphere.dispose();
     this.fallbackAtmoMat.dispose();
-    this.garageVideoDome.dispose();
     this.garageSurroundings.dispose();
     this.remotePlayers?.dispose();
     this.remotePlayers = null;

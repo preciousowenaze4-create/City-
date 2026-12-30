@@ -414,12 +414,8 @@ test('WORLD_VANTAGES aligns all 6 playable spawn buttons (5 cities + RISE Circui
   assert.ok(Math.hypot(miami.x - portofino.x, miami.z - portofino.z) > 500);
 });
 
-test('garage video dome repeat and right-corner forward arrival path stay seamless and accurate', async () => {
-  const { computeGarageVideoDomeRepeat } = await import('./garageVideoDome');
+test('right-corner forward arrival path stays seamless and accurate', async () => {
   const { GARAGE_RIGHT_CORNER_START, sampleGarageArrivalPath } = await import('./buildGarageSurroundings');
-  assert.equal(computeGarageVideoDomeRepeat(568, 1012), 4); // Portrait 9:16 video
-  assert.equal(computeGarageVideoDomeRepeat(1920, 1080), 2); // Landscape 16:9
-  assert.equal(computeGarageVideoDomeRepeat(4096, 1500), 1); // Wide equirectangular
 
   const { SAVED_GARAGE_CONFIG } = await import('./worldLayout');
   const start = sampleGarageArrivalPath(0);

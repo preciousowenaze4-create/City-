@@ -67,6 +67,8 @@ const _cHemiDaySky = new THREE.Color(0x8cc6ff);
 const _cHemiDayGround = new THREE.Color(0x353f34);
 const _cHemiNightSky = new THREE.Color(0x334155);
 const _cHemiNightGround = new THREE.Color(0x1e293b);
+const _cSunWhite = new THREE.Color(0xffffff);
+const _cSunGlowTint = new THREE.Color(0xfff5d4);
 
 export function buildAtmosphere(
   scene: THREE.Scene,
@@ -104,6 +106,57 @@ export function buildAtmosphere(
   skyDome.renderOrder = -10;
   scene.add(skyDome);
   let lastSkySig = '';
+
+  // 1b. Real Visible Shining Sun Disc + Additive Corona Halo
+  const sunGlowCanvas = document.createElement('canvas');
+  sunGlowCanvas.width = 256;
+  sunGlowCanvas.height = 256;
+  const sgCtx = sunGlowCanvas.getContext('2d');
+  if (sgCtx) {
+    const grad = sgCtx.createRadialGradient(128, 128, 4, 128, 128, 126);
+    grad.addColorStop(0.0, 'rgba(255, 255, 246, 1.0)');
+    grad.addColorStop(0.10, 'rgba(255, 248, 214, 0.96)');
+    grad.addColorStop(0.24, 'rgba(255, 224, 148, 0.56)');
+    grad.addColorStop(0.52, 'rgba(255, 206, 118, 0.18)');
+    grad.addColorStop(1.0, 'rgba(255, 196, 98, 0.0)');
+    sgCtx.fillStyle = grad;
+    sgCtx.fillRect(0, 0, 256, 256);
+  }
+  const sunGlowTex = new THREE.CanvasTexture(sunGlowCanvas);
+  sunGlowTex.colorSpace = THREE.SRGBColorSpace;
+  const sunGlowMat = new THREE.SpriteMaterial({
+    map: sunGlowTex,
+    color: 0xfff6dc,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  });
+  const sunHaloSprite = new THREE.Sprite(sunGlowMat);
+  sunHaloSprite.frustumCulled = false;
+  sunHaloSprite.renderOrder = -8;
+  sunHaloSprite.scale.set(1650, 1650, 1);
+
+  const sunCoreGeo = new THREE.SphereGeometry(140, 20, 14);
+  const sunCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xfffff2,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+    transparent: true,
+    opacity: 1,
+  });
+  const sunCoreMesh = new THREE.Mesh(sunCoreGeo, sunCoreMat);
+  sunCoreMesh.frustumCulled = false;
+  sunCoreMesh.renderOrder = -7;
+
+  const sunVisualGroup = new THREE.Group();
+  sunVisualGroup.name = 'RealShiningSun';
+  sunVisualGroup.add(sunHaloSprite);
+  sunVisualGroup.add(sunCoreMesh);
+  scene.add(sunVisualGroup);
 
   // 2. Crisp Night Starfield
   const starCount = 1000;
@@ -163,13 +216,13 @@ export function buildAtmosphere(
   rainMesh.position.set(FOREST_VALLEY_CENTER.x, 0, FOREST_VALLEY_CENTER.z);
 
   // 4. Crisp Dynamic Sunlight Rig + Cascaded Cast Shadows
-  const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x3b4432, 0.56);
+  const hemiLight = new THREE.HemisphereLight(0xa3d4ff, 0x4b5642, 0.88);
   scene.add(hemiLight);
 
   const isMobile =
     typeof navigator !== 'undefined' &&
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const sunLight = new THREE.DirectionalLight(0xfff5dc, 2.25);
+  const sunLight = new THREE.DirectionalLight(0xfff9ea, 2.95);
   sunLight.position.set(140, 210, 95);
   sunLight.castShadow = !isSoftwareGl;
   const shadowSize = isSoftwareGl ? 512 : isMobile ? 512 : 2048;
@@ -207,7 +260,7 @@ export function buildAtmosphere(
     scene.add(farSunLight.target);
   }
 
-  const rimLight = new THREE.DirectionalLight(0x9bd0ff, 0.28);
+  const rimLight = new THREE.DirectionalLight(0xb6dcff, 0.46);
   rimLight.position.set(-140, 95, -120);
   scene.add(rimLight);
 
@@ -340,11 +393,26 @@ export function buildAtmosphere(
     });
     const skyScale = Math.max(380, Math.min(4800, effDraw.cameraFar * 0.88)) / 5200;
 
-    // Keep sky dome & stars centered on camera and scaled safely inside camera.far
+    // Keep sky dome, stars & shining sun centered on camera and scaled safely inside camera.far
     skyDome.position.set(cameraPos.x, 0, cameraPos.z);
     skyDome.scale.setScalar(skyScale);
     stars.position.set(cameraPos.x, 0, cameraPos.z);
     stars.scale.setScalar(skyScale);
+    const sunVis = Math.max(0, Math.min(1, solar.daylight * 1.15)) * (1 - storm * 0.65);
+    sunVisualGroup.visible = sunVis > 0.03 && _sunDir.y > -0.05;
+    if (sunVisualGroup.visible) {
+      const sunDist = skyScale * 4400;
+      sunVisualGroup.position.set(
+        cameraPos.x + _sunDir.x * sunDist,
+        Math.max(120 * skyScale, _sunDir.y * sunDist),
+        cameraPos.z + _sunDir.z * sunDist,
+      );
+      sunVisualGroup.scale.setScalar(skyScale);
+      sunCoreMat.color.copy(_sunColor).lerp(_cSunWhite, 0.55);
+      sunCoreMat.opacity = Math.min(1, sunVis * 1.2);
+      sunGlowMat.color.copy(_sunColor).lerp(_cSunGlowTint, 0.35);
+      sunGlowMat.opacity = Math.min(1, sunVis * 0.98);
+    }
 
     // Snap near cascade shadow center every 2m so car & building shadows track crisply with zero shimmer
     const snapNearX = Math.round(cameraPos.x / 2) * 2;
@@ -459,17 +527,17 @@ export function buildAtmosphere(
     rainMesh.visible = false;
 
     sunLight.color.copy(_sunColor);
-    sunLight.intensity = (0.72 + solar.daylight * 1.55) * (1 - storm * 0.25) * (aoEnabled ? 1.04 : 1);
+    sunLight.intensity = (0.95 + solar.daylight * 2.15) * (1 - storm * 0.2) * (aoEnabled ? 1.06 : 1);
 
     _hemiSky.copy(_cHemiNightSky).lerp(_cHemiDaySky, solar.daylight);
     _hemiGround.copy(_cHemiNightGround).lerp(_cHemiDayGround, solar.daylight);
-    // Crisp dark underside bounce so cars, houses & bridges look heavily grounded
-    _hemiGround.multiplyScalar(aoEnabled ? 0.48 : 0.60);
+    // Crisp natural ground bounce keeping vehicles bright and grounded
+    _hemiGround.multiplyScalar(aoEnabled ? 0.62 : 0.72);
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGround);
-    hemiLight.intensity = (0.38 + solar.daylight * 0.14) * (aoEnabled ? 0.88 : 1);
+    hemiLight.intensity = (0.52 + solar.daylight * 0.38) * (aoEnabled ? 0.94 : 1);
 
-    rimLight.intensity = (0.14 + solar.daylight * 0.12) * (aoEnabled ? 0.86 : 1);
+    rimLight.intensity = (0.24 + solar.daylight * 0.24) * (aoEnabled ? 0.92 : 1);
 
     const nightGlow = 0.1 + solar.nightFactor * 1.15;
     cityMaterials.towerMaterial.emissiveIntensity = nightGlow * 0.72;
@@ -497,6 +565,10 @@ export function buildAtmosphere(
     dispose: () => {
       skyGeo.dispose();
       skyMat.dispose();
+      sunCoreGeo.dispose();
+      sunCoreMat.dispose();
+      sunGlowMat.dispose();
+      sunGlowTex.dispose();
       starGeo.dispose();
       starMat.dispose();
       rainGeo.dispose();

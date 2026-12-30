@@ -4024,8 +4024,11 @@ export function createVehicleTuningController(params: {
     const wSize = isFront
       ? (currentUpgrade.wheelSizeFront || 1)
       : (currentUpgrade.wheelSizeRear || 1);
+    const isStockWheel = !currentUpgrade.wheelStyleId || currentUpgrade.wheelStyleId === 'stock';
+    const compRadiusMul =
+      isStockWheel && currentUpgrade.tyreCompound === 'OFFROAD' ? 1.04 : 1.0;
     const baseR = wheels[label]?.radius ?? 0.36;
-    return baseR * (wSize - 1);
+    return baseR * (wSize * compRadiusMul - 1);
   };
 
   const getWheelRadiusAvgDelta = (): number => {
@@ -6570,9 +6573,19 @@ export async function createPlayerVehicleInstance(
         const clampedTerrainDelta = isGrounded
           ? terrainDeltaY
           : Math.max(-maxDroop, Math.min(maxDroop, terrainDeltaY));
+        const effScaleX = Math.max(0.5, Math.abs(unit.spinPivot.scale.x || 1));
+        const effScaleY = Math.max(0.5, Math.abs(unit.spinPivot.scale.y || 1));
+        const effScaleZ = Math.max(0.5, Math.abs(unit.spinPivot.scale.z || 1));
+        const effR = unit.radius * Math.max(effScaleY, effScaleZ);
+        const effHW = (unit.halfWidth ?? 0.145) * effScaleX;
+        const camberAbs = Math.abs(camberRadSigned);
+        const minRequiredAxleY =
+          clampedTerrainDelta + effR * Math.cos(camberAbs) + effHW * Math.sin(camberAbs);
         unit.steerPivot.position.x = unit.basePos.x + lateralShift;
-        unit.steerPivot.position.y =
-          unit.basePos.y + clampedTerrainDelta + camberGroundLift + cornerRadiusDelta + restOffset;
+        unit.steerPivot.position.y = Math.max(
+          unit.basePos.y + clampedTerrainDelta + camberGroundLift + cornerRadiusDelta + restOffset,
+          minRequiredAxleY,
+        );
         unit.steerPivot.rotation.set(
           0,
           isFront ? -steerRad : 0,

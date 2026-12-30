@@ -215,6 +215,17 @@ function buildCpmGarageWallColliders(): Array<{
     // Front wings flanking GarageDoor (x in [-4.5, 8.5] at z = 44.88)
     toWorld(-6.6, -4.5, 44.5, 45.4),
     toWorld(8.5, 18.6, 44.5, 45.4),
+    // Red two-post car lift columns
+    toWorld(1.93, 2.54, 57.63, 58.38),
+    toWorld(9.46, 10.07, 57.63, 58.38),
+    // Interior carts, workbenches, tool chests & racks
+    toWorld(-5.54, -4.46, 46.07, 47.13),
+    toWorld(-5.0, -3.8, 48.1, 49.9),
+    toWorld(-5.36, -4.64, 62.35, 64.35),
+    toWorld(12.73, 16.17, 48.15, 49.15),
+    toWorld(16.26, 17.34, 53.47, 55.93),
+    toWorld(11.3, 12.7, 59.6, 60.4),
+    toWorld(16.44, 17.16, 61.25, 63.35),
   ];
 }
 

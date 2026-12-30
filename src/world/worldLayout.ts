@@ -101,7 +101,7 @@ export const SAVED_GARAGE_CONFIG = {
   rotY: 0,
   scale: 1.0,
   bayEntry: { x: -182.6, y: 0.27, z: 176.8 },
-  upgradeBay: { x: -178.0, y: 0.27, z: 198.0 },
+  upgradeBay: { x: -178.0, y: 0.27, z: 194.6 },
   spawnOutside: { x: -179, z: 62 },
   clearBounds: { minX: -248, maxX: -112, minZ: 112, maxZ: 234 },
 } as const;
