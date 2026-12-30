@@ -1,5 +1,10 @@
 import { carAudioEngine } from './carAudioEngine';
 import { clampNumber, computeMultiBandWeights } from './carAudioMath';
+import {
+  type DodgeDemonBuffers,
+  DodgeDemonEngineVoice,
+  preloadDodgeDemonBuffers,
+} from './dodgeDemonSound';
 import { getGameSettings } from './gameSettings';
 import { getCatalogVehicles, type GarageVehicleSpec } from './garageVehicles';
 import type { RemotePlayerRecord } from './onlineMultiplayer';
@@ -11,6 +16,8 @@ interface DecodedLoopBand {
 }
 
 interface DecodedCarClips {
+  isDodge?: boolean;
+  dodgeBuffers?: DodgeDemonBuffers | null;
   start: AudioBuffer | null;
   idle: AudioBuffer | null;
   onLoops: DecodedLoopBand[];
@@ -27,6 +34,8 @@ interface LoopVoiceBand {
 interface RemoteVoice {
   playerId: string;
   carId: string;
+  isDodge?: boolean;
+  dodgeVoice?: DodgeDemonEngineVoice;
   masterGain: GainNode;
   panner: StereoPannerNode | null;
   idleSrc: AudioBufferSourceNode | null;
@@ -196,6 +205,41 @@ export class RemoteCarAudioEngine {
 
     if (!this.clipTasks.has(carId)) {
       const spec = findSpec(carId);
+      if (spec.physics?.engineProfile === 'dodge_hellcat_v8') {
+        const task = preloadDodgeDemonBuffers(ctx)
+          .then((dodgeBuffers): DecodedCarClips => {
+            const pack: DecodedCarClips = {
+              isDodge: true,
+              dodgeBuffers,
+              start: null,
+              idle: null,
+              onLoops: [],
+              supercharger: null,
+              pop: null,
+            };
+            if (dodgeBuffers) {
+              this.decodedClips.set(carId, pack);
+            } else {
+              this.clipTasks.delete(carId);
+            }
+            return pack;
+          })
+          .catch(() => {
+            this.clipTasks.delete(carId);
+            return {
+              isDodge: true,
+              dodgeBuffers: null,
+              start: null,
+              idle: null,
+              onLoops: [],
+              supercharger: null,
+              pop: null,
+            };
+          });
+        this.clipTasks.set(carId, task);
+        return null;
+      }
+
       const clips = spec.physics?.audioClips;
       const startUrl = clips?.start ?? '';
       const idleUrl = clips?.idle ?? '';
@@ -268,6 +312,7 @@ export class RemoteCarAudioEngine {
 
   private disposeVoice(voice: RemoteVoice): void {
     voice.disposed = true;
+    voice.dodgeVoice?.dispose();
     try {
       voice.idleSrc?.stop();
     } catch {
@@ -337,8 +382,16 @@ export class RemoteCarAudioEngine {
     idleGain.gain.value = 0;
     idleGain.connect(masterGain);
 
+    let dodgeVoice: DodgeDemonEngineVoice | undefined;
+    if (clips.isDodge && clips.dodgeBuffers) {
+      dodgeVoice = new DodgeDemonEngineVoice(ctx, masterGain, clips.dodgeBuffers);
+      if (initialIgn === 1) {
+        dodgeVoice.startImmediateRunning();
+      }
+    }
+
     let idleSrc: AudioBufferSourceNode | null = null;
-    if (clips.idle) {
+    if (!dodgeVoice && clips.idle) {
       idleSrc = ctx.createBufferSource();
       idleSrc.buffer = clips.idle;
       idleSrc.loop = true;
@@ -347,22 +400,24 @@ export class RemoteCarAudioEngine {
     }
 
     const bands: LoopVoiceBand[] = [];
-    for (const band of clips.onLoops) {
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      gain.connect(masterGain);
-      const src = ctx.createBufferSource();
-      src.buffer = band.buffer;
-      src.loop = true;
-      src.connect(gain);
-      src.start();
-      bands.push({ rpm: band.rpm, src, gain });
+    if (!dodgeVoice) {
+      for (const band of clips.onLoops) {
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        gain.connect(masterGain);
+        const src = ctx.createBufferSource();
+        src.buffer = band.buffer;
+        src.loop = true;
+        src.connect(gain);
+        src.start();
+        bands.push({ rpm: band.rpm, src, gain });
+      }
     }
 
     let scSrc: AudioBufferSourceNode | null = null;
     let scGain: GainNode | null = null;
     const scFilterNodes: BiquadFilterNode[] = [];
-    if (clips.supercharger) {
+    if (!dodgeVoice && clips.supercharger) {
       scGain = ctx.createGain();
       scGain.gain.value = 0;
 
@@ -418,6 +473,8 @@ export class RemoteCarAudioEngine {
     return {
       playerId,
       carId,
+      isDodge: Boolean(dodgeVoice),
+      dodgeVoice,
       masterGain,
       panner,
       idleSrc,
@@ -431,7 +488,7 @@ export class RemoteCarAudioEngine {
       screechBand,
       popBuffer: clips.pop,
       startBuffer: clips.start,
-      smoothRpm: 860,
+      smoothRpm: 800,
       smoothThr: 0,
       smoothSmk: 0,
       prevRawThr: 0,
@@ -533,7 +590,10 @@ export class RemoteCarAudioEngine {
 
       if (!voice) {
         const clips = this.ensureClips(rec.carId);
-        if (!clips || (!clips.idle && clips.onLoops.length === 0 && !clips.start)) {
+        if (
+          !clips ||
+          (!(clips.isDodge && clips.dodgeBuffers) && !clips.idle && clips.onLoops.length === 0 && !clips.start)
+        ) {
           continue;
         }
         const created = this.createVoice(ctx, pid, rec.carId, clips, prevGlobalIgn);
@@ -574,118 +634,142 @@ export class RemoteCarAudioEngine {
         voice.panner.pan.setTargetAtTime(pan, now, 0.05);
       }
 
-      // Play real starter crank when friend cranks or switches ignition from off -> running
-      if (
-        (ign === 2 && voice.prevIgn !== 2) ||
-        (ign === 1 && prevGlobalIgn === 0 && voice.prevIgn === 0)
-      ) {
-        if (nowMs - voice.lastStartAtMs > 1800) {
-          voice.lastStartAtMs = nowMs;
-          this.playOneShot(ctx, voice, voice.startBuffer, 0.78, 1.0);
+      if (voice.isDodge && voice.dodgeVoice) {
+        const dv = voice.dodgeVoice;
+        const baseVol = clampNumber(userVol * 0.96 * atten, 0, 1.0);
+        voice.masterGain.gain.setTargetAtTime(baseVol, now, 0.05);
+
+        if (
+          (ign === 2 && voice.prevIgn !== 2) ||
+          (ign === 1 && prevGlobalIgn === 0 && voice.prevIgn === 0)
+        ) {
+          if (nowMs - voice.lastStartAtMs > 1800) {
+            voice.lastStartAtMs = nowMs;
+            dv.start();
+          }
+        } else if (ign === 1 && !dv.isActive()) {
+          dv.startImmediateRunning();
+        } else if (ign === 0 && dv.isActive()) {
+          dv.stop(false);
         }
-      }
 
-      voice.smoothRpm += (targetRpm - voice.smoothRpm) * rpmLerp;
-      voice.smoothThr += (rawThr - voice.smoothThr) * thrLerp;
-
-      const rpmNorm = clampNumber(
-        (voice.smoothRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm),
-        0,
-        1,
-      );
-
-      // Distance attenuation + clear mobile speaker presence
-      const baseVol = clampNumber(
-        userVol *
-          0.96 *
-          atten *
-          (ign === 2 ? 0.92 : 0.72 + 0.28 * Math.max(voice.smoothThr, rpmNorm)),
-        0,
-        1.0,
-      );
-      voice.masterGain.gain.setTargetAtTime(baseVol, now, 0.05);
-
-      if (ign === 2) {
-        // While cranking, keep idle/load loops tucked so starter clip dominates cleanly
-        voice.idleGain.gain.setTargetAtTime(0, now, 0.04);
-        for (const band of voice.bands) {
-          band.gain.gain.setTargetAtTime(0, now, 0.04);
-        }
-        if (voice.scGain) {
-          voice.scGain.gain.setTargetAtTime(0, now, 0.04);
-        }
+        const gear = Math.abs(st.spd) > 1.0 ? 1 : 0;
+        dv.setInput({ throttle: ign === 2 ? 0 : rawThr, gear });
+        dv.update(dt);
       } else {
-        // Real multi-band equal-power crossfade across ascending RPM-tagged engine loops
-        const loadPresence = 0.68 + 0.32 * voice.smoothThr;
-        const driveMix = clampNumber(rpmNorm * 1.15 + voice.smoothThr * 0.55, 0, 1);
-        const idleMix =
-          voice.bands.length > 0 ? clampNumber(1 - driveMix * 0.86, 0.08, 1.0) : 1.0;
-
-        if (voice.idleSrc) {
-          voice.idleSrc.playbackRate.setTargetAtTime(0.94 + rpmNorm * 0.42, now, 0.05);
-          voice.idleGain.gain.setTargetAtTime(idleMix * 0.92, now, 0.05);
-        }
-
-        if (voice.bands.length > 0) {
-          // Exact equal-power multi-band crossfade across real RPM-tagged recordings for every car
-          const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
-          for (let i = 0; i < voice.bands.length; i++) {
-            const band = voice.bands[i];
-            const w = weights[i] * driveMix * loadPresence;
-            const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
-            band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
-            band.gain.gain.setTargetAtTime(w * 0.98, now, 0.04);
+        // Play real starter crank when friend cranks or switches ignition from off -> running
+        if (
+          (ign === 2 && voice.prevIgn !== 2) ||
+          (ign === 1 && prevGlobalIgn === 0 && voice.prevIgn === 0)
+        ) {
+          if (nowMs - voice.lastStartAtMs > 1800) {
+            voice.lastStartAtMs = nowMs;
+            this.playOneShot(ctx, voice, voice.startBuffer, 0.78, 1.0);
           }
         }
 
-        if (voice.scSrc && voice.scGain) {
-          const scIdle = voice.smoothThr < 0.05 || rpmNorm < 0.18;
-          if (scIdle) {
-            voice.scGain.gain.setTargetAtTime(0, now, 0.05);
-          } else {
-            const boostRpm = clampNumber((rpmNorm - 0.16) / 0.84, 0, 1);
-            const scLoad = clampNumber(
-              voice.smoothThr * 0.92 + (boostRpm > 0.25 ? boostRpm * 0.14 : 0),
-              0,
-              1,
-            );
-            const scMix = clampNumber(
-              Math.pow(boostRpm, 0.92) * Math.pow(scLoad, 1.05) * 0.44,
-              0,
-              0.52,
-            );
-            voice.scSrc.playbackRate.setTargetAtTime(0.56 + rpmNorm * 0.64, now, 0.05);
-            voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
-          }
-        }
+        voice.smoothRpm += (targetRpm - voice.smoothRpm) * rpmLerp;
+        voice.smoothThr += (rawThr - voice.smoothThr) * thrLerp;
 
-        // Exact real-time exhaust pop sync when remote driver fires a pop/burble
-        if (typeof st.pop === 'number' && Number.isFinite(st.pop)) {
-          if (voice.lastPopSeq === undefined) {
-            voice.lastPopSeq = st.pop;
-          } else if (st.pop !== voice.lastPopSeq) {
-            voice.lastPopSeq = st.pop;
-            if (voice.popBuffer && nowMs - voice.lastPopAtMs > 120) {
-              voice.lastPopAtMs = nowMs;
-              this.playOneShot(
-                ctx,
-                voice,
-                voice.popBuffer,
-                0.76 + rpmNorm * 0.28,
-                0.88 + Math.random() * 0.20,
-              );
+        const rpmNorm = clampNumber(
+          (voice.smoothRpm - idleRpm) / Math.max(1200, redlineRpm - idleRpm),
+          0,
+          1,
+        );
+
+        // Distance attenuation + clear mobile speaker presence
+        const baseVol = clampNumber(
+          userVol *
+            0.96 *
+            atten *
+            (ign === 2 ? 0.92 : 0.72 + 0.28 * Math.max(voice.smoothThr, rpmNorm)),
+          0,
+          1.0,
+        );
+        voice.masterGain.gain.setTargetAtTime(baseVol, now, 0.05);
+
+        if (ign === 2) {
+          // While cranking, keep idle/load loops tucked so starter clip dominates cleanly
+          voice.idleGain.gain.setTargetAtTime(0, now, 0.04);
+          for (const band of voice.bands) {
+            band.gain.gain.setTargetAtTime(0, now, 0.04);
+          }
+          if (voice.scGain) {
+            voice.scGain.gain.setTargetAtTime(0, now, 0.04);
+          }
+        } else {
+          // Real multi-band equal-power crossfade across ascending RPM-tagged engine loops
+          const loadPresence = 0.68 + 0.32 * voice.smoothThr;
+          const driveMix = clampNumber(rpmNorm * 1.15 + voice.smoothThr * 0.55, 0, 1);
+          const idleMix =
+            voice.bands.length > 0 ? clampNumber(1 - driveMix * 0.86, 0.08, 1.0) : 1.0;
+
+          if (voice.idleSrc) {
+            voice.idleSrc.playbackRate.setTargetAtTime(0.94 + rpmNorm * 0.42, now, 0.05);
+            voice.idleGain.gain.setTargetAtTime(idleMix * 0.92, now, 0.05);
+          }
+
+          if (voice.bands.length > 0) {
+            // Exact equal-power multi-band crossfade across real RPM-tagged recordings for every car
+            const weights = computeMultiBandWeights(voice.smoothRpm, voice.bands);
+            for (let i = 0; i < voice.bands.length; i++) {
+              const band = voice.bands[i];
+              const w = weights[i] * driveMix * loadPresence;
+              const rate = clampNumber(voice.smoothRpm / Math.max(600, band.rpm), 0.55, 2.05);
+              band.src.playbackRate.setTargetAtTime(rate, now, 0.04);
+              band.gain.gain.setTargetAtTime(w * 0.98, now, 0.04);
             }
           }
-        } else if (
-          voice.popBuffer &&
-          voice.prevRawThr > 0.5 &&
-          rawThr < 0.16 &&
-          rpmNorm > 0.5 &&
-          nowMs - voice.lastPopAtMs > 280
-        ) {
-          // Legacy fallback for packets without a pop sequence counter
-          voice.lastPopAtMs = nowMs;
-          this.playOneShot(ctx, voice, voice.popBuffer, 0.66 + rpmNorm * 0.28, 0.92 + Math.random() * 0.16);
+
+          if (voice.scSrc && voice.scGain) {
+            const scIdle = voice.smoothThr < 0.05 || rpmNorm < 0.18;
+            if (scIdle) {
+              voice.scGain.gain.setTargetAtTime(0, now, 0.05);
+            } else {
+              const boostRpm = clampNumber((rpmNorm - 0.16) / 0.84, 0, 1);
+              const scLoad = clampNumber(
+                voice.smoothThr * 0.92 + (boostRpm > 0.25 ? boostRpm * 0.14 : 0),
+                0,
+                1,
+              );
+              const scMix = clampNumber(
+                Math.pow(boostRpm, 0.92) * Math.pow(scLoad, 1.05) * 0.44,
+                0,
+                0.52,
+              );
+              voice.scSrc.playbackRate.setTargetAtTime(0.56 + rpmNorm * 0.64, now, 0.05);
+              voice.scGain.gain.setTargetAtTime(scMix, now, 0.05);
+            }
+          }
+
+          // Exact real-time exhaust pop sync when remote driver fires a pop/burble
+          if (typeof st.pop === 'number' && Number.isFinite(st.pop)) {
+            if (voice.lastPopSeq === undefined) {
+              voice.lastPopSeq = st.pop;
+            } else if (st.pop !== voice.lastPopSeq) {
+              voice.lastPopSeq = st.pop;
+              if (voice.popBuffer && nowMs - voice.lastPopAtMs > 120) {
+                voice.lastPopAtMs = nowMs;
+                this.playOneShot(
+                  ctx,
+                  voice,
+                  voice.popBuffer,
+                  0.76 + rpmNorm * 0.28,
+                  0.88 + Math.random() * 0.20,
+                );
+              }
+            }
+          } else if (
+            voice.popBuffer &&
+            voice.prevRawThr > 0.5 &&
+            rawThr < 0.16 &&
+            rpmNorm > 0.5 &&
+            nowMs - voice.lastPopAtMs > 280
+          ) {
+            // Legacy fallback for packets without a pop sequence counter
+            voice.lastPopAtMs = nowMs;
+            this.playOneShot(ctx, voice, voice.popBuffer, 0.66 + rpmNorm * 0.28, 0.92 + Math.random() * 0.16);
+          }
         }
       }
 

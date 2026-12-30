@@ -987,8 +987,9 @@ export async function createOpenWorldActors(options: {
       const isEv = Boolean(
         activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev',
       );
+      const isDodgeDemon = activeSpec.physics.engineProfile === 'dodge_hellcat_v8';
       carState.engineState = 'cranking';
-      carState.crankTimer = isEv ? 0.14 : 0.36;
+      carState.crankTimer = isEv ? 0.14 : isDodgeDemon ? 4.0 : 0.36;
       carState.crankWaitSec = 0;
       carState.flareTimer = 0;
       carState.rpm = isEv ? activeSpec.physics.idleRpm || 780 : 220;
@@ -2762,11 +2763,17 @@ export async function createOpenWorldActors(options: {
         targetRpm = phys.idleRpm;
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        // Smooth free-rev in Park/Neutral — never bounce or fire gear-shift-like pops
-        targetRpm =
-          phys.idleRpm +
-          flareBoost +
-          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.94;
+        const dodgeRpm = phys.engineProfile === 'dodge_hellcat_v8' ? carAudioEngine.getDodgeModelRpm() : null;
+        if (dodgeRpm !== null) {
+          targetRpm = dodgeRpm;
+          carState.rpm = dodgeRpm;
+        } else {
+          // Smooth free-rev in Park/Neutral — never bounce or fire gear-shift-like pops
+          targetRpm =
+            phys.idleRpm +
+            flareBoost +
+            throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.94;
+        }
       } else if (isElectric && activeGear === 'R') {
         // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
@@ -2899,9 +2906,12 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      // Overrun pops & exhaust flames only on aftermarket/tuned exhausts (never fake pops on stock lifts!)
+      const isDodgeDemonAudio = phys.engineProfile === 'dodge_hellcat_v8';
+
+      // Overrun pops & exhaust flames only on aftermarket/tuned exhausts (Dodge Demon pops come directly from DodgeDemonEngineVoice)
       const overrunCooldown = upg.exhaustShot ? 0.16 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.22 : 0.28;
       if (
+        !isDodgeDemonAudio &&
         hasAggressiveExhaust &&
         carState.prevThrottleInput > 0.28 &&
         throttleInput <= 0.06 &&
@@ -2933,11 +2943,13 @@ export async function createOpenWorldActors(options: {
         carState.exhaustFlame = 0;
         carState.flameHoldTimer = 0;
       } else {
-        const continuousBoostFlame =
-          (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.80 && rpmNorm > 0.76
+        const continuousBoostFlame = isDodgeDemonAudio
+          ? carAudioEngine.getContinuousExhaustFlame()
+          : (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.80 && rpmNorm > 0.76
             ? 0.62 + Math.sin(elapsed * 48) * 0.18
             : 0;
         carState.exhaustFlame = Math.max(
+          carAudioEngine.getContinuousExhaustFlame(),
           continuousBoostFlame,
           damp(carState.exhaustFlame, 0, 8.8, dt),
         );
@@ -3328,6 +3340,12 @@ export async function createOpenWorldActors(options: {
       camModeAudio !== 2 ||
       carState.doorsOpen ||
       Boolean(touch.roofOpen);
+    const audioGearNumber =
+      activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72
+        ? 0
+        : activeGear === 'R'
+          ? 1
+          : activeGearNum;
     carAudioEngine.update({
       ignition: carState.engineState,
       rpm: carState.rpm,
@@ -3335,7 +3353,8 @@ export async function createOpenWorldActors(options: {
       speedKmh: liveSpeedKmh,
       slip: carState.slipRatio,
       garageSoftMode: false,
-      inGear: activeGear !== 'P' && activeGear !== 'N',
+      inGear: audioGearNumber > 0,
+      gearNumber: audioGearNumber,
       sportMode: touch.sportMode,
       surface: groundSurface,
       brake: brakeInput || handbrakeInput,
@@ -4100,6 +4119,8 @@ export async function createOpenWorldActors(options: {
           speedKmh: 0,
           slip: 0,
           garageSoftMode: false,
+          inGear: false,
+          gearNumber: 0,
           dt: Math.min(Math.max(dt, 0.004), 0.05),
         });
         return;
@@ -4130,6 +4151,7 @@ export async function createOpenWorldActors(options: {
           slip: 0,
           garageSoftMode: false,
           inGear: false,
+          gearNumber: 0,
           outsideView: true,
           ambienceVol: settings.other.ambienceVolume / 100,
           dt: Math.min(Math.max(dt, 0.004), 0.05),

@@ -464,34 +464,27 @@ test('Old cars are removed and upgraded Dodge Challenger SRT Hellcat (2015) is t
   assert.equal(hellcat.torqueNm, 889);
   assert.equal(hellcat.drivetrain, 'RWD');
   assert.equal(hellcat.physics.engineProfile, 'dodge_hellcat_v8');
-  assert.equal(hellcat.physics.redlineRpm, 6200);
-  assert.equal(hellcat.physics.idleRpm, 720);
+  assert.equal(hellcat.physics.redlineRpm, 6600);
+  assert.equal(hellcat.physics.idleRpm, 800);
   assert.ok(hellcat.builtInBodyKits && hellcat.builtInBodyKits.slots.length === 10);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_hellcat_2015.glb')));
   assert.equal(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_hellcat.glb')), false);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/thumb_hellcat.jpg')));
-  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/start.wav')));
-  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/idle.wav')));
-  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav')));
-  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/on_1500.wav')));
-  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/on_6600.wav')));
-  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/pop.wav')));
+  assert.equal(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat')), false);
+  assert.ok(fs.existsSync(path.resolve('public/assets/aistudio/engine-sound_1320f181.js')));
+  assert.ok(fs.existsSync(path.resolve('public/assets/aistudio/sounds-data_0921f761.js')));
   assert.ok(
-    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.supercharger?.includes('?v='),
-    'supercharger.wav must include cache-buster query string',
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.start.startsWith('/assets/aistudio/sounds-data_0921f761.js'),
+    'Hellcat start stem must point to sounds-data_0921f761.js',
   );
   assert.ok(
-    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.start.includes('?v='),
-    'start.wav must include cache-buster query string',
-  );
-  assert.ok(
-    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.idle.includes('?v='),
-    'idle.wav must include cache-buster query string',
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.idle.startsWith('/assets/aistudio/sounds-data_0921f761.js'),
+    'Hellcat idle stem must point to sounds-data_0921f761.js',
   );
   assert.equal(
     ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.start.includes('/bmw_m2_cs/'),
     false,
-    'Hellcat start.wav must NOT use BMW audio',
+    'Hellcat start must NOT use BMW audio',
   );
   const { computeSuperchargerAggression: calcScAgg, resolveEngineProfileForVehicle: resolveProf } =
     await import('./garageVehicles');
