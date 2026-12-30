@@ -19,11 +19,11 @@ test('Dodge Hellcat 2015 built-in catalog exposes all 10 body swap slots and 31 
   assert.equal(DODGE_HELLCAT_BODY_KIT_CATALOG.slots.length, 10);
   const slotIds = DODGE_HELLCAT_BODY_KIT_CATALOG.slots.map((s) => s.id);
   assert.deepEqual(slotIds, [
+    'hood',
     'front_bumper',
     'rear_bumper',
-    'exhaust',
-    'hood',
     'spoiler',
+    'exhaust',
     'fenders',
     'fender_vents',
     'side_skirts',

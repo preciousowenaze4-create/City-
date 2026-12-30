@@ -257,7 +257,8 @@ test('per-vehicle customization and paint are strictly isolated between Dodge He
 test('upgraded Dodge Challenger Hellcat 2015 GLB is present, old cars deleted, and VEHICLE_WORLD_SCALE is big like CPM', async () => {
   const { VEHICLE_WORLD_SCALE } = await import('./playerVehicleManager');
   assert.ok(VEHICLE_WORLD_SCALE >= 1.75, `VEHICLE_WORLD_SCALE must be big like CPM, got ${VEHICLE_WORLD_SCALE}`);
-  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_hellcat.glb')));
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_hellcat_2015.glb')));
+  assert.equal(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_hellcat.glb')), false);
   assert.equal(fs.existsSync(path.resolve('public/models/vehicles/bmw_m2_cs.glb')), false);
   assert.equal(fs.existsSync(path.resolve('public/models/vehicles/honda_civic_type_r.glb')), false);
   assert.equal(fs.existsSync(path.resolve('public/models/vehicles/librecorsa_lc26.glb')), false);
@@ -466,7 +467,8 @@ test('Old cars are removed and upgraded Dodge Challenger SRT Hellcat (2015) is t
   assert.equal(hellcat.physics.redlineRpm, 6200);
   assert.equal(hellcat.physics.idleRpm, 720);
   assert.ok(hellcat.builtInBodyKits && hellcat.builtInBodyKits.slots.length === 10);
-  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_hellcat.glb')));
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_hellcat_2015.glb')));
+  assert.equal(fs.existsSync(path.resolve('public/models/vehicles/dodge_challenger_srt_hellcat.glb')), false);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/thumb_hellcat.jpg')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/start.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/idle.wav')));
@@ -546,7 +548,7 @@ test('capabilities auto-detect real features and never trigger fake siren or EV 
     {
       brand: 'Dodge',
       name: 'Challenger SRT Hellcat (2015)',
-      modelUrl: '/models/vehicles/dodge_challenger_srt_hellcat.glb',
+      modelUrl: '/models/vehicles/dodge_challenger_hellcat_2015.glb',
       isElectric: false,
       drivetrain: 'RWD',
     },

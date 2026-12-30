@@ -233,13 +233,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   const upgradeRef = useRef(upgrade);
   upgradeRef.current = upgrade;
 
-  const bodyKitCatalog = useMemo<BuiltInBodyKitCatalog | null>(
-    () => car.builtInBodyKits ?? engineRef.current?.getActiveBodyKitCatalog() ?? null,
-    [car.builtInBodyKits, car.id, engineRef],
-  );
-  const availableTrayModes = bodyKitCatalog ? BODY_TRAY_MODES : BASE_TRAY_MODES;
-  const availablePaintTargets = bodyKitCatalog ? BODY_PAINT_TARGETS : BASE_PAINT_TARGETS;
+  const [liveBodyKitCatalog, setLiveBodyKitCatalog] = useState<BuiltInBodyKitCatalog | null>(null);
   const [bodyKitThumbs, setBodyKitThumbs] = useState<Record<string, string>>({});
+  const [bodyKitThumbsReady, setBodyKitThumbsReady] = useState(false);
   const [pendingBodyKit, setPendingBodyKit] = useState<{
     slotId: string;
     prevOptionId: string;
@@ -252,6 +248,14 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     label: string;
   } | null>(null);
 
+  // Always prefer the real catalog discovered from the currently loaded GLB
+  const bodyKitCatalog = useMemo<BuiltInBodyKitCatalog | null>(
+    () => liveBodyKitCatalog ?? engineRef.current?.getActiveBodyKitCatalog() ?? car.builtInBodyKits ?? null,
+    [liveBodyKitCatalog, car.builtInBodyKits, car.id, engineRef],
+  );
+  const availableTrayModes = bodyKitCatalog ? BODY_TRAY_MODES : BASE_TRAY_MODES;
+  const availablePaintTargets = bodyKitCatalog ? BODY_PAINT_TARGETS : BASE_PAINT_TARGETS;
+
   // Reset BODY tab cleanly if user switches to a car without built-in body swaps
   useEffect(() => {
     if (trayMode === 'BODY' && !bodyKitCatalog) {
@@ -262,32 +266,46 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     }
   }, [bodyKitCatalog, paintTarget, trayMode]);
 
-  // Pull real 3D WebGL thumbnails rendered straight from this car's loaded GLB parts
+  // Reset cached live catalog & real 3D thumbnails when switching cars
   useEffect(() => {
+    setLiveBodyKitCatalog(null);
     setBodyKitThumbs({});
+    setBodyKitThumbsReady(false);
+    setPendingBodyKit(null);
   }, [car.id]);
 
+  // Pull real 3D WebGL thumbnails rendered straight from this car's loaded GLB parts
   useEffect(() => {
-    if (trayMode !== 'BODY' || !bodyKitCatalog) return;
     let cancelled = false;
     let timerId = 0;
-    const tryLoadThumbs = (attemptsLeft: number) => {
+    const syncCatalogAndThumbs = (attemptsLeft: number) => {
       if (cancelled) return;
-      const thumbs = engineRef.current?.getShowroomBodyKitPartThumbnails() ?? {};
-      if (Object.keys(thumbs).length > 0) {
-        setBodyKitThumbs(thumbs);
+      const activeCat = engineRef.current?.getActiveBodyKitCatalog() ?? null;
+      if (activeCat) {
+        setLiveBodyKitCatalog(activeCat);
+      }
+      if (trayMode === 'BODY') {
+        const thumbs = engineRef.current?.getShowroomBodyKitPartThumbnails() ?? {};
+        if (Object.keys(thumbs).length > 0) {
+          setBodyKitThumbs(thumbs);
+          setBodyKitThumbsReady(true);
+          return;
+        }
+      } else if (activeCat) {
         return;
       }
       if (attemptsLeft > 0) {
-        timerId = window.setTimeout(() => tryLoadThumbs(attemptsLeft - 1), 220);
+        timerId = window.setTimeout(() => syncCatalogAndThumbs(attemptsLeft - 1), 220);
+      } else if (trayMode === 'BODY') {
+        setBodyKitThumbsReady(true);
       }
     };
-    tryLoadThumbs(12);
+    syncCatalogAndThumbs(16);
     return () => {
       cancelled = true;
       if (timerId) window.clearTimeout(timerId);
     };
-  }, [trayMode, bodyKitCatalog, car.id, engineRef]);
+  }, [trayMode, car.id, engineRef]);
 
   // Auto-switch paint target cleanly when entering WHEELS / BODY / EDIT mode (matching CPM)
   useEffect(() => {
@@ -1535,7 +1553,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       {((trayMode === 'BODY' && pendingBodyKit) || (trayMode === 'WHEELS' && pendingWheel)) && (
         <div
           data-testid="workshop-confirm-stack"
-          className="pointer-events-auto fixed left-[14%] sm:left-[20%] top-1/2 -translate-y-1/2 z-40 flex flex-col gap-1 rounded-[4px] bg-slate-950/60 p-1 shadow-[0_6px_22px_rgba(0,0,0,0.55)] backdrop-blur-[2px]"
+          className="pointer-events-auto fixed left-2 sm:left-3 top-[46%] -translate-y-1/2 z-40 flex flex-col gap-1 rounded-[4px] bg-slate-950/55 p-1 shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
         >
           <button
             type="button"
@@ -1546,9 +1564,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               if (trayMode === 'BODY') handleCancelPendingBodyKit();
               else handleCancelPendingWheel();
             }}
-            className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-[3px] bg-white text-black shadow hover:bg-slate-100 active:scale-95 transition-transform cursor-pointer"
+            className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-[3px] bg-white text-black shadow hover:bg-slate-100 active:scale-95 transition-transform cursor-pointer"
           >
-            <X className="h-7 w-7 stroke-[3.8]" />
+            <X className="h-5 w-5 stroke-[3.5]" />
           </button>
           <button
             type="button"
@@ -1559,9 +1577,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               if (trayMode === 'BODY') handleConfirmPendingBodyKit();
               else handleConfirmPendingWheel();
             }}
-            className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-[3px] bg-[#1471a1] text-white shadow hover:bg-[#1982b8] active:scale-95 transition-transform cursor-pointer"
+            className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-[3px] bg-[#1471a1] text-white shadow hover:bg-[#1982b8] active:scale-95 transition-transform cursor-pointer"
           >
-            <Check className="h-7 w-7 stroke-[3.8]" />
+            <Check className="h-5 w-5 stroke-[3.5]" />
           </button>
         </div>
       )}
@@ -1678,7 +1696,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       )}
 
       {notice && !pendingPlaceShape && (
-        <div className="pointer-events-none fixed top-10 [@media(min-height:600px)]:top-12 left-1/2 -translate-x-1/2 z-30 rounded-[2px] border border-white/35 bg-slate-950/85 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider text-white shadow">
+        <div className="pointer-events-none fixed top-2 left-1/2 -translate-x-1/2 z-30 rounded-[3px] border border-white/25 bg-slate-950/75 px-2.5 py-0.5 font-display text-[9px] font-bold uppercase tracking-wider text-white/95 shadow">
           {notice}
         </div>
       )}
@@ -2246,61 +2264,78 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           </div>
         )}
 
-        {/* Real Built-in GLB Body Swaps Strip (only real upgrade parts — cancel/remove via floating X / ✓ buttons) */}
+        {/* Real Built-in GLB Body Swaps Strip — grouped cleanly step by step with zero blank black boxes */}
         {!barCollapsed && trayMode === 'BODY' && bodyKitCatalog && (
           <div
             data-testid="workshop-bodykit-strip"
-            className="pointer-events-auto flex items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5"
+            className="pointer-events-auto flex items-end gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
           >
-            {bodyKitCatalog.slots.flatMap((slot) => {
+            {bodyKitCatalog.slots.map((slot) => {
               const currentOptId =
                 pendingBodyKit && pendingBodyKit.slotId === slot.id
                   ? pendingBodyKit.nextOptionId
                   : upgrade.bodyKitSlots?.[slot.id] || slot.defaultOptionId;
-              return slot.options
-                .filter((opt) => opt.id !== 'stock' && opt.showNodes.length > 0)
-                .map((opt) => {
-                  const active = currentOptId === opt.id;
-                  const thumbKey = `${slot.id}:${opt.id}`;
-                  const thumbSrc = bodyKitThumbs[thumbKey];
-                  return (
-                    <button
-                      key={thumbKey}
-                      type="button"
-                      onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
-                      aria-label={`${slot.label}: ${opt.label}`}
-                      aria-pressed={active}
-                      title={`${slot.label} — ${opt.label}`}
-                      className={`group flex h-[60px] w-[68px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-950/90 p-0.5 text-white transition-all cursor-pointer ${
-                        active
-                          ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.75)]'
-                          : 'border-white/55 hover:border-white'
-                      }`}
-                    >
-                      <div className="flex flex-1 w-full items-center justify-center overflow-hidden">
-                        {thumbSrc ? (
-                          <img
-                            src={thumbSrc}
-                            alt={`${slot.label} ${opt.label}`}
-                            className="h-10 w-full object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-transform group-active:scale-95"
-                            draggable={false}
-                          />
-                        ) : (
-                          <span className="font-display text-[7px] font-bold uppercase text-white/80">
+              const realOptions = slot.options.filter((opt) => {
+                if (opt.id === 'stock' || opt.showNodes.length === 0) return false;
+                if (bodyKitThumbsReady) {
+                  return Boolean(bodyKitThumbs[`${slot.id}:${opt.id}`]);
+                }
+                return true;
+              });
+              if (realOptions.length === 0) return null;
+              return (
+                <div
+                  key={slot.id}
+                  data-testid={`bodykit-group-${slot.id}`}
+                  className="flex shrink-0 flex-col gap-[2px] border-l border-white/25 pl-1.5 first:border-l-0 first:pl-0"
+                >
+                  <span className="px-0.5 font-display text-[7px] font-extrabold uppercase tracking-widest text-white/75 leading-none [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
+                    {slot.shortLabel} ({realOptions.length})
+                  </span>
+                  <div className="flex items-stretch gap-1">
+                    {realOptions.map((opt) => {
+                      const active = currentOptId === opt.id;
+                      const thumbKey = `${slot.id}:${opt.id}`;
+                      const thumbSrc = bodyKitThumbs[thumbKey];
+                      return (
+                        <button
+                          key={thumbKey}
+                          type="button"
+                          onClick={() => handleSelectBodyKitOption(slot.id, opt.id, opt.label)}
+                          aria-label={`${slot.label}: ${opt.label}`}
+                          aria-pressed={active}
+                          title={`${slot.label} — ${opt.label}`}
+                          className={`group flex h-[58px] w-[66px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border-2 bg-slate-900/80 p-0.5 text-white transition-all cursor-pointer ${
+                            active
+                              ? 'border-[#22c55e] shadow-[0_0_0_1px_rgba(34,197,94,0.75)]'
+                              : 'border-white/50 hover:border-white'
+                          }`}
+                        >
+                          <div className="flex flex-1 w-full items-center justify-center overflow-hidden">
+                            {thumbSrc ? (
+                              <img
+                                src={thumbSrc}
+                                alt={`${slot.label} ${opt.label}`}
+                                className="h-10 w-full object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-transform group-active:scale-95"
+                                draggable={false}
+                              />
+                            ) : (
+                              <div className="h-3 w-3 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                            )}
+                          </div>
+                          <span
+                            className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
+                              active ? 'bg-[#22c55e] text-slate-950' : 'bg-white/10 text-white/90'
+                            }`}
+                          >
                             {opt.shortLabel}
                           </span>
-                        )}
-                      </div>
-                      <span
-                        className={`w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider leading-tight py-[1px] ${
-                          active ? 'bg-[#22c55e] text-slate-950' : 'bg-white/10 text-white/90'
-                        }`}
-                      >
-                        {opt.shortLabel}
-                      </span>
-                    </button>
-                  );
-                });
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
             })}
           </div>
         )}

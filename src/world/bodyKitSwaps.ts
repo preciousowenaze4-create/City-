@@ -52,6 +52,34 @@ interface KnownSlotSpec {
 
 const KNOWN_SLOT_SPECS: readonly KnownSlotSpec[] = [
   {
+    slotId: 'hood',
+    label: 'Bonnet / Hood',
+    shortLabel: 'HOOD',
+    slotNodePattern: /^Slot_Hood$/i,
+    stockHidePatterns: [/^Stock_hood$/i],
+    upgrades: [
+      {
+        optionId: 'power_bulge',
+        label: 'Power Bulge Hood',
+        shortLabel: 'BULGE',
+        nodePattern: /^Upgrade_Hood_PowerBulge$/i,
+        animationPattern: /^Preview_Hood_PowerBulge$/i,
+      },
+      {
+        optionId: 'vented',
+        label: 'Vented Hood',
+        shortLabel: 'VENTED',
+        nodePattern: /^Upgrade_Hood_Vented$/i,
+      },
+      {
+        optionId: 'demon_air_grabber',
+        label: 'Demon Air Grabber',
+        shortLabel: 'AIR GRAB',
+        nodePattern: /^Upgrade_Hood_DemonAirGrabber$/i,
+      },
+    ],
+  },
+  {
     slotId: 'front_bumper',
     label: 'Front Bumper',
     shortLabel: 'F.BUMPER',
@@ -120,67 +148,6 @@ const KNOWN_SLOT_SPECS: readonly KnownSlotSpec[] = [
     ],
   },
   {
-    slotId: 'exhaust',
-    label: 'Exhaust Tips',
-    shortLabel: 'EXHAUST',
-    slotNodePattern: /^Slot_Exhaust$/i,
-    stockHidePatterns: [/^Stock_exhaust$/i],
-    upgrades: [
-      {
-        optionId: 'big_bore',
-        label: 'Big Bore Exhaust',
-        shortLabel: 'BIG BORE',
-        nodePattern: /^Upgrade_Exhaust_BigBore$/i,
-      },
-      {
-        optionId: 'dual_oval',
-        label: 'Dual Oval Exhaust',
-        shortLabel: 'DUAL OVAL',
-        nodePattern: /^Upgrade_Exhaust_DualOval$/i,
-      },
-      {
-        optionId: 'quad_round',
-        label: 'Quad Round Exhaust',
-        shortLabel: 'QUAD TIP',
-        nodePattern: /^Upgrade_Exhaust_QuadRound$/i,
-      },
-      {
-        optionId: 'demon_six_tip',
-        label: 'Demon 6-Tip Exhaust',
-        shortLabel: 'DEMON 6X',
-        nodePattern: /^Upgrade_Exhaust_Demon_SixTip$/i,
-      },
-    ],
-  },
-  {
-    slotId: 'hood',
-    label: 'Hood',
-    shortLabel: 'HOOD',
-    slotNodePattern: /^Slot_Hood$/i,
-    stockHidePatterns: [/^Stock_hood$/i],
-    upgrades: [
-      {
-        optionId: 'power_bulge',
-        label: 'Power Bulge Hood',
-        shortLabel: 'BULGE',
-        nodePattern: /^Upgrade_Hood_PowerBulge$/i,
-        animationPattern: /^Preview_Hood_PowerBulge$/i,
-      },
-      {
-        optionId: 'vented',
-        label: 'Vented Hood',
-        shortLabel: 'VENTED',
-        nodePattern: /^Upgrade_Hood_Vented$/i,
-      },
-      {
-        optionId: 'demon_air_grabber',
-        label: 'Demon Air Grabber',
-        shortLabel: 'AIR GRAB',
-        nodePattern: /^Upgrade_Hood_DemonAirGrabber$/i,
-      },
-    ],
-  },
-  {
     slotId: 'spoiler',
     label: 'Rear Spoiler',
     shortLabel: 'SPOILER',
@@ -218,6 +185,39 @@ const KNOWN_SLOT_SPECS: readonly KnownSlotSpec[] = [
         label: 'GT3 Big Wing',
         shortLabel: 'GT3 WING',
         nodePattern: /^Upgrade_Spoiler_GT3_BigWing$/i,
+      },
+    ],
+  },
+  {
+    slotId: 'exhaust',
+    label: 'Exhaust Tips',
+    shortLabel: 'EXHAUST',
+    slotNodePattern: /^Slot_Exhaust$/i,
+    stockHidePatterns: [/^Stock_exhaust$/i],
+    upgrades: [
+      {
+        optionId: 'big_bore',
+        label: 'Big Bore Exhaust',
+        shortLabel: 'BIG BORE',
+        nodePattern: /^Upgrade_Exhaust_BigBore$/i,
+      },
+      {
+        optionId: 'dual_oval',
+        label: 'Dual Oval Exhaust',
+        shortLabel: 'DUAL OVAL',
+        nodePattern: /^Upgrade_Exhaust_DualOval$/i,
+      },
+      {
+        optionId: 'quad_round',
+        label: 'Quad Round Exhaust',
+        shortLabel: 'QUAD TIP',
+        nodePattern: /^Upgrade_Exhaust_QuadRound$/i,
+      },
+      {
+        optionId: 'demon_six_tip',
+        label: 'Demon 6-Tip Exhaust',
+        shortLabel: 'DEMON 6X',
+        nodePattern: /^Upgrade_Exhaust_Demon_SixTip$/i,
       },
     ],
   },
@@ -417,7 +417,13 @@ export function discoverBuiltInBodyKitsFromNodeNames(
 
   // Fallback generic discovery for future uploaded GLBs using custom Upgrade_* node names
   for (const nodeName of uniqueNodes) {
-    if (!/^Upgrade_/i.test(nodeName) || matchedUpgradeNodes.has(nodeName)) continue;
+    if (
+      !/^Upgrade_/i.test(nodeName) ||
+      matchedUpgradeNodes.has(nodeName) ||
+      /^Upgrade_Exhaust_TinyTwin$/i.test(nodeName)
+    ) {
+      continue;
+    }
     const pretty = prettifyNodeLabel(nodeName);
     const id = nodeName.replace(/^Upgrade_/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '_');
     const animName = uniqueAnims.find((a) => a.toLowerCase().includes(id));
@@ -526,8 +532,8 @@ export function matchesBodyKitPreset(
 }
 
 /**
- * Static catalog matching ALL 10 real built-in body swap slots & 28 upgrade parts inside
- * `/models/vehicles/dodge_challenger_srt_hellcat.glb` (`Dodge_Challenger_Hellcat_2015.glb`).
+ * Static catalog matching ALL 10 real built-in body swap slots & 31 upgrade parts inside
+ * `/models/vehicles/dodge_challenger_hellcat_2015.glb` (`Dodge_Challenger_Hellcat_2015.glb`).
  */
 export const DODGE_HELLCAT_BODY_KIT_CATALOG: BuiltInBodyKitCatalog =
   discoverBuiltInBodyKitsFromNodeNames(

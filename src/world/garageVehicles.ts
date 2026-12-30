@@ -1794,7 +1794,7 @@ export const LIBRECORSA_LC26_MODEL_URL = LIBRECORSA_LC26_LOCAL_URL;
 
 export const DODGE_HELLCAT_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/Dodge_Challenger_Hellcat_2015.glb';
-export const DODGE_HELLCAT_LOCAL_URL = '/models/vehicles/dodge_challenger_srt_hellcat.glb';
+export const DODGE_HELLCAT_LOCAL_URL = '/models/vehicles/dodge_challenger_hellcat_2015.glb';
 export const DODGE_HELLCAT_MODEL_URL = DODGE_HELLCAT_LOCAL_URL;
 
 /**
@@ -1887,7 +1887,7 @@ export interface PersistedGarageCarsState {
   upgradeOverrides: Record<string, Partial<VehicleUpgradeConfig>>;
 }
 
-const STORAGE_KEY = 'city_online_garage_vehicles_v4';
+const STORAGE_KEY = 'city_online_garage_vehicles_v5';
 
 let state: PersistedGarageCarsState = {
   ownedIds: [STARTER_VEHICLE_ID],
@@ -2021,6 +2021,7 @@ function hydrateState(): void {
   try {
     window.localStorage.removeItem('city_online_garage_vehicles_v2');
     window.localStorage.removeItem('city_online_garage_vehicles_v3');
+    window.localStorage.removeItem('city_online_garage_vehicles_v4');
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;

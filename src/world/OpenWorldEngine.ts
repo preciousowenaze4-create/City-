@@ -2181,12 +2181,12 @@ export class OpenWorldEngine {
 
     const partScene = new THREE.Scene();
     partScene.environment = this.scene.environment;
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x8ea0b5, 1.85);
-    const key = new THREE.DirectionalLight(0xffffff, 2.35);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x9fb0c6, 2.15);
+    const key = new THREE.DirectionalLight(0xffffff, 2.65);
     key.position.set(4, 5, 6);
-    const fill = new THREE.DirectionalLight(0xdcebff, 1.35);
+    const fill = new THREE.DirectionalLight(0xdcebff, 1.65);
     fill.position.set(-5, 3, -4);
-    const rim = new THREE.DirectionalLight(0xffffff, 1.1);
+    const rim = new THREE.DirectionalLight(0xffffff, 1.35);
     rim.position.set(0, 4, -6);
     partScene.add(hemi, key, fill, rim);
 
@@ -2244,10 +2244,18 @@ export class OpenWorldEngine {
             if (!objs) continue;
             for (const src of objs) {
               const clone = src.clone(true);
+              const stripRemovals: THREE.Object3D[] = [];
               clone.visible = true;
               clone.traverse((sub) => {
+                if (sub.name && /^(Fire_puff|Fire_GroundGlow|FirePoint_|Flame_)/i.test(sub.name)) {
+                  stripRemovals.push(sub);
+                  return;
+                }
                 sub.visible = true;
               });
+              for (const rem of stripRemovals) {
+                rem.parent?.remove(rem);
+              }
               // Compose transform relative to showroomGroup with src's own scale restored to (1,1,1)
               // so Upgrade_* parts hidden at scale 0.0001 render at full true 3D size and angle.
               if (src.parent) {
@@ -2281,10 +2289,10 @@ export class OpenWorldEngine {
           partHolder.updateMatrixWorld(true);
 
           const maxDim = Math.max(size.x, size.y, size.z, 0.2);
-          const dist = maxDim * 1.48;
+          const dist = maxDim * 1.32;
           const sid = slot.id;
-          if (sid === 'rear_bumper' || sid === 'spoiler') {
-            cam.position.set(dist * 0.56, dist * 0.42, -frontSignZ * dist * 0.92);
+          if (sid === 'rear_bumper' || sid === 'spoiler' || sid === 'exhaust') {
+            cam.position.set(dist * 0.56, dist * 0.38, -frontSignZ * dist * 0.92);
           } else if (sid === 'fenders' || sid === 'side_skirts') {
             cam.position.set(dist * 0.96, dist * 0.34, frontSignZ * dist * 0.45);
           } else if (sid === 'roof') {

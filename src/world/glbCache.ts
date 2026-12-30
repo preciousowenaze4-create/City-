@@ -1,6 +1,6 @@
 const DB_NAME = 'city-online-glb-cache';
 const STORE_NAME = 'files';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let persistRequested = false;
@@ -26,6 +26,9 @@ function openCacheDb(): Promise<IDBDatabase | null> {
           const db = req.result;
           if (!db.objectStoreNames.contains(STORE_NAME)) {
             db.createObjectStore(STORE_NAME);
+          } else {
+            // Purge stale cached GLB binaries when DB_VERSION bumps
+            req.transaction?.objectStore(STORE_NAME).clear();
           }
         };
         req.onsuccess = () => resolve(req.result);

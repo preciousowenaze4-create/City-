@@ -227,7 +227,7 @@ export default defineConfig(({ mode }) => {
                 ),
               handler: 'CacheFirst',
               options: {
-                cacheName: 'garage-static-assets',
+                cacheName: 'garage-static-assets-v2',
                 expiration: {
                   maxEntries: 600,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
