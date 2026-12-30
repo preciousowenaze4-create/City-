@@ -4119,6 +4119,7 @@ export class OpenWorldEngine {
         modelUrl,
         trackWidth,
         isElectricShowroom,
+        gltf.animations,
       );
       this.showroomExhaustTipCount = exhaustRig.exhaustTips.length;
       const tuningCtrl = createVehicleTuningController({
@@ -4981,6 +4982,7 @@ export class OpenWorldEngine {
         root.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh || !mesh.geometry) return;
+          if (/^(Fire_puff|Fire_GroundGlow|FirePoint_|Flame_)/i.test(mesh.name || '')) return;
           let cur: THREE.Object3D | null = mesh;
           while (cur) {
             if (!cur.visible) return;

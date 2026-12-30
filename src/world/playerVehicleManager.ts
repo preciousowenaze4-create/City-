@@ -791,7 +791,7 @@ export function sanitizeVehicleMaterial(
 function isExteriorShadowMesh(mesh: THREE.Mesh): boolean {
   const name = (mesh.name || '').toLowerCase();
   if (
-    /int_|interior|steering|seat|cockpit|pedal|glass|window|light_glass|emiss_g|badge|trigger_/.test(
+    /int_|interior|steering|seat|cockpit|pedal|glass|window|light_glass|emiss_g|badge|trigger_|fire_|flame_/.test(
       name,
     )
   ) {
@@ -812,13 +812,10 @@ export function cloneVehicleSceneWithUniqueMaterials(
 ): THREE.Group {
   const cloned = SkeletonUtils.clone(src) as THREE.Group;
   cloned.visible = true;
-  // Strip duplicate _L1 LOD hierarchies and dormant GLB flame/fire helper nodes so cars stay clean and fast
+  // Strip duplicate _L1 LOD hierarchies while preserving built-in GLB exhaust FirePoint_*/Flame_*/Fire_GroundGlow nodes
   const lodRemovals: THREE.Object3D[] = [];
   cloned.traverse((node) => {
-    if (
-      node.name &&
-      (/_L1$/i.test(node.name) || /^(Fire_puff|Fire_GroundGlow|FirePoint_|Flame_)/i.test(node.name))
-    ) {
+    if (node.name && /_L1$/i.test(node.name)) {
       lodRemovals.push(node);
     } else if (node.name && /^Wheel(Front|Rear)(L|R)$/i.test(node.name)) {
       // Clear baked showcase steer/roll pose so runtime driving & showroom steering start aligned
@@ -836,6 +833,12 @@ export function cloneVehicleSceneWithUniqueMaterials(
     if (node.name && /^trigger_/i.test(node.name)) {
       node.visible = false;
     }
+    const isBuiltInFireNode = Boolean(
+      node.name && /^(Fire_puff|Fire_GroundGlow|Flame_)/i.test(node.name),
+    );
+    if (isBuiltInFireNode) {
+      node.visible = false;
+    }
     const skinned = node as THREE.SkinnedMesh;
     if (skinned.isSkinnedMesh && skinned.skeleton && !updatedSkeletons.has(skinned.skeleton)) {
       updatedSkeletons.add(skinned.skeleton);
@@ -843,6 +846,12 @@ export function cloneVehicleSceneWithUniqueMaterials(
     }
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
+    if (isBuiltInFireNode) {
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.visible = false;
+      return;
+    }
     const isExtCaster = !isSoftwareGl && !isMobile && isExteriorShadowMesh(mesh);
     mesh.castShadow = isExtCaster;
     mesh.receiveShadow = isExtCaster;
@@ -1645,6 +1654,8 @@ export function rigVehicleWheelsAndParts(
       { pat: /^(door_rr|rr_door|door_rear_right|rear_right_door)$/i, openAngle: 0.92, sideHint: 1 },
     ];
     const seenDoorObjs = new Set<THREE.Object3D>();
+    const rootInvMat = root.matrixWorld.clone().invert();
+    const doorRootPos = new THREE.Vector3();
     for (const dd of doorDefs) {
       const doorObj = findNodeMatching(model, dd.pat);
       if (!doorObj || seenDoorObjs.has(doorObj)) continue;
@@ -1653,13 +1664,17 @@ export function rigVehicleWheelsAndParts(
       const dO = new THREE.Vector3(0, 0, 0).applyMatrix4(dInv);
       const dU = new THREE.Vector3(0, 1, 0).applyMatrix4(dInv);
       const localAxis = dU.sub(dO).normalize();
+      // Compute actual physical door side in root local space so +Z-forward GLBs rotated PI never swap L/R doors
+      doorObj.getWorldPosition(doorRootPos).applyMatrix4(rootInvMat);
+      const physicalSideHint: -1 | 1 =
+        Math.abs(doorRootPos.x) > 0.15 ? (doorRootPos.x < 0 ? -1 : 1) : dd.sideHint;
       const isFront = !/rear|rl|rr/i.test(dd.pat.source);
       extraDoors.push({
         bone: doorObj,
         baseQuat: doorObj.quaternion.clone(),
         localAxis: localAxis.lengthSq() > 0.01 ? localAxis : new THREE.Vector3(0, 1, 0),
         angleRad: dd.openAngle,
-        sideHint: dd.sideHint,
+        sideHint: physicalSideHint,
         isFront,
       });
     }
@@ -1904,7 +1919,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       // or window materials to be hijacked into headlight/taillight/signal emissive arrays.
       // (Fixes Hellcat Upgrade_Headlight_Brows sharing Paint_Material1 and turning the whole car white!)
       const isDefinitelyNonLightMat =
-        /paint|bodycolor|exterior|carpaint|carbon|steel|exhaust|metal|chrome|caliper|calliper|wheel|tire|tyre|rubber|interior|leather|alcantara|carpet|fabric|seat|dash|grille|badge|plate|window|tilling|base_material/i.test(
+        /paint|bodycolor|exterior|carpaint|carbon|steel|exhaust|metal|chrome|caliper|calliper|wheel|tire|tyre|rubber|interior|leather|alcantara|carpet|fabric|seat|dash|grille|badge|plate|window|tilling|base_material|fire_|flame_/i.test(
           matName,
         );
       if (isDefinitelyNonLightMat) continue;
@@ -2165,20 +2180,20 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       rootInvUniform.value.copy(root.matrixWorld).invert();
 
       const headlightsOn = lowBeam || highBeam;
-      const frontMult = highBeam ? 6.8 : lowBeam ? 4.4 : engineRunning ? 1.5 : 0;
+      const frontMult = highBeam ? 6.8 : lowBeam ? 4.4 : 0;
       frontLightUniform.value.setHex(frontMult > 0 ? 0xfff8eb : 0x000000).multiplyScalar(frontMult);
       polestarHeadUniform.value
         .setHex(frontMult > 0 ? 0xf8fbff : 0x000000)
-        .multiplyScalar(highBeam ? 6.2 : lowBeam ? 4.2 : engineRunning ? 1.8 : 0);
+        .multiplyScalar(highBeam ? 6.2 : lowBeam ? 4.2 : 0);
 
-      const rearMult = braking ? 5.2 : reversing ? 3.4 : headlightsOn ? 2.4 : engineRunning ? 1.15 : 0;
+      const rearMult = braking ? 5.2 : reversing ? 3.4 : headlightsOn ? 2.4 : 0;
       const rearHex = reversing && !braking ? 0xf8fafc : 0xff1a1a;
       rearLightUniform.value.setHex(rearMult > 0 ? rearHex : 0x000000).multiplyScalar(rearMult);
 
-      const psRearOn = braking || headlightsOn || engineRunning;
+      const psRearOn = braking || headlightsOn;
       polestarRearUniform.value
         .setHex(psRearOn ? 0xff1616 : 0x1a0000)
-        .multiplyScalar(braking ? 5.8 : headlightsOn ? 2.8 : engineRunning ? 1.35 : 0.15);
+        .multiplyScalar(braking ? 5.8 : headlightsOn ? 2.8 : 0.15);
 
       leftTurnUniform.value = leftSignalBlink ? 1 : 0;
       rightTurnUniform.value = rightSignalBlink ? 1 : 0;
@@ -2201,37 +2216,37 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       }
       for (const mat of trunkRearMats) {
         mat.emissive.setHex(
-          reversing ? 0xf8fafc : braking ? 0xff1212 : headlightsOn || engineRunning ? 0xff1e1e : 0x000000,
+          reversing ? 0xf8fafc : braking ? 0xff1212 : headlightsOn ? 0xff1e1e : 0x000000,
         );
-        mat.emissiveIntensity = reversing ? 3.8 : braking ? 4.8 : headlightsOn ? 2.0 : engineRunning ? 0.9 : 0;
+        mat.emissiveIntensity = reversing ? 3.8 : braking ? 4.8 : headlightsOn ? 2.0 : 0;
       }
       for (const mat of tailGlassMats) {
-        mat.emissive.setHex(headlightsOn || braking || engineRunning ? 0xdc2626 : 0x000000);
-        mat.emissiveIntensity = braking ? 4.2 : headlightsOn ? 2.1 : engineRunning ? 0.95 : 0;
+        mat.emissive.setHex(headlightsOn || braking ? 0xdc2626 : 0x000000);
+        mat.emissiveIntensity = braking ? 4.2 : headlightsOn ? 2.1 : 0;
       }
       for (const mat of brakeLightMats) {
-        mat.emissive.setHex(braking || headlightsOn || engineRunning ? 0xff1a1a : 0x1a0000);
-        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : engineRunning ? 1.1 : 0.15;
+        mat.emissive.setHex(braking || headlightsOn ? 0xff1a1a : 0x1a0000);
+        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : 0.15;
       }
 
-      // Honda Civic Type R discrete Light_* meshes
-      const hondaHeadOn = headlightsOn || engineRunning;
+      // Honda Civic Type R discrete Light_* meshes (manual headlight switch only, never auto-on at engine start)
+      const hondaHeadOn = headlightsOn;
       for (const n of hondaHeadNodes) {
         n.visible = hondaHeadOn;
         n.scale.setScalar(hondaHeadOn ? 1 : 0.0001);
       }
       for (const mat of hondaHeadMats) {
         mat.emissive.setHex(hondaHeadOn ? 0xfff8eb : 0x000000);
-        mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 4.0 : engineRunning ? 1.6 : 0;
+        mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 4.0 : 0;
       }
-      const hondaBrakeOn = braking || headlightsOn || engineRunning;
+      const hondaBrakeOn = braking || headlightsOn;
       for (const n of hondaBrakeNodes) {
         n.visible = hondaBrakeOn;
         n.scale.setScalar(hondaBrakeOn ? 1 : 0.0001);
       }
       for (const mat of hondaBrakeMats) {
         mat.emissive.setHex(hondaBrakeOn ? 0xff1a1a : 0x000000);
-        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : engineRunning ? 1.15 : 0;
+        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : 0;
       }
       for (const n of hondaReverseNodes) {
         n.visible = reversing;
@@ -2259,18 +2274,18 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       for (const mat of polestarHeadFallbackMats) {
         if (!reverseLightMats.includes(mat)) {
           mat.emissive.setHex(frontMult > 0 ? 0xf8fbff : 0x000000);
-          mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 3.8 : engineRunning ? 1.8 : 0;
+          mat.emissiveIntensity = highBeam ? 5.8 : lowBeam ? 3.8 : 0;
         }
       }
       for (const mat of polestarRearFallbackMats) {
         mat.emissive.setHex(psRearOn ? 0xff1616 : 0x1a0000);
-        mat.emissiveIntensity = braking ? 5.8 : headlightsOn ? 2.8 : engineRunning ? 1.35 : 0.15;
+        mat.emissiveIntensity = braking ? 5.8 : headlightsOn ? 2.8 : 0.15;
       }
       for (const mat of polestarSideLightMats) {
-        const sideOn = headlightsOn || engineRunning;
-        mat.emissive.setHex(sideOn ? 0xdbeafe : 0x000000);
-        mat.emissiveIntensity = highBeam ? 2.6 : lowBeam ? 2.0 : engineRunning ? 1.2 : 0;
+        mat.emissive.setHex(headlightsOn ? 0xdbeafe : 0x000000);
+        mat.emissiveIntensity = highBeam ? 2.6 : lowBeam ? 2.0 : 0;
       }
+      void engineRunning;
     },
   };
 }
@@ -3968,9 +3983,173 @@ export function createExhaustFlameRig(
   modelUrl: string,
   trackWidth: number,
   isElectric = false,
+  animations?: readonly THREE.AnimationClip[],
 ): ExhaustFlameRig {
   const rawModelScale = Math.abs(model.scale.x) || 1;
   const normScale = rawModelScale > 10 ? rawModelScale / 100 : Math.max(0.5, rawModelScale);
+
+  // Use the vehicle's own built-in GLB animated exhaust fire (e.g. Dodge Hellcat 2015 FirePoint_*/Flame_*/Exhaust_Fire_*)
+  const fireNodes: THREE.Object3D[] = [];
+  const fireGroundGlowNodes: THREE.Object3D[] = [];
+  const firePointNodes: THREE.Object3D[] = [];
+  model.traverse((obj) => {
+    if (!obj.name) return;
+    if (/^FirePoint_/i.test(obj.name)) firePointNodes.push(obj);
+    else if (/^Fire_GroundGlow$/i.test(obj.name)) fireGroundGlowNodes.push(obj);
+    else if (/^(Flame_|Fire_puff)/i.test(obj.name)) fireNodes.push(obj);
+  });
+  const clipByName = (pat: RegExp) => animations?.find((a) => pat.test(a.name)) ?? null;
+  const fireBurstClip = clipByName(/^Exhaust_Fire_Burst$/i);
+  const firePopClip = clipByName(/^Exhaust_Fire_Pop$/i);
+  const fireLoopClip = clipByName(/^Exhaust_Fire_Loop$/i);
+  const fireIdleClip = clipByName(/^Exhaust_Fire_Idle$/i);
+  const fireOffClip = clipByName(/^Exhaust_Fire_Off$/i);
+  const hasNativeGlbFire =
+    fireNodes.length > 0 &&
+    Boolean(fireBurstClip || firePopClip || fireLoopClip || fireIdleClip || fireOffClip);
+
+  if (hasNativeGlbFire) {
+    // Measure chassis bounds excluding hidden flame helper nodes
+    const nativeBox = new THREE.Box3();
+    const _nv = new THREE.Vector3();
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      if (/^(Flame_|Fire_puff|Fire_GroundGlow)/i.test(m.name || '')) return;
+      const posAttr = m.geometry.attributes.position;
+      const isSkinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+      const step = posAttr.count > 6000 ? 4 : 1;
+      for (let i = 0; i < posAttr.count; i += step) {
+        if (isSkinned) (m as THREE.SkinnedMesh).getVertexPosition(i, _nv);
+        else _nv.fromBufferAttribute(posAttr, i);
+        _nv.applyMatrix4(m.matrixWorld);
+        chassisGroup.worldToLocal(_nv);
+        nativeBox.expandByPoint(_nv);
+      }
+    });
+    const chassisMinZ = Number.isFinite(nativeBox.min.z) ? nativeBox.min.z : -2.6 * normScale;
+    const chassisRearZ = Number.isFinite(nativeBox.max.z) ? nativeBox.max.z : 2.6 * normScale;
+    const nativeTips: ExhaustPipeTip[] = firePointNodes.slice(0, 6).map((fp) => {
+      fp.getWorldPosition(_nv);
+      chassisGroup.worldToLocal(_nv);
+      return {
+        x: _nv.x,
+        y: _nv.y,
+        zInner: _nv.z - 0.12 * normScale,
+        zRim: _nv.z,
+        radius: 0.06 * normScale,
+      };
+    });
+
+    const fireMixer = new THREE.AnimationMixer(model);
+    const makeAction = (clip: THREE.AnimationClip | null, loop: boolean) => {
+      if (!clip) return null;
+      const act = fireMixer.clipAction(clip);
+      act.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+      act.clampWhenFinished = !loop;
+      return act;
+    };
+    const actBurst = makeAction(fireBurstClip, false);
+    const actPop = makeAction(firePopClip, false);
+    const actLoop = makeAction(fireLoopClip, true);
+    const actIdle = makeAction(fireIdleClip, true);
+    const actOff = makeAction(fireOffClip, false);
+    let activeFireAction: THREE.AnimationAction | null = null;
+    let activeFireMode: 'off' | 'idle' | 'pop' | 'burst' | 'loop' = 'off';
+    let lastElapsed = -1;
+    let prevFlame = 0;
+    let oneShotTimer = 0;
+
+    const setFireNodesVisible = (visible: boolean, glowScale = 0) => {
+      for (let i = 0; i < fireNodes.length; i++) {
+        fireNodes[i].visible = visible;
+      }
+      for (let i = 0; i < fireGroundGlowNodes.length; i++) {
+        const g = fireGroundGlowNodes[i];
+        g.visible = visible && glowScale > 0.01;
+        const gs = g.visible ? Math.max(0.25, glowScale) : 0.0001;
+        g.scale.setScalar(gs);
+      }
+    };
+
+    const switchFireAction = (
+      mode: 'off' | 'idle' | 'pop' | 'burst' | 'loop',
+      next: THREE.AnimationAction | null,
+      restart = false,
+    ) => {
+      if (!next) return;
+      if (activeFireAction === next && !restart) return;
+      if (activeFireAction && activeFireAction !== next) {
+        activeFireAction.stop();
+      }
+      next.reset();
+      next.enabled = true;
+      next.setEffectiveWeight(1);
+      next.play();
+      activeFireAction = next;
+      activeFireMode = mode;
+    };
+
+    setFireNodesVisible(false, 0);
+    if (actOff) {
+      switchFireAction('off', actOff, true);
+      fireMixer.update(0.05);
+    }
+
+    return {
+      chassisMinZ,
+      chassisRearZ,
+      exhaustTips: nativeTips,
+      setTipExtension: () => {},
+      setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
+        const dt = lastElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, elapsed - lastElapsed));
+        lastElapsed = elapsed;
+        const f = allowVfx && !isElectric ? Math.min(1.3, Math.max(0, flame01)) : 0;
+        const flameJumped = f > 0.45 && f - prevFlame > 0.28;
+        prevFlame = f;
+        oneShotTimer = Math.max(0, oneShotTimer - dt);
+
+        if (f <= 0.04) {
+          if (activeFireMode !== 'off' && oneShotTimer <= 0) {
+            switchFireAction('off', actOff, true);
+            fireMixer.update(0.05);
+            setFireNodesVisible(false, 0);
+          } else if (activeFireMode === 'off') {
+            setFireNodesVisible(false, 0);
+          } else {
+            fireMixer.update(dt);
+          }
+          return;
+        }
+
+        const glowStrength = Math.min(1.25, f * Math.min(1.35, Math.max(0.8, flameScale)));
+        setFireNodesVisible(true, glowStrength);
+
+        if (flameJumped && f >= 0.85 && actBurst) {
+          oneShotTimer = Math.min(0.75, fireBurstClip?.duration ?? 0.65);
+          switchFireAction('burst', actBurst, true);
+        } else if (flameJumped && actPop) {
+          oneShotTimer = Math.min(0.24, firePopClip?.duration ?? 0.22);
+          switchFireAction('pop', actPop, true);
+        } else if (oneShotTimer <= 0) {
+          if (f >= 0.38 && actLoop) {
+            switchFireAction('loop', actLoop, false);
+          } else if (f >= 0.10 && actIdle) {
+            switchFireAction('idle', actIdle, false);
+          } else if (actPop) {
+            switchFireAction('pop', actPop, false);
+          }
+        }
+        fireMixer.update(dt);
+      },
+      dispose: () => {
+        fireMixer.stopAllAction();
+        fireMixer.uncacheRoot(model);
+        setFireNodesVisible(false, 0);
+      },
+    };
+  }
+
   const cacheKey = `v4:${modelUrl}:${normScale.toFixed(3)}:${isElectric ? 'ev' : 'ice'}`;
   let cachedMetrics = cachedChassisMetricsByUrl.get(cacheKey);
   if (!cachedMetrics) {
@@ -5104,6 +5283,7 @@ export async function createPlayerVehicleInstance(
         spec.modelUrl,
         trackWidth,
         isElectricModel,
+        gltf.animations,
       );
   const chassisRearZ = exhaustRig.chassisRearZ;
   if (!remoteLightweight && Number.isFinite(exhaustRig.chassisMinZ)) {
@@ -5906,6 +6086,36 @@ export async function createPlayerVehicleInstance(
   const usesNativeHoodClips = Boolean(hoodOpenClip && hoodCloseClip);
   const usesNativeFuelClips = Boolean(fuelOpenClip && fuelCloseClip);
 
+  // Also support single-direction native open clips (e.g. Dodge Hellcat 2015 Door_Left_Open / Door_Right_Open / Hood_Open / Trunk_Open)
+  // played forward/reverse via timeScale, mapped strictly by physical door side in root local space!
+  const doorLeftUnitX = extraDoors.find((d) => /doorL/i.test(d.bone.name))?.sideHint ?? -1;
+  const doorsAreSwappedInRoot = doorLeftUnitX > 0;
+  const playReversibleClip = (clip: THREE.AnimationClip | null, open: boolean): boolean => {
+    if (!clip) return false;
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.enabled = true;
+    action.paused = false;
+    action.timeScale = open ? 1.15 : -1.25;
+    if (open && action.time >= clip.duration - 0.01) action.time = 0;
+    if (!open && action.time <= 0.01) action.time = clip.duration;
+    action.play();
+    return true;
+  };
+  const singleDoorLeftClip = !usesNativeLeftDoorClips
+    ? doorsAreSwappedInRoot
+      ? doorRightOpenClip
+      : doorLeftOpenClip
+    : null;
+  const singleDoorRightClip = !usesNativeRightDoorClips
+    ? doorsAreSwappedInRoot
+      ? doorLeftOpenClip
+      : doorRightOpenClip
+    : null;
+  const singleHoodClip = !usesNativeHoodClips ? hoodOpenClip : null;
+  const singleTrunkClip = !usesNativeTrunkClips ? trunkOpenClip : null;
+
   let wingTarget = 0;
   let wingCurrent = 0;
   let roofTarget = 0;
@@ -5941,19 +6151,26 @@ export async function createPlayerVehicleInstance(
       doorRearRightTarget = next;
       if (usesNativeDoorClips) {
         playOneShot(doorOpenClip, doorCloseClip, open);
+      } else {
+        if (singleDoorLeftClip) playReversibleClip(singleDoorLeftClip, open);
+        if (singleDoorRightClip) playReversibleClip(singleDoorRightClip, open);
       }
     },
     setDoorOpen: (side: 'left' | 'right', open: boolean) => {
-      // Strictly open ONLY the front door on the human's side — NEVER open all doors at once
+      // Strictly open ONLY the front door on the human's physical side — NEVER open all doors at once
       if (side === 'left') {
         doorLeftTarget = open ? 1 : 0;
         if (usesNativeLeftDoorClips) {
           playOneShot(doorLeftOpenClip, doorLeftCloseClip, open);
+        } else if (singleDoorLeftClip) {
+          playReversibleClip(singleDoorLeftClip, open);
         }
       } else {
         doorRightTarget = open ? 1 : 0;
         if (usesNativeRightDoorClips) {
           playOneShot(doorRightOpenClip, doorRightCloseClip, open);
+        } else if (singleDoorRightClip) {
+          playReversibleClip(singleDoorRightClip, open);
         }
       }
     },
@@ -5961,12 +6178,16 @@ export async function createPlayerVehicleInstance(
       hoodTarget = open ? 1 : 0;
       if (usesNativeHoodClips) {
         playOneShot(hoodOpenClip, hoodCloseClip, open);
+      } else if (singleHoodClip) {
+        playReversibleClip(singleHoodClip, open);
       }
     },
     setBootOpen: (open: boolean) => {
       bootTarget = open ? 1 : 0;
       if (usesNativeTrunkClips) {
         playOneShot(trunkOpenClip, trunkCloseClip, open);
+      } else if (singleTrunkClip) {
+        playReversibleClip(singleTrunkClip, open);
       }
     },
     setAeroWingDeployed: (deployed: boolean) => {
@@ -6148,8 +6369,8 @@ export async function createPlayerVehicleInstance(
       for (let i = 0; i < extraDoors.length; i++) {
         const ed = extraDoors[i];
         const isLeft = ed.sideHint < 0;
-        if (isLeft && usesNativeLeftDoorClips && ed.isFront) continue;
-        if (!isLeft && usesNativeRightDoorClips && ed.isFront) continue;
+        if (isLeft && (usesNativeLeftDoorClips || singleDoorLeftClip) && ed.isFront) continue;
+        if (!isLeft && (usesNativeRightDoorClips || singleDoorRightClip) && ed.isFront) continue;
         // Single-door exit/entry swings ONLY the front door; rear doors follow setDoorsOpen (all-doors button)
         const cur = isLeft
           ? ed.isFront
@@ -6161,11 +6382,11 @@ export async function createPlayerVehicleInstance(
         _qDelta.setFromAxisAngle(ed.localAxis, cur * ed.angleRad);
         ed.bone.quaternion.copy(ed.baseQuat).multiply(_qDelta);
       }
-      if (!usesNativeHoodClips && hoodBone && hoodBaseQuat && hoodCurrent > 0.002) {
+      if (!usesNativeHoodClips && !singleHoodClip && hoodBone && hoodBaseQuat) {
         _qDelta.setFromAxisAngle(hoodLocalAxis, hoodAngleSign * hoodCurrent * 0.78);
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
-      if (!usesNativeTrunkClips && trunkBone && trunkBaseQuat) {
+      if (!usesNativeTrunkClips && !singleTrunkClip && trunkBone && trunkBaseQuat) {
         _qDelta.setFromAxisAngle(_axisX, bootCurrent * 0.88);
         trunkBone.quaternion.copy(trunkBaseQuat).multiply(_qDelta);
       }

@@ -1553,7 +1553,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       {((trayMode === 'BODY' && pendingBodyKit) || (trayMode === 'WHEELS' && pendingWheel)) && (
         <div
           data-testid="workshop-confirm-stack"
-          className="pointer-events-auto fixed left-2 sm:left-3 top-[46%] -translate-y-1/2 z-40 flex flex-col gap-1 rounded-[4px] bg-slate-950/55 p-1 shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
+          className="pointer-events-auto fixed left-7 sm:left-11 top-[46%] -translate-y-1/2 z-40 flex flex-col gap-1 rounded-[4px] bg-slate-950/55 p-1 shadow-[0_4px_14px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
         >
           <button
             type="button"
