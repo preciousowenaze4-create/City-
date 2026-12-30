@@ -836,8 +836,14 @@ export function cloneVehicleSceneWithUniqueMaterials(
     const isBuiltInFireNode = Boolean(
       node.name && /^(Fire_puff|Fire_GroundGlow|Flame_)/i.test(node.name),
     );
-    if (isBuiltInFireNode) {
+    const isScaleToggledLightNode = Boolean(
+      node.name && /^(head_ON|tail_ON|ind_ON)$/i.test(node.name),
+    );
+    if (isBuiltInFireNode || isScaleToggledLightNode) {
       node.visible = false;
+      if (isScaleToggledLightNode) {
+        node.scale.setScalar(0.0001);
+      }
     }
     const skinned = node as THREE.SkinnedMesh;
     if (skinned.isSkinnedMesh && skinned.skeleton && !updatedSkeletons.has(skinned.skeleton)) {
@@ -846,11 +852,11 @@ export function cloneVehicleSceneWithUniqueMaterials(
     }
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
-    if (isBuiltInFireNode) {
+    if (isBuiltInFireNode || isScaleToggledLightNode) {
       mesh.castShadow = false;
       mesh.receiveShadow = false;
       mesh.visible = false;
-      return;
+      if (!isScaleToggledLightNode) return;
     }
     const isExtCaster = !isSoftwareGl && !isMobile && isExteriorShadowMesh(mesh);
     mesh.castShadow = isExtCaster;
@@ -1494,6 +1500,14 @@ export function rigVehicleWheelsAndParts(
         const wheelWorldScale = wheelObj.getWorldScale(new THREE.Vector3());
         const avgScaleY = Math.max(0.01, Math.abs(wheelWorldScale.y));
         const avgScaleZ = Math.max(0.01, Math.abs(wheelWorldScale.z));
+        // Scale tire/rim detection thresholds by world scale (e.g. VEHICLE_WORLD_SCALE = 1.78
+        // turns a 0.372m Challenger tire into a 0.661m wheel, which previously failed a 0.65m cap
+        // and fell back to the 0.356m brake disc radius — sinking the car ~33cm underground!).
+        const scaleMul = Math.max(1.0, Math.max(avgScaleY, avgScaleZ));
+        const minTireR = 0.28 * scaleMul;
+        const maxTireR = 0.65 * scaleMul;
+        const maxRimDiff = 0.08 * scaleMul;
+        const minRadialOff = 0.08 * scaleMul;
 
         // Re-center any off-axis wheel sub-mesh (e.g. Hellcat front rim/tire shifted by (0, +0.40, -0.37))
         // and measure the true circular tire radius from axle-centered tread/tire meshes.
@@ -1513,11 +1527,12 @@ export function rigVehicleWheelsAndParts(
           const mSizeW = mBoxW.getSize(new THREE.Vector3());
           const rY = mSizeW.y * 0.5;
           const rZ = mSizeW.z * 0.5;
+          const maxR = Math.max(rY, rZ);
           const radialOffset = Math.hypot(mCenterLocal.y * avgScaleY, mCenterLocal.z * avgScaleZ);
           const looksLikeTireOrRim =
-            Math.abs(rY - rZ) < 0.08 && Math.max(rY, rZ) >= 0.28 && Math.max(rY, rZ) <= 0.65;
+            Math.abs(rY - rZ) < maxRimDiff && maxR >= minTireR && maxR <= maxTireR;
 
-          if (looksLikeTireOrRim && radialOffset > 0.08) {
+          if (looksLikeTireOrRim && radialOffset > minRadialOff) {
             const shiftTarget: THREE.Object3D =
               cm.parent && cm.parent !== wheelObj && cm.parent.children.length === 1 ? cm.parent : cm;
             const invParent = (shiftTarget.parent ?? wheelObj).matrixWorld.clone().invert();
@@ -1528,18 +1543,18 @@ export function rigVehicleWheelsAndParts(
             shiftTarget.updateMatrixWorld(true);
           }
 
-          if (looksLikeTireOrRim && Math.max(rY, rZ) > bestRadius) {
-            bestRadius = Math.max(rY, rZ);
+          if (looksLikeTireOrRim && maxR > bestRadius) {
+            bestRadius = maxR;
           }
         }
 
         // Recompute bounds after any sub-mesh re-centering
         root.updateMatrixWorld(true);
         wBox = computeExactVertexBox(wheelObj);
-        if (bestRadius >= 0.24) {
+        if (bestRadius >= 0.24 * scaleMul) {
           radius = bestRadius;
         } else {
-          radius = Math.max(0.24, Math.min(wBox.max.y - wBox.min.y, wBox.max.z - wBox.min.z) * 0.5);
+          radius = Math.max(0.24 * scaleMul, Math.min(wBox.max.y - wBox.min.y, wBox.max.z - wBox.min.z) * 0.5);
         }
         // Mirror right-side thin sidewall stripe outward so both sides display consistently
         const isRightSideWheel = def.label === 'fr' || def.label === 'rr';
@@ -1594,11 +1609,12 @@ export function rigVehicleWheelsAndParts(
 
   // Level minor per-wheel GLB export height discrepancies so all 4 tires touch y = 0 evenly
   if (Number.isFinite(globalWheelBottomY)) {
+    const levelClamp = 0.04 * Math.max(1, VEHICLE_WORLD_SCALE);
     for (const key of ['fl', 'fr', 'rl', 'rr'] as const) {
       const unit = wheels[key];
       const by = wheelBottoms[key];
       if (unit && typeof by === 'number' && Number.isFinite(by)) {
-        unit.restBottomOffset = Math.max(-0.04, Math.min(0.04, globalWheelBottomY - by));
+        unit.restBottomOffset = Math.max(-levelClamp, Math.min(levelClamp, globalWheelBottomY - by));
       }
     }
   }
@@ -1809,6 +1825,16 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
   const hondaRightTurnNodes: THREE.Object3D[] = [];
   const hondaTurnMats: THREE.MeshStandardMaterial[] = [];
 
+  // Dodge Challenger SRT Hellcat scale-toggled built-in light overlays (head_ON, tail_ON, ind_ON)
+  const dodgeHeadOnFrontNodes: THREE.Object3D[] = [];
+  const dodgeHeadOnFrontMats: THREE.MeshStandardMaterial[] = [];
+  const dodgeHeadOnRearNodes: THREE.Object3D[] = [];
+  const dodgeHeadOnRearMats: THREE.MeshStandardMaterial[] = [];
+  const dodgeTailOnNodes: THREE.Object3D[] = [];
+  const dodgeTailOnMats: THREE.MeshStandardMaterial[] = [];
+  const dodgeIndOnNodes: THREE.Object3D[] = [];
+  const dodgeIndOnMats: THREE.MeshStandardMaterial[] = [];
+
   const polestarSideLightMats: THREE.MeshStandardMaterial[] = [];
   const polestarHeadFallbackMats: THREE.MeshStandardMaterial[] = [];
   const polestarRearFallbackMats: THREE.MeshStandardMaterial[] = [];
@@ -1892,15 +1918,116 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
     if (isHondaTurnLeftNode) hondaLeftTurnNodes.push(obj);
     if (isHondaTurnRightNode) hondaRightTurnNodes.push(obj);
 
+    const isDodgeHeadOn = /^head_on$/i.test(rawName);
+    const isDodgeTailOn = /^tail_on$/i.test(rawName);
+    const isDodgeIndOn = /^ind_on$/i.test(rawName);
+
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
+    const isAnyDodgeOverlay = isDodgeHeadOn || isDodgeTailOn || isDodgeIndOn;
     const isAnyHondaLight =
       isHondaHeadNode ||
       isHondaBrakeNode ||
       isHondaReverseNode ||
       isHondaTurnLeftNode ||
       isHondaTurnRightNode;
-    if (!mesh.visible && !isAnyHondaLight) return;
+    if (!mesh.visible && !isAnyHondaLight && !isAnyDodgeOverlay) return;
+
+    if (isAnyDodgeOverlay) {
+      mesh.visible = false;
+      mesh.scale.setScalar(0.0001);
+      const dMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let idx = 0; idx < dMats.length; idx++) {
+        const std = dMats[idx] as THREE.MeshStandardMaterial;
+        if (!std || !('emissive' in std)) continue;
+        if (isDodgeIndOn) {
+          // Split left/right amber pointers in car root space so ONLY the active side blinks
+          const splitIndMat = std.clone();
+          splitIndMat.emissive.setHex(0xffffff);
+          splitIndMat.emissiveIntensity = 1.0;
+          splitIndMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uCarRootInv = rootInvUniform;
+            shader.uniforms.uLeftTurn = leftTurnUniform;
+            shader.uniforms.uRightTurn = rightTurnUniform;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nuniform mat4 uCarRootInv;\nvarying float vSigCarX;',
+              )
+              .replace(
+                '#include <begin_vertex>',
+                '#include <begin_vertex>\nvec4 _icp = uCarRootInv * modelMatrix * vec4(transformed, 1.0);\nvSigCarX = _icp.x;',
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nvarying float vSigCarX;\nuniform float uLeftTurn;\nuniform float uRightTurn;',
+              )
+              .replace(
+                '#include <emissivemap_fragment>',
+                'float _indOn = vSigCarX < -0.15 ? uLeftTurn : (vSigCarX > 0.15 ? uRightTurn : 0.0);\ntotalEmissiveRadiance = vec3(5.2, 2.2, 0.08) * _indOn;',
+              );
+          };
+          splitIndMat.customProgramCacheKey = () => 'dodge_ind_on_split_v1';
+          if (Array.isArray(mesh.material)) {
+            mesh.material[idx] = splitIndMat;
+          } else {
+            mesh.material = splitIndMat;
+          }
+          dodgeIndOnNodes.push(mesh);
+          pushUniqueMat(dodgeIndOnMats, splitIndMat);
+        } else if (isDodgeTailOn) {
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0;
+          dodgeTailOnNodes.push(mesh);
+          pushUniqueMat(dodgeTailOnMats, std);
+        } else if (isDodgeHeadOn) {
+          // Node [132] is red rear overlay (emissive g < 0.25), node [133] is warm white front overlay
+          const isRedOverlay = std.emissive.r > 0.4 && std.emissive.g < 0.25;
+          const zoneMat = std.clone();
+          zoneMat.emissive.setHex(0x000000);
+          zoneMat.emissiveIntensity = 0;
+          zoneMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uCarRootInv = rootInvUniform;
+            shader.uniforms.uZoneGlow = isRedOverlay ? rearLightUniform : frontLightUniform;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nuniform mat4 uCarRootInv;\nvarying float vHeadCarZ;',
+              )
+              .replace(
+                '#include <begin_vertex>',
+                '#include <begin_vertex>\nvec4 _hcp = uCarRootInv * modelMatrix * vec4(transformed, 1.0);\nvHeadCarZ = _hcp.z;',
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                '#include <common>\nvarying float vHeadCarZ;\nuniform vec3 uZoneGlow;',
+              )
+              .replace(
+                '#include <emissivemap_fragment>',
+                isRedOverlay
+                  ? 'float _zMask = step(0.45, vHeadCarZ);\ntotalEmissiveRadiance = uZoneGlow * _zMask;'
+                  : 'float _zMask = step(0.45, -vHeadCarZ);\ntotalEmissiveRadiance = uZoneGlow * _zMask;',
+              );
+          };
+          zoneMat.customProgramCacheKey = () => (isRedOverlay ? 'dodge_head_on_rear_v1' : 'dodge_head_on_front_v1');
+          if (Array.isArray(mesh.material)) {
+            mesh.material[idx] = zoneMat;
+          } else {
+            mesh.material = zoneMat;
+          }
+          if (isRedOverlay) {
+            dodgeHeadOnRearNodes.push(mesh);
+            pushUniqueMat(dodgeHeadOnRearMats, zoneMat);
+          } else {
+            dodgeHeadOnFrontNodes.push(mesh);
+            pushUniqueMat(dodgeHeadOnFrontMats, zoneMat);
+          }
+        }
+      }
+      return;
+    }
 
     const box = new THREE.Box3().setFromObject(mesh);
     const centerX = box.isEmpty() ? 0 : (box.min.x + box.max.x) * 0.5;
@@ -2140,6 +2267,9 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
             nodeName.includes('drl') ||
             nodeName.includes('chassislight')))
       ) {
+        // Clear any baked GLB emissive immediately so headlights/DRLs stay OFF until user toggles them
+        std.emissive.setHex(0x000000);
+        std.emissiveIntensity = 0;
         pushUniqueMat(frontLightMats, std, true);
       } else if (
         matName.includes('reverse') ||
@@ -2268,6 +2398,42 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
       for (const mat of hondaTurnMats) {
         mat.emissive.setHex(anyHondaTurn ? 0xff9500 : 0x000000);
         mat.emissiveIntensity = anyHondaTurn ? 5.0 : 0;
+      }
+
+      // Dodge Challenger SRT Hellcat built-in scale-toggled overlays (head_ON, tail_ON, ind_ON)
+      // Strictly driven by user controls — NEVER auto-on from engineRunning!
+      for (const n of dodgeHeadOnFrontNodes) {
+        n.visible = headlightsOn;
+        n.scale.setScalar(headlightsOn ? 1 : 0.0001);
+      }
+      for (const mat of dodgeHeadOnFrontMats) {
+        mat.emissive.setHex(headlightsOn ? 0xffffff : 0x000000);
+        mat.emissiveIntensity = highBeam ? 1.15 : lowBeam ? 0.95 : 0;
+      }
+      const dodgeRearOn = headlightsOn || braking;
+      for (const n of dodgeHeadOnRearNodes) {
+        n.visible = dodgeRearOn;
+        n.scale.setScalar(dodgeRearOn ? 1 : 0.0001);
+      }
+      for (const mat of dodgeHeadOnRearMats) {
+        mat.emissive.setHex(dodgeRearOn ? 0xffffff : 0x000000);
+        mat.emissiveIntensity = braking ? 1.15 : headlightsOn ? 0.85 : 0;
+      }
+      for (const n of dodgeTailOnNodes) {
+        n.visible = dodgeRearOn;
+        n.scale.setScalar(dodgeRearOn ? 1 : 0.0001);
+      }
+      for (const mat of dodgeTailOnMats) {
+        mat.emissive.setHex(dodgeRearOn ? 0xff1414 : 0x000000);
+        mat.emissiveIntensity = braking ? 5.6 : headlightsOn ? 2.4 : 0;
+      }
+      for (const n of dodgeIndOnNodes) {
+        n.visible = anyHondaTurn;
+        n.scale.setScalar(anyHondaTurn ? 1 : 0.0001);
+      }
+      for (const mat of dodgeIndOnMats) {
+        mat.emissive.setHex(anyHondaTurn ? 0xffffff : 0x000000);
+        mat.emissiveIntensity = anyHondaTurn ? 1.0 : 0;
       }
 
       // Polestar 4 side/door ambient lights & fallback non-split mats
@@ -2552,6 +2718,7 @@ export function createVehicleTuningController(params: {
   tireRubberMats?: THREE.MeshStandardMaterial[];
   exhaustTips?: ExhaustPipeTip[];
   onExhaustExtensionChange?: (extensionZ: number) => void;
+  onBodyKitChanged?: () => void;
   vehicleSpec?: GarageVehicleSpec | null;
   remoteLightweight?: boolean;
 }): VehicleTuningController {
@@ -2570,6 +2737,7 @@ export function createVehicleTuningController(params: {
     tireRubberMats = [],
     exhaustTips = [],
     onExhaustExtensionChange,
+    onBodyKitChanged,
     remoteLightweight = false,
   } = params;
   root.updateMatrixWorld(true);
@@ -2678,12 +2846,16 @@ export function createVehicleTuningController(params: {
         entry.obj.visible = true;
       }
     }
+    bodyKitAnimDirty = true;
+    onBodyKitChanged?.();
   };
+  let bodyKitAnimDirty = false;
   const updateBodyKitAnimation = (dt: number) => {
     if (bodyKitAnimNodes.length === 0) return;
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     if (safeDt <= 0) return;
     const k = 1 - Math.exp(-14 * safeDt);
+    let anyMoving = false;
     for (let i = 0; i < bodyKitAnimNodes.length; i++) {
       const entry = bodyKitAnimNodes[i];
       const diff = entry.target - entry.current;
@@ -2691,10 +2863,15 @@ export function createVehicleTuningController(params: {
         entry.current = entry.target;
       } else {
         entry.current += diff * k;
+        anyMoving = true;
       }
       const s = entry.current <= 0.005 ? 0.0001 : entry.current;
       entry.obj.scale.copy(entry.baseScale).multiplyScalar(s);
       entry.obj.visible = entry.current > 0.015;
+    }
+    if (bodyKitAnimDirty && !anyMoving) {
+      bodyKitAnimDirty = false;
+      onBodyKitChanged?.();
     }
   };
 
@@ -5214,6 +5391,242 @@ export async function createPlayerVehicleInstance(
     drawBmwIdriveDash(0, 0.11, 'P', 0, false, false, false, false, true);
   }
 
+  // Real-time Dodge Challenger SRT Hellcat interior dual-dial speedometer & tachometer cluster
+  const isHellcatInterior =
+    !remoteLightweight && /hellcat|challenger/i.test(`${spec.id} ${spec.name}`);
+  let srtDashCanvas: HTMLCanvasElement | null = null;
+  let srtDashCtx: CanvasRenderingContext2D | null = null;
+  let srtDashTex: THREE.CanvasTexture | null = null;
+  let srtDashGroup: THREE.Group | null = null;
+  let srtDashLastDraw = -1;
+
+  if (isHellcatInterior) {
+    // Tone down baked pure-white dashboard emissive so the live SRT cluster reads crisply
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const rawMat of mats) {
+        if (
+          rawMat instanceof THREE.MeshStandardMaterial &&
+          /interiora_material/i.test(rawMat.name || '')
+        ) {
+          rawMat.emissiveIntensity = Math.min(rawMat.emissiveIntensity || 1, 0.22);
+          rawMat.needsUpdate = true;
+        }
+      }
+    });
+
+    srtDashCanvas = document.createElement('canvas');
+    srtDashCanvas.width = 512;
+    srtDashCanvas.height = 192;
+    srtDashCtx = srtDashCanvas.getContext('2d');
+    srtDashTex = new THREE.CanvasTexture(srtDashCanvas);
+    srtDashTex.colorSpace = THREE.SRGBColorSpace;
+    srtDashTex.anisotropy = 4;
+
+    const clusterW = 0.295 * appliedScale;
+    const clusterH = 0.112 * appliedScale;
+    const clusterGeo = new THREE.PlaneGeometry(clusterW, clusterH);
+    const clusterMat = new THREE.MeshBasicMaterial({
+      map: srtDashTex,
+      toneMapped: false,
+      side: THREE.FrontSide,
+    });
+    const clusterMesh = new THREE.Mesh(clusterGeo, clusterMat);
+
+    srtDashGroup = new THREE.Group();
+    srtDashGroup.name = 'HellcatSrtInstrumentCluster';
+    srtDashGroup.add(clusterMesh);
+    // Exact recessed gauge binnacle center measured from dodge_challenger_hellcat_2015.glb
+    // (raw GLB x=[0.221,0.540] y=[0.780,0.913] z=0.530, rotated PI around Y -> -X, -Z)
+    srtDashGroup.position.set(
+      -0.382 * appliedScale,
+      0.842 * appliedScale,
+      -0.518 * appliedScale,
+    );
+    srtDashGroup.rotation.set(-0.08, 0, 0);
+    chassisGroup.add(srtDashGroup);
+  }
+
+  const drawSrtCluster = (
+    speedKmh: number,
+    rpm01: number,
+    gearStr: string,
+    throttle01: number,
+    braking: boolean,
+    leftSig: boolean,
+    rightSig: boolean,
+    lowBeam: boolean,
+    handbrake: boolean,
+  ) => {
+    if (!srtDashCtx || !srtDashTex || !srtDashCanvas) return;
+    const ctx = srtDashCtx;
+    const w = srtDashCanvas.width;
+    const h = srtDashCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Deep obsidian SRT background
+    ctx.fillStyle = '#07080b';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle red outer bezel framing the twin pods
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.42)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+
+    const drawDial = (
+      cx: number,
+      cy: number,
+      r: number,
+      maxVal: number,
+      curVal: number,
+      ticks: number,
+      redStartFrac: number,
+      label: string,
+      fmtTick: (v: number) => string,
+    ) => {
+      const startA = Math.PI * 0.78;
+      const endA = Math.PI * 2.22;
+      const span = endA - startA;
+
+      const bg = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r);
+      bg.addColorStop(0, '#14171f');
+      bg.addColorStop(1, '#050608');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Chrome/red ring
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 2, startA, endA);
+      ctx.stroke();
+
+      // Redline arc
+      if (redStartFrac < 1) {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 9, startA + span * redStartFrac, endA);
+        ctx.stroke();
+      }
+
+      // Tick marks & numbers
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i <= ticks; i++) {
+        const f = i / ticks;
+        const a = startA + f * span;
+        const isRed = f >= redStartFrac;
+        ctx.strokeStyle = isRed ? '#ef4444' : '#f1f5f9';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * (r - 17), cy + Math.sin(a) * (r - 17));
+        ctx.lineTo(cx + Math.cos(a) * (r - 5), cy + Math.sin(a) * (r - 5));
+        ctx.stroke();
+
+        const tx = cx + Math.cos(a) * (r - 30);
+        const ty = cy + Math.sin(a) * (r - 30);
+        ctx.fillStyle = isRed ? '#f87171' : '#e2e8f0';
+        ctx.font = 'bold 13px system-ui, sans-serif';
+        ctx.fillText(fmtTick(f * maxVal), tx, ty);
+      }
+
+      // Dial label
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.fillText(label, cx, cy + r * 0.44);
+
+      // Sweeping SRT red pointer needle
+      const frac = Math.max(0, Math.min(1, curVal / maxVal));
+      const na = startA + frac * span;
+      ctx.save();
+      ctx.strokeStyle = '#ff2a1f';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = '#ff2a1f';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(na) * 14, cy - Math.sin(na) * 14);
+      ctx.lineTo(cx + Math.cos(na) * (r - 12), cy + Math.sin(na) * (r - 12));
+      ctx.stroke();
+      ctx.restore();
+
+      // Center needle cap
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const clampedRpm = Math.max(0, Math.min(1, rpm01));
+    const rpmVal = clampedRpm * 7.0;
+    const clampedKmh = Math.max(0, Math.min(340, speedKmh));
+
+    // Left: Tachometer (0–7 x1000 RPM)
+    drawDial(98, 102, 82, 7.0, rpmVal, 7, 6.0 / 7.0, 'RPM ×1000', (v) => `${Math.round(v)}`);
+    // Right: Speedometer (0–320 KM/H)
+    drawDial(414, 102, 82, 320, clampedKmh, 8, 0.88, 'KM/H', (v) => `${Math.round(v)}`);
+
+    // Center digital SRT display
+    ctx.fillStyle = '#10131a';
+    ctx.fillRect(194, 24, 124, 144);
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(194, 24, 124, 144);
+
+    // Top left/right blinking turn pointer arrows
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = leftSig ? '#22c55e' : 'rgba(148,163,184,0.18)';
+    ctx.fillText('◀', 214, 42);
+    ctx.fillStyle = rightSig ? '#22c55e' : 'rgba(148,163,184,0.18)';
+    ctx.fillText('▶', 298, 42);
+
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillText('SRT', 256, 42);
+
+    // Large digital speed readout
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.fillText(`${Math.round(clampedKmh)}`, 256, 86);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 10px system-ui, sans-serif';
+    ctx.fillText('KM/H', 256, 110);
+
+    // Live gear badge
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.fillText(gearStr || 'P', 256, 134);
+
+    // Live throttle bar
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(208, 152, 96, 6);
+    ctx.fillStyle = braking ? '#ef4444' : '#22c55e';
+    ctx.fillRect(208, 152, 96 * (braking ? 1 : Math.max(0, Math.min(1, throttle01))), 6);
+
+    // Headlight & brake warning pills
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    ctx.fillStyle = lowBeam ? '#22c55e' : 'rgba(148,163,184,0.22)';
+    ctx.fillText('LIGHTS', 224, 180);
+    ctx.fillStyle = handbrake || braking ? '#ef4444' : 'rgba(148,163,184,0.22)';
+    ctx.fillText(handbrake ? 'PARK' : 'BRAKE', 288, 180);
+
+    srtDashTex.needsUpdate = true;
+  };
+  if (isHellcatInterior) {
+    drawSrtCluster(0, 0.11, 'P', 0, false, false, false, false, true);
+  }
+
   let doorLeftTarget = 0;
   let doorLeftCurrent = 0;
   let doorRightTarget = 0;
@@ -5621,6 +6034,72 @@ export async function createPlayerVehicleInstance(
     }
   };
 
+  // Fast cached lowest-body/upgrade contact points in chassisGroup local space so neither the body
+  // nor any installed body kit can EVER sink below the asphalt surface during driving, braking, turning,
+  // lowering ride height, or hitting bumps (rebuilt only on load and kit swaps, zero per-frame traversal!).
+  type FloorPoint = { x: number; y: number; z: number };
+  let chassisFloorPoints: FloorPoint[] = [];
+  const _fpCorner = new THREE.Vector3();
+  const _fpMat = new THREE.Matrix4();
+  const _fpChassisInv = new THREE.Matrix4();
+  const rebuildChassisFloorPoints = () => {
+    chassisGroup.updateMatrixWorld(true);
+    _fpChassisInv.copy(chassisGroup.matrixWorld).invert();
+    // 3x3 spatial buckets across width (-X..+X) and length (-Z..+Z) keeping the lowest Y point in each
+    const buckets = new Map<string, FloorPoint>();
+    model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry || !m.visible) return;
+      const nm = (m.name || '').toLowerCase();
+      if (/fire_|flame_|head_on|tail_on|ind_on|trigger_|wheel|tire|tyre|caliper|rim/.test(nm)) return;
+      // Skip anything parented outside chassisGroup (e.g., wheels moved to root steerPivots)
+      let anc: THREE.Object3D | null = m.parent;
+      let underChassis = false;
+      while (anc) {
+        if (anc === chassisGroup) {
+          underChassis = true;
+          break;
+        }
+        anc = anc.parent;
+      }
+      if (!underChassis) return;
+      // Skip scaled-down hidden upgrade slots (scale <= 0.01)
+      let sAnc: THREE.Object3D | null = m;
+      let hiddenByScale = false;
+      while (sAnc && sAnc !== chassisGroup) {
+        if (!sAnc.visible || sAnc.scale.x < 0.02 || sAnc.scale.y < 0.02 || sAnc.scale.z < 0.02) {
+          hiddenByScale = true;
+          break;
+        }
+        sAnc = sAnc.parent;
+      }
+      if (hiddenByScale) return;
+
+      if (!m.geometry.boundingBox) {
+        m.geometry.computeBoundingBox();
+      }
+      const bb = m.geometry.boundingBox;
+      if (!bb || bb.isEmpty()) return;
+      _fpMat.multiplyMatrices(_fpChassisInv, m.matrixWorld);
+      for (let xi = 0; xi < 2; xi++) {
+        for (let zi = 0; zi < 2; zi++) {
+          _fpCorner.set(xi === 0 ? bb.min.x : bb.max.x, bb.min.y, zi === 0 ? bb.min.z : bb.max.z);
+          _fpCorner.applyMatrix4(_fpMat);
+          // Ignore tiny overhead roof/spoiler meshes that can never hit the road
+          if (_fpCorner.y > 0.75 * appliedScale) continue;
+          const bx = _fpCorner.x < -0.45 * appliedScale ? -1 : _fpCorner.x > 0.45 * appliedScale ? 1 : 0;
+          const bz = _fpCorner.z < -0.85 * appliedScale ? -1 : _fpCorner.z > 0.85 * appliedScale ? 1 : 0;
+          const key = `${bx},${bz}`;
+          const prev = buckets.get(key);
+          if (!prev || _fpCorner.y < prev.y) {
+            buckets.set(key, { x: _fpCorner.x, y: _fpCorner.y, z: _fpCorner.z });
+          }
+        }
+      }
+    });
+    chassisFloorPoints = Array.from(buckets.values());
+  };
+
   const tuningController = createVehicleTuningController({
     root,
     chassisGroup,
@@ -5636,9 +6115,11 @@ export async function createPlayerVehicleInstance(
     paintBoundsSize: extMatSet.paintBoundsSize,
     exhaustTips: exhaustRig.exhaustTips,
     onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
+    onBodyKitChanged: () => rebuildChassisFloorPoints(),
     vehicleSpec: spec,
     remoteLightweight,
   });
+  rebuildChassisFloorPoints();
 
   let lastAppliedUpgrade: VehicleUpgradeConfig | null = null;
   let lastCharFactor = 1;
@@ -5848,7 +6329,48 @@ export async function createPlayerVehicleInstance(
     const effPitch = chassisPitch + rakePitch;
 
     // 1. Sprung chassis pitch, roll, and vertical bounce applied directly to chassisGroup
-    chassisGroup.position.y = bottomOffsetY + effBounceY + wheelAvgDelta + idleVibration;
+    let candidateY = bottomOffsetY + effBounceY + wheelAvgDelta + idleVibration;
+
+    // Real physics ground-contact clamp: prevent ANY tire, bumper, splitter, diffuser, or body kit
+    // from sinking past the asphalt road surface. If a body upgrade hangs lower than the tires,
+    // the chassis lifts so the lowest body part rests/scrapes ON TOP of the road.
+    if (!isFlipped && airHeightM < 0.25 && chassisFloorPoints.length > 0) {
+      const cosP = Math.cos(effPitch);
+      const sinP = Math.sin(effPitch);
+      const cosR = Math.cos(chassisRoll);
+      const sinR = Math.sin(chassisRoll);
+      const gFL = shockOffsets[0] || 0;
+      const gFR = shockOffsets[1] || 0;
+      const gRL = shockOffsets[2] || 0;
+      const gRR = shockOffsets[3] || 0;
+      const halfWBInv = 1 / Math.max(1.2, wheelbase);
+      const halfTrInv = 1 / Math.max(0.8, trackWidth);
+      const minTireClear = 0.004;
+      let maxPenetration = 0;
+
+      for (let i = 0; i < chassisFloorPoints.length; i++) {
+        const pt = chassisFloorPoints[i];
+        // Match Three.js XYZ Euler: Rz(roll) then Rx(pitch) applied to (pt.x, pt.y, pt.z)
+        const x1 = pt.x * cosR - pt.y * sinR;
+        const y1 = pt.x * sinR + pt.y * cosR;
+        const worldLocalY = y1 * cosP - pt.z * sinP + candidateY;
+        // Bilinear estimate of local road height under (x1, pt.z)
+        const u = Math.max(0, Math.min(1, (x1 + trackWidth * 0.5) * halfTrInv));
+        const v = Math.max(0, Math.min(1, (pt.z - frontZ) * halfWBInv));
+        const frontG = gFL + (gFR - gFL) * u;
+        const rearG = gRL + (gRR - gRL) * u;
+        const localGroundY = frontG + (rearG - frontG) * v;
+        const pen = localGroundY + minTireClear - worldLocalY;
+        if (pen > maxPenetration) {
+          maxPenetration = pen;
+        }
+      }
+      if (maxPenetration > 0) {
+        candidateY += maxPenetration;
+      }
+    }
+
+    chassisGroup.position.y = candidateY;
     chassisGroup.rotation.set(effPitch, 0, chassisRoll);
 
     if (bodyBone && bodyBoneBasePos && bodyBoneBaseQuat) {
@@ -5932,6 +6454,24 @@ export async function createPlayerVehicleInstance(
           input.speedKmh ?? Math.abs(input.speedMs ?? 0) * 3.6,
           input.rpm01 ?? 0.11,
           gearStr,
+          input.throttle ?? 0,
+          Boolean(input.isBraking),
+          Boolean(input.leftSignal),
+          Boolean(input.rightSignal),
+          Boolean(input.lowBeam),
+          Boolean(input.handbrake),
+        );
+      }
+    }
+
+    // Real-time Dodge Challenger SRT Hellcat interior dual-dial speedometer & tachometer cluster
+    if (isHellcatInterior) {
+      if (driverElapsed - srtDashLastDraw >= 0.05 || srtDashLastDraw < 0) {
+        srtDashLastDraw = driverElapsed;
+        drawSrtCluster(
+          input.speedKmh ?? Math.abs(input.speedMs ?? 0) * 3.6,
+          input.rpm01 ?? 0.11,
+          input.gearLabel ?? 'P',
           input.throttle ?? 0,
           Boolean(input.isBraking),
           Boolean(input.leftSignal),
@@ -6434,6 +6974,21 @@ export async function createPlayerVehicleInstance(
           }
         });
         bmwDashGroup = null;
+      }
+      if (srtDashTex) {
+        srtDashTex.dispose();
+        srtDashTex = null;
+      }
+      if (srtDashGroup) {
+        srtDashGroup.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.geometry?.dispose();
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) m?.dispose();
+          }
+        });
+        srtDashGroup = null;
       }
       for (const fg of fuelAssemblyGeos) {
         fg.dispose();

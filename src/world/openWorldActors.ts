@@ -2323,8 +2323,9 @@ export async function createOpenWorldActors(options: {
 
         // Substep hard floor safety clamp prevents sinking underground on sharp steps
         const centerFloorY = groundAtSafe(carState.x, carState.z, carState.y);
-        if (carState.y < centerFloorY - 0.12) {
-          carState.y = centerFloorY - 0.12;
+        const floorClampY = uprightness > 0.35 ? centerFloorY : centerFloorY - 0.12;
+        if (carState.y < floorClampY) {
+          carState.y = floorClampY;
           if (carState.velY < 0) carState.velY = 0;
         }
 
