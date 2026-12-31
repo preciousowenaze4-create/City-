@@ -2492,40 +2492,36 @@ export class CarAudioEngine {
       const barkGuard = clampNumber((elapsedStart - barkStart) / 0.24, 0, 1);
       const revLift = clampNumber(Math.max(rpmNorm, this.smoothedLoad * 0.72), 0, 1) * barkGuard;
 
-      // Crisp 2-step limiter pulse when bouncing on redline (synced with real exhaust pop.wav + flame bursts)
-      const isTwoStepCut =
-        atLimiter && loadInput > 0.72 && barkGuard > 0.5 && (engineTier >= 1 || effectiveExh >= 1 || this.tuningEcuStage >= 2);
-      const limHz = 7.6 + engineTier * 1.5;
-      const limCycle = isTwoStepCut ? (now * limHz) % 1 : 0;
-      const inLimCut = isTwoStepCut && limCycle < 0.24;
+      // Subtle smooth real-car DCT upshift breath (zero artificial beating/chopping on BMW's pure voice!)
+      const nowMsBmw = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const isShiftBreath = nowMsBmw < this.shiftCutUntilMs;
 
       if (this.startSource) {
         const pitchCurve = Math.pow(rpmNorm, 0.92);
         const pitchSpan = 1.38 + engineTier * 0.14;
-        const cutPitchDrop = inLimCut ? -0.10 - engineTier * 0.03 : 0;
         const targetRate = clampNumber(
-          1.0 + (pitchCurve * pitchSpan + this.smoothedLoad * (0.10 + engineTier * 0.04) + cutPitchDrop) * barkGuard,
+          1.0 + (pitchCurve * pitchSpan + this.smoothedLoad * (0.08 + engineTier * 0.03)) * barkGuard,
           1.0,
           2.65,
         );
-        const rateTau = inLimCut ? 0.008 : loadInput > 0.08 ? 0.020 : 0.045;
+        const rateTau = isShiftBreath ? 0.016 : loadInput > 0.08 ? 0.022 : 0.052;
         this.startSource.playbackRate.setTargetAtTime(targetRate, now, rateTau);
       }
 
-      // Never lower below 1.0 during normal running — boost clearly as engine/exhaust is upgraded
+      // Never lower below 1.0 during idle/driving/decel — pure balanced BMW sound at all times
       if (this.startGain && this.startSource) {
-        const fullGain = 1.0 + revLift * (0.48 + engineTier * 0.12 + effectiveExh * 0.06);
-        const targetGain = inLimCut ? Math.max(0.62, fullGain * 0.54) : fullGain;
-        this.startGain.gain.setTargetAtTime(targetGain, now, inLimCut ? 0.006 : 0.028);
+        const fullGain = 1.0 + revLift * (0.44 + engineTier * 0.10 + effectiveExh * 0.05);
+        const targetGain = isShiftBreath ? Math.max(0.82, fullGain * 0.80) : fullGain;
+        this.startGain.gain.setTargetAtTime(targetGain, now, isShiftBreath ? 0.018 : 0.032);
       }
 
-      // Lift sub-180Hz idle rumble into crisp, clear car midrange when revving (stays flat 0 dB at cold start)
+      // Gently lift mid-body clarity while accelerating (stays completely flat 0 dB at idle & cold start)
       if (this.startPresenceEq) {
-        this.startPresenceEq.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.04);
-        this.startPresenceEq.gain.setTargetAtTime(revLift * (5.4 + engineTier * 1.4), now, 0.04);
+        this.startPresenceEq.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.045);
+        this.startPresenceEq.gain.setTargetAtTime(revLift * (4.2 + engineTier * 1.1), now, 0.045);
       }
       if (this.startHighShelf) {
-        this.startHighShelf.gain.setTargetAtTime(revLift * (2.8 + engineTier * 0.8), now, 0.04);
+        this.startHighShelf.gain.setTargetAtTime(revLift * (2.2 + engineTier * 0.6), now, 0.045);
       }
       return;
     }
@@ -2892,7 +2888,6 @@ export class CarAudioEngine {
       if (!popBuf) return false;
 
       const isShotgun = forceShotgun || this.tuningExhaustShot;
-      const isBurble = this.tuningExhaustBurble || this.tuningExhaustTier >= 1 || this.tuningEcuStage >= 2;
       const exhaustMul =
         1 +
         this.tuningExhaustTier * 0.16 +
@@ -2932,19 +2927,19 @@ export class CarAudioEngine {
 
       fireSingleCrack(0, 1.0, isShotgun ? -0.14 : 0);
       if (isShotgun) {
-        fireSingleCrack(0.068 + Math.random() * 0.03, 0.86, -0.10);
-        fireSingleCrack(0.165 + Math.random() * 0.04, 0.62, -0.02);
-      } else if (isBurble) {
-        fireSingleCrack(0.075 + Math.random() * 0.035, 0.70, 0.04);
-        if (this.tuningExhaustTier >= 2 || this.tuningExhaustBurble) {
-          fireSingleCrack(0.155 + Math.random() * 0.045, 0.54, 0.06);
-          fireSingleCrack(0.24 + Math.random() * 0.05, 0.40, 0.02);
-        }
+        fireSingleCrack(0.082 + Math.random() * 0.025, 0.82, -0.08);
+      } else if (this.tuningExhaustBurble) {
+        fireSingleCrack(0.095 + Math.random() * 0.035, 0.64, 0.03);
       }
       this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
       return true;
     }
     return false;
+  }
+
+  public triggerUpshiftBreath(durationMs = 95): void {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMs + clampNumber(durationMs, 45, 160));
   }
 
   public onExhaustCrack(listener: (intensity: number) => void): () => void {

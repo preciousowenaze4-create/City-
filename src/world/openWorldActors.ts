@@ -1740,21 +1740,26 @@ export async function createOpenWorldActors(options: {
       activeGearNum = clamp(touch.manualGear, 1, liveGears);
       targetGearLabel = String(activeGearNum);
       if (engineRunning && activeGearNum !== carState.prevGearNum) {
-        if (activeGearNum > carState.prevGearNum && throttleInput > 0.65 && rpmNormLive > 0.68) {
-          carState.chassisPitchVel -= 0.16;
-          if (hasAggressiveExhaust || touch.boost) {
-            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
-            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.88);
-            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+        if (activeGearNum > carState.prevGearNum) {
+          carState.gearEngageDipTimer = 0.14;
+          carState.rearWheelSpeedKmh = speedKmh;
+          carAudioEngine.triggerUpshiftBreath(95);
+          if (throttleInput > 0.65 && rpmNormLive > 0.68) {
+            carState.chassisPitchVel -= 0.16;
+            if (hasAggressiveExhaust || touch.boost) {
+              carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
+              carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.88);
+              carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+              carAudioEngine.triggerShiftPop(0.76, upg.exhaustShot, true);
+            }
           }
-          carAudioEngine.triggerShiftPop(0.76, false, true);
         } else if (activeGearNum < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
           if (hasAggressiveExhaust || touch.boost) {
-            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
+            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
             carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.84);
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+            carAudioEngine.triggerShiftPop(0.72, upg.exhaustShot, false);
           }
-          carAudioEngine.triggerShiftPop(0.72, false, false);
         }
         carState.prevGearNum = activeGearNum;
       }
@@ -1799,21 +1804,26 @@ export async function createOpenWorldActors(options: {
       activeGearNum = g;
       targetGearLabel = `D${g}`;
       if (engineRunning && g !== carState.prevGearNum) {
-        if (g > carState.prevGearNum && throttleInput > 0.65 && rpmNormLive > 0.68) {
-          carState.chassisPitchVel -= 0.14;
-          if (hasAggressiveExhaust || touch.boost) {
-            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
-            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
-            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+        if (g > carState.prevGearNum) {
+          carState.gearEngageDipTimer = 0.14;
+          carState.rearWheelSpeedKmh = speedKmh;
+          carAudioEngine.triggerUpshiftBreath(95);
+          if (throttleInput > 0.65 && rpmNormLive > 0.68) {
+            carState.chassisPitchVel -= 0.14;
+            if (hasAggressiveExhaust || touch.boost) {
+              carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.16);
+              carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
+              carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+              carAudioEngine.triggerShiftPop(0.74, upg.exhaustShot, true);
+            }
           }
-          carAudioEngine.triggerShiftPop(0.74, false, true);
         } else if (g < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
           if (hasAggressiveExhaust || touch.boost) {
-            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
+            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.16);
             carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.78);
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+            carAudioEngine.triggerShiftPop(0.68, upg.exhaustShot, false);
           }
-          carAudioEngine.triggerShiftPop(0.68, false, false);
         }
         carState.prevGearNum = g;
       }
@@ -2763,38 +2773,37 @@ export async function createOpenWorldActors(options: {
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
         const engineTierNow = getEngineAggressionTier(upg.engineId);
-        const hasPopTune = hasAggressiveExhaust || engineTierNow >= 1;
         const atNeutralLimiter = throttleInput > 0.84 && carState.rpm > liveRedlineRpm - 380;
         carState.atLimiter = atNeutralLimiter;
         const isHellcatProf = phys.engineProfile === 'dodge_hellcat_v8';
         const isBmwBannerProf = phys.engineProfile === 'bmw_m2_competition_s55_i6';
-        const limHz = 7.6 + engineTierNow * 1.5;
+        const limHz = 6.2 + engineTierNow * 1.1;
         const limCyc = (elapsed * limHz) % 1;
         const neutralDip = isBmwBannerProf
-          ? -310 - engineTierNow * 95
-          : isHellcatProf && !hasPopTune
-            ? -140
-            : -260 - engineTierNow * 85;
+          ? -140
+          : isHellcatProf && !hasAggressiveExhaust
+            ? -110
+            : -220 - engineTierNow * 65;
         const neutralLimiterRipple = atNeutralLimiter
-          ? limCyc < 0.34
+          ? limCyc < 0.32
             ? neutralDip
-            : 38 + engineTierNow * 12
+            : 28 + engineTierNow * 8
           : 0;
         const limCooldown = Math.max(
-          0.13,
-          (upg.exhaustShot ? 0.16 : hasPopTune ? 0.19 : 0.28) - engineTierNow * 0.025,
+          0.20,
+          (upg.exhaustShot ? 0.22 : hasAggressiveExhaust ? 0.26 : 0.36) - engineTierNow * 0.02,
         );
         if (atNeutralLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(
             carState.flameHoldTimer,
-            upg.exhaustShot ? 0.12 : hasPopTune ? 0.10 : 0.08,
+            upg.exhaustShot ? 0.12 : hasAggressiveExhaust ? 0.10 : 0.075,
           );
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasPopTune ? 1.12 : 0.90);
-          if (hasPopTune) {
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.08 : 0.88);
+          if (hasAggressiveExhaust) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
-              Math.min(1.0, 0.88 + engineTierNow * 0.05),
+              Math.min(1.0, 0.86 + engineTierNow * 0.04),
               upg.exhaustShot,
               false,
             );
@@ -2870,12 +2879,14 @@ export async function createOpenWorldActors(options: {
           liveFinalDrive,
           liveTireRadius,
         );
-        // Immediate torque-converter stall flare on pedal stomp scaled by engine torque/weight (CPM punch!)
+        // Immediate torque-converter stall flare on launch (suppressed during crisp upshift RPM drop!)
         const torquePowerFactor = clamp((livePeakTorqueNm / Math.max(950, mass)) / 0.34, 0.72, 1.55);
         const launchSlip =
-          activeGearNum === 1
-            ? throttleInput * (1 - clamp(liveSpeedKmh / 24, 0, 1)) * 1280 * torquePowerFactor
-            : throttleInput * 260 * torquePowerFactor;
+          carState.gearEngageDipTimer > 0
+            ? 0
+            : activeGearNum === 1
+              ? throttleInput * (1 - clamp(liveSpeedKmh / 24, 0, 1)) * 1280 * torquePowerFactor
+              : throttleInput * 220 * torquePowerFactor;
         const driftFlare =
           !carState.airborne &&
           (lateralSlideActive || cornerDriftFlareActive) &&
@@ -2896,36 +2907,35 @@ export async function createOpenWorldActors(options: {
             carState.rpm > liveRedlineRpm - 240);
         carState.atLimiter = atLimiter;
         const engineTierDrive = getEngineAggressionTier(upg.engineId);
-        const hasPopTuneDrive = hasAggressiveExhaust || engineTierDrive >= 1;
         const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
         const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
-        const limHzDrive = 7.6 + engineTierDrive * 1.5;
+        const limHzDrive = 6.2 + engineTierDrive * 1.1;
         const limCyc = (elapsed * limHzDrive) % 1;
         const driveDip = isBmwBannerDrive
-          ? -290 - engineTierDrive * 85
-          : isHellcatProfDrive && !hasPopTuneDrive
-            ? -130
-            : -240 - engineTierDrive * 80;
+          ? -140
+          : isHellcatProfDrive && !hasAggressiveExhaust
+            ? -110
+            : -210 - engineTierDrive * 60;
         const limiterBounce = atLimiter
-          ? limCyc < 0.32
+          ? limCyc < 0.30
             ? driveDip
-            : 36 + engineTierDrive * 10
+            : 26 + engineTierDrive * 8
           : 0;
         const limCooldown = Math.max(
-          0.13,
-          (upg.exhaustShot ? 0.16 : hasPopTuneDrive ? 0.19 : 0.28) - engineTierDrive * 0.025,
+          0.20,
+          (upg.exhaustShot ? 0.22 : hasAggressiveExhaust ? 0.26 : 0.36) - engineTierDrive * 0.02,
         );
         if (atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(
             carState.flameHoldTimer,
-            upg.exhaustShot ? 0.12 : hasPopTuneDrive ? 0.10 : 0.08,
+            upg.exhaustShot ? 0.12 : hasAggressiveExhaust ? 0.10 : 0.075,
           );
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasPopTuneDrive ? 1.12 : 0.92);
-          if (hasPopTuneDrive) {
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.08 : 0.88);
+          if (hasAggressiveExhaust) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
-              Math.min(1.0, 0.90 + engineTierDrive * 0.05),
+              Math.min(1.0, 0.88 + engineTierDrive * 0.04),
               upg.exhaustShot,
               false,
             );
@@ -2950,15 +2960,18 @@ export async function createOpenWorldActors(options: {
         carState.rpm = Math.max(clampedTarget, carState.rpm - decelRpmPerSec * dt);
       } else {
         const engineTierRamp = getEngineAggressionTier(upg.engineId);
+        const isUpshiftDrop = carState.gearEngageDipTimer > 0 && clampedTarget < carState.rpm;
         const rpmDampRate = inCatchSurge
           ? 24
-          : clampedTarget >= carState.rpm
-            ? activeGear === 'P' || activeGear === 'N'
-              ? 11.5 + engineTierRamp * 3.8
-              : throttleInput > 0.25
-                ? 21.5 + engineTierRamp * 3.2
-                : 14.5 + engineTierRamp * 2.0
-            : 6.4 + engineTierRamp * 1.4;
+          : isUpshiftDrop
+            ? 28
+            : clampedTarget >= carState.rpm
+              ? activeGear === 'P' || activeGear === 'N'
+                ? 11.5 + engineTierRamp * 3.8
+                : throttleInput > 0.25
+                  ? 21.5 + engineTierRamp * 3.2
+                  : 14.5 + engineTierRamp * 2.0
+              : 7.4 + engineTierRamp * 1.4;
         carState.rpm = damp(carState.rpm, clampedTarget, rpmDampRate, dt);
       }
       carState.gearLabel = targetGearLabel;
