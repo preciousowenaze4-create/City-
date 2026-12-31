@@ -477,15 +477,15 @@ test('Old cars are removed and upgraded Dodge Challenger SRT Hellcat (2015) is t
   assert.equal(ENGINE_SOUND_PACKS.dodge_hellcat_v8.idleRpm, 760);
   assert.equal(ENGINE_SOUND_PACKS.dodge_hellcat_v8.redlineRpm, 6600);
   assert.ok(
-    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.start.startsWith('/audio/vehicles/dodge_challenger_srt_hellcat/start.wav?v=cpm_hellcat1'),
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.start.startsWith('/audio/vehicles/dodge_challenger_srt_hellcat/start.wav?v=cpm_hellcat2'),
     'Hellcat start stem must point to dodge_challenger_srt_hellcat CPM start.wav',
   );
   assert.ok(
-    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.idle.startsWith('/audio/vehicles/dodge_challenger_srt_hellcat/idle.wav?v=cpm_hellcat1'),
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.idle.startsWith('/audio/vehicles/dodge_challenger_srt_hellcat/idle.wav?v=cpm_hellcat2'),
     'Hellcat idle stem must point to dodge_challenger_srt_hellcat CPM idle.wav',
   );
   assert.ok(
-    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.supercharger?.startsWith('/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav?v=cpm_hellcat1'),
+    ENGINE_SOUND_PACKS.dodge_hellcat_v8.clips.supercharger?.startsWith('/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav?v=cpm_hellcat2'),
     'Hellcat supercharger stem must point to dodge_challenger_srt_hellcat CPM supercharger.wav',
   );
   assert.equal(

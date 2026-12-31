@@ -445,6 +445,7 @@ export class OpenWorldEngine {
   private showroomRevHeat = 0;
   private showroomRevFlameHold = 0;
   private showroomRevLastPopAt = 0;
+  private showroomRevPopSeq = 0;
   private showroomHoodState: {
     bone: THREE.Object3D | null;
     baseQuat: THREE.Quaternion | null;
@@ -2544,6 +2545,7 @@ export class OpenWorldEngine {
       this.showroomRevFlameHold,
       eff?.upgrade.exhaustShot ? 0.42 : eff?.upgrade.exhaustBurble ? 0.36 : 0.28,
     );
+    this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
     if (eff?.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
       carAudioEngine.triggerOverrunBurble(0.95);
     } else {
@@ -3341,26 +3343,27 @@ export class OpenWorldEngine {
             eff.upgrade.ecuStage >= 2 ||
             eff.upgrade.engineId !== 'stock');
 
-        const atLimiter = revThrottle > 0.85 && this.showroomRevRpm > redlineRpm - 210;
-        const limiterBounce = atLimiter ? Math.sin(elapsedNow * 38) * 45 : 0;
+        const atLimiter = !isElectricCar && revThrottle > 0.85 && this.showroomRevRpm > redlineRpm - 260;
+        const limCyc = (elapsedNow * 8.4) % 1;
+        const limiterBounce = atLimiter ? (limCyc < 0.30 ? -180 : 45) : 0;
         const targetRpm =
           idleRpm +
           revThrottle * (redlineRpm - idleRpm) +
           limiterBounce;
-        const rate = targetRpm >= this.showroomRevRpm ? 26.0 : 5.8;
+        const rate = targetRpm >= this.showroomRevRpm ? 26.0 : 6.4;
         this.showroomRevRpm = THREE.MathUtils.damp(this.showroomRevRpm, targetRpm, rate, dt);
 
         // Fire crisp blue-orange limiter crack & flame even on stock cars when held to redline; bigger on upgrades!
         if (
-          !isElectricCar &&
           atLimiter &&
-          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.19 : 0.28)
+          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.17 : 0.21)
         ) {
           this.showroomRevLastPopAt = elapsedNow;
-          const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.72;
+          const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.84;
           this.showroomRevFlame = limIntensity;
-          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.24 : hasShowroomPopExhaust ? 0.18 : 0.12);
-          carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.96 : 0.74, eff.upgrade.exhaustShot, false);
+          this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.16 : hasShowroomPopExhaust ? 0.13 : 0.11);
+          this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
+          carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.96 : 0.84, eff.upgrade.exhaustShot, false);
         }
         if (
           hasShowroomPopExhaust &&
@@ -3373,6 +3376,7 @@ export class OpenWorldEngine {
             this.showroomRevFlameHold,
             eff.upgrade.exhaustShot ? 0.34 : eff.upgrade.exhaustBurble ? 0.28 : 0.22,
           );
+          this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
           if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
             carAudioEngine.triggerOverrunBurble(0.95);
           } else {
@@ -3387,6 +3391,7 @@ export class OpenWorldEngine {
           speedKmh: 0,
           slip: 0,
           brake: false,
+          atLimiter,
           dt,
         });
 
@@ -3416,6 +3421,7 @@ export class OpenWorldEngine {
           elapsedNow,
           eff.exhaustFlameIntensity,
           this.currentSettings.graphics.vfx,
+          this.showroomRevPopSeq,
         );
         // Keep vehicle rock-solid steady ON TOP of the active floor (never damp down to y=0 inside the checkered floor!)
         if (this.showroomGroup) {

@@ -1140,7 +1140,7 @@ export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta>
         offHigh: 4600,
       },
       '/audio/vehicles/dodge_challenger_srt_hellcat/supercharger.wav',
-      'cpm_hellcat1',
+      'cpm_hellcat2',
     ),
   },
   exotic_v10_supercar: {

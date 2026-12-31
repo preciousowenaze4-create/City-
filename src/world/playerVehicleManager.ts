@@ -296,6 +296,8 @@ export interface PlayerVehicleInstance {
     flame01: number,
     elapsed: number,
     flameScale?: number,
+    allowVfx?: boolean,
+    popSeq?: number,
   ) => void;
   setRenderOptions: (opts: {
     ambientOcclusion: boolean;
@@ -1510,8 +1512,9 @@ export function rigVehicleWheelsAndParts(
         const minRadialOff = 0.08 * scaleMul;
 
         // Re-center any off-axis wheel sub-mesh (e.g. Hellcat front rim/tire shifted by (0, +0.40, -0.37))
-        // and measure the true circular tire radius from axle-centered tread/tire meshes.
+        // and measure the true circular tire radius & outer sidewall X from axle-centered tire meshes.
         let bestRadius = 0;
+        let tireOuterLocalX = 0;
         const candidateMeshes: THREE.Mesh[] = [];
         wheelObj.traverse((child) => {
           const cm = child as THREE.Mesh;
@@ -1546,24 +1549,64 @@ export function rigVehicleWheelsAndParts(
           if (looksLikeTireOrRim && maxR > bestRadius) {
             bestRadius = maxR;
           }
+          const mName = cm.name || '';
+          if (looksLikeTireOrRim && !/^(tire_stripe|tire_tread)$/i.test(mName)) {
+            const lBox = new THREE.Box3().setFromBufferAttribute(
+              cm.geometry.attributes.position as THREE.BufferAttribute,
+            );
+            const absX = Math.max(Math.abs(lBox.min.x), Math.abs(lBox.max.x));
+            if (absX > tireOuterLocalX) {
+              tireOuterLocalX = absX;
+            }
+          }
         }
 
-        // Recompute bounds after any sub-mesh re-centering
+        // Align thin sidewall stripe flush onto actual tire outer sidewall & center tread symmetrically.
+        // Determine whether wheelObj local +X faces outward from chassis centerline in root space.
+        const wheelLocalPlusXRoot = new THREE.Vector3(1, 0, 0)
+          .applyQuaternion(wheelObj.getWorldQuaternion(new THREE.Quaternion()))
+          .applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()).invert());
+        const wheelLocalPlusXFacesOutward =
+          Math.abs(wCenter.x) > 0.05
+            ? wheelLocalPlusXRoot.x * Math.sign(wCenter.x) >= 0
+            : def.label === 'fl' || def.label === 'rl';
+
+        for (const cm of candidateMeshes) {
+          const mName = cm.name || '';
+          if (/^tire_stripe$/i.test(mName) && cm.geometry?.attributes?.position) {
+            const posAttr = cm.geometry.attributes.position as THREE.BufferAttribute;
+            const sBox = new THREE.Box3().setFromBufferAttribute(posAttr);
+            const stripeLocalX = Math.max(Math.abs(sBox.min.x), Math.abs(sBox.max.x));
+            if (stripeLocalX > 0.05 && tireOuterLocalX > 0.05) {
+              const targetX = tireOuterLocalX - 0.0015;
+              cm.scale.x = Math.abs(cm.scale.x || 1) * (targetX / stripeLocalX);
+            } else {
+              cm.scale.x = Math.abs(cm.scale.x || 1);
+            }
+            cm.rotation.y = wheelLocalPlusXFacesOutward ? 0 : Math.PI;
+            cm.updateMatrixWorld(true);
+          } else if (/^tire_tread$/i.test(mName) && cm.geometry?.attributes?.position) {
+            const posAttr = cm.geometry.attributes.position as THREE.BufferAttribute;
+            const tBox = new THREE.Box3().setFromBufferAttribute(posAttr);
+            const treadCenterX = (tBox.min.x + tBox.max.x) * 0.5;
+            if (!wheelLocalPlusXFacesOutward) {
+              cm.rotation.y = Math.PI;
+              cm.position.x = treadCenterX;
+            } else {
+              cm.rotation.y = 0;
+              cm.position.x = -treadCenterX;
+            }
+            cm.updateMatrixWorld(true);
+          }
+        }
+
+        // Recompute bounds after any sub-mesh re-centering & sidewall alignment
         root.updateMatrixWorld(true);
         wBox = computeExactVertexBox(wheelObj);
         if (bestRadius >= 0.24 * scaleMul) {
           radius = bestRadius;
         } else {
           radius = Math.max(0.24 * scaleMul, Math.min(wBox.max.y - wBox.min.y, wBox.max.z - wBox.min.z) * 0.5);
-        }
-        // Mirror right-side thin sidewall stripe outward so both sides display consistently
-        const isRightSideWheel = def.label === 'fr' || def.label === 'rr';
-        if (isRightSideWheel) {
-          for (const cm of candidateMeshes) {
-            if (/^tire_stripe$/i.test(cm.name || '')) {
-              cm.scale.x = -Math.abs(cm.scale.x || 1);
-            }
-          }
         }
         void avgScaleZ;
         globalWheelBottomY = Math.min(globalWheelBottomY, wCenter.y - radius);
@@ -4149,6 +4192,7 @@ export interface ExhaustFlameRig {
     elapsed: number,
     flameScale?: number,
     allowVfx?: boolean,
+    popSeq?: number,
   ) => void;
   dispose: () => void;
 }
@@ -4239,6 +4283,7 @@ export function createExhaustFlameRig(
     let lastElapsed = -1;
     let prevFlame = 0;
     let oneShotTimer = 0;
+    let lastPopSeq = -1;
 
     const setFireNodesVisible = (visible: boolean, glowScale = 0) => {
       for (let i = 0; i < fireNodes.length; i++) {
@@ -4281,15 +4326,20 @@ export function createExhaustFlameRig(
       chassisRearZ,
       exhaustTips: nativeTips,
       setTipExtension: () => {},
-      setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
+      setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, popSeq) => {
         const dt = lastElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, elapsed - lastElapsed));
         lastElapsed = elapsed;
         const f = allowVfx && !isElectric ? Math.min(1.3, Math.max(0, flame01)) : 0;
+        const seqTriggered =
+          typeof popSeq === 'number' && lastPopSeq >= 0 && popSeq !== lastPopSeq;
+        if (typeof popSeq === 'number') {
+          lastPopSeq = popSeq;
+        }
         const flameJumped = f > 0.45 && f - prevFlame > 0.28;
         prevFlame = f;
         oneShotTimer = Math.max(0, oneShotTimer - dt);
 
-        if (f <= 0.04) {
+        if (f <= 0.04 && !seqTriggered) {
           if (activeFireMode !== 'off' && oneShotTimer <= 0) {
             switchFireAction('off', actOff, true);
             fireMixer.update(0.05);
@@ -4302,19 +4352,29 @@ export function createExhaustFlameRig(
           return;
         }
 
-        const glowStrength = Math.min(1.25, f * Math.min(1.35, Math.max(0.8, flameScale)));
+        const effectiveF = Math.max(f, seqTriggered ? 0.92 : 0);
+        const glowStrength = Math.min(1.25, effectiveF * Math.min(1.35, Math.max(0.8, flameScale)));
         setFireNodesVisible(true, glowStrength);
 
-        if (flameJumped && f >= 0.85 && actBurst) {
-          oneShotTimer = Math.min(0.75, fireBurstClip?.duration ?? 0.65);
+        if ((seqTriggered || flameJumped) && actBurst && actPop) {
+          // Use crisp rapid Pop flash for repeated limiter bangs, and full Burst plume on overrun/initial jump
+          if (seqTriggered && !flameJumped && effectiveF < 1.05) {
+            oneShotTimer = Math.min(0.22, firePopClip?.duration ?? 0.22);
+            switchFireAction('pop', actPop, true);
+          } else {
+            oneShotTimer = Math.min(0.68, fireBurstClip?.duration ?? 0.65);
+            switchFireAction('burst', actBurst, true);
+          }
+        } else if ((seqTriggered || flameJumped) && actBurst) {
+          oneShotTimer = Math.min(0.68, fireBurstClip?.duration ?? 0.65);
           switchFireAction('burst', actBurst, true);
-        } else if (flameJumped && actPop) {
-          oneShotTimer = Math.min(0.24, firePopClip?.duration ?? 0.22);
+        } else if ((seqTriggered || flameJumped) && actPop) {
+          oneShotTimer = Math.min(0.22, firePopClip?.duration ?? 0.22);
           switchFireAction('pop', actPop, true);
         } else if (oneShotTimer <= 0) {
-          if (f >= 0.38 && actLoop) {
+          if (effectiveF >= 0.38 && actLoop) {
             switchFireAction('loop', actLoop, false);
-          } else if (f >= 0.10 && actIdle) {
+          } else if (effectiveF >= 0.10 && actIdle) {
             switchFireAction('idle', actIdle, false);
           } else if (actPop) {
             switchFireAction('pop', actPop, false);
@@ -5820,8 +5880,10 @@ export async function createPlayerVehicleInstance(
     flame01: number,
     elapsed: number,
     flameScale = 1.0,
+    allowVfx = allowVfxState,
+    popSeq?: number,
   ) => {
-    exhaustRig.setExhaustFx(heat01, flame01, elapsed, flameScale, allowVfxState);
+    exhaustRig.setExhaustFx(heat01, flame01, elapsed, flameScale, allowVfx && allowVfxState, popSeq);
   };
 
   const setLights = (

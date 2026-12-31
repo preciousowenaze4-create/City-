@@ -437,6 +437,8 @@ export async function createOpenWorldActors(options: {
     prevThrottleInput: 0,
     lastOverrunPopAt: -10,
     lastLimiterPopAt: -10,
+    exhaustPopSeq: 0,
+    atLimiter: false,
     chassisPitch: 0,
     chassisPitchVel: 0,
     chassisRoll: 0,
@@ -1751,12 +1753,14 @@ export async function createOpenWorldActors(options: {
           if (hasAggressiveExhaust || touch.boost) {
             carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
             carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.88);
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
           }
           carAudioEngine.triggerShiftPop(0.76, false, true);
         } else if (activeGearNum < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
           if (hasAggressiveExhaust || touch.boost) {
             carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.20);
             carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.84);
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
           }
           carAudioEngine.triggerShiftPop(0.72, false, false);
         }
@@ -1808,12 +1812,14 @@ export async function createOpenWorldActors(options: {
           if (hasAggressiveExhaust || touch.boost) {
             carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
             carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
           }
           carAudioEngine.triggerShiftPop(0.74, false, true);
         } else if (g < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
           if (hasAggressiveExhaust || touch.boost) {
             carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
             carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.78);
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
           }
           carAudioEngine.triggerShiftPop(0.68, false, false);
         }
@@ -2749,12 +2755,14 @@ export async function createOpenWorldActors(options: {
       carState.exhaustTemp = Math.max(0, carState.exhaustTemp - (0.04 + liveSpeedKmh * 0.0005) * dt);
       carState.exhaustFlame = damp(carState.exhaustFlame, 0, 12, dt);
       carState.flameHoldTimer = 0;
+      carState.atLimiter = false;
       carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 8, dt);
     } else if (carState.engineState === 'running') {
       const inCatchSurge = false;
       const flareBoost = 0;
       const engageDip = !isElectric && carState.gearEngageDipTimer > 0 ? -85 : 0;
       let targetRpm = phys.idleRpm + engageDip;
+      carState.atLimiter = false;
 
       if (isElectric && (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72)) {
         // Real EVs sit calm in Park/Neutral without free-revving or bouncing off a fuel-cut limiter
@@ -2762,23 +2770,27 @@ export async function createOpenWorldActors(options: {
         targetRpm = phys.idleRpm;
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const atNeutralLimiter = throttleInput > 0.88 && carState.rpm > liveRedlineRpm - 320;
-        const neutralLimiterRipple = atNeutralLimiter ? Math.sin(elapsed * 38) * 38 : 0;
+        const atNeutralLimiter = throttleInput > 0.86 && carState.rpm > liveRedlineRpm - 340;
+        carState.atLimiter = atNeutralLimiter;
+        const limCyc = (elapsed * 8.4) % 1;
+        const neutralLimiterRipple = atNeutralLimiter ? (limCyc < 0.30 ? -175 : 42) : 0;
+        const limCooldown = upg.exhaustShot ? 0.14 : 0.18;
         if (
           atNeutralLimiter &&
           (hasAggressiveExhaust || phys.engineProfile === 'dodge_hellcat_v8') &&
-          elapsed - carState.lastLimiterPopAt > 0.22
+          elapsed - carState.lastLimiterPopAt > limCooldown
         ) {
           carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.16);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.86);
-          carAudioEngine.triggerShiftPop(0.80, false, false);
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.15 : 0.11);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.94);
+          carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+          carAudioEngine.triggerShiftPop(0.92, upg.exhaustShot, false);
         }
-        // Smooth CPM free-rev in Park/Neutral up to sustained redline without restarts or phantom gear shifts
+        // Smooth CPM free-rev in Park/Neutral up to rhythmic redline bounce without restarts or phantom gear shifts
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.96 +
+          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.98 +
           neutralLimiterRipple;
       } else if (isElectric && activeGear === 'R') {
         // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
@@ -2863,18 +2875,22 @@ export async function createOpenWorldActors(options: {
         const baseDriveRpm = Math.max(phys.idleRpm + engageDip, coupledRpm);
         const atLimiter =
           (activeGear === 'M' || activeGearNum >= liveGears || carState.airborne) &&
-          throttleInput > 0.88 &&
-          carState.rpm > liveRedlineRpm - 190;
-        const limiterBounce = atLimiter ? Math.sin(elapsed * 38) * 42 : 0;
+          throttleInput > 0.86 &&
+          carState.rpm > liveRedlineRpm - 240;
+        carState.atLimiter = atLimiter;
+        const limCyc = (elapsed * 8.4) % 1;
+        const limiterBounce = atLimiter ? (limCyc < 0.30 ? -185 : 45) : 0;
+        const limCooldown = upg.exhaustShot ? 0.14 : 0.19;
         if (
           atLimiter &&
           (hasAggressiveExhaust || phys.engineProfile === 'dodge_hellcat_v8') &&
-          elapsed - carState.lastLimiterPopAt > 0.24
+          elapsed - carState.lastLimiterPopAt > limCooldown
         ) {
           carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.90);
-          carAudioEngine.triggerShiftPop(0.84, false, false);
+          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.15 : 0.12);
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.95);
+          carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+          carAudioEngine.triggerShiftPop(0.94, upg.exhaustShot, false);
         }
         targetRpm =
           baseDriveRpm + flareBoost + launchSlip + driftFlare + freeRevBlend + limiterBounce;
@@ -2931,6 +2947,7 @@ export async function createOpenWorldActors(options: {
           : clamp(0.64 + rpmNorm * 0.26 + carState.exhaustTemp * 0.14, 0.66, 0.96);
         carState.flameHoldTimer = upg.exhaustShot ? 0.34 : upg.exhaustBurble ? 0.28 : 0.22;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
+        carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
         carState.recentThrottlePeak = 0;
         if (upg.exhaustBurble && !upg.exhaustShot) {
           carAudioEngine.triggerOverrunBurble(popPower);
@@ -3053,6 +3070,8 @@ export async function createOpenWorldActors(options: {
         settings.graphics.vfx ? carState.exhaustFlame : 0,
         elapsed,
         eff.exhaustFlameIntensity,
+        settings.graphics.vfx,
+        carState.exhaustPopSeq,
       );
 
       activeVehicle.setLights(
@@ -3361,6 +3380,7 @@ export async function createOpenWorldActors(options: {
       inGear: audioGearNumber > 0,
       gearNumber: audioGearNumber,
       sportMode: touch.sportMode,
+      atLimiter: carState.atLimiter,
       surface: groundSurface,
       brake: brakeInput || handbrakeInput,
       airborne: carState.airborne,
