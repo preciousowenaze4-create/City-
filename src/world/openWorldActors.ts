@@ -6,6 +6,7 @@ import {
   DEFAULT_GEAR_RATIOS,
   ENGINE_SOUND_PACKS,
   getEffectiveVehicleSpecs,
+  getEngineAggressionTier,
   getSelectedVehicleSpec,
   type GarageVehicleSpec,
 } from './garageVehicles';
@@ -1660,27 +1661,11 @@ export async function createOpenWorldActors(options: {
       }
     }
 
-    // Real-time dirt buildup (faster off-road & higher speeds; cleans cleanly inside car wash)
-    if (!carState.isWashing && !carState.carWashLocked && Math.abs(carState.speed) > 0.8) {
-      const surf = worldState?.surfaceAt?.(carState.x, carState.z, carState.y) ?? 'road';
-      const offRoadNow = surf === 'grass' || surf === 'gravel';
-      const dirtGain = computeDirtGainPerSec({
-        speedMs: carState.speed,
-        offRoad: offRoadNow,
-        wetWeather: false,
-      });
-      if (dirtGain > 0) {
-        carState.dirtLevel = Math.min(100, carState.dirtLevel + dirtGain * dt);
-        const roundedDirt = Math.round(carState.dirtLevel);
-        if (Math.abs(roundedDirt - carState.lastAppliedDirtVis) >= 2) {
-          carState.lastAppliedDirtVis = roundedDirt;
-          activeVehicle?.setDirtLevel?.(carState.dirtLevel / 100);
-        }
-        if (elapsed - carState.lastDirtPersistAt >= 5.0) {
-          carState.lastDirtPersistAt = elapsed;
-          writeCarDirtLevel(activeSpec.id, carState.dirtLevel);
-        }
-      }
+    // Keep the player's chosen permanent body color untouched across all cities (no automatic mud/dirt repaint)
+    if (carState.dirtLevel !== 0) {
+      carState.dirtLevel = 0;
+      carState.lastAppliedDirtVis = 0;
+      activeVehicle?.setDirtLevel?.(0);
     }
 
     if (carState.fuelCapHoldTimer > 0 && !carState.isRefueling) {
@@ -2777,34 +2762,49 @@ export async function createOpenWorldActors(options: {
         targetRpm = phys.idleRpm;
       } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const atNeutralLimiter = throttleInput > 0.86 && carState.rpm > liveRedlineRpm - 340;
+        const engineTierNow = getEngineAggressionTier(upg.engineId);
+        const hasPopTune = hasAggressiveExhaust || engineTierNow >= 1;
+        const atNeutralLimiter = throttleInput > 0.84 && carState.rpm > liveRedlineRpm - 380;
         carState.atLimiter = atNeutralLimiter;
         const isHellcatProf = phys.engineProfile === 'dodge_hellcat_v8';
         const isBmwBannerProf = phys.engineProfile === 'bmw_m2_competition_s55_i6';
-        const limCyc = (elapsed * 7.2) % 1;
+        const limHz = 7.6 + engineTierNow * 1.5;
+        const limCyc = (elapsed * limHz) % 1;
+        const neutralDip = isBmwBannerProf
+          ? -310 - engineTierNow * 95
+          : isHellcatProf && !hasPopTune
+            ? -140
+            : -260 - engineTierNow * 85;
         const neutralLimiterRipple = atNeutralLimiter
-          ? limCyc < 0.30
-            ? (isHellcatProf && !hasAggressiveExhaust ? -52 : isBmwBannerProf ? -115 : -175)
-            : (isHellcatProf && !hasAggressiveExhaust ? 14 : isBmwBannerProf ? 30 : 42)
+          ? limCyc < 0.34
+            ? neutralDip
+            : 38 + engineTierNow * 12
           : 0;
-        const limCooldown = upg.exhaustShot ? 0.24 : hasAggressiveExhaust ? 0.28 : 0.34;
+        const limCooldown = Math.max(
+          0.13,
+          (upg.exhaustShot ? 0.16 : hasPopTune ? 0.19 : 0.28) - engineTierNow * 0.025,
+        );
         if (atNeutralLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(
             carState.flameHoldTimer,
-            upg.exhaustShot ? 0.115 : hasAggressiveExhaust ? 0.095 : 0.085,
+            upg.exhaustShot ? 0.12 : hasPopTune ? 0.10 : 0.08,
           );
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.05 : 0.90);
-          if (hasAggressiveExhaust) {
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasPopTune ? 1.12 : 0.90);
+          if (hasPopTune) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(0.88, upg.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(
+              Math.min(1.0, 0.88 + engineTierNow * 0.05),
+              upg.exhaustShot,
+              false,
+            );
           }
         }
-        // Smooth CPM free-rev in Park/Neutral up to rhythmic redline bounce without restarts or phantom gear shifts
+        // Crisp CPM free-rev in Park/Neutral with real 2-step redline bounce and fire pops
         targetRpm =
           phys.idleRpm +
           flareBoost +
-          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.98 +
+          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.99 +
           neutralLimiterRipple;
       } else if (isElectric && activeGear === 'R') {
         // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
@@ -2895,25 +2895,40 @@ export async function createOpenWorldActors(options: {
             throttleInput > 0.86 &&
             carState.rpm > liveRedlineRpm - 240);
         carState.atLimiter = atLimiter;
+        const engineTierDrive = getEngineAggressionTier(upg.engineId);
+        const hasPopTuneDrive = hasAggressiveExhaust || engineTierDrive >= 1;
         const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
         const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
-        const limCyc = (elapsed * 7.2) % 1;
+        const limHzDrive = 7.6 + engineTierDrive * 1.5;
+        const limCyc = (elapsed * limHzDrive) % 1;
+        const driveDip = isBmwBannerDrive
+          ? -290 - engineTierDrive * 85
+          : isHellcatProfDrive && !hasPopTuneDrive
+            ? -130
+            : -240 - engineTierDrive * 80;
         const limiterBounce = atLimiter
-          ? limCyc < 0.30
-            ? (isHellcatProfDrive && !hasAggressiveExhaust ? -58 : isBmwBannerDrive ? -115 : -185)
-            : (isHellcatProfDrive && !hasAggressiveExhaust ? 16 : isBmwBannerDrive ? 30 : 45)
+          ? limCyc < 0.32
+            ? driveDip
+            : 36 + engineTierDrive * 10
           : 0;
-        const limCooldown = upg.exhaustShot ? 0.24 : hasAggressiveExhaust ? 0.28 : 0.34;
+        const limCooldown = Math.max(
+          0.13,
+          (upg.exhaustShot ? 0.16 : hasPopTuneDrive ? 0.19 : 0.28) - engineTierDrive * 0.025,
+        );
         if (atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(
             carState.flameHoldTimer,
-            upg.exhaustShot ? 0.115 : hasAggressiveExhaust ? 0.095 : 0.085,
+            upg.exhaustShot ? 0.12 : hasPopTuneDrive ? 0.10 : 0.08,
           );
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.05 : 0.92);
-          if (hasAggressiveExhaust) {
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasPopTuneDrive ? 1.12 : 0.92);
+          if (hasPopTuneDrive) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(0.90, upg.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(
+              Math.min(1.0, 0.90 + engineTierDrive * 0.05),
+              upg.exhaustShot,
+              false,
+            );
           }
         }
         targetRpm =
@@ -2934,11 +2949,16 @@ export async function createOpenWorldActors(options: {
         const decelRpmPerSec = (baseDecel + 0.65 * Math.max(0, carState.rpm - phys.idleRpm)) * approach;
         carState.rpm = Math.max(clampedTarget, carState.rpm - decelRpmPerSec * dt);
       } else {
+        const engineTierRamp = getEngineAggressionTier(upg.engineId);
         const rpmDampRate = inCatchSurge
           ? 24
           : clampedTarget >= carState.rpm
-            ? (activeGear === 'P' || activeGear === 'N' ? 11.5 : throttleInput > 0.25 ? 21.5 : 14.5)
-            : 6.4;
+            ? activeGear === 'P' || activeGear === 'N'
+              ? 11.5 + engineTierRamp * 3.8
+              : throttleInput > 0.25
+                ? 21.5 + engineTierRamp * 3.2
+                : 14.5 + engineTierRamp * 2.0
+            : 6.4 + engineTierRamp * 1.4;
         carState.rpm = damp(carState.rpm, clampedTarget, rpmDampRate, dt);
       }
       carState.gearLabel = targetGearLabel;

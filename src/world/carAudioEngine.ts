@@ -1096,11 +1096,14 @@ export class CarAudioEngine {
     const urls = this.getActiveClipUrls();
     if (urls.length === 0) return;
 
-    // Phase 1: Decode start + idle (and continuous start+idle stream) immediately so ignition crank & first catch never wait
+    // Phase 1: Decode start + idle (+ continuous stream & real exhaust pop) immediately so ignition & first 2-step pop never wait
     const bootUrls = new Set<string>(
-      [clipsSnapshot.continuousStartIdle, clipsSnapshot.start, clipsSnapshot.idle].filter(
-        (u): u is string => Boolean(u),
-      ),
+      [
+        clipsSnapshot.continuousStartIdle,
+        clipsSnapshot.start,
+        clipsSnapshot.idle,
+        clipsSnapshot.pop,
+      ].filter((u): u is string => Boolean(u)),
     );
     await Promise.all(Array.from(bootUrls).map((u) => this.fetchAndDecode(u)));
 
@@ -1380,11 +1383,11 @@ export class CarAudioEngine {
     const isHellcat = this.profile === 'dodge_hellcat_v8';
     const presenceScale =
       (isHellcat ? 1.24 : 1.26) +
-      engineTier * 0.055 +
-      effectiveExh * 0.095 +
-      (this.tuningEcuStage >= 1 ? 0.04 : 0) +
-      (this.tuningEcuStage >= 2 ? 0.05 : 0);
-    return clamp(this.carVolScale * presenceScale, 0, 1.92);
+      engineTier * 0.095 +
+      effectiveExh * 0.10 +
+      (this.tuningEcuStage >= 1 ? 0.05 : 0) +
+      (this.tuningEcuStage >= 2 ? 0.06 : 0);
+    return clamp(this.carVolScale * presenceScale, 0, 2.05);
   }
 
   private applyExhaustToneProfile(): void {
@@ -2455,8 +2458,16 @@ export class CarAudioEngine {
       }
 
       const safeDt = clampNumber(dt, 0.004, 0.05);
+      const engineTier = getEngineAggressionTier(this.tuningEngineId);
+      const effectiveExh = Math.max(
+        this.tuningExhaustTier,
+        this.tuningExhaustShot ? 2 : this.tuningExhaustBurble ? 1 : 0,
+      );
       const loadInput = clampNumber(throttle, 0, 1);
-      const loadRate = loadInput > this.smoothedLoad ? 22.0 : 10.5;
+      const loadRate =
+        loadInput > this.smoothedLoad
+          ? 22.0 + engineTier * 5.0
+          : 10.5 + engineTier * 2.5;
       this.smoothedLoad +=
         (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
       this.prevThrottleInput = loadInput;
@@ -2478,29 +2489,39 @@ export class CarAudioEngine {
           : clampNumber((elapsedStart - 1.15) / 0.22, 0, 1);
       const revLift = clampNumber(Math.max(rpmNorm, this.smoothedLoad * 0.72), 0, 1) * barkGuard;
 
+      // Crisp 2-step limiter pulse when bouncing on redline (synced with real exhaust pop.wav + flame bursts)
+      const isTwoStepCut =
+        atLimiter && loadInput > 0.72 && barkGuard > 0.5 && (engineTier >= 1 || effectiveExh >= 1 || this.tuningEcuStage >= 2);
+      const limHz = 7.6 + engineTier * 1.5;
+      const limCycle = isTwoStepCut ? (now * limHz) % 1 : 0;
+      const inLimCut = isTwoStepCut && limCycle < 0.24;
+
       if (this.startSource) {
         const pitchCurve = Math.pow(rpmNorm, 0.92);
+        const pitchSpan = 1.38 + engineTier * 0.14;
+        const cutPitchDrop = inLimCut ? -0.10 - engineTier * 0.03 : 0;
         const targetRate = clampNumber(
-          1.0 + (pitchCurve * 1.38 + this.smoothedLoad * 0.10) * barkGuard,
+          1.0 + (pitchCurve * pitchSpan + this.smoothedLoad * (0.10 + engineTier * 0.04) + cutPitchDrop) * barkGuard,
           1.0,
-          2.48,
+          2.65,
         );
-        this.startSource.playbackRate.setTargetAtTime(targetRate, now, 0.022);
+        this.startSource.playbackRate.setTargetAtTime(targetRate, now, inLimCut ? 0.008 : 0.020);
       }
 
-      // Never lower below 1.0 — boost clearly up to 1.48 as RPM/throttle climbs (safe headroom under ceiling)
+      // Never lower below 1.0 during normal running — boost clearly as engine/exhaust is upgraded
       if (this.startGain && this.startSource) {
-        const targetGain = 1.0 + revLift * 0.48;
-        this.startGain.gain.setTargetAtTime(targetGain, now, 0.026);
+        const fullGain = 1.0 + revLift * (0.48 + engineTier * 0.12 + effectiveExh * 0.06);
+        const targetGain = inLimCut ? Math.max(0.62, fullGain * 0.54) : fullGain;
+        this.startGain.gain.setTargetAtTime(targetGain, now, inLimCut ? 0.006 : 0.024);
       }
 
       // Lift 96%-sub-180Hz idle rumble into crisp, clear car midrange when revving (stays flat 0 dB at cold start)
       if (this.startPresenceEq) {
         this.startPresenceEq.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.035);
-        this.startPresenceEq.gain.setTargetAtTime(revLift * 5.4, now, 0.035);
+        this.startPresenceEq.gain.setTargetAtTime(revLift * (5.4 + engineTier * 1.4), now, 0.035);
       }
       if (this.startHighShelf) {
-        this.startHighShelf.gain.setTargetAtTime(revLift * 2.8, now, 0.035);
+        this.startHighShelf.gain.setTargetAtTime(revLift * (2.8 + engineTier * 0.8), now, 0.035);
       }
       return;
     }
@@ -2793,18 +2814,34 @@ export class CarAudioEngine {
       }
     }
 
-    // Crisp ignition-cut dip on upshifts and smooth CPM redline hold (aggressive chop only on tuned/aftermarket exhaust)
+    // Crisp ignition-cut dip on upshifts and rhythmic 2-step redline bounce (stronger with upgraded engine/exhaust)
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const engineTierLim = getEngineAggressionTier(this.tuningEngineId);
     const isShiftCut = !isEv && nowMs < this.shiftCutUntilMs;
     const isLimiterChop = !isEv && atLimiter && loadInput > 0.72;
     const hasCustomExhaust =
-      this.tuningExhaustTier >= 1 || this.tuningExhaustBurble || this.tuningExhaustShot || this.tuningEcuStage >= 2;
-    const limiterCycle = isLimiterChop ? (now * 8.4) % 1 : 0;
-    const limiterInCut = isLimiterChop && limiterCycle < (isHellcat ? 0.20 : 0.28);
-    const hellcatLimGain = hasCustomExhaust ? 0.80 : 0.92;
-    const targetCutGain = isShiftCut ? 0.56 : limiterInCut ? (isHellcat ? hellcatLimGain : 0.44) : 1.0;
+      engineTierLim >= 1 ||
+      this.tuningExhaustTier >= 1 ||
+      this.tuningExhaustBurble ||
+      this.tuningExhaustShot ||
+      this.tuningEcuStage >= 2;
+    const limiterHz = 7.6 + engineTierLim * 1.5;
+    const limiterCycle = isLimiterChop ? (now * limiterHz) % 1 : 0;
+    const limiterInCut = isLimiterChop && limiterCycle < (hasCustomExhaust ? 0.28 : 0.22);
+    const hellcatLimGain = hasCustomExhaust ? Math.max(0.46, 0.62 - engineTierLim * 0.04) : 0.84;
+    const targetCutGain = isShiftCut
+      ? 0.54
+      : limiterInCut
+        ? isHellcat
+          ? hellcatLimGain
+          : 0.42
+        : 1.0;
     if (this.engineCutGain) {
-      this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, isLimiterChop ? (isHellcat ? 0.014 : 0.0055) : 0.012);
+      this.engineCutGain.gain.setTargetAtTime(
+        targetCutGain,
+        now,
+        isLimiterChop ? (hasCustomExhaust ? 0.005 : 0.012) : 0.012,
+      );
     }
 
     // Exterior vs closed-cabin acoustic filter: crystal-clear open roar outside, warm insulated tone inside closed cockpit
@@ -2831,7 +2868,7 @@ export class CarAudioEngine {
   public triggerShiftPop(intensity = 0.85, forceShotgun = false, cutEngine = true): boolean {
     if (
       this.isSilentProfile() ||
-      this.isStartOnlyProfile() ||
+      (this.isStartOnlyProfile() && !this.clips.pop) ||
       (this.clips.singleRevLoop && !this.clips.pop) ||
       this.profile === 'polestar_4_ev'
     ) {
@@ -2938,7 +2975,7 @@ export class CarAudioEngine {
   public triggerOverrunBurble(intensity = 0.85): boolean {
     if (
       this.isSilentProfile() ||
-      this.isStartOnlyProfile() ||
+      (this.isStartOnlyProfile() && !this.clips.pop) ||
       (this.clips.singleRevLoop && !this.clips.pop) ||
       this.profile === 'polestar_4_ev'
     ) {

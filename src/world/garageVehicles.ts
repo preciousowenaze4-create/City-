@@ -1043,6 +1043,7 @@ export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
   continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_banner2',
   idleLoopStartSec: 55912 / 44100,
   idleLoopEndSec: 117077 / 44100,
+  pop: '/audio/vehicles/bmw_m2_cs/pop.wav',
   onLow: '',
   onHigh: '',
   offLow: '',

@@ -1580,6 +1580,249 @@ export function rigVehicleWheelsAndParts(
       }
 
       root.updateMatrixWorld(true);
+
+      // Straighten any baked camber/toe stored directly inside raw wheel vertex buffers
+      // (even when every node quaternion is identity, e.g. ±2.30°/±3.00° Hellcat & ±3.00° BMW M2 Comp).
+      // Measure the true rotational symmetry axis on circular tire/outer-ring meshes via 3x3 covariance PCA,
+      // verify radial roundness strictly improves, then rotate the rigid wheelObj onto exact ±X.
+      {
+        const wheelMeshes: THREE.Mesh[] = [];
+        wheelObj.traverse((child) => {
+          const cm = child as THREE.Mesh;
+          if (!cm.isMesh || !cm.visible || !cm.geometry?.attributes?.position) return;
+          if (/caliper|calliper|brake/i.test(cm.name || '')) return;
+          wheelMeshes.push(cm);
+        });
+
+        const symEig3Smallest = (C: number[][]): [number, number, number] => {
+          const A = [
+            [C[0][0], C[0][1], C[0][2]],
+            [C[1][0], C[1][1], C[1][2]],
+            [C[2][0], C[2][1], C[2][2]],
+          ];
+          const V = [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+          ];
+          for (let iter = 0; iter < 40; iter++) {
+            let p = 0;
+            let q = 1;
+            let max = Math.abs(A[0][1]);
+            if (Math.abs(A[0][2]) > max) {
+              max = Math.abs(A[0][2]);
+              p = 0;
+              q = 2;
+            }
+            if (Math.abs(A[1][2]) > max) {
+              max = Math.abs(A[1][2]);
+              p = 1;
+              q = 2;
+            }
+            if (max < 1e-12) break;
+            const diff = A[q][q] - A[p][p];
+            const t =
+              Math.abs(diff) < 1e-12
+                ? A[p][q] >= 0
+                  ? 1
+                  : -1
+                : Math.sign(A[p][q]) /
+                  (Math.abs(diff) / (2 * Math.abs(A[p][q])) +
+                    Math.sqrt(1 + Math.pow(diff / (2 * Math.abs(A[p][q])), 2)));
+            const c = 1 / Math.sqrt(1 + t * t);
+            const s = t * c;
+            const App = A[p][p];
+            const Aqq = A[q][q];
+            const Apq = A[p][q];
+            A[p][p] = c * c * App - 2 * s * c * Apq + s * s * Aqq;
+            A[q][q] = s * s * App + 2 * s * c * Apq + c * c * Aqq;
+            A[p][q] = 0;
+            A[q][p] = 0;
+            for (let r = 0; r < 3; r++) {
+              if (r !== p && r !== q) {
+                const Arp = A[r][p];
+                const Arq = A[r][q];
+                A[r][p] = A[p][r] = c * Arp - s * Arq;
+                A[r][q] = A[q][r] = s * Arp + c * Arq;
+              }
+              const Vrp = V[r][p];
+              const Vrq = V[r][q];
+              V[r][p] = c * Vrp - s * Vrq;
+              V[r][q] = s * Vrp + c * Vrq;
+            }
+          }
+          let minIdx = 0;
+          if (A[1][1] < A[minIdx][minIdx]) minIdx = 1;
+          if (A[2][2] < A[minIdx][minIdx]) minIdx = 2;
+          return [V[0][minIdx], V[1][minIdx], V[2][minIdx]];
+        };
+
+        const tmpMatToRoot = new THREE.Matrix4();
+        const tmpV = new THREE.Vector3();
+        const measureSectorSpread = (
+          pts: Float32Array,
+          count: number,
+          mx: number,
+          my: number,
+          mz: number,
+          qRot: THREE.Quaternion | null,
+        ): number => {
+          const bins = new Float64Array(36);
+          const v = new THREE.Vector3();
+          for (let i = 0; i < count; i++) {
+            v.set(pts[i * 3] - mx, pts[i * 3 + 1] - my, pts[i * 3 + 2] - mz);
+            if (qRot) v.applyQuaternion(qRot);
+            const r = Math.hypot(v.y, v.z);
+            const bi = Math.min(
+              35,
+              Math.max(0, Math.floor(((Math.atan2(v.z, v.y) + Math.PI) / (2 * Math.PI)) * 36)),
+            );
+            if (r > bins[bi]) bins[bi] = r;
+          }
+          let minB = Infinity;
+          let maxB = -Infinity;
+          let filled = 0;
+          for (let b = 0; b < 36; b++) {
+            if (bins[b] > 0) {
+              filled++;
+              if (bins[b] < minB) minB = bins[b];
+              if (bins[b] > maxB) maxB = bins[b];
+            }
+          }
+          return filled >= 24 ? maxB - minB : Infinity;
+        };
+
+        let bestAxis: THREE.Vector3 | null = null;
+        let bestScore = -Infinity;
+        let bestTireCenter: THREE.Vector3 | null = null;
+        let bestTireRadius = 0;
+
+        for (const cm of wheelMeshes) {
+          const posAttr = cm.geometry.attributes.position as THREE.BufferAttribute;
+          const n = posAttr.count;
+          if (n < 48) continue;
+          const mName = cm.name || '';
+          const step = Math.max(1, Math.floor(n / 2000));
+          const sampleCount = Math.ceil(n / step);
+          const pts = new Float32Array(sampleCount * 3);
+          tmpMatToRoot.multiplyMatrices(_rootInv, cm.matrixWorld);
+
+          let mx = 0;
+          let my = 0;
+          let mz = 0;
+          let sIdx = 0;
+          for (let i = 0; i < n; i += step) {
+            tmpV.fromBufferAttribute(posAttr, i).applyMatrix4(tmpMatToRoot);
+            pts[sIdx * 3] = tmpV.x;
+            pts[sIdx * 3 + 1] = tmpV.y;
+            pts[sIdx * 3 + 2] = tmpV.z;
+            mx += tmpV.x;
+            my += tmpV.y;
+            mz += tmpV.z;
+            sIdx++;
+          }
+          if (sIdx < 48) continue;
+          mx /= sIdx;
+          my /= sIdx;
+          mz /= sIdx;
+
+          const C = [
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+          ];
+          let minY = Infinity;
+          let maxY = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (let i = 0; i < sIdx; i++) {
+            const x = pts[i * 3];
+            const y = pts[i * 3 + 1];
+            const z = pts[i * 3 + 2];
+            const dx = x - mx;
+            const dy = y - my;
+            const dz = z - mz;
+            C[0][0] += dx * dx;
+            C[0][1] += dx * dy;
+            C[0][2] += dx * dz;
+            C[1][1] += dy * dy;
+            C[1][2] += dy * dz;
+            C[2][2] += dz * dz;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
+          }
+          C[1][0] = C[0][1];
+          C[2][0] = C[0][2];
+          C[2][1] = C[1][2];
+
+          const wY = maxY - minY;
+          const wZ = maxZ - minZ;
+          const approxR = Math.max(wY, wZ) * 0.5;
+          if (approxR < 0.14 || Math.abs(wY - wZ) > approxR * 0.25) continue;
+
+          const [ex, ey, ez] = symEig3Smallest(C);
+          const ax = new THREE.Vector3(ex, ey, ez).normalize();
+          if (ax.x < 0) ax.negate();
+          const angDeg = Math.acos(Math.min(1, Math.max(-1, ax.x))) * (180 / Math.PI);
+          if (angDeg < 0.35 || angDeg > 12.0 || ax.x < 0.94) continue;
+
+          const targetAxis = new THREE.Vector3(1, 0, 0);
+          const qTest = new THREE.Quaternion().setFromUnitVectors(ax, targetAxis);
+          const spreadBefore = measureSectorSpread(pts, sIdx, mx, my, mz, null);
+          const spreadAfter = measureSectorSpread(pts, sIdx, mx, my, mz, qTest);
+
+          const isNamedTire = /^(tire_tread|tire_stripe)$/i.test(mName);
+          const improvesRoundness =
+            Number.isFinite(spreadAfter) &&
+            (spreadAfter < spreadBefore * 0.96 || (isNamedTire && spreadAfter <= 0.004 * approxR));
+          if (!improvesRoundness) continue;
+
+          const relRoundness = 1 - Math.min(1, spreadAfter / Math.max(1e-4, approxR));
+          const improvement = Math.max(0, spreadBefore - spreadAfter) / Math.max(1e-4, approxR);
+          const score =
+            (isNamedTire ? 10 : 0) +
+            relRoundness * 6 +
+            improvement * 20 +
+            (approxR > 0.25 ? 2 : 0) +
+            Math.min(2, sIdx / 1000);
+          if (score > bestScore) {
+            bestScore = score;
+            bestAxis = ax.clone();
+            if (approxR > bestTireRadius) {
+              bestTireRadius = approxR;
+              bestTireCenter = new THREE.Vector3(mx, my, mz);
+            }
+          }
+        }
+
+        if (bestAxis) {
+          const targetAxis = new THREE.Vector3(Math.sign(bestAxis.x) || 1, 0, 0);
+          tmpFixRootQuat.setFromUnitVectors(bestAxis, targetAxis);
+          wheelObj.updateMatrixWorld(true);
+          wheelObj.getWorldQuaternion(tmpNodeWorldQuat);
+          tmpNewWorldQuat
+            .copy(rootWorldQuat)
+            .multiply(tmpFixRootQuat)
+            .multiply(rootWorldQuatInv)
+            .multiply(tmpNodeWorldQuat);
+          if (wheelObj.parent) {
+            wheelObj.parent.getWorldQuaternion(tmpParentWorldQuat);
+            wheelObj.quaternion.copy(tmpParentWorldQuat.invert()).multiply(tmpNewWorldQuat);
+          } else {
+            wheelObj.quaternion.copy(tmpNewWorldQuat);
+          }
+          wheelObj.updateMatrixWorld(true);
+          if (isSpinNode && bestTireCenter) {
+            const newAxleWorld = new THREE.Vector3();
+            wheelObj.getWorldPosition(newAxleWorld);
+            wCenter = root.worldToLocal(newAxleWorld);
+          }
+        }
+      }
+
+      root.updateMatrixWorld(true);
       wBox = computeExactVertexBox(wheelObj);
 
       if (isSpinNode) {
@@ -3927,38 +4170,34 @@ export function createVehicleTuningController(params: {
         entry.mat.map = entry.origMap;
         _tmpCol.copy(entry.baseColor).multiplyScalar(charFactor);
       }
-      if (dirtAmt > 0.01) {
-        _tmpCol.lerp(_dirtColor, dirtAmt * 0.42);
-      }
+      // Keep the user's chosen permanent body color and finish 100% locked across every city
+      // (never lerp paint toward brown dirt or dull gloss/clearcoat automatically while driving).
+      void dirtAmt;
       entry.mat.color.copy(_tmpCol);
       const targetEnv =
         isOriginalUntouched && !useOverrideHex ? entry.baseEnvMapIntensity : envIntensity;
-      entry.mat.envMapIntensity = targetEnv * (1 - dirtAmt * 0.55);
+      entry.mat.envMapIntensity = targetEnv;
       entry.mat.roughness = Math.min(
         1,
-        (isOriginalUntouched && !useOverrideHex
+        isOriginalUntouched && !useOverrideHex
           ? entry.baseRoughness
-          : (preset.roughness ?? entry.baseRoughness)) +
-          dirtAmt * 0.36,
+          : (preset.roughness ?? entry.baseRoughness),
       );
       entry.mat.metalness =
-        (isOriginalUntouched && !useOverrideHex
+        isOriginalUntouched && !useOverrideHex
           ? entry.baseMetalness
-          : (preset.metalness ?? entry.baseMetalness)) *
-        (1 - dirtAmt * 0.48);
+          : (preset.metalness ?? entry.baseMetalness);
       const physMat = entry.mat as THREE.MeshPhysicalMaterial;
       if ('clearcoat' in physMat && typeof physMat.clearcoat === 'number') {
         physMat.clearcoat =
-          (isOriginalUntouched && !useOverrideHex
+          isOriginalUntouched && !useOverrideHex
             ? entry.baseClearcoat
-            : (preset.clearcoat ?? entry.baseClearcoat)) *
-          (1 - dirtAmt * 0.85);
+            : (preset.clearcoat ?? entry.baseClearcoat);
         physMat.clearcoatRoughness = Math.min(
           1,
-          (isOriginalUntouched && !useOverrideHex
+          isOriginalUntouched && !useOverrideHex
             ? entry.baseClearcoatRoughness
-            : (preset.clearcoatRoughness ?? entry.baseClearcoatRoughness)) +
-            dirtAmt * 0.45,
+            : (preset.clearcoatRoughness ?? entry.baseClearcoatRoughness),
         );
       }
     };
@@ -7033,21 +7272,23 @@ export async function createPlayerVehicleInstance(
         _qDelta.setFromAxisAngle(hoodLocalAxis, d * hoodAngleSign * (d >= 0.99 ? 0.24 : 0.08));
         hoodBone.quaternion.copy(hoodBaseQuat).multiply(_qDelta);
       }
-      lastCharFactor = d >= 0.99 ? 0.38 : 1 - d * 0.22;
+      // Never darken or mutate the user's chosen permanent exterior paint color on collisions or city driving.
+      lastCharFactor = 1;
       tuningController.applyFinish(
         lastAppliedUpgrade?.exteriorFinish ?? 'Original',
-        lastCharFactor,
+        1,
         lastAppliedUpgrade?.exteriorPaintHex ?? '',
+        0,
       );
       syncFuelDoorPaint();
     },
-    setDirtLevel: (dirt01: number) => {
-      const clamped = Math.min(1, Math.max(0, dirt01));
+    setDirtLevel: (_dirt01: number) => {
+      // Keep the user's chosen permanent exterior paint color 100% locked across all cities.
       tuningController.applyFinish(
         lastAppliedUpgrade?.exteriorFinish ?? 'Original',
-        lastCharFactor,
+        1,
         lastAppliedUpgrade?.exteriorPaintHex ?? '',
-        clamped,
+        0,
       );
       syncFuelDoorPaint();
     },
