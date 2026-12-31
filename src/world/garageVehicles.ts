@@ -1038,11 +1038,11 @@ export const SILENT_VEHICLE_AUDIO_CLIPS: VehicleAudioClips = {
 };
 
 export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
-  start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_banner2',
-  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_banner2',
-  continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_banner2',
-  idleLoopStartSec: 55912 / 44100,
-  idleLoopEndSec: 117077 / 44100,
+  start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_banner4',
+  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_banner4',
+  continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_banner4',
+  idleLoopStartSec: 69974 / 44100,
+  idleLoopEndSec: 88465 / 44100,
   pop: '/audio/vehicles/bmw_m2_cs/pop.wav',
   onLow: '',
   onHigh: '',

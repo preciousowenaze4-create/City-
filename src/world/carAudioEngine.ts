@@ -1959,13 +1959,18 @@ export class CarAudioEngine {
       typeof this.clips.idleLoopEndSec === 'number' &&
       this.clips.idleLoopEndSec > this.clips.idleLoopStartSec
     ) {
-      src.loop = true;
-      src.loopStart = clampNumber(this.clips.idleLoopStartSec, 0, Math.max(0, buf.duration - 0.05));
-      src.loopEnd = clampNumber(
-        this.clips.idleLoopEndSec,
-        src.loopStart + 0.05,
-        buf.duration,
+      const sr = Math.max(8000, buf.sampleRate || 44100);
+      const startFrame = Math.max(
+        0,
+        Math.min(buf.length - 1, Math.round(this.clips.idleLoopStartSec * sr)),
       );
+      const endFrame = Math.max(
+        startFrame + 1,
+        Math.min(buf.length, Math.round(this.clips.idleLoopEndSec * sr)),
+      );
+      src.loop = true;
+      src.loopStart = startFrame / sr;
+      src.loopEnd = endFrame / sr;
     } else {
       src.loop = false;
     }
@@ -2482,11 +2487,9 @@ export class CarAudioEngine {
 
       const elapsedStart =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
-      // Preserve the exact natural cold-start bark before lifting pitch/gain for throttle
-      const barkGuard =
-        loadInput > 0.08
-          ? clampNumber((elapsedStart - 0.85) / 0.25, 0, 1)
-          : clampNumber((elapsedStart - 1.15) / 0.22, 0, 1);
+      // Smooth continuous cold-start protection (no discontinuous threshold jump when releasing throttle)
+      const barkStart = 1.08 - this.smoothedLoad * 0.22;
+      const barkGuard = clampNumber((elapsedStart - barkStart) / 0.24, 0, 1);
       const revLift = clampNumber(Math.max(rpmNorm, this.smoothedLoad * 0.72), 0, 1) * barkGuard;
 
       // Crisp 2-step limiter pulse when bouncing on redline (synced with real exhaust pop.wav + flame bursts)
@@ -2505,23 +2508,24 @@ export class CarAudioEngine {
           1.0,
           2.65,
         );
-        this.startSource.playbackRate.setTargetAtTime(targetRate, now, inLimCut ? 0.008 : 0.020);
+        const rateTau = inLimCut ? 0.008 : loadInput > 0.08 ? 0.020 : 0.045;
+        this.startSource.playbackRate.setTargetAtTime(targetRate, now, rateTau);
       }
 
       // Never lower below 1.0 during normal running — boost clearly as engine/exhaust is upgraded
       if (this.startGain && this.startSource) {
         const fullGain = 1.0 + revLift * (0.48 + engineTier * 0.12 + effectiveExh * 0.06);
         const targetGain = inLimCut ? Math.max(0.62, fullGain * 0.54) : fullGain;
-        this.startGain.gain.setTargetAtTime(targetGain, now, inLimCut ? 0.006 : 0.024);
+        this.startGain.gain.setTargetAtTime(targetGain, now, inLimCut ? 0.006 : 0.028);
       }
 
-      // Lift 96%-sub-180Hz idle rumble into crisp, clear car midrange when revving (stays flat 0 dB at cold start)
+      // Lift sub-180Hz idle rumble into crisp, clear car midrange when revving (stays flat 0 dB at cold start)
       if (this.startPresenceEq) {
-        this.startPresenceEq.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.035);
-        this.startPresenceEq.gain.setTargetAtTime(revLift * (5.4 + engineTier * 1.4), now, 0.035);
+        this.startPresenceEq.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.04);
+        this.startPresenceEq.gain.setTargetAtTime(revLift * (5.4 + engineTier * 1.4), now, 0.04);
       }
       if (this.startHighShelf) {
-        this.startHighShelf.gain.setTargetAtTime(revLift * (2.8 + engineTier * 0.8), now, 0.035);
+        this.startHighShelf.gain.setTargetAtTime(revLift * (2.8 + engineTier * 0.8), now, 0.04);
       }
       return;
     }
