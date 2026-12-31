@@ -3356,14 +3356,14 @@ export class OpenWorldEngine {
         // Fire crisp blue-orange limiter crack & flame even on stock cars when held to redline; bigger on upgrades!
         if (
           atLimiter &&
-          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.17 : 0.21)
+          elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.14 : hasShowroomPopExhaust ? 0.17 : 0.24)
         ) {
           this.showroomRevLastPopAt = elapsedNow;
-          const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.84;
+          const limIntensity = eff.upgrade.exhaustShot ? 1.15 : hasShowroomPopExhaust ? 1.0 : 0.78;
           this.showroomRevFlame = limIntensity;
           this.showroomRevFlameHold = Math.max(this.showroomRevFlameHold, eff.upgrade.exhaustShot ? 0.16 : hasShowroomPopExhaust ? 0.13 : 0.11);
           this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
-          carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.96 : 0.84, eff.upgrade.exhaustShot, false);
+          carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.90 : 0.52, eff.upgrade.exhaustShot, false);
         }
         if (
           hasShowroomPopExhaust &&

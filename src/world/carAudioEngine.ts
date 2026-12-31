@@ -1201,7 +1201,7 @@ export class CarAudioEngine {
     );
     const isHellcat = this.profile === 'dodge_hellcat_v8';
     const presenceScale =
-      (isHellcat ? 1.38 : 1.26) +
+      (isHellcat ? 1.24 : 1.26) +
       engineTier * 0.055 +
       effectiveExh * 0.095 +
       (this.tuningEcuStage >= 1 ? 0.04 : 0) +
@@ -1290,22 +1290,22 @@ export class CarAudioEngine {
     const extraAgg = Math.max(0, agg - 0.9);
     const isHellcat = this.profile === 'dodge_hellcat_v8';
     this.superchargerFilter.frequency.setTargetAtTime(
-      clamp((isHellcat ? 700 : 650) - extraAgg * 30, 580, 860),
+      clamp((isHellcat ? 780 : 650) - extraAgg * 30, 580, 880),
       now,
       0.04,
     );
     this.superchargerPresence.frequency.setTargetAtTime(
-      clamp((isHellcat ? 1620 : 1100) + extraAgg * (isHellcat ? 180 : 160), 1050, 2150),
+      clamp((isHellcat ? 1420 : 1100) + extraAgg * (isHellcat ? 160 : 160), 1050, 2150),
       now,
       0.04,
     );
     this.superchargerPresence.gain.setTargetAtTime(
-      clamp((isHellcat ? 1.8 : 1.6) + extraAgg * (isHellcat ? 1.4 : 1.8), 1.2, 3.6),
+      clamp((isHellcat ? 0.8 : 1.6) + extraAgg * (isHellcat ? 1.1 : 1.8), 0.6, 3.2),
       now,
       0.04,
     );
     this.superchargerLowpass.frequency.setTargetAtTime(
-      clamp((isHellcat ? 3350 : 2250) + extraAgg * (isHellcat ? 350 : 320), 2100, 4200),
+      clamp((isHellcat ? 2500 : 2250) + extraAgg * (isHellcat ? 320 : 320), 2100, 4000),
       now,
       0.04,
     );
@@ -2313,7 +2313,7 @@ export class CarAudioEngine {
         : clampNumber(1.0 + Math.max(0, (safeRpm - baseIdle) / baseIdle) * 0.24, 1.0, 1.18);
       this.applyVoiceTarget(
         this.voiceSet.idle,
-        idleWeight * 0.98 * evIdleScale,
+        idleWeight * (isHellcat ? 0.88 : 0.98) * evIdleScale,
         idleRate,
         now,
         isEv ? 0.065 : 0.028,
@@ -2321,15 +2321,15 @@ export class CarAudioEngine {
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
-      const baseLoadFloor = isHellcatVoice ? 0.42 : 0.44;
-      const loadSpan = isHellcatVoice ? 0.72 : 0.68;
+      const baseLoadFloor = isHellcatVoice ? 0.58 : 0.44;
+      const loadSpan = isHellcatVoice ? 0.44 : 0.68;
       const loadPresence =
         baseLoadFloor +
         this.smoothedLoad * loadSpan +
-        (inGear ? 0.04 : 0) +
-        (sportMode ? 0.05 : 0);
+        (inGear ? 0.03 : 0) +
+        (sportMode ? 0.04 : 0);
       const drivePresence =
-        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.40 : 0.42, 1.22) * evDriveScale;
+        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.56 : 0.42, isHellcatVoice ? 1.06 : 1.22) * evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const band = this.voiceSet.on[i];
@@ -2342,33 +2342,37 @@ export class CarAudioEngine {
       }
     }
 
-    // Twin-screw supercharger whine ('cry') on equipped vehicles — real-time RPM & lift-off tracking
+    // Twin-screw supercharger harmonic sheen fused seamlessly with the core V8 voice
     if (this.voiceSet.supercharger) {
       const scAgg = isEv ? 0 : this.getSuperchargerAggression();
       const atQuietIdle = isHellcat
-        ? loadInput < 0.05 || this.smoothedLoad < 0.04 || rpmNorm < 0.13
+        ? loadInput < 0.05 || this.smoothedLoad < 0.04 || rpmNorm < 0.16
         : loadInput < 0.04 || rpmNorm < 0.18;
       if (scAgg <= 0 || atQuietIdle) {
-        this.applyVoiceTarget(this.voiceSet.supercharger, 0, isHellcat ? 0.78 : 1, now, isHellcat ? 0.045 : 0.022);
+        this.applyVoiceTarget(this.voiceSet.supercharger, 0, isHellcat ? 0.72 : 1, now, isHellcat ? 0.045 : 0.022);
       } else {
         const pulleyPitchScale =
-          0.96 + clampNumber((scAgg - 0.85) * 0.16, 0, 0.24);
-        const scRate = clampNumber((0.62 + rpmNorm * 0.72) * pulleyPitchScale, 0.56, 1.42);
-        const boostRpm = clampNumber((rpmNorm - 0.14) / 0.86, 0, 1);
+          0.96 + clampNumber((scAgg - 0.85) * 0.14, 0, 0.20);
+        const scRate = clampNumber(
+          (isHellcat ? 0.56 + rpmNorm * 0.62 : 0.62 + rpmNorm * 0.72) * pulleyPitchScale,
+          0.54,
+          1.34,
+        );
+        const boostRpm = clampNumber((rpmNorm - 0.16) / 0.84, 0, 1);
         const blowerLoad = clampNumber(
           this.smoothedLoad * (0.35 + 0.65 * loadInput),
           0,
           1,
         );
-        const aggScale = 0.90 + (scAgg - 1.0) * 0.34;
+        const aggScale = 0.90 + (scAgg - 1.0) * 0.30;
         const scGain = clampNumber(
-          Math.pow(boostRpm, isHellcat ? 0.90 : 0.86) *
-            Math.pow(blowerLoad, isHellcat ? 1.02 : 1.02) *
-            (isHellcat ? 0.48 : 0.56) *
+          Math.pow(boostRpm, isHellcat ? 1.05 : 0.86) *
+            Math.pow(blowerLoad, 1.02) *
+            (isHellcat ? 0.16 : 0.56) *
             aggScale *
-            (sportMode ? 1.08 : 1.0),
+            (sportMode ? 1.06 : 1.0),
           0,
-          isHellcat ? 0.56 : 0.68,
+          isHellcat ? 0.24 : 0.68,
         );
         this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, isHellcat ? 0.036 : 0.024);
       }
@@ -2379,10 +2383,10 @@ export class CarAudioEngine {
     const isShiftCut = !isEv && nowMs < this.shiftCutUntilMs;
     const isLimiterChop = !isEv && atLimiter && loadInput > 0.72;
     const limiterCycle = isLimiterChop ? (now * 8.4) % 1 : 0;
-    const limiterInCut = isLimiterChop && limiterCycle < 0.28;
-    const targetCutGain = isShiftCut ? 0.56 : limiterInCut ? 0.44 : 1.0;
+    const limiterInCut = isLimiterChop && limiterCycle < (isHellcat ? 0.24 : 0.28);
+    const targetCutGain = isShiftCut ? 0.56 : limiterInCut ? (isHellcat ? 0.68 : 0.44) : 1.0;
     if (this.engineCutGain) {
-      this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, isLimiterChop ? 0.0055 : 0.012);
+      this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, isLimiterChop ? (isHellcat ? 0.0075 : 0.0055) : 0.012);
     }
 
     // Exterior vs closed-cabin acoustic filter: full open exhaust roar outside, warm insulated tone inside closed cockpit
@@ -2392,7 +2396,7 @@ export class CarAudioEngine {
         : isF1
           ? 20000
           : isHellcat
-            ? 3400 + rpmNorm * 6600 + this.smoothedLoad * 9200 + (sportMode ? 800 : 0)
+            ? 2800 + rpmNorm * 4800 + this.smoothedLoad * 4400 + (sportMode ? 600 : 0)
             : 2950 + rpmNorm * 5800 + this.smoothedLoad * 8800 + (sportMode ? 750 : 0);
       const lpHz = outsideView || isF1
         ? Math.min(20000, rawLpHz)
