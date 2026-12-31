@@ -8,6 +8,7 @@ import {
 import {
   computeSuperchargerAggression,
   ENGINE_SOUND_PACKS,
+  SILENT_VEHICLE_AUDIO_CLIPS,
   getEngineAggressionTier,
   type EngineSwapId,
 } from './garageVehicles';
@@ -862,11 +863,18 @@ export class CarAudioEngine {
     return null;
   }
 
+  private isSilentProfile(): boolean {
+    return this.profile === 'no_audio' || Boolean(this.clips.silent);
+  }
+
   private getActiveClipUrls(): string[] {
+    if (this.isSilentProfile()) return [];
     const clipsSnapshot = this.clips;
-    const urls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
+    const urls = new Set<string>();
+    if (clipsSnapshot.start) urls.add(clipsSnapshot.start);
+    if (clipsSnapshot.idle) urls.add(clipsSnapshot.idle);
     for (const band of resolveOnBands(clipsSnapshot)) {
-      urls.add(band.url);
+      if (band.url) urls.add(band.url);
     }
     if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
     const scUrl = this.getSuperchargerClipUrl();
@@ -955,7 +963,7 @@ export class CarAudioEngine {
   }
 
   public isGarageAudioReady(): boolean {
-    if (this.muted || this.masterVolScale <= 0.01 || this.carVolScale <= 0.01) {
+    if (this.isSilentProfile() || this.muted || this.masterVolScale <= 0.01 || this.carVolScale <= 0.01) {
       return true;
     }
     const ctxRunning = Boolean(this.initialized && this.ctx && this.ctx.state === 'running');
@@ -969,6 +977,7 @@ export class CarAudioEngine {
   }
 
   public isStartReady(): boolean {
+    if (this.isSilentProfile()) return false;
     return Boolean(
       this.initialized &&
         this.ctx &&
@@ -1025,14 +1034,15 @@ export class CarAudioEngine {
   }
 
   private async preloadActiveProfileBuffers(seq: number): Promise<void> {
-    if (!this.ctx) return;
+    if (!this.ctx || this.isSilentProfile()) return;
 
     const clipsSnapshot = this.clips;
     const keySnapshot = this.activeClipKey;
     const urls = this.getActiveClipUrls();
+    if (urls.length === 0) return;
 
     // Phase 1: Decode start + idle immediately so ignition crank & first catch never wait
-    const bootUrls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle]);
+    const bootUrls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle].filter(Boolean));
     await Promise.all(Array.from(bootUrls).map((u) => this.fetchAndDecode(u)));
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
@@ -1759,6 +1769,10 @@ export class CarAudioEngine {
 
   private mountLoopVoices(): void {
     if (!this.ctx || !this.engineBus) return;
+    if (this.isSilentProfile()) {
+      this.disposeLoopVoices();
+      return;
+    }
     const onBands = resolveOnBands(this.clips);
     const idleRpm = this.clips.stemRpms?.idle ?? this.idleRpm;
     const scUrl = this.getSuperchargerClipUrl();
@@ -1816,7 +1830,12 @@ export class CarAudioEngine {
 
   private tryTriggerPendingStart(): void {
     if (!this.ctx || !this.startGain || !this.pendingStartPlay) return;
-    const buf = this.bufferCache.get(this.clips.start);
+    if (this.isSilentProfile()) {
+      this.pendingStartPlay = false;
+      this.startupComplete = true;
+      return;
+    }
+    const buf = this.clips.start ? this.bufferCache.get(this.clips.start) : null;
     if (!buf) return;
 
     const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1872,13 +1891,21 @@ export class CarAudioEngine {
 
   private beginStartupSequence(): void {
     if (!this.ctx) return;
+    if (this.isSilentProfile()) {
+      this.stopStartClip(true);
+      this.silenceEngineLoopsOnly(0.015);
+      this.pendingStartPlay = false;
+      this.startupComplete = true;
+      this.smoothedLoad = 0;
+      return;
+    }
     this.startupComplete = false;
     this.smoothedLoad = 0;
     this.silenceAllVoices(0.015);
 
     const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.pendingStartRequestedMs = nowPerf;
-    const startBuf = this.bufferCache.get(this.clips.start);
+    const startBuf = this.clips.start ? this.bufferCache.get(this.clips.start) : null;
     if (startBuf) {
       this.pendingStartPlay = false;
       this.playStartBuffer(startBuf, 0);
@@ -2029,20 +2056,32 @@ export class CarAudioEngine {
     clips?: VehicleAudioClips,
     rpmRange?: { idleRpm: number; redlineRpm: number },
   ): void {
-    const resolvedClips = clips ?? ENGINE_SOUND_PACKS[profile].clips;
+    const packMeta = profile === 'no_audio' ? undefined : ENGINE_SOUND_PACKS[profile];
+    const resolvedClips =
+      clips ??
+      (profile === 'no_audio' ? SILENT_VEHICLE_AUDIO_CLIPS : packMeta?.clips) ??
+      SILENT_VEHICLE_AUDIO_CLIPS;
     const nextKey = buildClipKey(profile, resolvedClips);
     const changed = nextKey !== this.activeClipKey || this.profile !== profile;
 
     this.profile = profile;
     this.clips = resolvedClips;
-    const packMeta = ENGINE_SOUND_PACKS[profile];
-    this.idleRpm = rpmRange?.idleRpm ?? packMeta.idleRpm;
-    this.redlineRpm = rpmRange?.redlineRpm ?? packMeta.redlineRpm;
+    this.idleRpm = rpmRange?.idleRpm ?? packMeta?.idleRpm ?? 780;
+    this.redlineRpm = rpmRange?.redlineRpm ?? packMeta?.redlineRpm ?? 7600;
 
     if (changed) {
       this.activeClipKey = nextKey;
       this.profileLoadSeq += 1;
       this.stopStartClip(true);
+      this.pendingStartPlay = false;
+
+      if (this.isSilentProfile()) {
+        this.disposeLoopVoices();
+        this.silenceEngineLoopsOnly(0.015);
+        this.startupComplete = true;
+        return;
+      }
+
       if (this.bufferCache.size > 44 || this.rawBytesCache.size > 44) {
         const keepUrls = new Set<string>(this.getActiveClipUrls());
         for (const k of Array.from(this.bufferCache.keys())) {
@@ -2059,7 +2098,7 @@ export class CarAudioEngine {
       this.prefetchRawStemsForActiveProfile();
       if (this.ctx) {
         // Mount immediately if stems are already cached; otherwise keep smoothly crossfading until decode finishes
-        if (this.bufferCache.has(resolvedClips.idle)) {
+        if (resolvedClips.idle && this.bufferCache.has(resolvedClips.idle)) {
           this.mountLoopVoices();
         }
         void this.preloadActiveProfileBuffers(this.profileLoadSeq);
@@ -2258,6 +2297,16 @@ export class CarAudioEngine {
     // Ground rolling, grass rustle, tire screech, and stone/gravel crunch always run in real time,
     // even when engine ignition is OFF and the car coasts or slides!
     this.updateSurfaceAndTireAudio(now, speedKmh, slip, surface, brake, airborne);
+
+    if (this.isSilentProfile()) {
+      this.stopStartClip(true);
+      this.silenceEngineLoopsOnly(0.02);
+      this.prevIgnition = ignition;
+      this.pendingStartPlay = false;
+      this.startupComplete = true;
+      this.smoothedLoad = 0;
+      return;
+    }
 
     if (ignition === 'off') {
       if (this.prevIgnition !== 'off') {
@@ -2528,7 +2577,7 @@ export class CarAudioEngine {
    * recorded crack when `EXHAUST SHOT` is equipped (zero synthetic oscillator thump).
    */
   public triggerShiftPop(intensity = 0.85, forceShotgun = false, cutEngine = true): boolean {
-    if (this.profile === 'polestar_4_ev') return false;
+    if (this.isSilentProfile() || this.profile === 'polestar_4_ev') return false;
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2628,7 +2677,7 @@ export class CarAudioEngine {
   }
 
   public triggerOverrunBurble(intensity = 0.85): boolean {
-    if (this.profile === 'polestar_4_ev') return false;
+    if (this.isSilentProfile() || this.profile === 'polestar_4_ev') return false;
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     if (this.tuningExhaustShot) {
@@ -2935,6 +2984,13 @@ export class CarAudioEngine {
   }
 
   public triggerEquipEngineVoice(): void {
+    if (this.isSilentProfile()) {
+      this.stopStartClip(true);
+      this.silenceEngineLoopsOnly(0.015);
+      this.startupComplete = true;
+      this.pendingStartPlay = false;
+      return;
+    }
     this.garageEngineActive = true;
     this.mountRequested = true;
     this.startupComplete = true;

@@ -187,13 +187,14 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     });
   }, []);
 
-  // Capture authentic 3D GLB thumbnail on demand for the Dodge Challenger SRT Hellcat
-  // (single cached render — avoids bulk readbacks for all cars while showing exact GLB shape & paint).
+  // Capture authentic 3D GLB thumbnails on demand for built-in showroom cars
+  // (single cached render per car — avoids bulk readbacks while showing exact GLB shape & paint).
   useEffect(() => {
-    const hellcat =
-      catalogCars.find((c) => c.id === 'dodge_challenger_srt_hellcat') ??
-      ownedCars.find((c) => c.id === 'dodge_challenger_srt_hellcat');
-    if (!hellcat || vehicleThumbs[hellcat.modelUrl]) return;
+    const targetIds = ['dodge_challenger_srt_hellcat', 'bmw_m2_competition_2018'];
+    const pendingCar = targetIds
+      .map((id) => catalogCars.find((c) => c.id === id) ?? ownedCars.find((c) => c.id === id))
+      .find((car): car is GarageVehicleSpec => Boolean(car && !vehicleThumbs[car.modelUrl]));
+    if (!pendingCar) return;
     let cancelled = false;
     let attempts = 0;
     let timer: number | null = null;
@@ -207,7 +208,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
         }
         return;
       }
-      void eng.ensureVehicleThumbnail(hellcat.modelUrl);
+      void eng.ensureVehicleThumbnail(pendingCar.modelUrl);
     };
     timer = window.setTimeout(capture, 250);
     return () => {
@@ -496,7 +497,10 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
     }
     void engineRef.current?.previewShowroomCar(created.modelUrl, created.id);
     void engineRef.current?.setActiveGarageVehicle(created);
-    const packLabel = ENGINE_SOUND_PACKS[created.physics.engineProfile]?.label ?? 'Authentic Engine Audio';
+    const packLabel =
+      created.physics.engineProfile === 'no_audio'
+        ? 'No Audio Yet'
+        : (ENGINE_SOUND_PACKS[created.physics.engineProfile]?.label ?? 'Authentic Engine Audio');
     setGarageNotice(`${created.name} added to Garage (${packLabel})`);
   };
 
@@ -883,7 +887,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               {filteredCatalogCars.map((car, index) => {
                 const selected = index === clampedSwipeIdx;
                 const thumbSrc =
-                  car.id === 'dodge_challenger_srt_hellcat'
+                  car.id === 'dodge_challenger_srt_hellcat' ||
+                  car.id === 'bmw_m2_competition_2018' ||
+                  !car.thumbnailUrl
                     ? (vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl)
                     : (car.thumbnailUrl ?? vehicleThumbs[car.modelUrl]);
                 const carOwned = inv.ownedIds.includes(car.id);
@@ -1016,28 +1022,41 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleToggleUpgradeAudio}
-                aria-label={engineMuted ? 'Unmute engine audio' : 'Mute engine audio'}
-                className="relative mt-4 flex items-center justify-center p-1 text-white transition-transform hover:scale-105 active:scale-95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
-              >
-                {!engineMuted ? (
-                  <>
-                    <svg viewBox="0 0 24 24" className="h-6 w-6 sm:h-7 sm:w-7" fill="currentColor" aria-hidden="true">
-                      <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
-                    </svg>
-                    <Check
-                      className="pointer-events-none absolute -right-0.5 bottom-0 h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#4ade80] stroke-[3.4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
-                      aria-hidden="true"
-                    />
-                  </>
-                ) : (
-                  <svg viewBox="0 0 24 24" className="h-6 w-6 sm:h-7 sm:w-7 text-white/65" fill="currentColor" aria-hidden="true">
-                    <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
-                  </svg>
-                )}
-              </button>
+              {(() => {
+                const carHasNoAudio =
+                  selectedOwnedCar?.physics.engineProfile === 'no_audio' ||
+                  Boolean(selectedOwnedCar?.physics.audioClips.silent);
+                return (
+                  <button
+                    type="button"
+                    onClick={handleToggleUpgradeAudio}
+                    aria-label={
+                      carHasNoAudio
+                        ? 'No engine audio uploaded yet'
+                        : engineMuted
+                          ? 'Unmute engine audio'
+                          : 'Mute engine audio'
+                    }
+                    className="relative mt-4 flex items-center justify-center p-1 text-white transition-transform hover:scale-105 active:scale-95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
+                  >
+                    {!engineMuted && !carHasNoAudio ? (
+                      <>
+                        <svg viewBox="0 0 24 24" className="h-6 w-6 sm:h-7 sm:w-7" fill="currentColor" aria-hidden="true">
+                          <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
+                        </svg>
+                        <Check
+                          className="pointer-events-none absolute -right-0.5 bottom-0 h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#4ade80] stroke-[3.4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                          aria-hidden="true"
+                        />
+                      </>
+                    ) : (
+                      <svg viewBox="0 0 24 24" className="h-6 w-6 sm:h-7 sm:w-7 text-white/65" fill="currentColor" aria-hidden="true">
+                        <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
+                      </svg>
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           )}
 
@@ -1057,11 +1076,13 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 <>
                   {(() => {
                     const torqueRange =
-                      selectedOwnedCar?.id === 'bmw_m2_cs_2026'
-                        ? '2650-5500'
-                        : selectedOwnedCar?.physics.peakTorqueRpm
-                          ? `${selectedOwnedCar.physics.peakTorqueRpm}`
-                          : `${Math.round(eff.maxRpm * 0.65)}`;
+                      selectedOwnedCar?.id === 'bmw_m2_competition_2018'
+                        ? '2350-5230'
+                        : selectedOwnedCar?.id === 'bmw_m2_cs_2026'
+                          ? '2650-5500'
+                          : selectedOwnedCar?.physics.peakTorqueRpm
+                            ? `${selectedOwnedCar.physics.peakTorqueRpm}`
+                            : `${Math.round(eff.maxRpm * 0.65)}`;
                     const hpRpm =
                       selectedOwnedCar?.physics.peakPowerRpm && !upg?.engineId
                         ? selectedOwnedCar.physics.peakPowerRpm
@@ -2045,7 +2066,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               const isSelected = selectedOwnedCar?.id === car.id;
               const isFav = inv.favoriteIds.includes(car.id);
               const thumbSrc =
-                car.id === 'dodge_challenger_srt_hellcat'
+                car.id === 'dodge_challenger_srt_hellcat' ||
+                car.id === 'bmw_m2_competition_2018' ||
+                !car.thumbnailUrl
                   ? (vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl)
                   : (car.thumbnailUrl ?? vehicleThumbs[car.modelUrl]);
               const eff = getEffectiveVehicleSpecs(car);

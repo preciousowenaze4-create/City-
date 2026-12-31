@@ -444,9 +444,9 @@ test('Dodge Challenger SRT Hellcat (2015) cannot be deleted from garage while cu
   assert.ok(getOwnedVehicles().some((c) => c.id === 'dodge_challenger_srt_hellcat'));
 });
 
-test('Old cars are removed and upgraded Dodge Challenger SRT Hellcat (2015) is the sole built-in car with 10 body swap slots and cache-busted audio', async () => {
-  const { UPLOADED_GARAGE_CARS, ENGINE_SOUND_PACKS } = await import('./garageVehicles');
-  assert.equal(UPLOADED_GARAGE_CARS.length, 1, 'Only the upgraded Dodge Hellcat 2015 must be in catalog');
+test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) and silent BMW M2 Competition (2018)', async () => {
+  const { UPLOADED_GARAGE_CARS, ENGINE_SOUND_PACKS, getEffectiveVehicleSpecs } = await import('./garageVehicles');
+  assert.equal(UPLOADED_GARAGE_CARS.length, 2, 'Catalog must contain Dodge Hellcat 2015 and BMW M2 Competition 2018');
   for (const removedId of ['polestar_4_2026', 'dodge_challenger_srt_demon_2018', 'bmw_m2_cs_2026', 'honda_civic_type_r_fd2', 'librecorsa_lc26']) {
     assert.equal(
       UPLOADED_GARAGE_CARS.some((c) => c.id === removedId),
@@ -493,12 +493,40 @@ test('Old cars are removed and upgraded Dodge Challenger SRT Hellcat (2015) is t
     false,
     'Hellcat start must NOT use BMW audio',
   );
+
+  // 2nd car: BMW M2 Competition (2018) with NO audio yet and its own 8-slot body swap catalog
+  const m2Comp = UPLOADED_GARAGE_CARS[1];
+  assert.equal(m2Comp.id, 'bmw_m2_competition_2018');
+  assert.equal(m2Comp.brand, 'BMW');
+  assert.equal(m2Comp.priceCash, 0);
+  assert.equal(m2Comp.priceCoins, 0);
+  assert.equal(m2Comp.physics.engineProfile, 'no_audio');
+  assert.equal(m2Comp.physics.audioClips.silent, true);
+  assert.equal(m2Comp.physics.audioClips.start, '');
+  assert.equal(m2Comp.physics.audioClips.idle, '');
+  assert.equal(m2Comp.capabilities?.exhaustTipCount, 4);
+  assert.ok(m2Comp.builtInBodyKits && m2Comp.builtInBodyKits.slots.length === 8);
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/bmw_m2_competition_2018.glb')));
+  assert.equal('no_audio' in ENGINE_SOUND_PACKS, false, 'ENGINE_SOUND_PACKS must not contain empty no_audio entry');
+
+  // Engine swaps on BMW M2 Competition keep it silent until real audio is uploaded
+  const swappedM2 = getEffectiveVehicleSpecs(m2Comp, { engineId: 'v8_40_biturbo' });
+  assert.equal(swappedM2.engineSoundProfile, 'no_audio');
+  assert.equal(swappedM2.swapSoundProfile, 'no_audio');
+  assert.equal(swappedM2.swapAudioClips?.silent, true);
+
   const { computeSuperchargerAggression: calcScAgg, resolveEngineProfileForVehicle: resolveProf } =
     await import('./garageVehicles');
   assert.equal(resolveProf({ brand: 'Dodge', name: 'Challenger SRT Hellcat' }), 'dodge_hellcat_v8');
+  assert.equal(resolveProf({ brand: 'BMW', name: 'M2 Competition (2018)' }), 'no_audio');
   assert.ok(
     calcScAgg({ profile: 'dodge_hellcat_v8', engineId: 'stock', turboTier: 0, ecuStage: 0 }) >= 1.0,
     'Dodge Hellcat must have active supercharger whine even stock',
+  );
+  assert.equal(
+    calcScAgg({ profile: 'no_audio', engineId: 'stock', turboTier: 3, ecuStage: 2 }),
+    0,
+    'Silent car must have 0 supercharger whine',
   );
 });
 

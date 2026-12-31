@@ -1,7 +1,8 @@
 /**
  * Pure discovery & state helpers for GLB built-in animated body swap / kit parts.
- * Works generically for any vehicle GLB following the Slot_* / Upgrade_* / Stock_* / Preview_*
- * convention (such as the Dodge Challenger SRT Hellcat `Dodge_Challenger_Hellcat_2015.glb`),
+ * Works generically for any vehicle GLB following either:
+ *   1. Slot_* / Upgrade_* / Stock_* / Preview_* (e.g. Dodge_Challenger_Hellcat_2015.glb)
+ *   2. SWAP_<SLOT>_<IDX>_<Label> + WIDEBODY_PARTS (e.g. BMW_M2_Competition_2018.glb)
  * while returning null for cars without built-in body swap nodes.
  */
 
@@ -415,6 +416,146 @@ export function discoverBuiltInBodyKitsFromNodeNames(
     });
   }
 
+  // Generic discovery for SWAP_<GROUP>_<INDEX>_<Label> + WIDEBODY_PARTS GLBs
+  // (e.g. BMW_M2_Competition_2018.glb and future uploaded cars using SWAP_* naming)
+  const hasWidebodyParts = uniqueNodes.some((n) => /^WIDEBODY_PARTS$/i.test(n));
+  if (hasWidebodyParts && !slots.some((s) => s.id === 'widebody' || s.id === 'fenders')) {
+    const wbNode = uniqueNodes.find((n) => /^WIDEBODY_PARTS$/i.test(n))!;
+    const stockAnim = uniqueAnims.find((a) => /^Preview_Body_Stock$/i.test(a));
+    const wideAnim = uniqueAnims.find((a) => /^Preview_Body_Widebody$/i.test(a));
+    slots.push({
+      id: 'widebody',
+      label: 'Widebody Kit',
+      shortLabel: 'WIDEBODY',
+      defaultOptionId: 'stock',
+      options: [
+        {
+          id: 'stock',
+          label: 'Stock Body',
+          shortLabel: 'STOCK',
+          showNodes: [],
+          hideNodes: [wbNode],
+          ...(stockAnim ? { animationName: stockAnim } : {}),
+        },
+        {
+          id: 'widebody',
+          label: 'Widebody Kit',
+          shortLabel: 'WIDEBODY',
+          showNodes: [wbNode],
+          hideNodes: [],
+          ...(wideAnim ? { animationName: wideAnim } : {}),
+        },
+      ],
+    });
+  }
+
+  const SWAP_GROUP_META: Record<
+    string,
+    { slotId: string; label: string; shortLabel: string; previewPrefix: string; order: number }
+  > = {
+    FRONT: { slotId: 'front_bumper', label: 'Front Bumper', shortLabel: 'F.BUMPER', previewPrefix: 'Preview_Front_', order: 1 },
+    REAR: { slotId: 'rear_bumper', label: 'Rear Bumper', shortLabel: 'R.BUMPER', previewPrefix: 'Preview_Rear_', order: 2 },
+    SKIRTS: { slotId: 'side_skirts', label: 'Side Skirts', shortLabel: 'SKIRTS', previewPrefix: 'Preview_Skirts_', order: 3 },
+    SIDE: { slotId: 'side_skirts', label: 'Side Skirts', shortLabel: 'SKIRTS', previewPrefix: 'Preview_Skirts_', order: 3 },
+    WING: { slotId: 'spoiler', label: 'Rear Spoiler', shortLabel: 'SPOILER', previewPrefix: 'Preview_Spoiler_', order: 4 },
+    SPOILER: { slotId: 'spoiler', label: 'Rear Spoiler', shortLabel: 'SPOILER', previewPrefix: 'Preview_Spoiler_', order: 4 },
+    HOOD: { slotId: 'hood', label: 'Bonnet / Hood', shortLabel: 'HOOD', previewPrefix: 'Preview_Hood_', order: 5 },
+    EXHAUST: { slotId: 'exhaust', label: 'Exhaust Tips', shortLabel: 'EXHAUST', previewPrefix: 'Preview_Exhaust_', order: 6 },
+    ROOF: { slotId: 'roof', label: 'Roof Gear', shortLabel: 'ROOF', previewPrefix: 'Preview_Roof_', order: 7 },
+  };
+
+  interface ParsedSwapNode {
+    nodeName: string;
+    groupKey: string;
+    index: number;
+    rawLabel: string;
+  }
+  const swapByGroup = new Map<string, ParsedSwapNode[]>();
+  for (const nodeName of uniqueNodes) {
+    const m = /^SWAP_([A-Z0-9]+)_(\d+)_(.+)$/i.exec(nodeName);
+    if (!m) continue;
+    const groupKey = m[1].toUpperCase();
+    const index = Number.parseInt(m[2], 10);
+    const rawLabel = m[3];
+    const arr = swapByGroup.get(groupKey) ?? [];
+    arr.push({ nodeName, groupKey, index, rawLabel });
+    swapByGroup.set(groupKey, arr);
+  }
+
+  const formatSwapLabel = (raw: string): string =>
+    raw
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/_/g, ' ')
+      .replace(/\bM\s+Quad\b/i, 'M Quad')
+      .replace(/\bGT\s*3\b/i, 'GT3')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const sortedGroups = Array.from(swapByGroup.entries()).sort(([ka], [kb]) => {
+    const oa = SWAP_GROUP_META[ka]?.order ?? 99;
+    const ob = SWAP_GROUP_META[kb]?.order ?? 99;
+    return oa - ob || ka.localeCompare(kb);
+  });
+
+  for (const [groupKey, items] of sortedGroups) {
+    items.sort((a, b) => a.index - b.index || a.nodeName.localeCompare(b.nodeName));
+    const meta = SWAP_GROUP_META[groupKey] ?? {
+      slotId: groupKey.toLowerCase(),
+      label: formatSwapLabel(groupKey),
+      shortLabel: groupKey.slice(0, 10),
+      previewPrefix: `Preview_${groupKey}_`,
+      order: 99,
+    };
+    if (slots.some((s) => s.id === meta.slotId)) continue;
+
+    const allNodesInSlot = items.map((it) => it.nodeName);
+    const stockItem =
+      items.find((it) => it.index === 0 || /^(normal|stock)$/i.test(it.rawLabel)) ?? null;
+    const upgradeItems = items.filter((it) => it !== stockItem);
+    if (upgradeItems.length === 0) continue;
+
+    const stockAnim = stockItem
+      ? uniqueAnims.find((a) => a.toLowerCase() === `${meta.previewPrefix.toLowerCase()}stock`)
+      : undefined;
+    const stockOption: BuiltInBodyKitOption = {
+      id: 'stock',
+      label: `Stock ${meta.label}`,
+      shortLabel: 'STOCK',
+      showNodes: stockItem ? [stockItem.nodeName] : [],
+      hideNodes: upgradeItems.map((u) => u.nodeName),
+      ...(stockAnim ? { animationName: stockAnim } : {}),
+    };
+
+    const upgradeOptions: BuiltInBodyKitOption[] = upgradeItems.map((it) => {
+      const label = formatSwapLabel(it.rawLabel);
+      const id = it.rawLabel
+        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      const animName = uniqueAnims.find(
+        (a) =>
+          a.toLowerCase() === `${meta.previewPrefix.toLowerCase()}${it.rawLabel.toLowerCase()}`,
+      );
+      return {
+        id,
+        label,
+        shortLabel: label.slice(0, 10).toUpperCase(),
+        showNodes: [it.nodeName],
+        hideNodes: allNodesInSlot.filter((n) => n !== it.nodeName),
+        ...(animName ? { animationName: animName } : {}),
+      };
+    });
+
+    slots.push({
+      id: meta.slotId,
+      label: meta.label,
+      shortLabel: meta.shortLabel,
+      defaultOptionId: 'stock',
+      options: [stockOption, ...upgradeOptions],
+    });
+  }
+
   // Fallback generic discovery for future uploaded GLBs using custom Upgrade_* node names
   for (const nodeName of uniqueNodes) {
     if (
@@ -587,6 +728,56 @@ export const DODGE_HELLCAT_BODY_KIT_CATALOG: BuiltInBodyKitCatalog =
       'Upgrade_Roof_CargoBox_Red',
       'Upgrade_Roof_CargoBox_Blue',
       'Upgrade_Roof_CargoBox_Orange',
+    ],
+    [],
+  )!;
+
+/**
+ * Static catalog matching ALL 8 built-in body swap slots & 32 upgrade parts inside
+ * `/models/vehicles/bmw_m2_competition_2018.glb` (`BMW_M2_Competition_2018 (1).glb`).
+ */
+export const BMW_M2_COMPETITION_BODY_KIT_CATALOG: BuiltInBodyKitCatalog =
+  discoverBuiltInBodyKitsFromNodeNames(
+    [
+      'WIDEBODY_PARTS',
+      'SWAP_FRONT_0_Normal',
+      'SWAP_FRONT_1_OriginalKit',
+      'SWAP_FRONT_2_Street',
+      'SWAP_FRONT_3_Predator',
+      'SWAP_FRONT_4_Track',
+      'SWAP_FRONT_5_GT',
+      'SWAP_FRONT_6_Demon',
+      'SWAP_REAR_0_Normal',
+      'SWAP_REAR_1_OriginalDiffuser',
+      'SWAP_REAR_2_Street',
+      'SWAP_REAR_3_Sport',
+      'SWAP_REAR_4_Aero',
+      'SWAP_REAR_5_Race',
+      'SWAP_REAR_6_Demon',
+      'SWAP_SKIRTS_0_Normal',
+      'SWAP_SKIRTS_1_Aero',
+      'SWAP_SKIRTS_2_Race',
+      'SWAP_SKIRTS_3_Winglet',
+      'SWAP_WING_0_Normal',
+      'SWAP_WING_1_OriginalGT',
+      'SWAP_WING_2_Ducktail',
+      'SWAP_WING_3_BigDucktail',
+      'SWAP_WING_4_SwanNeck',
+      'SWAP_WING_5_DoubleDeck',
+      'SWAP_WING_6_GT3Racing',
+      'SWAP_WING_7_CarbonLip',
+      'SWAP_HOOD_0_Normal',
+      'SWAP_HOOD_1_PowerBulge',
+      'SWAP_HOOD_2_TwinHump',
+      'SWAP_HOOD_3_CarbonRace',
+      'SWAP_EXHAUST_0_Normal',
+      'SWAP_EXHAUST_1_MQuad',
+      'SWAP_EXHAUST_2_CarbonBig',
+      'SWAP_EXHAUST_3_TitanQuad',
+      'SWAP_EXHAUST_4_OvalGT',
+      'SWAP_EXHAUST_5_SquareRace',
+      'SWAP_ROOF_0_Normal',
+      'SWAP_ROOF_1_RoofBox',
     ],
     [],
   )!;

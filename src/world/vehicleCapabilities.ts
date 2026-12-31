@@ -6,6 +6,7 @@ export type DriveTrainMode = '2H' | '4H' | '4L' | 'AWD';
 export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
 export type EngineSoundProfile =
+  | 'no_audio'
   | 'bmw_m2_cs_s58_i6'
   | 'honda_k20a_i4'
   | 'polestar_4_ev'
@@ -28,6 +29,7 @@ export interface VehicleAudioClips {
   onHigh: string;
   offLow: string;
   offHigh: string;
+  silent?: boolean;
   limiter?: string;
   pop?: string;
   supercharger?: string;
@@ -165,9 +167,9 @@ export function inspectModelCapabilities(
       metaText,
     );
 
-  // Doors (covers BMW Animate_Door_*, Honda Door_*, Polestar Dummy_Front_Left*, custom door_fl/fr/rl/rr & door_open anims)
+  // Doors (covers BMW Animate_Door_*, DOOR_L/R, Honda Door_*, Polestar Dummy_Front_Left*, custom door_fl/fr/rl/rr & door_open anims)
   if (
-    /door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright|door_open|doors_open|dummy_front_left|dummy_front_right|dummy_rear_left|dummy_rear_right|door_fl|door_fr|fl_door|fr_door|left_door|right_door|driver_door|passenger_door/.test(
+    /door_left_open|door_right_open|door_frontleft|door_frontright|doorfrontleft|doorfrontright|animate_door_frontleft|animate_door_frontright|door_open|doors_open|dummy_front_left|dummy_front_right|dummy_rear_left|dummy_rear_right|door_fl|door_fr|fl_door|fr_door|left_door|right_door|driver_door|passenger_door|\bdoor_l\b|\bdoor_r\b/.test(
       allText,
     )
   ) {

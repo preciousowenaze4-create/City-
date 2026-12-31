@@ -1487,10 +1487,27 @@ export function rigVehicleWheelsAndParts(
       const wheelObj = findNodeMatching(model, def.wheelPattern);
       if (!wheelObj) continue;
       const caliperObj = findNodeMatching(model, def.caliperPattern);
-      // Detach caliper before computing tire/wheel center & attaching wheelObj to spinPivot
-      if (caliperObj && isDescendantOf(caliperObj, wheelObj) && wheelObj.parent) {
-        root.updateMatrixWorld(true);
-        wheelObj.parent.attach(caliperObj);
+      const caliperObjs: THREE.Object3D[] = [];
+      if (caliperObj) caliperObjs.push(caliperObj);
+      // Also capture sibling caliper meshes inside WHEEL_FL/FR/RL/RR alongside SPIN_* (e.g. BMW M2 Competition 2018)
+      const searchParent = wheelObj.parent;
+      if (searchParent && /^wheel_(fl|fr|rl|rr)$/i.test(searchParent.name || '')) {
+        for (const sib of searchParent.children) {
+          if (
+            sib !== wheelObj &&
+            /caliper|calliper|brake/i.test(sib.name || '') &&
+            !caliperObjs.includes(sib)
+          ) {
+            caliperObjs.push(sib);
+          }
+        }
+      }
+      // Detach caliper(s) before computing tire/wheel center & attaching wheelObj to spinPivot
+      for (const cal of caliperObjs) {
+        if (isDescendantOf(cal, wheelObj) && wheelObj.parent) {
+          root.updateMatrixWorld(true);
+          wheelObj.parent.attach(cal);
+        }
       }
 
       root.updateMatrixWorld(true);
@@ -1703,8 +1720,8 @@ export function rigVehicleWheelsAndParts(
       root.updateMatrixWorld(true);
 
       spinPivot.attach(wheelObj);
-      if (caliperObj) {
-        steerPivot.attach(caliperObj);
+      for (const cal of caliperObjs) {
+        steerPivot.attach(cal);
       }
 
       wheels[def.label] = {
@@ -1774,9 +1791,11 @@ export function rigVehicleWheelsAndParts(
       { pat: /^Dummy_Rear_Left/i, openAngle: -0.90, sideHint: -1 },
       { pat: /^Dummy_Front_Right/i, openAngle: 0.98, sideHint: 1 },
       { pat: /^Dummy_Rear_Right/i, openAngle: 0.90, sideHint: 1 },
-      // 2018 Dodge Challenger SRT Demon native door pivots (exact GLB keyframe signs)
+      // 2018 Dodge Challenger SRT Demon & BMW M2 Competition native door pivots (exact GLB keyframe signs)
       { pat: /^pivot_doorL$/i, openAngle: 1.12, sideHint: -1 },
       { pat: /^pivot_doorR$/i, openAngle: -1.12, sideHint: 1 },
+      { pat: /^DOOR_L$/i, openAngle: 1.05, sideHint: -1 },
+      { pat: /^DOOR_R$/i, openAngle: -1.05, sideHint: 1 },
       // Generic custom uploaded GLBs
       { pat: /^(door_fl|fl_door|door_front_left|front_left_door|left_door|driver_door)$/i, openAngle: -1.0, sideHint: -1 },
       { pat: /^(door_fr|fr_door|door_front_right|front_right_door|right_door|passenger_door)$/i, openAngle: 1.0, sideHint: 1 },
@@ -2165,7 +2184,7 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         );
       if (isDefinitelyNonLightMat) continue;
 
-      const isInsideUpgradePart = hasAncestorNamed(mesh, /^Upgrade_/i, 4);
+      const isInsideUpgradePart = hasAncestorNamed(mesh, /^(Upgrade_|SWAP_|WIDEBODY)/i, 4);
       const isExplicitLightMat = /light|lamp|drl|head|tail|brake|reverse|blinker|indicator|signal|led|glow|emiss|glassred|red_glass|orange_glass|amber/i.test(
         matName,
       );
@@ -2237,6 +2256,20 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
           mesh.material = splitMat;
         }
         pushUniqueMat(polestarRearFallbackMats, std);
+        continue;
+      }
+
+      // Discrete left/right indicator materials (e.g. BMW M2 Competition LIGHT_Indicator_L / LIGHT_Indicator_R)
+      if (matName === 'light_indicator_l') {
+        std.emissive.setHex(0x000000);
+        std.emissiveIntensity = 0;
+        pushUniqueMat(leftTurnMats, std, true);
+        continue;
+      }
+      if (matName === 'light_indicator_r') {
+        std.emissive.setHex(0x000000);
+        std.emissiveIntensity = 0;
+        pushUniqueMat(rightTurnMats, std, true);
         continue;
       }
 
@@ -2373,6 +2406,8 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName.includes('lighta_material') ||
         matName === 'headlight' ||
         matName === 'headlamp' ||
+        matName === 'light_head' ||
+        matName === 'light_drl' ||
         matName === 'drl' ||
         matName === 'lens' ||
         (allowNodeNameLightMatch &&
@@ -2396,6 +2431,9 @@ export function setupVehicleLightsController(root: THREE.Object3D): VehicleLight
         matName === 'brakelight' ||
         matName === 'tail' ||
         matName === 'taillamp' ||
+        matName === 'light_tail' ||
+        matName === 'light_tail_strip' ||
+        matName === 'light_tail_lens' ||
         matName.includes('emiss_g')
       ) {
         pushUniqueMat(brakeLightMats, std);
@@ -2663,7 +2701,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
 
       if (std.transparent) continue;
       const isBrakeCaliperNode =
-        hasAncestorNamed(m, /^(brake_(front|rear)|wheel.*brakepad|calliper)/i, 4) &&
+        hasAncestorNamed(m, /^(brake_(front|rear)|wheel.*brakepad|calliper|caliper)/i, 4) &&
         !hasAncestorNamed(m, /disc|rotor|brakedisc/i, 2) &&
         !/disc|rotor|ext_disc/.test(mn);
       if ((/caliper|calliper/.test(mn) && /paint|zone|body|yellow|colour|glos/.test(mn)) || /caliperpaint|brakecaliper_yellow/.test(mn) || isBrakeCaliperNode) {
@@ -2680,7 +2718,7 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
         (/tire|tyre|opona|polestartyre/i.test(mn) ||
           (/rubber/i.test(mn) && hasAncestorNamed(m, /^wheel/i, 3)) ||
           hasAncestorNamed(m, /^(tire_|tyre_)/i, 2)) &&
-        !/^rim|chrome_rim|alloy|disc|rotor|caliper|interior/i.test(mn)
+        !/^rim|chrome_rim|alloy|disc|rotor|caliper|calliper|interior/i.test(mn)
       ) {
         if (!tireRubberMats.includes(std)) {
           tireRubberMats.push(std);
@@ -2688,8 +2726,9 @@ export function collectVehicleExteriorMaterials(model: THREE.Object3D): VehicleE
       } else if (
         /wheel1a|^rim|chrome_rim|wheel_paint|alloy/i.test(mn) ||
         (/^chrome$/i.test(mn) && hasAncestorNamed(m, /^wheel_/i, 2)) ||
-        (hasAncestorNamed(m, /^(rim_|vol_te37_wheel|wheel.*rim)/i, 3) &&
-          !/wheel_emblem|opona|tire|tyre|disc|rotor|ext_disc/.test(mn))
+        (hasAncestorNamed(m, /^(rim_|vol_te37_wheel|wheel.*rim|spin_)/i, 3) &&
+          !/wheel_emblem|opona|tire|tyre|disc|rotor|ext_disc|caliper|calliper/.test(mn) &&
+          !/tire|tyre|disc|rotor|caliper|calliper/i.test(m.name || ''))
       ) {
         pushEntry(wheelPaintMats, std);
       }
@@ -2894,10 +2933,11 @@ export function createVehicleTuningController(params: {
       const objs = bodyKitNodeMap.get(nodeName);
       if (!objs) continue;
       const shouldShow = initStates.show.has(nodeName);
-      const isUpgradePart = /^Upgrade_/i.test(nodeName);
+      const isUpgradePart =
+        /^(Upgrade_|SWAP_|WIDEBODY_PARTS)/i.test(nodeName) && !/_0_Normal$/i.test(nodeName);
       for (const obj of objs) {
         if (isUpgradePart) {
-          // Clone paint materials on Upgrade_* body-kit parts so users can tint BODY KIT independently
+          // Clone paint materials on aftermarket body-kit parts so users can tint BODY KIT independently
           // while preserving the exact GLB paint color by default.
           obj.traverse((sub) => {
             const m = sub as THREE.Mesh;
@@ -2943,11 +2983,48 @@ export function createVehicleTuningController(params: {
       }
     }
   }
+
+  // Widebody fender/bumper/skirt group width & wheel track widening (e.g. BMW M2 Competition 2018)
+  const widebodyFrontGroups = bodyKitNodeMap.get('FRONT_GROUP') ?? [];
+  const widebodyRearGroups = bodyKitNodeMap.get('REAR_GROUP') ?? [];
+  const widebodySideGroups = bodyKitNodeMap.get('SIDE_GROUP') ?? [];
+  const hasWidebodyTrackRig =
+    Boolean(bodyKitNodeMap.get('WIDEBODY_PARTS')?.length) &&
+    (widebodyFrontGroups.length > 0 || widebodyRearGroups.length > 0);
+  const widebodyOutwardTrackM = (() => {
+    if (!hasWidebodyTrackRig) return 0;
+    const offNode = bodyKitNodeMap.get('OFFSET_FL')?.[0];
+    const rawOffsetX = offNode ? Math.abs(offNode.position.x) : 0.075;
+    const modelScaleX = Math.max(0.1, Math.abs(model.scale.x || 1));
+    return (rawOffsetX > 0.005 ? rawOffsetX : 0.075) * modelScaleX;
+  })();
+  let widebodyMix = 0;
+  let widebodyTarget = 0;
+  const syncWidebodyGroupScales = (mix: number) => {
+    if (!hasWidebodyTrackRig) return;
+    const frScaleX = 0.93 + 0.07 * mix;
+    const sideScaleX = 1.0 + 0.08 * mix;
+    for (let i = 0; i < widebodyFrontGroups.length; i++) {
+      widebodyFrontGroups[i].scale.set(frScaleX, 1, 1);
+    }
+    for (let i = 0; i < widebodyRearGroups.length; i++) {
+      widebodyRearGroups[i].scale.set(frScaleX, 1, 1);
+    }
+    for (let i = 0; i < widebodySideGroups.length; i++) {
+      widebodySideGroups[i].scale.set(sideScaleX, 1, 1);
+    }
+  };
+
   let lastBodyKitSig = '';
   const applyBodyKitFast = (selections: Record<string, string>, instant = false) => {
     if (!builtInBodyKits || bodyKitAnimNodes.length === 0) return;
     lastBodyKitSig = JSON.stringify(selections ?? {});
     const states = resolveBodyKitNodeStates(builtInBodyKits, selections);
+    widebodyTarget = states.show.has('WIDEBODY_PARTS') ? 1 : 0;
+    if (instant) {
+      widebodyMix = widebodyTarget;
+      syncWidebodyGroupScales(widebodyMix);
+    }
     for (let i = 0; i < bodyKitAnimNodes.length; i++) {
       const entry = bodyKitAnimNodes[i];
       const nextTarget = states.show.has(entry.obj.name) ? 1 : 0;
@@ -2970,6 +3047,16 @@ export function createVehicleTuningController(params: {
     if (safeDt <= 0) return;
     const k = 1 - Math.exp(-14 * safeDt);
     let anyMoving = false;
+    if (hasWidebodyTrackRig) {
+      const wbDiff = widebodyTarget - widebodyMix;
+      if (Math.abs(wbDiff) < 0.003) {
+        widebodyMix = widebodyTarget;
+      } else {
+        widebodyMix += wbDiff * k;
+        anyMoving = true;
+      }
+      syncWidebodyGroupScales(widebodyMix);
+    }
     for (let i = 0; i < bodyKitAnimNodes.length; i++) {
       const entry = bodyKitAnimNodes[i];
       const diff = entry.target - entry.current;
@@ -4197,17 +4284,18 @@ export function createVehicleTuningController(params: {
     },
     getCornerTuning: (label) => {
       const isFront = label === 'fl' || label === 'fr';
+      const wbOffset = widebodyMix * widebodyOutwardTrackM;
       if (!currentUpgrade) {
         return {
           camberDeg: 0,
-          offsetM: 0,
+          offsetM: wbOffset,
           travelM: isFront ? factoryTravelFront : factoryTravelRear,
           stiffness: isFront ? factoryStiffFront : factoryStiffRear,
         };
       }
       return {
         camberDeg: isFront ? currentUpgrade.camberFront : currentUpgrade.camberRear,
-        offsetM: isFront ? currentUpgrade.offsetFront : currentUpgrade.offsetRear,
+        offsetM: (isFront ? currentUpgrade.offsetFront : currentUpgrade.offsetRear) + wbOffset,
         travelM: isFront
           ? currentUpgrade.suspensionTravelFront
           : currentUpgrade.suspensionTravelRear,
@@ -4328,17 +4416,33 @@ export function createExhaustFlameRig(
     });
     const chassisMinZ = Number.isFinite(nativeBox.min.z) ? nativeBox.min.z : -2.6 * normScale;
     const chassisRearZ = Number.isFinite(nativeBox.max.z) ? nativeBox.max.z : 2.6 * normScale;
-    const nativeTips: ExhaustPipeTip[] = firePointNodes.slice(0, 6).map((fp) => {
-      fp.getWorldPosition(_nv);
-      chassisGroup.worldToLocal(_nv);
-      return {
-        x: _nv.x,
-        y: _nv.y,
-        zInner: _nv.z - 0.12 * normScale,
-        zRim: _nv.z,
-        radius: 0.06 * normScale,
-      };
-    });
+    const isNodeChainActive = (node: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = node;
+      while (cur && cur !== model) {
+        if (!cur.visible || Math.abs(cur.scale.x) < 0.01 || Math.abs(cur.scale.y) < 0.01 || Math.abs(cur.scale.z) < 0.01) {
+          return false;
+        }
+        cur = cur.parent;
+      }
+      return true;
+    };
+    const buildActiveNativeTips = (): ExhaustPipeTip[] => {
+      chassisGroup.updateMatrixWorld(true);
+      const visiblePoints = firePointNodes.filter(isNodeChainActive);
+      const activeList = (visiblePoints.length > 0 ? visiblePoints : firePointNodes).slice(0, 8);
+      return activeList.map((fp) => {
+        fp.getWorldPosition(_nv);
+        chassisGroup.worldToLocal(_nv);
+        return {
+          x: _nv.x,
+          y: _nv.y,
+          zInner: _nv.z - 0.12 * normScale,
+          zRim: _nv.z,
+          radius: 0.06 * normScale,
+        };
+      });
+    };
+    const nativeTips: ExhaustPipeTip[] = buildActiveNativeTips();
 
     const fireMixer = new THREE.AnimationMixer(model);
     const makeAction = (clip: THREE.AnimationClip | null, loop: boolean) => {
@@ -4400,7 +4504,10 @@ export function createExhaustFlameRig(
       chassisMinZ,
       chassisRearZ,
       exhaustTips: nativeTips,
-      setTipExtension: () => {},
+      setTipExtension: () => {
+        const refreshed = buildActiveNativeTips();
+        nativeTips.splice(0, nativeTips.length, ...refreshed);
+      },
       setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, popSeq) => {
         const dt = lastElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, elapsed - lastElapsed));
         lastElapsed = elapsed;
@@ -5329,7 +5436,7 @@ export async function createPlayerVehicleInstance(
 
   // Real animated interior upgrade for BMW M2 CS (brightened leather/trim, live curved iDrive 8.5 gauge cluster, M ambient glow, animated shifter & pedals)
   const isBmwM2Interior =
-    !remoteLightweight && /bmw_m2/i.test(spec.id);
+    !remoteLightweight && /bmw_m2_cs/i.test(spec.id);
   let bmwDashCanvas: HTMLCanvasElement | null = null;
   let bmwDashCtx: CanvasRenderingContext2D | null = null;
   let bmwDashTex: THREE.CanvasTexture | null = null;
@@ -6259,7 +6366,10 @@ export async function createPlayerVehicleInstance(
       latestExhaustExtZ = extZ;
       exhaustRig.setTipExtension(extZ);
     },
-    onBodyKitChanged: () => rebuildChassisFloorPoints(),
+    onBodyKitChanged: () => {
+      rebuildChassisFloorPoints();
+      exhaustRig.setTipExtension(latestExhaustExtZ);
+    },
     vehicleSpec: spec,
     remoteLightweight,
   });
@@ -6780,9 +6890,9 @@ export async function createPlayerVehicleInstance(
   const usesNativeHoodClips = Boolean(hoodOpenClip && hoodCloseClip);
   const usesNativeFuelClips = Boolean(fuelOpenClip && fuelCloseClip);
 
-  // Also support single-direction native open clips (e.g. Dodge Hellcat 2015 Door_Left_Open / Door_Right_Open / Hood_Open / Trunk_Open)
+  // Also support single-direction native open clips (e.g. Dodge Hellcat 2015 / BMW M2 Competition Door_Left_Open / Door_Right_Open / Hood_Open / Trunk_Open)
   // played forward/reverse via timeScale, mapped strictly by physical door side in root local space!
-  const doorLeftUnitX = extraDoors.find((d) => /doorL/i.test(d.bone.name))?.sideHint ?? -1;
+  const doorLeftUnitX = extraDoors.find((d) => /(doorL|DOOR_L|door_fl)/i.test(d.bone.name))?.sideHint ?? -1;
   const doorsAreSwappedInRoot = doorLeftUnitX > 0;
   const playReversibleClip = (clip: THREE.AnimationClip | null, open: boolean): boolean => {
     if (!clip) return false;

@@ -5,6 +5,7 @@ import type {
   VehiclePhysicsProfile,
 } from './vehicleCapabilities';
 import {
+  BMW_M2_COMPETITION_BODY_KIT_CATALOG,
   DODGE_HELLCAT_BODY_KIT_CATALOG,
   type BuiltInBodyKitCatalog,
 } from './bodyKitSwaps';
@@ -1026,7 +1027,17 @@ function makeClipSet(
   };
 }
 
-export const ENGINE_SOUND_PACKS: Record<EngineSoundProfile, EngineSoundPackMeta> = {
+export const SILENT_VEHICLE_AUDIO_CLIPS: VehicleAudioClips = {
+  start: '',
+  idle: '',
+  onLow: '',
+  onHigh: '',
+  offLow: '',
+  offHigh: '',
+  silent: true,
+};
+
+export const ENGINE_SOUND_PACKS: Record<Exclude<EngineSoundProfile, 'no_audio'>, EngineSoundPackMeta> = {
   bmw_m2_cs_s58_i6: {
     id: 'bmw_m2_cs_s58_i6',
     label: 'BMW M2 CS (S58 Twin-Turbo I6)',
@@ -1211,10 +1222,18 @@ export function resolveEngineProfileForVehicle(input?: {
 }): EngineSoundProfile {
   const haystack = `${input?.brand ?? ''} ${input?.name ?? ''} ${input?.modelUrl ?? ''}`.toLowerCase();
 
+  // Vehicles without an uploaded audio pack yet must stay completely silent
+  if (input?.engineProfile === 'no_audio') {
+    return 'no_audio';
+  }
+  if (/bmw_m2_competition|m2[\s_-]*competition/i.test(haystack)) {
+    return 'no_audio';
+  }
+
   // Respect explicit non-default profile override when already specialized
   if (
     input?.engineProfile &&
-    ENGINE_SOUND_PACKS[input.engineProfile] &&
+    input.engineProfile in ENGINE_SOUND_PACKS &&
     input.engineProfile !== 'bmw_m2_cs_s58_i6'
   ) {
     return input.engineProfile;
@@ -1579,6 +1598,17 @@ export function resolveRealWorldCarSpecs(input: {
       drivetrain ||= 'AWD';
       aspiration = 'TWIN-TURBO 4.4L V8';
       vehicleClass = 'S';
+    } else if (/m2[\s_-]*competition|bmw_m2_competition/i.test(haystack)) {
+      horsepower ||= 410;
+      torqueNm = 550;
+      redlineRpm = 7600;
+      topSpeedKmh = 280;
+      zeroToHundredSec = 4.2;
+      weightKg ||= 1550;
+      drivetrain ||= 'RWD';
+      aspiration = '3.0L S55 TWIN-TURBO I6';
+      vehicleClass = 'S';
+      gears = 7;
     } else {
       horsepower ||= 523;
       torqueNm = 650;
@@ -1732,7 +1762,7 @@ export function resolveRealWorldCarSpecs(input: {
     horsepower: horsepower || undefined,
     engineProfile: input.engineProfile,
   });
-  const pack = ENGINE_SOUND_PACKS[engineProfile];
+  const pack = engineProfile === 'no_audio' ? undefined : ENGINE_SOUND_PACKS[engineProfile];
 
   if (!horsepower) {
     horsepower =
@@ -1747,7 +1777,7 @@ export function resolveRealWorldCarSpecs(input: {
               : 480;
   }
   torqueNm ||= Math.round(horsepower * 1.18);
-  redlineRpm ||= pack.redlineRpm;
+  redlineRpm ||= pack?.redlineRpm ?? 7600;
   weightKg ||= engineProfile === 'honda_k20a_i4' ? 1290 : engineProfile === 'american_v8_muscle' ? 1760 : 1580;
   drivetrain ||= engineProfile === 'honda_k20a_i4' ? 'FWD' : engineProfile === 'exotic_v10_supercar' ? 'AWD' : 'RWD';
   topSpeedKmh ||= horsepower >= 750 ? 342 : horsepower >= 620 ? 326 : horsepower >= 500 ? 302 : horsepower >= 360 ? 284 : 262;
@@ -1797,9 +1827,15 @@ export const DODGE_HELLCAT_REMOTE_URL =
 export const DODGE_HELLCAT_LOCAL_URL = '/models/vehicles/dodge_challenger_hellcat_2015.glb';
 export const DODGE_HELLCAT_MODEL_URL = DODGE_HELLCAT_LOCAL_URL;
 
+export const BMW_M2_COMPETITION_2018_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/BMW_M2_Competition_2018%20(1).glb';
+export const BMW_M2_COMPETITION_2018_LOCAL_URL = '/models/vehicles/bmw_m2_competition_2018.glb';
+export const BMW_M2_COMPETITION_2018_MODEL_URL = BMW_M2_COMPETITION_2018_LOCAL_URL;
+
 /**
  * Built-in uploaded user vehicles catalog.
- * Replaced with the user's upgraded Dodge Challenger SRT Hellcat (2015) with all 10 built-in body swap slots.
+ * Includes the Dodge Challenger SRT Hellcat (2015) and BMW M2 Competition (2018),
+ * each with their own independent GLB body swap slots & built-in exhaust flame rigs.
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
@@ -1871,6 +1907,74 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       exhaustTipCount: 2,
     },
   },
+  {
+    id: 'bmw_m2_competition_2018',
+    name: 'M2 Competition (2018)',
+    brand: 'BMW',
+    modelUrl: BMW_M2_COMPETITION_2018_MODEL_URL,
+    priceCash: 0,
+    priceCoins: 0,
+    horsepower: 410,
+    weightKg: 1550,
+    drivetrain: 'RWD',
+    origin: 'EUROPE',
+    bodyType: 'SPORT',
+    vehicleClass: 'S',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 550,
+    dragCoeff: 0.34,
+    aspiration: '3.0L S55 TWIN-TURBO I6',
+    brakeForce: 1720,
+    shiftTimeSec: 0.125,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    builtInBodyKits: BMW_M2_COMPETITION_BODY_KIT_CATALOG,
+    physics: {
+      engineProfile: 'no_audio',
+      audioClips: SILENT_VEHICLE_AUDIO_CLIPS,
+      horsepower: 410,
+      weightKg: 1550,
+      topSpeedKmh: 280,
+      zeroToHundredSec: 4.2,
+      redlineRpm: 7600,
+      idleRpm: 780,
+      drivetrain: 'RWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 7,
+      gearRatios: [4.81, 2.59, 1.70, 1.28, 1.00, 0.84, 0.67],
+      finalDrive: 3.46,
+      weightDistributionFront: 0.52,
+      tireRadiusM: 0.333,
+      peakTorqueRpm: 5230,
+      peakPowerRpm: 7000,
+      frontalAreaM2: 2.24,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: true,
+      hasOpeningTrunk: true,
+      hasDriftMode: true,
+      hasSiren: false,
+      hasOnePedalEv: false,
+      exhaustTipCount: 4,
+    },
+  },
 ];
 
 export const STARTER_VEHICLE_ID = 'dodge_challenger_srt_hellcat';
@@ -1923,15 +2027,15 @@ function applySoundProfileToSpec(car: GarageVehicleSpec): GarageVehicleSpec {
     horsepower: car.horsepower,
     engineProfile: car.physics?.engineProfile,
   });
-  const pack = ENGINE_SOUND_PACKS[profile];
+  const pack = profile === 'no_audio' ? undefined : ENGINE_SOUND_PACKS[profile];
   return {
     ...car,
     physics: {
       ...car.physics,
       engineProfile: profile,
-      audioClips: pack.clips,
-      idleRpm: car.physics?.idleRpm || pack.idleRpm,
-      redlineRpm: car.physics?.redlineRpm || pack.redlineRpm,
+      audioClips: pack ? pack.clips : SILENT_VEHICLE_AUDIO_CLIPS,
+      idleRpm: car.physics?.idleRpm || pack?.idleRpm || 780,
+      redlineRpm: car.physics?.redlineRpm || pack?.redlineRpm || 7600,
     },
   };
 }
@@ -2162,7 +2266,8 @@ export function addCustomVehicleByUrl(input: {
     engineProfile: input.engineProfile,
   });
   const isHonda = realSpecs.engineProfile === 'honda_k20a_i4';
-  const pack = ENGINE_SOUND_PACKS[realSpecs.engineProfile];
+  const pack =
+    realSpecs.engineProfile === 'no_audio' ? undefined : ENGINE_SOUND_PACKS[realSpecs.engineProfile];
 
   const id = `custom_${Date.now().toString(36)}`;
   const spec: GarageVehicleSpec = {
@@ -2184,13 +2289,13 @@ export function addCustomVehicleByUrl(input: {
     isCustomLink: true,
     physics: {
       engineProfile: realSpecs.engineProfile,
-      audioClips: pack.clips,
+      audioClips: pack ? pack.clips : SILENT_VEHICLE_AUDIO_CLIPS,
       horsepower: realSpecs.horsepower,
       weightKg: realSpecs.weightKg,
       topSpeedKmh: realSpecs.topSpeedKmh,
       zeroToHundredSec: realSpecs.zeroToHundredSec,
       redlineRpm: realSpecs.redlineRpm,
-      idleRpm: pack.idleRpm,
+      idleRpm: pack?.idleRpm ?? 780,
       drivetrain: realSpecs.drivetrain,
       maxSteerDeg: DEFAULT_STEER_DEG,
       gears: realSpecs.gears,
@@ -2229,7 +2334,7 @@ export function setVehicleEngineProfile(
   profile: EngineSoundProfile = 'modern_gt_v6',
 ): GarageVehicleSpec | null {
   hydrateState();
-  const pack = ENGINE_SOUND_PACKS[profile];
+  const pack = profile === 'no_audio' ? undefined : ENGINE_SOUND_PACKS[profile];
   const idx = state.customCars.findIndex((c) => c.id === vehicleId);
   if (idx >= 0) {
     const updated = {
@@ -2237,9 +2342,9 @@ export function setVehicleEngineProfile(
       physics: {
         ...state.customCars[idx].physics,
         engineProfile: profile,
-        audioClips: pack.clips,
-        idleRpm: pack.idleRpm,
-        redlineRpm: pack.redlineRpm,
+        audioClips: pack ? pack.clips : SILENT_VEHICLE_AUDIO_CLIPS,
+        idleRpm: pack?.idleRpm ?? state.customCars[idx].physics.idleRpm ?? 780,
+        redlineRpm: pack?.redlineRpm ?? state.customCars[idx].physics.redlineRpm ?? 7600,
       },
     };
     const nextCustom = [...state.customCars];
@@ -2391,7 +2496,7 @@ export function computeSuperchargerAggression(opts: {
   const turboTier = opts.turboTier ?? 0;
   const ecuStage = opts.ecuStage ?? 0;
 
-  if (opts.profile === 'polestar_4_ev' || opts.profile === 'librecorsa_f1_2026') return 0;
+  if (opts.profile === 'no_audio' || opts.profile === 'polestar_4_ev' || opts.profile === 'librecorsa_f1_2026') return 0;
 
   let base = 0;
 
@@ -2812,12 +2917,17 @@ export function getEffectiveVehicleSpecs(
           ? 'OFFROAD (ALL-TERRAIN)'
           : 'TOURING (STREET)';
 
-  const keepNativeAudio = car.physics.engineProfile === 'dodge_hellcat_v8';
+  const keepNativeAudio =
+    car.physics.engineProfile === 'dodge_hellcat_v8' ||
+    car.physics.engineProfile === 'no_audio' ||
+    Boolean(car.physics.audioClips?.silent);
   const swapSoundProfile: EngineSoundProfile =
     swapMeta && !keepNativeAudio ? swapMeta.soundProfile : car.physics.engineProfile;
   const swapAudioClips: VehicleAudioClips =
     swapMeta && !keepNativeAudio
-      ? (ENGINE_SOUND_PACKS[swapMeta.soundProfile]?.clips ?? car.physics.audioClips)
+      ? (swapMeta.soundProfile === 'no_audio'
+          ? SILENT_VEHICLE_AUDIO_CLIPS
+          : (ENGINE_SOUND_PACKS[swapMeta.soundProfile]?.clips ?? car.physics.audioClips))
       : car.physics.audioClips;
   const effectiveEngineLayout: EngineLayoutShape | null = swapMeta ? swapMeta.layout : null;
   const effectiveEngineCoverHex: string | null = swapMeta ? swapMeta.coverHex : null;
@@ -3194,7 +3304,11 @@ export function sanitizeVehicleExchangePayload(raw: unknown): VehicleExchangePay
     torqueNm: typeof o.torqueNm === 'number' && Number.isFinite(o.torqueNm) ? Math.max(60, Math.min(3500, Math.round(o.torqueNm))) : 300,
     weightKg: typeof o.weightKg === 'number' && Number.isFinite(o.weightKg) ? Math.max(700, Math.min(4500, Math.round(o.weightKg))) : 1450,
     drivetrain: dt,
-    engineProfile: typeof o.engineProfile === 'string' && o.engineProfile in ENGINE_SOUND_PACKS ? (o.engineProfile as EngineSoundProfile) : undefined,
+    engineProfile:
+      typeof o.engineProfile === 'string' &&
+      (o.engineProfile === 'no_audio' || o.engineProfile in ENGINE_SOUND_PACKS)
+        ? (o.engineProfile as EngineSoundProfile)
+        : undefined,
     paintHex: hexOk(o.paintHex),
     exteriorFinish: typeof o.exteriorFinish === 'string' && o.exteriorFinish.trim() ? o.exteriorFinish.trim().slice(0, 24) : 'Original',
     vinylCount: typeof o.vinylCount === 'number' && Number.isFinite(o.vinylCount) ? Math.max(0, Math.min(200, Math.round(o.vinylCount))) : 0,

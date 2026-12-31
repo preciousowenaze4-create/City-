@@ -263,6 +263,13 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
   });
   assert.equal(bmwProfile, 'bmw_m2_cs_s58_i6');
 
+  // BMW M2 Competition (2018) has no uploaded audio yet
+  const bmwCompProfile = resolveEngineProfileForVehicle({
+    brand: 'BMW',
+    name: 'M2 Competition (2018)',
+  });
+  assert.equal(bmwCompProfile, 'no_audio');
+
   // American muscle / V8
   const v8Profile = resolveEngineProfileForVehicle({
     brand: 'Ford',

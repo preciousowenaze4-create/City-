@@ -61,6 +61,7 @@ import {
   getSelectedVehicleSpec,
   resolveEngineProfileForVehicle,
   ENGINE_SOUND_PACKS,
+  SILENT_VEHICLE_AUDIO_CLIPS,
   subscribeGarageVehicles,
   type GarageVehicleSpec,
   type VehicleVinylLayer,
@@ -2287,7 +2288,7 @@ export class OpenWorldEngine {
           const sid = slot.id;
           if (sid === 'rear_bumper' || sid === 'spoiler' || sid === 'exhaust') {
             cam.position.set(dist * 0.56, dist * 0.38, -frontSignZ * dist * 0.92);
-          } else if (sid === 'fenders' || sid === 'side_skirts') {
+          } else if (sid === 'fenders' || sid === 'side_skirts' || sid === 'widebody') {
             cam.position.set(dist * 0.96, dist * 0.34, frontSignZ * dist * 0.45);
           } else if (sid === 'roof') {
             cam.position.set(dist * 0.52, dist * 0.55, frontSignZ * dist * 0.92);
@@ -3856,14 +3857,17 @@ export class OpenWorldEngine {
       });
     } else {
       const resolvedProfile = resolveEngineProfileForVehicle({ modelUrl });
-      const pack = ENGINE_SOUND_PACKS[resolvedProfile];
-      const audioSig = `fallback|${resolvedProfile}|${pack.idleRpm}|${pack.redlineRpm}`;
+      const pack = resolvedProfile === 'no_audio' ? undefined : ENGINE_SOUND_PACKS[resolvedProfile];
+      const idleRpm = pack?.idleRpm ?? 780;
+      const redlineRpm = pack?.redlineRpm ?? 7600;
+      const audioSig = `fallback|${resolvedProfile}|${idleRpm}|${redlineRpm}`;
       if (audioSig !== this.lastShowroomAudioSig) {
         this.lastShowroomAudioSig = audioSig;
-        carAudioEngine.setProfile(resolvedProfile, pack.clips, {
-          idleRpm: pack.idleRpm,
-          redlineRpm: pack.redlineRpm,
-        });
+        carAudioEngine.setProfile(
+          resolvedProfile,
+          pack ? pack.clips : SILENT_VEHICLE_AUDIO_CLIPS,
+          { idleRpm, redlineRpm },
+        );
       }
       carAudioEngine.setTuningCharacteristics({
         engineId: 'stock',
