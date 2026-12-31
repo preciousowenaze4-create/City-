@@ -2953,10 +2953,12 @@ export async function createOpenWorldActors(options: {
 
       if (throttleInput <= 0.03 && carState.rpm > clampedTarget && !inCatchSurge) {
         const aboveTarget = carState.rpm - clampedTarget;
-        const approach = clamp(aboveTarget / 480, 0.28, 1.0);
+        const approach = clamp(aboveTarget / 420, 0.30, 1.0);
         const isFreeDecel = activeGear === 'P' || activeGear === 'N';
-        const baseDecel = isFreeDecel ? 2150 : 1350;
-        const decelRpmPerSec = (baseDecel + 0.65 * Math.max(0, carState.rpm - phys.idleRpm)) * approach;
+        const baseDecel = isFreeDecel ? 3100 : 1350;
+        const decelRpmPerSec =
+          (baseDecel + (isFreeDecel ? 0.90 : 0.65) * Math.max(0, carState.rpm - phys.idleRpm)) *
+          approach;
         carState.rpm = Math.max(clampedTarget, carState.rpm - decelRpmPerSec * dt);
       } else {
         const engineTierRamp = getEngineAggressionTier(upg.engineId);
@@ -2967,7 +2969,7 @@ export async function createOpenWorldActors(options: {
             ? 28
             : clampedTarget >= carState.rpm
               ? activeGear === 'P' || activeGear === 'N'
-                ? 11.5 + engineTierRamp * 3.8
+                ? 17.5 + engineTierRamp * 4.2
                 : throttleInput > 0.25
                   ? 21.5 + engineTierRamp * 3.2
                   : 14.5 + engineTierRamp * 2.0
