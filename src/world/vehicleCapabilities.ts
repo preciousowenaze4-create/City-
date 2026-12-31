@@ -7,6 +7,7 @@ export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 
 export type EngineSoundProfile =
   | 'no_audio'
+  | 'bmw_m2_competition_s55_i6'
   | 'bmw_m2_cs_s58_i6'
   | 'honda_k20a_i4'
   | 'polestar_4_ev'
@@ -30,6 +31,11 @@ export interface VehicleAudioClips {
   offLow: string;
   offHigh: string;
   silent?: boolean;
+  startOnly?: boolean;
+  singleRevLoop?: boolean;
+  continuousStartIdle?: string;
+  idleLoopStartSec?: number;
+  idleLoopEndSec?: number;
   limiter?: string;
   pop?: string;
   supercharger?: string;

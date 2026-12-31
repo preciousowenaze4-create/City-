@@ -1037,7 +1037,38 @@ export const SILENT_VEHICLE_AUDIO_CLIPS: VehicleAudioClips = {
   silent: true,
 };
 
+export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
+  start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_rev1',
+  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_rev1',
+  continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_rev1',
+  idleLoopStartSec: 55912 / 44100,
+  idleLoopEndSec: 117077 / 44100,
+  onLow: '/audio/vehicles/bmw_m2_competition/rev.wav?v=bmw_rev1',
+  onHigh: '/audio/vehicles/bmw_m2_competition/rev.wav?v=bmw_rev1',
+  offLow: '',
+  offHigh: '',
+  startOnly: false,
+  singleRevLoop: true,
+  onLoops: [
+    { rpm: 3000, url: '/audio/vehicles/bmw_m2_competition/rev.wav?v=bmw_rev1' },
+  ],
+  offLoops: [],
+  stemRpms: {
+    idle: 780,
+    onLow: 3000,
+    onHigh: 3000,
+  },
+};
+
 export const ENGINE_SOUND_PACKS: Record<Exclude<EngineSoundProfile, 'no_audio'>, EngineSoundPackMeta> = {
+  bmw_m2_competition_s55_i6: {
+    id: 'bmw_m2_competition_s55_i6',
+    label: 'BMW M2 Competition (Real Start, Idle & Rev)',
+    shortDesc: 'Uploaded BMW Cold Start, Continuous Idle & Deep Mature Rev',
+    idleRpm: 780,
+    redlineRpm: 7600,
+    clips: BMW_M2_COMPETITION_AUDIO_CLIPS,
+  },
   bmw_m2_cs_s58_i6: {
     id: 'bmw_m2_cs_s58_i6',
     label: 'BMW M2 CS (S58 Twin-Turbo I6)',
@@ -1227,7 +1258,7 @@ export function resolveEngineProfileForVehicle(input?: {
     return 'no_audio';
   }
   if (/bmw_m2_competition|m2[\s_-]*competition/i.test(haystack)) {
-    return 'no_audio';
+    return 'bmw_m2_competition_s55_i6';
   }
 
   // Respect explicit non-default profile override when already specialized
@@ -1912,6 +1943,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     name: 'M2 Competition (2018)',
     brand: 'BMW',
     modelUrl: BMW_M2_COMPETITION_2018_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_bmw_m2_competition.jpg',
     priceCash: 0,
     priceCoins: 0,
     horsepower: 410,
@@ -1931,8 +1963,8 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     mileageKm: 0.0,
     builtInBodyKits: BMW_M2_COMPETITION_BODY_KIT_CATALOG,
     physics: {
-      engineProfile: 'no_audio',
-      audioClips: SILENT_VEHICLE_AUDIO_CLIPS,
+      engineProfile: 'bmw_m2_competition_s55_i6',
+      audioClips: BMW_M2_COMPETITION_AUDIO_CLIPS,
       horsepower: 410,
       weightKg: 1550,
       topSpeedKmh: 280,
@@ -1991,10 +2023,10 @@ export interface PersistedGarageCarsState {
   upgradeOverrides: Record<string, Partial<VehicleUpgradeConfig>>;
 }
 
-const STORAGE_KEY = 'city_online_garage_vehicles_v5';
+const STORAGE_KEY = 'city_online_garage_vehicles_v6';
 
 let state: PersistedGarageCarsState = {
-  ownedIds: [STARTER_VEHICLE_ID],
+  ownedIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
   seededBuiltInIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
   accountStarterSeeded: true,
   favoriteIds: [],
@@ -2086,16 +2118,24 @@ function sanitizePersistedGarageState(
       ? parsed.seededBuiltInIds.filter(
           (id): id is string => typeof id === 'string' && builtInIdSet.has(id),
         )
-      : UPLOADED_GARAGE_CARS.map((c) => c.id),
+      : [],
   );
   const wasAlreadyStarterMode = parsed.accountStarterSeeded === true;
-  const seededUpdated = !wasAlreadyStarterMode || ownedIds.length !== rawOwnedCount;
   // Always preserve every valid owned car (built-in and custom) across redeploys, reloads,
-  // and account switches. Only default to the starter Civic when no valid owned cars exist.
-  const safeOwned = ownedIds.length > 0 ? ownedIds : [STARTER_VEHICLE_ID];
+  // and account switches, and automatically grant newly added built-in cars not yet seeded.
+  const safeOwned = ownedIds.length > 0 ? [...ownedIds] : [STARTER_VEHICLE_ID];
+  let newlyAddedBuiltIn = false;
   for (const builtIn of UPLOADED_GARAGE_CARS) {
-    prevSeeded.add(builtIn.id);
+    if (!prevSeeded.has(builtIn.id)) {
+      if (!safeOwned.includes(builtIn.id)) {
+        safeOwned.push(builtIn.id);
+        newlyAddedBuiltIn = true;
+      }
+      prevSeeded.add(builtIn.id);
+    }
   }
+  const seededUpdated =
+    !wasAlreadyStarterMode || ownedIds.length !== rawOwnedCount || newlyAddedBuiltIn;
   const favoriteIds = Array.isArray(parsed.favoriteIds)
     ? parsed.favoriteIds.filter((id): id is string => typeof id === 'string' && safeOwned.includes(id))
     : [];
@@ -2126,13 +2166,28 @@ function hydrateState(): void {
     window.localStorage.removeItem('city_online_garage_vehicles_v2');
     window.localStorage.removeItem('city_online_garage_vehicles_v3');
     window.localStorage.removeItem('city_online_garage_vehicles_v4');
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    let raw = window.localStorage.getItem(STORAGE_KEY);
+    let migratedFromV5 = false;
+    if (!raw) {
+      const legacyV5 = window.localStorage.getItem('city_online_garage_vehicles_v5');
+      if (legacyV5) {
+        raw = legacyV5;
+        migratedFromV5 = true;
+      }
+    }
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedGarageCarsState>;
+    if (migratedFromV5) {
+      // Returning v5 saves may have recorded bmw_m2_competition_2018 as seeded without granting ownership
+      parsed.seededBuiltInIds = [STARTER_VEHICLE_ID];
+    }
     const { next, changed } = sanitizePersistedGarageState(parsed);
     state = next;
-    if (changed) {
+    if (changed || migratedFromV5) {
       persistState(true);
+    }
+    if (migratedFromV5) {
+      window.localStorage.removeItem('city_online_garage_vehicles_v5');
     }
   } catch {
     // Ignore storage access failures cleanly
@@ -2496,7 +2551,14 @@ export function computeSuperchargerAggression(opts: {
   const turboTier = opts.turboTier ?? 0;
   const ecuStage = opts.ecuStage ?? 0;
 
-  if (opts.profile === 'no_audio' || opts.profile === 'polestar_4_ev' || opts.profile === 'librecorsa_f1_2026') return 0;
+  if (
+    opts.profile === 'no_audio' ||
+    opts.profile === 'bmw_m2_competition_s55_i6' ||
+    opts.profile === 'polestar_4_ev' ||
+    opts.profile === 'librecorsa_f1_2026'
+  ) {
+    return 0;
+  }
 
   let base = 0;
 
@@ -2919,8 +2981,11 @@ export function getEffectiveVehicleSpecs(
 
   const keepNativeAudio =
     car.physics.engineProfile === 'dodge_hellcat_v8' ||
+    car.physics.engineProfile === 'bmw_m2_competition_s55_i6' ||
     car.physics.engineProfile === 'no_audio' ||
-    Boolean(car.physics.audioClips?.silent);
+    Boolean(car.physics.audioClips?.silent) ||
+    Boolean(car.physics.audioClips?.startOnly) ||
+    Boolean(car.physics.audioClips?.singleRevLoop);
   const swapSoundProfile: EngineSoundProfile =
     swapMeta && !keepNativeAudio ? swapMeta.soundProfile : car.physics.engineProfile;
   const swapAudioClips: VehicleAudioClips =

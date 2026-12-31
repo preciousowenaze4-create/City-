@@ -113,7 +113,7 @@ test('importing a saved garage without accountStarterSeeded preserves valid owne
     });
     assert.deepEqual(
       getOwnedVehicles().map((c) => c.id),
-      ['dodge_challenger_srt_hellcat'],
+      ['dodge_challenger_srt_hellcat', 'bmw_m2_competition_2018'],
     );
     assert.equal(getSelectedVehicleSpec().id, 'dodge_challenger_srt_hellcat');
     assert.equal(exportGarageStateSnapshot().accountStarterSeeded, true);

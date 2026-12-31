@@ -107,6 +107,57 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
 
   for (const [profile, pack] of Object.entries(ENGINE_SOUND_PACKS)) {
     const { clips } = pack;
+    if (clips.startOnly || clips.singleRevLoop) {
+      assert.ok(clips.continuousStartIdle, `${profile} pack must define continuousStartIdle`);
+      const idleWav = readWav(clips.idle);
+      const seam = Math.abs(idleWav.samples[0] - idleWav.samples[idleWav.samples.length - 1]);
+      assert.ok(seam < 0.005, `${clips.idle} loop seam discontinuity too large: ${seam}`);
+      const startIdleWav = readWav(clips.continuousStartIdle);
+      assert.ok(startIdleWav.samples.length / startIdleWav.sr >= 2.0, `${clips.continuousStartIdle} too short`);
+      const startWav = readWav(clips.start);
+      const binRms = (fromSec: number, toSec: number) => {
+        const i0 = Math.floor(fromSec * startWav.sr);
+        const i1 = Math.min(startWav.samples.length, Math.floor(toSec * startWav.sr));
+        let sum = 0;
+        for (let i = i0; i < i1; i++) sum += startWav.samples[i] * startWav.samples[i];
+        return Math.sqrt(sum / Math.max(1, i1 - i0));
+      };
+      const barkRms = binRms(0.80, 1.00);
+      const settleRms = binRms(1.05, 1.26);
+      assert.ok(
+        barkRms > settleRms * 1.5,
+        `${profile} start.wav must catch bark (${barkRms.toFixed(3)}) then settle into idle (${settleRms.toFixed(3)})`,
+      );
+      if (clips.singleRevLoop) {
+        assert.equal(clips.onLoops?.length ?? 0, 1, `${profile} singleRevLoop pack must define exactly 1 rev loop`);
+        const revWav = readWav(clips.onLoops![0].url);
+        assert.ok(revWav.samples.length / revWav.sr >= 2.0, `${clips.onLoops![0].url} too short`);
+        const revSeam = Math.abs(revWav.samples[0] - revWav.samples[revWav.samples.length - 1]);
+        assert.ok(revSeam < 0.005, `${clips.onLoops![0].url} loop seam discontinuity too large: ${revSeam}`);
+        const win50 = Math.floor(revWav.sr * 0.05);
+        const chunks50 = Math.floor(revWav.samples.length / win50);
+        let min50 = Infinity;
+        let max50 = 0;
+        for (let c = 0; c < chunks50; c++) {
+          let sq = 0;
+          for (let i = 0; i < win50; i++) {
+            const v = revWav.samples[c * win50 + i];
+            sq += v * v;
+          }
+          const rms = Math.sqrt(sq / win50);
+          if (rms < min50) min50 = rms;
+          if (rms > max50) max50 = rms;
+        }
+        const ratio50 = max50 / Math.max(1e-6, min50);
+        assert.ok(
+          ratio50 <= 1.5,
+          `${clips.onLoops![0].url} envelope wavers too much (50ms max/min RMS = ${ratio50.toFixed(2)})`,
+        );
+      } else {
+        assert.equal(clips.onLoops?.length ?? 0, 0, `${profile} startOnly pack must not ship fake onLoops`);
+      }
+      continue;
+    }
     if (profile === 'librecorsa_f1_2026') {
       assert.ok(clips.onLoops && clips.onLoops.length >= 10, `${profile} must preserve >= 10 real onLoops stems`);
       assert.ok(clips.limiter, `${profile} must include limiter stem`);
@@ -263,12 +314,12 @@ test('resolveEngineProfileForVehicle gives distinct authentic profiles and never
   });
   assert.equal(bmwProfile, 'bmw_m2_cs_s58_i6');
 
-  // BMW M2 Competition (2018) has no uploaded audio yet
+  // BMW M2 Competition (2018) uses its own uploaded start + continuous idle profile (no rev clips yet)
   const bmwCompProfile = resolveEngineProfileForVehicle({
     brand: 'BMW',
     name: 'M2 Competition (2018)',
   });
-  assert.equal(bmwCompProfile, 'no_audio');
+  assert.equal(bmwCompProfile, 'bmw_m2_competition_s55_i6');
 
   // American muscle / V8
   const v8Profile = resolveEngineProfileForVehicle({

@@ -136,6 +136,55 @@ function CarUpgradeOutlineIcon({ className = 'h-8 w-8 sm:h-10 sm:w-10' }: { clas
   );
 }
 
+function BrandLogoBadge({
+  brand,
+  className = 'h-4 w-4',
+}: {
+  brand: string;
+  className?: string;
+}) {
+  const norm = (brand || '').trim().toLowerCase();
+  if (norm.includes('bmw')) {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${className}`}
+        aria-label="BMW logo"
+      >
+        <circle cx="16" cy="16" r="15" fill="#0b0d10" stroke="#e2e8f0" strokeWidth="1.6" />
+        <circle cx="16" cy="16" r="9.4" fill="#ffffff" stroke="#cbd5e1" strokeWidth="0.9" />
+        <path d="M16 16 L16 6.6 A9.4 9.4 0 0 0 6.6 16 Z" fill="#1c69d4" />
+        <path d="M16 16 L25.4 16 A9.4 9.4 0 0 1 16 25.4 Z" fill="#1c69d4" />
+        <line x1="16" y1="6.6" x2="16" y2="25.4" stroke="#e2e8f0" strokeWidth="0.7" />
+        <line x1="6.6" y1="16" x2="25.4" y2="16" stroke="#e2e8f0" strokeWidth="0.7" />
+        <circle cx="16" cy="16" r="14.2" fill="none" stroke="#1e293b" strokeWidth="0.5" opacity="0.7" />
+      </svg>
+    );
+  }
+  if (norm.includes('dodge')) {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${className}`}
+        aria-label="Dodge logo"
+      >
+        <circle cx="16" cy="16" r="14.5" fill="#0f1115" stroke="#94a3b8" strokeWidth="1.3" />
+        <polygon points="9,23 16,9 20,9 13,23" fill="#dc2626" />
+        <polygon points="15.5,23 22.5,9 26.5,9 19.5,23" fill="#ef4444" />
+      </svg>
+    );
+  }
+  const initial = (brand || '?').trim().charAt(0).toUpperCase() || '?';
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center rounded-full border border-slate-300/80 bg-slate-900/90 font-display text-[9px] font-black leading-none text-white shadow ${className}`}
+      aria-label={`${brand} logo`}
+    >
+      {initial}
+    </span>
+  );
+}
+
 export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   mode,
   carUpgradePhase,
@@ -190,7 +239,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
   // Capture authentic 3D GLB thumbnails on demand for built-in showroom cars
   // (single cached render per car — avoids bulk readbacks while showing exact GLB shape & paint).
   useEffect(() => {
-    const targetIds = ['dodge_challenger_srt_hellcat', 'bmw_m2_competition_2018'];
+    const targetIds = ['dodge_challenger_srt_hellcat'];
     const pendingCar = targetIds
       .map((id) => catalogCars.find((c) => c.id === id) ?? ownedCars.find((c) => c.id === id))
       .find((car): car is GarageVehicleSpec => Boolean(car && !vehicleThumbs[car.modelUrl]));
@@ -871,7 +920,8 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
           )}
 
           {activeCatalogCar && (
-            <div className="mb-1 text-center [text-shadow:0_2px_5px_rgba(0,0,0,0.98)]">
+            <div className="mb-1 flex items-center justify-center gap-1.5 [text-shadow:0_2px_5px_rgba(0,0,0,0.98)]">
+              <BrandLogoBadge brand={activeCatalogCar.brand} className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
               <p className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white">
                 {activeCatalogCar.brand} {activeCatalogCar.name}
               </p>
@@ -887,9 +937,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               {filteredCatalogCars.map((car, index) => {
                 const selected = index === clampedSwipeIdx;
                 const thumbSrc =
-                  car.id === 'dodge_challenger_srt_hellcat' ||
-                  car.id === 'bmw_m2_competition_2018' ||
-                  !car.thumbnailUrl
+                  car.id === 'dodge_challenger_srt_hellcat' || !car.thumbnailUrl
                     ? (vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl)
                     : (car.thumbnailUrl ?? vehicleThumbs[car.modelUrl]);
                 const carOwned = inv.ownedIds.includes(car.id);
@@ -917,6 +965,9 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                         <NewCarOutlineIcon className="h-7 w-7 text-white" />
                       </div>
                     )}
+                    <span className="pointer-events-none absolute left-1 top-1 flex items-center">
+                      <BrandLogoBadge brand={car.brand} className="h-3.5 w-3.5" />
+                    </span>
                     {carOwned && (
                       <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#135b8d] text-white shadow">
                         <Check className="h-2.5 w-2.5 stroke-[3.2]" />
@@ -1719,9 +1770,12 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                           <p className="font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-white">
                             CENTER OF GRAVITY
                           </p>
-                          <p className="mt-0.5 truncate font-display text-[8px] font-bold uppercase tracking-[0.08em] text-[#38bdf8]">
-                            {selectedOwnedCar.brand} {selectedOwnedCar.name}
-                          </p>
+                          <div className="mt-0.5 flex items-center gap-1 min-w-0">
+                            <BrandLogoBadge brand={selectedOwnedCar.brand} className="h-3 w-3" />
+                            <p className="truncate font-display text-[8px] font-bold uppercase tracking-[0.08em] text-[#38bdf8]">
+                              {selectedOwnedCar.brand} {selectedOwnedCar.name}
+                            </p>
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -2066,9 +2120,7 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
               const isSelected = selectedOwnedCar?.id === car.id;
               const isFav = inv.favoriteIds.includes(car.id);
               const thumbSrc =
-                car.id === 'dodge_challenger_srt_hellcat' ||
-                car.id === 'bmw_m2_competition_2018' ||
-                !car.thumbnailUrl
+                car.id === 'dodge_challenger_srt_hellcat' || !car.thumbnailUrl
                   ? (vehicleThumbs[car.modelUrl] ?? car.thumbnailUrl)
                   : (car.thumbnailUrl ?? vehicleThumbs[car.modelUrl]);
               const eff = getEffectiveVehicleSpecs(car);
@@ -2102,6 +2154,10 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                         <NewCarOutlineIcon className="h-7 w-7 text-white opacity-80" />
                       </div>
                     )}
+
+                    <span className="pointer-events-none absolute left-1 top-1 flex items-center">
+                      <BrandLogoBadge brand={car.brand} className="h-3.5 w-3.5" />
+                    </span>
 
                     {/* Top badges: Favorite star + active check */}
                     <div className="pointer-events-none absolute right-1 top-1 flex items-center gap-0.5">

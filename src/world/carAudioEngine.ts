@@ -718,7 +718,7 @@ function buildClipKey(profile: EngineSoundProfile, clips: VehicleAudioClips): st
   const onUrls = resolveOnBands(clips)
     .map((b) => `${b.rpm}:${b.url}`)
     .join(',');
-  return `${profile}|${clips.start}|${clips.idle}|${onUrls}|${clips.supercharger ?? ''}`;
+  return `${profile}|${clips.continuousStartIdle ?? ''}|${clips.start}|${clips.idle}|${onUrls}|${clips.supercharger ?? ''}`;
 }
 
 /**
@@ -830,6 +830,7 @@ export class CarAudioEngine {
   private pendingStartPlay = false;
   private pendingStartRequestedMs = 0;
   private startupComplete = false;
+  private singleRevBlend = 0;
   private mountRequested = false;
   private garageEngineActive = false;
 
@@ -867,10 +868,28 @@ export class CarAudioEngine {
     return this.profile === 'no_audio' || Boolean(this.clips.silent);
   }
 
+  private hasContinuousStartIdle(): boolean {
+    return Boolean(
+      this.clips.continuousStartIdle &&
+        typeof this.clips.idleLoopStartSec === 'number' &&
+        typeof this.clips.idleLoopEndSec === 'number' &&
+        this.clips.idleLoopEndSec > this.clips.idleLoopStartSec,
+    );
+  }
+
+  private isStartOnlyProfile(): boolean {
+    return Boolean(this.clips.startOnly);
+  }
+
+  private isSingleRevProfile(): boolean {
+    return Boolean(this.clips.singleRevLoop && this.hasContinuousStartIdle());
+  }
+
   private getActiveClipUrls(): string[] {
     if (this.isSilentProfile()) return [];
     const clipsSnapshot = this.clips;
     const urls = new Set<string>();
+    if (clipsSnapshot.continuousStartIdle) urls.add(clipsSnapshot.continuousStartIdle);
     if (clipsSnapshot.start) urls.add(clipsSnapshot.start);
     if (clipsSnapshot.idle) urls.add(clipsSnapshot.idle);
     for (const band of resolveOnBands(clipsSnapshot)) {
@@ -971,18 +990,25 @@ export class CarAudioEngine {
       return false;
     }
     const hasEngineVoice = Boolean(
-      this.voiceSet?.idle || this.startSource || this.bufferCache.has(this.clips.idle),
+      this.voiceSet?.idle ||
+        this.startSource ||
+        this.bufferCache.has(this.clips.idle) ||
+        (this.clips.continuousStartIdle && this.bufferCache.has(this.clips.continuousStartIdle)),
     );
     return hasEngineVoice;
   }
 
   public isStartReady(): boolean {
     if (this.isSilentProfile()) return false;
+    const startKey = this.hasContinuousStartIdle()
+      ? this.clips.continuousStartIdle!
+      : this.clips.start;
     return Boolean(
       this.initialized &&
         this.ctx &&
         this.ctx.state === 'running' &&
-        this.bufferCache.has(this.clips.start),
+        startKey &&
+        this.bufferCache.has(startKey),
     );
   }
 
@@ -1041,8 +1067,12 @@ export class CarAudioEngine {
     const urls = this.getActiveClipUrls();
     if (urls.length === 0) return;
 
-    // Phase 1: Decode start + idle immediately so ignition crank & first catch never wait
-    const bootUrls = new Set<string>([clipsSnapshot.start, clipsSnapshot.idle].filter(Boolean));
+    // Phase 1: Decode start + idle (and continuous start+idle stream) immediately so ignition crank & first catch never wait
+    const bootUrls = new Set<string>(
+      [clipsSnapshot.continuousStartIdle, clipsSnapshot.start, clipsSnapshot.idle].filter(
+        (u): u is string => Boolean(u),
+      ),
+    );
     await Promise.all(Array.from(bootUrls).map((u) => this.fetchAndDecode(u)));
 
     if (seq !== this.profileLoadSeq || keySnapshot !== this.activeClipKey) {
@@ -1056,7 +1086,10 @@ export class CarAudioEngine {
       this.tryTriggerPendingStart();
     }
 
-    if (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive) {
+    if (
+      !this.isStartOnlyProfile() &&
+      (this.mountRequested || this.prevIgnition !== 'off' || this.garageEngineActive)
+    ) {
       this.mountLoopVoices();
     }
 
@@ -1769,10 +1802,11 @@ export class CarAudioEngine {
 
   private mountLoopVoices(): void {
     if (!this.ctx || !this.engineBus) return;
-    if (this.isSilentProfile()) {
+    if (this.isSilentProfile() || (this.isStartOnlyProfile() && this.hasContinuousStartIdle())) {
       this.disposeLoopVoices();
       return;
     }
+    const useSingleRev = this.isSingleRevProfile();
     const onBands = resolveOnBands(this.clips);
     const idleRpm = this.clips.stemRpms?.idle ?? this.idleRpm;
     const scUrl = this.getSuperchargerClipUrl();
@@ -1783,14 +1817,16 @@ export class CarAudioEngine {
     }
 
     if (this.voiceSet && this.voiceSet.clipKey === this.activeClipKey) {
-      if (!this.voiceSet.idle && this.clips.idle) {
+      if (!useSingleRev && !this.voiceSet.idle && this.clips.idle) {
         this.voiceSet.idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
       }
       onBands.forEach((band, idx) => {
         if (!this.voiceSet) return;
+        if (useSingleRev && idx > 0) return;
         const alreadyMounted = this.voiceSet.on.some((v) => v.url === band.url && v.rpm === band.rpm);
         if (!alreadyMounted) {
-          const voice = this.createLoopVoice(band.url, band.rpm, (0.17 + idx * 0.13) % 1);
+          const offset = useSingleRev ? 0 : (0.17 + idx * 0.13) % 1;
+          const voice = this.createLoopVoice(band.url, band.rpm, offset);
           if (voice) {
             this.voiceSet.on.push(voice);
             this.voiceSet.on.sort((a, b) => a.rpm - b.rpm);
@@ -1808,10 +1844,12 @@ export class CarAudioEngine {
       return;
     }
 
-    const idle = this.createLoopVoice(this.clips.idle, idleRpm, 0);
+    const idle = useSingleRev ? null : this.createLoopVoice(this.clips.idle, idleRpm, 0);
     const on: LoopVoice[] = [];
     onBands.forEach((band, idx) => {
-      const voice = this.createLoopVoice(band.url, band.rpm, (0.17 + idx * 0.13) % 1);
+      if (useSingleRev && idx > 0) return;
+      const offset = useSingleRev ? 0 : (0.17 + idx * 0.13) % 1;
+      const voice = this.createLoopVoice(band.url, band.rpm, offset);
       if (voice) on.push(voice);
     });
     const supercharger = scUrl
@@ -1835,30 +1873,52 @@ export class CarAudioEngine {
       this.startupComplete = true;
       return;
     }
-    const buf = this.clips.start ? this.bufferCache.get(this.clips.start) : null;
+    const useContinuous =
+      (this.isStartOnlyProfile() || this.isSingleRevProfile()) && this.hasContinuousStartIdle();
+    const startUrl = useContinuous ? this.clips.continuousStartIdle! : this.clips.start;
+    const buf = startUrl ? this.bufferCache.get(startUrl) : null;
     if (!buf) return;
 
     const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const elapsedSec = Math.max(0, (nowPerf - this.pendingStartRequestedMs) / 1000);
-    if (elapsedSec > 1.6) {
+    if (!useContinuous && elapsedSec > 1.6) {
       this.pendingStartPlay = false;
       this.startupComplete = true;
       return;
     }
 
-    const offset = clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.35));
-    this.playStartBuffer(buf, offset);
+    const offset = useContinuous
+      ? 0
+      : clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.35));
+    this.playStartBuffer(buf, offset, useContinuous);
     this.pendingStartPlay = false;
   }
 
-  private playStartBuffer(buf: AudioBuffer, offsetSec = 0): void {
+  private playStartBuffer(buf: AudioBuffer, offsetSec = 0, loopIdleTail = false): void {
     if (!this.ctx || !this.startGain) return;
     this.stopStartClip(true);
 
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    src.loop = false;
+
+    if (
+      loopIdleTail &&
+      typeof this.clips.idleLoopStartSec === 'number' &&
+      typeof this.clips.idleLoopEndSec === 'number' &&
+      this.clips.idleLoopEndSec > this.clips.idleLoopStartSec
+    ) {
+      src.loop = true;
+      src.loopStart = clampNumber(this.clips.idleLoopStartSec, 0, Math.max(0, buf.duration - 0.05));
+      src.loopEnd = clampNumber(
+        this.clips.idleLoopEndSec,
+        src.loopStart + 0.05,
+        buf.duration,
+      );
+    } else {
+      src.loop = false;
+    }
+
     src.connect(this.startGain);
 
     this.startGain.gain.cancelScheduledValues(now);
@@ -1866,11 +1926,13 @@ export class CarAudioEngine {
     this.startGain.gain.setValueAtTime(startLevel, now);
 
     const safeOffset = clampNumber(offsetSec, 0, Math.max(0, buf.duration - 0.05));
-    const remainingSec = Math.max(0.05, buf.duration - safeOffset);
-    if (remainingSec > 0.16) {
-      const fadeAt = now + remainingSec - 0.12;
-      this.startGain.gain.setValueAtTime(startLevel, fadeAt);
-      this.startGain.gain.linearRampToValueAtTime(0, fadeAt + 0.11);
+    if (!src.loop) {
+      const remainingSec = Math.max(0.05, buf.duration - safeOffset);
+      if (remainingSec > 0.16) {
+        const fadeAt = now + remainingSec - 0.12;
+        this.startGain.gain.setValueAtTime(startLevel, fadeAt);
+        this.startGain.gain.linearRampToValueAtTime(0, fadeAt + 0.11);
+      }
     }
 
     src.onended = () => {
@@ -1899,16 +1961,20 @@ export class CarAudioEngine {
       this.smoothedLoad = 0;
       return;
     }
+    const useContinuous =
+      (this.isStartOnlyProfile() || this.isSingleRevProfile()) && this.hasContinuousStartIdle();
     this.startupComplete = false;
+    this.singleRevBlend = 0;
     this.smoothedLoad = 0;
     this.silenceAllVoices(0.015);
 
     const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.pendingStartRequestedMs = nowPerf;
-    const startBuf = this.clips.start ? this.bufferCache.get(this.clips.start) : null;
+    const startUrl = useContinuous ? this.clips.continuousStartIdle! : this.clips.start;
+    const startBuf = startUrl ? this.bufferCache.get(startUrl) : null;
     if (startBuf) {
       this.pendingStartPlay = false;
-      this.playStartBuffer(startBuf, 0);
+      this.playStartBuffer(startBuf, 0, useContinuous);
     } else {
       this.pendingStartPlay = true;
       this.startSeqStartedAt = this.ctx.currentTime;
@@ -2074,6 +2140,7 @@ export class CarAudioEngine {
       this.profileLoadSeq += 1;
       this.stopStartClip(true);
       this.pendingStartPlay = false;
+      this.singleRevBlend = 0;
 
       if (this.isSilentProfile()) {
         this.disposeLoopVoices();
@@ -2316,8 +2383,89 @@ export class CarAudioEngine {
       this.prevIgnition = 'off';
       this.pendingStartPlay = false;
       this.startupComplete = false;
+      this.singleRevBlend = 0;
       this.smoothedLoad = 0;
       this.prevThrottleInput = 0;
+      return;
+    }
+
+    // Continuous start+idle-only vehicles (e.g. uploaded cold start + sustained idle before rev clips arrive):
+    // play ONE unbroken sample-looping AudioBufferSourceNode — never overlap, never restart, never synthesize fake revving!
+    if (this.isStartOnlyProfile() && this.hasContinuousStartIdle()) {
+      const wasOff = this.prevIgnition === 'off';
+      this.prevIgnition = ignition;
+      this.startupComplete = true;
+      if (wasOff || (!this.startSource && !this.pendingStartPlay)) {
+        this.beginStartupSequence();
+      }
+      return;
+    }
+
+    // Single mature continuous rev loop blended cleanly with unbroken start+idle stream (never restarts, never chops at redline)
+    if (this.isSingleRevProfile()) {
+      const wasOff = this.prevIgnition === 'off';
+      this.prevIgnition = ignition;
+      this.startupComplete = true;
+      this.mountRequested = true;
+      this.mountLoopVoices();
+      if (wasOff || (!this.startSource && !this.pendingStartPlay)) {
+        this.beginStartupSequence();
+      }
+
+      const safeDt = clampNumber(dt, 0.004, 0.05);
+      const loadInput = clampNumber(throttle, 0, 1);
+      const loadRate = loadInput > this.smoothedLoad ? 24.0 : 12.0;
+      this.smoothedLoad +=
+        (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
+      this.prevThrottleInput = loadInput;
+
+      const baseIdle = Math.max(500, this.idleRpm);
+      const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
+      const rpmNorm = clampNumber(
+        (safeRpm - baseIdle * 0.96) / Math.max(1200, this.redlineRpm - baseIdle),
+        0,
+        1,
+      );
+
+      const revDrive = clampNumber(
+        Math.max(loadInput * 0.95, (safeRpm - baseIdle - 120) / 1400),
+        0,
+        1,
+      );
+      const blendTau = revDrive > this.singleRevBlend ? 0.055 : 0.14;
+      this.singleRevBlend +=
+        (revDrive - this.singleRevBlend) * (1 - Math.exp(-safeDt / blendTau));
+      const blend = clampNumber(this.singleRevBlend, 0, 1);
+
+      const startIdleGain = Math.cos(blend * Math.PI * 0.5);
+      const revGain = Math.sin(blend * Math.PI * 0.5) * 1.05;
+
+      if (this.startGain && this.startSource) {
+        this.startGain.gain.setTargetAtTime(startIdleGain, now, 0.025);
+      }
+
+      const revVoice = this.voiceSet?.on[0] ?? null;
+      if (revVoice) {
+        // Keep pitch grounded, deep, and mature around 1.0x — never thin/high-pitched
+        const revRate = clampNumber(0.84 + Math.pow(rpmNorm, 0.85) * 0.34, 0.84, 1.18);
+        this.applyVoiceTarget(revVoice, revGain, revRate, now, 0.028);
+      }
+
+      // Smooth hold at top speed/RPM — zero limiter stutter or jerking
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const isShiftCut = nowMs < this.shiftCutUntilMs;
+      if (this.engineCutGain) {
+        this.engineCutGain.gain.setTargetAtTime(isShiftCut ? 0.78 : 1.0, now, 0.018);
+      }
+
+      if (this.engineLowpass) {
+        const rawLpHz = Math.min(
+          13500,
+          4200 + rpmNorm * 6200 + this.smoothedLoad * 3100 + (sportMode ? 450 : 0),
+        );
+        const lpHz = outsideView ? rawLpHz : 2400;
+        this.engineLowpass.frequency.setTargetAtTime(lpHz, now, 0.038);
+      }
       return;
     }
 
@@ -2577,7 +2725,14 @@ export class CarAudioEngine {
    * recorded crack when `EXHAUST SHOT` is equipped (zero synthetic oscillator thump).
    */
   public triggerShiftPop(intensity = 0.85, forceShotgun = false, cutEngine = true): boolean {
-    if (this.isSilentProfile() || this.profile === 'polestar_4_ev') return false;
+    if (
+      this.isSilentProfile() ||
+      this.isStartOnlyProfile() ||
+      (this.clips.singleRevLoop && !this.clips.pop) ||
+      this.profile === 'polestar_4_ev'
+    ) {
+      return false;
+    }
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2677,7 +2832,14 @@ export class CarAudioEngine {
   }
 
   public triggerOverrunBurble(intensity = 0.85): boolean {
-    if (this.isSilentProfile() || this.profile === 'polestar_4_ev') return false;
+    if (
+      this.isSilentProfile() ||
+      this.isStartOnlyProfile() ||
+      (this.clips.singleRevLoop && !this.clips.pop) ||
+      this.profile === 'polestar_4_ev'
+    ) {
+      return false;
+    }
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     if (this.tuningExhaustShot) {

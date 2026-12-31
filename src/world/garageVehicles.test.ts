@@ -12,6 +12,7 @@ import {
   getOwnedVehicles,
   getSelectedVehicleSpec,
   getVehicleUpgradeConfig,
+  importGarageStateSnapshot,
   OTHER_UPGRADE_CATALOG,
   removeOwnedVehicle,
   resetVehicleUpgradeCategory,
@@ -494,34 +495,73 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
     'Hellcat start must NOT use BMW audio',
   );
 
-  // 2nd car: BMW M2 Competition (2018) with NO audio yet and its own 8-slot body swap catalog
+  // 2nd car: BMW M2 Competition (2018) with uploaded start + continuous idle + calm mature rev loop and its own 8-slot body swap catalog
   const m2Comp = UPLOADED_GARAGE_CARS[1];
   assert.equal(m2Comp.id, 'bmw_m2_competition_2018');
   assert.equal(m2Comp.brand, 'BMW');
+  assert.equal(m2Comp.thumbnailUrl, '/models/vehicles/thumb_bmw_m2_competition.jpg');
   assert.equal(m2Comp.priceCash, 0);
   assert.equal(m2Comp.priceCoins, 0);
-  assert.equal(m2Comp.physics.engineProfile, 'no_audio');
-  assert.equal(m2Comp.physics.audioClips.silent, true);
-  assert.equal(m2Comp.physics.audioClips.start, '');
-  assert.equal(m2Comp.physics.audioClips.idle, '');
+  assert.equal(m2Comp.physics.engineProfile, 'bmw_m2_competition_s55_i6');
+  assert.equal(m2Comp.physics.audioClips.silent, undefined);
+  assert.equal(m2Comp.physics.audioClips.startOnly, false);
+  assert.equal(m2Comp.physics.audioClips.singleRevLoop, true);
+  assert.ok(m2Comp.physics.audioClips.continuousStartIdle?.includes('/bmw_m2_competition/start_idle.wav'));
+  assert.ok(
+    typeof m2Comp.physics.audioClips.idleLoopStartSec === 'number' &&
+      typeof m2Comp.physics.audioClips.idleLoopEndSec === 'number' &&
+      m2Comp.physics.audioClips.idleLoopEndSec > m2Comp.physics.audioClips.idleLoopStartSec,
+  );
+  assert.equal(m2Comp.physics.audioClips.onLoops?.length ?? 0, 1, 'BMW M2 Competition must mount single uploaded rev.wav loop');
+  assert.ok(m2Comp.physics.audioClips.onLoops?.[0].url.includes('/bmw_m2_competition/rev.wav'));
+  assert.equal(m2Comp.physics.audioClips.offLoops?.length ?? 0, 0, 'No fake off-throttle loops on BMW M2 Competition');
   assert.equal(m2Comp.capabilities?.exhaustTipCount, 4);
   assert.ok(m2Comp.builtInBodyKits && m2Comp.builtInBodyKits.slots.length === 8);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/bmw_m2_competition_2018.glb')));
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/thumb_bmw_m2_competition.jpg')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/start.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/start_idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/rev.wav')));
   assert.equal('no_audio' in ENGINE_SOUND_PACKS, false, 'ENGINE_SOUND_PACKS must not contain empty no_audio entry');
 
-  // Engine swaps on BMW M2 Competition keep it silent until real audio is uploaded
+  // Engine swaps on BMW M2 Competition keep its uploaded start+idle+rev audio intact
   const swappedM2 = getEffectiveVehicleSpecs(m2Comp, { engineId: 'v8_40_biturbo' });
-  assert.equal(swappedM2.engineSoundProfile, 'no_audio');
-  assert.equal(swappedM2.swapSoundProfile, 'no_audio');
-  assert.equal(swappedM2.swapAudioClips?.silent, true);
+  assert.equal(swappedM2.engineSoundProfile, 'bmw_m2_competition_s55_i6');
+  assert.equal(swappedM2.swapSoundProfile, 'bmw_m2_competition_s55_i6');
+  assert.equal(swappedM2.swapAudioClips?.singleRevLoop, true);
+  assert.ok(swappedM2.swapAudioClips?.onLow.includes('/bmw_m2_competition/rev.wav'));
+
+  // Older save that only seeded Hellcat must immediately grant bmw_m2_competition_2018 in ownedIds
+  const prevInv = getGarageInventoryState();
+  importGarageStateSnapshot({
+    ownedIds: ['dodge_challenger_srt_hellcat'],
+    seededBuiltInIds: ['dodge_challenger_srt_hellcat'],
+    accountStarterSeeded: true,
+    favoriteIds: [],
+    favoriteVinylIds: [],
+    selectedOwnedId: 'dodge_challenger_srt_hellcat',
+    customCars: [],
+    upgradeOverrides: {},
+  });
+  assert.ok(
+    getOwnedVehicles().some((c) => c.id === 'bmw_m2_competition_2018'),
+    'Newly added built-in BMW M2 Competition must appear immediately in garage',
+  );
+  importGarageStateSnapshot(prevInv);
 
   const { computeSuperchargerAggression: calcScAgg, resolveEngineProfileForVehicle: resolveProf } =
     await import('./garageVehicles');
   assert.equal(resolveProf({ brand: 'Dodge', name: 'Challenger SRT Hellcat' }), 'dodge_hellcat_v8');
-  assert.equal(resolveProf({ brand: 'BMW', name: 'M2 Competition (2018)' }), 'no_audio');
+  assert.equal(resolveProf({ brand: 'BMW', name: 'M2 Competition (2018)' }), 'bmw_m2_competition_s55_i6');
   assert.ok(
     calcScAgg({ profile: 'dodge_hellcat_v8', engineId: 'stock', turboTier: 0, ecuStage: 0 }) >= 1.0,
     'Dodge Hellcat must have active supercharger whine even stock',
+  );
+  assert.equal(
+    calcScAgg({ profile: 'bmw_m2_competition_s55_i6', engineId: 'stock', turboTier: 3, ecuStage: 2 }),
+    0,
+    'BMW M2 Competition must have 0 supercharger whine',
   );
   assert.equal(
     calcScAgg({ profile: 'no_audio', engineId: 'stock', turboTier: 3, ecuStage: 2 }),

@@ -366,6 +366,9 @@ function getLoader(): GLTFLoader {
 export const BMW_M2_CS_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/2026_bmw_m2_cs.glb';
 export const BMW_M2_CS_LOCAL_URL = '/models/vehicles/bmw_m2_cs.glb';
+export const BMW_M2_COMPETITION_2018_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/BMW_M2_Competition_2018%20(1).glb';
+export const BMW_M2_COMPETITION_2018_LOCAL_URL = '/models/vehicles/bmw_m2_competition_2018.glb';
 export const HONDA_CIVIC_TYPE_R_REMOTE_URL =
   'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/honda_civic_type_r_animated.glb';
 export const HONDA_CIVIC_TYPE_R_LOCAL_URL = '/models/vehicles/honda_civic_type_r.glb';
@@ -375,17 +378,22 @@ export function loadVehicleGltfCached(url: string): Promise<GLTF> {
   if (existing) return existing;
   const loader = getLoader();
 
+  const isBmwM2Comp = url.includes('bmw_m2_competition') || url.includes('BMW_M2_Competition');
   const isBmwM2 = url.includes('bmw_m2_cs');
   const isHondaTypeR = url.includes('honda_civic_type_r');
-  const fallbackUrl = isBmwM2
-    ? url === BMW_M2_CS_LOCAL_URL
-      ? BMW_M2_CS_REMOTE_URL
-      : BMW_M2_CS_LOCAL_URL
-    : isHondaTypeR
-      ? url === HONDA_CIVIC_TYPE_R_LOCAL_URL
-        ? HONDA_CIVIC_TYPE_R_REMOTE_URL
-        : HONDA_CIVIC_TYPE_R_LOCAL_URL
-      : null;
+  const fallbackUrl = isBmwM2Comp
+    ? url === BMW_M2_COMPETITION_2018_LOCAL_URL
+      ? BMW_M2_COMPETITION_2018_REMOTE_URL
+      : BMW_M2_COMPETITION_2018_LOCAL_URL
+    : isBmwM2
+      ? url === BMW_M2_CS_LOCAL_URL
+        ? BMW_M2_CS_REMOTE_URL
+        : BMW_M2_CS_LOCAL_URL
+      : isHondaTypeR
+        ? url === HONDA_CIVIC_TYPE_R_LOCAL_URL
+          ? HONDA_CIVIC_TYPE_R_REMOTE_URL
+          : HONDA_CIVIC_TYPE_R_LOCAL_URL
+        : null;
 
   const isOffline =
     typeof navigator !== 'undefined' && navigator.onLine === false;

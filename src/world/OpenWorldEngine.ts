@@ -4894,11 +4894,16 @@ export class OpenWorldEngine {
       );
       model.visible = true;
       model.rotation.y = Math.PI;
-      // Show only clean stock factory trim when capturing card thumbnails (avoid stacking all Upgrade_* parts)
+      // Show only clean stock factory trim when capturing card thumbnails (avoid stacking Upgrade_* / SWAP_* parts)
       model.traverse((node) => {
-        if (/^Upgrade_/i.test(node.name)) {
+        if (
+          /^Upgrade_/i.test(node.name) ||
+          /^WIDEBODY_PARTS$/i.test(node.name) ||
+          /^SWAP_[A-Z0-9]+_[1-9][0-9]*_/i.test(node.name) ||
+          /^(FirePoint_|Flame_)/i.test(node.name)
+        ) {
           node.visible = false;
-        } else if (/^Stock_/i.test(node.name)) {
+        } else if (/^Stock_/i.test(node.name) || /^SWAP_[A-Z0-9]+_0_/i.test(node.name)) {
           node.visible = true;
         }
       });
