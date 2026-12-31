@@ -785,6 +785,8 @@ export class CarAudioEngine {
   private voiceSet: ActiveLoopVoiceSet | null = null;
   private startSource: AudioBufferSourceNode | null = null;
   private startGain: GainNode | null = null;
+  private startPresenceEq: BiquadFilterNode | null = null;
+  private startHighShelf: BiquadFilterNode | null = null;
 
   // Tire screech & ground surface rolling/gravel-stone noise layers (non-engine FX)
   private tireNoiseBuffer: AudioBuffer | null = null;
@@ -1147,6 +1149,18 @@ export class CarAudioEngine {
     const startGain = ctx.createGain();
     startGain.gain.value = 1.0;
 
+    // Transparent at 0 dB for cold starts; adds clear mid-body presence only when revving a banner-only engine voice
+    const startPresenceEq = ctx.createBiquadFilter();
+    startPresenceEq.type = 'peaking';
+    startPresenceEq.frequency.value = 320;
+    startPresenceEq.Q.value = 0.65;
+    startPresenceEq.gain.value = 0;
+
+    const startHighShelf = ctx.createBiquadFilter();
+    startHighShelf.type = 'highshelf';
+    startHighShelf.frequency.value = 950;
+    startHighShelf.gain.value = 0;
+
     // Focused real Hellcat twin-screw blower bus (strips <650Hz V8 mud and >2.4kHz hiss; keeps pure 900-1700Hz scream)
     const superchargerFilter = ctx.createBiquadFilter();
     superchargerFilter.type = 'highpass';
@@ -1186,7 +1200,10 @@ export class CarAudioEngine {
       .connect(engineLowpass)
       .connect(engineOutGain);
 
-    startGain.connect(engineOutGain);
+    startGain
+      .connect(startPresenceEq)
+      .connect(startHighShelf)
+      .connect(engineOutGain);
 
     const carSpatialLowpass = ctx.createBiquadFilter();
     carSpatialLowpass.type = 'lowpass';
@@ -1287,6 +1304,8 @@ export class CarAudioEngine {
     this.carBodySpatialGain = carBodySpatialGain;
     this.carBodyStereoPanner = carBodyStereoPanner;
     this.startGain = startGain;
+    this.startPresenceEq = startPresenceEq;
+    this.startHighShelf = startHighShelf;
     this.eventsBus = eventsBus;
     this.masterVolume = masterVolume;
 
@@ -1315,6 +1334,8 @@ export class CarAudioEngine {
       carBodySpatialGain,
       carBodyStereoPanner,
       startGain,
+      startPresenceEq,
+      startHighShelf,
       eventsBus,
       comp,
       lim,
@@ -1924,6 +1945,12 @@ export class CarAudioEngine {
     this.startGain.gain.cancelScheduledValues(now);
     const startLevel = this.profile === 'polestar_4_ev' ? 0.55 : 1.0;
     this.startGain.gain.setValueAtTime(startLevel, now);
+    if (this.startPresenceEq) {
+      this.startPresenceEq.gain.setTargetAtTime(0, now, 0.02);
+    }
+    if (this.startHighShelf) {
+      this.startHighShelf.gain.setTargetAtTime(0, now, 0.02);
+    }
 
     const safeOffset = clampNumber(offsetSec, 0, Math.max(0, buf.duration - 0.05));
     if (!src.loop) {
@@ -2389,14 +2416,64 @@ export class CarAudioEngine {
       return;
     }
 
-    // Continuous start+idle-only vehicles (e.g. uploaded cold start + sustained idle before rev clips arrive):
-    // play ONE unbroken sample-looping AudioBufferSourceNode — never overlap, never restart, never synthesize fake revving!
+    // Banner-only vehicles (e.g. uploaded BMW cold start + continuous banner idle):
+    // keep ONE unbroken AudioBufferSourceNode running at FULL volume — never restart, never switch files, never lower!
+    // Pressing gas smoothly lifts the exact banner voice's pitch and mid-body clarity in real time.
     if (this.isStartOnlyProfile() && this.hasContinuousStartIdle()) {
       const wasOff = this.prevIgnition === 'off';
       this.prevIgnition = ignition;
       this.startupComplete = true;
       if (wasOff || (!this.startSource && !this.pendingStartPlay)) {
         this.beginStartupSequence();
+      }
+
+      const safeDt = clampNumber(dt, 0.004, 0.05);
+      const loadInput = clampNumber(throttle, 0, 1);
+      const loadRate = loadInput > this.smoothedLoad ? 22.0 : 10.5;
+      this.smoothedLoad +=
+        (loadInput - this.smoothedLoad) * (1 - Math.exp(-loadRate * safeDt));
+      this.prevThrottleInput = loadInput;
+
+      const baseIdle = Math.max(500, this.idleRpm);
+      const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
+      const rpmNorm = clampNumber(
+        (safeRpm - baseIdle) / Math.max(1200, this.redlineRpm - baseIdle),
+        0,
+        1,
+      );
+
+      const elapsedStart =
+        this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
+      // Preserve the exact natural cold-start bark before lifting pitch/gain for throttle
+      const barkGuard =
+        loadInput > 0.08
+          ? clampNumber((elapsedStart - 0.85) / 0.25, 0, 1)
+          : clampNumber((elapsedStart - 1.15) / 0.22, 0, 1);
+      const revLift = clampNumber(Math.max(rpmNorm, this.smoothedLoad * 0.72), 0, 1) * barkGuard;
+
+      if (this.startSource) {
+        const pitchCurve = Math.pow(rpmNorm, 0.92);
+        const targetRate = clampNumber(
+          1.0 + (pitchCurve * 1.38 + this.smoothedLoad * 0.10) * barkGuard,
+          1.0,
+          2.48,
+        );
+        this.startSource.playbackRate.setTargetAtTime(targetRate, now, 0.022);
+      }
+
+      // Never lower below 1.0 — boost clearly up to 1.48 as RPM/throttle climbs (safe headroom under ceiling)
+      if (this.startGain && this.startSource) {
+        const targetGain = 1.0 + revLift * 0.48;
+        this.startGain.gain.setTargetAtTime(targetGain, now, 0.026);
+      }
+
+      // Lift 96%-sub-180Hz idle rumble into crisp, clear car midrange when revving (stays flat 0 dB at cold start)
+      if (this.startPresenceEq) {
+        this.startPresenceEq.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.035);
+        this.startPresenceEq.gain.setTargetAtTime(revLift * 5.4, now, 0.035);
+      }
+      if (this.startHighShelf) {
+        this.startHighShelf.gain.setTargetAtTime(revLift * 2.8, now, 0.035);
       }
       return;
     }
@@ -3299,6 +3376,8 @@ export class CarAudioEngine {
     this.carBodySpatialGain = null;
     this.carBodyStereoPanner = null;
     this.startGain = null;
+    this.startPresenceEq = null;
+    this.startHighShelf = null;
     this.masterVolume = null;
     this.eventsBus = null;
     this.spatialActive = false;

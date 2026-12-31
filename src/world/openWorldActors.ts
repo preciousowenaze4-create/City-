@@ -2780,17 +2780,21 @@ export async function createOpenWorldActors(options: {
         const atNeutralLimiter = throttleInput > 0.86 && carState.rpm > liveRedlineRpm - 340;
         carState.atLimiter = atNeutralLimiter;
         const isHellcatProf = phys.engineProfile === 'dodge_hellcat_v8';
-        const limCyc = (elapsed * 8.4) % 1;
+        const isBmwBannerProf = phys.engineProfile === 'bmw_m2_competition_s55_i6';
+        const limCyc = (elapsed * 7.2) % 1;
         const neutralLimiterRipple = atNeutralLimiter
           ? limCyc < 0.30
-            ? (isHellcatProf && !hasAggressiveExhaust ? -52 : -175)
-            : (isHellcatProf && !hasAggressiveExhaust ? 14 : 42)
+            ? (isHellcatProf && !hasAggressiveExhaust ? -52 : isBmwBannerProf ? -115 : -175)
+            : (isHellcatProf && !hasAggressiveExhaust ? 14 : isBmwBannerProf ? 30 : 42)
           : 0;
-        const limCooldown = upg.exhaustShot ? 0.14 : hasAggressiveExhaust ? 0.18 : 0.24;
+        const limCooldown = upg.exhaustShot ? 0.24 : hasAggressiveExhaust ? 0.28 : 0.34;
         if (atNeutralLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.15 : 0.11);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 0.94 : 0.72);
+          carState.flameHoldTimer = Math.max(
+            carState.flameHoldTimer,
+            upg.exhaustShot ? 0.115 : hasAggressiveExhaust ? 0.095 : 0.085,
+          );
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.05 : 0.90);
           if (hasAggressiveExhaust) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(0.88, upg.exhaustShot, false);
@@ -2883,23 +2887,30 @@ export async function createOpenWorldActors(options: {
             ? clutchDisengaged * throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.75
             : 0;
         const baseDriveRpm = Math.max(phys.idleRpm + engageDip, coupledRpm);
+        const atSpeedoLimit =
+          liveSpeedKmh >= Math.max(120, (eff.topSpeedKmh || 250) - 4) && throttleInput > 0.85;
         const atLimiter =
-          (activeGear === 'M' || activeGearNum >= liveGears || carState.airborne) &&
-          throttleInput > 0.86 &&
-          carState.rpm > liveRedlineRpm - 240;
+          atSpeedoLimit ||
+          ((activeGear === 'M' || activeGearNum >= liveGears || carState.airborne) &&
+            throttleInput > 0.86 &&
+            carState.rpm > liveRedlineRpm - 240);
         carState.atLimiter = atLimiter;
         const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
-        const limCyc = (elapsed * 8.4) % 1;
+        const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
+        const limCyc = (elapsed * 7.2) % 1;
         const limiterBounce = atLimiter
           ? limCyc < 0.30
-            ? (isHellcatProfDrive && !hasAggressiveExhaust ? -58 : -185)
-            : (isHellcatProfDrive && !hasAggressiveExhaust ? 16 : 45)
+            ? (isHellcatProfDrive && !hasAggressiveExhaust ? -58 : isBmwBannerDrive ? -115 : -185)
+            : (isHellcatProfDrive && !hasAggressiveExhaust ? 16 : isBmwBannerDrive ? 30 : 45)
           : 0;
-        const limCooldown = upg.exhaustShot ? 0.14 : hasAggressiveExhaust ? 0.19 : 0.24;
+        const limCooldown = upg.exhaustShot ? 0.24 : hasAggressiveExhaust ? 0.28 : 0.34;
         if (atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.15 : 0.12);
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 0.95 : 0.74);
+          carState.flameHoldTimer = Math.max(
+            carState.flameHoldTimer,
+            upg.exhaustShot ? 0.115 : hasAggressiveExhaust ? 0.095 : 0.085,
+          );
+          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.05 : 0.92);
           if (hasAggressiveExhaust) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(0.90, upg.exhaustShot, false);
@@ -2958,7 +2969,7 @@ export async function createOpenWorldActors(options: {
         const popPower = upg.exhaustShot
           ? 0.98
           : clamp(0.64 + rpmNorm * 0.26 + carState.exhaustTemp * 0.14, 0.66, 0.96);
-        carState.flameHoldTimer = upg.exhaustShot ? 0.34 : upg.exhaustBurble ? 0.28 : 0.22;
+        carState.flameHoldTimer = upg.exhaustShot ? 0.16 : upg.exhaustBurble ? 0.13 : 0.11;
         carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
         carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
         carState.recentThrottlePeak = 0;
@@ -2971,7 +2982,7 @@ export async function createOpenWorldActors(options: {
 
       if (carState.flameHoldTimer > 0) {
         carState.flameHoldTimer = Math.max(0, carState.flameHoldTimer - dt);
-        const burnPulse = 0.78 + 0.22 * Math.sin(elapsed * 52);
+        const burnPulse = 0.84 + 0.16 * Math.sin(elapsed * 56);
         carState.exhaustFlame = Math.max(carState.exhaustFlame, burnPulse);
       }
 
@@ -2980,13 +2991,14 @@ export async function createOpenWorldActors(options: {
         carState.exhaustFlame = 0;
         carState.flameHoldTimer = 0;
       } else {
-        const continuousBoostFlame =
-          (touch.boost || upg.exhaustTier >= 2 || upg.exhaustShot) && throttleInput > 0.80 && rpmNorm > 0.76
-            ? 0.62 + Math.sin(elapsed * 48) * 0.18
+        // Only continuous flame during active Nitrous boost — never continuously pouring just from holding gas at high RPM
+        const continuousNitroFlame =
+          touch.boost && throttleInput > 0.75 && rpmNorm > 0.55
+            ? 0.72 + Math.sin(elapsed * 48) * 0.16
             : 0;
         carState.exhaustFlame = Math.max(
-          continuousBoostFlame,
-          damp(carState.exhaustFlame, 0, 8.8, dt),
+          continuousNitroFlame,
+          damp(carState.exhaustFlame, 0, 16.5, dt),
         );
       }
     }

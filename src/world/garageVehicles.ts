@@ -1038,33 +1038,29 @@ export const SILENT_VEHICLE_AUDIO_CLIPS: VehicleAudioClips = {
 };
 
 export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
-  start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_rev1',
-  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_rev1',
-  continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_rev1',
+  start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_banner2',
+  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_banner2',
+  continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_banner2',
   idleLoopStartSec: 55912 / 44100,
   idleLoopEndSec: 117077 / 44100,
-  onLow: '/audio/vehicles/bmw_m2_competition/rev.wav?v=bmw_rev1',
-  onHigh: '/audio/vehicles/bmw_m2_competition/rev.wav?v=bmw_rev1',
+  onLow: '',
+  onHigh: '',
   offLow: '',
   offHigh: '',
-  startOnly: false,
-  singleRevLoop: true,
-  onLoops: [
-    { rpm: 3000, url: '/audio/vehicles/bmw_m2_competition/rev.wav?v=bmw_rev1' },
-  ],
+  startOnly: true,
+  singleRevLoop: false,
+  onLoops: [],
   offLoops: [],
   stemRpms: {
     idle: 780,
-    onLow: 3000,
-    onHigh: 3000,
   },
 };
 
 export const ENGINE_SOUND_PACKS: Record<Exclude<EngineSoundProfile, 'no_audio'>, EngineSoundPackMeta> = {
   bmw_m2_competition_s55_i6: {
     id: 'bmw_m2_competition_s55_i6',
-    label: 'BMW M2 Competition (Real Start, Idle & Rev)',
-    shortDesc: 'Uploaded BMW Cold Start, Continuous Idle & Deep Mature Rev',
+    label: 'BMW M2 Competition (Banner Sound)',
+    shortDesc: 'Uploaded BMW Cold Start & Live Banner Engine Voice',
     idleRpm: 780,
     redlineRpm: 7600,
     clips: BMW_M2_COMPETITION_AUDIO_CLIPS,
