@@ -2192,15 +2192,15 @@ export class CarAudioEngine {
         }
         return;
       }
-      // Let start.wav's real crank & catch phase play cleanly before softly pre-warming built-in idle
+      // Let start.wav's real crank & catch bark play cleanly before bringing in idle
       const crankElapsed =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
-      const preWarmStart = isHellcat ? 0.56 : 0.36;
-      if (this.startSource && crankElapsed < preWarmStart) {
+      const preWarmStart = isHellcat ? 1.02 : 0.36;
+      if (isHellcat || (this.startSource && crankElapsed < preWarmStart)) {
         this.silenceEngineLoopsOnly(0.012);
       } else if (this.voiceSet?.idle) {
         const preWarm = clampNumber((crankElapsed - preWarmStart) / 0.28, 0, 1);
-        this.applyVoiceTarget(this.voiceSet.idle, preWarm * 0.56, isHellcat ? 1.0 : 0.96, now, 0.035);
+        this.applyVoiceTarget(this.voiceSet.idle, preWarm * 0.56, 0.96, now, 0.035);
       }
       return;
     }
@@ -2215,10 +2215,15 @@ export class CarAudioEngine {
     const elapsedStart =
       this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
 
-    // Seamless startup handoff: pressing gas immediately fires live RPM revving
+    // Seamless startup handoff: let crank + cold-start bark finish cleanly before crossfading into idle
     if (!this.startupComplete) {
-      const earlyHandoff = isEv ? absSpeedKmh > 1.2 : loadInput >= 0.03;
-      const handoffSec = isEv ? 0.65 : isF1 ? 0.55 : isHellcat ? 1.26 : 0.78;
+      const startDur = this.startSource?.buffer?.duration ?? 1.46;
+      const earlyHandoff = isEv
+        ? absSpeedKmh > 1.2
+        : isHellcat
+          ? (elapsedStart >= 0.84 && loadInput >= 0.05) || (elapsedStart >= 0.56 && loadInput >= 0.28)
+          : loadInput >= 0.03;
+      const handoffSec = isEv ? 0.65 : isF1 ? 0.55 : isHellcat ? Math.max(1.22, startDur - 0.05) : 0.78;
       if (
         earlyHandoff ||
         elapsedStart >= handoffSec ||
@@ -2229,8 +2234,8 @@ export class CarAudioEngine {
           this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.045);
         }
       } else {
-        const fadeStart = isHellcat ? 0.58 : 0.24;
-        const fadeDur = isHellcat ? 0.66 : 0.54;
+        const fadeStart = isHellcat ? Math.max(0.98, startDur - 0.42) : 0.24;
+        const fadeDur = isHellcat ? Math.max(0.28, handoffSec - fadeStart) : 0.54;
         const idleFade = Math.sin(clampNumber((elapsedStart - fadeStart) / fadeDur, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
           if (isEv) {
@@ -2241,10 +2246,18 @@ export class CarAudioEngine {
               now,
               0.08,
             );
+          } else if (isHellcat) {
+            this.applyVoiceTarget(
+              this.voiceSet.idle,
+              idleFade * 0.90,
+              1.0,
+              now,
+              0.036,
+            );
           } else {
             this.applyVoiceTarget(
               this.voiceSet.idle,
-              Math.max(isHellcat ? 0.18 : 0.34, idleFade) * 0.98,
+              Math.max(0.34, idleFade) * 0.98,
               1.0,
               now,
               0.038,
@@ -2262,7 +2275,7 @@ export class CarAudioEngine {
               : isF1
                 ? 19800
                 : isHellcat
-                  ? 3800
+                  ? 5400
                   : 12500
             : isF1
               ? 18000
@@ -2305,15 +2318,15 @@ export class CarAudioEngine {
       const firstBandRpm = this.voiceSet.on[0].rpm || 1600;
       const [driveWeight, idleWeight] = equalPowerCrossfade(
         safeRpm,
-        baseIdle + 140,
-        Math.max(baseIdle + 620, firstBandRpm - 140),
+        baseIdle + (isHellcat ? 110 : 140),
+        Math.max(baseIdle + 560, firstBandRpm - 140),
       );
       const idleRate = isEv
         ? 1.0
         : clampNumber(1.0 + Math.max(0, (safeRpm - baseIdle) / baseIdle) * 0.24, 1.0, 1.18);
       this.applyVoiceTarget(
         this.voiceSet.idle,
-        idleWeight * (isHellcat ? 0.88 : 0.98) * evIdleScale,
+        idleWeight * (isHellcat ? 0.90 : 0.98) * evIdleScale,
         idleRate,
         now,
         isEv ? 0.065 : 0.028,
@@ -2321,15 +2334,15 @@ export class CarAudioEngine {
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
-      const baseLoadFloor = isHellcatVoice ? 0.58 : 0.44;
-      const loadSpan = isHellcatVoice ? 0.44 : 0.68;
+      const baseLoadFloor = isHellcatVoice ? 0.60 : 0.44;
+      const loadSpan = isHellcatVoice ? 0.42 : 0.68;
       const loadPresence =
         baseLoadFloor +
         this.smoothedLoad * loadSpan +
         (inGear ? 0.03 : 0) +
         (sportMode ? 0.04 : 0);
       const drivePresence =
-        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.56 : 0.42, isHellcatVoice ? 1.06 : 1.22) * evDriveScale;
+        driveWeight * clampNumber(loadPresence, isHellcatVoice ? 0.58 : 0.42, isHellcatVoice ? 1.06 : 1.22) * evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
         const band = this.voiceSet.on[i];
@@ -2337,7 +2350,9 @@ export class CarAudioEngine {
         const bandGain = w > 1e-4 ? drivePresence * w : 0;
         const bandRate = isEv
           ? clampNumber(Math.pow(safeRpm / band.rpm, 0.85), 0.55, 1.65)
-          : clampNumber(Math.pow(safeRpm / band.rpm, 0.88), 0.56, 1.48);
+          : isHellcatVoice
+            ? clampNumber(Math.pow(safeRpm / band.rpm, 0.80), 0.72, 1.24)
+            : clampNumber(Math.pow(safeRpm / band.rpm, 0.88), 0.56, 1.48);
         this.applyVoiceTarget(band, bandGain, bandRate, now, voiceTau);
       }
     }
@@ -2354,9 +2369,9 @@ export class CarAudioEngine {
         const pulleyPitchScale =
           0.96 + clampNumber((scAgg - 0.85) * 0.14, 0, 0.20);
         const scRate = clampNumber(
-          (isHellcat ? 0.56 + rpmNorm * 0.62 : 0.62 + rpmNorm * 0.72) * pulleyPitchScale,
-          0.54,
-          1.34,
+          (isHellcat ? 0.62 + rpmNorm * 0.56 : 0.62 + rpmNorm * 0.72) * pulleyPitchScale,
+          0.58,
+          1.32,
         );
         const boostRpm = clampNumber((rpmNorm - 0.16) / 0.84, 0, 1);
         const blowerLoad = clampNumber(
@@ -2368,35 +2383,38 @@ export class CarAudioEngine {
         const scGain = clampNumber(
           Math.pow(boostRpm, isHellcat ? 1.05 : 0.86) *
             Math.pow(blowerLoad, 1.02) *
-            (isHellcat ? 0.16 : 0.56) *
+            (isHellcat ? 0.18 : 0.56) *
             aggScale *
             (sportMode ? 1.06 : 1.0),
           0,
-          isHellcat ? 0.24 : 0.68,
+          isHellcat ? 0.26 : 0.68,
         );
         this.applyVoiceTarget(this.voiceSet.supercharger, scGain, scRate, now, isHellcat ? 0.036 : 0.024);
       }
     }
 
-    // Crisp ignition-cut dip on upshifts and rhythmic ~8.4 Hz CPM fuel-cut chop at redline limiter
+    // Crisp ignition-cut dip on upshifts and smooth CPM redline hold (aggressive chop only on tuned/aftermarket exhaust)
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const isShiftCut = !isEv && nowMs < this.shiftCutUntilMs;
     const isLimiterChop = !isEv && atLimiter && loadInput > 0.72;
+    const hasCustomExhaust =
+      this.tuningExhaustTier >= 1 || this.tuningExhaustBurble || this.tuningExhaustShot || this.tuningEcuStage >= 2;
     const limiterCycle = isLimiterChop ? (now * 8.4) % 1 : 0;
-    const limiterInCut = isLimiterChop && limiterCycle < (isHellcat ? 0.24 : 0.28);
-    const targetCutGain = isShiftCut ? 0.56 : limiterInCut ? (isHellcat ? 0.68 : 0.44) : 1.0;
+    const limiterInCut = isLimiterChop && limiterCycle < (isHellcat ? 0.20 : 0.28);
+    const hellcatLimGain = hasCustomExhaust ? 0.80 : 0.92;
+    const targetCutGain = isShiftCut ? 0.56 : limiterInCut ? (isHellcat ? hellcatLimGain : 0.44) : 1.0;
     if (this.engineCutGain) {
-      this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, isLimiterChop ? (isHellcat ? 0.0075 : 0.0055) : 0.012);
+      this.engineCutGain.gain.setTargetAtTime(targetCutGain, now, isLimiterChop ? (isHellcat ? 0.014 : 0.0055) : 0.012);
     }
 
-    // Exterior vs closed-cabin acoustic filter: full open exhaust roar outside, warm insulated tone inside closed cockpit
+    // Exterior vs closed-cabin acoustic filter: crystal-clear open roar outside, warm insulated tone inside closed cockpit
     if (this.engineLowpass) {
       const rawLpHz = isEv
         ? 5800 + rpmNorm * 5200
         : isF1
           ? 20000
           : isHellcat
-            ? 2800 + rpmNorm * 4800 + this.smoothedLoad * 4400 + (sportMode ? 600 : 0)
+            ? 4600 + rpmNorm * 5800 + this.smoothedLoad * 5200 + (sportMode ? 600 : 0)
             : 2950 + rpmNorm * 5800 + this.smoothedLoad * 8800 + (sportMode ? 750 : 0);
       const lpHz = outsideView || isF1
         ? Math.min(20000, rawLpHz)

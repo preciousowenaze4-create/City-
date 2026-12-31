@@ -2772,19 +2772,22 @@ export async function createOpenWorldActors(options: {
         carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
         const atNeutralLimiter = throttleInput > 0.86 && carState.rpm > liveRedlineRpm - 340;
         carState.atLimiter = atNeutralLimiter;
+        const isHellcatProf = phys.engineProfile === 'dodge_hellcat_v8';
         const limCyc = (elapsed * 8.4) % 1;
-        const neutralLimiterRipple = atNeutralLimiter ? (limCyc < 0.30 ? -175 : 42) : 0;
+        const neutralLimiterRipple = atNeutralLimiter
+          ? limCyc < 0.30
+            ? (isHellcatProf && !hasAggressiveExhaust ? -52 : -175)
+            : (isHellcatProf && !hasAggressiveExhaust ? 14 : 42)
+          : 0;
         const limCooldown = upg.exhaustShot ? 0.14 : hasAggressiveExhaust ? 0.18 : 0.24;
-        if (
-          atNeutralLimiter &&
-          (hasAggressiveExhaust || phys.engineProfile === 'dodge_hellcat_v8') &&
-          elapsed - carState.lastLimiterPopAt > limCooldown
-        ) {
+        if (atNeutralLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.15 : 0.11);
           carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 0.94 : 0.72);
-          carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-          carAudioEngine.triggerShiftPop(hasAggressiveExhaust ? 0.88 : 0.50, upg.exhaustShot, false);
+          if (hasAggressiveExhaust) {
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+            carAudioEngine.triggerShiftPop(0.88, upg.exhaustShot, false);
+          }
         }
         // Smooth CPM free-rev in Park/Neutral up to rhythmic redline bounce without restarts or phantom gear shifts
         targetRpm =
@@ -2878,19 +2881,22 @@ export async function createOpenWorldActors(options: {
           throttleInput > 0.86 &&
           carState.rpm > liveRedlineRpm - 240;
         carState.atLimiter = atLimiter;
+        const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
         const limCyc = (elapsed * 8.4) % 1;
-        const limiterBounce = atLimiter ? (limCyc < 0.30 ? -185 : 45) : 0;
+        const limiterBounce = atLimiter
+          ? limCyc < 0.30
+            ? (isHellcatProfDrive && !hasAggressiveExhaust ? -58 : -185)
+            : (isHellcatProfDrive && !hasAggressiveExhaust ? 16 : 45)
+          : 0;
         const limCooldown = upg.exhaustShot ? 0.14 : hasAggressiveExhaust ? 0.19 : 0.24;
-        if (
-          atLimiter &&
-          (hasAggressiveExhaust || phys.engineProfile === 'dodge_hellcat_v8') &&
-          elapsed - carState.lastLimiterPopAt > limCooldown
-        ) {
+        if (atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
           carState.flameHoldTimer = Math.max(carState.flameHoldTimer, upg.exhaustShot ? 0.15 : 0.12);
           carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 0.95 : 0.74);
-          carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-          carAudioEngine.triggerShiftPop(hasAggressiveExhaust ? 0.90 : 0.52, upg.exhaustShot, false);
+          if (hasAggressiveExhaust) {
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+            carAudioEngine.triggerShiftPop(0.90, upg.exhaustShot, false);
+          }
         }
         targetRpm =
           baseDriveRpm + flareBoost + launchSlip + driftFlare + freeRevBlend + limiterBounce;

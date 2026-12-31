@@ -19,8 +19,8 @@ This directory contains recorded vehicle engine audio stems (44.1 kHz, 16-bit mo
 
 ## Dodge Challenger SRT Hellcat (`dodge_challenger_srt_hellcat/`)
 - **Used by profiles:** `dodge_hellcat_v8`
-- **Source:** Authentic 44.1 kHz 16-bit mono PCM stems extracted cleanly from the user-supplied Hellcat videos (`/assets/aistudio/v12044gd0000cue1ecvog65naajo895g_81767551.mov` for starter crank, cold-start V8 catch bark, and steady boiling idle; `/assets/aistudio/v14044g50000d8acun7og65spfnha4jg_cc6acf89.mov` for uninterrupted pull bands `on_1500.wav`–`on_6600.wav`, `limiter.wav`, and isolated twin-screw `supercharger.wav`).
-- **Verified properties:** Gear-shift dips and throttle blips stripped; period-aligned equal-power seamless loops (`ratio50 <= 1.29`, zero-crossing seam `< 0.0001`) ascending monotonically in pitch across RPM bands (exact SHA-256 checksums in `manifest.json`).
+- **Source:** Authentic 44.1 kHz 16-bit mono PCM stems rebuilt from scratch exclusively from the user's real Dodge Challenger recordings (`/assets/aistudio/v12044gd0000cue1ecvog65naajo895g_81767551.mov` for cold-start crank, catch bark, and steady V8 idle; `/assets/aistudio/v14044g50000d8acun7og65spfnha4jg_8520673a.mov` for low-RPM V8 burble; `/assets/aistudio/v14044g50000d8acun7og65spfnha4jg_cc6acf89.mov` for crisp rolling HEMI V8 pull bands and isolated twin-screw `supercharger.wav`), with zero CPM screen-recording audio copied.
+- **Verified properties:** Pitch-stabilized, cylinder-phase-locked seamless constant-RPM loops (`ratio50 <= 1.20`, seam `= 0.00000`) ascending monotonically across RPM bands (exact SHA-256 checksums in `manifest.json`).
 
 See [`manifest.json`](./manifest.json) for machine-readable source metadata and SHA-256 checksums for every `.wav` file.
 
