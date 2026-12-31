@@ -38,6 +38,8 @@ export interface VehicleAudioClips {
   idleLoopEndSec?: number;
   limiter?: string;
   pop?: string;
+  pops?: readonly string[];
+  revBlip?: string;
   supercharger?: string;
   onLoops?: readonly EngineRpmLoopClip[];
   offLoops?: readonly EngineRpmLoopClip[];

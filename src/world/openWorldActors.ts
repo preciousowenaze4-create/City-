@@ -2848,14 +2848,17 @@ export async function createOpenWorldActors(options: {
         1,
       );
 
+      const isBmwFlameNative =
+        phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+        phys.engineProfile === 'bmw_m2_cs_s58_i6';
       if (!isElectric) {
         const limCooldown = Math.max(
           0.22,
-          (upg.exhaustShot ? 0.24 : hasAggressiveExhaust ? 0.28 : 0.38) - engineTierNow * 0.02,
+          (upg.exhaustShot ? 0.24 : hasAggressiveExhaust || isBmwFlameNative ? 0.28 : 0.38) - engineTierNow * 0.02,
         );
         if (syncRes.atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
-          if (hasAggressiveExhaust) {
+          if (hasAggressiveExhaust || isBmwFlameNative) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
               Math.min(0.92, 0.72 + engineTierNow * 0.04),
@@ -2878,7 +2881,7 @@ export async function createOpenWorldActors(options: {
       // Real-time Exhaust Pipe Heating + Crisp Overrun Pops Synced to Audio Decay
       const heatRate =
         (rpmNorm * 0.62 + throttleInput * 0.45) *
-        (throttleInput > 0.45 || touch.boost || driftRwdMode || hasAggressiveExhaust ? 0.36 : 0.12) +
+        (throttleInput > 0.45 || touch.boost || driftRwdMode || hasAggressiveExhaust || isBmwFlameNative ? 0.36 : 0.12) +
         (touch.boost && throttleInput > 0.3 ? 0.30 : 0);
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
@@ -2886,19 +2889,19 @@ export async function createOpenWorldActors(options: {
       const overrunCooldown = upg.exhaustShot ? 0.18 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.24 : 0.28;
       if (
         !isElectric &&
-        hasAggressiveExhaust &&
-        carState.prevThrottleInput > 0.28 &&
+        (hasAggressiveExhaust || isBmwFlameNative) &&
+        carState.prevThrottleInput > (isBmwFlameNative ? 0.22 : 0.28) &&
         throttleInput <= 0.06 &&
-        rpmNorm > 0.36 &&
+        rpmNorm > (isBmwFlameNative ? 0.28 : 0.36) &&
         elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
         const popPower = upg.exhaustShot
-          ? 0.90
-          : clamp(0.56 + rpmNorm * 0.24 + carState.exhaustTemp * 0.12, 0.54, 0.88);
+          ? 0.92
+          : clamp(0.62 + rpmNorm * 0.24 + carState.exhaustTemp * 0.12, 0.58, 0.90);
         carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
         carState.recentThrottlePeak = 0;
-        if (upg.exhaustBurble && !upg.exhaustShot) {
+        if ((upg.exhaustBurble || isBmwFlameNative) && !upg.exhaustShot) {
           carAudioEngine.triggerOverrunBurble(popPower);
         } else {
           carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot, false);

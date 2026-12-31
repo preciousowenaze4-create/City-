@@ -5223,22 +5223,22 @@ export function createExhaustFlameRig(
         float alpha = clamp(fireDensity * uFlame * 1.28, 0.0, 0.96);
         if (alpha < 0.03) discard;
 
-        // Crisp real-world tailpipe flash: bright blue-white core at the pipe mouth -> tight amber-orange tip
-        vec3 deepBlue = vec3(0.24, 0.68, 2.25);
-        vec3 cyanCore = vec3(0.82, 1.42, 2.40);
-        vec3 richOrange = vec3(1.85, 0.54, 0.06);
-        vec3 moltenAmber = vec3(1.92, 0.84, 0.14);
-        vec3 deepCrimson = vec3(1.10, 0.14, 0.02);
+        // Crisp real-world tailpipe fireball: white-gold hot core at the pipe mouth -> fiery orange/amber tip
+        vec3 deepBlue = vec3(0.42, 0.72, 1.35);
+        vec3 cyanCore = vec3(1.55, 1.30, 0.85);
+        vec3 richOrange = vec3(2.05, 0.66, 0.08);
+        vec3 moltenAmber = vec3(2.15, 0.98, 0.18);
+        vec3 deepCrimson = vec3(1.25, 0.18, 0.03);
 
         float flameZone = vAlong + (turb - 0.46) * 0.18;
-        vec3 col = mix(richOrange, moltenAmber, smoothstep(0.18, 0.52, (1.0 - radialDist) * (1.0 - vAlong * 0.4)));
-        col = mix(col, deepCrimson, smoothstep(0.56, 0.96, flameZone));
-        float blueMask = (1.0 - smoothstep(0.08, 0.44, flameZone)) * clamp(0.76 + uFlame * 0.24, 0.0, 1.0);
-        col = mix(col, mix(deepBlue, cyanCore, clamp(1.0 - radialDist * 1.15, 0.0, 1.0)), blueMask);
-        col += vec3(1.5, 0.52, 0.08) * embers;
-        col *= (0.88 + 0.36 * fineFlicker + uHeat * 0.18);
+        vec3 col = mix(richOrange, moltenAmber, smoothstep(0.14, 0.56, (1.0 - radialDist) * (1.0 - vAlong * 0.35)));
+        col = mix(col, deepCrimson, smoothstep(0.60, 0.96, flameZone));
+        float blueMask = (1.0 - smoothstep(0.02, 0.20, flameZone)) * clamp(0.42 + uFlame * 0.22, 0.0, 0.64);
+        col = mix(col, mix(deepBlue, cyanCore, clamp(1.0 - radialDist * 0.85, 0.0, 1.0)), blueMask);
+        col += vec3(1.75, 0.68, 0.10) * embers;
+        col *= (0.90 + 0.38 * fineFlicker + uHeat * 0.18);
 
-        gl_FragColor = vec4(col, alpha * 0.90);
+        gl_FragColor = vec4(col, alpha * 0.92);
       }
     `,
   });
@@ -5281,7 +5281,7 @@ export function createExhaustFlameRig(
       // Soft radial core seated inside the circular tailpipe opening to hide cross-plane spokes when viewed straight-on.
       const mMat = new THREE.SpriteMaterial({
         map: flamePuffTex,
-        color: 0x7ac8ff,
+        color: 0xffb347,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -5325,9 +5325,9 @@ export function createExhaustFlameRig(
     }
   }
 
-  const exhaustFlameLight = new THREE.PointLight(0x55aaff, 0, 8.5, 2.0);
+  const exhaustFlameLight = new THREE.PointLight(0xff7b22, 0, 8.5, 2.0);
   exhaustFlameLight.visible = false;
-  const _colBlue = new THREE.Color(0x4ea8ff);
+  const _colBlue = new THREE.Color(0xffc966);
   const _colOrange = new THREE.Color(0xff5210);
   const _colTmp = new THREE.Color();
   const avgTipX =
@@ -5418,9 +5418,9 @@ export function createExhaustFlameRig(
 
       if (showFlame) {
         const flickerLight = 0.78 + 0.22 * Math.sin(elapsed * 52);
-        const blueMix = Math.min(1, Math.max(0, (f - 0.55) * 1.8));
-        exhaustFlameLight.color.copy(_colOrange).lerp(_colBlue, blueMix * 0.68);
-        exhaustFlameLight.intensity = f * 3.2 * sc * flickerLight;
+        const coreMix = Math.min(1, Math.max(0, (f - 0.55) * 1.4));
+        exhaustFlameLight.color.copy(_colOrange).lerp(_colBlue, coreMix * 0.45);
+        exhaustFlameLight.intensity = f * 3.5 * sc * flickerLight;
         exhaustFlameLight.visible = true;
       } else {
         exhaustFlameLight.intensity = 0;

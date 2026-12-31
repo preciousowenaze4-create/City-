@@ -1039,21 +1039,27 @@ export const SILENT_VEHICLE_AUDIO_CLIPS: VehicleAudioClips = {
 
 export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
   start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_banner5',
-  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_user_loud1',
+  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_dyno_real1',
   continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_banner5',
   idleLoopStartSec: 61582 / 44100,
   idleLoopEndSec: 67711 / 44100,
-  onLow: '/audio/vehicles/bmw_m2_competition/on_1600.wav?v=bmw_user_loud1',
-  onHigh: '/audio/vehicles/bmw_m2_competition/on_5000.wav?v=bmw_user_loud1',
+  onLow: '/audio/vehicles/bmw_m2_competition/on_1600.wav?v=bmw_dyno_real1',
+  onHigh: '/audio/vehicles/bmw_m2_competition/on_5000.wav?v=bmw_dyno_real1',
   offLow: '/audio/vehicles/bmw_m2_cs/off_1800.wav?v=bmw_s55_real1',
   offHigh: '/audio/vehicles/bmw_m2_cs/off_4800.wav?v=bmw_s55_real1',
-  limiter: '/audio/vehicles/bmw_m2_competition/limiter.wav?v=bmw_user_loud1',
-  pop: '/audio/vehicles/bmw_m2_competition/pop.wav?v=bmw_user_loud1',
+  limiter: '/audio/vehicles/bmw_m2_competition/limiter.wav?v=bmw_dyno_real1',
+  pop: '/audio/vehicles/bmw_m2_competition/pop.wav?v=bmw_dyno_real1',
+  pops: [
+    '/audio/vehicles/bmw_m2_competition/pop.wav?v=bmw_dyno_real1',
+    '/audio/vehicles/bmw_m2_competition/pop_2.wav?v=bmw_dyno_real1',
+    '/audio/vehicles/bmw_m2_competition/pop_3.wav?v=bmw_dyno_real1',
+  ],
+  revBlip: '/audio/vehicles/bmw_m2_competition/blip.wav?v=bmw_dyno_real1',
   startOnly: false,
   singleRevLoop: false,
   onLoops: [1600, 2200, 3000, 4000, 5000, 6000, 7000].map((rpm) => ({
     rpm,
-    url: `/audio/vehicles/bmw_m2_competition/on_${rpm}.wav?v=bmw_user_loud1`,
+    url: `/audio/vehicles/bmw_m2_competition/on_${rpm}.wav?v=bmw_dyno_real1`,
   })),
   offLoops: [1800, 2600, 3600, 4800, 6200].map((rpm) => ({
     rpm,

@@ -857,6 +857,8 @@ export class CarAudioEngine {
   private prevThrottleInput = 0;
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
+  private lastBlipShotMs = 0;
+  private popVariantIdx = 0;
   private exhaustPopSeq = 0;
   private lastScrapeSoundMs = 0;
   private lastSuspensionThudMs = 0;
@@ -1009,6 +1011,12 @@ export class CarAudioEngine {
       if (band.url) urls.add(band.url);
     }
     if (clipsSnapshot.pop) urls.add(clipsSnapshot.pop);
+    if (clipsSnapshot.pops) {
+      for (const pUrl of clipsSnapshot.pops) {
+        if (pUrl) urls.add(pUrl);
+      }
+    }
+    if (clipsSnapshot.revBlip) urls.add(clipsSnapshot.revBlip);
     const scUrl = this.getSuperchargerClipUrl();
     if (scUrl) urls.add(scUrl);
     return Array.from(urls);
@@ -1207,13 +1215,15 @@ export class CarAudioEngine {
     const urls = this.getActiveClipUrls();
     if (urls.length === 0) return;
 
-    // Phase 1: Decode start + idle (+ continuous stream & real exhaust pop) immediately so ignition & first 2-step pop never wait
+    // Phase 1: Decode start + idle (+ continuous stream, real blip attack & exhaust pops) immediately
     const bootUrls = new Set<string>(
       [
         clipsSnapshot.continuousStartIdle,
         clipsSnapshot.start,
         clipsSnapshot.idle,
+        clipsSnapshot.revBlip,
         clipsSnapshot.pop,
+        ...(clipsSnapshot.pops ?? []),
       ].filter((u): u is string => Boolean(u)),
     );
     await Promise.all(Array.from(bootUrls).map((u) => this.fetchAndDecode(u)));
@@ -2911,6 +2921,46 @@ export class CarAudioEngine {
       nowMs: nowMsLive,
       overrunCooldownMs: 220,
     });
+    // Real un-looped recorded rev-attack punch when tapping/stabbing the gas pedal (CPM-style transient)
+    const sharpPedalTap =
+      !isEv &&
+      !isF1 &&
+      Boolean(this.clips.revBlip) &&
+      (tState.blipSnapActive || (loadInput > 0.24 && this.prevThrottleInput <= 0.12)) &&
+      nowMsLive - this.lastBlipShotMs >= 320 &&
+      (this.smoothedLoad < 0.45 || !inGear);
+    if (sharpPedalTap && this.clips.revBlip && this.engineBus) {
+      const blipBuf = this.bufferCache.get(this.clips.revBlip);
+      if (blipBuf) {
+        this.lastBlipShotMs = nowMsLive;
+        const bSrc = this.ctx.createBufferSource();
+        bSrc.buffer = blipBuf;
+        bSrc.loop = false;
+        bSrc.playbackRate.setValueAtTime(
+          clampNumber(0.88 + rpmNorm * 0.24 + loadInput * 0.08, 0.84, 1.18),
+          now,
+        );
+        const bGain = this.ctx.createGain();
+        const peakBlipGain = clampNumber(0.32 + loadInput * 0.24, 0.28, 0.56);
+        bGain.gain.setValueAtTime(0.02, now);
+        bGain.gain.linearRampToValueAtTime(peakBlipGain, now + 0.022);
+        const fadeOutAt = now + Math.max(0.18, blipBuf.duration - 0.11);
+        bGain.gain.setValueAtTime(peakBlipGain * 0.85, fadeOutAt);
+        bGain.gain.linearRampToValueAtTime(0, fadeOutAt + 0.10);
+        bSrc.connect(bGain);
+        bGain.connect(this.engineBus);
+        bSrc.onended = () => {
+          try {
+            bSrc.disconnect();
+            bGain.disconnect();
+          } catch {
+            // Ignore
+          }
+        };
+        bSrc.start(now);
+      }
+    }
+
     this.prevThrottleInput = loadInput;
     if (isEv) {
       const evRate = 6.0;
@@ -2919,17 +2969,17 @@ export class CarAudioEngine {
       this.smoothedLoad = tState.smoothedLoad;
     }
 
-    // Subtle crisp real pop.wav overrun crackle when lifting off after a rev blip or gear pull
+    // Real recorded dyno exhaust crackle & pops on throttle lift-off
     if (!isEv && tState.liftOffOverrun && nowMsLive - this.lastPopMs >= 190) {
       const isBmwInline6 =
         this.profile === 'bmw_m2_competition_s55_i6' || this.profile === 'bmw_m2_cs_s58_i6';
       if (isBmwInline6 || this.tuningExhaustTier >= 1 || this.tuningExhaustBurble || this.tuningExhaustShot) {
         const popPower = clampNumber(
-          tState.liftOffStrength * (isBmwInline6 ? 0.78 : 0.74),
-          0.40,
-          0.96,
+          tState.liftOffStrength * (isBmwInline6 ? 0.86 : 0.74),
+          0.48,
+          0.98,
         );
-        if (this.tuningExhaustBurble && !this.tuningExhaustShot) {
+        if ((this.tuningExhaustBurble || isBmwInline6) && !this.tuningExhaustShot) {
           this.triggerOverrunBurble(popPower);
         } else {
           this.triggerShiftPop(popPower, this.tuningExhaustShot, false);
@@ -2943,7 +2993,7 @@ export class CarAudioEngine {
     const evDriveScale = isEv
       ? clampNumber((absSpeedKmh - 0.5) / 10, 0, 1) * 0.85
       : 1.0;
-    const voiceTau = isEv ? 0.055 : loadInput > 0.08 ? 0.011 : 0.020;
+    const voiceTau = isEv ? 0.055 : loadInput > 0.08 ? 0.011 : 0.022;
 
     const debugBands: Array<{ rpm: number; weight: number; rate: number }> = [];
     let debugIdleWeight = 1;
@@ -2959,7 +3009,7 @@ export class CarAudioEngine {
         Math.max(baseIdle + 420, firstBandRpm - 180),
       );
       // Immediate pedal bark handoff so firing the pedal wakes on-throttle stems instantly even from low RPM
-      const pedalDriveFloor = isEv ? 0 : clampNumber(this.smoothedLoad * 0.58, 0, 0.58);
+      const pedalDriveFloor = isEv ? 0 : clampNumber(this.smoothedLoad * 0.62, 0, 0.62);
       const driveWeight = Math.max(rpmDriveWeight, pedalDriveFloor);
       const idleWeight = clampNumber(rawIdleWeight * (1 - pedalDriveFloor * 0.55), 0, 1);
       debugIdleWeight = Math.round(idleWeight * 1000) / 1000;
@@ -2976,9 +3026,10 @@ export class CarAudioEngine {
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
-      // Wide dynamic contrast between throttle-on bark (~1.25) and lift-off decel overrun (~0.28) matching real BMW audio
-      const baseLoadFloor = isHellcatVoice ? 0.52 : 0.28;
-      const loadSpan = isHellcatVoice ? 0.50 : 0.92;
+      const isBmwCompVoice = this.profile === 'bmw_m2_competition_s55_i6';
+      // Keep full, deep, non-tiny exhaust body even after releasing or tapping the pedal
+      const baseLoadFloor = isBmwCompVoice ? 0.58 : isHellcatVoice ? 0.52 : 0.42;
+      const loadSpan = isBmwCompVoice ? 0.56 : isHellcatVoice ? 0.50 : 0.76;
       const loadPresence =
         baseLoadFloor +
         this.smoothedLoad * loadSpan +
@@ -2986,7 +3037,7 @@ export class CarAudioEngine {
         (sportMode ? 0.04 : 0);
       const drivePresence =
         driveWeight *
-        clampNumber(loadPresence, isHellcatVoice ? 0.50 : 0.26, isHellcatVoice ? 1.08 : 1.28) *
+        clampNumber(loadPresence, isBmwCompVoice ? 0.56 : isHellcatVoice ? 0.50 : 0.40, isHellcatVoice ? 1.08 : 1.24) *
         evDriveScale;
 
       for (let i = 0; i < this.voiceSet.on.length; i++) {
@@ -3075,8 +3126,9 @@ export class CarAudioEngine {
       );
     }
 
-    // Dynamic real-stem EQ & lowpass shaping: punchy mid-bark on throttle, warm tucked overrun when foot lifts off
+    // Dynamic real-stem EQ & lowpass shaping: full-bodied growl on throttle and lift-off (never thin/tiny)
     let activeLpHz = 18000;
+    const isBmwCompEq = this.profile === 'bmw_m2_competition_s55_i6';
     if (this.engineBarkPeak && !isEv && !isF1) {
       const baseEqDb =
         engineTierLive * 0.44 +
@@ -3084,20 +3136,22 @@ export class CarAudioEngine {
         (this.tuningEcuStage >= 2 ? 0.85 : 0) +
         (this.tuningExhaustBurble ? 0.75 : 0);
       const dynamicBarkDb =
-        tState.onThrottleBark * 3.6 - tState.overrunAmount * 2.2 + (inGear && this.smoothedLoad > 0.1 ? 0.6 : 0);
+        tState.onThrottleBark * 2.8 -
+        tState.overrunAmount * (isBmwCompEq ? 0.35 : 1.1) +
+        (inGear && this.smoothedLoad > 0.1 ? 0.6 : 0);
       this.engineBarkPeak.frequency.setTargetAtTime(
-        isHellcat ? 700 + rpmNorm * 240 : 680 + rpmNorm * 580,
+        isHellcat ? 700 + rpmNorm * 240 : isBmwCompEq ? 540 + rpmNorm * 520 : 680 + rpmNorm * 580,
         now,
         0.020,
       );
       this.engineBarkPeak.gain.setTargetAtTime(
-        clampNumber(baseEqDb + dynamicBarkDb, -2.5, 7.2),
+        clampNumber(baseEqDb + dynamicBarkDb, -0.6, 6.8),
         now,
         loadInput > 0.08 ? 0.014 : 0.028,
       );
     }
 
-    // Exterior vs closed-cabin acoustic filter: crystal-clear open roar outside, warm insulated tone inside closed cockpit
+    // Exterior vs closed-cabin acoustic filter: open full-bodied roar outside (never tiny/muffled), warm cabin inside
     if (this.engineLowpass) {
       const rawLpHz = isEv
         ? 5800 + rpmNorm * 5200
@@ -3105,10 +3159,12 @@ export class CarAudioEngine {
           ? 20000
           : isHellcat
             ? 4200 + rpmNorm * 5400 + this.smoothedLoad * 5600 + (sportMode ? 600 : 0)
-            : 1950 + rpmNorm * 4600 + this.smoothedLoad * 10200 + (sportMode ? 750 : 0);
+            : isBmwCompEq
+              ? 4600 + rpmNorm * 6400 + this.smoothedLoad * 6800 + (sportMode ? 750 : 0)
+              : 2800 + rpmNorm * 5200 + this.smoothedLoad * 9200 + (sportMode ? 750 : 0);
       activeLpHz = outsideView || isF1
         ? Math.min(20000, rawLpHz)
-        : clampNumber(rawLpHz * 0.38, 1450, 3400);
+        : clampNumber(rawLpHz * 0.42, 1650, 3800);
       this.engineLowpass.frequency.setTargetAtTime(
         activeLpHz,
         now,
@@ -3158,8 +3214,22 @@ export class CarAudioEngine {
     }
 
     if (this.smoothedLoad > 0.10 || this.prevIgnition === 'running' || this.garageEngineActive) {
-      const popBuf = this.clips.pop ? this.bufferCache.get(this.clips.pop) : null;
-      if (!popBuf) return false;
+      const pickPopBuf = (): AudioBuffer | null => {
+        const pool = this.clips.pops;
+        if (pool && pool.length > 0) {
+          for (let attempt = 0; attempt < pool.length; attempt++) {
+            const url = pool[(this.popVariantIdx + attempt) % pool.length];
+            const b = url ? this.bufferCache.get(url) : null;
+            if (b) {
+              this.popVariantIdx = (this.popVariantIdx + attempt + 1) % pool.length;
+              return b;
+            }
+          }
+        }
+        return this.clips.pop ? (this.bufferCache.get(this.clips.pop) ?? null) : null;
+      };
+      const firstPopBuf = pickPopBuf();
+      if (!firstPopBuf) return false;
 
       const isShotgun = forceShotgun || this.tuningExhaustShot;
       const exhaustMul =
@@ -3170,18 +3240,19 @@ export class CarAudioEngine {
 
       const fireSingleCrack = (delaySec: number, gainScale: number, rateBias = 0) => {
         const popDest = this.exhaustEventsBus ?? this.eventsBus;
-        if (!this.ctx || !popDest) return;
+        const crackBuf = delaySec === 0 ? firstPopBuf : (pickPopBuf() ?? firstPopBuf);
+        if (!this.ctx || !popDest || !crackBuf) return;
         const t0 = this.ctx.currentTime + delaySec;
         const src = this.ctx.createBufferSource();
-        src.buffer = popBuf;
+        src.buffer = crackBuf;
         src.playbackRate.setValueAtTime(
-          clampNumber(0.86 + rateBias + Math.random() * 0.22, 0.65, 1.25),
+          clampNumber(0.90 + rateBias + Math.random() * 0.16, 0.72, 1.22),
           t0,
         );
 
         const g = this.ctx.createGain();
         g.gain.setValueAtTime(
-          clampNumber(intensity * 0.78 * exhaustMul * gainScale, 0.18, 1.18) * this.sfxVolScale,
+          clampNumber(intensity * 0.84 * exhaustMul * gainScale, 0.22, 1.22) * this.sfxVolScale,
           t0,
         );
 
@@ -3196,21 +3267,21 @@ export class CarAudioEngine {
           }
         };
         src.start(t0);
-        const burstIntensity = clampNumber(intensity * gainScale, 0.22, 0.95);
+        const burstIntensity = clampNumber(intensity * gainScale, 0.28, 0.98);
         this.emitExhaustCrack(delaySec, burstIntensity);
         this.scheduleFlameBurstEvent(
           delaySec,
           cutEngine ? 'upshift' : 'overrun',
           burstIntensity,
-          isShotgun ? 84 : 62,
+          isShotgun ? 92 : 74,
         );
       };
 
       fireSingleCrack(0, 1.0, isShotgun ? -0.14 : 0);
       if (isShotgun) {
-        fireSingleCrack(0.082 + Math.random() * 0.025, 0.82, -0.08);
+        fireSingleCrack(0.088 + Math.random() * 0.025, 0.84, -0.06);
       } else if (this.tuningExhaustBurble) {
-        fireSingleCrack(0.095 + Math.random() * 0.035, 0.64, 0.03);
+        fireSingleCrack(0.105 + Math.random() * 0.035, 0.68, 0.03);
       }
       this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
       return true;
@@ -3293,31 +3364,46 @@ export class CarAudioEngine {
     if (this.tuningExhaustShot) {
       return this.triggerShiftPop(Math.min(1, intensity + 0.12), true, false);
     }
-    const popBuf = this.clips.pop ? this.bufferCache.get(this.clips.pop) : null;
-    if (!popBuf) return false;
+    const pool = this.clips.pops;
+    const resolveBurbleBuf = (): AudioBuffer | null => {
+      if (pool && pool.length > 0) {
+        for (let attempt = 0; attempt < pool.length; attempt++) {
+          const url = pool[(this.popVariantIdx + attempt) % pool.length];
+          const b = url ? this.bufferCache.get(url) : null;
+          if (b) {
+            this.popVariantIdx = (this.popVariantIdx + attempt + 1) % pool.length;
+            return b;
+          }
+        }
+      }
+      return this.clips.pop ? (this.bufferCache.get(this.clips.pop) ?? null) : null;
+    };
+    const firstBuf = resolveBurbleBuf();
+    if (!firstBuf) return false;
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastPopMs < 140) return false;
     this.lastPopMs = nowMs;
 
-    const cracks = this.tuningExhaustBurble ? 4 : this.tuningExhaustTier >= 2 ? 3 : 2;
+    const isBmwNative = this.profile === 'bmw_m2_competition_s55_i6';
+    const cracks = this.tuningExhaustBurble ? 4 : this.tuningExhaustTier >= 2 || isBmwNative ? 3 : 2;
     let cursorSec = 0;
     for (let i = 0; i < cracks; i++) {
       const t0 = this.ctx.currentTime + cursorSec;
       const src = this.ctx.createBufferSource();
-      src.buffer = popBuf;
-      src.playbackRate.setValueAtTime(0.84 + Math.random() * 0.24, t0);
+      src.buffer = resolveBurbleBuf() ?? firstBuf;
+      src.playbackRate.setValueAtTime(0.88 + Math.random() * 0.18, t0);
 
-      // Shape pop stem with natural exhaust bandpass resonance (no synthetic oscillator)
+      // Preserve crisp dyno gunshot body on exhaust pops
       const popTone = this.ctx.createBiquadFilter();
       popTone.type = 'lowpass';
-      popTone.frequency.setValueAtTime(clampNumber(3600 - i * 380, 1800, 4200), t0);
-      popTone.Q.setValueAtTime(0.72, t0);
+      popTone.frequency.setValueAtTime(clampNumber(6800 - i * 480, 3200, 7200), t0);
+      popTone.Q.setValueAtTime(0.68, t0);
 
       const g = this.ctx.createGain();
-      const falloff = Math.pow(0.74, i);
+      const falloff = Math.pow(0.78, i);
       g.gain.setValueAtTime(
-        clampNumber(intensity * 0.68 * falloff, 0.16, 0.88) * this.sfxVolScale,
+        clampNumber(intensity * 0.78 * falloff, 0.22, 0.96) * this.sfxVolScale,
         t0,
       );
 
@@ -3336,10 +3422,10 @@ export class CarAudioEngine {
         }
       };
       src.start(t0);
-      const burstIntensity = clampNumber(intensity * falloff, 0.20, 0.90);
+      const burstIntensity = clampNumber(intensity * falloff, 0.24, 0.94);
       this.emitExhaustCrack(cursorSec, burstIntensity);
-      this.scheduleFlameBurstEvent(cursorSec, 'overrun', burstIntensity, 68);
-      cursorSec += 0.078 + Math.random() * 0.044;
+      this.scheduleFlameBurstEvent(cursorSec, 'overrun', burstIntensity, isBmwNative ? 82 : 68);
+      cursorSec += isBmwNative ? 0.14 + Math.random() * 0.08 : 0.082 + Math.random() * 0.046;
     }
     this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
     return true;
