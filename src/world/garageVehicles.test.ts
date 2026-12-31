@@ -514,7 +514,7 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
   );
   assert.ok((m2Comp.physics.audioClips.onLoops?.length ?? 0) >= 7, 'BMW M2 Competition must use real multi-RPM inline-6 rev stems');
   assert.ok((m2Comp.physics.audioClips.offLoops?.length ?? 0) >= 5, 'BMW M2 Competition must catalog real off-throttle decel stems');
-  assert.ok(m2Comp.physics.audioClips.pop?.includes('/bmw_m2_cs/pop.wav'), 'BMW M2 Competition must include real exhaust pop stem');
+  assert.ok(m2Comp.physics.audioClips.pop?.includes('/bmw_m2_competition/pop.wav'), 'BMW M2 Competition must include real exhaust pop stem');
   assert.equal(m2Comp.capabilities?.exhaustTipCount, 4);
   assert.ok(m2Comp.builtInBodyKits && m2Comp.builtInBodyKits.slots.length === 8);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/bmw_m2_competition_2018.glb')));

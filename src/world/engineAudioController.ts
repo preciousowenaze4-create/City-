@@ -190,7 +190,12 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
   const idleRpm = Math.max(450, input.idleRpm || 780);
   const redlineRpm = Math.max(idleRpm + 1200, input.redlineRpm || 7200);
   const liveSpeedKmh = Math.max(0, Math.abs(input.speedMs) * 3.6);
-  const engageDip = !input.isElectric && input.gearEngageDipTimer > 0 ? -75 : 0;
+  const engageDip =
+    !input.isElectric && input.gearEngageDipTimer > 0
+      ? liveSpeedKmh < 4
+        ? -95
+        : -65
+      : 0;
 
   // Electric vehicles: direct single-speed motor curve tied cleanly to wheel speed
   if (input.isElectric) {
@@ -272,7 +277,7 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
     } else {
       rpmDampRate =
         targetRpm >= input.currentRpm
-          ? 18.5 + throttle * 8.5 + input.engineTier * 3.0
+          ? 20.5 + throttle * 9.5 + input.engineTier * 3.0
           : 9.5 + input.engineTier * 1.5;
       nextRpm =
         input.currentRpm +
@@ -425,10 +430,10 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
   } else {
     const isUpshiftDrop = input.gearEngageDipTimer > 0 && targetRpm < input.currentRpm;
     rpmDampRate = isUpshiftDrop
-      ? 34
+      ? 42
       : targetRpm >= input.currentRpm
         ? throttle > 0.25
-          ? 19.5 + input.engineTier * 2.5
+          ? 20.5 + input.engineTier * 2.5
           : 13.5 + input.engineTier * 1.5
         : 8.5 + input.engineTier * 1.2;
     nextRpm =

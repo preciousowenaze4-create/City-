@@ -422,6 +422,7 @@ export async function createOpenWorldActors(options: {
     prevGearNum: 1,
     autoGear: 1,
     lastAutoShiftAt: -10,
+    lastAutoUpshiftAt: -10,
     wheelSteerRad: 0,
     wheelRollAngle: 0,
     rearWheelRollAngle: 0,
@@ -1742,34 +1743,44 @@ export async function createOpenWorldActors(options: {
       targetGearLabel = String(activeGearNum);
       if (engineRunning && activeGearNum !== carState.prevGearNum) {
         if (activeGearNum > carState.prevGearNum) {
-          carState.gearEngageDipTimer = 0.24;
+          carState.gearEngageDipTimer = 0.22;
           carState.rearWheelSpeedKmh = speedKmh;
-          carAudioEngine.triggerUpshiftBreath(85);
-          if (throttleInput > 0.72 && rpmNormLive > 0.76) {
+          carAudioEngine.triggerUpshiftBreath(68);
+          if (throttleInput > 0.34 && rpmNormLive > 0.45) {
             carState.chassisPitchVel -= 0.14;
-            if (hasAggressiveExhaust || touch.boost) {
+            if (
+              hasAggressiveExhaust ||
+              touch.boost ||
+              phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+              phys.engineProfile === 'bmw_m2_cs_s58_i6'
+            ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-              carAudioEngine.triggerShiftPop(0.68, upg.exhaustShot, true);
+              carAudioEngine.triggerShiftPop(clamp(0.45 + throttleInput * 0.34, 0.45, 0.85), upg.exhaustShot, false);
             }
           }
-        } else if (activeGearNum < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
-          if (hasAggressiveExhaust || touch.boost) {
+        } else if (activeGearNum < carState.prevGearNum && speedKmh > 24 && rpmNormLive > 0.42) {
+          if (
+            hasAggressiveExhaust ||
+            touch.boost ||
+            phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+            phys.engineProfile === 'bmw_m2_cs_s58_i6'
+          ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(0.64, upg.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(clamp(0.46 + rpmNormLive * 0.28, 0.46, 0.80), upg.exhaustShot, false);
           }
         }
         carState.prevGearNum = activeGearNum;
       }
     } else if (activeGear === 'D') {
-      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec || 0.16) * 1.65, 0.14, 0.45);
+      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec || 0.16) * 2.4, 0.36, 0.62);
       const shiftUpRpm =
         phys.idleRpm +
         (liveRedlineRpm - phys.idleRpm) *
-          clamp(0.46 + throttleInput * 0.40 + (touch.sportMode ? 0.06 : 0), 0.44, 0.92);
+          clamp(0.38 + throttleInput * 0.50 + (touch.sportMode ? 0.05 : 0), 0.38, 0.91);
       const shiftDownRpm =
         phys.idleRpm +
         (liveRedlineRpm - phys.idleRpm) *
-          clamp(0.20 + throttleInput * 0.26 + (touch.sportMode ? 0.06 : 0), 0.18, 0.54);
+          clamp(0.14 + throttleInput * 0.16 + (touch.sportMode ? 0.04 : 0), 0.14, 0.34);
       let g = clamp(carState.autoGear, 1, liveGears);
       if (elapsed - carState.lastAutoShiftAt > shiftCooldown && !carState.airborne) {
         const curWheelRpm = computeWheelCoupledRpm(
@@ -1778,9 +1789,10 @@ export async function createOpenWorldActors(options: {
           liveFinalDrive,
           liveTireRadius,
         );
-        const shiftCheckRpm = Math.max(curWheelRpm, carState.rpm * 0.95);
-        if (g < liveGears && shiftCheckRpm >= shiftUpRpm && (throttleInput > 0.04 || g < liveGears - 1)) {
+        // Upshift strictly off real wheel speed (never wheelspin/launch-flare spikes) so gears never bounce back
+        if (g < liveGears && curWheelRpm >= shiftUpRpm && throttleInput > 0.06) {
           g++;
+          carState.lastAutoUpshiftAt = elapsed;
         } else if (g > 1) {
           const lowerGearRpm = computeWheelCoupledRpm(
             Math.max(0, carState.speed),
@@ -1789,8 +1801,17 @@ export async function createOpenWorldActors(options: {
             liveTireRadius,
           );
           const isCoastingOffGas = throttleInput <= 0.05 && !brakeInput;
-          const coastDownThreshold = isCoastingOffGas ? phys.idleRpm + 180 : shiftDownRpm;
-          if (curWheelRpm < coastDownThreshold && lowerGearRpm < liveRedlineRpm * 0.86) {
+          const coastDownThreshold = isCoastingOffGas ? phys.idleRpm + 200 : shiftDownRpm;
+          const upshiftHoldElapsed = elapsed - carState.lastAutoUpshiftAt;
+          const allowDownshift = isCoastingOffGas
+            ? curWheelRpm < phys.idleRpm + 220
+            : brakeInput || upshiftHoldElapsed >= 0.75;
+          if (
+            curWheelRpm < coastDownThreshold &&
+            lowerGearRpm < shiftUpRpm * 0.78 &&
+            lowerGearRpm < liveRedlineRpm * 0.84 &&
+            allowDownshift
+          ) {
             g--;
           }
         }
@@ -1803,20 +1824,30 @@ export async function createOpenWorldActors(options: {
       targetGearLabel = `D${g}`;
       if (engineRunning && g !== carState.prevGearNum) {
         if (g > carState.prevGearNum) {
-          carState.gearEngageDipTimer = 0.24;
+          carState.gearEngageDipTimer = 0.22;
           carState.rearWheelSpeedKmh = speedKmh;
-          carAudioEngine.triggerUpshiftBreath(85);
-          if (throttleInput > 0.72 && rpmNormLive > 0.76) {
+          carAudioEngine.triggerUpshiftBreath(68);
+          if (throttleInput > 0.34 && rpmNormLive > 0.45) {
             carState.chassisPitchVel -= 0.12;
-            if (hasAggressiveExhaust || touch.boost) {
+            if (
+              hasAggressiveExhaust ||
+              touch.boost ||
+              phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+              phys.engineProfile === 'bmw_m2_cs_s58_i6'
+            ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-              carAudioEngine.triggerShiftPop(0.66, upg.exhaustShot, true);
+              carAudioEngine.triggerShiftPop(clamp(0.44 + throttleInput * 0.34, 0.44, 0.84), upg.exhaustShot, false);
             }
           }
-        } else if (g < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
-          if (hasAggressiveExhaust || touch.boost) {
+        } else if (g < carState.prevGearNum && speedKmh > 24 && rpmNormLive > 0.42) {
+          if (
+            hasAggressiveExhaust ||
+            touch.boost ||
+            phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+            phys.engineProfile === 'bmw_m2_cs_s58_i6'
+          ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(0.62, upg.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(clamp(0.44 + rpmNormLive * 0.28, 0.44, 0.78), upg.exhaustShot, false);
           }
         }
         carState.prevGearNum = g;

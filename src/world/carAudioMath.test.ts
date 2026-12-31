@@ -684,3 +684,57 @@ test('EngineFlameEmitter emits crisp transient pops and decays to zero within 25
   assert.equal(emitter.getFlameLevel(), 0, 'Exhaust flame burst must extinguish completely within 250ms');
   unsub();
 });
+
+test('Automatic D shifting with no-bounce hysteresis never falls back to lower gear after upshift', () => {
+  const ratios = [4.81, 2.59, 1.70, 1.28, 1.00, 0.84, 0.67];
+  const finalDrive = 3.46;
+  const tireRadius = 0.333;
+  const idleRpm = 780;
+  const redlineRpm = 7600;
+  const wheelRpm = (speedMs: number, ratio: number) =>
+    (Math.abs(speedMs) / (2 * Math.PI * tireRadius)) * 60 * Math.max(0.25, ratio * finalDrive);
+
+  for (const throttle of [0.3, 0.5, 0.7, 1.0]) {
+    let g = 1;
+    let lastShift = -10;
+    let lastUpshift = -10;
+    let speedMs = 0;
+    const gearHistory: number[] = [1];
+
+    for (let step = 0; step < 500; step++) {
+      const t = step * 0.02;
+      speedMs += Math.max(0.6, (1 - speedMs / 80) * 8.0 * throttle) * 0.02;
+      const shiftUpRpm = idleRpm + (redlineRpm - idleRpm) * Math.min(0.91, Math.max(0.38, 0.38 + throttle * 0.5));
+      const shiftDownRpm = idleRpm + (redlineRpm - idleRpm) * Math.min(0.34, Math.max(0.14, 0.14 + throttle * 0.16));
+      if (t - lastShift > 0.36) {
+        const curWheel = wheelRpm(speedMs, ratios[g - 1]);
+        if (g < ratios.length && curWheel >= shiftUpRpm && throttle > 0.06) {
+          g++;
+          lastShift = t;
+          lastUpshift = t;
+          gearHistory.push(g);
+        } else if (g > 1) {
+          const lowerWheel = wheelRpm(speedMs, ratios[g - 2]);
+          if (
+            curWheel < shiftDownRpm &&
+            lowerWheel < shiftUpRpm * 0.78 &&
+            lowerWheel < redlineRpm * 0.84 &&
+            t - lastUpshift >= 0.75
+          ) {
+            g--;
+            lastShift = t;
+            gearHistory.push(g);
+          }
+        }
+      }
+    }
+
+    for (let i = 1; i < gearHistory.length; i++) {
+      assert.ok(
+        gearHistory[i] > gearHistory[i - 1],
+        `Gear hunted backward at throttle=${throttle}: ${gearHistory.join('->')}`,
+      );
+    }
+    assert.ok(gearHistory[gearHistory.length - 1] >= 2, `Should upshift cleanly at throttle=${throttle}`);
+  }
+});
