@@ -1,7 +1,9 @@
 import {
   clampNumber,
   computeMultiBandWeights,
+  computeSpatialCarAudio,
   equalPowerCrossfade,
+  type SpatialCarAudioInput,
 } from './carAudioMath';
 import {
   computeSuperchargerAggression,
@@ -752,9 +754,21 @@ export class CarAudioEngine {
   private superchargerPresence: BiquadFilterNode | null = null;
   private superchargerLowpass: BiquadFilterNode | null = null;
   private superchargerBusGain: GainNode | null = null;
+  private superchargerSpatialGain: GainNode | null = null;
+  private carSpatialLowpass: BiquadFilterNode | null = null;
+  private carSpatialGain: GainNode | null = null;
+  private carStereoPanner: StereoPannerNode | null = null;
+  private exhaustEventsBus: GainNode | null = null;
+  private exhaustSpatialLowpass: BiquadFilterNode | null = null;
+  private exhaustSpatialGain: GainNode | null = null;
+  private exhaustStereoPanner: StereoPannerNode | null = null;
+  private carBodySfxBus: GainNode | null = null;
+  private carBodySpatialGain: GainNode | null = null;
+  private carBodyStereoPanner: StereoPannerNode | null = null;
   private eventsBus: GainNode | null = null;
   private masterVolume: GainNode | null = null;
   private mixerNodes: AudioNode[] = [];
+  private spatialActive = false;
 
   // Active tuning state
   private tuningEngineId: EngineSwapId = 'stock';
@@ -1110,10 +1124,14 @@ export class CarAudioEngine {
     const superchargerBusGain = ctx.createGain();
     superchargerBusGain.gain.value = 1.0;
 
+    const superchargerSpatialGain = ctx.createGain();
+    superchargerSpatialGain.gain.value = 1.0;
+
     superchargerFilter
       .connect(superchargerPresence)
       .connect(superchargerLowpass)
       .connect(superchargerBusGain)
+      .connect(superchargerSpatialGain)
       .connect(engineOutGain);
 
     engineBus
@@ -1126,6 +1144,40 @@ export class CarAudioEngine {
       .connect(engineOutGain);
 
     startGain.connect(engineOutGain);
+
+    const carSpatialLowpass = ctx.createBiquadFilter();
+    carSpatialLowpass.type = 'lowpass';
+    carSpatialLowpass.frequency.value = 20000;
+    carSpatialLowpass.Q.value = 0.65;
+
+    const carSpatialGain = ctx.createGain();
+    carSpatialGain.gain.value = 1.0;
+
+    const carStereoPanner = ctx.createStereoPanner();
+    carStereoPanner.pan.value = 0;
+
+    const exhaustEventsBus = ctx.createGain();
+    exhaustEventsBus.gain.value = 1.08 * this.sfxVolScale;
+
+    const exhaustSpatialLowpass = ctx.createBiquadFilter();
+    exhaustSpatialLowpass.type = 'lowpass';
+    exhaustSpatialLowpass.frequency.value = 20000;
+    exhaustSpatialLowpass.Q.value = 0.65;
+
+    const exhaustSpatialGain = ctx.createGain();
+    exhaustSpatialGain.gain.value = 1.0;
+
+    const exhaustStereoPanner = ctx.createStereoPanner();
+    exhaustStereoPanner.pan.value = 0;
+
+    const carBodySfxBus = ctx.createGain();
+    carBodySfxBus.gain.value = 1.0;
+
+    const carBodySpatialGain = ctx.createGain();
+    carBodySpatialGain.gain.value = 1.0;
+
+    const carBodyStereoPanner = ctx.createStereoPanner();
+    carBodyStereoPanner.pan.value = 0;
 
     const eventsBus = ctx.createGain();
     eventsBus.gain.value = 1.08 * this.sfxVolScale;
@@ -1151,7 +1203,20 @@ export class CarAudioEngine {
     const masterVolume = ctx.createGain();
     masterVolume.gain.value = this.muted ? 0 : 1.0 * this.masterVolScale;
 
-    engineOutGain.connect(comp);
+    engineOutGain
+      .connect(carSpatialLowpass)
+      .connect(carSpatialGain)
+      .connect(carStereoPanner)
+      .connect(comp);
+    exhaustEventsBus
+      .connect(exhaustSpatialLowpass)
+      .connect(exhaustSpatialGain)
+      .connect(exhaustStereoPanner)
+      .connect(comp);
+    carBodySfxBus
+      .connect(carBodySpatialGain)
+      .connect(carBodyStereoPanner)
+      .connect(comp);
     eventsBus.connect(comp);
     comp.connect(lim).connect(ceiling).connect(masterVolume).connect(ctx.destination);
 
@@ -1167,6 +1232,17 @@ export class CarAudioEngine {
     this.superchargerPresence = superchargerPresence;
     this.superchargerLowpass = superchargerLowpass;
     this.superchargerBusGain = superchargerBusGain;
+    this.superchargerSpatialGain = superchargerSpatialGain;
+    this.carSpatialLowpass = carSpatialLowpass;
+    this.carSpatialGain = carSpatialGain;
+    this.carStereoPanner = carStereoPanner;
+    this.exhaustEventsBus = exhaustEventsBus;
+    this.exhaustSpatialLowpass = exhaustSpatialLowpass;
+    this.exhaustSpatialGain = exhaustSpatialGain;
+    this.exhaustStereoPanner = exhaustStereoPanner;
+    this.carBodySfxBus = carBodySfxBus;
+    this.carBodySpatialGain = carBodySpatialGain;
+    this.carBodyStereoPanner = carBodyStereoPanner;
     this.startGain = startGain;
     this.eventsBus = eventsBus;
     this.masterVolume = masterVolume;
@@ -1184,6 +1260,17 @@ export class CarAudioEngine {
       superchargerPresence,
       superchargerLowpass,
       superchargerBusGain,
+      superchargerSpatialGain,
+      carSpatialLowpass,
+      carSpatialGain,
+      carStereoPanner,
+      exhaustEventsBus,
+      exhaustSpatialLowpass,
+      exhaustSpatialGain,
+      exhaustStereoPanner,
+      carBodySfxBus,
+      carBodySpatialGain,
+      carBodyStereoPanner,
       startGain,
       eventsBus,
       comp,
@@ -1438,9 +1525,17 @@ export class CarAudioEngine {
     candidates: readonly string[],
     gainValue: number,
     playbackRate = 1.0,
-    opts?: { lowpassHz?: number; highpassHz?: number; delaySec?: number },
+    opts?: {
+      lowpassHz?: number;
+      highpassHz?: number;
+      delaySec?: number;
+      carBodySpatial?: boolean;
+    },
   ): boolean {
-    if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
+    const destBus = opts?.carBodySpatial
+      ? (this.carBodySfxBus ?? this.eventsBus)
+      : this.eventsBus;
+    if (!this.ctx || !destBus || this.muted || this.suspendedByVisibility) return false;
     if (gainValue <= 0.005 || candidates.length === 0) return false;
     const idx = this.sfxCycleIdx % candidates.length;
     this.sfxCycleIdx = (this.sfxCycleIdx + 1) % 1024;
@@ -1478,7 +1573,7 @@ export class CarAudioEngine {
     }
 
     tail.connect(g);
-    g.connect(this.eventsBus);
+    g.connect(destBus);
     src.onended = () => {
       try {
         src.disconnect();
@@ -1493,7 +1588,8 @@ export class CarAudioEngine {
   }
 
   private ensureTireVoice(ctx: AudioContext): void {
-    if (!this.eventsBus) return;
+    const tireDest = this.carBodySfxBus ?? this.eventsBus;
+    if (!tireDest) return;
     const now = ctx.currentTime;
 
     if (!this.tireSrc && this.tireNoiseBuffer) {
@@ -1547,7 +1643,7 @@ export class CarAudioEngine {
       tireSquealFilter2.connect(tireSquealGain);
       tireSquealGain.connect(tireGain);
 
-      tireGain.connect(this.eventsBus);
+      tireGain.connect(tireDest);
       tireSrc.start(now);
 
       this.tireSrc = tireSrc;
@@ -1575,7 +1671,7 @@ export class CarAudioEngine {
       gravelSrc.loop = true;
       gravelSrc.connect(gravelFilter);
       gravelFilter.connect(gravelGain);
-      gravelGain.connect(this.eventsBus);
+      gravelGain.connect(tireDest);
       gravelSrc.start(now);
 
       this.gravelSrc = gravelSrc;
@@ -1891,6 +1987,9 @@ export class CarAudioEngine {
     }
     if (this.eventsBus) {
       this.eventsBus.gain.setTargetAtTime(1.08 * this.sfxVolScale, now, 0.025);
+    }
+    if (this.exhaustEventsBus) {
+      this.exhaustEventsBus.gain.setTargetAtTime(1.08 * this.sfxVolScale, now, 0.025);
     }
   }
 
@@ -2452,7 +2551,8 @@ export class CarAudioEngine {
         (isShotgun ? 0.22 : 0);
 
       const fireSingleCrack = (delaySec: number, gainScale: number, rateBias = 0) => {
-        if (!this.ctx || !this.eventsBus) return;
+        const popDest = this.exhaustEventsBus ?? this.eventsBus;
+        if (!this.ctx || !popDest) return;
         const t0 = this.ctx.currentTime + delaySec;
         const src = this.ctx.createBufferSource();
         src.buffer = popBuf;
@@ -2468,7 +2568,7 @@ export class CarAudioEngine {
         );
 
         src.connect(g);
-        g.connect(this.eventsBus);
+        g.connect(popDest);
         src.onended = () => {
           try {
             src.disconnect();
@@ -2556,8 +2656,10 @@ export class CarAudioEngine {
         t0,
       );
 
+      const popDest = this.exhaustEventsBus ?? this.eventsBus;
+      if (!popDest) break;
       src.connect(g);
-      g.connect(this.eventsBus);
+      g.connect(popDest);
       src.onended = () => {
         try {
           src.disconnect();
@@ -2582,10 +2684,12 @@ export class CarAudioEngine {
     // Deep heavy chassis body slam
     this.playRealSfx(['/audio/sfx/thud_1.mp3'], Math.min(1, vol * 1.08), (0.72 + Math.random() * 0.08) / Math.sqrt(weightScale), {
       lowpassHz: 460 + s * 520,
+      carBodySpatial: true,
     });
     // Mid-punch impact crack
     this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol * 0.78, (0.98 + Math.random() * 0.10) / Math.sqrt(weightScale), {
       lowpassHz: 1900 + s * 1700,
+      carBodySpatial: true,
     });
     // Crisp metallic crunch & secondary body rattle on moderate-to-heavy crashes
     if (s > 0.24) {
@@ -2593,6 +2697,7 @@ export class CarAudioEngine {
         ['/audio/sfx/metal_hit_1.mp3', '/audio/sfx/metal_hit_2.mp3'],
         vol * (0.42 + s * 0.34),
         0.82 + Math.random() * 0.18,
+        { carBodySpatial: true },
       );
     }
     if (s > 0.52) {
@@ -2602,7 +2707,7 @@ export class CarAudioEngine {
           ['/audio/sfx/thud_1.mp3'],
           vol * 0.42,
           0.66 + Math.random() * 0.08,
-          { lowpassHz: 380 + s * 220 },
+          { lowpassHz: 380 + s * 220, carBodySpatial: true },
         );
       }, 95);
     }
@@ -2623,10 +2728,13 @@ export class CarAudioEngine {
     const baseRate = kind === 'bollard' ? 1.06 : kind === 'hydrant' ? 0.86 : kind === 'clang' ? 1.12 : 0.96;
     const rate = (baseRate + (Math.random() - 0.5) * 0.10) / Math.sqrt(weightScale);
     const vol = this.sfxVolScale * (kind === 'clang' ? 0.42 : 0.78) * (0.45 + 0.55 * s);
-    this.playRealSfx(['/audio/sfx/metal_hit_1.mp3', '/audio/sfx/metal_hit_2.mp3'], vol, rate);
+    this.playRealSfx(['/audio/sfx/metal_hit_1.mp3', '/audio/sfx/metal_hit_2.mp3'], vol, rate, {
+      carBodySpatial: true,
+    });
     if (kind !== 'clang') {
       this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol * 0.65, 0.88 + Math.random() * 0.08, {
         lowpassHz: 950,
+        carBodySpatial: true,
       });
     }
   }
@@ -2636,8 +2744,11 @@ export class CarAudioEngine {
     const weightScale = clamp(weightKg / 1700, 0.85, 1.3);
     this.playRealSfx(['/audio/sfx/thud_1.mp3'], 0.95 * this.sfxVolScale, 0.62 / Math.sqrt(weightScale), {
       lowpassHz: 900,
+      carBodySpatial: true,
     });
-    this.playRealSfx(['/audio/sfx/metal_hit_2.mp3'], 0.7 * this.sfxVolScale, 0.72);
+    this.playRealSfx(['/audio/sfx/metal_hit_2.mp3'], 0.7 * this.sfxVolScale, 0.72, {
+      carBodySpatial: true,
+    });
   }
 
   /**
@@ -2651,6 +2762,7 @@ export class CarAudioEngine {
         ['/audio/sfx/door_open.mp3'],
         0.78 * vol,
         0.96 + Math.random() * 0.08,
+        { carBodySpatial: true },
       );
       return;
     }
@@ -2658,6 +2770,7 @@ export class CarAudioEngine {
       ['/audio/sfx/door_close_1.mp3', '/audio/sfx/door_close_2.mp3'],
       0.86 * vol,
       0.95 + Math.random() * 0.10,
+      { carBodySpatial: true },
     );
   }
 
@@ -2731,6 +2844,7 @@ export class CarAudioEngine {
     const vol = this.sfxVolScale * (0.42 + 0.56 * s);
     this.playRealSfx(['/audio/sfx/thud_1.mp3'], vol, 0.68 + s * 0.10, {
       lowpassHz: 380 + s * 260,
+      carBodySpatial: true,
     });
   }
 
@@ -2748,8 +2862,40 @@ export class CarAudioEngine {
       ['/audio/sfx/metal_hit_1.mp3', '/audio/sfx/metal_hit_2.mp3'],
       0.34 * s * this.sfxVolScale,
       1.35 + Math.random() * 0.25,
-      { highpassHz: 1400 },
+      { highpassHz: 1400, carBodySpatial: true },
     );
+  }
+
+  public updateSpatialAudio(input: SpatialCarAudioInput | null): void {
+    if (!this.ctx || !this.initialized) return;
+    const now = this.ctx.currentTime;
+    if (!input) {
+      if (!this.spatialActive) return;
+      this.spatialActive = false;
+      this.carSpatialGain?.gain.setTargetAtTime(1.0, now, 0.035);
+      this.carSpatialLowpass?.frequency.setTargetAtTime(20000, now, 0.035);
+      this.carStereoPanner?.pan.setTargetAtTime(0, now, 0.035);
+      this.superchargerSpatialGain?.gain.setTargetAtTime(1.0, now, 0.035);
+      this.exhaustSpatialGain?.gain.setTargetAtTime(1.0, now, 0.035);
+      this.exhaustSpatialLowpass?.frequency.setTargetAtTime(20000, now, 0.035);
+      this.exhaustStereoPanner?.pan.setTargetAtTime(0, now, 0.035);
+      this.carBodySpatialGain?.gain.setTargetAtTime(1.0, now, 0.035);
+      this.carBodyStereoPanner?.pan.setTargetAtTime(0, now, 0.035);
+      return;
+    }
+
+    this.spatialActive = true;
+    const mix = computeSpatialCarAudio(input);
+    const tau = 0.032;
+    this.carSpatialGain?.gain.setTargetAtTime(mix.engineGain, now, tau);
+    this.carSpatialLowpass?.frequency.setTargetAtTime(mix.airLowpassHz, now, tau);
+    this.carStereoPanner?.pan.setTargetAtTime(mix.enginePan, now, tau);
+    this.superchargerSpatialGain?.gain.setTargetAtTime(mix.superchargerMul, now, tau);
+    this.exhaustSpatialGain?.gain.setTargetAtTime(mix.exhaustPopGain, now, tau);
+    this.exhaustSpatialLowpass?.frequency.setTargetAtTime(mix.exhaustLowpassHz, now, tau);
+    this.exhaustStereoPanner?.pan.setTargetAtTime(mix.exhaustPan, now, tau);
+    this.carBodySpatialGain?.gain.setTargetAtTime(mix.bodySfxGain, now, tau);
+    this.carBodyStereoPanner?.pan.setTargetAtTime(mix.bodyPan, now, tau);
   }
 
   public isGarageEngineActive(): boolean {
@@ -2759,10 +2905,12 @@ export class CarAudioEngine {
   public startGarageEngineOnGesture(): boolean {
     this.garageEngineActive = true;
     this.mountRequested = true;
+    this.updateSpatialAudio(null);
 
     void this.unlock().then(() => {
       if (!this.garageEngineActive || !this.ctx || !this.initialized) return;
       if (this.ctx.state !== 'running') return;
+      this.updateSpatialAudio(null);
       this.mountLoopVoices();
       if (this.prevIgnition === 'off') {
         this.prevIgnition = 'running';
@@ -2813,6 +2961,7 @@ export class CarAudioEngine {
     dt?: number;
   }): void {
     if (!this.garageEngineActive) return;
+    this.updateSpatialAudio(null);
     this.update({
       ignition: 'running',
       rpm: params.rpm,
@@ -2920,9 +3069,21 @@ export class CarAudioEngine {
     this.superchargerPresence = null;
     this.superchargerLowpass = null;
     this.superchargerBusGain = null;
+    this.superchargerSpatialGain = null;
+    this.carSpatialLowpass = null;
+    this.carSpatialGain = null;
+    this.carStereoPanner = null;
+    this.exhaustEventsBus = null;
+    this.exhaustSpatialLowpass = null;
+    this.exhaustSpatialGain = null;
+    this.exhaustStereoPanner = null;
+    this.carBodySfxBus = null;
+    this.carBodySpatialGain = null;
+    this.carBodyStereoPanner = null;
     this.startGain = null;
     this.masterVolume = null;
     this.eventsBus = null;
+    this.spatialActive = false;
 
     this.rawBytesCache.clear();
     this.pendingRawFetches.clear();

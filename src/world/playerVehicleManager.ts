@@ -340,6 +340,12 @@ export interface PlayerVehicleInstance {
   };
   getDoorHandleWorld?: (side: 'left' | 'right', out?: THREE.Vector3) => THREE.Vector3;
   getDoorOpenFrac?: (side: 'left' | 'right') => number;
+  getAudioAnchorsWorld?: (
+    outExhaust: THREE.Vector3,
+    outEngine: THREE.Vector3,
+    outCenter: THREE.Vector3,
+    outExhaustDir: THREE.Vector3,
+  ) => void;
   dispose: () => void;
 }
 
@@ -1498,7 +1504,63 @@ export function rigVehicleWheelsAndParts(
         const axleWorld = new THREE.Vector3();
         wheelObj.getWorldPosition(axleWorld);
         wCenter = root.worldToLocal(axleWorld.clone());
-        const invWheelWorld = wheelObj.matrixWorld.clone().invert();
+      } else {
+        wCenter = wBox.getCenter(new THREE.Vector3());
+      }
+
+      // Straighten any baked camber/toe rotation buried inside spin_* / 3DWheel* / tire sub-nodes
+      // so all wheel components spin strictly around horizontal lateral ±X with zero conical wobble/bending.
+      root.updateMatrixWorld(true);
+      const rootWorldQuat = root.getWorldQuaternion(new THREE.Quaternion());
+      const rootWorldQuatInv = rootWorldQuat.clone().invert();
+      const tmpNodeWorldQuat = new THREE.Quaternion();
+      const tmpParentWorldQuat = new THREE.Quaternion();
+      const tmpFixRootQuat = new THREE.Quaternion();
+      const tmpNewWorldQuat = new THREE.Quaternion();
+      const tmpUXRoot = new THREE.Vector3();
+      const tmpTargetXRoot = new THREE.Vector3();
+
+      const bfsQueue: THREE.Object3D[] = [wheelObj];
+      for (let qIdx = 0; qIdx < bfsQueue.length; qIdx++) {
+        const curNode = bfsQueue[qIdx];
+        if (!curNode.visible) continue;
+        // Never alter caliper transforms if any remain nearby
+        if (/caliper|calliper|brake/i.test(curNode.name || '')) continue;
+        curNode.updateMatrixWorld(true);
+        curNode.getWorldQuaternion(tmpNodeWorldQuat);
+        tmpUXRoot
+          .set(1, 0, 0)
+          .applyQuaternion(tmpNodeWorldQuat)
+          .applyQuaternion(rootWorldQuatInv)
+          .normalize();
+        if (Math.abs(tmpUXRoot.x) > 0.85 && Math.hypot(tmpUXRoot.y, tmpUXRoot.z) > 1e-4) {
+          tmpTargetXRoot.set(Math.sign(tmpUXRoot.x) || 1, 0, 0);
+          tmpFixRootQuat.setFromUnitVectors(tmpUXRoot, tmpTargetXRoot);
+          tmpNewWorldQuat
+            .copy(rootWorldQuat)
+            .multiply(tmpFixRootQuat)
+            .multiply(rootWorldQuatInv)
+            .multiply(tmpNodeWorldQuat);
+          if (curNode.parent) {
+            curNode.parent.getWorldQuaternion(tmpParentWorldQuat);
+            curNode.quaternion.copy(tmpParentWorldQuat.invert()).multiply(tmpNewWorldQuat);
+          } else {
+            curNode.quaternion.copy(tmpNewWorldQuat);
+          }
+          curNode.updateMatrixWorld(true);
+        }
+        for (let cIdx = 0; cIdx < curNode.children.length; cIdx++) {
+          bfsQueue.push(curNode.children[cIdx]);
+        }
+      }
+
+      root.updateMatrixWorld(true);
+      wBox = computeExactVertexBox(wheelObj);
+
+      if (isSpinNode) {
+        const invWheelInRoot = new THREE.Matrix4()
+          .multiplyMatrices(_rootInv, wheelObj.matrixWorld)
+          .invert();
         const wheelWorldScale = wheelObj.getWorldScale(new THREE.Vector3());
         const avgScaleY = Math.max(0.01, Math.abs(wheelWorldScale.y));
         const avgScaleZ = Math.max(0.01, Math.abs(wheelWorldScale.z));
@@ -1507,12 +1569,12 @@ export function rigVehicleWheelsAndParts(
         // and fell back to the 0.356m brake disc radius — sinking the car ~33cm underground!).
         const scaleMul = Math.max(1.0, Math.max(avgScaleY, avgScaleZ));
         const minTireR = 0.28 * scaleMul;
-        const maxTireR = 0.65 * scaleMul;
+        const minPartR = 0.14 * scaleMul;
+        const maxTireR = 0.68 * scaleMul;
         const maxRimDiff = 0.08 * scaleMul;
-        const minRadialOff = 0.08 * scaleMul;
 
-        // Re-center any off-axis wheel sub-mesh (e.g. Hellcat front rim/tire shifted by (0, +0.40, -0.37))
-        // and measure the true circular tire radius & outer sidewall X from axle-centered tire meshes.
+        // Re-center ALL off-axis wheel/rim/tire sub-meshes (e.g. Hellcat front rim/tire shifted by (0, +0.40, -0.37)
+        // or millimeter rim/tire offsets) strictly in root space onto wCenter's Y/Z axle centerline.
         let bestRadius = 0;
         let tireOuterLocalX = 0;
         const candidateMeshes: THREE.Mesh[] = [];
@@ -1522,35 +1584,44 @@ export function rigVehicleWheelsAndParts(
           candidateMeshes.push(cm);
         });
 
+        const tmpParentInRootInv = new THREE.Matrix4();
         for (const cm of candidateMeshes) {
-          const mBoxW = computeExactVertexBox(cm);
-          if (mBoxW.isEmpty()) continue;
-          const mCenterW = mBoxW.getCenter(new THREE.Vector3());
-          const mCenterLocal = mCenterW.clone().applyMatrix4(invWheelWorld);
-          const mSizeW = mBoxW.getSize(new THREE.Vector3());
-          const rY = mSizeW.y * 0.5;
-          const rZ = mSizeW.z * 0.5;
+          const mBoxR = computeExactVertexBox(cm);
+          if (mBoxR.isEmpty()) continue;
+          const mCenterR = mBoxR.getCenter(new THREE.Vector3());
+          const mCenterLocal = mCenterR.clone().applyMatrix4(invWheelInRoot);
+          const mSizeR = mBoxR.getSize(new THREE.Vector3());
+          const rY = mSizeR.y * 0.5;
+          const rZ = mSizeR.z * 0.5;
           const maxR = Math.max(rY, rZ);
-          const radialOffset = Math.hypot(mCenterLocal.y * avgScaleY, mCenterLocal.z * avgScaleZ);
-          const looksLikeTireOrRim =
+          const radialOffset = Math.hypot(
+            (mCenterR.y - wCenter.y),
+            (mCenterR.z - wCenter.z),
+          );
+          const looksLikeRimOrTire =
+            Math.abs(rY - rZ) < maxRimDiff && maxR >= minPartR && maxR <= maxTireR;
+          const looksLikeFullTire =
             Math.abs(rY - rZ) < maxRimDiff && maxR >= minTireR && maxR <= maxTireR;
 
-          if (looksLikeTireOrRim && radialOffset > minRadialOff) {
+          if (looksLikeRimOrTire && radialOffset > 0.0005) {
             const shiftTarget: THREE.Object3D =
               cm.parent && cm.parent !== wheelObj && cm.parent.children.length === 1 ? cm.parent : cm;
-            const invParent = (shiftTarget.parent ?? wheelObj).matrixWorld.clone().invert();
-            const originP = axleWorld.clone().applyMatrix4(invParent);
-            const centerP = mCenterW.clone().applyMatrix4(invParent);
+            const shiftParent = shiftTarget.parent ?? wheelObj;
+            shiftParent.updateMatrixWorld(true);
+            tmpParentInRootInv.multiplyMatrices(_rootInv, shiftParent.matrixWorld).invert();
+            const originP = wCenter.clone().applyMatrix4(tmpParentInRootInv);
+            const centerP = mCenterR.clone().applyMatrix4(tmpParentInRootInv);
             shiftTarget.position.y -= centerP.y - originP.y;
             shiftTarget.position.z -= centerP.z - originP.z;
             shiftTarget.updateMatrixWorld(true);
           }
 
-          if (looksLikeTireOrRim && maxR > bestRadius) {
+          if (looksLikeFullTire && maxR > bestRadius) {
             bestRadius = maxR;
           }
+          void mCenterLocal;
           const mName = cm.name || '';
-          if (looksLikeTireOrRim && !/^(tire_stripe|tire_tread)$/i.test(mName)) {
+          if (looksLikeFullTire && !/^(tire_stripe|tire_tread)$/i.test(mName)) {
             const lBox = new THREE.Box3().setFromBufferAttribute(
               cm.geometry.attributes.position as THREE.BufferAttribute,
             );
@@ -1565,7 +1636,7 @@ export function rigVehicleWheelsAndParts(
         // Determine whether wheelObj local +X faces outward from chassis centerline in root space.
         const wheelLocalPlusXRoot = new THREE.Vector3(1, 0, 0)
           .applyQuaternion(wheelObj.getWorldQuaternion(new THREE.Quaternion()))
-          .applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()).invert());
+          .applyQuaternion(rootWorldQuatInv);
         const wheelLocalPlusXFacesOutward =
           Math.abs(wCenter.x) > 0.05
             ? wheelLocalPlusXRoot.x * Math.sign(wCenter.x) >= 0
@@ -3629,7 +3700,6 @@ export function createVehicleTuningController(params: {
   });
 
   const cornerMounts: CornerWheelMount[] = [];
-  const rootOriginWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(root.matrixWorld);
   const wheelKeys = ['fl', 'fr', 'rl', 'rr'] as const;
   for (const key of wheelKeys) {
     const unit = wheels[key];
@@ -3656,12 +3726,17 @@ export function createVehicleTuningController(params: {
       }
     }
 
-    const spinWorldInv = unit.spinPivot.matrixWorld.clone().invert();
-    const hubLocalPos = bestCenterWorld.clone().applyMatrix4(spinWorldInv);
+    root.updateMatrixWorld(true);
+    const rootToSpin = new THREE.Matrix4()
+      .copy(unit.spinPivot.matrixWorld)
+      .invert()
+      .multiply(root.matrixWorld);
+    const hubLocalPos = bestCenterWorld.clone().applyMatrix4(rootToSpin);
+    hubLocalPos.y = 0;
+    hubLocalPos.z = 0;
     const sideSignRoot = unit.basePos.x >= 0 ? 1 : -1;
-    const outRootW = new THREE.Vector3(sideSignRoot, 0, 0).applyMatrix4(root.matrixWorld);
-    const pOrig = rootOriginWorld.clone().applyMatrix4(spinWorldInv);
-    const pOut = outRootW.clone().applyMatrix4(spinWorldInv);
+    const pOrig = new THREE.Vector3(0, 0, 0).applyMatrix4(rootToSpin);
+    const pOut = new THREE.Vector3(sideSignRoot, 0, 0).applyMatrix4(rootToSpin);
     const localOutVec = pOut.sub(pOrig);
     const localScalePerWorldMeter = Math.max(0.01, localOutVec.length());
     const localOutDir = localOutVec.clone().normalize();
@@ -6165,6 +6240,7 @@ export async function createPlayerVehicleInstance(
     chassisFloorPoints = Array.from(buckets.values());
   };
 
+  let latestExhaustExtZ = 0;
   const tuningController = createVehicleTuningController({
     root,
     chassisGroup,
@@ -6179,7 +6255,10 @@ export async function createPlayerVehicleInstance(
     paintBoundsMin: extMatSet.paintBoundsMin,
     paintBoundsSize: extMatSet.paintBoundsSize,
     exhaustTips: exhaustRig.exhaustTips,
-    onExhaustExtensionChange: (extZ) => exhaustRig.setTipExtension(extZ),
+    onExhaustExtensionChange: (extZ) => {
+      latestExhaustExtZ = extZ;
+      exhaustRig.setTipExtension(extZ);
+    },
     onBodyKitChanged: () => rebuildChassisFloorPoints(),
     vehicleSpec: spec,
     remoteLightweight,
@@ -6950,6 +7029,35 @@ export async function createPlayerVehicleInstance(
     },
     getDoorOpenFrac: (side: 'left' | 'right') =>
       side === 'left' ? doorLeftCurrent : doorRightCurrent,
+    getAudioAnchorsWorld: (outExhaust, outEngine, outCenter, outExhaustDir) => {
+      root.updateMatrixWorld(true);
+      const tips = exhaustRig.exhaustTips;
+      if (tips.length > 0) {
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (let i = 0; i < tips.length; i++) {
+          sx += tips[i].x;
+          sy += tips[i].y;
+          sz += tips[i].zRim;
+        }
+        const invN = 1 / tips.length;
+        outExhaust.set(sx * invN, sy * invN, sz * invN + latestExhaustExtZ);
+      } else {
+        outExhaust.set(0, 0.36 * s, chassisRearZ + latestExhaustExtZ);
+      }
+      outExhaust.applyMatrix4(chassisGroup.matrixWorld);
+
+      const engineZ = Number.isFinite(exhaustRig.chassisMinZ)
+        ? Math.min(frontZ, exhaustRig.chassisMinZ + 0.58 * s)
+        : frontZ;
+      outEngine.set(0, 0.72 * s, engineZ).applyMatrix4(chassisGroup.matrixWorld);
+      outCenter.set(0, 0.65 * s, (frontZ + rearZ) * 0.5).applyMatrix4(root.matrixWorld);
+      outExhaustDir
+        .set(0, 0, 1)
+        .transformDirection(root.matrixWorld)
+        .normalize();
+    },
     updateAnimation: (dt: number) => {
       mixer.update(dt);
       const safeDt = Math.min(Math.max(dt, 0), 0.05);

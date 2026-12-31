@@ -323,6 +323,12 @@ export async function createOpenWorldActors(options: {
   const root = new THREE.Group();
   root.name = 'OpenWorldPlayerVehicleController';
 
+  const _audExhaustPos = new THREE.Vector3();
+  const _audEnginePos = new THREE.Vector3();
+  const _audCenterPos = new THREE.Vector3();
+  const _audExhaustDir = new THREE.Vector3();
+  const _audCamRight = new THREE.Vector3();
+
   const outsidePt = SAVED_GARAGE_CONFIG.spawnOutside;
   let activeSpec: GarageVehicleSpec = getSelectedVehicleSpec();
   let cachedEffSpecs = getEffectiveVehicleSpecs(activeSpec);
@@ -762,6 +768,7 @@ export async function createOpenWorldActors(options: {
       p.active = false;
       p.sprite.visible = false;
     }
+    carAudioEngine.updateSpatialAudio(null);
     currentMountPromise = Promise.resolve();
   };
 
@@ -4111,6 +4118,46 @@ export async function createOpenWorldActors(options: {
     nearTrunk = Math.hypot(footState.x - pts.trunk.x, footState.z - pts.trunk.z) <= 2.25;
   };
 
+  const syncSpatialAudio = (
+    camera: THREE.PerspectiveCamera,
+    touch: TouchControlInput,
+    allowInsideCabin: boolean,
+  ) => {
+    camera.updateMatrixWorld();
+    _audCamRight.set(1, 0, 0).transformDirection(camera.matrixWorld).normalize();
+    if (activeVehicle?.getAudioAnchorsWorld) {
+      activeVehicle.getAudioAnchorsWorld(
+        _audExhaustPos,
+        _audEnginePos,
+        _audCenterPos,
+        _audExhaustDir,
+      );
+    } else {
+      const fwdX = -Math.sin(carState.yaw);
+      const fwdZ = -Math.cos(carState.yaw);
+      _audExhaustDir.set(-fwdX, 0, -fwdZ);
+      _audExhaustPos.set(carState.x - fwdX * 2.2, carState.y + 0.36, carState.z - fwdZ * 2.2);
+      _audEnginePos.set(carState.x + fwdX * 1.45, carState.y + 0.72, carState.z + fwdZ * 1.45);
+      _audCenterPos.set(carState.x, carState.y + 0.65, carState.z);
+    }
+    const camModeAudio = ((touch.driveCameraIdx % 3) + 3) % 3;
+    const insideCabin =
+      allowInsideCabin &&
+      (playerMode === 'driving' || playerMode === 'passenger') &&
+      camModeAudio === 2 &&
+      !carState.doorsOpen &&
+      !Boolean(touch.roofOpen);
+    carAudioEngine.updateSpatialAudio({
+      listenerPos: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      listenerRight: { x: _audCamRight.x, y: _audCamRight.y, z: _audCamRight.z },
+      exhaustPos: { x: _audExhaustPos.x, y: _audExhaustPos.y, z: _audExhaustPos.z },
+      enginePos: { x: _audEnginePos.x, y: _audEnginePos.y, z: _audEnginePos.z },
+      centerPos: { x: _audCenterPos.x, y: _audCenterPos.y, z: _audCenterPos.z },
+      exhaustOutDir: { x: _audExhaustDir.x, y: _audExhaustDir.y, z: _audExhaustDir.z },
+      insideCabin,
+    });
+  };
+
   const actorsHandle: OpenWorldActorsHandle = {
     root,
     peopleCount: 0,
@@ -4123,6 +4170,7 @@ export async function createOpenWorldActors(options: {
 
       if (mode === 'garage') {
         footGroup.visible = false;
+        carAudioEngine.updateSpatialAudio(null);
         return;
       }
 
@@ -4154,6 +4202,7 @@ export async function createOpenWorldActors(options: {
           gearNumber: 0,
           dt: Math.min(Math.max(dt, 0.004), 0.05),
         });
+        syncSpatialAudio(camera, touch, false);
         return;
       }
 
@@ -4191,6 +4240,7 @@ export async function createOpenWorldActors(options: {
 
       updateOnFootAndTransitions(dt, elapsed, keys);
       updateCamera(dt, camera, touch);
+      syncSpatialAudio(camera, touch, true);
     },
     setActiveCameraPose: (out, camera) => {
       if (currentMode === 'play') {
@@ -4471,6 +4521,7 @@ export async function createOpenWorldActors(options: {
       skidMats.grass.dispose();
       skidMats.gravel.dispose();
       activeVehicle?.dispose();
+      carAudioEngine.updateSpatialAudio(null);
       carAudioEngine.dispose();
     },
   };

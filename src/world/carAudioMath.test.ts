@@ -7,6 +7,7 @@ import {
   computeEngineStemMix,
   computeLoadWeights,
   computeMultiBandWeights,
+  computeSpatialCarAudio,
   estimateEffectivePitchHz,
 } from './carAudioMath';
 import { ENGINE_SOUND_PACKS, resolveEngineProfileForVehicle } from './garageVehicles';
@@ -324,4 +325,71 @@ test('audio provenance manifest documents Dodge Challenger SRT Hellcat, BMW M2 C
     fs.existsSync(path.join(vehiclesDir, 'dodge_challenger_srt_hellcat/start.wav')),
     'Dodge Hellcat CPM audio folder and stems must exist on disk',
   );
+});
+
+test('computeSpatialCarAudio attenuates smoothly with walking distance, highlights rear exhaust vs front supercharger, and pans stereo', () => {
+  const baseCar = {
+    exhaustPos: { x: 0, y: 0.36, z: 2.2 },
+    enginePos: { x: 0, y: 0.72, z: -1.45 },
+    centerPos: { x: 0, y: 0.65, z: 0 },
+    exhaustOutDir: { x: 0, y: 0, z: 1 },
+    listenerRight: { x: 1, y: 0, z: 0 },
+    insideCabin: false,
+  };
+
+  const nearRear = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 0, y: 1.2, z: 4.4 },
+  });
+  const walkMid = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 0, y: 1.6, z: 25 },
+  });
+  const walkFar = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 0, y: 1.6, z: 85 },
+  });
+  const walkOutOfRange = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 0, y: 1.6, z: 165 },
+  });
+
+  assert.ok(nearRear.engineGain > 0.95);
+  assert.ok(nearRear.exhaustPopGain > walkMid.exhaustPopGain * 3);
+  assert.ok(walkMid.engineGain > walkFar.engineGain);
+  assert.ok(walkFar.engineGain > 0 && walkFar.engineGain < 0.12);
+  assert.equal(walkOutOfRange.engineGain, 0);
+  assert.ok(nearRear.airLowpassHz > walkMid.airLowpassHz);
+  assert.ok(walkMid.airLowpassHz > walkFar.airLowpassHz);
+
+  // Camera in front of hood accentuates supercharger & muffles rear tailpipe crack vs standing behind exhaust
+  const frontHood = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 0, y: 1.2, z: -3.6 },
+  });
+  assert.ok(frontHood.superchargerMul > nearRear.superchargerMul);
+  assert.ok(frontHood.exhaustLowpassHz < nearRear.exhaustLowpassHz);
+  assert.ok(nearRear.exhaustPopGain > frontHood.exhaustPopGain);
+
+  // Car to the right of camera pans positive; car to the left pans negative
+  const carRight = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: -12, y: 1.5, z: 0 },
+  });
+  const carLeft = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 12, y: 1.5, z: 0 },
+  });
+  assert.ok(carRight.enginePan > 0.5 && carRight.exhaustPan > 0.5);
+  assert.ok(carLeft.enginePan < -0.5 && carLeft.exhaustPan < -0.5);
+
+  // Closed cockpit keeps balanced stereo centered regardless of world camera vectors
+  const cabin = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: -50, y: 1.5, z: 80 },
+    insideCabin: true,
+  });
+  assert.equal(cabin.enginePan, 0);
+  assert.equal(cabin.exhaustPan, 0);
+  assert.ok(cabin.engineGain > 0.85);
 });
