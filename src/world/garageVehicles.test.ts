@@ -504,7 +504,7 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
   assert.equal(m2Comp.priceCoins, 0);
   assert.equal(m2Comp.physics.engineProfile, 'bmw_m2_competition_s55_i6');
   assert.equal(m2Comp.physics.audioClips.silent, undefined);
-  assert.equal(m2Comp.physics.audioClips.startOnly, true);
+  assert.equal(m2Comp.physics.audioClips.startOnly, false);
   assert.equal(m2Comp.physics.audioClips.singleRevLoop, false);
   assert.ok(m2Comp.physics.audioClips.continuousStartIdle?.includes('/bmw_m2_competition/start_idle.wav'));
   assert.ok(
@@ -512,8 +512,9 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
       typeof m2Comp.physics.audioClips.idleLoopEndSec === 'number' &&
       m2Comp.physics.audioClips.idleLoopEndSec > m2Comp.physics.audioClips.idleLoopStartSec,
   );
-  assert.equal(m2Comp.physics.audioClips.onLoops?.length ?? 0, 0, 'BMW M2 Competition must use only the uploaded banner sound');
-  assert.equal(m2Comp.physics.audioClips.offLoops?.length ?? 0, 0, 'No fake off-throttle loops on BMW M2 Competition');
+  assert.ok((m2Comp.physics.audioClips.onLoops?.length ?? 0) >= 7, 'BMW M2 Competition must use real multi-RPM inline-6 rev stems');
+  assert.ok((m2Comp.physics.audioClips.offLoops?.length ?? 0) >= 5, 'BMW M2 Competition must catalog real off-throttle decel stems');
+  assert.ok(m2Comp.physics.audioClips.pop?.includes('/bmw_m2_cs/pop.wav'), 'BMW M2 Competition must include real exhaust pop stem');
   assert.equal(m2Comp.capabilities?.exhaustTipCount, 4);
   assert.ok(m2Comp.builtInBodyKits && m2Comp.builtInBodyKits.slots.length === 8);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/bmw_m2_competition_2018.glb')));
@@ -528,8 +529,8 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
   const swappedM2 = getEffectiveVehicleSpecs(m2Comp, { engineId: 'v8_40_biturbo' });
   assert.equal(swappedM2.engineSoundProfile, 'bmw_m2_competition_s55_i6');
   assert.equal(swappedM2.swapSoundProfile, 'bmw_m2_competition_s55_i6');
-  assert.equal(swappedM2.swapAudioClips?.startOnly, true);
-  assert.equal(swappedM2.swapAudioClips?.onLow, '');
+  assert.equal(swappedM2.swapAudioClips?.startOnly, false);
+  assert.ok(swappedM2.swapAudioClips?.continuousStartIdle?.includes('/bmw_m2_competition/start_idle.wav'));
 
   // Older save that only seeded Hellcat must immediately grant bmw_m2_competition_2018 in ownedIds
   const prevInv = getGarageInventoryState();

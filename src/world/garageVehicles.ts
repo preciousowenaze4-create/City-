@@ -1039,28 +1039,40 @@ export const SILENT_VEHICLE_AUDIO_CLIPS: VehicleAudioClips = {
 
 export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
   start: '/audio/vehicles/bmw_m2_competition/start.wav?v=bmw_banner5',
-  idle: '/audio/vehicles/bmw_m2_competition/idle.wav?v=bmw_banner5',
+  idle: '/audio/vehicles/bmw_m2_cs/idle.wav?v=bmw_s55_real1',
   continuousStartIdle: '/audio/vehicles/bmw_m2_competition/start_idle.wav?v=bmw_banner5',
   idleLoopStartSec: 61582 / 44100,
   idleLoopEndSec: 67711 / 44100,
-  onLow: '',
-  onHigh: '',
-  offLow: '',
-  offHigh: '',
-  startOnly: true,
+  onLow: '/audio/vehicles/bmw_m2_cs/on_1600.wav?v=bmw_s55_real1',
+  onHigh: '/audio/vehicles/bmw_m2_cs/on_5000.wav?v=bmw_s55_real1',
+  offLow: '/audio/vehicles/bmw_m2_cs/off_1800.wav?v=bmw_s55_real1',
+  offHigh: '/audio/vehicles/bmw_m2_cs/off_4800.wav?v=bmw_s55_real1',
+  limiter: '/audio/vehicles/bmw_m2_cs/limiter.wav?v=bmw_s55_real1',
+  pop: '/audio/vehicles/bmw_m2_cs/pop.wav?v=bmw_s55_real1',
+  startOnly: false,
   singleRevLoop: false,
-  onLoops: [],
-  offLoops: [],
+  onLoops: [1600, 2200, 3000, 4000, 5000, 6000, 7000].map((rpm) => ({
+    rpm,
+    url: `/audio/vehicles/bmw_m2_cs/on_${rpm}.wav?v=bmw_s55_real1`,
+  })),
+  offLoops: [1800, 2600, 3600, 4800, 6200].map((rpm) => ({
+    rpm,
+    url: `/audio/vehicles/bmw_m2_cs/off_${rpm}.wav?v=bmw_s55_real1`,
+  })),
   stemRpms: {
     idle: 780,
+    onLow: 1600,
+    onHigh: 5000,
+    offLow: 1800,
+    offHigh: 4800,
   },
 };
 
 export const ENGINE_SOUND_PACKS: Record<Exclude<EngineSoundProfile, 'no_audio'>, EngineSoundPackMeta> = {
   bmw_m2_competition_s55_i6: {
     id: 'bmw_m2_competition_s55_i6',
-    label: 'BMW M2 Competition (Banner Sound)',
-    shortDesc: 'Uploaded BMW Cold Start & Live Banner Engine Voice',
+    label: 'BMW M2 Competition (S55 Twin-Turbo I6)',
+    shortDesc: 'Authentic Cold-Start Banner + Multi-RPM Inline-6 Exhaust & Overrun Pops',
     idleRpm: 780,
     redlineRpm: 7600,
     clips: BMW_M2_COMPETITION_AUDIO_CLIPS,

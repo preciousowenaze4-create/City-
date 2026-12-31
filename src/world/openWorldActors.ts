@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { carAudioEngine } from './carAudioEngine';
+import { computeSynchronizedDriveRpm } from './engineAudioController';
 import { glideWallVelocity } from './cityLayoutMath';
 import {
   DEFAULT_FINAL_DRIVE,
@@ -1741,38 +1742,34 @@ export async function createOpenWorldActors(options: {
       targetGearLabel = String(activeGearNum);
       if (engineRunning && activeGearNum !== carState.prevGearNum) {
         if (activeGearNum > carState.prevGearNum) {
-          carState.gearEngageDipTimer = 0.14;
+          carState.gearEngageDipTimer = 0.24;
           carState.rearWheelSpeedKmh = speedKmh;
-          carAudioEngine.triggerUpshiftBreath(95);
-          if (throttleInput > 0.65 && rpmNormLive > 0.68) {
-            carState.chassisPitchVel -= 0.16;
+          carAudioEngine.triggerUpshiftBreath(85);
+          if (throttleInput > 0.72 && rpmNormLive > 0.76) {
+            carState.chassisPitchVel -= 0.14;
             if (hasAggressiveExhaust || touch.boost) {
-              carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
-              carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.88);
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-              carAudioEngine.triggerShiftPop(0.76, upg.exhaustShot, true);
+              carAudioEngine.triggerShiftPop(0.68, upg.exhaustShot, true);
             }
           }
         } else if (activeGearNum < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
           if (hasAggressiveExhaust || touch.boost) {
-            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.18);
-            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.84);
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(0.72, upg.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(0.64, upg.exhaustShot, false);
           }
         }
         carState.prevGearNum = activeGearNum;
       }
     } else if (activeGear === 'D') {
-      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec || 0.16) * 1.9, 0.14, 0.55);
+      const shiftCooldown = clamp((eff.shiftTimeSec || upg.shiftTimeSec || 0.16) * 1.65, 0.14, 0.45);
       const shiftUpRpm =
         phys.idleRpm +
         (liveRedlineRpm - phys.idleRpm) *
-          clamp(0.42 + throttleInput * 0.50 + (touch.sportMode ? 0.08 : 0), 0.40, 0.96);
+          clamp(0.46 + throttleInput * 0.40 + (touch.sportMode ? 0.06 : 0), 0.44, 0.92);
       const shiftDownRpm =
         phys.idleRpm +
         (liveRedlineRpm - phys.idleRpm) *
-          clamp(0.20 + throttleInput * 0.28 + (touch.sportMode ? 0.08 : 0), 0.18, 0.56);
+          clamp(0.20 + throttleInput * 0.26 + (touch.sportMode ? 0.06 : 0), 0.18, 0.54);
       let g = clamp(carState.autoGear, 1, liveGears);
       if (elapsed - carState.lastAutoShiftAt > shiftCooldown && !carState.airborne) {
         const curWheelRpm = computeWheelCoupledRpm(
@@ -1781,7 +1778,8 @@ export async function createOpenWorldActors(options: {
           liveFinalDrive,
           liveTireRadius,
         );
-        if (g < liveGears && curWheelRpm >= shiftUpRpm && (throttleInput > 0.04 || g < liveGears - 1)) {
+        const shiftCheckRpm = Math.max(curWheelRpm, carState.rpm * 0.95);
+        if (g < liveGears && shiftCheckRpm >= shiftUpRpm && (throttleInput > 0.04 || g < liveGears - 1)) {
           g++;
         } else if (g > 1) {
           const lowerGearRpm = computeWheelCoupledRpm(
@@ -1805,24 +1803,20 @@ export async function createOpenWorldActors(options: {
       targetGearLabel = `D${g}`;
       if (engineRunning && g !== carState.prevGearNum) {
         if (g > carState.prevGearNum) {
-          carState.gearEngageDipTimer = 0.14;
+          carState.gearEngageDipTimer = 0.24;
           carState.rearWheelSpeedKmh = speedKmh;
-          carAudioEngine.triggerUpshiftBreath(95);
-          if (throttleInput > 0.65 && rpmNormLive > 0.68) {
-            carState.chassisPitchVel -= 0.14;
+          carAudioEngine.triggerUpshiftBreath(85);
+          if (throttleInput > 0.72 && rpmNormLive > 0.76) {
+            carState.chassisPitchVel -= 0.12;
             if (hasAggressiveExhaust || touch.boost) {
-              carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.16);
-              carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.82);
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-              carAudioEngine.triggerShiftPop(0.74, upg.exhaustShot, true);
+              carAudioEngine.triggerShiftPop(0.66, upg.exhaustShot, true);
             }
           }
         } else if (g < carState.prevGearNum && speedKmh > 28 && rpmNormLive > 0.55) {
           if (hasAggressiveExhaust || touch.boost) {
-            carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.16);
-            carState.exhaustFlame = Math.max(carState.exhaustFlame, 0.78);
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(0.68, upg.exhaustShot, false);
+            carAudioEngine.triggerShiftPop(0.62, upg.exhaustShot, false);
           }
         }
         carState.prevGearNum = g;
@@ -2037,59 +2031,60 @@ export async function createOpenWorldActors(options: {
       !handbrakeInput;
     const torqueSlipPotential = clamp(0.84 + (torqueSurplusRatio - 0.75) * 0.56, 0.65, 1.52);
     const isRwdOnly = !isFwdOnly && !isAllWheel;
-    // RWD & upgraded high-torque cars break rear tires loose briskly on stomp from rest (CPM launch feel)
+    const tcsActive = settings.car.tcs && !driftRwdMode;
     const powerLaunchSpin =
-      absSpeed < (isRwdOnly || driftRwdMode ? 16.0 : 12.0) &&
-      throttleInput > (isRwdOnly || driftRwdMode ? 0.30 : 0.42) &&
+      absSpeed < (tcsActive ? 5.0 : isRwdOnly || driftRwdMode ? 12.0 : 9.0) &&
+      throttleInput > (tcsActive ? 0.55 : isRwdOnly || driftRwdMode ? 0.36 : 0.48) &&
       (isRwdOnly || driftRwdMode || torqueSurplusRatio > 0.96 || !settings.car.tcs) &&
       !brakeInput &&
       !handbrakeInput;
     const rawWheelSpinTarget =
       engineRunning &&
       inForwardOrRevGear &&
-      throttleInput > 0.12 &&
+      throttleInput > 0.14 &&
       clutchDriveScale > 0.15 &&
       !handbrakeInput &&
-      !brakeInput
+      !brakeInput &&
+      carState.gearEngageDipTimer <= 0
         ? pushingAgainstWall
-          ? clamp(throttleInput * 0.92 * torqueSlipPotential, 0.40, 1.0)
+          ? clamp(throttleInput * 0.72 * torqueSlipPotential, 0.32, 0.84)
           : isOpposingShift
-            ? clamp(throttleInput * 0.96 * torqueSlipPotential, 0.45, 1.0)
+            ? clamp(throttleInput * 0.76 * torqueSlipPotential, 0.36, 0.86)
             : driftRwdMode
               ? lateralSlideNow || cornerPowerSlide
-                ? clamp(throttleInput * (0.68 + 0.38 * gearTorqueSpin), 0, 1)
+                ? clamp(throttleInput * (0.58 + 0.30 * gearTorqueSpin), 0, 0.88)
                 : powerLaunchSpin
-                  ? clamp((1 - absSpeed / 16.0) * 0.76 * torqueSlipPotential, 0, 0.95)
+                  ? clamp((1 - absSpeed / 12.0) * 0.58 * torqueSlipPotential, 0, 0.72)
                   : 0
               : isRwdOnly
-                ? lateralSlideNow || (cornerPowerSlide && throttleInput > 0.50)
-                  ? clamp(throttleInput * 0.86 * gearTorqueSpin * torqueSlipPotential, 0, 0.98)
+                ? lateralSlideNow || (cornerPowerSlide && throttleInput > 0.55 && !tcsActive)
+                  ? clamp(throttleInput * 0.68 * gearTorqueSpin * torqueSlipPotential, 0, 0.82)
                   : powerLaunchSpin
                     ? clamp(
-                        (1 - absSpeed / 15.5) *
+                        (1 - absSpeed / (tcsActive ? 5.0 : 11.5)) *
                           throttleInput *
-                          (settings.car.tcs ? 0.62 : 0.82) *
+                          (tcsActive ? 0.18 : 0.56) *
                           torqueSlipPotential,
                         0,
-                        0.92,
+                        tcsActive ? 0.18 : 0.68,
                       )
                     : 0
                 : isFwdOnly
                   ? powerLaunchSpin
-                    ? clamp((1 - absSpeed / 10.5) * throttleInput * 0.62 * torqueSlipPotential, 0, 0.80)
+                    ? clamp((1 - absSpeed / (tcsActive ? 4.5 : 8.5)) * throttleInput * (tcsActive ? 0.15 : 0.46) * torqueSlipPotential, 0, tcsActive ? 0.16 : 0.58)
                     : cornerPowerSlide && !settings.car.tcs
-                      ? clamp(throttleInput * 0.44, 0, 0.58)
+                      ? clamp(throttleInput * 0.38, 0, 0.50)
                       : 0
-                  : powerLaunchSpin && (torqueSurplusRatio > 1.05 || !settings.car.tcs)
-                    ? clamp((1 - absSpeed / 10.0) * throttleInput * 0.52 * torqueSlipPotential, 0, 0.72)
-                    : lateralSlideNow && throttleInput > 0.5
-                      ? clamp(throttleInput * 0.54, 0, 0.70)
+                  : powerLaunchSpin && !settings.car.tcs && torqueSurplusRatio > 1.05
+                    ? clamp((1 - absSpeed / 8.0) * throttleInput * 0.42 * torqueSlipPotential, 0, 0.56)
+                    : lateralSlideNow && throttleInput > 0.5 && !tcsActive
+                      ? clamp(throttleInput * 0.46, 0, 0.60)
                       : 0
         : 0;
     carState.rearWheelSpinSlip = damp(
       carState.rearWheelSpinSlip,
       rawWheelSpinTarget,
-      rawWheelSpinTarget > carState.rearWheelSpinSlip ? 14.5 : 6.8,
+      rawWheelSpinTarget > carState.rearWheelSpinSlip ? 12.0 : 8.5,
       dt,
     );
 
@@ -2755,235 +2750,101 @@ export async function createOpenWorldActors(options: {
       carState.rpm = damp(carState.rpm, 0, 8, dt);
       carState.gearLabel = targetGearLabel;
       carState.exhaustTemp = Math.max(0, carState.exhaustTemp - (0.04 + liveSpeedKmh * 0.0005) * dt);
-      carState.exhaustFlame = damp(carState.exhaustFlame, 0, 12, dt);
+      carState.exhaustFlame = damp(carState.exhaustFlame, 0, 18, dt);
       carState.flameHoldTimer = 0;
       carState.atLimiter = false;
       carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 8, dt);
+      carAudioEngine.setTelemetrySyncState({
+        activeCarId: activeSpec.id,
+        targetRpm: 0,
+        coupledWheelRpm: 0,
+        rearWheelSpeedKmh: carState.rearWheelSpeedKmh,
+        gearLabel: carState.gearLabel,
+        activeGearNum,
+        flameLevel: carState.exhaustFlame,
+      });
     } else if (carState.engineState === 'running') {
-      const inCatchSurge = false;
-      const flareBoost = 0;
-      const engageDip = !isElectric && carState.gearEngageDipTimer > 0 ? -85 : 0;
-      let targetRpm = phys.idleRpm + engageDip;
-      carState.atLimiter = false;
+      const engineTierNow = getEngineAggressionTier(upg.engineId);
+      const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
+      const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
+      const limiterDip = isBmwBannerDrive
+        ? -140
+        : isHellcatProfDrive && !hasAggressiveExhaust
+          ? -110
+          : -185 - engineTierNow * 45;
+      const torquePowerFactor = clamp((livePeakTorqueNm / Math.max(950, mass)) / 0.34, 0.72, 1.35);
 
-      if (isElectric && (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72)) {
-        // Real EVs sit calm in Park/Neutral without free-revving or bouncing off a fuel-cut limiter
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 10, dt);
-        targetRpm = phys.idleRpm;
-      } else if (activeGear === 'P' || activeGear === 'N' || clutchDisengaged > 0.72) {
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 7, dt);
-        const engineTierNow = getEngineAggressionTier(upg.engineId);
-        const atNeutralLimiter = throttleInput > 0.84 && carState.rpm > liveRedlineRpm - 380;
-        carState.atLimiter = atNeutralLimiter;
-        const isHellcatProf = phys.engineProfile === 'dodge_hellcat_v8';
-        const isBmwBannerProf = phys.engineProfile === 'bmw_m2_competition_s55_i6';
-        const limHz = 6.2 + engineTierNow * 1.1;
-        const limCyc = (elapsed * limHz) % 1;
-        const neutralDip = isBmwBannerProf
-          ? -140
-          : isHellcatProf && !hasAggressiveExhaust
-            ? -110
-            : -220 - engineTierNow * 65;
-        const neutralLimiterRipple = atNeutralLimiter
-          ? limCyc < 0.32
-            ? neutralDip
-            : 28 + engineTierNow * 8
-          : 0;
-        const limCooldown = Math.max(
-          0.20,
-          (upg.exhaustShot ? 0.22 : hasAggressiveExhaust ? 0.26 : 0.36) - engineTierNow * 0.02,
-        );
-        if (atNeutralLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
-          carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(
-            carState.flameHoldTimer,
-            upg.exhaustShot ? 0.12 : hasAggressiveExhaust ? 0.10 : 0.075,
-          );
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.08 : 0.88);
-          if (hasAggressiveExhaust) {
-            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(
-              Math.min(1.0, 0.86 + engineTierNow * 0.04),
-              upg.exhaustShot,
-              false,
-            );
-          }
-        }
-        // Crisp CPM free-rev in Park/Neutral with real 2-step redline bounce and fire pops
-        targetRpm =
-          phys.idleRpm +
-          flareBoost +
-          throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.99 +
-          neutralLimiterRipple;
-      } else if (isElectric && activeGear === 'R') {
-        // Smooth EV reverse RPM tied strictly to wheel speed with no gas launch-slip spike
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, liveSpeedKmh, 12, dt);
-        const revFrac = clamp(liveSpeedKmh / 65, 0, 1);
-        targetRpm = phys.idleRpm + revFrac * (liveRedlineRpm - phys.idleRpm) * 0.45;
-      } else if (activeGear === 'R') {
-        const revSpinKmh =
-          throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.06
-            ? 64 * throttleInput * Math.max(0.35, carState.rearWheelSpinSlip)
-            : 0;
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, revSpinKmh), 9.5, dt);
-        const launchSlip = throttleInput * (580 + carState.rearWheelSpinSlip * 1250);
-        const revFrac = clamp(Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh) / 62, 0, 1);
-        const revCalmTarget =
-          throttleInput > 0.03 ? revFrac * 4800 + launchSlip : revFrac * 2600;
-        targetRpm = phys.idleRpm + flareBoost + revCalmTarget;
-      } else if (isElectric) {
-        // Single-speed EV motor RPM proportional to wheel speed + driven tire spin during burnouts
-        const evBurnoutKmh =
-          throttleInput > 0.12 && carState.rearWheelSpinSlip > 0.08
-            ? 78 * throttleInput * carState.rearWheelSpinSlip
-            : 0;
-        const evFrac = clamp(
-          Math.max(liveSpeedKmh, evBurnoutKmh) / Math.max(120, eff.topSpeedKmh || 200),
-          0,
-          1,
-        );
-        const movingCue = clamp(Math.max(liveSpeedKmh, evBurnoutKmh) / 8, 0, 1) * throttleInput * 30;
-        carState.rearWheelSpeedKmh = damp(carState.rearWheelSpeedKmh, Math.max(liveSpeedKmh, evBurnoutKmh), 12, dt);
-        targetRpm =
-          phys.idleRpm +
-          evFrac * (liveRedlineRpm - phys.idleRpm) * 0.94 +
-          movingCue;
-      } else {
-        // Real wheel-speed coupled RPM from active gear ratio, final drive & tire radius
-        const gearTopKmh =
-          computeGearTopSpeedMs(activeRatio, liveFinalDrive, liveRedlineRpm, liveTireRadius) * 3.6;
-        const freeAirRevKmh =
-          carState.airborne && throttleInput > 0.05
-            ? gearTopKmh * clamp(throttleInput, 0, 1)
-            : 0;
-        const wheelSpinTargetKmh =
-          !carState.airborne &&
-          throttleInput > 0.12 &&
-          clutchDriveScale > 0.15 &&
-          carState.rearWheelSpinSlip > 0.08
-            ? gearTopKmh *
-              clamp(throttleInput * (driftRwdMode ? 0.98 : 0.88), 0, 0.99) *
-              Math.max(0.32, carState.rearWheelSpinSlip)
-            : 0;
-        const targetRearWheelKmh = Math.max(liveSpeedKmh, wheelSpinTargetKmh, freeAirRevKmh);
-        carState.rearWheelSpeedKmh = damp(
-          carState.rearWheelSpeedKmh,
-          targetRearWheelKmh,
-          throttleInput > 0.12 ? 9.8 : 5.8,
-          dt,
-        );
-        const effectiveWheelMs = Math.max(liveSpeedKmh, carState.rearWheelSpeedKmh) / 3.6;
-        const coupledRpm = computeWheelCoupledRpm(
-          effectiveWheelMs,
-          activeRatio,
-          liveFinalDrive,
-          liveTireRadius,
-        );
-        // Immediate torque-converter stall flare on launch (suppressed during crisp upshift RPM drop!)
-        const torquePowerFactor = clamp((livePeakTorqueNm / Math.max(950, mass)) / 0.34, 0.72, 1.55);
-        const launchSlip =
-          carState.gearEngageDipTimer > 0
-            ? 0
-            : activeGearNum === 1
-              ? throttleInput * (1 - clamp(liveSpeedKmh / 24, 0, 1)) * 1280 * torquePowerFactor
-              : throttleInput * 220 * torquePowerFactor;
-        const driftFlare =
-          !carState.airborne &&
-          (lateralSlideActive || cornerDriftFlareActive) &&
-          throttleInput > 0.35
-            ? throttleInput * 860
-            : 0;
-        const freeRevBlend =
-          activeGear === 'M'
-            ? clutchDisengaged * throttleInput * (liveRedlineRpm - phys.idleRpm) * 0.75
-            : 0;
-        const baseDriveRpm = Math.max(phys.idleRpm + engageDip, coupledRpm);
-        const atSpeedoLimit =
-          liveSpeedKmh >= Math.max(120, (eff.topSpeedKmh || 250) - 4) && throttleInput > 0.85;
-        const atLimiter =
-          atSpeedoLimit ||
-          ((activeGear === 'M' || activeGearNum >= liveGears || carState.airborne) &&
-            throttleInput > 0.86 &&
-            carState.rpm > liveRedlineRpm - 240);
-        carState.atLimiter = atLimiter;
-        const engineTierDrive = getEngineAggressionTier(upg.engineId);
-        const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
-        const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
-        const limHzDrive = 6.2 + engineTierDrive * 1.1;
-        const limCyc = (elapsed * limHzDrive) % 1;
-        const driveDip = isBmwBannerDrive
-          ? -140
-          : isHellcatProfDrive && !hasAggressiveExhaust
-            ? -110
-            : -210 - engineTierDrive * 60;
-        const limiterBounce = atLimiter
-          ? limCyc < 0.30
-            ? driveDip
-            : 26 + engineTierDrive * 8
-          : 0;
-        const limCooldown = Math.max(
-          0.20,
-          (upg.exhaustShot ? 0.22 : hasAggressiveExhaust ? 0.26 : 0.36) - engineTierDrive * 0.02,
-        );
-        if (atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
-          carState.lastLimiterPopAt = elapsed;
-          carState.flameHoldTimer = Math.max(
-            carState.flameHoldTimer,
-            upg.exhaustShot ? 0.12 : hasAggressiveExhaust ? 0.10 : 0.075,
-          );
-          carState.exhaustFlame = Math.max(carState.exhaustFlame, hasAggressiveExhaust ? 1.08 : 0.88);
-          if (hasAggressiveExhaust) {
-            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-            carAudioEngine.triggerShiftPop(
-              Math.min(1.0, 0.88 + engineTierDrive * 0.04),
-              upg.exhaustShot,
-              false,
-            );
-          }
-        }
-        targetRpm =
-          baseDriveRpm + flareBoost + launchSlip + driftFlare + freeRevBlend + limiterBounce;
-      }
+      const syncRes = computeSynchronizedDriveRpm({
+        gearMode: activeGear,
+        activeGearNum,
+        liveGears,
+        currentRpm: carState.rpm,
+        speedMs: Math.abs(carState.speed),
+        rearWheelSpeedKmh: carState.rearWheelSpeedKmh,
+        throttle: throttleInput,
+        brake: brakeInput || handbrakeInput,
+        clutchDisengaged,
+        idleRpm: phys.idleRpm,
+        redlineRpm: liveRedlineRpm,
+        activeRatio,
+        finalDrive: liveFinalDrive,
+        tireRadiusM: liveTireRadius,
+        rearWheelSpinSlip: carState.rearWheelSpinSlip,
+        torquePowerFactor,
+        gearEngageDipTimer: carState.gearEngageDipTimer,
+        airborne: carState.airborne,
+        driftMode: driftRwdMode,
+        isElectric,
+        topSpeedKmh: eff.topSpeedKmh || 250,
+        engineTier: engineTierNow,
+        elapsedSec: elapsed,
+        dt,
+        lateralSlideActive,
+        cornerDriftFlareActive,
+        limiterAggressionDip: limiterDip,
+        hasAggressiveExhaust,
+      });
 
-      const clampedTarget = clamp(
-        targetRpm,
-        inCatchSurge ? 200 : phys.idleRpm * 0.92,
-        liveRedlineRpm,
-      );
-
-      if (throttleInput <= 0.03 && carState.rpm > clampedTarget && !inCatchSurge) {
-        const aboveTarget = carState.rpm - clampedTarget;
-        const approach = clamp(aboveTarget / 420, 0.30, 1.0);
-        const isFreeDecel = activeGear === 'P' || activeGear === 'N';
-        const baseDecel = isFreeDecel ? 3100 : 1350;
-        const decelRpmPerSec =
-          (baseDecel + (isFreeDecel ? 0.90 : 0.65) * Math.max(0, carState.rpm - phys.idleRpm)) *
-          approach;
-        carState.rpm = Math.max(clampedTarget, carState.rpm - decelRpmPerSec * dt);
-      } else {
-        const engineTierRamp = getEngineAggressionTier(upg.engineId);
-        const isUpshiftDrop = carState.gearEngageDipTimer > 0 && clampedTarget < carState.rpm;
-        const rpmDampRate = inCatchSurge
-          ? 24
-          : isUpshiftDrop
-            ? 28
-            : clampedTarget >= carState.rpm
-              ? activeGear === 'P' || activeGear === 'N'
-                ? 17.5 + engineTierRamp * 4.2
-                : throttleInput > 0.25
-                  ? 21.5 + engineTierRamp * 3.2
-                  : 14.5 + engineTierRamp * 2.0
-              : 7.4 + engineTierRamp * 1.4;
-        carState.rpm = damp(carState.rpm, clampedTarget, rpmDampRate, dt);
-      }
+      carState.rearWheelSpeedKmh = syncRes.nextRearWheelSpeedKmh;
+      carState.atLimiter = syncRes.atLimiter;
+      carState.rpm = syncRes.nextRpm;
       carState.gearLabel = targetGearLabel;
 
-      // Real-time Exhaust Pipe Heating + Immediate Pedal-Release Backfire Waving Flames
+      const flameEmitter = carAudioEngine.getFlameEmitter();
       const rpmNorm = clamp(
         (carState.rpm - phys.idleRpm) / Math.max(1200, liveRedlineRpm - phys.idleRpm),
         0,
         1,
       );
+
+      if (!isElectric) {
+        const limCooldown = Math.max(
+          0.22,
+          (upg.exhaustShot ? 0.24 : hasAggressiveExhaust ? 0.28 : 0.38) - engineTierNow * 0.02,
+        );
+        if (syncRes.atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
+          carState.lastLimiterPopAt = elapsed;
+          if (hasAggressiveExhaust) {
+            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
+            carAudioEngine.triggerShiftPop(
+              Math.min(0.92, 0.72 + engineTierNow * 0.04),
+              upg.exhaustShot,
+              false,
+            );
+          } else {
+            flameEmitter.emitBurst({
+              kind: 'limiter',
+              intensity: 0.44,
+              decayMs: 52,
+              rpm: carState.rpm,
+              speedKmh: liveSpeedKmh,
+              gearLabel: carState.gearLabel,
+            });
+          }
+        }
+      }
+
+      // Real-time Exhaust Pipe Heating + Crisp Overrun Pops Synced to Audio Decay
       const heatRate =
         (rpmNorm * 0.62 + throttleInput * 0.45) *
         (throttleInput > 0.45 || touch.boost || driftRwdMode || hasAggressiveExhaust ? 0.36 : 0.12) +
@@ -2991,21 +2852,19 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      // Overrun pops & exhaust flames on aftermarket/tuned exhausts
-      const overrunCooldown = upg.exhaustShot ? 0.16 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.22 : 0.28;
+      const overrunCooldown = upg.exhaustShot ? 0.18 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.24 : 0.28;
       if (
+        !isElectric &&
         hasAggressiveExhaust &&
         carState.prevThrottleInput > 0.28 &&
         throttleInput <= 0.06 &&
-        rpmNorm > 0.42 &&
+        rpmNorm > 0.36 &&
         elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
         const popPower = upg.exhaustShot
-          ? 0.98
-          : clamp(0.64 + rpmNorm * 0.26 + carState.exhaustTemp * 0.14, 0.66, 0.96);
-        carState.flameHoldTimer = upg.exhaustShot ? 0.16 : upg.exhaustBurble ? 0.13 : 0.11;
-        carState.exhaustFlame = Math.max(carState.exhaustFlame, popPower);
+          ? 0.90
+          : clamp(0.56 + rpmNorm * 0.24 + carState.exhaustTemp * 0.12, 0.54, 0.88);
         carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
         carState.recentThrottlePeak = 0;
         if (upg.exhaustBurble && !upg.exhaustShot) {
@@ -3015,27 +2874,28 @@ export async function createOpenWorldActors(options: {
         }
       }
 
-      if (carState.flameHoldTimer > 0) {
-        carState.flameHoldTimer = Math.max(0, carState.flameHoldTimer - dt);
-        const burnPulse = 0.84 + 0.16 * Math.sin(elapsed * 56);
-        carState.exhaustFlame = Math.max(carState.exhaustFlame, burnPulse);
-      }
-
+      carState.flameHoldTimer = 0;
       if (isElectric) {
         carState.exhaustTemp = 0;
         carState.exhaustFlame = 0;
-        carState.flameHoldTimer = 0;
       } else {
-        // Only continuous flame during active Nitrous boost — never continuously pouring just from holding gas at high RPM
+        // Only continuous flame during active Nitrous boost — never pouring constantly while accelerating
         const continuousNitroFlame =
           touch.boost && throttleInput > 0.75 && rpmNorm > 0.55
-            ? 0.72 + Math.sin(elapsed * 48) * 0.16
+            ? 0.66 + Math.sin(elapsed * 48) * 0.12
             : 0;
-        carState.exhaustFlame = Math.max(
-          continuousNitroFlame,
-          damp(carState.exhaustFlame, 0, 16.5, dt),
-        );
+        carState.exhaustFlame = flameEmitter.update(dt, continuousNitroFlame);
       }
+
+      carAudioEngine.setTelemetrySyncState({
+        activeCarId: activeSpec.id,
+        targetRpm: syncRes.targetRpm,
+        coupledWheelRpm: syncRes.coupledWheelRpm,
+        rearWheelSpeedKmh: carState.rearWheelSpeedKmh,
+        gearLabel: carState.gearLabel,
+        activeGearNum,
+        flameLevel: carState.exhaustFlame,
+      });
     }
     carState.prevThrottleInput = throttleInput;
 
@@ -3792,14 +3652,13 @@ export async function createOpenWorldActors(options: {
     })();
   };
 
-  const unsubExhaustCrack = carAudioEngine.onExhaustCrack((intensity) => {
+  const unsubExhaustCrack = carAudioEngine.onExhaustCrack(() => {
     if (actorsDisposed) return;
     const isEvNow = Boolean(
       activeSpec.physics.isElectric || activeSpec.physics.engineProfile === 'polestar_4_ev',
     );
     if (isEvNow) return;
-    carState.exhaustFlame = Math.max(carState.exhaustFlame, clamp(0.65 + intensity * 0.55, 0.65, 1.25));
-    carState.flameHoldTimer = Math.max(carState.flameHoldTimer, 0.10 + intensity * 0.06);
+    carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
   });
 
   const unsubProfile = subscribeModularConfig((nextCfg) => {

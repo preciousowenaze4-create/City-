@@ -521,11 +521,11 @@ export class OpenWorldEngine {
       if (this.disposed || !this.showroomUpgradeTab?.startsWith('tuning')) return;
       this.showroomRevFlame = Math.max(
         this.showroomRevFlame,
-        Math.min(1.25, 0.68 + intensity * 0.52),
+        Math.min(1.0, 0.55 + intensity * 0.42),
       );
       this.showroomRevFlameHold = Math.max(
         this.showroomRevFlameHold,
-        0.10 + intensity * 0.055,
+        0.045 + intensity * 0.035,
       );
     });
 
@@ -2543,10 +2543,10 @@ export class OpenWorldEngine {
       this.resolveShowroomVehicleSpec(this.showroomCurrentUrl, this.showroomVehicleId) ??
       null;
     const eff = spec ? getEffectiveVehicleSpecs(spec) : null;
-    this.showroomRevFlame = 1.0;
+    this.showroomRevFlame = 0.96;
     this.showroomRevFlameHold = Math.max(
       this.showroomRevFlameHold,
-      eff?.upgrade.exhaustShot ? 0.42 : eff?.upgrade.exhaustBurble ? 0.36 : 0.28,
+      eff?.upgrade.exhaustShot ? 0.14 : eff?.upgrade.exhaustBurble ? 0.10 : 0.08,
     );
     this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
     if (eff?.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
@@ -3362,11 +3362,11 @@ export class OpenWorldEngine {
           elapsedNow - this.showroomRevLastPopAt > (eff.upgrade.exhaustShot ? 0.24 : hasShowroomPopExhaust ? 0.28 : 0.34)
         ) {
           this.showroomRevLastPopAt = elapsedNow;
-          const limIntensity = eff.upgrade.exhaustShot ? 1.18 : hasShowroomPopExhaust ? 1.05 : 0.90;
+          const limIntensity = eff.upgrade.exhaustShot ? 0.96 : hasShowroomPopExhaust ? 0.82 : 0.68;
           this.showroomRevFlame = limIntensity;
           this.showroomRevFlameHold = Math.max(
             this.showroomRevFlameHold,
-            eff.upgrade.exhaustShot ? 0.115 : hasShowroomPopExhaust ? 0.095 : 0.085,
+            eff.upgrade.exhaustShot ? 0.065 : hasShowroomPopExhaust ? 0.05 : 0.04,
           );
           this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
           carAudioEngine.triggerShiftPop(hasShowroomPopExhaust ? 0.90 : 0.52, eff.upgrade.exhaustShot, false);
@@ -3377,10 +3377,10 @@ export class OpenWorldEngine {
           revThrottle <= 0.05 &&
           this.showroomRevRpm > idleRpm + 1400
         ) {
-          this.showroomRevFlame = eff.upgrade.exhaustShot ? 1.18 : 1.0;
+          this.showroomRevFlame = eff.upgrade.exhaustShot ? 0.98 : 0.80;
           this.showroomRevFlameHold = Math.max(
             this.showroomRevFlameHold,
-            eff.upgrade.exhaustShot ? 0.16 : eff.upgrade.exhaustBurble ? 0.13 : 0.11,
+            eff.upgrade.exhaustShot ? 0.085 : eff.upgrade.exhaustBurble ? 0.07 : 0.055,
           );
           this.showroomRevPopSeq = (this.showroomRevPopSeq + 1) % 1_000_000;
           if (eff.upgrade.exhaustBurble && !eff.upgrade.exhaustShot) {
@@ -3408,9 +3408,8 @@ export class OpenWorldEngine {
         );
         if (this.showroomRevFlameHold > 0) {
           this.showroomRevFlameHold = Math.max(0, this.showroomRevFlameHold - dt);
-          this.showroomRevFlame = Math.max(this.showroomRevFlame, 0.86 + 0.14 * Math.sin(elapsedNow * 56));
         } else {
-          this.showroomRevFlame = THREE.MathUtils.damp(this.showroomRevFlame, 0, 16.5, dt);
+          this.showroomRevFlame = THREE.MathUtils.damp(this.showroomRevFlame, 0, 24.0, dt);
         }
 
         this.showroomExhaustRig?.setExhaustFx(

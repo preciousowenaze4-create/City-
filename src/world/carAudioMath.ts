@@ -25,6 +25,17 @@ export function clampNumber(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+export function computeWheelCoupledRpm(
+  speedMs: number,
+  ratio: number,
+  finalDrive: number,
+  tireRadiusM: number,
+): number {
+  const safeRadius = Math.max(0.18, tireRadiusM || 0.34);
+  const wheelRpm = (Math.abs(speedMs) / (2 * Math.PI * safeRadius)) * 60;
+  return wheelRpm * Math.max(0.25, ratio * finalDrive);
+}
+
 export function equalPowerCrossfade(
   value: number,
   start: number,

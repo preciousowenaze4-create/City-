@@ -4781,24 +4781,24 @@ export function createExhaustFlameRig(
         setFireNodesVisible(true, glowStrength);
 
         if ((seqTriggered || flameJumped) && actBurst && actPop) {
-          // Use crisp rapid Pop flash for repeated limiter bangs, and full Burst plume on overrun/initial jump
+          // Use crisp rapid Pop flash for repeated limiter/overrun bangs without long sustained burn
           if (seqTriggered && !flameJumped && effectiveF < 1.05) {
-            oneShotTimer = Math.min(0.22, firePopClip?.duration ?? 0.22);
+            oneShotTimer = Math.min(0.14, firePopClip?.duration ?? 0.14);
             switchFireAction('pop', actPop, true);
           } else {
-            oneShotTimer = Math.min(0.68, fireBurstClip?.duration ?? 0.65);
+            oneShotTimer = Math.min(0.24, fireBurstClip?.duration ?? 0.24);
             switchFireAction('burst', actBurst, true);
           }
         } else if ((seqTriggered || flameJumped) && actBurst) {
-          oneShotTimer = Math.min(0.68, fireBurstClip?.duration ?? 0.65);
+          oneShotTimer = Math.min(0.24, fireBurstClip?.duration ?? 0.24);
           switchFireAction('burst', actBurst, true);
         } else if ((seqTriggered || flameJumped) && actPop) {
-          oneShotTimer = Math.min(0.22, firePopClip?.duration ?? 0.22);
+          oneShotTimer = Math.min(0.14, firePopClip?.duration ?? 0.14);
           switchFireAction('pop', actPop, true);
         } else if (oneShotTimer <= 0) {
-          if (effectiveF >= 0.38 && actLoop) {
+          if (effectiveF >= 0.42 && actLoop) {
             switchFireAction('loop', actLoop, false);
-          } else if (effectiveF >= 0.10 && actIdle) {
+          } else if (effectiveF >= 0.12 && actIdle) {
             switchFireAction('idle', actIdle, false);
           } else if (actPop) {
             switchFireAction('pop', actPop, false);
@@ -5150,18 +5150,18 @@ export function createExhaustFlameRig(
         float along = clamp(uv.y, 0.0, 1.0);
         vAlong = along;
 
-        // Straight-axis jet profile: snug inside the real pipe opening at along = 0, slight flare past the rim, crisp tapering point.
-        float expand = mix(0.86, 1.18, smoothstep(0.0, 0.26, along));
-        float taper = 1.0 - smoothstep(0.32, 1.0, along) * 0.82;
-        float widthScale = expand * taper * mix(0.74, 1.08, clamp(uFlame, 0.0, 1.25)) * mix(0.95, 1.12, clamp((uFlameScale - 0.8) / 1.5, 0.0, 1.0));
+        // Compact axial pop jet: seated inside the real pipe opening with a crisp tapering flame tongue.
+        float expand = mix(0.76, 1.02, smoothstep(0.0, 0.22, along));
+        float taper = 1.0 - smoothstep(0.22, 1.0, along) * 0.90;
+        float widthScale = expand * taper * mix(0.62, 0.95, clamp(uFlame, 0.0, 1.05)) * mix(0.92, 1.06, clamp((uFlameScale - 0.65) / 0.8, 0.0, 1.0));
         pos.x *= widthScale;
         pos.y *= widthScale;
 
-        // Zero bending, zero upward curl, zero sideways/vertical shaking: pure straight axial jet along +Z.
+        // Crisp proportional length so overrun pops look like real tailpipe flashes, never oversized sheets.
         float lengthPulse =
-          mix(0.42, 1.05, clamp(uFlame, 0.0, 1.25)) *
-          mix(0.88, 1.38, clamp((uFlameScale - 0.8) / 1.5, 0.0, 1.0)) *
-          (0.90 + 0.12 * sin(uTime * 38.0 + aSeed * 1.3));
+          mix(0.32, 0.86, clamp(uFlame, 0.0, 1.05)) *
+          mix(0.84, 1.12, clamp((uFlameScale - 0.65) / 0.8, 0.0, 1.0)) *
+          (0.90 + 0.10 * sin(uTime * 44.0 + aSeed * 1.3));
         pos.z *= lengthPulse;
 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -5219,31 +5219,31 @@ export function createExhaustFlameRig(
         float tipMask = 1.0 - smoothstep(tongueCutoff * 0.34, tongueCutoff, vAlong);
 
         float embers = smoothstep(0.84, 0.98, sparkCell) * smoothstep(0.30, 0.88, vAlong) * (1.0 - vAlong * 0.72);
-        float fireDensity = widthMask * startFade * tipMask * (0.68 + turb * 0.82) + embers * 0.75;
-        float alpha = clamp(fireDensity * uFlame * 1.56, 0.0, 1.0);
-        if (alpha < 0.02) discard;
+        float fireDensity = widthMask * startFade * tipMask * (0.62 + turb * 0.78) + embers * 0.55;
+        float alpha = clamp(fireDensity * uFlame * 1.28, 0.0, 0.96);
+        if (alpha < 0.03) discard;
 
-        // Authentic hydrocarbon backfire: electric blue-cyan at pipe mouth -> rich orange body -> crimson tip
-        vec3 deepBlue = vec3(0.16, 0.56, 2.20);
-        vec3 cyanCore = vec3(0.68, 1.28, 2.40);
-        vec3 richOrange = vec3(2.08, 0.48, 0.03);
-        vec3 moltenAmber = vec3(1.88, 0.74, 0.08);
-        vec3 deepCrimson = vec3(1.24, 0.10, 0.01);
+        // Crisp real-world tailpipe flash: bright blue-white core at the pipe mouth -> tight amber-orange tip
+        vec3 deepBlue = vec3(0.24, 0.68, 2.25);
+        vec3 cyanCore = vec3(0.82, 1.42, 2.40);
+        vec3 richOrange = vec3(1.85, 0.54, 0.06);
+        vec3 moltenAmber = vec3(1.92, 0.84, 0.14);
+        vec3 deepCrimson = vec3(1.10, 0.14, 0.02);
 
-        float flameZone = vAlong + (turb - 0.46) * 0.20;
+        float flameZone = vAlong + (turb - 0.46) * 0.18;
         vec3 col = mix(richOrange, moltenAmber, smoothstep(0.18, 0.52, (1.0 - radialDist) * (1.0 - vAlong * 0.4)));
-        col = mix(col, deepCrimson, smoothstep(0.52, 0.96, flameZone));
-        float blueMask = (1.0 - smoothstep(0.06, 0.36, flameZone)) * clamp(0.72 + uFlame * 0.28, 0.0, 1.0);
+        col = mix(col, deepCrimson, smoothstep(0.56, 0.96, flameZone));
+        float blueMask = (1.0 - smoothstep(0.08, 0.44, flameZone)) * clamp(0.76 + uFlame * 0.24, 0.0, 1.0);
         col = mix(col, mix(deepBlue, cyanCore, clamp(1.0 - radialDist * 1.15, 0.0, 1.0)), blueMask);
-        col += vec3(1.8, 0.58, 0.08) * embers;
-        col *= (0.92 + 0.42 * fineFlicker + uHeat * 0.22);
+        col += vec3(1.5, 0.52, 0.08) * embers;
+        col *= (0.88 + 0.36 * fineFlicker + uHeat * 0.18);
 
-        gl_FragColor = vec4(col, alpha * 0.96);
+        gl_FragColor = vec4(col, alpha * 0.90);
       }
     `,
   });
 
-  const FLAME_LEN = (exhaustTips.length >= 4 ? 0.56 : 0.68) * normScale;
+  const FLAME_LEN = (exhaustTips.length >= 4 ? 0.22 : 0.26) * normScale;
   const exhaustGeos: THREE.BufferGeometry[] = [];
   const exhaustMeshes: THREE.Mesh[] = [];
   const puffSprites: Array<{
@@ -5259,12 +5259,12 @@ export function createExhaustFlameRig(
     tipIdx: number;
     baseRadius: number;
   }> = [];
-  const PUFFS_PER_TIP = 3;
+  const PUFFS_PER_TIP = 2;
 
   for (let i = 0; i < exhaustTips.length; i++) {
     const tip = exhaustTips[i];
     // Fit cleanly inside the actual metal pipe opening so fire never clips through the bumper or body.
-    const plumeWidth = tip.radius * 1.92;
+    const plumeWidth = tip.radius * 1.45;
     const geo = buildCrossedFlameGeo(plumeWidth, FLAME_LEN, i * 4.23);
     exhaustGeos.push(geo);
 
@@ -5366,14 +5366,14 @@ export function createExhaustFlameRig(
     },
     setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
-      const f = allowVfx ? Math.min(1.3, Math.max(0, flame01)) : 0;
-      const sc = Math.min(1.9, Math.max(0.75, flameScale));
+      const f = allowVfx ? Math.min(1.05, Math.max(0, flame01)) : 0;
+      const sc = Math.min(1.18, Math.max(0.65, flameScale));
       flameUniforms.uTime.value = elapsed;
       flameUniforms.uHeat.value = h;
       flameUniforms.uFlame.value = f;
       flameUniforms.uFlameScale.value = sc;
 
-      const showFlame = allowVfx && f > 0.025;
+      const showFlame = allowVfx && f > 0.04;
       for (let i = 0; i < exhaustMeshes.length; i++) {
         exhaustMeshes[i].visible = showFlame;
       }
@@ -5386,13 +5386,13 @@ export function createExhaustFlameRig(
           continue;
         }
         const mPulse = 0.90 + 0.10 * Math.sin(elapsed * 46.0 + i * 2.1);
-        const mSize = mg.baseRadius * 1.92 * mPulse;
+        const mSize = mg.baseRadius * 1.48 * mPulse;
         mg.sprite.scale.set(mSize, mSize, 1);
-        mg.mat.opacity = Math.min(0.95, f * 0.90);
+        mg.mat.opacity = Math.min(0.88, f * 0.84);
         mg.sprite.visible = true;
       }
 
-      // Soft volumetric glow puffs strictly along each real pipe centerline (zero curl, zero shaking).
+      // Compact glow puffs tight at each real pipe centerline (never trailing far behind bumper).
       for (let i = 0; i < puffSprites.length; i++) {
         const pf = puffSprites[i];
         if (!showFlame) {
@@ -5400,27 +5400,27 @@ export function createExhaustFlameRig(
           continue;
         }
         const tip = exhaustTips[pf.tipIdx];
-        const age = (elapsed * 7.2 + pf.phaseOffset) % 1.0;
-        const outDist = (0.02 + age * 0.44 * Math.min(1.35, sc)) * normScale * (0.75 + f * 0.32);
+        const age = (elapsed * 9.5 + pf.phaseOffset) % 1.0;
+        const outDist = (0.01 + age * 0.14 * sc) * normScale * (0.72 + f * 0.28);
         pf.sprite.position.set(
           tip.x,
           tip.y,
           tip.zRim + tipExtZ + outDist,
         );
-        const puffSize = pf.baseRadius * (1.55 + age * 1.35) * Math.min(1.25, sc) * (0.78 + f * 0.24);
+        const puffSize = pf.baseRadius * (0.95 + age * 0.45) * sc * (0.78 + f * 0.22);
         pf.sprite.scale.set(puffSize, puffSize, 1);
-        _colTmp.copy(_colBlue).lerp(_colOrange, Math.min(1, Math.max(0, (age - 0.12) / 0.34)));
+        _colTmp.copy(_colBlue).lerp(_colOrange, Math.min(1, Math.max(0, (age - 0.16) / 0.36)));
         pf.mat.color.copy(_colTmp);
-        const fade = Math.sin(age * Math.PI) * (1.0 - age * 0.32);
-        pf.mat.opacity = Math.min(0.84, fade * f * 0.78);
-        pf.sprite.visible = pf.mat.opacity > 0.02;
+        const fade = Math.sin(age * Math.PI) * (1.0 - age * 0.42);
+        pf.mat.opacity = Math.min(0.68, fade * f * 0.65);
+        pf.sprite.visible = pf.mat.opacity > 0.03;
       }
 
       if (showFlame) {
         const flickerLight = 0.78 + 0.22 * Math.sin(elapsed * 52);
-        const blueMix = Math.min(1, Math.max(0, (f - 0.72) * 1.8));
-        exhaustFlameLight.color.copy(_colOrange).lerp(_colBlue, blueMix * 0.65);
-        exhaustFlameLight.intensity = f * 7.5 * Math.min(1.45, sc) * flickerLight;
+        const blueMix = Math.min(1, Math.max(0, (f - 0.55) * 1.8));
+        exhaustFlameLight.color.copy(_colOrange).lerp(_colBlue, blueMix * 0.68);
+        exhaustFlameLight.intensity = f * 3.2 * sc * flickerLight;
         exhaustFlameLight.visible = true;
       } else {
         exhaustFlameLight.intensity = 0;

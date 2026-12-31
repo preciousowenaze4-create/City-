@@ -10,6 +10,12 @@ import {
   computeSpatialCarAudio,
   estimateEffectivePitchHz,
 } from './carAudioMath';
+import {
+  computeSynchronizedDriveRpm,
+  EngineFlameEmitter,
+  runDefaultSyncSweep,
+  ThrottleLoadController,
+} from './engineAudioController';
 import { ENGINE_SOUND_PACKS, resolveEngineProfileForVehicle } from './garageVehicles';
 
 const BMW_STEM_RPMS = ENGINE_SOUND_PACKS.bmw_m2_cs_s58_i6.clips.stemRpms!;
@@ -219,22 +225,39 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
         for (let i = i0; i < i1; i++) sum += startSamples[i] * startSamples[i];
         return Math.sqrt(sum / Math.max(1, i1 - i0));
       };
-      const barkRms = binRms(0.45, 0.85);
-      const settleRms = binRms(1.05, 1.42);
-      assert.ok(
-        barkRms > settleRms * 1.25,
-        `${profile} start.wav must bark once (${barkRms.toFixed(3)}) then settle cleanly (${settleRms.toFixed(3)})`,
-      );
+      if (clips.continuousStartIdle) {
+        const startIdleWav = readWav(clips.continuousStartIdle);
+        assert.ok(startIdleWav.samples.length / startIdleWav.sr >= 2.0, `${clips.continuousStartIdle} too short`);
+        const barkRms = binRms(0.80, 1.00);
+        const settleRms = binRms(1.05, 1.26);
+        assert.ok(
+          barkRms > settleRms * 1.5,
+          `${profile} start.wav must catch bark (${barkRms.toFixed(3)}) then settle into idle (${settleRms.toFixed(3)})`,
+        );
+      } else {
+        const barkRms = binRms(0.45, 0.85);
+        const settleRms = binRms(1.05, 1.42);
+        assert.ok(
+          barkRms > settleRms * 1.25,
+          `${profile} start.wav must bark once (${barkRms.toFixed(3)}) then settle cleanly (${settleRms.toFixed(3)})`,
+        );
+      }
     } else {
       assert.ok(startWav.samples.length / startWav.sr >= 0.5, 'F1 start.wav must be authentic recording >= 0.5s');
     }
   }
 
-  // Verify runtime audio engine uses full multi-band onLoops while avoiding cracked offLoops decel switching
+  // Verify runtime audio engine uses full multi-band onLoops while avoiding cracked offLoops decel switching and zero synth buzzers
   const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/world/carAudioEngine.ts'), 'utf8');
   assert.ok(engineSrc.includes('on: LoopVoice[];'), 'CarAudioEngine must use full multi-band onLoops array');
   assert.ok(engineSrc.includes('computeMultiBandWeights'), 'CarAudioEngine must crossfade smooth multi-band stems');
   assert.ok(!engineSrc.includes('offLoops'), 'CarAudioEngine must avoid mixing cracked offLoops during pedal release');
+  assert.ok(
+    (engineSrc.match(/createOscillator/g) ?? []).length <= 1 && !engineSrc.includes('engineOsc'),
+    'CarAudioEngine must NOT synthesize fake engine buzzers with raw oscillators',
+  );
+  assert.ok(!engineSrc.includes('makeInline6RaspCurve'), 'CarAudioEngine must NOT use synthetic waveshaper buzz distortion');
+  assert.ok(!engineSrc.includes('getOverrunCrackBuffer'), 'CarAudioEngine must use real pop.wav stems rather than synthesized overrun cracks');
   assert.ok(engineSrc.includes('linearRampToValueAtTime(0, fadeAt + 0.11)'), 'Start clip must fade smoothly before EOF');
   assert.ok(engineSrc.includes('atQuietIdle'), 'Supercharger must silence at quiet idle');
   assert.ok(engineSrc.includes('superchargerLowpass'), 'Supercharger must apply smooth lowpass filter');
@@ -450,4 +473,214 @@ test('computeSpatialCarAudio attenuates smoothly with walking distance, highligh
   assert.equal(cabin.enginePan, 0);
   assert.equal(cabin.exhaustPan, 0);
   assert.ok(cabin.engineGain > 0.85);
+});
+
+test('ThrottleLoadController responds crisply to quick blips and fires single lift-off overrun per release', () => {
+  const ctrl = new ThrottleLoadController();
+  let tMs = 1000;
+
+  // Quick pedal stab to 1.0 over 40ms
+  let out = ctrl.update({ throttle: 1.0, rpmNorm: 0.45, dt: 0.04, nowMs: tMs });
+  assert.ok(out.blipSnapActive, 'Sudden throttle stab should activate blipSnapActive');
+  assert.ok(out.smoothedLoad > 0.65, `Load should snap sharply on blip (got ${out.smoothedLoad.toFixed(3)})`);
+  assert.equal(out.liftOffOverrun, false);
+
+  // Hold briefly then lift off completely at elevated RPM -> triggers overrun once
+  tMs += 30;
+  out = ctrl.update({ throttle: 0.9, rpmNorm: 0.62, dt: 0.03, nowMs: tMs });
+  assert.equal(out.liftOffOverrun, false);
+
+  tMs += 20;
+  out = ctrl.update({ throttle: 0, rpmNorm: 0.62, dt: 0.02, nowMs: tMs });
+  assert.equal(out.liftOffOverrun, true, 'Releasing throttle after a strong blip at high RPM must trigger lift-off overrun');
+  assert.ok(out.liftOffStrength > 0.5);
+
+  // Immediate subsequent zero-throttle frames must NOT re-trigger
+  tMs += 20;
+  const followUp = ctrl.update({ throttle: 0, rpmNorm: 0.55, dt: 0.02, nowMs: tMs });
+  assert.equal(followUp.liftOffOverrun, false);
+});
+
+test('computeSynchronizedDriveRpm prevents low-speed redline pinning, climbs monotonically in gear, drops cleanly on upshifts, and blips cleanly in Neutral', () => {
+  // At 0..10 km/h in 1st gear with full throttle, RPM must NOT pin at redline
+  const fromRest = computeSynchronizedDriveRpm({
+    gearMode: 'D',
+    activeGearNum: 1,
+    liveGears: 7,
+    currentRpm: 780,
+    speedMs: 0,
+    rearWheelSpeedKmh: 0,
+    throttle: 1.0,
+    brake: false,
+    clutchDisengaged: 0,
+    idleRpm: 780,
+    redlineRpm: 7600,
+    activeRatio: 4.81,
+    finalDrive: 3.46,
+    tireRadiusM: 0.333,
+    rearWheelSpinSlip: 0.10,
+    torquePowerFactor: 1.0,
+    gearEngageDipTimer: 0,
+    airborne: false,
+    driftMode: false,
+    isElectric: false,
+    topSpeedKmh: 280,
+    engineTier: 0,
+    elapsedSec: 1.0,
+    dt: 0.016,
+  });
+  assert.ok(
+    fromRest.targetRpm < 2200,
+    `1st gear from 0 km/h must not pin near redline (targetRpm=${fromRest.targetRpm})`,
+  );
+
+  // Gear upshift from D1 @ 55 km/h into D2 drops RPM crisply
+  const inFirstAt55 = computeSynchronizedDriveRpm({
+    gearMode: 'D',
+    activeGearNum: 1,
+    liveGears: 7,
+    currentRpm: 6800,
+    speedMs: 55 / 3.6,
+    rearWheelSpeedKmh: 55,
+    throttle: 1.0,
+    brake: false,
+    clutchDisengaged: 0,
+    idleRpm: 780,
+    redlineRpm: 7600,
+    activeRatio: 4.81,
+    finalDrive: 3.46,
+    tireRadiusM: 0.333,
+    rearWheelSpinSlip: 0.05,
+    torquePowerFactor: 1.0,
+    gearEngageDipTimer: 0,
+    airborne: false,
+    driftMode: false,
+    isElectric: false,
+    topSpeedKmh: 280,
+    engineTier: 0,
+    elapsedSec: 3.0,
+    dt: 0.016,
+  });
+  const shiftedToSecond = computeSynchronizedDriveRpm({
+    gearMode: 'D',
+    activeGearNum: 2,
+    liveGears: 7,
+    currentRpm: inFirstAt55.nextRpm,
+    speedMs: 55 / 3.6,
+    rearWheelSpeedKmh: 55,
+    throttle: 1.0,
+    brake: false,
+    clutchDisengaged: 0,
+    idleRpm: 780,
+    redlineRpm: 7600,
+    activeRatio: 2.59,
+    finalDrive: 3.46,
+    tireRadiusM: 0.333,
+    rearWheelSpinSlip: 0.05,
+    torquePowerFactor: 1.0,
+    gearEngageDipTimer: 0.22,
+    airborne: false,
+    driftMode: false,
+    isElectric: false,
+    topSpeedKmh: 280,
+    engineTier: 0,
+    elapsedSec: 3.02,
+    dt: 0.05,
+  });
+  assert.ok(
+    shiftedToSecond.coupledWheelRpm < inFirstAt55.coupledWheelRpm * 0.65,
+    'Upshifting from D1 to D2 at 55 km/h must drop coupled RPM in ratio proportion',
+  );
+  assert.ok(
+    shiftedToSecond.nextRpm < inFirstAt55.nextRpm,
+    'Upshift dip must drop live RPM smoothly rather than staying pinned',
+  );
+
+  // Neutral free-rev blip snaps upward and decays back toward idle on release
+  let nRpm = 780;
+  for (let i = 0; i < 6; i++) {
+    nRpm = computeSynchronizedDriveRpm({
+      gearMode: 'N',
+      activeGearNum: 0,
+      liveGears: 7,
+      currentRpm: nRpm,
+      speedMs: 0,
+      rearWheelSpeedKmh: 0,
+      throttle: 1.0,
+      brake: false,
+      clutchDisengaged: 1,
+      idleRpm: 780,
+      redlineRpm: 7600,
+      activeRatio: 4.81,
+      finalDrive: 3.46,
+      tireRadiusM: 0.333,
+      rearWheelSpinSlip: 0,
+      torquePowerFactor: 1.0,
+      gearEngageDipTimer: 0,
+      airborne: false,
+      driftMode: false,
+      isElectric: false,
+      topSpeedKmh: 280,
+      engineTier: 1,
+      elapsedSec: 4.0 + i * 0.03,
+      dt: 0.03,
+    }).nextRpm;
+  }
+  assert.ok(nRpm > 5200, `Neutral blip should snap RPM up rapidly (got ${Math.round(nRpm)})`);
+
+  const peakNeutral = nRpm;
+  for (let i = 0; i < 20; i++) {
+    nRpm = computeSynchronizedDriveRpm({
+      gearMode: 'N',
+      activeGearNum: 0,
+      liveGears: 7,
+      currentRpm: nRpm,
+      speedMs: 0,
+      rearWheelSpeedKmh: 0,
+      throttle: 0,
+      brake: false,
+      clutchDisengaged: 1,
+      idleRpm: 780,
+      redlineRpm: 7600,
+      activeRatio: 4.81,
+      finalDrive: 3.46,
+      tireRadiusM: 0.333,
+      rearWheelSpinSlip: 0,
+      torquePowerFactor: 1.0,
+      gearEngageDipTimer: 0,
+      airborne: false,
+      driftMode: false,
+      isElectric: false,
+      topSpeedKmh: 280,
+      engineTier: 1,
+      elapsedSec: 4.2 + i * 0.03,
+      dt: 0.03,
+    }).nextRpm;
+  }
+  assert.ok(nRpm < peakNeutral - 2000, 'Neutral RPM must drop cleanly after pedal release');
+
+  // Default sync sweep covers 0..190 km/h with automatic gear progression
+  const sweep = runDefaultSyncSweep();
+  assert.ok(sweep.length >= 15);
+  assert.ok(sweep[0].coupledRpm < 1000);
+  assert.ok(sweep[sweep.length - 1].gear >= 3, 'Sweep from 0..190 km/h must progress through multiple gears');
+});
+
+test('EngineFlameEmitter emits crisp transient pops and decays to zero within 250ms', () => {
+  const emitter = new EngineFlameEmitter();
+  const seenKinds: string[] = [];
+  const unsub = emitter.onFlameBurst((ev) => seenKinds.push(ev.kind));
+
+  const ev = emitter.emitBurst({ kind: 'overrun', intensity: 0.85, decayMs: 75, rpm: 5400, speedKmh: 62, gearLabel: 'D2' });
+  assert.equal(ev.kind, 'overrun');
+  assert.equal(ev.popIndex, 1);
+  assert.deepEqual(seenKinds, ['overrun']);
+  assert.ok(emitter.getFlameLevel() >= 0.8);
+
+  // Decay over 250ms without nitro -> must extinguish completely
+  for (let i = 0; i < 10; i++) {
+    emitter.update(0.025, 0);
+  }
+  assert.equal(emitter.getFlameLevel(), 0, 'Exhaust flame burst must extinguish completely within 250ms');
+  unsub();
 });
