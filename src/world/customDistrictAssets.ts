@@ -610,17 +610,25 @@ async function fetchDistrictGlbWithFallback(
   onProgress?: (loadedBytes: number, totalBytes: number) => void,
 ): Promise<{ buf: ArrayBuffer | null; usedUrl: string }> {
   const isRemoteOnly = /^https?:/i.test(spec.url);
-  const timeoutMs = isRemoteOnly ? 10_000 : 14_000;
-  const primary = await fetchWithTimeout(spec.url, expectedBytes, signal, timeoutMs, onProgress);
-  if (primary) {
-    return { buf: primary, usedUrl: spec.url };
+  const isHeroGarage = spec.dedupeKey === 'cpm_garage';
+  const timeoutMs = isHeroGarage ? 28_000 : isRemoteOnly ? 10_000 : 14_000;
+  const maxAttempts = isHeroGarage ? 2 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (signal.aborted) break;
+    const primary = await fetchWithTimeout(spec.url, expectedBytes, signal, timeoutMs, onProgress);
+    if (primary) {
+      return { buf: primary, usedUrl: spec.url };
+    }
+    if (attempt + 1 < maxAttempts && !signal.aborted) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
+    }
   }
   if (spec.fallbackUrl && !signal.aborted) {
     const fallback = await fetchWithTimeout(
       spec.fallbackUrl,
       expectedBytes,
       signal,
-      10_000,
+      14_000,
       onProgress,
     );
     if (fallback) {
@@ -701,6 +709,9 @@ async function parseAndBakeTemplate(
         );
       const maxHoriz = Math.max(size.x, size.z);
       mesh.visible = !isGarageClutterOrDirt && !isSkyBackdrop;
+      if (spec.dedupeKey === 'cpm_garage') {
+        mesh.frustumCulled = false;
+      }
       mesh.castShadow =
         mesh.visible &&
         !isSoftwareGl &&
@@ -1906,7 +1917,8 @@ export function streamCustomDistricts(
             };
             if (!bufferHolder.buf || disposed) {
               if (!disposed) {
-                failedUrls.set(spec.url, performance.now() + 18_000);
+                const backoffMs = spec.dedupeKey === 'cpm_garage' ? 2_500 : 18_000;
+                failedUrls.set(spec.url, performance.now() + backoffMs);
               }
               return null;
             }
@@ -1985,6 +1997,9 @@ export function streamCustomDistricts(
           const d = distToSpecBounds(inst.spec, latestFocusX, latestFocusZ);
           if (disallowedZones.has(id)) {
             toUnload.push({ id, dist: d + 1e6 });
+          } else if (id === 'cpm_garage') {
+            // Never evict the hero garage while allowed in Garage mode
+            return;
           } else if (id !== prioritizedZoneId && d > UNLOAD_RADIUS) {
             toUnload.push({ id, dist: d });
           } else if (!desired.has(id) && activeInstances.size > MAX_ACTIVE_DISTRICTS) {
@@ -2125,7 +2140,9 @@ export function streamCustomDistricts(
 
         for (let i = 0; i < groupSpecs.length; i++) {
           const spec = groupSpecs[i];
-          if (initialDesired.has(spec.id) && !activeInstances.has(spec.id)) {
+          const mustMountGarage =
+            spec.dedupeKey === 'cpm_garage' && !disallowedZones.has(spec.id);
+          if ((mustMountGarage || initialDesired.has(spec.id)) && !activeInstances.has(spec.id)) {
             const inst = instantiateDistrictGroup(spec, tpl);
             root.add(inst.group);
             activeInstances.set(spec.id, inst);

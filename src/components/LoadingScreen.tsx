@@ -19,7 +19,9 @@ interface LoadingScreenProps {
 /** Minimum time Stage 1 city wallpaper + CITY ONLINE stays visible before entering Stage 2. */
 const MIN_WALLPAPER_SHOW_MS = 1150;
 /** Minimum time on the black LOADING... screen while garage engine audio starts making sound. */
-const MIN_BLACK_AUDIO_PREP_MS = 1000;
+const MIN_BLACK_AUDIO_PREP_MS = 700;
+/** Maximum time to wait on the black screen before entering automatically (prevents infinite lockups). */
+const MAX_BLACK_AUDIO_PREP_MS = 2400;
 /** Subtle wallpaper rotation cadence (every minute while on screen). */
 const WALLPAPER_ROTATE_MS = 60_000;
 
@@ -120,13 +122,25 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, [isReadyToReveal, onPrepareGarageAudio]);
 
-  // Gate garage entry on real garage audio actually running and making noise
+  // Unlock audio cleanly and enter the Garage as soon as ready (with a firm failsafe timeout so it never hangs)
   useEffect(() => {
     if (phase !== 'black_audio_prep') return;
+
+    const enterNow = () => {
+      if (enteredRef.current) return;
+      enteredRef.current = true;
+      setAwaitingSoundTap(false);
+      setFadingOut(true);
+      onEnter();
+    };
 
     const unlockFromGesture = () => {
       onUserTap?.();
       onPrepareGarageAudio?.();
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - prepStartedAtRef.current >= 120) {
+        enterNow();
+      }
     };
     window.addEventListener('pointerdown', unlockFromGesture, { passive: true });
     window.addEventListener('touchstart', unlockFromGesture, { passive: true });
@@ -138,16 +152,14 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       const elapsed = now - prepStartedAtRef.current;
       const audioReady = onCheckGarageAudioReady ? onCheckGarageAudioReady() : true;
 
-      if (!audioReady && elapsed >= 650) {
+      if (!audioReady && elapsed >= 350) {
         setAwaitingSoundTap(true);
       } else if (audioReady) {
         setAwaitingSoundTap(false);
       }
 
-      if (audioReady && elapsed >= MIN_BLACK_AUDIO_PREP_MS) {
-        enteredRef.current = true;
-        setFadingOut(true);
-        onEnter();
+      if ((audioReady && elapsed >= MIN_BLACK_AUDIO_PREP_MS) || elapsed >= MAX_BLACK_AUDIO_PREP_MS) {
+        enterNow();
       }
     }, 80);
 
@@ -183,12 +195,11 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       }
       return;
     }
-    if (phase === 'black_audio_prep' && isReadyToReveal && !enteredRef.current) {
+    if (phase === 'black_audio_prep' && !enteredRef.current) {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const elapsed = now - prepStartedAtRef.current;
-      const audioReady = onCheckGarageAudioReady ? onCheckGarageAudioReady() : true;
-      if (audioReady && elapsed >= 550) {
+      if (now - prepStartedAtRef.current >= 120) {
         enteredRef.current = true;
+        setAwaitingSoundTap(false);
         setFadingOut(true);
         onEnter();
       }
@@ -203,18 +214,20 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   if (phase === 'black_audio_prep') {
     return (
       <div
-        role="status"
+        role="button"
+        tabIndex={0}
         aria-live="polite"
-        aria-label="Loading garage"
+        aria-label="Enter garage and enable sound"
         data-testid="loading-screen-black-prep"
         onPointerDown={handlePointerDown}
+        onClick={handlePointerDown}
         className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#121212] select-none transition-opacity duration-300 ease-out ${opacityClass}`}
       >
         <span className="font-display text-[14px] sm:text-[16px] font-semibold uppercase tracking-[0.15em] text-white">
           LOADING...
         </span>
         {awaitingSoundTap && (
-          <span className="mt-2.5 font-display text-[10px] font-medium uppercase tracking-[0.22em] text-white/60">
+          <span className="mt-2.5 font-display text-[10px] font-medium uppercase tracking-[0.22em] text-white/75">
             TAP TO ENABLE ENGINE SOUND
           </span>
         )}

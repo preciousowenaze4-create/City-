@@ -271,6 +271,7 @@ export class OpenWorldEngine {
   private voices: AmbientVoicesEngine;
   private maxAnisotropy: number;
   private customDistricts: CustomDistrictsHandle | null = null;
+  private lastGarageMountRetryAt = 0;
   private openWorldState: OpenWorldStateHandle | null = null;
   private openWorldActors: OpenWorldActorsHandle | null = null;
   private remotePlayers: RemotePlayersManager | null = null;
@@ -1209,6 +1210,7 @@ export class OpenWorldEngine {
       this.currentArea = 'Garage';
       this.applyGarageViewForCurrentAspect(0, true);
       this.customDistricts?.prioritizeZone('cpm_garage');
+      void this.customDistricts?.ensureZoneMounted('cpm_garage', 15000);
       this.pendingShowroomArrival = true;
       this.updateCustomDistrictVisibility();
       if (!opts?.skipShowroomMount) {
@@ -4231,8 +4233,7 @@ export class OpenWorldEngine {
           const w = wheelList[i];
           if (!w) continue;
           const corner = activeTuning.getCornerTuning(w.label);
-          const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
-          const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * (w.halfWidth ?? 0.145);
+          // Showroom wheels always roll strictly straight upright (zero camber bending/tilt).
           const cornerRadiusDelta = activeTuning.getWheelRadiusCornerDelta(w.label);
           const cornerRadiusDiff = cornerRadiusDelta - wheelAvgDelta;
           const restOffset = w.restBottomOffset ?? 0;
@@ -4248,19 +4249,17 @@ export class OpenWorldEngine {
               wheelZ: w.basePos.z,
               maxTravel: Math.max(0.34, corner.travelM * 1.5),
             }) +
-            camberGroundLift +
             cornerRadiusDiff +
             restOffset;
           const shock = Math.max(
             rawShock,
-            -cornerChassisY + camberGroundLift + cornerRadiusDiff + restOffset,
+            -cornerChassisY + cornerRadiusDiff + restOffset,
           );
           liveShocks[i] = shock - rideOffset;
 
           const isFront = w.label === 'fl' || w.label === 'fr';
           const sideSign = w.basePos.x >= 0 ? 1 : -1;
           const lateralShift = sideSign * corner.offsetM;
-          const inwardCamberAngle = sideSign * -camberRadSigned;
 
           if (w.isBoneRig && w.baseSteerQuat && w.baseSpinQuat && w.baseLocalPos) {
             w.steerPivot.position.copy(w.baseLocalPos);
@@ -4275,10 +4274,6 @@ export class OpenWorldEngine {
             if (isFront && Math.abs(appliedSteer) > 0.0001) {
               _qDelta.setFromAxisAngle(w.localUpAxis ?? _axisY, -appliedSteer);
               w.steerPivot.quaternion.multiply(_qDelta);
-            }
-            if (Math.abs(inwardCamberAngle) > 0.0001) {
-              _qCamber.setFromAxisAngle(w.localFwdAxis ?? _axisZ, inwardCamberAngle);
-              w.steerPivot.quaternion.multiply(_qCamber);
             }
 
             if (w.localSpinAxis) {
@@ -4298,24 +4293,15 @@ export class OpenWorldEngine {
             }
           } else {
             // Non-bone wheels sit directly under `wrapper`, NOT `chassisGroup`
-            const effScaleX = Math.max(0.5, Math.abs(w.spinPivot.scale.x || 1));
             const effScaleY = Math.max(0.5, Math.abs(w.spinPivot.scale.y || 1));
             const effScaleZ = Math.max(0.5, Math.abs(w.spinPivot.scale.z || 1));
             const effR = w.radius * Math.max(effScaleY, effScaleZ);
-            const effHW = (w.halfWidth ?? 0.145) * effScaleX;
-            const camberAbs = Math.abs(camberRadSigned);
-            const minRequiredAxleY = effR * Math.cos(camberAbs) + effHW * Math.sin(camberAbs);
             w.steerPivot.position.x = w.basePos.x + lateralShift;
             w.steerPivot.position.y = Math.max(
-              w.basePos.y + camberGroundLift + cornerRadiusDelta + restOffset,
-              minRequiredAxleY,
+              w.basePos.y + cornerRadiusDelta + restOffset,
+              effR,
             );
-            w.steerPivot.rotation.set(
-              0,
-              isFront ? -appliedSteer : 0,
-              inwardCamberAngle,
-              'YXZ',
-            );
+            w.steerPivot.rotation.set(0, isFront ? -appliedSteer : 0, 0, 'YXZ');
             w.spinPivot.rotation.x = -rollAngle;
           }
         }
@@ -5186,12 +5172,12 @@ export class OpenWorldEngine {
         }),
         Promise.race([
           this.customDistricts.waitUntilReady,
-          new Promise<void>((resolve) => window.setTimeout(resolve, 6000)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 18000)),
         ]),
         this.garageLocked && selected?.modelUrl
           ? Promise.race([
               this.previewShowroomCar(selected.modelUrl, selected.id),
-              new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 14000)),
             ])
           : Promise.resolve(),
       ]);
@@ -5486,6 +5472,20 @@ export class OpenWorldEngine {
     this.listeners.onContextLost(false);
     // Drop non-active showroom cars to free GPU memory on recovery
     this.pruneShowroomCache(this.showroomCurrentUrl, true);
+    this.updateCustomDistrictVisibility();
+    if (this.garageLocked) {
+      this.customDistricts?.prioritizeZone('cpm_garage');
+      void this.customDistricts?.ensureZoneMounted('cpm_garage', 15000);
+      if (this.garageArrivalStage === 'parked') {
+        this.applyGarageViewForCurrentAspect(this.garageViewIdx, true);
+      }
+      if (!this.showroomGroup) {
+        const selected = getSelectedVehicleSpec();
+        if (selected?.modelUrl) {
+          void this.previewShowroomCar(selected.modelUrl, selected.id);
+        }
+      }
+    }
     this.renderer.shadowMap.needsUpdate = true;
     this.syncViewportDimensions(this.garageLocked);
     this.syncAtmosphereImmediate(0.016);
@@ -5982,11 +5982,21 @@ export class OpenWorldEngine {
         const effectiveFar = Math.max(340, this.camera.far);
         const maxLodDist = Math.min(effectiveFar * 1.12, Math.max(440, renderDist * 1.25));
         const maxFullDist = Math.min(effectiveFar * 1.0, Math.max(320, renderDist * 0.98));
+        let hasMountedGarage = false;
         for (let i = 0; i < children.length; i++) {
           const child = children[i];
           if (child.name === 'district_cpm_garage' || child.name === 'lod_cpm_garage') {
             if (mode !== 'garage' && this.activeCityId !== 'garage') {
               child.visible = false;
+              continue;
+            }
+            if (child.name === 'district_cpm_garage') {
+              hasMountedGarage = true;
+              child.visible = true;
+              continue;
+            }
+            if (child.name === 'lod_cpm_garage') {
+              child.visible = !child.userData.hiddenByFullGlb;
               continue;
             }
           }
@@ -6036,6 +6046,15 @@ export class OpenWorldEngine {
               }
             }
           }
+        }
+        if (
+          !hasMountedGarage &&
+          (mode === 'garage' || this.activeCityId === 'garage') &&
+          elapsed - this.lastGarageMountRetryAt > 4.0
+        ) {
+          this.lastGarageMountRetryAt = elapsed;
+          this.customDistricts.prioritizeZone('cpm_garage');
+          void this.customDistricts.ensureZoneMounted('cpm_garage', 20_000);
         }
       }
     }

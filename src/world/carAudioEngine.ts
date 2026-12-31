@@ -949,6 +949,29 @@ export class CarAudioEngine {
     window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
   }
 
+  public resumeContextSync(): boolean {
+    if (typeof window === 'undefined') return false;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return false;
+    if (!this.ctx) {
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+    }
+    if (!this.initialized) {
+      this.initialized = true;
+      this.buildMixerGraph(this.ctx);
+      this.tireNoiseBuffer = this.buildTireNoiseBuffer(this.ctx);
+      this.gravelNoiseBuffer = this.buildGravelNoiseBuffer(this.ctx);
+      this.ensureTireVoice(this.ctx);
+      this.applyExhaustToneProfile();
+    }
+    if (this.ctx.state === 'suspended' && !this.suspendedByVisibility) {
+      void this.ctx.resume().catch(() => {});
+    }
+    return this.ctx.state === 'running';
+  }
+
   public async unlock(): Promise<void> {
     if (typeof window === 'undefined') return;
     const AudioCtx =
@@ -971,12 +994,16 @@ export class CarAudioEngine {
       this.applyExhaustToneProfile();
     }
 
-    if (this.ctx.state === 'suspended' && !this.suspendedByVisibility) {
-      await this.ctx.resume().catch(() => {});
-    }
+    const resumePromise =
+      this.ctx.state === 'suspended' && !this.suspendedByVisibility
+        ? this.ctx.resume().catch(() => {})
+        : Promise.resolve();
 
     void this.preloadRealSfxBuffers();
-    await this.preloadActiveProfileBuffers(this.profileLoadSeq);
+    await Promise.all([
+      resumePromise,
+      this.preloadActiveProfileBuffers(this.profileLoadSeq),
+    ]);
   }
 
   public isAudioContextRunning(): boolean {
@@ -3193,6 +3220,7 @@ export class CarAudioEngine {
   public startGarageEngineOnGesture(): boolean {
     this.garageEngineActive = true;
     this.mountRequested = true;
+    this.resumeContextSync();
     this.updateSpatialAudio(null);
 
     void this.unlock().then(() => {

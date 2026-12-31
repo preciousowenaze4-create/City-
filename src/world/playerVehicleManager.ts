@@ -1628,7 +1628,10 @@ export function rigVehicleWheelsAndParts(
           const looksLikeFullTire =
             Math.abs(rY - rZ) < maxRimDiff && maxR >= minTireR && maxR <= maxTireR;
 
-          if (looksLikeRimOrTire && radialOffset > 0.0005) {
+          // Only re-center genuinely detached/mis-exported sub-meshes far off the axle centerline
+          // (e.g. un-offset outer rims > 8cm off-axis). Never shift concentric rim spokes/discs/rings
+          // by a few millimeters, which pushes asymmetric spoke geometry off-axis and creates wobble!
+          if (looksLikeRimOrTire && radialOffset > 0.08 * scaleMul) {
             const shiftTarget: THREE.Object3D =
               cm.parent && cm.parent !== wheelObj && cm.parent.children.length === 1 ? cm.parent : cm;
             const shiftParent = shiftTarget.parent ?? wheelObj;
@@ -1719,9 +1722,12 @@ export function rigVehicleWheelsAndParts(
       const steerPivot = new THREE.Group();
       steerPivot.name = `WheelSteerPivot_${def.label}`;
       steerPivot.position.copy(wCenter);
+      steerPivot.rotation.set(0, 0, 0, 'YXZ');
 
       const spinPivot = new THREE.Group();
       spinPivot.name = `WheelSpinPivot_${def.label}`;
+      spinPivot.rotation.set(0, 0, 0, 'XYZ');
+      spinPivot.scale.setScalar(1);
       steerPivot.add(spinPivot);
 
       root.add(steerPivot);
@@ -4149,21 +4155,10 @@ export function createVehicleTuningController(params: {
           cm.sidewallTextMesh.position.set(0, 0, effW * 0.425 + 0.004);
           cm.sidewallTextMesh.scale.set(effR * 0.99, effR * 0.99, effW * 0.65);
         } else {
-          // Keep stock wheels strictly uniform (no non-uniform shear/wobble when spinning) unless user tunes width
-          const isFactorySize = Math.abs(wWidth - 1) < 0.005 && Math.abs(wSize - 1) < 0.005;
-          const compRadiusMul =
-            tyreCompound === 'OFFROAD' ? 1.04 : 1.0;
-          const compWidthMul =
-            tyreCompound === 'OFFROAD' ? 1.06 : tyreCompound === 'SEMI-SLICK' ? 1.04 : 1.0;
-          if (isFactorySize && compRadiusMul === 1 && compWidthMul === 1) {
-            cm.unit.spinPivot.scale.setScalar(1);
-          } else {
-            cm.unit.spinPivot.scale.set(
-              wWidth * compWidthMul,
-              wSize * compRadiusMul,
-              wSize * compRadiusMul,
-            );
-          }
+          // Keep stock wheels strictly uniform (no non-uniform scale distortion/oval bending when spinning)
+          const compRadiusMul = tyreCompound === 'OFFROAD' ? 1.04 : 1.0;
+          const uniformScale = Math.max(0.74, Math.min(1.30, wSize)) * compRadiusMul;
+          cm.unit.spinPivot.scale.setScalar(uniformScale);
           // MountGroup inherits spinPivot scale, so place at rest-pose half-width + tiny bias
           cm.sidewallTextMesh.position.set(0, 0, cm.baseWidth * 0.495 + 0.005);
           cm.sidewallTextMesh.scale.set(cm.baseRadius * 0.99, cm.baseRadius * 0.99, 0.25);
@@ -6750,8 +6745,8 @@ export async function createPlayerVehicleInstance(
       const unit = unitList[i];
       if (!unit) continue;
       const corner = tuningController.getCornerTuning(unit.label);
-      const camberRadSigned = (corner.camberDeg * Math.PI) / 180;
-      const camberGroundLift = Math.sin(Math.abs(camberRadSigned)) * (unit.halfWidth ?? 0.145);
+      // Wheels always roll strictly straight upright around their horizontal axle (zero camber bending/tilt).
+      const camberGroundLift = 0;
       const cornerRadiusDelta = tuningController.getWheelRadiusCornerDelta(unit.label);
       const cornerRadiusDiff = cornerRadiusDelta - wheelAvgDelta;
       const restOffset = unit.restBottomOffset ?? 0;
@@ -6790,7 +6785,6 @@ export async function createPlayerVehicleInstance(
       const spinAngle = isFront ? wheelRollAngle : (rearWheelRollAngle ?? wheelRollAngle);
       const sideSign = unit.basePos.x >= 0 ? 1 : -1;
       const lateralShift = sideSign * corner.offsetM;
-      const inwardCamberAngle = sideSign * -camberRadSigned;
 
       if (unit.isBoneRig && unit.baseSteerQuat && unit.baseSpinQuat && unit.baseLocalPos) {
         unit.steerPivot.position.copy(unit.baseLocalPos);
@@ -6805,10 +6799,6 @@ export async function createPlayerVehicleInstance(
         if (isFront) {
           _qDelta.setFromAxisAngle(unit.localUpAxis ?? _axisY, -steerRad);
           unit.steerPivot.quaternion.multiply(_qDelta);
-        }
-        if (Math.abs(inwardCamberAngle) > 0.0001) {
-          _qCamber.setFromAxisAngle(unit.localFwdAxis ?? _axisZ, inwardCamberAngle);
-          unit.steerPivot.quaternion.multiply(_qCamber);
         }
 
         if (unit.localSpinAxis) {
@@ -6828,29 +6818,20 @@ export async function createPlayerVehicleInstance(
         }
       } else {
         // Non-bone wheels are parented directly to `root` (NOT `chassisGroup`), so they must NOT
-        // subtract chassis pitch/roll/bounce — only follow terrain, camber, wheel radius, and rest offset.
+        // subtract chassis pitch/roll/bounce — only follow terrain, wheel radius, and rest offset.
         const clampedTerrainDelta = isGrounded
           ? terrainDeltaY
           : Math.max(-maxDroop, Math.min(maxDroop, terrainDeltaY));
-        const effScaleX = Math.max(0.5, Math.abs(unit.spinPivot.scale.x || 1));
         const effScaleY = Math.max(0.5, Math.abs(unit.spinPivot.scale.y || 1));
         const effScaleZ = Math.max(0.5, Math.abs(unit.spinPivot.scale.z || 1));
         const effR = unit.radius * Math.max(effScaleY, effScaleZ);
-        const effHW = (unit.halfWidth ?? 0.145) * effScaleX;
-        const camberAbs = Math.abs(camberRadSigned);
-        const minRequiredAxleY =
-          clampedTerrainDelta + effR * Math.cos(camberAbs) + effHW * Math.sin(camberAbs);
+        const minRequiredAxleY = clampedTerrainDelta + effR;
         unit.steerPivot.position.x = unit.basePos.x + lateralShift;
         unit.steerPivot.position.y = Math.max(
-          unit.basePos.y + clampedTerrainDelta + camberGroundLift + cornerRadiusDelta + restOffset,
+          unit.basePos.y + clampedTerrainDelta + cornerRadiusDelta + restOffset,
           minRequiredAxleY,
         );
-        unit.steerPivot.rotation.set(
-          0,
-          isFront ? -steerRad : 0,
-          inwardCamberAngle,
-          'YXZ',
-        );
+        unit.steerPivot.rotation.set(0, isFront ? -steerRad : 0, 0, 'YXZ');
         unit.spinPivot.rotation.x = -spinAngle;
       }
     }
