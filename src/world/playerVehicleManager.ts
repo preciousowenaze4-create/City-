@@ -886,7 +886,7 @@ export function cloneVehicleSceneWithUniqueMaterials(
       mesh.visible = false;
       if (!isScaleToggledLightNode) return;
     }
-    const isExtCaster = !isSoftwareGl && !isMobile && isExteriorShadowMesh(mesh);
+    const isExtCaster = !isSoftwareGl && !isMobile && !isUltraLowMemoryTvMode() && isExteriorShadowMesh(mesh);
     mesh.castShadow = isExtCaster;
     mesh.receiveShadow = isExtCaster;
     mesh.frustumCulled = !(mesh as THREE.SkinnedMesh).isSkinnedMesh;
@@ -6650,7 +6650,7 @@ export async function createPlayerVehicleInstance(
       frontAxleZ: frontZ,
       rearAxleZ: rearZ,
     });
-    if (!remoteLightweight) {
+    if (!remoteLightweight && !isUltraLowMemoryTvMode()) {
       driverMount = createModularSeatedDriverMount({
         chassisGroup,
         seatSpec: driverSeatSpec,

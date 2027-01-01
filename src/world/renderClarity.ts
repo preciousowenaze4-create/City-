@@ -42,7 +42,7 @@ export function getDeviceDrawDistanceProfile(opts: {
   isAndroid?: boolean;
 }): DeviceDrawDistanceProfile {
   if (opts.isSmartTv) {
-    return { cameraFar: 520, fogNear: 195, fogFar: 490 };
+    return { cameraFar: 400, fogNear: 150, fogFar: 380 };
   }
   if (opts.isIOS) {
     return { cameraFar: 820, fogNear: 330, fogFar: 780 };
@@ -100,8 +100,8 @@ export interface TargetPixelRatioParams {
 
 /**
  * Computes a crisp yet mobile-safe WebGL pixel ratio.
- * Smart TVs strictly cap the actual WebGL backbuffer to <= 960x540 (0.5x on 1080p,
- * 0.25x on 4K) so low-VRAM TV GPUs like LG webOS never run out of memory.
+ * Smart TVs strictly cap the actual WebGL backbuffer to <= 720x405 (0.375x on 1080p,
+ * 0.1875x on 4K) so low-VRAM TV GPUs like LG webOS never run out of memory.
  */
 export function computeTargetRenderPixelRatio({
   isSoftwareGl,
@@ -115,14 +115,14 @@ export function computeTargetRenderPixelRatio({
   viewportHeight = 0,
 }: TargetPixelRatioParams): number {
   if (isSmartTv) {
-    const resScale = Math.max(0.4, Math.min(0.85, resolutionPercent / 100));
-    let tvCap = Math.min(0.85, resScale);
+    const resScale = Math.max(0.35, Math.min(0.75, resolutionPercent / 100));
+    let tvCap = Math.min(0.75, resScale);
     if (viewportWidth > 0 && viewportHeight > 0) {
-      const capW = 960 / viewportWidth;
-      const capH = 540 / viewportHeight;
+      const capW = 720 / viewportWidth;
+      const capH = 405 / viewportHeight;
       tvCap = Math.min(tvCap, capW, capH);
     }
-    return Math.max(0.25, Math.min(0.85, tvCap));
+    return Math.max(0.15, Math.min(0.75, tvCap));
   }
   if (isSoftwareGl) return 1;
   const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
@@ -157,10 +157,10 @@ export function getCityVegetationBudget(opts: {
 }): CityVegetationBudget {
   if (opts.isSmartTv) {
     return {
-      maxShrubs: 64,
-      maxGrass: 96,
-      nearMax: 8,
-      atlasSize: 256,
+      maxShrubs: 16,
+      maxGrass: 16,
+      nearMax: 4,
+      atlasSize: 128,
     };
   }
   if (opts.desk) {

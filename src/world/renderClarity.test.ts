@@ -88,7 +88,7 @@ test('mobile and iOS vegetation budgets stay compact while preserving trees', ()
   assert.ok(ios.maxGrass > 0 && ios.maxGrass < android.maxGrass && android.maxGrass < desktop.maxGrass);
 });
 
-test('Smart TV pixel ratio strictly caps WebGL framebuffer to <= 960x540 on 1080p/4K TVs', () => {
+test('Smart TV pixel ratio strictly caps WebGL framebuffer to <= 720x405 on 1080p/4K TVs', () => {
   const tv720 = computeTargetRenderPixelRatio({
     devicePixelRatio: 2,
     isSoftwareGl: false,
@@ -122,9 +122,9 @@ test('Smart TV pixel ratio strictly caps WebGL framebuffer to <= 960x540 on 1080
     viewportWidth: 3840,
     viewportHeight: 2160,
   });
-  assert.equal(tv720, 0.75);
-  assert.equal(tv1080, 0.5);
-  assert.equal(tv4k, 0.25);
+  assert.equal(tv720, 0.5625);
+  assert.equal(tv1080, 0.375);
+  assert.equal(tv4k, 0.1875);
 });
 
 test('per-device CPM camera far plane stays tight enough to avoid multi-km lag while protecting garage dome', () => {

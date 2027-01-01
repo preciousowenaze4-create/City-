@@ -963,33 +963,37 @@ export async function mountAllWorld(options: {
   }
   onProgress?.(1, 'World ready');
 
-  const maxLoadedRegions = isSmartTv || isMobile || isIOS || isSoftwareGl ? 2 : 3;
-  const streamMountRadius = isSmartTv ? 540 : isMobile || isIOS ? 680 : 1150;
-  const streamEvictRadius = isSmartTv ? 820 : isMobile || isIOS ? 960 : 1550;
+  const maxLoadedRegions = isSmartTv ? 1 : isMobile || isIOS || isSoftwareGl ? 2 : 3;
+  const streamMountRadius = isSmartTv ? 0 : isMobile || isIOS ? 680 : 1150;
+  const streamEvictRadius = isSmartTv ? 0 : isMobile || isIOS ? 960 : 1550;
   let lastStreamCheckElapsed = -1;
 
   const evictFarthestIfNeeded = (fx: number, fz: number) => {
-    if (regions.size <= maxLoadedRegions) return;
-    let worstId: StreamRegionId | null = null;
-    let worstDist = streamEvictRadius;
-    for (const id of regions.keys()) {
-      const d = distToStreamRegionBounds(id, fx, fz);
-      if (d > worstDist) {
-        worstDist = d;
-        worstId = id;
+    while (regions.size > maxLoadedRegions || (isSmartTv && regions.size >= 1 && streamMountRadius === 0)) {
+      if (regions.size <= maxLoadedRegions && !isSmartTv) break;
+      if (regions.size <= (isSmartTv ? 0 : maxLoadedRegions)) break;
+      let worstId: StreamRegionId | null = null;
+      let worstDist = isSmartTv ? -1 : streamEvictRadius;
+      for (const id of regions.keys()) {
+        const d = distToStreamRegionBounds(id, fx, fz);
+        if (d > worstDist) {
+          worstDist = d;
+          worstId = id;
+        }
       }
+      if (!worstId) break;
+      const victim = regions.get(worstId);
+      if (!victim) break;
+      regions.delete(worstId);
+      worldContainer.remove(victim.group);
+      victim.dispose();
+      regionsRevision += 1;
+      onMapUpdated?.();
     }
-    if (!worstId) return;
-    const victim = regions.get(worstId);
-    if (!victim) return;
-    regions.delete(worstId);
-    worldContainer.remove(victim.group);
-    victim.dispose();
-    regionsRevision += 1;
-    onMapUpdated?.();
   };
 
   const pumpBackgroundStreaming = (fx: number, fz: number) => {
+    if (isSmartTv || streamMountRadius <= 0) return;
     if (regionLoadsInFlight.size > 0) return;
     evictFarthestIfNeeded(fx, fz);
     let bestId: StreamRegionId | null = null;
@@ -1015,10 +1019,24 @@ export async function mountAllWorld(options: {
     const regId = cityIdToInitialStreamRegion(targetCityId);
     const dest = defaultSpawnForCity(targetCityId);
     if (!regId) {
+      if (isSmartTv) {
+        evictFarthestIfNeeded(dest.x, dest.z);
+      }
       progressCb?.(1, targetCityId === 'metropolis' ? 'Metropolis ready' : 'Ready');
       return;
     }
-    evictFarthestIfNeeded(dest.x, dest.z);
+    if (isSmartTv && !regions.has(regId)) {
+      // Evict the previous city completely before loading the new city so TV RAM never holds 2 cities
+      for (const [existingId, victim] of Array.from(regions.entries())) {
+        if (existingId === regId) continue;
+        regions.delete(existingId);
+        worldContainer.remove(victim.group);
+        victim.dispose();
+        regionsRevision += 1;
+      }
+    } else {
+      evictFarthestIfNeeded(dest.x, dest.z);
+    }
     await startLoadRegion(regId, dest, progressCb);
   };
 

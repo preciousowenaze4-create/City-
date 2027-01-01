@@ -639,9 +639,18 @@ class TvRemoteSessionManager {
       return false;
     }
 
+    let lastWatchdogTickAt = performance.now();
     this.watchdogTimer = window.setInterval(() => {
+      const now = performance.now();
+      const tickDelta = now - lastWatchdogTickAt;
+      lastWatchdogTickAt = now;
       if (this.sessionSeq !== seq || !this.state.peerConnected) return;
-      if (this.lastPeerSeenAt > 0 && performance.now() - this.lastPeerSeenAt > 12_000) {
+      // If the TV main thread was blocked compiling shaders or parsing a city, grant a grace window.
+      if (tickDelta > 6_000) {
+        this.lastPeerSeenAt = Math.max(this.lastPeerSeenAt, now - 5_000);
+        return;
+      }
+      if (this.lastPeerSeenAt > 0 && now - this.lastPeerSeenAt > 35_000) {
         this.emit({ peerConnected: false, p2pActive: false, status: 'waiting' });
         this.tvCallbacks.onPeerDisconnected?.();
       }

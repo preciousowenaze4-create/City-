@@ -22,10 +22,10 @@ export function detectSoftwareGlRendererString(rendererName: string): boolean {
   return SOFTWARE_GL_RENDERER_PATTERN.test(rendererName);
 }
 
-export const TV_MAX_TEXTURE_COLOR_DIM = 256;
-export const TV_MAX_TEXTURE_DATA_DIM = 128;
-export const TV_MAX_FRAMEBUFFER_WIDTH = 960;
-export const TV_MAX_FRAMEBUFFER_HEIGHT = 540;
+export const TV_MAX_TEXTURE_COLOR_DIM = 128;
+export const TV_MAX_TEXTURE_DATA_DIM = 64;
+export const TV_MAX_FRAMEBUFFER_WIDTH = 720;
+export const TV_MAX_FRAMEBUFFER_HEIGHT = 405;
 
 let forcedSmartTvMode = false;
 
@@ -36,6 +36,15 @@ export function setForcedSmartTvMode(active: boolean): void {
 export function isUltraLowMemoryTvMode(): boolean {
   if (forcedSmartTvMode) return true;
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (window.location.search) {
+    try {
+      if (new URLSearchParams(window.location.search).get('lowmem') === '1') {
+        return true;
+      }
+    } catch {
+      // Ignore malformed query strings
+    }
+  }
   return isSmartTvEnvironment(navigator.userAgent, window.location.search);
 }
 

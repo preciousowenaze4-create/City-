@@ -89,7 +89,11 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/T
 
   const tvLowIntent = parseTvUrlIntent('?tvlow=1', 'Mozilla/5.0');
   assert.equal(tvLowIntent.isTvDevice, true);
-  assert.equal(tvLowIntent.startInTvHost, false);
+  assert.equal(tvLowIntent.startInTvHost, true);
+
+  const notvIntent = parseTvUrlIntent('?notv=1&tv=1', 'Mozilla/5.0');
+  assert.equal(notvIntent.isTvDevice, false);
+  assert.equal(notvIntent.startInTvHost, false);
 
   const phonePairIntent = parseTvUrlIntent('?tvpair=k9m4p2', 'Mozilla/5.0 iPhone');
   assert.equal(phonePairIntent.isTvDevice, false);

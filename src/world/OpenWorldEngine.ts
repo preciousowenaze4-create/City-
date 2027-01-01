@@ -201,6 +201,7 @@ export interface OpenWorldListeners {
   onContextLost: (lost: boolean) => void;
   onError: (msg: string) => void;
   forceSmartTv?: boolean;
+  skipInitialShowroom?: boolean;
 }
 
 const _camFlyPos = new THREE.Vector3();
@@ -719,14 +720,20 @@ export class OpenWorldEngine {
       this.emitStats(true);
     });
 
-    this.textures = createWorldTextures(maxAnisotropy);
+    this.textures = createWorldTextures(maxAnisotropy, this.isSmartTv);
     this.atmosphere = buildAtmosphere(this.scene, this.isSoftwareGl);
 
-    this.garageSurroundings = buildGarageSurroundings(
-      this.maxAnisotropy,
-      this.isMobile || this.isIOS || this.isSoftwareGl,
-    );
-    this.scene.add(this.garageSurroundings.root);
+    if (listeners.skipInitialShowroom && this.isSmartTv) {
+      const emptyRoot = new THREE.Group();
+      emptyRoot.visible = false;
+      this.garageSurroundings = { root: emptyRoot, dispose: () => {} };
+    } else {
+      this.garageSurroundings = buildGarageSurroundings(
+        this.maxAnisotropy,
+        this.isMobile || this.isIOS || this.isSoftwareGl,
+      );
+      this.scene.add(this.garageSurroundings.root);
+    }
 
     this.bindEvents();
     this.applyGameSettings(this.currentSettings, true);
@@ -1041,6 +1048,14 @@ export class OpenWorldEngine {
       this.customDistricts.setZoneAllowed('metropolis', showMetro);
       this.customDistricts.setZoneVisible('metropolis', showMetro);
     }
+    if (showGarage && this.garageSurroundings.root.parent !== this.scene) {
+      this.garageSurroundings.dispose();
+      this.garageSurroundings = buildGarageSurroundings(
+        this.maxAnisotropy,
+        this.isMobile || this.isIOS || this.isSoftwareGl,
+      );
+      this.scene.add(this.garageSurroundings.root);
+    }
     this.garageSurroundings.root.visible = showGarage;
   }
 
@@ -1210,6 +1225,9 @@ export class OpenWorldEngine {
       this.activeZone = 'cpm_garage';
       this.currentArea = 'Garage';
       this.applyGarageViewForCurrentAspect(0, true);
+      if (!this.customDistricts) {
+        this.ensureCustomDistricts(null);
+      }
       this.customDistricts?.prioritizeZone('cpm_garage');
       void this.customDistricts?.ensureZoneMounted('cpm_garage', 15000);
       this.pendingShowroomArrival = true;
@@ -1297,6 +1315,9 @@ export class OpenWorldEngine {
     this.openWorldActors?.unloadVehicle(false);
     this.clearShowroomCar();
     this.unloadCity();
+    if (!this.customDistricts) {
+      this.ensureCustomDistricts(null);
+    }
     if (this.customDistricts) {
       this.customDistricts.root.visible = true;
     }
@@ -1459,6 +1480,9 @@ export class OpenWorldEngine {
             : targetCityId === 'garage'
               ? 'cpm_garage'
               : null;
+      if (preloadZoneId && !this.customDistricts) {
+        this.ensureCustomDistricts(null);
+      }
       if (preloadZoneId === 'metropolis' && this.customDistricts) {
         this.customDistricts.setZoneAllowed('metropolis', true);
         this.customDistricts.setZoneVisible('metropolis', true);
@@ -1645,8 +1669,9 @@ export class OpenWorldEngine {
         window.clearTimeout(this.bgResumeTimerId);
         this.bgResumeTimerId = null;
       }
-      // Stream custom Metropolis district whenever driving in the connected 6-city open world
-      const needsDistrictStreaming = Boolean(this.activeCityId && this.activeCityId !== 'garage');
+      // Stream custom Metropolis district whenever driving in the connected 6-city open world (skipped on low-VRAM Smart TVs)
+      const needsDistrictStreaming =
+        !this.isSmartTv && Boolean(this.activeCityId && this.activeCityId !== 'garage');
       if (needsDistrictStreaming && !this.disposed) {
         const delayMs = this.isMobile || this.isIOS ? 1800 : 800;
         this.bgResumeTimerId = window.setTimeout(() => {
@@ -5086,9 +5111,77 @@ export class OpenWorldEngine {
     }
   }
 
+  private ensureCustomDistricts(
+    onByteProgress?: ((loadedBytes: number, totalBytes: number) => void) | null,
+  ): CustomDistrictsHandle {
+    if (this.customDistricts) return this.customDistricts;
+    this.customDistricts = streamCustomDistricts({
+      initialFocusX: this.controls.target.x,
+      initialFocusZ: this.controls.target.z,
+      maxAnisotropy: this.maxAnisotropy,
+      isSoftwareGl: this.isSoftwareGl,
+      textures: this.textures,
+      onDistrictReady: (id) => {
+        if (!id || id === 'cpm_garage') {
+          if (this.garageLocked && this.carUpgradePhase === 'opening_door') {
+            this.customDistricts?.setMiddleGarageDoorClosed(false, false);
+          } else if (this.garageLocked && this.carUpgradePhase === 'idle') {
+            this.customDistricts?.setMiddleGarageDoorClosed(true, true);
+            if (this.garageArrivalStage === 'parked') {
+              this.applyGarageViewForCurrentAspect(this.garageViewIdx, true);
+            }
+          }
+          this.showroomRefreshPose?.();
+          if (this.garageLocked && this.garageArrivalStage === 'parked') {
+            this.renderImmediateFrame();
+          }
+        }
+      },
+      onProgress: (loadedCount) => {
+        if (this.disposed) return;
+        this.districtsLoaded = loadedCount;
+        this.emitStats(true);
+      },
+      onByteProgress: (loadedBytes, totalBytes) => {
+        if (this.disposed) return;
+        onByteProgress?.(loadedBytes, totalBytes);
+      },
+      onConnectionStateChange: () => {},
+      onDistrictError: () => {},
+    });
+    this.scene.add(this.customDistricts.root);
+    return this.customDistricts;
+  }
+
   private async initAsyncAssets(): Promise<void> {
     let progressTimer: number | null = null;
     try {
+      if (this.listeners.skipInitialShowroom) {
+        const actors = await createOpenWorldActors({
+          worldState: null,
+          maxAnisotropy: this.maxAnisotropy,
+          isIOS: this.isIOS,
+          isMobile: this.isMobile,
+          isSoftwareGl: this.isSoftwareGl,
+          isSmartTv: this.isSmartTv,
+          domElement: this.renderer.domElement,
+          deferInitialMount: true,
+        });
+        if (this.disposed) {
+          actors.dispose();
+          return;
+        }
+        this.openWorldActors = actors;
+        actors.root.visible = true;
+        this.scene.add(actors.root);
+        this.peopleCount = actors.peopleCount;
+        this.connectionPaused = false;
+        this.loadProgress = 100;
+        this.isLoaded = true;
+        this.emitStats(true);
+        return;
+      }
+
       let stateRatio = 0;
       let actorsRatio = 0;
       let districtByteRatio = 0;
@@ -5123,42 +5216,10 @@ export class OpenWorldEngine {
       }, 350);
 
       // 1. Stream lightweight cpm_garage building (no cities loaded during Garage boot!)
-      this.customDistricts = streamCustomDistricts({
-        initialFocusX: this.controls.target.x,
-        initialFocusZ: this.controls.target.z,
-        maxAnisotropy: this.maxAnisotropy,
-        isSoftwareGl: this.isSoftwareGl,
-        textures: this.textures,
-        onDistrictReady: (id) => {
-          if (!id || id === 'cpm_garage') {
-            if (this.garageLocked && this.carUpgradePhase === 'opening_door') {
-              this.customDistricts?.setMiddleGarageDoorClosed(false, false);
-            } else if (this.garageLocked && this.carUpgradePhase === 'idle') {
-              this.customDistricts?.setMiddleGarageDoorClosed(true, true);
-              if (this.garageArrivalStage === 'parked') {
-                this.applyGarageViewForCurrentAspect(this.garageViewIdx, true);
-              }
-            }
-            this.showroomRefreshPose?.();
-            if (this.garageLocked && this.garageArrivalStage === 'parked') {
-              this.renderImmediateFrame();
-            }
-          }
-        },
-        onProgress: (loadedCount) => {
-          if (this.disposed) return;
-          this.districtsLoaded = loadedCount;
-          this.emitStats(true);
-        },
-        onByteProgress: (loadedBytes, totalBytes) => {
-          if (this.disposed) return;
-          districtByteRatio = Math.min(1, loadedBytes / Math.max(totalBytes, 1));
-          updateCombinedProgress();
-        },
-        onConnectionStateChange: () => {},
-        onDistrictError: () => {},
+      const districts = this.ensureCustomDistricts((loadedBytes, totalBytes) => {
+        districtByteRatio = Math.min(1, loadedBytes / Math.max(totalBytes, 1));
+        updateCombinedProgress();
       });
-      this.scene.add(this.customDistricts.root);
 
       // 2. Keep openWorldState deferred (null) until the player picks a city from START -> Single Player
       stateRatio = 1;
@@ -5172,11 +5233,12 @@ export class OpenWorldEngine {
           isIOS: this.isIOS,
           isMobile: this.isMobile,
           isSoftwareGl: this.isSoftwareGl,
+          isSmartTv: this.isSmartTv,
           domElement: this.renderer.domElement,
           deferInitialMount: true,
         }),
         Promise.race([
-          this.customDistricts.waitUntilReady,
+          districts.waitUntilReady,
           new Promise<void>((resolve) => window.setTimeout(resolve, 18000)),
         ]),
         this.garageLocked && selected?.modelUrl
@@ -6457,6 +6519,16 @@ export class OpenWorldEngine {
     this.scene.environment = null;
 
     this.renderer.dispose();
+    try {
+      const gl = this.renderer.getContext();
+      if (gl && !gl.isContextLost()) {
+        this.renderer.forceContextLoss();
+      }
+    } catch {
+      // Ignore context loss teardown errors on TV browsers
+    }
+    dom.width = 0;
+    dom.height = 0;
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);
     }

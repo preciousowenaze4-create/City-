@@ -296,12 +296,14 @@ export async function createOpenWorldActors(options: {
   isIOS: boolean;
   isMobile: boolean;
   isSoftwareGl: boolean;
+  isSmartTv?: boolean;
   domElement: HTMLElement;
   deferInitialMount?: boolean;
 }): Promise<OpenWorldActorsHandle> {
   const { domElement } = options;
   let worldState: OpenWorldStateHandle | null = options.worldState;
-  const isLowMemDevice = options.isMobile || options.isIOS;
+  const isSmartTv = Boolean(options.isSmartTv);
+  const isLowMemDevice = options.isMobile || options.isIOS || isSmartTv;
 
   const groundAtSafe = (x: number, z: number, hintY?: number): number => {
     if (worldState) return worldState.groundAt(x, z, hintY);
@@ -497,7 +499,8 @@ export async function createOpenWorldActors(options: {
 
   // Procedural multi-lobe billowing tire smoke CanvasTexture (dense ground-hugging CPM drift smoke)
   const createSmokePuffTexture = (): THREE.CanvasTexture => {
-    const size = 192;
+    const size = isSmartTv ? 64 : 192;
+    const scale = size / 192;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -505,13 +508,13 @@ export async function createOpenWorldActors(options: {
     if (ctx) {
       ctx.clearRect(0, 0, size, size);
       const lobes = [
-        { x: 96, y: 96, r: 86, a: 0.48 },
-        { x: 72, y: 84, r: 62, a: 0.38 },
-        { x: 118, y: 86, r: 60, a: 0.36 },
-        { x: 88, y: 118, r: 58, a: 0.34 },
-        { x: 108, y: 66, r: 52, a: 0.30 },
-        { x: 64, y: 112, r: 46, a: 0.26 },
-        { x: 126, y: 112, r: 44, a: 0.24 },
+        { x: 96 * scale, y: 96 * scale, r: 86 * scale, a: 0.48 },
+        { x: 72 * scale, y: 84 * scale, r: 62 * scale, a: 0.38 },
+        { x: 118 * scale, y: 86 * scale, r: 60 * scale, a: 0.36 },
+        { x: 88 * scale, y: 118 * scale, r: 58 * scale, a: 0.34 },
+        { x: 108 * scale, y: 66 * scale, r: 52 * scale, a: 0.30 },
+        { x: 64 * scale, y: 112 * scale, r: 46 * scale, a: 0.26 },
+        { x: 126 * scale, y: 112 * scale, r: 44 * scale, a: 0.24 },
       ];
       for (const l of lobes) {
         const g = ctx.createRadialGradient(l.x, l.y, l.r * 0.06, l.x, l.y, l.r);
@@ -527,6 +530,10 @@ export async function createOpenWorldActors(options: {
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    if (isSmartTv) {
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+    }
     tex.needsUpdate = true;
     return tex;
   };
@@ -534,8 +541,9 @@ export async function createOpenWorldActors(options: {
 
   // Soft-feathered dual-tread rubber tire skidmark CanvasTexture (zero blocky black rectangles)
   const createTireSkidTexture = (): THREE.CanvasTexture => {
-    const w = 64;
-    const h = 128;
+    const w = isSmartTv ? 32 : 64;
+    const h = isSmartTv ? 64 : 128;
+    const sx = w / 64;
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -549,11 +557,11 @@ export async function createOpenWorldActors(options: {
       gradV.addColorStop(0.78, 'rgba(255, 255, 255, 0.78)');
       gradV.addColorStop(1, 'rgba(255, 255, 255, 0)');
       ctx.fillStyle = gradV;
-      ctx.fillRect(8, 0, 48, h);
+      ctx.fillRect(8 * sx, 0, 48 * sx, h);
 
       // Subtle tire tread rib channels
-      ctx.clearRect(20, 0, 4, h);
-      ctx.clearRect(40, 0, 4, h);
+      ctx.clearRect(20 * sx, 0, 4 * sx, h);
+      ctx.clearRect(40 * sx, 0, 4 * sx, h);
       // Soft side feathering
       ctx.globalCompositeOperation = 'destination-in';
       const gradH = ctx.createLinearGradient(0, 0, w, 0);
@@ -566,13 +574,17 @@ export async function createOpenWorldActors(options: {
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    if (isSmartTv) {
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+    }
     tex.needsUpdate = true;
     return tex;
   };
   const tireSkidTex = createTireSkidTexture();
 
   // Pooled soft billboard sprite system for tire drift smoke, gravel/grass kick-up, damage smoke & explosion
-  const MAX_PARTICLES = isLowMemDevice ? 80 : 240;
+  const MAX_PARTICLES = isSmartTv ? 20 : isLowMemDevice ? 80 : 240;
   interface FxParticle {
     sprite: THREE.Sprite;
     mat: THREE.SpriteMaterial;
@@ -621,7 +633,7 @@ export async function createOpenWorldActors(options: {
   }
 
   // Pooled 3D surface-tinted tire track / skidmark ring buffer (road, sidewalk, grass, gravel)
-  const MAX_SKIDMARKS = isLowMemDevice ? 100 : 280;
+  const MAX_SKIDMARKS = isSmartTv ? 24 : isLowMemDevice ? 100 : 280;
   const skidGeo = new THREE.PlaneGeometry(0.32, 1.05);
   skidGeo.rotateX(-Math.PI * 0.5);
   type TrackSurface = 'road' | 'sidewalk' | 'grass' | 'gravel';

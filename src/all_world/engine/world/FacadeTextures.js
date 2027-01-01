@@ -192,7 +192,17 @@ export const GROUND_SETS = { asphalt: 'asphalt_02', asphalt2: 'clean_asphalt', s
  * @param {{ size?: number, onProgress?: Function }} [o]
  * @returns {Promise<{albedo:import('three').DataArrayTexture, normal:import('three').DataArrayTexture, sizes:number[], tintable:number[], loaded:number, ground:object}>}
  */
-export async function loadPbrTextures(renderer, { size = 1024, onProgress } = {}) {
+export async function loadPbrTextures(renderer, { size = 1024, skipPbr = false, onProgress } = {}) {
+  if (skipPbr || size === 0) {
+    const procSets = PBR_SETS.map((s) => ({ ...s, id: null }));
+    const arr = await makeTextureArray(renderer, procSets, {
+      size: 32,
+      manifest: null,
+      ktx2: false,
+      onProgress,
+    });
+    return { ...arr, ground: {} };
+  }
   const base = textureBase();
   const manifest = await sharedTextureManifest(base);
   // ground sets: plain THREE textures (KTX2 CompressedTextures when compressed, else browser-decoded JPGs), null where

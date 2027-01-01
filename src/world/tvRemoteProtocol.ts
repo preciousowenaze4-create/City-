@@ -158,7 +158,7 @@ export type TvTransportStatus =
   | 'error';
 
 export const SMART_TV_UA_PATTERN =
-  /SmartTV|SMART-TV|Linux\/SmartTV|Tizen|TizenBrowser|Web0S|WEBOS|webOSTV|NetCast|LGE|LG[\s/-]?Browser|HbbTV|VIDAA|BRAVIA|GoogleTV|Android TV|\bAFT[A-Z0-9]+\b|FireTV|\bSilk\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|tvOS|Xbox|PlayStation|Maple|Espial|Cobalt|Bada|Dolfin|WhaleTV|Fuchsia|\bDTV\b|SetTop|\bSTB\b|X11;\s*Linux\s*(?:armv7l|armv8l|aarch64|mips)/i;
+  /SmartTV|SMART-TV|Linux\/SmartTV|Tizen|TizenBrowser|Web0S|WEBOS|webOSTV|NetCast|LGE|LG[\s/-]?Browser|HbbTV|VIDAA|BRAVIA|GoogleTV|Google[\s_-]?TV|Android[\s_-]?TV|\bAFT[A-Z0-9]+\b|FireTV|\bSilk\b|CrKey|Roku|Viera|Hisense|Philips|PhilipsTV|Toshiba|MiTV|MIBOX|SHIELD|TCL|Skyworth|Leanback|Large Screen|NetTV|CE-HTML|Opera TV|Vewd|InettvBrowser|NetRange|AppleTV|tvOS|Xbox|PlayStation|Maple|Espial|Cobalt|Bada|Dolfin|WhaleTV|WhaleOS|TitanOS|TV[\s_-]?Bro|BrowseHere|Odin|Puffin[\s_-]?TV|Jio(?:Pages|STB)|Zeasn|Seraphic|Sraf|KreaTV|Foxxum|OpenBrowser|NetGem|Fuchsia|\bDTV\b|SetTop|\bSTB\b|X11;\s*Linux\s*(?:armv7l|armv8l|aarch64|mips)/i;
 
 export function isSmartTvUserAgent(ua: string): boolean {
   if (!ua) return false;
@@ -233,11 +233,11 @@ export function isSmartTvEnvironment(
   if (search) {
     try {
       const params = new URLSearchParams(search);
-      if (params.get('tv') === '1' || params.get('tvlow') === '1') {
-        return true;
-      }
       if (params.get('notv') === '1') {
         return false;
+      }
+      if (params.get('tv') === '1' || params.get('tvlow') === '1') {
+        return true;
       }
     } catch {
       // Ignore malformed query strings
@@ -246,7 +246,7 @@ export function isSmartTvEnvironment(
   if (getRememberedTvDevice()) return true;
   if (isSmartTvUserAgent(ua)) return true;
   if (hasSmartTvBrowserGlobal()) return true;
-  // Remote-only / no-pointer non-desktop TV browsers (e.g. generic Linux TV Chromium / LG webOS spoofing desktop UA)
+  // Remote-only / no-touch / air-mouse TV browsers (e.g. TV Bro, BrowseHere, Linux TV Chromium, LG webOS spoofing desktop UA)
   if (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
@@ -255,11 +255,17 @@ export function isSmartTvEnvironment(
   ) {
     const hasNoPointer = window.matchMedia('(pointer: none)').matches;
     const hasNoHover = window.matchMedia('(hover: none)').matches;
+    const hasNoAnyHover = window.matchMedia('(any-hover: none)').matches;
     const noTouch = typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) === 0;
+    const isAndroidWithoutMobile = /Android/i.test(ua) && !/Mobile/i.test(ua);
     const isLandscapeTvViewport =
       (window.screen?.width || window.innerWidth || 0) >= 960 &&
       (window.screen?.height || window.innerHeight || 0) >= 540;
-    if ((hasNoPointer || (hasNoHover && noTouch)) && isLandscapeTvViewport) {
+    if (
+      isLandscapeTvViewport &&
+      noTouch &&
+      (hasNoPointer || hasNoHover || hasNoAnyHover || isAndroidWithoutMobile)
+    ) {
       return true;
     }
   }
@@ -316,18 +322,26 @@ export function parseTvUrlIntent(
   pairCodeFromUrl: string | null;
 } {
   const params = new URLSearchParams(search || '');
+  const noTvFlag = params.get('notv');
   const tvFlag = params.get('tv');
   const tvLowFlag = params.get('tvlow');
   const pairRaw = params.get('tvpair') ?? params.get('pair') ?? '';
   const normalizedPair = normalizeTvPairingCode(pairRaw);
+  const validPair = isValidTvPairingCode(normalizedPair) ? normalizedPair : null;
+  if (noTvFlag === '1') {
+    return {
+      isTvDevice: false,
+      startInTvHost: false,
+      pairCodeFromUrl: validPair,
+    };
+  }
   const detectedTv = isTvGlobal || isSmartTvUserAgent(userAgent);
   const isTvDevice = detectedTv || tvFlag === '1' || tvLowFlag === '1';
-  const startInTvHost =
-    (tvFlag === '1' || detectedTv) && tvLowFlag !== '1' && normalizedPair.length === 0;
+  const startInTvHost = isTvDevice && normalizedPair.length === 0;
   return {
     isTvDevice,
     startInTvHost,
-    pairCodeFromUrl: isValidTvPairingCode(normalizedPair) ? normalizedPair : null,
+    pairCodeFromUrl: validPair,
   };
 }
 

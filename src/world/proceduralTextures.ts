@@ -43,13 +43,18 @@ function finalizeTexture(
   repeatX = 1,
   repeatY = 1,
   isColor = true,
+  lowMem = false,
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = Math.min(4, anisotropy);
+  tex.anisotropy = lowMem ? 1 : Math.min(4, anisotropy);
+  if (lowMem) {
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+  }
   tex.needsUpdate = true;
   return tex;
 }
@@ -69,9 +74,7 @@ function makeSolidTexture(
     ctx.fillStyle = hex;
     ctx.fillRect(0, 0, 4, 4);
   }
-  const tex = finalizeTexture(canvas, anisotropy, repeatX, repeatY, isColor);
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
+  const tex = finalizeTexture(canvas, anisotropy, repeatX, repeatY, isColor, true);
   return tex;
 }
 
@@ -82,6 +85,7 @@ function makeAsphaltTexture(
   repeatX: number,
   repeatY: number,
   withLines: boolean,
+  lowMem = false,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -106,7 +110,7 @@ function makeAsphaltTexture(
       ctx.fillRect(0, mid + 1, size, 2);
     }
   }
-  return finalizeTexture(canvas, anisotropy, repeatX, repeatY, true);
+  return finalizeTexture(canvas, anisotropy, repeatX, repeatY, true, lowMem);
 }
 
 /**
@@ -114,66 +118,72 @@ function makeAsphaltTexture(
  * by the base terrain, fallback skyline/garage LOD kit, and legacy track helpers,
  * sharing tiny 4x4 textures for unused slots and skipping eager 1K JPG fetches.
  */
-export function createWorldTextures(anisotropy: number): WorldTextureSet {
+export function createWorldTextures(anisotropy: number, lowMem = false): WorldTextureSet {
   const all = new Set<THREE.Texture>();
   const track = <T extends THREE.Texture>(tex: T): T => {
     all.add(tex);
     return tex;
   };
+  const dim = lowMem ? 64 : 128;
 
-  // Base green ground turf (128x128 lightweight fallback)
+  // Base green ground turf
   const grCanvas = document.createElement('canvas');
-  grCanvas.width = 128;
-  grCanvas.height = 128;
+  grCanvas.width = dim;
+  grCanvas.height = dim;
   const grCtx = grCanvas.getContext('2d');
   if (grCtx) {
     grCtx.fillStyle = '#4c6b3b';
-    grCtx.fillRect(0, 0, 128, 128);
+    grCtx.fillRect(0, 0, dim, dim);
     const tones = ['#517240', '#486638', '#4f6e3e'];
-    for (let i = 0; i < 600; i++) {
+    const specks = lowMem ? 180 : 600;
+    for (let i = 0; i < specks; i++) {
       grCtx.fillStyle = tones[i % tones.length];
-      grCtx.fillRect((i * 7919) % 128, (i * 104729) % 128, 2, 2);
+      grCtx.fillRect((i * 7919) % dim, (i * 104729) % dim, 2, 2);
     }
   }
-  const grassTerrain = track(finalizeTexture(grCanvas, anisotropy, 1100, 1100, true));
+  const grassTerrain = track(finalizeTexture(grCanvas, anisotropy, 1100, 1100, true, lowMem));
 
-  const streetAsphalt = track(makeAsphaltTexture(128, '#41454b', anisotropy, 18, 1, true));
-  const urbanTarFloor = track(makeAsphaltTexture(128, '#3a3e44', anisotropy, 1100, 1100, false));
+  const streetAsphalt = track(makeAsphaltTexture(dim, '#41454b', anisotropy, 18, 1, true, lowMem));
+  const urbanTarFloor = track(makeAsphaltTexture(dim, '#3a3e44', anisotropy, 1100, 1100, false, lowMem));
 
   // Neutral flat normal & roughness stubs (zero network fetch)
   const asphaltNormalMap = track(makeSolidTexture('#8080ff', anisotropy, 1, 1, false));
   const asphaltRoughMap = track(makeSolidTexture('#d4d4d4', anisotropy, 1, 1, false));
 
-  // Lightweight fallback LOD facade & emissive (128x128)
+  // Lightweight fallback LOD facade & emissive
   const twCanvas = document.createElement('canvas');
-  twCanvas.width = 128;
-  twCanvas.height = 128;
+  twCanvas.width = dim;
+  twCanvas.height = dim;
   const twCtx = twCanvas.getContext('2d');
   const emCanvas = document.createElement('canvas');
-  emCanvas.width = 128;
-  emCanvas.height = 128;
+  emCanvas.width = dim;
+  emCanvas.height = dim;
   const emCtx = emCanvas.getContext('2d');
   if (twCtx && emCtx) {
     twCtx.fillStyle = '#182230';
-    twCtx.fillRect(0, 0, 128, 128);
+    twCtx.fillRect(0, 0, dim, dim);
     emCtx.fillStyle = '#000000';
-    emCtx.fillRect(0, 0, 128, 128);
+    emCtx.fillRect(0, 0, dim, dim);
+    const cellW = dim / 4;
+    const cellH = dim / 8;
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 4; c++) {
-        const px = c * 32 + 4;
-        const py = r * 16 + 3;
+        const px = c * cellW + (lowMem ? 2 : 4);
+        const py = r * cellH + (lowMem ? 1.5 : 3);
+        const pw = Math.max(4, cellW - (lowMem ? 4 : 8));
+        const ph = Math.max(3, cellH - (lowMem ? 3 : 6));
         twCtx.fillStyle = '#2d455e';
-        twCtx.fillRect(px, py, 24, 10);
+        twCtx.fillRect(px, py, pw, ph);
         const seed = Math.abs(Math.sin(r * 19.3 + c * 47.1) * 43758.5) % 1;
         if (seed > 0.35) {
           emCtx.fillStyle = seed > 0.72 ? '#fde68a' : '#bae6fd';
-          emCtx.fillRect(px, py, 24, 10);
+          emCtx.fillRect(px, py, pw, ph);
         }
       }
     }
   }
-  const towerFacadeMap = track(finalizeTexture(twCanvas, anisotropy, 1, 2, true));
-  const towerWindowEmissive = track(finalizeTexture(emCanvas, anisotropy, 1, 2, true));
+  const towerFacadeMap = track(finalizeTexture(twCanvas, anisotropy, 1, 2, true, lowMem));
+  const towerWindowEmissive = track(finalizeTexture(emCanvas, anisotropy, 1, 2, true, lowMem));
 
   // Tiny 4x4 tint stubs for fallback LOD materials & unused legacy slots
   const stuccoWall = track(makeSolidTexture('#f2ede4', anisotropy, 2, 2, true));

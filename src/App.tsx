@@ -222,6 +222,18 @@ function GameApp() {
   }, [deviceRole]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('notv') === '1') {
+      setRememberedTvDevice(false);
+      return;
+    }
+    if (tvIntent.startInTvHost) {
+      setRememberedTvDevice(true);
+    }
+  }, [tvIntent.startInTvHost]);
+
+  useEffect(() => {
     // Only non-TV standalone devices auto-boot the 3D engine immediately.
     // Smart TV hosts keep WebGL completely off (0 MB VRAM) during pairing & console menus.
     // Paired phone controllers also shut down their own 3D engine and mute local sound
@@ -280,11 +292,14 @@ function GameApp() {
     if (!container) return;
 
     try {
+      const pendingBoot = pendingTvBootActionRef.current;
       const engine = new OpenWorldEngine(container, {
         onStatsChange: setStats,
         onContextLost: setContextLost,
         onError: setErrorMessage,
         forceSmartTv: deviceRole === 'tv_host',
+        skipInitialShowroom:
+          deviceRole === 'tv_host' && (!pendingBoot || pendingBoot.kind !== 'view3d'),
       });
       const autostartParam =
         typeof window !== 'undefined' &&
@@ -295,7 +310,6 @@ function GameApp() {
       }
       engineRef.current = engine;
 
-      const pendingBoot = pendingTvBootActionRef.current;
       if (deviceRole === 'tv_host' && pendingBoot && pendingBoot.kind !== 'view3d') {
         pendingTvBootActionRef.current = null;
         engine.unlockAudioOnGesture();
@@ -2065,7 +2079,7 @@ function GameApp() {
               {errorMessage}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              {deviceRole === 'tv_host' && tvRemoteState.peerConnected && (
+              {deviceRole === 'tv_host' && (
                 <button
                   type="button"
                   data-testid="error-back-tv-garage"
@@ -2092,8 +2106,13 @@ function GameApp() {
                 onClick={() => {
                   if (typeof window !== 'undefined') {
                     const url = new URL(window.location.href);
-                    url.searchParams.set('tvlow', '1');
-                    url.searchParams.delete('tv');
+                    if (deviceRole === 'tv_host' || tvIntent.isTvDevice) {
+                      setRememberedTvDevice(true);
+                      url.searchParams.set('tv', '1');
+                      url.searchParams.set('tvlow', '1');
+                    } else {
+                      url.searchParams.set('lowmem', '1');
+                    }
                     window.location.replace(url.toString());
                   }
                 }}

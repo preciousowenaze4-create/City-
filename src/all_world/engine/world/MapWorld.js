@@ -133,6 +133,7 @@ export class MapWorld {
    * @param {number} [o.waterLevel=-0.6]  flat water plane height (m); land never dips below 0
    * @param {number} [o.texSize=512]  procedural canvas texture resolution
    * @param {number} [o.pbrSize=1024]  PBR texture-set resolution
+   * @param {boolean} [o.skipPbr=false]  skip PBR texture sets and use minimal procedural fallback
    * @param {object} [o.spawn]  MapData.findSpawn options ({ road, at })
    * @param {boolean} [o.filler=true]  low-detail context ring (filler buildings + outer lots) around the district
    * @param {Array<{x,z,r}>} [o.clearZones]  extra bake-frame circles kept free of filler lots
@@ -219,7 +220,7 @@ export class MapWorld {
     // terrain loads in parallel with the map (never throws; flat if missing)
     const terrainP = !o.forceProcedural && o.terrain !== false ? new Terrain().load(this.urls.terrain) : Promise.resolve(new Terrain());
     // CC0 PBR texture sets (public/textures, tools/fetch-textures.mjs) load in parallel; never throws (procedural fallback)
-    const pbrP = loadPbrTextures(this.renderer, { size: o.pbrSize || 1024 }).catch((e) => { console.warn('[MapWorld] PBR textures failed', e); return null; });
+    const pbrP = loadPbrTextures(this.renderer, { size: o.pbrSize ?? 1024, skipPbr: !!o.skipPbr }).catch((e) => { console.warn('[MapWorld] PBR textures failed', e); return null; });
     let data = null;
     if (!o.forceProcedural) {
       try {
@@ -293,7 +294,7 @@ export class MapWorld {
       asphalt, paving, ground,
       grass, water, facade,
     };
-    this.tex.pbr = (await pbrP) || await loadPbrTextures(R, { size: o.pbrSize || 256 }).catch(() => null);
+    this.tex.pbr = (await pbrP) || await loadPbrTextures(R, { size: o.pbrSize ?? 256, skipPbr: !!o.skipPbr }).catch(() => null);
     if (this.tex.pbr) console.info(`[MapWorld] PBR texture sets: ${this.tex.pbr.loaded}/${this.tex.pbr.wanted} loaded (rest procedural)`);
     this._makeMaterials();
     await tick();

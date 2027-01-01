@@ -649,7 +649,7 @@ export async function loadMapWorldRegion(
     props: {
       parkedCars: false,
       castShadow: ctx.desk && !ctx.isSmartTv,
-      signAtlasSize: ctx.isSmartTv ? 256 : ctx.desk ? 2048 : ctx.isIOS ? 512 : 1024,
+      signAtlasSize: ctx.isSmartTv ? 128 : ctx.desk ? 2048 : ctx.isIOS ? 512 : 1024,
       streets: {
         boulevard: () => true,
         lampStyle: (name: string) => (/^Ocean Drive$/.test(name) ? 'acorn' : null),
@@ -677,24 +677,25 @@ export async function loadMapWorldRegion(
     },
     traffic: false,
     streaming: {
-      radius: ctx.isSmartTv ? 120 : ctx.desk ? 480 : ctx.isIOS ? 180 : 220,
-      spawnRadius: ctx.isSmartTv ? 56 : ctx.desk ? 180 : 85,
+      radius: ctx.isSmartTv ? 85 : ctx.desk ? 480 : ctx.isIOS ? 180 : 220,
+      spawnRadius: ctx.isSmartTv ? 40 : ctx.desk ? 180 : 85,
       fillerRadius: 0,
-      keep: ctx.isSmartTv ? 14 : ctx.desk ? 180 : ctx.isIOS ? 40 : 60,
-      maxReach: ctx.isSmartTv ? 68 : ctx.desk ? 240 : ctx.isIOS ? 95 : 115,
-      openRadius: ctx.isSmartTv ? 68 : ctx.desk ? 200 : ctx.isIOS ? 90 : 110,
-      altitudeScale: ctx.isSmartTv ? 1.5 : 3,
-      detailMargin: ctx.isSmartTv ? 6 : ctx.desk ? 34 : 12,
-      detailKeep: ctx.isSmartTv ? 4 : ctx.desk ? 20 : 6,
-      budgetMs: ctx.isSmartTv ? 0.65 : ctx.desk ? 1.85 : 0.85,
+      keep: ctx.isSmartTv ? 8 : ctx.desk ? 180 : ctx.isIOS ? 40 : 60,
+      maxReach: ctx.isSmartTv ? 48 : ctx.desk ? 240 : ctx.isIOS ? 95 : 115,
+      openRadius: ctx.isSmartTv ? 48 : ctx.desk ? 200 : ctx.isIOS ? 90 : 110,
+      altitudeScale: ctx.isSmartTv ? 1.2 : 3,
+      detailMargin: ctx.isSmartTv ? 0 : ctx.desk ? 34 : 12,
+      detailKeep: ctx.isSmartTv ? 0 : ctx.desk ? 20 : 6,
+      budgetMs: ctx.isSmartTv ? 0.55 : ctx.desk ? 1.85 : 0.85,
       maxConcurrent: ctx.desk ? 2 : 1,
-      uploadBytesPerFrame: ctx.isSmartTv ? 220_000 : ctx.desk ? 2.0e6 : 0.55e6,
+      uploadBytesPerFrame: ctx.isSmartTv ? 120_000 : ctx.desk ? 2.0e6 : 0.55e6,
       prewarmAt: ctx.warmOrigin ? { x: ctx.warmOrigin.x, z: ctx.warmOrigin.z } : undefined,
     },
     lights: { clustered: false },
     physics: false,
-    texSize: ctx.isSmartTv ? 128 : ctx.isSoftwareGl ? 128 : 512,
-    pbrSize: ctx.isSmartTv ? 64 : ctx.isSoftwareGl ? 96 : !ctx.desk ? 256 : 256,
+    texSize: ctx.isSmartTv ? 64 : ctx.isSoftwareGl ? 128 : 512,
+    pbrSize: ctx.isSmartTv ? 0 : ctx.isSoftwareGl ? 96 : !ctx.desk ? 256 : 256,
+    skipPbr: ctx.isSmartTv,
   });
 
   await world.load((f: number) =>
@@ -706,8 +707,8 @@ export async function loadMapWorldRegion(
 
   const memoryTrimmer = !ctx.desk
     ? world.trimMemory(ctx.renderer, {
-        interval: ctx.isSmartTv ? 1.5 : 3,
-        minBytes: ctx.isSmartTv ? 196_000 : 512_000,
+        interval: ctx.isSmartTv ? 1.0 : 3,
+        minBytes: ctx.isSmartTv ? 96_000 : 512_000,
       })
     : null;
 
