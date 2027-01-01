@@ -4619,237 +4619,6 @@ export function createExhaustFlameRig(
   const rawModelScale = Math.abs(model.scale.x) || 1;
   const normScale = rawModelScale > 10 ? rawModelScale / 100 : Math.max(0.5, rawModelScale);
 
-  // Shared real-time ground-hit blast glow + high-intensity fire light + bouncing sparks
-  const createGroundBlastFx = (tips: ExhaustPipeTip[]) => {
-    const computeAvg = () => ({
-      x: tips.length > 0 ? tips.reduce((a, t) => a + t.x, 0) / tips.length : 0,
-      y: tips.length > 0 ? tips.reduce((a, t) => a + t.y, 0) / tips.length : 0.35 * normScale,
-      z: tips.length > 0 ? tips.reduce((a, t) => a + t.zRim, 0) / tips.length : 2.1 * normScale,
-    });
-    const avg0 = computeAvg();
-    let extZ = 0;
-
-    // Bright dynamic point light behind/below the exhaust tips lighting asphalt, diffuser & walls
-    const blastLight = new THREE.PointLight(0xff7218, 0, 14.0, 1.55);
-    blastLight.visible = false;
-    blastLight.position.set(avg0.x, Math.max(0.28 * normScale, avg0.y), avg0.z + 0.38 * normScale);
-    if (tips.length > 0) chassisGroup.add(blastLight);
-
-    // Radial road-surface fire blast glow texture
-    let glowTex: THREE.CanvasTexture | null = null;
-    let sparkTex: THREE.CanvasTexture | null = null;
-    if (typeof document !== 'undefined') {
-      const gc = document.createElement('canvas');
-      gc.width = 128;
-      gc.height = 128;
-      const gctx = gc.getContext('2d');
-      if (gctx) {
-        const gr = gctx.createRadialGradient(64, 64, 2, 64, 64, 64);
-        gr.addColorStop(0.0, 'rgba(255, 240, 195, 0.95)');
-        gr.addColorStop(0.22, 'rgba(255, 165, 58, 0.78)');
-        gr.addColorStop(0.55, 'rgba(255, 72, 12, 0.36)');
-        gr.addColorStop(1.0, 'rgba(255, 20, 0, 0.0)');
-        gctx.fillStyle = gr;
-        gctx.fillRect(0, 0, 128, 128);
-        glowTex = new THREE.CanvasTexture(gc);
-      }
-      const sc = document.createElement('canvas');
-      sc.width = 32;
-      sc.height = 32;
-      const sctx = sc.getContext('2d');
-      if (sctx) {
-        const sr = sctx.createRadialGradient(16, 16, 1, 16, 16, 16);
-        sr.addColorStop(0.0, 'rgba(255, 250, 220, 1.0)');
-        sr.addColorStop(0.45, 'rgba(255, 145, 36, 0.85)');
-        sr.addColorStop(1.0, 'rgba(255, 45, 0, 0.0)');
-        sctx.fillStyle = sr;
-        sctx.fillRect(0, 0, 32, 32);
-        sparkTex = new THREE.CanvasTexture(sc);
-      }
-    }
-
-    const groundGlowGeo = new THREE.PlaneGeometry(1, 1);
-    const groundGlowMat = new THREE.MeshBasicMaterial({
-      map: glowTex ?? undefined,
-      color: 0xff8a2b,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
-    const groundGlowMesh = new THREE.Mesh(groundGlowGeo, groundGlowMat);
-    groundGlowMesh.rotation.x = -Math.PI / 2;
-    groundGlowMesh.visible = false;
-    groundGlowMesh.frustumCulled = false;
-    groundGlowMesh.renderOrder = 12;
-    if (tips.length > 0) chassisGroup.add(groundGlowMesh);
-
-    const SPARK_COUNT = 18;
-    interface SparkState {
-      sprite: THREE.Sprite;
-      mat: THREE.SpriteMaterial;
-      life: number;
-      maxLife: number;
-      vx: number;
-      vy: number;
-      vz: number;
-      size: number;
-    }
-    const sparks: SparkState[] = [];
-    if (sparkTex && tips.length > 0) {
-      for (let i = 0; i < SPARK_COUNT; i++) {
-        const sm = new THREE.SpriteMaterial({
-          map: sparkTex,
-          color: 0xffcf70,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const sp = new THREE.Sprite(sm);
-        sp.visible = false;
-        sp.frustumCulled = false;
-        chassisGroup.add(sp);
-        sparks.push({ sprite: sp, mat: sm, life: 0, maxLife: 0.32, vx: 0, vy: 0, vz: 0, size: 0.04 });
-      }
-    }
-
-    const _cHot = new THREE.Color(0xffd27a);
-    const _cOrange = new THREE.Color(0xff5210);
-    const _cMix = new THREE.Color();
-    let sparkCursor = 0;
-    let blastFlash = 0;
-    let lastBlastPopSeq = -1;
-
-    const emitSparks = (r01: number, strength: number, count: number) => {
-      if (sparks.length === 0 || tips.length === 0) return;
-      for (let k = 0; k < count; k++) {
-        const sk = sparks[sparkCursor % sparks.length];
-        sparkCursor++;
-        const tip = tips[k % tips.length];
-        sk.sprite.position.set(
-          tip.x + (Math.random() - 0.5) * 0.05 * normScale,
-          tip.y + (Math.random() - 0.5) * 0.03 * normScale,
-          tip.zRim + extZ + 0.06 * normScale,
-        );
-        const speed = (2.4 + Math.random() * 4.2 + r01 * 2.8) * Math.max(0.75, strength) * normScale;
-        sk.vx = (Math.random() - 0.5) * 1.4 * normScale;
-        sk.vy = (-0.25 + Math.random() * 0.95) * normScale;
-        sk.vz = speed;
-        sk.maxLife = 0.22 + Math.random() * 0.22;
-        sk.life = sk.maxLife;
-        sk.size = (0.045 + Math.random() * 0.048) * normScale * (0.78 + r01 * 0.45);
-        sk.sprite.scale.set(sk.size, sk.size * 0.55, 1);
-        sk.mat.opacity = 1.0;
-        sk.sprite.visible = true;
-      }
-    };
-
-    const setExtension = (extensionZ: number) => {
-      extZ = extensionZ;
-      const a = computeAvg();
-      blastLight.position.set(a.x, Math.max(0.28 * normScale, a.y), a.z + 0.38 * normScale + extZ);
-    };
-
-    const update = (
-      dt: number,
-      elapsed: number,
-      flame01: number,
-      r01: number,
-      sc: number,
-      allowVfx: boolean,
-      popSeq?: number,
-      flameBurstTrigger = false,
-    ) => {
-      const seqHit =
-        typeof popSeq === 'number' && lastBlastPopSeq >= 0 && popSeq !== lastBlastPopSeq;
-      if (typeof popSeq === 'number') lastBlastPopSeq = popSeq;
-
-      const f = allowVfx && !isElectric ? Math.min(1.4, Math.max(0, flame01)) : 0;
-      if (allowVfx && !isElectric && (seqHit || flameBurstTrigger)) {
-        const hitStrength = Math.max(0.75, Math.min(1.35, 0.72 + r01 * 0.65));
-        blastFlash = Math.max(blastFlash, hitStrength);
-        emitSparks(r01, hitStrength, r01 > 0.55 ? 8 : 5);
-      } else {
-        blastFlash = Math.max(0, blastFlash - dt * 6.8);
-      }
-
-      const activeEnergy = allowVfx && !isElectric ? Math.max(f * (0.75 + r01 * 0.55), blastFlash) : 0;
-      if (activeEnergy > 0.03) {
-        const a = computeAvg();
-        const groundY = -chassisGroup.position.y + 0.042;
-        const flick = 0.84 + 0.22 * Math.sin(elapsed * 64);
-        const coreMix = Math.min(1, Math.max(0, (activeEnergy - 0.35) * 1.1));
-        _cMix.copy(_cOrange).lerp(_cHot, coreMix * 0.58);
-
-        blastLight.position.set(a.x, Math.max(0.24 * normScale, a.y), a.z + (0.34 + r01 * 0.26) * normScale + extZ);
-        blastLight.color.copy(_cMix);
-        blastLight.intensity = Math.min(16.5, activeEnergy * (5.8 + r01 * 6.8) * sc * flick);
-        blastLight.visible = true;
-
-        const discW = (1.65 + r01 * 1.25 + activeEnergy * 0.85) * sc * normScale;
-        const discL = (1.95 + r01 * 1.85 + activeEnergy * 1.15) * sc * normScale;
-        groundGlowMesh.position.set(
-          a.x,
-          groundY,
-          a.z + extZ + (0.55 + r01 * 0.58) * normScale,
-        );
-        groundGlowMesh.scale.set(discW, discL, 1);
-        groundGlowMat.color.copy(_cMix);
-        groundGlowMat.opacity = Math.min(0.88, activeEnergy * (0.52 + r01 * 0.34) * flick);
-        groundGlowMesh.visible = true;
-      } else {
-        blastLight.intensity = 0;
-        blastLight.visible = false;
-        groundGlowMat.opacity = 0;
-        groundGlowMesh.visible = false;
-      }
-
-      const floorY = -chassisGroup.position.y + 0.03;
-      for (let i = 0; i < sparks.length; i++) {
-        const sk = sparks[i];
-        if (sk.life <= 0) continue;
-        sk.life -= dt;
-        if (sk.life <= 0) {
-          sk.sprite.visible = false;
-          continue;
-        }
-        sk.vy -= 9.5 * dt * normScale;
-        sk.sprite.position.x += sk.vx * dt;
-        sk.sprite.position.y += sk.vy * dt;
-        sk.sprite.position.z += sk.vz * dt;
-        if (sk.sprite.position.y < floorY) {
-          sk.sprite.position.y = floorY;
-          sk.vy = Math.abs(sk.vy) * 0.42;
-          sk.vx *= 0.82;
-          sk.vz *= 0.78;
-        }
-        const t = sk.life / sk.maxLife;
-        sk.mat.opacity = Math.min(1, t * 1.35);
-        const sNow = sk.size * (0.45 + t * 0.75);
-        sk.sprite.scale.set(sNow, sNow * 0.55, 1);
-      }
-    };
-
-    const dispose = () => {
-      chassisGroup.remove(blastLight);
-      chassisGroup.remove(groundGlowMesh);
-      groundGlowGeo.dispose();
-      groundGlowMat.dispose();
-      glowTex?.dispose();
-      for (let i = 0; i < sparks.length; i++) {
-        chassisGroup.remove(sparks[i].sprite);
-        sparks[i].mat.dispose();
-      }
-      sparkTex?.dispose();
-    };
-
-    return { setExtension, update, dispose };
-  };
-
   // Use the vehicle's own built-in GLB animated exhaust fire (e.g. Dodge Hellcat 2015 FirePoint_*/Flame_*/Exhaust_Fire_*)
   const fireNodes: THREE.Object3D[] = [];
   const fireGroundGlowNodes: THREE.Object3D[] = [];
@@ -4918,7 +4687,6 @@ export function createExhaustFlameRig(
       });
     };
     const nativeTips: ExhaustPipeTip[] = buildActiveNativeTips();
-    const nativeBlastFx = createGroundBlastFx(nativeTips);
 
     const fireMixer = new THREE.AnimationMixer(model);
     const makeAction = (clip: THREE.AnimationClip | null, loop: boolean) => {
@@ -4956,15 +4724,15 @@ export function createExhaustFlameRig(
       return 'z';
     });
 
-    const setFireNodesVisible = (visible: boolean, glowScale = 0) => {
+    const setFireNodesVisible = (visible: boolean) => {
       for (let i = 0; i < fireNodes.length; i++) {
         fireNodes[i].visible = visible;
       }
+      // Keep ground fire glow strictly disabled so no heavy orange color spills onto the road
       for (let i = 0; i < fireGroundGlowNodes.length; i++) {
         const g = fireGroundGlowNodes[i];
-        g.visible = visible && glowScale > 0.01;
-        const gs = g.visible ? Math.max(0.25, glowScale) : 0.0001;
-        g.scale.setScalar(gs);
+        g.visible = false;
+        g.scale.setScalar(0.0001);
       }
     };
 
@@ -4986,7 +4754,7 @@ export function createExhaustFlameRig(
       activeFireMode = mode;
     };
 
-    setFireNodesVisible(false, 0);
+    setFireNodesVisible(false);
     if (actOff) {
       switchFireAction('off', actOff, true);
       fireMixer.update(0.05);
@@ -4996,10 +4764,9 @@ export function createExhaustFlameRig(
       chassisMinZ,
       chassisRearZ,
       exhaustTips: nativeTips,
-      setTipExtension: (extensionZ: number) => {
+      setTipExtension: () => {
         const refreshed = buildActiveNativeTips();
         nativeTips.splice(0, nativeTips.length, ...refreshed);
-        nativeBlastFx.setExtension(extensionZ);
       },
       setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, popSeq, rpm01 = 0.55) => {
         const dt = lastElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, elapsed - lastElapsed));
@@ -5015,15 +4782,13 @@ export function createExhaustFlameRig(
         prevFlame = f;
         oneShotTimer = Math.max(0, oneShotTimer - dt);
 
-        nativeBlastFx.update(dt, elapsed, f, r01, flameScale, allowVfx, popSeq, flameJumped);
-
         if (f <= 0.04 && !seqTriggered) {
           if (activeFireMode !== 'off' && oneShotTimer <= 0) {
             switchFireAction('off', actOff, true);
             fireMixer.update(0.05);
-            setFireNodesVisible(false, 0);
+            setFireNodesVisible(false);
           } else if (activeFireMode === 'off') {
-            setFireNodesVisible(false, 0);
+            setFireNodesVisible(false);
           } else {
             fireMixer.update(dt);
           }
@@ -5031,10 +4796,9 @@ export function createExhaustFlameRig(
         }
 
         const effectiveF = Math.max(f, seqTriggered ? (0.55 + r01 * 0.52) : 0);
-        const rpmLenMul = (0.38 + r01 * 1.65) * Math.min(1.32, Math.max(0.80, flameScale));
-        const rpmWidthMul = 0.62 + r01 * 0.46;
-        const glowStrength = Math.min(1.85, effectiveF * (0.65 + r01 * 0.85) * Math.min(1.35, Math.max(0.8, flameScale)));
-        setFireNodesVisible(true, glowStrength);
+        const rpmLenMul = (0.38 + r01 * 1.45) * Math.min(1.25, Math.max(0.80, flameScale));
+        const rpmWidthMul = 0.62 + r01 * 0.40;
+        setFireNodesVisible(true);
 
         if ((seqTriggered || flameJumped) && actBurst && actPop) {
           // Small crisp pop at low RPM, long roaring burst flame at high RPM
@@ -5063,8 +4827,8 @@ export function createExhaustFlameRig(
         fireMixer.update(dt);
         // Scale flame length straight out of the pipe dynamically by live RPM + burst intensity
         const flickerLen = 0.90 + 0.14 * Math.sin(elapsed * 58.0);
-        const lenScale = Math.max(0.28, rpmLenMul * (0.65 + effectiveF * 0.52) * flickerLen);
-        const widthScale = Math.max(0.42, rpmWidthMul * (0.72 + effectiveF * 0.34));
+        const lenScale = Math.max(0.28, rpmLenMul * (0.65 + effectiveF * 0.48) * flickerLen);
+        const widthScale = Math.max(0.42, rpmWidthMul * (0.72 + effectiveF * 0.30));
         for (let i = 0; i < fireNodes.length; i++) {
           const fn = fireNodes[i];
           if (!fn.visible) continue;
@@ -5087,8 +4851,7 @@ export function createExhaustFlameRig(
       dispose: () => {
         fireMixer.stopAllAction();
         fireMixer.uncacheRoot(model);
-        setFireNodesVisible(false, 0);
-        nativeBlastFx.dispose();
+        setFireNodesVisible(false);
       },
     };
   }
@@ -5609,13 +5372,10 @@ export function createExhaustFlameRig(
     }
   }
 
-  const exhaustBlastFx = createGroundBlastFx(exhaustTips);
   const _colBlue = new THREE.Color(0xffc966);
   const _colOrange = new THREE.Color(0xff5210);
   const _colTmp = new THREE.Color();
   let tipExtZ = 0;
-  let lastShaderElapsed = -1;
-  let prevShaderFlame = 0;
 
   return {
     chassisMinZ: cachedMetrics.chassisMinZ,
@@ -5631,17 +5391,12 @@ export function createExhaustFlameRig(
         const tip = exhaustTips[mg.tipIdx];
         mg.sprite.position.z = tip.zRim - Math.min(0.014, tip.radius * 0.22) + extensionZ;
       }
-      exhaustBlastFx.setExtension(extensionZ);
     },
-    setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, popSeq, rpm01 = 0.55) => {
-      const dt = lastShaderElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, elapsed - lastShaderElapsed));
-      lastShaderElapsed = elapsed;
+    setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, _popSeq, rpm01 = 0.55) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
       const f = allowVfx ? Math.min(1.15, Math.max(0, flame01)) : 0;
       const r01 = Math.min(1, Math.max(0, rpm01));
       const sc = Math.min(1.38, Math.max(0.65, flameScale));
-      const flameJump = f > 0.36 && f - prevShaderFlame > 0.22;
-      prevShaderFlame = f;
       flameUniforms.uTime.value = elapsed;
       flameUniforms.uHeat.value = h;
       flameUniforms.uFlame.value = f;
@@ -5692,7 +5447,6 @@ export function createExhaustFlameRig(
         pf.sprite.visible = pf.mat.opacity > 0.03;
       }
 
-      exhaustBlastFx.update(dt, elapsed, f, r01, sc, allowVfx, popSeq, flameJump);
     },
     dispose: () => {
       for (const geo of exhaustGeos) {
@@ -5704,7 +5458,6 @@ export function createExhaustFlameRig(
       for (const pf of puffSprites) {
         pf.mat.dispose();
       }
-      exhaustBlastFx.dispose();
       flamePuffTex?.dispose();
       flameShaderMat.dispose();
     },

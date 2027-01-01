@@ -271,9 +271,9 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
       const aboveTarget = input.currentRpm - targetRpm;
       const approach = clampNumber(aboveTarget / 420, 0.30, 1.0);
       const decelRpmPerSec =
-        (3150 + 0.95 * Math.max(0, input.currentRpm - idleRpm)) * approach;
+        (3850 + 1.15 * Math.max(0, input.currentRpm - idleRpm)) * approach;
       nextRpm = Math.max(targetRpm, input.currentRpm - decelRpmPerSec * safeDt);
-      rpmDampRate = 18;
+      rpmDampRate = 22;
     } else {
       rpmDampRate =
         targetRpm >= input.currentRpm
@@ -424,9 +424,9 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
     const aboveTarget = input.currentRpm - targetRpm;
     const approach = clampNumber(aboveTarget / 420, 0.30, 1.0);
     const decelRpmPerSec =
-      (2250 + 0.90 * Math.max(0, input.currentRpm - idleRpm)) * approach;
+      (2650 + 1.05 * Math.max(0, input.currentRpm - idleRpm)) * approach;
     nextRpm = Math.max(targetRpm, input.currentRpm - decelRpmPerSec * safeDt);
-    rpmDampRate = 16;
+    rpmDampRate = 19;
   } else {
     const isUpshiftDrop = input.gearEngageDipTimer > 0 && targetRpm < input.currentRpm;
     rpmDampRate = isUpshiftDrop

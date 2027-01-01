@@ -174,9 +174,9 @@ export function computeBmwRunningTargets(input: BmwRunningTargetInput): BmwRunni
     1.0,
   );
 
-  // Smooth attack/decay: crisp response pressing gas (even snappier when upgraded), fluid settle releasing gas
-  const loadTau = (gas > input.smoothedLoad ? 0.045 : 0.11) * (1 - upgradeAggression * 0.28);
-  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.024 : 0.052) * (1 - upgradeAggression * 0.22);
+  // Crisp instant attack pressing gas, snappy drop straight back to calm idle on pedal release
+  const loadTau = (gas > input.smoothedLoad ? 0.036 : 0.048) * (1 - upgradeAggression * 0.25);
+  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.020 : 0.032) * (1 - upgradeAggression * 0.20);
   const nextSmoothedLoad =
     input.smoothedLoad + (gas - input.smoothedLoad) * (1 - Math.exp(-safeDt / loadTau));
   const nextSmoothedRpmNorm =
@@ -194,51 +194,51 @@ export function computeBmwRunningTargets(input: BmwRunningTargetInput): BmwRunni
     2.38,
   );
 
-  // idle.wav raw RMS is ~0.071 (peak 0.218) vs start bark RMS 0.271 — make running sound strong & clear!
+  // idle.wav raw RMS is ~0.071 (peak 0.218) — keep steady idle bold & mature, accelerate hard and aggressive
   const runGain = clampVal(
-    2.02 +
-      nextSmoothedLoad * (0.72 + upgradeAggression * 0.28) +
-      nextSmoothedRpmNorm * (0.64 + upgradeAggression * 0.22) +
-      upgradeAggression * 0.16 * loadScale,
-    1.95,
-    3.68,
+    2.06 +
+      nextSmoothedLoad * (0.86 + upgradeAggression * 0.30) +
+      nextSmoothedRpmNorm * (0.68 + upgradeAggression * 0.24) +
+      upgradeAggression * 0.18 * loadScale,
+    1.98,
+    3.92,
   );
   const cutGain = input.isLimiterCut ? 0.44 : input.isShiftCut ? 0.74 : 1.0;
 
-  // Dynamic EQ & gentle warm saturation so harder throttle & engine upgrades sound genuinely muscular and alive
-  const highpassHz = clampVal(32 + nextSmoothedLoad * 32 + nextSmoothedRpmNorm * 22, 28, 92);
-  const lowShelfHz = clampVal(110 + nextSmoothedLoad * 18 - upgradeAggression * 6, 94, 138);
+  // Phone-speaker body (172-198 Hz) + warm harmonic drive fills BMW's 250Hz/1kHz holes cleanly
+  const highpassHz = clampVal(48 + nextSmoothedLoad * 24 + nextSmoothedRpmNorm * 18, 44, 96);
+  const lowShelfHz = clampVal(172 + nextSmoothedLoad * 20 + upgradeAggression * 6, 165, 204);
   const lowShelfDb = clampVal(
-    4.8 + nextSmoothedLoad * 1.8 - nextSmoothedRpmNorm * 1.1 + upgradeAggression * (1.2 + nextSmoothedLoad * 1.0),
-    2.8,
-    8.4,
+    5.6 + nextSmoothedLoad * 2.2 - nextSmoothedRpmNorm * 0.8 + upgradeAggression * (1.2 + nextSmoothedLoad * 1.0),
+    4.0,
+    9.8,
   );
-  const presenceHz = clampVal(520 + nextSmoothedRpmNorm * 660 + upgradeAggression * 60, 480, 1340);
+  const presenceHz = clampVal(680 + nextSmoothedRpmNorm * 680 + upgradeAggression * 60, 620, 1440);
   const presenceDb = clampVal(
-    1.6 + nextSmoothedLoad * 4.5 + nextSmoothedRpmNorm * 1.7 + upgradeAggression * (0.8 + nextSmoothedLoad * 1.8),
-    1.2,
-    9.2,
+    3.0 + nextSmoothedLoad * 4.8 + nextSmoothedRpmNorm * 1.6 + upgradeAggression * (0.9 + nextSmoothedLoad * 1.6),
+    2.4,
+    10.4,
   );
   const highShelfDb = clampVal(
-    1.4 + nextSmoothedLoad * 2.2 + nextSmoothedRpmNorm * 0.8 + upgradeAggression * 1.1,
-    0.8,
-    5.4,
+    1.8 + nextSmoothedLoad * 2.6 + nextSmoothedRpmNorm * 0.9 + upgradeAggression * 1.2,
+    1.2,
+    6.2,
   );
   const driveAmt = clampVal(
-    0.10 + nextSmoothedLoad * 0.24 + nextSmoothedRpmNorm * 0.14 + upgradeAggression * (0.08 + nextSmoothedLoad * 0.10),
-    0.08,
-    0.60,
+    0.16 + nextSmoothedLoad * 0.28 + nextSmoothedRpmNorm * 0.14 + upgradeAggression * (0.08 + nextSmoothedLoad * 0.10),
+    0.14,
+    0.66,
   );
 
   const exteriorLp = clampVal(
-    4900 + nextSmoothedRpmNorm * 4700 + nextSmoothedLoad * 2200 + upgradeAggression * 1800,
+    4500 + nextSmoothedRpmNorm * 5100 + nextSmoothedLoad * 2600 + upgradeAggression * 1800,
     4200,
-    13600,
+    13800,
   );
   const cabinLp = clampVal(
-    2100 + nextSmoothedRpmNorm * 1500 + nextSmoothedLoad * 950 + upgradeAggression * 650,
+    2000 + nextSmoothedRpmNorm * 1600 + nextSmoothedLoad * 1050 + upgradeAggression * 650,
     1850,
-    4900,
+    5100,
   );
   const lowpassHz = input.outsideView ? exteriorLp : cabinLp;
 

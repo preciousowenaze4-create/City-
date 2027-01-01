@@ -1816,14 +1816,14 @@ export async function createOpenWorldActors(options: {
           );
           const isCoastingOffGas = throttleInput <= 0.05 && !brakeInput;
           const coastDownThreshold = isCoastingOffGas
-            ? phys.idleRpm + (liveRedlineRpm - phys.idleRpm) * 0.42
+            ? phys.idleRpm + (liveRedlineRpm - phys.idleRpm) * 0.28
             : shiftDownRpm;
           const coastLowerGearCap = isCoastingOffGas
-            ? phys.idleRpm + (liveRedlineRpm - phys.idleRpm) * 0.52
+            ? phys.idleRpm + (liveRedlineRpm - phys.idleRpm) * 0.42
             : shiftUpRpm * 0.78;
           const upshiftHoldElapsed = elapsed - carState.lastAutoUpshiftAt;
           const allowDownshift = isCoastingOffGas
-            ? upshiftHoldElapsed >= 0.72 && lowerGearRpm < liveRedlineRpm * 0.80
+            ? upshiftHoldElapsed >= 0.75 && lowerGearRpm < liveRedlineRpm * 0.80
             : brakeInput || upshiftHoldElapsed >= 0.75;
           if (
             curWheelRpm < coastDownThreshold &&
@@ -2833,7 +2833,7 @@ export async function createOpenWorldActors(options: {
     if (throttleInput > 0.14) {
       carState.recentThrottlePeak = Math.max(carState.recentThrottlePeak, throttleInput);
     } else {
-      carState.recentThrottlePeak = Math.max(0, carState.recentThrottlePeak - dt * 0.58);
+      carState.recentThrottlePeak = Math.max(0, carState.recentThrottlePeak - dt * 1.45);
     }
 
     if (carState.engineState === 'off') {
@@ -2948,26 +2948,26 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      const baseOverrunCooldown = upg.exhaustShot ? 0.11 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.14 : 0.16;
-      const overrunCooldown = Math.max(0.09, baseOverrunCooldown + (1 - rpmNorm) * 0.14);
+      const baseOverrunCooldown = upg.exhaustShot ? 0.28 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.34 : 0.42;
+      const overrunCooldown = Math.max(0.26, baseOverrunCooldown + (1 - rpmNorm) * 0.18);
       const justLiftedOff =
-        carState.prevThrottleInput > (isBmwFlameNative ? 0.20 : 0.26) &&
+        carState.prevThrottleInput > (isBmwFlameNative ? 0.22 : 0.28) &&
         throttleInput <= 0.06;
       const trailingOverrun =
         throttleInput <= 0.06 &&
-        carState.recentThrottlePeak > (isBmwFlameNative ? 0.24 : 0.34) &&
-        rpmNorm > (isBmwFlameNative ? 0.30 : 0.38);
+        carState.recentThrottlePeak > (isBmwFlameNative ? 0.38 : 0.48) &&
+        rpmNorm > (isBmwFlameNative ? 0.42 : 0.48);
       if (
         !isElectric &&
         (hasAggressiveExhaust || isBmwFlameNative) &&
         (justLiftedOff || trailingOverrun) &&
-        rpmNorm > (isBmwFlameNative ? 0.24 : 0.32) &&
+        rpmNorm > (isBmwFlameNative ? 0.28 : 0.36) &&
         elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
         const popPower = upg.exhaustShot
-          ? clamp(0.62 + rpmNorm * 0.38, 0.62, 1.0)
-          : clamp(0.45 + rpmNorm * 0.45 + carState.exhaustTemp * 0.10, 0.45, 0.98);
+          ? clamp(0.68 + rpmNorm * 0.32, 0.68, 1.0)
+          : clamp(0.50 + rpmNorm * 0.42 + carState.exhaustTemp * 0.08, 0.50, 0.96);
         carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
         if (justLiftedOff) {
           if ((upg.exhaustBurble || isBmwFlameNative) && !upg.exhaustShot) {
@@ -2976,8 +2976,8 @@ export async function createOpenWorldActors(options: {
             carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot, false, 'overrun');
           }
         } else {
-          // Real-time individual flame shot crackling out as RPM sweeps back down
-          carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot && rpmNorm > 0.55, false, 'overrun');
+          // Single spaced pop as RPM falls cleanly — never loops
+          carAudioEngine.triggerShiftPop(popPower * 0.85, false, false, 'overrun');
         }
       }
 

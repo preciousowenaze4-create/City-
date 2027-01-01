@@ -189,9 +189,9 @@ export function computeHellcatRunningTargets(
     1.0,
   );
 
-  // Snappy throttle attack, smooth V8 inertia decay
-  const loadTau = (gas > input.smoothedLoad ? 0.040 : 0.115) * (1 - upgradeAggression * 0.25);
-  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.022 : 0.050) * (1 - upgradeAggression * 0.20);
+  // Snappy throttle attack, crisp drop straight back to calm V8 idle on pedal release
+  const loadTau = (gas > input.smoothedLoad ? 0.034 : 0.050) * (1 - upgradeAggression * 0.22);
+  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.019 : 0.030) * (1 - upgradeAggression * 0.18);
   const nextSmoothedLoad =
     input.smoothedLoad + (gas - input.smoothedLoad) * (1 - Math.exp(-safeDt / loadTau));
   const nextSmoothedRpmNorm =
@@ -199,7 +199,7 @@ export function computeHellcatRunningTargets(
 
   // Equal-power crossfade from steady boiling V8 idle into escalating real on-throttle V8 stems
   const rpmBlend = clampVal((safeRpm - (baseIdle + 130)) / 920, 0, 1);
-  const pedalBark = clampVal(nextSmoothedLoad * 0.68, 0, 0.68);
+  const pedalBark = clampVal(nextSmoothedLoad * 0.72, 0, 0.72);
   const driveBlend = clampVal(Math.max(rpmBlend, pedalBark), 0, 1);
   const idleCurve = Math.cos(driveBlend * Math.PI * 0.5);
   const driveCurve = Math.sin(driveBlend * Math.PI * 0.5);
@@ -214,20 +214,20 @@ export function computeHellcatRunningTargets(
   const bandRpm = input.bandRpms[targetBandIndex] ?? 2100;
   const bandRate = clampVal(Math.pow(safeRpm / Math.max(900, bandRpm), 0.84), 0.74, 1.24);
 
-  // Clean, clear, natural loudness leaving headroom so exhaust flame pops punch right through
+  // Full, aggressive HEMI V8 presence even when stock — strong on phone speakers and headphones
   const idleGain = clampVal(
-    idleCurve * (0.94 + upgradeAggression * 0.10 + nextSmoothedLoad * 0.06),
+    idleCurve * (1.06 + upgradeAggression * 0.08 + nextSmoothedLoad * 0.04),
     0,
-    1.12,
+    1.18,
   );
   const loadPower =
-    0.66 +
-    nextSmoothedLoad * (0.34 + upgradeAggression * 0.14) +
-    nextSmoothedRpmNorm * (0.18 + upgradeAggression * 0.10);
+    0.76 +
+    nextSmoothedLoad * (0.44 + upgradeAggression * 0.14) +
+    nextSmoothedRpmNorm * (0.22 + upgradeAggression * 0.10);
   const driveGain = clampVal(
-    driveCurve * loadPower * (input.inGear && nextSmoothedLoad > 0.08 ? 1.05 : 1.0),
+    driveCurve * loadPower * (input.inGear && nextSmoothedLoad > 0.08 ? 1.06 : 1.0),
     0,
-    1.46,
+    1.49,
   );
 
   // Hard, aggressive rev-limiter chop (stock Hellcat gets real chop too, upgraded gets brutal 2-step)
@@ -248,34 +248,34 @@ export function computeHellcatRunningTargets(
     const pulleyScale = 0.96 + clampVal((scAgg - 0.85) * 0.14, 0, 0.22);
     superchargerRate = clampVal((0.64 + nextSmoothedRpmNorm * 0.58) * pulleyScale, 0.60, 1.34);
     superchargerGain = clampVal(
-      Math.pow(boostRpm, 1.04) * Math.pow(blowerLoad, 1.0) * (0.16 + upgradeAggression * 0.08) * (0.85 + scAgg * 0.16),
+      Math.pow(boostRpm, 1.02) * Math.pow(blowerLoad, 0.95) * (0.18 + upgradeAggression * 0.08) * (0.85 + scAgg * 0.16),
       0,
       0.28,
     );
   }
 
-  // Clean, muscular HEMI V8 EQ without mud or harsh clipping
-  const highpassHz = clampVal(24 + nextSmoothedLoad * 18 + nextSmoothedRpmNorm * 14, 22, 62);
-  const lowShelfHz = clampVal(98 + nextSmoothedLoad * 12 - upgradeAggression * 4, 88, 118);
+  // Phone-speaker punchy HEMI V8 EQ (152-176 Hz chest rumble + rich harmonic bite)
+  const highpassHz = clampVal(38 + nextSmoothedLoad * 18 + nextSmoothedRpmNorm * 14, 34, 72);
+  const lowShelfHz = clampVal(152 + nextSmoothedLoad * 18 + upgradeAggression * 6, 146, 184);
   const lowShelfDb = clampVal(
-    2.2 + nextSmoothedLoad * 1.1 - nextSmoothedRpmNorm * 0.6 + upgradeAggression * (0.8 + nextSmoothedLoad * 0.6),
-    1.2,
-    4.6,
+    5.0 + nextSmoothedLoad * 2.0 - nextSmoothedRpmNorm * 0.6 + upgradeAggression * (1.2 + nextSmoothedLoad * 0.8),
+    3.8,
+    8.6,
   );
-  const presenceHz = clampVal(640 + nextSmoothedRpmNorm * 320 + upgradeAggression * 60, 580, 1080);
+  const presenceHz = clampVal(660 + nextSmoothedRpmNorm * 360 + upgradeAggression * 60, 600, 1140);
   const presenceDb = clampVal(
-    0.4 + nextSmoothedLoad * 1.8 + nextSmoothedRpmNorm * 0.9 + upgradeAggression * (0.6 + nextSmoothedLoad * 0.9),
-    0.2,
+    1.6 + nextSmoothedLoad * 1.9 + nextSmoothedRpmNorm * 0.6 + upgradeAggression * (0.4 + nextSmoothedLoad * 0.7),
+    1.4,
     4.6,
   );
   const highShelfDb = clampVal(
-    0.2 + nextSmoothedLoad * 1.0 + nextSmoothedRpmNorm * 0.6 + upgradeAggression * 0.6,
-    0.0,
-    2.8,
+    1.1 + nextSmoothedLoad * 1.6 + nextSmoothedRpmNorm * 0.7 + upgradeAggression * 0.8,
+    0.8,
+    4.2,
   );
   const driveAmt = clampVal(
-    0.04 + nextSmoothedLoad * 0.10 + nextSmoothedRpmNorm * 0.06 + upgradeAggression * (0.04 + nextSmoothedLoad * 0.04),
-    0.03,
+    0.11 + nextSmoothedLoad * 0.10 + nextSmoothedRpmNorm * 0.03 + upgradeAggression * (0.03 + nextSmoothedLoad * 0.04),
+    0.09,
     0.28,
   );
 
