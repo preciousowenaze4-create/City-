@@ -2097,6 +2097,7 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       hasOpeningHood: true,
       hasOpeningTrunk: false,
       hasDriftMode: true,
+      hasBounceSuspension: true,
       hasSiren: false,
       hasOnePedalEv: false,
       exhaustTipCount: 4,

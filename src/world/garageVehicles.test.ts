@@ -584,6 +584,9 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015), 
   assert.equal(x6m.physics.audioClips.onLoops?.length ?? 0, 0, 'BMW X6 M Competition must not include fake rev onLoops');
   assert.equal(x6m.physics.audioClips.offLoops?.length ?? 0, 0, 'BMW X6 M Competition must not include fake offLoops');
   assert.equal(x6m.capabilities?.exhaustTipCount, 4);
+  assert.equal(x6m.capabilities?.hasBounceSuspension, true, 'BMW X6 M Competition must enable bounce suspension');
+  assert.notEqual(m2Comp.capabilities?.hasBounceSuspension, true, 'BMW M2 Competition must NOT have bounce suspension');
+  assert.notEqual(UPLOADED_GARAGE_CARS[0].capabilities?.hasBounceSuspension, true, 'Dodge Hellcat must NOT have bounce suspension');
   assert.ok(x6m.builtInBodyKits && x6m.builtInBodyKits.slots.length === 7);
   const totalX6mOptions = x6m.builtInBodyKits.slots.reduce((sum, s) => sum + s.options.length, 0);
   assert.equal(totalX6mOptions, 40, 'X6 M body swap catalog must cover all 40 GLB options');

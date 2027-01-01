@@ -2744,7 +2744,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
             {stats.capabilities && (
               stats.capabilities.hasOpeningHood ||
               stats.capabilities.hasOpeningTrunk ||
-              stats.capabilities.hasBounceSuspension ||
               stats.capabilities.hasActiveAeroWing ||
               stats.capabilities.hasConvertibleRoof ||
               stats.capabilities.hasFlyingWings ||
@@ -2792,26 +2791,6 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                     }`}
                   >
                     TRUNK
-                  </button>
-                )}
-                {stats.capabilities.hasBounceSuspension && (
-                  <button
-                    type="button"
-                    aria-label="Toggle bounce suspension"
-                    aria-pressed={bounceMode}
-                    onClick={() => {
-                      const next = !bounceMode;
-                      setBounceMode(next);
-                      onTouchChange({ bounceMode: next });
-                      showNotice(next ? 'Bounce Mode ON' : 'Bounce Mode OFF');
-                    }}
-                    className={`rounded-md border px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wider transition-colors active:scale-90 ${
-                      bounceMode
-                        ? 'border-amber-300 bg-amber-500/40 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.85)]'
-                        : 'border-amber-300/60 bg-black/45 text-amber-200 hover:border-amber-300'
-                    }`}
-                  >
-                    BOUNCE
                   </button>
                 )}
                 {stats.capabilities.hasActiveAeroWing && (
@@ -3096,6 +3075,68 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
                 </svg>
               </button>
             </div>
+
+            {/* Speedometer-Style Hydraulic Bounce Dial (ONLY on BMW X6 M Competition / bounce-capable SUVs) */}
+            {stats.capabilities?.hasBounceSuspension && (
+              <div className="mb-1 sm:mb-1.5">
+                <button
+                  type="button"
+                  data-testid="hud-bounce-dial-btn"
+                  aria-label="Toggle bouncing suspension"
+                  aria-pressed={bounceMode}
+                  onClick={() => {
+                    const next = !bounceMode;
+                    setBounceMode(next);
+                    onTouchChange({ bounceMode: next });
+                    showNotice(next ? 'Bounce Mode ON' : 'Bounce Mode OFF');
+                  }}
+                  className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border-[1.75px] backdrop-blur-sm transition-all active:scale-90 ${
+                    bounceMode
+                      ? 'border-amber-300 bg-amber-500/30 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.85)]'
+                      : 'border-white/55 bg-black/50 text-white/90 hover:border-amber-300/80 hover:text-amber-100'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 36 36"
+                    className={`h-7 w-7 sm:h-8 sm:w-8 ${bounceMode ? 'animate-bounce' : ''}`}
+                    fill="none"
+                  >
+                    {/* Speedometer dial outer arc & tick marks */}
+                    <path
+                      d="M7.5 25.5 A13 13 0 1 1 28.5 25.5"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      opacity="0.88"
+                    />
+                    <path
+                      d="M9.5 23.2 A10 10 0 1 1 26.5 23.2"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeDasharray="1.8 2.8"
+                      strokeLinecap="round"
+                      opacity="0.65"
+                    />
+                    {/* Active coil/shock arrows moving up & down */}
+                    <path
+                      d="M18 10.5V22.5M14.2 14L18 10.2L21.8 14M14.2 19L18 22.8L21.8 19"
+                      stroke={bounceMode ? '#fde047' : 'currentColor'}
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {/* Ground wheel baseline */}
+                    <path
+                      d="M11 28H25"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      opacity="0.85"
+                    />
+                  </svg>
+                </button>
+              </div>
+            )}
             </div>
           </div>
           </div>
