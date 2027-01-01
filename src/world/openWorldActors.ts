@@ -1766,7 +1766,7 @@ export async function createOpenWorldActors(options: {
               );
             }
           }
-        } else if (activeGearNum < carState.prevGearNum && speedKmh > 18 && rpmNormLive > 0.34) {
+        } else if (activeGearNum < carState.prevGearNum && speedKmh > 14 && rpmNormLive > 0.28) {
           if (
             hasAggressiveExhaust ||
             touch.boost ||
@@ -1776,8 +1776,8 @@ export async function createOpenWorldActors(options: {
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
-              clamp(0.46 + rpmNormLive * 0.28, 0.46, 0.80),
-              upg.exhaustShot,
+              clamp(0.68 + rpmNormLive * 0.30, 0.68, 1.0),
+              upg.exhaustShot || rpmNormLive > 0.45,
               false,
               'downshift',
             );
@@ -1815,14 +1815,19 @@ export async function createOpenWorldActors(options: {
             liveTireRadius,
           );
           const isCoastingOffGas = throttleInput <= 0.05 && !brakeInput;
-          const coastDownThreshold = isCoastingOffGas ? phys.idleRpm + 200 : shiftDownRpm;
+          const coastDownThreshold = isCoastingOffGas
+            ? phys.idleRpm + (liveRedlineRpm - phys.idleRpm) * 0.42
+            : shiftDownRpm;
+          const coastLowerGearCap = isCoastingOffGas
+            ? phys.idleRpm + (liveRedlineRpm - phys.idleRpm) * 0.52
+            : shiftUpRpm * 0.78;
           const upshiftHoldElapsed = elapsed - carState.lastAutoUpshiftAt;
           const allowDownshift = isCoastingOffGas
-            ? curWheelRpm < phys.idleRpm + 220
+            ? upshiftHoldElapsed >= 0.72 && lowerGearRpm < liveRedlineRpm * 0.80
             : brakeInput || upshiftHoldElapsed >= 0.75;
           if (
             curWheelRpm < coastDownThreshold &&
-            lowerGearRpm < shiftUpRpm * 0.78 &&
+            lowerGearRpm < coastLowerGearCap &&
             lowerGearRpm < liveRedlineRpm * 0.84 &&
             allowDownshift
           ) {
@@ -1859,7 +1864,7 @@ export async function createOpenWorldActors(options: {
               );
             }
           }
-        } else if (g < carState.prevGearNum && speedKmh > 24 && rpmNormLive > 0.42) {
+        } else if (g < carState.prevGearNum && speedKmh > 14 && rpmNormLive > 0.28) {
           if (
             hasAggressiveExhaust ||
             touch.boost ||
@@ -1869,8 +1874,8 @@ export async function createOpenWorldActors(options: {
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
-              clamp(0.44 + rpmNormLive * 0.28, 0.44, 0.78),
-              upg.exhaustShot,
+              clamp(0.68 + rpmNormLive * 0.30, 0.68, 1.0),
+              upg.exhaustShot || rpmNormLive > 0.45,
               false,
               'downshift',
             );

@@ -916,6 +916,7 @@ export class CarAudioEngine {
   private smoothedLoad = 0;
   private prevThrottleInput = 0;
   private shiftCutUntilMs = 0;
+  private fireDuckUntilMs = 0;
   private lastPopMs = 0;
   private popVariantIdx = 0;
   private exhaustPopSeq = 0;
@@ -1557,7 +1558,19 @@ export class CarAudioEngine {
       .connect(carSpatialGain)
       .connect(carStereoPanner)
       .connect(comp);
+    const exhaustShotLowShelf = ctx.createBiquadFilter();
+    exhaustShotLowShelf.type = 'lowshelf';
+    exhaustShotLowShelf.frequency.value = 155;
+    exhaustShotLowShelf.gain.value = 2.8;
+
+    const exhaustShotHighShelf = ctx.createBiquadFilter();
+    exhaustShotHighShelf.type = 'highshelf';
+    exhaustShotHighShelf.frequency.value = 3200;
+    exhaustShotHighShelf.gain.value = 3.0;
+
     exhaustEventsBus
+      .connect(exhaustShotLowShelf)
+      .connect(exhaustShotHighShelf)
       .connect(exhaustSpatialLowpass)
       .connect(exhaustSpatialGain)
       .connect(exhaustStereoPanner)
@@ -1871,12 +1884,12 @@ export class CarAudioEngine {
 
   private static readonly BMW_BACKFIRE_POP_URL = '/audio/vehicles/bmw_m2_cs/pop.wav?v=bmw_s55_real1';
   private static readonly EXHAUST_FIRE_SHOT_URLS: readonly string[] = [
-    '/audio/sfx/exhaust_shots/shot_1.wav?v=real1',
-    '/audio/sfx/exhaust_shots/shot_2.wav?v=real1',
-    '/audio/sfx/exhaust_shots/shot_3.wav?v=real1',
-    '/audio/sfx/exhaust_shots/shot_4.wav?v=real1',
-    '/audio/sfx/exhaust_shots/shot_5.wav?v=real1',
-    '/audio/sfx/exhaust_shots/shot_6.wav?v=real1',
+    '/audio/sfx/exhaust_shots/shot_1.wav?v=real2',
+    '/audio/sfx/exhaust_shots/shot_2.wav?v=real2',
+    '/audio/sfx/exhaust_shots/shot_3.wav?v=real2',
+    '/audio/sfx/exhaust_shots/shot_4.wav?v=real2',
+    '/audio/sfx/exhaust_shots/shot_5.wav?v=real2',
+    '/audio/sfx/exhaust_shots/shot_6.wav?v=real2',
   ];
 
   private static readonly REAL_SFX_URLS: readonly string[] = [
@@ -3295,10 +3308,12 @@ export class CarAudioEngine {
         );
       }
       if (this.bmwRunCutGain) {
+        const fireDuckActive = nowMsBmw < this.fireDuckUntilMs;
+        const finalBmwCutGain = fireDuckActive ? Math.min(targets.cutGain, 0.22) : targets.cutGain;
         this.bmwRunCutGain.gain.setTargetAtTime(
-          targets.cutGain,
+          finalBmwCutGain,
           now,
-          isLimiterCut ? 0.008 : isShiftCut ? 0.014 : 0.024,
+          fireDuckActive ? 0.006 : isLimiterCut ? 0.008 : isShiftCut ? 0.014 : 0.032,
         );
       }
       if (this.bmwRunHighpass) {
@@ -3467,10 +3482,12 @@ export class CarAudioEngine {
         this.bmwRunGain.gain.setTargetAtTime(runActiveMul, now, 0.024);
       }
       if (this.bmwRunCutGain) {
+        const fireDuckActive = nowMsHc < this.fireDuckUntilMs;
+        const finalHcCutGain = fireDuckActive ? Math.min(targets.cutGain, 0.22) : targets.cutGain;
         this.bmwRunCutGain.gain.setTargetAtTime(
-          targets.cutGain,
+          finalHcCutGain,
           now,
-          isLimiterCut ? 0.006 : isShiftCut ? 0.012 : 0.020,
+          fireDuckActive ? 0.006 : isLimiterCut ? 0.006 : isShiftCut ? 0.012 : 0.030,
         );
       }
       if (this.bmwRunHighpass) {
@@ -3565,8 +3582,13 @@ export class CarAudioEngine {
       // Smooth hold at top speed/RPM — zero limiter stutter or jerking
       const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const isShiftCut = nowMs < this.shiftCutUntilMs;
+      const fireDuckActiveLegacy = nowMs < this.fireDuckUntilMs;
       if (this.engineCutGain) {
-        this.engineCutGain.gain.setTargetAtTime(isShiftCut ? 0.78 : 1.0, now, 0.018);
+        this.engineCutGain.gain.setTargetAtTime(
+          fireDuckActiveLegacy ? 0.22 : isShiftCut ? 0.78 : 1.0,
+          now,
+          fireDuckActiveLegacy ? 0.006 : 0.026,
+        );
       }
 
       if (this.engineLowpass) {
@@ -3906,18 +3928,21 @@ export class CarAudioEngine {
     const limiterCycle = isLimiterChop ? (now * limiterHz) % 1 : 0;
     const limiterInCut = isLimiterChop && limiterCycle < (hasCustomExhaust ? 0.28 : 0.22);
     const hellcatLimGain = hasCustomExhaust ? Math.max(0.46, 0.62 - engineTierLim * 0.04) : 0.84;
-    const targetCutGain = isShiftCut
-      ? 0.56
-      : limiterInCut
-        ? isHellcat
-          ? hellcatLimGain
-          : 0.42
-        : 1.0;
+    const fireDuckActiveMain = nowMs < this.fireDuckUntilMs;
+    const targetCutGain = fireDuckActiveMain
+      ? 0.22
+      : isShiftCut
+        ? 0.56
+        : limiterInCut
+          ? isHellcat
+            ? hellcatLimGain
+            : 0.42
+          : 1.0;
     if (this.engineCutGain) {
       this.engineCutGain.gain.setTargetAtTime(
         targetCutGain,
         now,
-        isLimiterChop ? (hasCustomExhaust ? 0.005 : 0.012) : 0.012,
+        fireDuckActiveMain ? 0.006 : isLimiterChop ? (hasCustomExhaust ? 0.005 : 0.012) : 0.026,
       );
     }
 
@@ -4003,14 +4028,18 @@ export class CarAudioEngine {
     const flameVolScale = Math.max(this.carVolScale, this.sfxVolScale);
     if (flameVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (nowMs - this.lastPopMs < 82) return false;
+    if (nowMs - this.lastPopMs < 68) return false;
     this.lastPopMs = nowMs;
     const eventKind: FlameEventKind = flameKind ?? (cutEngine ? 'upshift' : 'overrun');
     const isShotgun = forceShotgun || this.tuningExhaustShot;
+    this.fireDuckUntilMs = Math.max(
+      this.fireDuckUntilMs,
+      nowMs + (isShotgun ? 140 : eventKind === 'downshift' ? 128 : 100),
+    );
     if (cutEngine) {
-      this.shiftCutUntilMs = nowMs + 50;
+      this.shiftCutUntilMs = nowMs + 68;
     } else if (this.profile === 'dodge_hellcat_v8' || eventKind === 'limiter' || isShotgun) {
-      this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMs + 42);
+      this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMs + 58);
     }
 
     if (this.smoothedLoad > 0.06 || this.prevIgnition === 'running' || this.garageEngineActive) {
@@ -4085,9 +4114,9 @@ export class CarAudioEngine {
         );
 
         const g = this.ctx.createGain();
-        const rpmGainMul = 0.68 + rpmNormPop * 0.42;
+        const rpmGainMul = 0.78 + rpmNormPop * 0.42;
         g.gain.setValueAtTime(
-          clampNumber(intensity * 0.96 * rpmGainMul * exhaustMul * gainScale, 0.30, 1.38) * flameVolScale,
+          clampNumber(intensity * 1.12 * rpmGainMul * exhaustMul * gainScale, 0.36, 1.56) * flameVolScale,
           t0,
         );
 
@@ -4225,8 +4254,9 @@ export class CarAudioEngine {
     if (!firstBuf) return false;
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (nowMs - this.lastPopMs < 95) return false;
+    if (nowMs - this.lastPopMs < 82) return false;
     this.lastPopMs = nowMs;
+    this.fireDuckUntilMs = Math.max(this.fireDuckUntilMs, nowMs + 125);
 
     const rpmNormPop = clampNumber(
       (this.debugSnapshot.rpm - this.idleRpm) / Math.max(1200, this.redlineRpm - this.idleRpm),
@@ -4255,9 +4285,9 @@ export class CarAudioEngine {
 
       const g = this.ctx.createGain();
       const falloff = Math.pow(0.84, i);
-      const rpmGainMul = 0.62 + rpmNormPop * 0.46;
+      const rpmGainMul = 0.74 + rpmNormPop * 0.46;
       g.gain.setValueAtTime(
-        clampNumber(intensity * 0.94 * rpmGainMul * falloff, 0.28, 1.25) * flameVolScale,
+        clampNumber(intensity * 1.12 * rpmGainMul * falloff, 0.34, 1.48) * flameVolScale,
         t0,
       );
 
