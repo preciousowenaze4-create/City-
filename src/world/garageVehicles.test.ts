@@ -70,13 +70,14 @@ test('exterior customization defaults to BMW M2 CS stock and free zero-cost cata
     assert.equal(shape.priceNaira ?? 0, 0);
   }
 
-  // 60 real 3D wheel options (stock + wheel_01..wheel_59) all at ₦0
-  assert.equal(WHEEL_CATALOG.length, 60);
+  // Only the 3 real cars' wheel/tire sets (Hellcat, M2 Competition, X6 M Competition) all at ₦0
+  assert.equal(WHEEL_CATALOG.length, 3);
   for (const wheel of WHEEL_CATALOG) {
     assert.equal(wheel.priceNaira, 0);
   }
-  assert.equal(getWheelSpecById('wheel_01').id, 'wheel_01');
-  assert.equal(getWheelSpecById('wheel_59').id, 'wheel_59');
+  assert.equal(getWheelSpecById('wheel_dodge_hellcat').id, 'wheel_dodge_hellcat');
+  assert.equal(getWheelSpecById('wheel_bmw_m2_competition').id, 'wheel_bmw_m2_competition');
+  assert.equal(getWheelSpecById('wheel_bmw_x6_m_competition').id, 'wheel_bmw_x6_m_competition');
 
   // 70+ Country Flags and 2,000+ Stickers all at ₦0
   assert.ok(COUNTRY_FLAGS.length >= 70);
@@ -104,7 +105,7 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
     windowPaintHex: '#0F0013',
     wheelPaintHex: '#E2E8F0',
     caliperPaintHex: '#22C55E',
-    wheelStyleId: 'wheel_01',
+    wheelStyleId: 'wheel_bmw_x6_m_competition',
     wheelSizeFront: 1.12,
     wheelSizeRear: 1.16,
     rimSizeFront: 1.08,
@@ -161,7 +162,7 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
   assert.equal(updated.windowPaintHex, '#0F0013');
   assert.equal(updated.wheelPaintHex, '#E2E8F0');
   assert.equal(updated.caliperPaintHex, '#22C55E');
-  assert.equal(updated.wheelStyleId, 'wheel_01');
+  assert.equal(updated.wheelStyleId, 'wheel_bmw_x6_m_competition');
   assert.equal(updated.wheelSizeFront, 1.12);
   assert.equal(updated.wheelSizeRear, 1.16);
   assert.equal(updated.rimSizeFront, 1.08);
@@ -188,7 +189,7 @@ test('body paint, window tint, wheel swaps/sizes, wide flags/text, and resets pe
   assert.equal(afterWheelSizeReset.wheelSizeRear, 1);
   assert.equal(afterWheelSizeReset.rimSizeFront, 1);
   assert.equal(afterWheelSizeReset.wheelWidthRear, 1);
-  assert.equal(afterWheelSizeReset.wheelStyleId, 'wheel_01');
+  assert.equal(afterWheelSizeReset.wheelStyleId, 'wheel_bmw_x6_m_competition');
   assert.equal(afterWheelSizeReset.windowPaintHex, '#0F0013');
   assert.equal(afterWheelSizeReset.tireText, 'NITTO NT555');
 
@@ -223,7 +224,7 @@ test('per-vehicle customization and paint are strictly isolated between Dodge He
   updateVehicleUpgrade(hellcat.id, {
     exteriorFinish: 'Metallic',
     exteriorPaintHex: '#1D4ED8',
-    wheelStyleId: 'wheel_05',
+    wheelStyleId: 'wheel_bmw_m2_competition',
     wheelPaintHex: '#FACC15',
   });
 
@@ -231,20 +232,20 @@ test('per-vehicle customization and paint are strictly isolated between Dodge He
   updateVehicleUpgrade(custom.id, {
     exteriorFinish: 'Gloss',
     exteriorPaintHex: '#DC2626',
-    wheelStyleId: 'wheel_12',
+    wheelStyleId: 'wheel_bmw_x6_m_competition',
     wheelPaintHex: '#1E293B',
   });
 
   selectOwnedVehicle(hellcat.id);
   const hUpg = getVehicleUpgradeConfig(hellcat);
   assert.equal(hUpg.exteriorPaintHex, '#1D4ED8');
-  assert.equal(hUpg.wheelStyleId, 'wheel_05');
+  assert.equal(hUpg.wheelStyleId, 'wheel_bmw_m2_competition');
   assert.equal(hUpg.wheelPaintHex, '#FACC15');
 
   selectOwnedVehicle(custom.id);
   const cUpg = getVehicleUpgradeConfig(custom);
   assert.equal(cUpg.exteriorPaintHex, '#DC2626');
-  assert.equal(cUpg.wheelStyleId, 'wheel_12');
+  assert.equal(cUpg.wheelStyleId, 'wheel_bmw_x6_m_competition');
   assert.equal(cUpg.wheelPaintHex, '#1E293B');
 
   // Reset custom without touching Hellcat
@@ -680,9 +681,10 @@ test('capabilities auto-detect real features and never trigger fake siren or EV 
   assert.equal(inspectModelCapabilities(null, [], {}, { brand: 'Porsche', name: '911 GT3 RS' }).hasActiveAeroWing, true);
 });
 
-test('zero fake struts exist in playerVehicleManager', () => {
+test('real articulated coilover shock assemblies exist in playerVehicleManager', () => {
   const playerMgrSrc = fs.readFileSync(path.resolve('src/world/playerVehicleManager.ts'), 'utf8');
-  assert.ok(!playerMgrSrc.includes('CoiloverStrut_'), 'Fake CoiloverStrut_ cylinders must be removed');
+  assert.ok(playerMgrSrc.includes('WheelWellShockRig_'), 'Wheel-well articulated coilover shock assemblies must be present');
+  assert.ok(!playerMgrSrc.includes('CoiloverStrut_'), 'Legacy stub CoiloverStrut_ must stay removed');
 });
 
 test('Dodge Hellcat paint never turns white when engine starts and engine upgrades keep native Hellcat audio', async () => {

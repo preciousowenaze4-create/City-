@@ -44,7 +44,11 @@ import {
   type StickerCategory,
   type VinylShapeDefinition,
 } from '../world/vinylDecalLibrary';
-import { getWheelThumbnailUrl, WHEEL_CATALOG } from '../world/wheelCatalog';
+import {
+  getDefaultWheelIdForVehicle,
+  getWheelThumbnailUrl,
+  WHEEL_CATALOG,
+} from '../world/wheelCatalog';
 import {
   matchesBodyKitPreset,
   type BuiltInBodyKitCatalog,
@@ -217,7 +221,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   const [hue, setHue] = useState(218);
   const [sat, setSat] = useState(0.86);
   const [val, setVal] = useState(0.88);
+  const [spectrumY, setSpectrumY] = useState(0.43);
   const [hexDraft, setHexDraft] = useState(upgrade.exteriorPaintHex || '#1D4ED8');
+  const isDraggingPickerRef = useRef(false);
 
   const inv = getGarageInventoryState();
   const favShapeIds = inv.favoriteVinylIds;
@@ -354,6 +360,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
   // Keep HSV handle synced when switching paint target or vehicle
   useEffect(() => {
+    if (isDraggingPickerRef.current) return;
     let targetHex = '';
     if (paintTarget === 'CAR') targetHex = upgrade.exteriorPaintHex || '#1E4D8C';
     else if (paintTarget === 'BODY KIT') targetHex = upgrade.bodyKitPaintHex || upgrade.exteriorPaintHex || '#373737';
@@ -364,9 +371,12 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
     const parsed = hexToHsv(targetHex);
     if (parsed) {
-      setHue(parsed.h);
+      if (parsed.s > 0.005 && parsed.v > 0.005) {
+        setHue(parsed.h);
+      }
       setSat(parsed.s);
       setVal(parsed.v);
+      setSpectrumY(parsed.v < 0.995 ? 0.5 + (1 - parsed.v) * 0.5 : parsed.s * 0.5);
       setHexDraft(targetHex.toUpperCase());
     }
   }, [
@@ -578,7 +588,9 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
   // Render 2D Hue-Saturation spectrum canvas
   const spectrumCanvasRef = useRef<HTMLCanvasElement>(null);
+  const brightnessTrackRef = useRef<HTMLDivElement>(null);
   const [draggingSpectrum, setDraggingSpectrum] = useState(false);
+  const [draggingBrightness, setDraggingBrightness] = useState(false);
 
   useEffect(() => {
     const canvas = spectrumCanvasRef.current;
@@ -599,17 +611,17 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
     ctx.fillStyle = hueGrad;
     ctx.fillRect(0, 0, w, h);
 
-    const whiteGrad = ctx.createLinearGradient(0, 0, 0, h * 0.55);
+    const whiteGrad = ctx.createLinearGradient(0, 0, 0, h * 0.5);
     whiteGrad.addColorStop(0, 'rgba(255,255,255,1)');
     whiteGrad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = whiteGrad;
-    ctx.fillRect(0, 0, w, h * 0.55);
+    ctx.fillRect(0, 0, w, h * 0.5);
 
-    const blackGrad = ctx.createLinearGradient(0, h * 0.45, 0, h);
+    const blackGrad = ctx.createLinearGradient(0, h * 0.5, 0, h);
     blackGrad.addColorStop(0, 'rgba(0,0,0,0)');
     blackGrad.addColorStop(1, 'rgba(0,0,0,1)');
     ctx.fillStyle = blackGrad;
-    ctx.fillRect(0, h * 0.45, w, h * 0.55);
+    ctx.fillRect(0, h * 0.5, w, h * 0.5);
   }, []);
 
   const pickFromSpectrum = useCallback(
@@ -622,18 +634,38 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
       const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
       const nextHue = nx * 360;
       const nextSat = ny <= 0.5 ? ny * 2 : 1;
-      const nextVal = ny <= 0.5 ? val : Math.max(0.22, val * (1 - (ny - 0.5) * 1.56));
+      const nextVal = ny <= 0.5 ? 1 : Math.max(0, 1 - (ny - 0.5) * 2);
       setHue(nextHue);
       setSat(nextSat);
+      setVal(nextVal);
+      setSpectrumY(ny);
       applyHexToActiveTarget(hsvToHex(nextHue, nextSat, nextVal));
     },
-    [val, applyHexToActiveTarget],
+    [applyHexToActiveTarget],
   );
 
-  const handleBrightnessChange = (nextVal: number) => {
-    setVal(nextVal);
-    applyHexToActiveTarget(hsvToHex(hue, sat, nextVal));
-  };
+  const handleBrightnessChange = useCallback(
+    (nextValRaw: number) => {
+      const nextVal = Math.max(0, Math.min(1, nextValRaw));
+      setVal(nextVal);
+      setSpectrumY(nextVal < 0.995 ? 0.5 + (1 - nextVal) * 0.5 : sat * 0.5);
+      applyHexToActiveTarget(hsvToHex(hue, sat, nextVal));
+    },
+    [hue, sat, applyHexToActiveTarget],
+  );
+
+  const pickFromBrightnessBar = useCallback(
+    (clientY: number) => {
+      const track = brightnessTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      const nextVal = Number((1 - ny).toFixed(3));
+      handleBrightnessChange(nextVal);
+    },
+    [handleBrightnessChange],
+  );
 
   const handleCycleTarget = (dir: -1 | 1) => {
     const idx = availablePaintTargets.indexOf(paintTarget);
@@ -1185,7 +1217,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
   };
 
   const handleDotLeftPct = Math.max(4, Math.min(96, (hue / 360) * 100));
-  const handleDotTopPct = Math.max(4, Math.min(96, sat * 0.5 * 100));
+  const handleDotTopPct = Math.max(4, Math.min(96, spectrumY * 100));
 
   const lowerTargetBarText =
     paintTarget === 'WINDOW'
@@ -1894,22 +1926,43 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
           >
             <RotateCcw className="h-2.5 w-2.5" />
           </button>
-          <div className="relative flex h-[78px] [@media(min-height:600px)]:h-[100px] w-3 items-center justify-center">
-            <div className="h-full w-1 rounded-full border border-white/50 bg-gradient-to-b from-white via-slate-400 to-black" />
-            <input
-              type="range"
-              aria-label="Color brightness"
-              min={0.22}
-              max={1}
-              step={0.01}
-              value={val}
-              onChange={(e) => handleBrightnessChange(Number(e.target.value))}
-              onPointerUp={flushPaintPersist}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [writing-mode:vertical-lr] [direction:rtl]"
-            />
+          <div
+            ref={brightnessTrackRef}
+            role="slider"
+            aria-label="Color brightness"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(val * 100)}
+            tabIndex={0}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              isDraggingPickerRef.current = true;
+              setDraggingBrightness(true);
+              pickFromBrightnessBar(e.clientY);
+            }}
+            onPointerMove={(e) => {
+              if (!draggingBrightness) return;
+              pickFromBrightnessBar(e.clientY);
+            }}
+            onPointerUp={(e) => {
+              isDraggingPickerRef.current = false;
+              setDraggingBrightness(false);
+              flushPaintPersist();
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+            onPointerCancel={() => {
+              isDraggingPickerRef.current = false;
+              setDraggingBrightness(false);
+              flushPaintPersist();
+            }}
+            className="relative flex h-[78px] [@media(min-height:600px)]:h-[100px] w-4 items-center justify-center cursor-ns-resize touch-none"
+          >
+            <div className="h-full w-1.5 rounded-full border border-white/50 bg-gradient-to-b from-white via-slate-500 to-black pointer-events-none" />
             <div
-              style={{ bottom: `${Math.round(((val - 0.22) / 0.78) * 86 + 6)}%` }}
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-[1px] border border-white bg-[#135b8d] shadow"
+              style={{ bottom: `${Math.round(val * 88 + 2)}%` }}
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 h-2.5 w-3 rounded-[1px] border border-white bg-[#135b8d] shadow"
             />
           </div>
         </div>
@@ -1945,6 +1998,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
             <div
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
+                isDraggingPickerRef.current = true;
                 setDraggingSpectrum(true);
                 pickFromSpectrum(e.clientX, e.clientY);
               }}
@@ -1953,6 +2007,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 pickFromSpectrum(e.clientX, e.clientY);
               }}
               onPointerUp={(e) => {
+                isDraggingPickerRef.current = false;
                 setDraggingSpectrum(false);
                 flushPaintPersist();
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -1960,6 +2015,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 }
               }}
               onPointerCancel={() => {
+                isDraggingPickerRef.current = false;
                 setDraggingSpectrum(false);
                 flushPaintPersist();
               }}
@@ -2016,9 +2072,10 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                 if (/^#[0-9A-F]{6}$/.test(raw)) {
                   const parsed = hexToHsv(raw);
                   if (parsed) {
-                    setHue(parsed.h);
+                    if (parsed.s > 0.005 && parsed.v > 0.005) setHue(parsed.h);
                     setSat(parsed.s);
                     setVal(parsed.v);
+                    setSpectrumY(parsed.v < 0.995 ? 0.5 + (1 - parsed.v) * 0.5 : parsed.s * 0.5);
                   }
                   applyHexToActiveTarget(raw, true);
                 }
@@ -2141,7 +2198,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
               </div>
             ) : (
               <span className="font-display text-[9px] font-extrabold uppercase tracking-wider text-white/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
-                {trayMode === 'WHEELS' ? '60 WHEELS · ₦0' : 'EDIT LAYER'}
+                {trayMode === 'WHEELS' ? `${WHEEL_CATALOG.length} TIRES · ₦0` : 'EDIT LAYER'}
               </span>
             )}
           </div>
@@ -2362,7 +2419,11 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
 
                 {trayMode === 'WHEELS'
                   ? WHEEL_CATALOG.slice(virtualStartIdx, virtualEndIdx).map((w) => {
-                      const isActive = (upgrade.wheelStyleId || 'stock') === w.id;
+                      const ownWheelId = getDefaultWheelIdForVehicle(car);
+                      const curWheelId = upgrade.wheelStyleId || 'stock';
+                      const isActive =
+                        curWheelId === w.id ||
+                        (curWheelId === 'stock' && ownWheelId === w.id);
                       const thumb = getWheelThumbnailUrl(w);
                       return (
                         <button
@@ -2371,7 +2432,7 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                           onClick={() => handleSelectWheel(w.id, w.name)}
                           title={`${w.name} (${w.brand}) · ₦0`}
                           aria-label={`Select wheel ${w.name}`}
-                          className={`relative flex w-[54px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border transition-colors cursor-pointer ${
+                          className={`relative flex w-[70px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-[2px] border transition-colors cursor-pointer ${
                             isActive
                               ? 'border-[#22c55e] bg-emerald-500/20 shadow-[0_0_0_1px_rgba(34,197,94,0.65)]'
                               : 'border-white/50 bg-slate-950/45 hover:border-white'
@@ -2389,8 +2450,11 @@ export const ExteriorWorkshopOverlay: React.FC<ExteriorWorkshopOverlayProps> = (
                               <span className="text-[8px] text-white">RIM</span>
                             )}
                           </div>
-                          <div className="flex w-full items-center justify-center gap-0.5 border-t border-white/25 bg-slate-950/60 py-0.5">
-                            <span className="font-display text-[8px] font-extrabold tabular-nums text-emerald-300">
+                          <div className="flex w-full flex-col items-center border-t border-white/25 bg-slate-950/65 px-1 py-0.5">
+                            <span className="w-full truncate text-center font-display text-[7px] font-extrabold uppercase tracking-wider text-white">
+                              {w.shortLabel}
+                            </span>
+                            <span className="font-display text-[7px] font-extrabold tabular-nums text-emerald-300">
                               ₦0
                             </span>
                           </div>

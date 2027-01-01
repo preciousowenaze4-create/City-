@@ -2669,9 +2669,9 @@ export async function createOpenWorldActors(options: {
     const bounceActive = Boolean(
       touch.bounceMode && activeVehicle?.capabilities?.hasBounceSuspension && !carState.isFlipped,
     );
-    const bounceWave = bounceActive ? Math.sin(elapsed * 6.8) : 0;
-    const bouncePitchWave = bounceActive ? Math.sin(elapsed * 6.8 + 0.85) : 0;
-    const bounceRollWave = bounceActive ? Math.sin(elapsed * 3.4) : 0;
+    const bounceWave = bounceActive ? Math.sin(elapsed * 3.1) : 0;
+    const bouncePitchWave = bounceActive ? bounceWave : 0;
+    const bounceRollWave = bounceActive ? Math.sin(elapsed * 1.55) : 0;
 
     // Extra rear-squat nose lift when RWD back tires hook up aggressively under launch
     const rwdLaunchSquat =
@@ -2682,17 +2682,17 @@ export async function createOpenWorldActors(options: {
       ? clamp(
           carState.lonAccelSmoothed * 0.0032 * pitchSoftness * cogPitchMul +
             rwdLaunchSquat +
-            (bounceActive ? bouncePitchWave * 0.036 : 0),
-          bounceActive ? -0.068 : -0.044,
-          bounceActive ? 0.074 : 0.052,
+            (bounceActive ? bouncePitchWave * 0.004 : 0),
+          bounceActive ? -0.048 : -0.044,
+          bounceActive ? 0.056 : 0.052,
         )
       : 0;
     const targetLocalRoll = localDynamicsActive
       ? clamp(
           carState.latAccelSmoothed * 0.0036 * suspSoftness * cogHeightPitchMul +
-            (bounceActive ? bounceRollWave * 0.020 : 0),
-          bounceActive ? -0.054 : -0.042,
-          bounceActive ? 0.054 : 0.042,
+            (bounceActive ? bounceRollWave * 0.004 : 0),
+          bounceActive ? -0.044 : -0.042,
+          bounceActive ? 0.044 : 0.042,
         )
       : 0;
     // Classic heavy V8 engine torque twist/rock when stabbing throttle (both in P/N and hard launch!)
@@ -2708,30 +2708,30 @@ export async function createOpenWorldActors(options: {
       carState.chassisPitchVel +=
         (isHeavyV8 ? 0.34 : 0.14) * throttleJumpNow * powerRockScale;
     }
-    const pitchK = bounceActive ? 148 : 112 * stiffnessScale;
-    const pitchD = bounceActive ? 9.8 : 19.2 * Math.sqrt(stiffnessScale);
+    const pitchK = bounceActive ? 105 : 112 * stiffnessScale;
+    const pitchD = bounceActive ? 13.0 : 19.2 * Math.sqrt(stiffnessScale);
     carState.chassisPitchVel +=
       ((targetLocalPitch - carState.chassisPitch) * pitchK - carState.chassisPitchVel * pitchD) *
       safeDt;
     carState.chassisPitch = clamp(
       carState.chassisPitch + carState.chassisPitchVel * safeDt,
-      bounceActive ? -0.072 : -0.056,
-      bounceActive ? 0.082 : 0.068,
+      bounceActive ? -0.058 : -0.056,
+      bounceActive ? 0.068 : 0.068,
     );
-    const rollK = bounceActive ? 132 : 116 * stiffnessScale;
-    const rollD = bounceActive ? 10.6 : 19.6 * Math.sqrt(stiffnessScale);
+    const rollK = bounceActive ? 105 : 116 * stiffnessScale;
+    const rollD = bounceActive ? 13.0 : 19.6 * Math.sqrt(stiffnessScale);
     carState.chassisRollVel +=
       ((targetLocalRoll - carState.chassisRoll) * rollK - carState.chassisRollVel * rollD) *
       safeDt;
     carState.chassisRoll = clamp(
       carState.chassisRoll + carState.chassisRollVel * safeDt,
-      bounceActive ? -0.064 : -0.056,
-      bounceActive ? 0.064 : 0.056,
+      bounceActive ? -0.056 : -0.056,
+      bounceActive ? 0.056 : 0.056,
     );
 
     const targetBounce = localDynamicsActive
       ? bounceActive
-        ? 0.10 + bounceWave * 0.14
+        ? 0.052 + bounceWave * 0.052
         : clamp(
             (-Math.abs(carState.lonAccelSmoothed) * 0.00075) / stiffnessScale +
               (roughnessScale > 0 ? Math.sin(elapsed * 22) * roughnessScale * 0.25 : 0),
@@ -2740,13 +2740,13 @@ export async function createOpenWorldActors(options: {
           )
       : 0;
     carState.chassisBounceVel +=
-      ((targetBounce - carState.chassisBounceY) * (bounceActive ? 156 : 108 * stiffnessScale) -
-        carState.chassisBounceVel * (bounceActive ? 8.2 : 19.4 * Math.sqrt(stiffnessScale))) *
+      ((targetBounce - carState.chassisBounceY) * (bounceActive ? 84 : 108 * stiffnessScale) -
+        carState.chassisBounceVel * (bounceActive ? 10.8 : 19.4 * Math.sqrt(stiffnessScale))) *
       safeDt;
     carState.chassisBounceY = clamp(
       carState.chassisBounceY + carState.chassisBounceVel * safeDt,
-      bounceActive ? -0.06 : -0.052,
-      bounceActive ? 0.30 : 0.062,
+      bounceActive ? -0.022 : -0.052,
+      bounceActive ? 0.13 : 0.062,
     );
 
     // Auto-detected Flying / Hover mode (ONLY when the car actually has flying wings/rotors)

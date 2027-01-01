@@ -10,6 +10,7 @@ import {
   DODGE_HELLCAT_BODY_KIT_CATALOG,
   type BuiltInBodyKitCatalog,
 } from './bodyKitSwaps';
+import { WHEEL_CATALOG } from './wheelCatalog';
 
 export type VehicleOrigin = 'EUROPE' | 'JAPAN' | 'USA';
 export type VehicleBodyType = 'SEDAN' | 'SPORT' | 'OFFROAD';
@@ -2831,7 +2832,9 @@ export function getVehicleUpgradeConfig(car: GarageVehicleSpec): VehicleUpgradeC
     exteriorPaintHex: typeof saved.exteriorPaintHex === 'string' ? saved.exteriorPaintHex : '',
     windowPaintHex: typeof saved.windowPaintHex === 'string' ? saved.windowPaintHex : '',
     wheelStyleId:
-      typeof saved.wheelStyleId === 'string' && saved.wheelStyleId.trim()
+      typeof saved.wheelStyleId === 'string' &&
+      (saved.wheelStyleId === 'stock' ||
+        WHEEL_CATALOG.some((w) => w.id === saved.wheelStyleId))
         ? saved.wheelStyleId
         : 'stock',
     wheelSizeFront: safeNum(saved.wheelSizeFront, 1, 0.74, 1.30),

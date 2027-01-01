@@ -2,24 +2,18 @@ import * as THREE from 'three';
 
 export type WheelSpokeStyle =
   | 'stock'
-  | 'steelie_holes'
-  | 'multi_spoke'
-  | 'split_5'
-  | 'deep_dish_5'
-  | 'mesh_y'
-  | 'te37_6'
-  | 'beadlock'
-  | 'aero_disc'
-  | 'turbine'
-  | 'tri_spoke'
-  | 'star_5';
+  | 'hellcat_split7'
+  | 'm2_y_spoke'
+  | 'x6m_star_spoke';
 
 export type WheelTireTread = 'street' | 'semi_slick' | 'offroad';
 
 export interface WheelSpec {
   id: string;
+  carId: string;
   index: number;
   name: string;
+  shortLabel: string;
   brand: string;
   spokeStyle: WheelSpokeStyle;
   spokeCount: number;
@@ -31,113 +25,111 @@ export interface WheelSpec {
   defaultRimRatio: number; // 0.62..0.76
   centerLock?: boolean;
   tread: WheelTireTread;
-  glbUrl?: string;
+  modelUrl: string;
+  fallbackUrl?: string;
   priceNaira: 0;
 }
 
-const RIM_FINISHES: Array<{
-  label: string;
-  rimHex: string;
-  lipHex: string;
-  metalness: number;
-  roughness: number;
-}> = [
-  { label: 'Hyper Silver', rimHex: '#d9dee6', lipHex: '#eef2f6', metalness: 0.88, roughness: 0.18 },
-  { label: 'Championship Gold', rimHex: '#d4a024', lipHex: '#e5e7eb', metalness: 0.85, roughness: 0.22 },
-  { label: 'Gloss Black', rimHex: '#181b20', lipHex: '#2c313a', metalness: 0.65, roughness: 0.20 },
-  { label: 'Machined Chrome', rimHex: '#f1f5f9', lipHex: '#ffffff', metalness: 0.96, roughness: 0.08 },
-  { label: 'Volk Bronze', rimHex: '#8d6a43', lipHex: '#9c7850', metalness: 0.80, roughness: 0.26 },
-  { label: 'Anthracite Gunmetal', rimHex: '#4b525e', lipHex: '#cbd5e1', metalness: 0.82, roughness: 0.24 },
-  { label: 'Rally White', rimHex: '#f4f6f9', lipHex: '#f8fafc', metalness: 0.28, roughness: 0.24 },
-  { label: 'Copper Bronze', rimHex: '#b36b3c', lipHex: '#1f2937', metalness: 0.84, roughness: 0.22 },
-  { label: 'Stealth Matte Black', rimHex: '#1b1d21', lipHex: '#d4d8df', metalness: 0.35, roughness: 0.56 },
-  { label: 'Brushed Titanium', rimHex: '#9aa3b0', lipHex: '#e2e8f0', metalness: 0.90, roughness: 0.16 },
+export const WHEEL_CATALOG: readonly WheelSpec[] = [
+  {
+    id: 'wheel_dodge_hellcat',
+    carId: 'dodge_challenger_srt_hellcat',
+    index: 0,
+    name: 'Dodge Challenger SRT Hellcat',
+    shortLabel: 'HELLCAT',
+    brand: 'Dodge SRT',
+    spokeStyle: 'hellcat_split7',
+    spokeCount: 7,
+    rimHex: '#1f232b',
+    lipHex: '#353c48',
+    metalness: 0.78,
+    roughness: 0.24,
+    dishDepth: 0.34,
+    defaultRimRatio: 0.71,
+    tread: 'street',
+    modelUrl: '/models/vehicles/dodge_challenger_hellcat_2015.glb',
+    fallbackUrl:
+      'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/Dodge_Challenger_Hellcat_2015.glb',
+    priceNaira: 0,
+  },
+  {
+    id: 'wheel_bmw_m2_competition',
+    carId: 'bmw_m2_competition_2018',
+    index: 1,
+    name: 'BMW M2 Competition',
+    shortLabel: 'M2 COMP',
+    brand: 'BMW M',
+    spokeStyle: 'm2_y_spoke',
+    spokeCount: 5,
+    rimHex: '#cfd6e0',
+    lipHex: '#eef2f6',
+    metalness: 0.88,
+    roughness: 0.18,
+    dishDepth: 0.30,
+    defaultRimRatio: 0.74,
+    tread: 'semi_slick',
+    modelUrl: '/models/vehicles/bmw_m2_competition_2018.glb',
+    fallbackUrl:
+      'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/BMW_M2_Competition_2018%20(1).glb',
+    priceNaira: 0,
+  },
+  {
+    id: 'wheel_bmw_x6_m_competition',
+    carId: 'bmw_x6_m_competition_2020',
+    index: 2,
+    name: 'BMW X6 M Competition',
+    shortLabel: 'X6 M',
+    brand: 'BMW M',
+    spokeStyle: 'x6m_star_spoke',
+    spokeCount: 6,
+    rimHex: '#2b313c',
+    lipHex: '#d8dee8',
+    metalness: 0.84,
+    roughness: 0.22,
+    dishDepth: 0.38,
+    defaultRimRatio: 0.72,
+    tread: 'street',
+    modelUrl:
+      'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/BMW_X6_M_Competition_2020%20(1).glb',
+    priceNaira: 0,
+  },
 ];
-
-const ARCHETYPES: Array<{
-  baseName: string;
-  brand: string;
-  spokeStyle: WheelSpokeStyle;
-  spokeCount: number;
-  dishDepth: number;
-  defaultRimRatio: number;
-  centerLock?: boolean;
-  tread: WheelTireTread;
-}> = [
-  { baseName: 'Track Steelie Dish', brand: 'CPM Steel', spokeStyle: 'steelie_holes', spokeCount: 10, dishDepth: 0.85, defaultRimRatio: 0.72, tread: 'street' },
-  { baseName: 'Apex 10-Spoke', brand: 'OZ Forge', spokeStyle: 'multi_spoke', spokeCount: 10, dishDepth: 0.25, defaultRimRatio: 0.75, tread: 'street' },
-  { baseName: 'Meister Deep 5', brand: 'Work', spokeStyle: 'deep_dish_5', spokeCount: 5, dishDepth: 0.92, defaultRimRatio: 0.73, tread: 'semi_slick' },
-  { baseName: 'LM Classic Mesh', brand: 'BBS', spokeStyle: 'mesh_y', spokeCount: 10, dishDepth: 0.72, defaultRimRatio: 0.74, tread: 'street' },
-  { baseName: 'TE37 Forged 6', brand: 'Volk', spokeStyle: 'te37_6', spokeCount: 6, dishDepth: 0.45, defaultRimRatio: 0.74, tread: 'semi_slick' },
-  { baseName: 'Split-5 Forged', brand: 'HRE', spokeStyle: 'split_5', spokeCount: 5, dishDepth: 0.30, defaultRimRatio: 0.76, tread: 'street' },
-  { baseName: 'Trail Beadlock', brand: 'Method', spokeStyle: 'beadlock', spokeCount: 8, dishDepth: 0.62, defaultRimRatio: 0.65, tread: 'offroad' },
-  { baseName: 'Rally Multi-12', brand: 'Speedline', spokeStyle: 'multi_spoke', spokeCount: 12, dishDepth: 0.22, defaultRimRatio: 0.72, tread: 'street' },
-  { baseName: 'Y-Spoke GT3', brand: 'BBS FI-R', spokeStyle: 'mesh_y', spokeCount: 7, dishDepth: 0.35, defaultRimRatio: 0.76, centerLock: true, tread: 'semi_slick' },
-  { baseName: 'Aero Turbofan', brand: 'Rotiform', spokeStyle: 'aero_disc', spokeCount: 16, dishDepth: 0.48, defaultRimRatio: 0.74, centerLock: true, tread: 'semi_slick' },
-  { baseName: 'Star Monoblock', brand: 'Enkei', spokeStyle: 'star_5', spokeCount: 5, dishDepth: 0.38, defaultRimRatio: 0.73, tread: 'street' },
-  { baseName: 'Directional Blade', brand: 'Vossen', spokeStyle: 'turbine', spokeCount: 10, dishDepth: 0.34, defaultRimRatio: 0.75, tread: 'street' },
-  { baseName: 'Super Advan Tri-3', brand: 'Yokohama', spokeStyle: 'tri_spoke', spokeCount: 3, dishDepth: 0.52, defaultRimRatio: 0.72, tread: 'semi_slick' },
-  { baseName: 'Heavy Duty 8-Lug', brand: 'Fuel', spokeStyle: 'beadlock', spokeCount: 8, dishDepth: 0.76, defaultRimRatio: 0.67, tread: 'offroad' },
-  { baseName: 'Concave Split-7', brand: 'Apex', spokeStyle: 'split_5', spokeCount: 7, dishDepth: 0.42, defaultRimRatio: 0.75, tread: 'semi_slick' },
-];
-
-export const WHEEL_CATALOG: readonly WheelSpec[] = (() => {
-  const list: WheelSpec[] = [
-    {
-      id: 'stock',
-      index: 0,
-      name: 'Factory M2 CS (827M)',
-      brand: 'BMW M',
-      spokeStyle: 'stock',
-      spokeCount: 10,
-      rimHex: '#d4a024',
-      lipHex: '#d4a024',
-      metalness: 0.85,
-      roughness: 0.22,
-      dishDepth: 0.24,
-      defaultRimRatio: 0.72,
-      tread: 'semi_slick',
-      priceNaira: 0,
-    },
-  ];
-
-  // Build 59 distinct real 3D custom wheel options (total 60 items matching user requirement)
-  let count = 1;
-  for (let pass = 0; pass < 4 && count < 60; pass++) {
-    for (let a = 0; a < ARCHETYPES.length && count < 60; a++) {
-      const arch = ARCHETYPES[a];
-      // Ensure wheel #1 is the iconic deep-dish Track Steelie from IMG_6308, #2 Gloss Black Multi-Spoke, etc.
-      const finishIdx = (a * 3 + pass * 4) % RIM_FINISHES.length;
-      const fin = pass === 0 && a === 0 ? RIM_FINISHES[0] : RIM_FINISHES[finishIdx];
-      list.push({
-        id: `wheel_${String(count).padStart(2, '0')}`,
-        index: count,
-        name: `${arch.baseName} · ${fin.label}`,
-        brand: arch.brand,
-        spokeStyle: arch.spokeStyle,
-        spokeCount: arch.spokeCount,
-        rimHex: fin.rimHex,
-        lipHex: fin.lipHex,
-        metalness: fin.metalness,
-        roughness: fin.roughness,
-        dishDepth: arch.dishDepth,
-        defaultRimRatio: arch.defaultRimRatio,
-        centerLock: arch.centerLock,
-        tread: arch.tread,
-        priceNaira: 0,
-      });
-      count += 1;
-    }
-  }
-  return list;
-})();
 
 export function getWheelSpecById(id: string | undefined | null): WheelSpec {
   if (!id) return WHEEL_CATALOG[0];
   return WHEEL_CATALOG.find((w) => w.id === id) ?? WHEEL_CATALOG[0];
 }
 
-// Cached preview thumbnails for all 60 wheels (generated lazily & cached as DataURLs)
+export function getDefaultWheelIdForVehicle(vehicle?: {
+  id?: string | null;
+  modelUrl?: string | null;
+  name?: string | null;
+} | null): string | null {
+  if (!vehicle) return null;
+  const id = (vehicle.id || '').toLowerCase();
+  const url = (vehicle.modelUrl || '').toLowerCase();
+  const name = (vehicle.name || '').toLowerCase();
+  if (id === 'dodge_challenger_srt_hellcat' || url.includes('hellcat') || name.includes('hellcat')) {
+    return 'wheel_dodge_hellcat';
+  }
+  if (
+    id === 'bmw_m2_competition_2018' ||
+    url.includes('m2_competition') ||
+    name.includes('m2 competition')
+  ) {
+    return 'wheel_bmw_m2_competition';
+  }
+  if (
+    id === 'bmw_x6_m_competition_2020' ||
+    url.includes('x6_m_competition') ||
+    name.includes('x6 m')
+  ) {
+    return 'wheel_bmw_x6_m_competition';
+  }
+  return null;
+}
+
+// Cached preview thumbnails for the 3 real car wheel/tire sets
 const wheelThumbCache = new Map<string, string>();
 
 export function getWheelThumbnailUrl(spec: WheelSpec): string {
@@ -155,116 +147,112 @@ export function getWheelThumbnailUrl(spec: WheelSpec): string {
   const cx = size * 0.5;
   const cy = size * 0.5;
   const tireOuter = 44;
-  const rimOuter = spec.spokeStyle === 'beadlock' ? 29 : 33;
+  const rimOuter = spec.spokeStyle === 'x6m_star_spoke' ? 32 : 33;
 
-  // Rubber tire ring
+  // Rubber tire sidewall & tread blocks
   ctx.beginPath();
   ctx.arc(cx, cy, tireOuter, 0, Math.PI * 2);
   ctx.fillStyle = '#111419';
   ctx.fill();
 
-  // Tire tread notches on outer ring
-  ctx.strokeStyle = spec.tread === 'offroad' ? '#2c323b' : '#1e232b';
-  ctx.lineWidth = spec.tread === 'offroad' ? 3 : 1.6;
-  const lugs = spec.tread === 'offroad' ? 18 : 28;
-  for (let i = 0; i < lugs; i++) {
-    const a = (i / lugs) * Math.PI * 2;
+  ctx.strokeStyle = '#1e232b';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * (tireOuter - 4), cy + Math.sin(a) * (tireOuter - 4));
     ctx.lineTo(cx + Math.cos(a) * tireOuter, cy + Math.sin(a) * tireOuter);
     ctx.stroke();
   }
 
-  // Inner dark brake shadow
+  // Dark inner barrel & brake shadow
   ctx.beginPath();
-  ctx.arc(cx, cy, rimOuter - 2, 0, Math.PI * 2);
+  ctx.arc(cx, cy, rimOuter - 1, 0, Math.PI * 2);
   ctx.fillStyle = '#090b0f';
   ctx.fill();
 
-  // Rim outer lip
+  // Machined outer lip
   ctx.beginPath();
   ctx.arc(cx, cy, rimOuter, 0, Math.PI * 2);
-  ctx.arc(cx, cy, rimOuter - 4.2, 0, Math.PI * 2, true);
+  ctx.arc(cx, cy, rimOuter - 3.6, 0, Math.PI * 2, true);
   ctx.fillStyle = spec.lipHex;
   ctx.fill();
 
-  // Spokes / disc preview matching spokeStyle
   ctx.save();
   ctx.translate(cx, cy);
   ctx.fillStyle = spec.rimHex;
   ctx.strokeStyle = spec.rimHex;
 
-  if (spec.spokeStyle === 'steelie_holes' || spec.spokeStyle === 'aero_disc') {
-    ctx.beginPath();
-    ctx.arc(0, 0, rimOuter - 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalCompositeOperation = 'destination-out';
-    const holeCount = spec.spokeCount;
-    const hr = spec.spokeStyle === 'aero_disc' ? 2.4 : 4.2;
-    for (let i = 0; i < holeCount; i++) {
-      const a = (i / holeCount) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * (rimOuter * 0.62), Math.sin(a) * (rimOuter * 0.62), hr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalCompositeOperation = 'source-over';
-  } else {
-    const n = spec.spokeCount;
-    for (let i = 0; i < n; i++) {
+  if (spec.spokeStyle === 'm2_y_spoke') {
+    // 788M crisp interlocking Y-spoke pairs
+    for (let i = 0; i < 10; i++) {
       ctx.save();
-      ctx.rotate((i / n) * Math.PI * 2);
-      if (spec.spokeStyle === 'mesh_y' || spec.spokeStyle === 'split_5') {
-        ctx.lineWidth = spec.spokeStyle === 'mesh_y' ? 2.4 : 3.2;
-        ctx.beginPath();
-        ctx.moveTo(0, -6);
-        ctx.lineTo(-4.5, -rimOuter + 4);
-        ctx.moveTo(0, -6);
-        ctx.lineTo(4.5, -rimOuter + 4);
-        ctx.stroke();
-      } else if (spec.spokeStyle === 'tri_spoke') {
-        ctx.fillRect(-5.5, -rimOuter + 4, 11, rimOuter - 10);
-      } else if (spec.spokeStyle === 'turbine') {
-        ctx.beginPath();
-        ctx.moveTo(-2, -7);
-        ctx.lineTo(4.5, -rimOuter + 4);
-        ctx.lineTo(8, -rimOuter + 4);
-        ctx.lineTo(1.5, -7);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        const sw = spec.spokeCount <= 6 ? 5.2 : 3.0;
-        ctx.fillRect(-sw * 0.5, -rimOuter + 4, sw, rimOuter - 10);
-      }
+      ctx.rotate((i / 10) * Math.PI * 2);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(-3.8, -rimOuter + 3.5);
+      ctx.moveTo(0, -6);
+      ctx.lineTo(3.8, -rimOuter + 3.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (spec.spokeStyle === 'x6m_star_spoke') {
+    // 809M Bi-color machined Star-Spoke split pairs
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.rotate((i / 6) * Math.PI * 2);
+      ctx.strokeStyle = spec.rimHex;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(-2.5, -7);
+      ctx.lineTo(-6.2, -rimOuter + 3.5);
+      ctx.moveTo(2.5, -7);
+      ctx.lineTo(6.2, -rimOuter + 3.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = spec.lipHex;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-2.5, -7);
+      ctx.lineTo(-6.2, -rimOuter + 3.5);
+      ctx.moveTo(2.5, -7);
+      ctx.lineTo(6.2, -rimOuter + 3.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else {
+    // Dodge Hellcat 7-Split Y/Fork Forged Spokes
+    for (let i = 0; i < 7; i++) {
+      ctx.save();
+      ctx.rotate((i / 7) * Math.PI * 2);
+      ctx.strokeStyle = spec.lipHex;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-1.5, -7);
+      ctx.lineTo(-5.0, -rimOuter + 3.5);
+      ctx.moveTo(1.5, -7);
+      ctx.lineTo(5.0, -rimOuter + 3.5);
+      ctx.stroke();
       ctx.restore();
     }
   }
 
-  // Center hub & lugs
+  // Center hub & 5 lug nuts
   ctx.beginPath();
-  ctx.arc(0, 0, 8.2, 0, Math.PI * 2);
+  ctx.arc(0, 0, 7.6, 0, Math.PI * 2);
   ctx.fillStyle = spec.rimHex;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
-  ctx.fillStyle = spec.centerLock ? '#ef4444' : '#0f172a';
+  ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+  ctx.fillStyle = spec.brand === 'Dodge SRT' ? '#dc2626' : '#1d4ed8';
   ctx.fill();
-
-  if (!spec.centerLock) {
-    ctx.fillStyle = '#e2e8f0';
-    for (let b = 0; b < 5; b++) {
-      const a = (b / 5) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * 5.6, Math.sin(a) * 5.6, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  if (spec.spokeStyle === 'beadlock') {
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2;
+  ctx.fillStyle = '#e2e8f0';
+  for (let b = 0; b < 5; b++) {
+    const a = (b / 5) * Math.PI * 2;
     ctx.beginPath();
-    ctx.arc(0, 0, rimOuter - 1.5, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(Math.cos(a) * 5.2, Math.sin(a) * 5.2, 1.0, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 
@@ -274,7 +262,7 @@ export function getWheelThumbnailUrl(spec: WheelSpec): string {
 }
 
 // ============================================================================
-// REAL 3D WHEEL / RIM / TIRE GEOMETRY BUILDER
+// TIRE COMPOUND TEXTURES & SIDEWALL LETTERING
 // ============================================================================
 
 export type WheelTyreCompound = 'OFFROAD' | 'TOURING' | 'SPORT' | 'SEMI-SLICK';
@@ -284,7 +272,6 @@ const compoundTireTexCache = new Map<
   { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }
 >();
 let sharedTireLatheGeo: THREE.LatheGeometry | null = null;
-let sharedOffroadLugGeo: THREE.BufferGeometry | null = null;
 
 export function getCompoundTireTextures(
   compound: WheelTyreCompound,
@@ -306,7 +293,6 @@ export function getCompoundTireTextures(
   const bCtx = bumpCanvas.getContext('2d');
   if (!cCtx || !bCtx) return null;
 
-  // Solid deep rubber base
   const baseRubber =
     compound === 'OFFROAD'
       ? '#262b33'
@@ -321,7 +307,6 @@ export function getCompoundTireTextures(
   bCtx.fillStyle = compound === 'SEMI-SLICK' ? '#dadada' : '#cfcfcf';
   bCtx.fillRect(0, 0, w, h);
 
-  // Micro rubber grain across tread surface
   cCtx.fillStyle = 'rgba(255,255,255,0.025)';
   for (let gx = 0; gx < w; gx += 4) {
     cCtx.fillRect(gx, 0, 1, h);
@@ -362,13 +347,10 @@ export function getCompoundTireTextures(
   };
 
   if (compound === 'OFFROAD') {
-    // Bold staggered A/T + M/T mud blocks & alternating shoulder notches matching OFFROAD reference
-    // Carve deep interlocking void channels between raised sculpted lugs
     cCtx.fillStyle = grooveDark;
     bCtx.fillStyle = grooveBump;
     const stepX = 64;
     for (let x = 0; x < w; x += stepX) {
-      // Shoulder voids (alternating wide/narrow lugs on both edges)
       for (const shift of [-w, 0, w]) {
         cCtx.beginPath();
         cCtx.moveTo(x + shift, 0);
@@ -403,191 +385,68 @@ export function getCompoundTireTextures(
         bCtx.closePath();
         bCtx.fill();
       }
-      // Interlocking zig-zag center terrain channels
       drawGrooveLine(x + 14, 62, x + 46, 128, 12);
       drawGrooveLine(x + 46, 128, x + 16, 194, 12);
       drawGrooveLine(x + 36, 46, x + 64, 72, 10);
       drawGrooveLine(x + 4, 184, x + 32, 210, 10);
-      // Center block sipes
       drawGrooveLine(x + 24, 96, x + 42, 96, 3, true);
       drawGrooveLine(x + 54, 160, x + 72, 160, 3, true);
     }
-    // Thin jagged circumferential divider channels
     for (const cy of [64, 192]) {
       drawGrooveLine(0, cy, w, cy, 8);
     }
   } else if (compound === 'SEMI-SLICK') {
-    // Sleek R-compound track slick: smooth contact crown + 2 deep twin main grooves + curved aero shoulder cuts
-    for (const cy of [88, 168]) {
-      cCtx.fillStyle = grooveDark;
-      bCtx.fillStyle = grooveBump;
-      cCtx.fillRect(0, cy - 4, w, 8);
-      bCtx.fillRect(0, cy - 4, w, 8);
+    for (const cy of [76, 180]) {
+      drawGrooveLine(0, cy, w, cy, 11);
     }
-    // Subtle center spine channel + curved track evacuation slits
-    cCtx.fillStyle = midGroove;
-    bCtx.fillStyle = midBump;
-    cCtx.fillRect(0, 126, w, 4);
-    bCtx.fillRect(0, 126, w, 4);
-
-    const pitch = 64;
-    for (let x = 0; x < w; x += pitch) {
-      drawGrooveLine(x + 6, 18, x + 34, 82, 5.5);
-      drawGrooveLine(x + 38, 238, x + 66, 174, 5.5);
-      drawGrooveLine(x + 22, 94, x + 38, 118, 3.2, true);
-      drawGrooveLine(x + 54, 162, x + 70, 138, 3.2, true);
+    drawGrooveLine(0, 128, w, 128, 5, true);
+    for (let x = 0; x < w; x += 64) {
+      drawGrooveLine(x + 6, 4, x + 34, 74, 8);
+      drawGrooveLine(x + 38, 252, x + 66, 182, 8);
     }
   } else if (compound === 'SPORT') {
-    // Symmetric directional V-chevron performance grooves + center rib matching SPORT reference
-    for (const cy of [94, 162]) {
-      cCtx.fillStyle = grooveDark;
-      bCtx.fillStyle = grooveBump;
-      cCtx.fillRect(0, cy - 3.5, w, 7);
-      bCtx.fillRect(0, cy - 3.5, w, 7);
+    for (const cy of [84, 114, 142, 172]) {
+      drawGrooveLine(0, cy, w, cy, 8);
     }
-    cCtx.fillStyle = grooveDark;
-    bCtx.fillStyle = grooveBump;
-    cCtx.fillRect(0, 125.5, w, 5);
-    bCtx.fillRect(0, 125.5, w, 5);
-
-    const pitch = 42.666;
-    for (let i = 0; i < 12; i++) {
-      const x = i * pitch;
-      // Swept directional V grooves from center out to shoulders
-      drawGrooveLine(x + 24, 118, x + 6, 20, 6.2);
-      drawGrooveLine(x + 24, 138, x + 6, 236, 6.2);
-      // Secondary intermediate sipes between main chevrons
-      drawGrooveLine(x + 42, 86, x + 30, 28, 3.2, true);
-      drawGrooveLine(x + 42, 170, x + 30, 228, 3.2, true);
+    for (let x = 0; x < w; x += 44) {
+      drawGrooveLine(x, 82, x + 30, 8, 6);
+      drawGrooveLine(x + 14, 174, x + 44, 248, 6);
+      drawGrooveLine(x + 8, 86, x + 22, 112, 4, true);
+      drawGrooveLine(x + 24, 144, x + 38, 170, 4, true);
     }
   } else {
-    // TOURING multi-rib street channels + fine rain sipes matching TOURING reference
-    for (const cy of [76, 108, 148, 180]) {
-      cCtx.fillStyle = grooveDark;
-      bCtx.fillStyle = grooveBump;
-      cCtx.fillRect(0, cy - 3.5, w, 7);
-      bCtx.fillRect(0, cy - 3.5, w, 7);
+    for (const cy of [72, 108, 148, 184]) {
+      drawGrooveLine(0, cy, w, cy, 7);
     }
-    const pitch = 32;
-    for (let i = 0; i < 16; i++) {
-      const x = i * pitch;
-      drawGrooveLine(x + 4, 22, x + 14, 72, 4.2);
-      drawGrooveLine(x + 4, 234, x + 14, 184, 4.2);
-      drawGrooveLine(x + 18, 82, x + 26, 104, 2.8, true);
-      drawGrooveLine(x + 18, 174, x + 26, 152, 2.8, true);
-      drawGrooveLine(x + 8, 114, x + 18, 142, 2.6, true);
+    for (let x = 0; x < w; x += 36) {
+      drawGrooveLine(x, 68, x + 20, 10, 5);
+      drawGrooveLine(x + 18, 188, x + 38, 246, 5);
+      drawGrooveLine(x + 6, 74, x + 16, 106, 3.5, true);
+      drawGrooveLine(x + 22, 150, x + 32, 182, 3.5, true);
+      drawGrooveLine(x + 10, 112, x + 24, 144, 3, true);
     }
   }
 
   const map = new THREE.CanvasTexture(colorCanvas);
-  map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.ClampToEdgeWrapping;
-  map.generateMipmaps = false;
-  map.minFilter = THREE.LinearFilter;
-  map.magFilter = THREE.LinearFilter;
-  map.repeat.set(compound === 'OFFROAD' ? 5 : 6, 1);
+  map.repeat.set(6, 1);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.ClampToEdgeWrapping;
-  bumpMap.generateMipmaps = false;
-  bumpMap.minFilter = THREE.LinearFilter;
-  bumpMap.magFilter = THREE.LinearFilter;
-  bumpMap.repeat.set(compound === 'OFFROAD' ? 5 : 6, 1);
+  bumpMap.repeat.set(6, 1);
+  bumpMap.anisotropy = 4;
 
   const pair = { map, bumpMap };
   compoundTireTexCache.set(compound, pair);
   return pair;
 }
 
-/**
- * Compact beveled mud-terrain lug ring around unit radius (r = 0.992, spin axis +Z)
- * reserved strictly for aftermarket custom beadlock/offroad wheel builds.
- */
-export function getSharedOffroadLugGeometry(): THREE.BufferGeometry {
-  if (sharedOffroadLugGeo) return sharedOffroadLugGeo;
-
-  const teethCount = 24;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-
-  const pushBox = (
-    cx: number,
-    cy: number,
-    cz: number,
-    ang: number,
-    radH: number,
-    tangW: number,
-    axialLen: number,
-  ) => {
-    const hw = tangW * 0.5;
-    const hh = radH * 0.5;
-    const hd = axialLen * 0.5;
-
-    const unitVerts = [
-      [-hw, -hh, -hd],
-      [hw, -hh, -hd],
-      [hw * 0.78, hh, -hd * 0.85],
-      [-hw * 0.78, hh, -hd * 0.85],
-      [-hw, -hh, hd],
-      [hw, -hh, hd],
-      [hw * 0.78, hh, hd * 0.85],
-      [-hw * 0.78, hh, hd * 0.85],
-    ];
-
-    const cosA = Math.cos(ang);
-    const sinA = Math.sin(ang);
-
-    const worldVerts = unitVerts.map(([lx, ly, lz]) => [
-      cx + lx * cosA - ly * sinA,
-      cy + lx * sinA + ly * cosA,
-      cz + lz,
-    ]);
-
-    const faces: Array<{ idx: [number, number, number, number]; n: [number, number, number] }> = [
-      { idx: [0, 3, 2, 1], n: [0, 0, -1] },
-      { idx: [4, 5, 6, 7], n: [0, 0, 1] },
-      { idx: [0, 1, 5, 4], n: [sinA, -cosA, 0] },
-      { idx: [3, 7, 6, 2], n: [-sinA, cosA, 0] },
-      { idx: [1, 2, 6, 5], n: [cosA, sinA, 0] },
-      { idx: [0, 4, 7, 3], n: [-cosA, -sinA, 0] },
-    ];
-
-    for (const f of faces) {
-      const baseV = positions.length / 3;
-      for (const vi of f.idx) {
-        const v = worldVerts[vi];
-        positions.push(v[0], v[1], v[2]);
-        normals.push(f.n[0], f.n[1], f.n[2]);
-      }
-      indices.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
-    }
-  };
-
-  for (let i = 0; i < teethCount; i++) {
-    const ang = (i / teethCount) * Math.PI * 2;
-    const alt = i % 2 === 0 ? 1 : -1;
-    const rCenter = 0.996;
-    const cx = Math.cos(ang) * rCenter;
-    const cy = Math.sin(ang) * rCenter;
-    pushBox(cx, cy, alt * 0.25, ang - Math.PI * 0.5, 0.036, 0.13, 0.30);
-    pushBox(cx, cy, -alt * 0.06, ang - Math.PI * 0.5, 0.032, 0.11, 0.22);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  sharedOffroadLugGeo = geo;
-  return geo;
-}
-
 function getSharedTireGeometry(): THREE.LatheGeometry {
   if (sharedTireLatheGeo) return sharedTireLatheGeo;
-  // Lathe revolved around Y axis; outer radius = 1.0, width = 0.86 (rounded shoulder profile)
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.50, -0.14),
     new THREE.Vector2(0.74, -0.30),
@@ -604,9 +463,7 @@ function getSharedTireGeometry(): THREE.LatheGeometry {
     new THREE.Vector2(0.50, -0.14),
   ];
   const geo = new THREE.LatheGeometry(pts, 44);
-  // Rotate so spin axis is +Z (outward) and radial plane is XY
   geo.rotateX(Math.PI * 0.5);
-  // Remap UVs so V=[0..1] covers only the tread crown & shoulder bevel while sidewalls stay solid clean rubber
   const posAttr = geo.attributes.position;
   const uvAttr = geo.attributes.uv;
   if (posAttr && uvAttr) {
@@ -635,8 +492,7 @@ export interface Custom3DWheelHandle {
 }
 
 /**
- * Builds a complete, precision 3D wheel + tire assembly for any of the 60 WheelSpec options.
- * Oriented with spin axis along +Z (outward face at +Z) and scaled to exact tireRadius & tireWidth.
+ * Lightweight fallback assembly used briefly only while a donor car GLB wheel is streaming.
  */
 export function buildCustom3DWheelGroup(
   spec: WheelSpec,
@@ -650,18 +506,14 @@ export function buildCustom3DWheelGroup(
   const geosToDispose: THREE.BufferGeometry[] = [];
   const matsToDispose: THREE.Material[] = [];
 
-  // 1. Rubber Tire Mesh + Sculpted 3D Offroad Lug Ring
-  const resolveCompound = (c: WheelTyreCompound): WheelTyreCompound =>
-    spec.tread === 'offroad' ? 'OFFROAD' : c;
-  const effInitCompound = resolveCompound(initialCompound);
-  const tireMaps = getCompoundTireTextures(effInitCompound);
+  const tireMaps = getCompoundTireTextures(initialCompound);
   const tireMat = new THREE.MeshStandardMaterial({
-    color: effInitCompound === 'OFFROAD' ? 0x1e2228 : 0x181a1f,
-    roughness: effInitCompound === 'SEMI-SLICK' ? 0.58 : effInitCompound === 'OFFROAD' ? 0.90 : 0.80,
+    color: 0x181a1f,
+    roughness: 0.80,
     metalness: 0.04,
     map: tireMaps?.map ?? null,
     bumpMap: tireMaps?.bumpMap ?? null,
-    bumpScale: effInitCompound === 'OFFROAD' ? 0.042 : effInitCompound === 'SEMI-SLICK' ? 0.008 : 0.016,
+    bumpScale: 0.016,
   });
   matsToDispose.push(tireMat);
 
@@ -670,184 +522,38 @@ export function buildCustom3DWheelGroup(
   tireMesh.receiveShadow = true;
   group.add(tireMesh);
 
-  const lugMat = new THREE.MeshStandardMaterial({
-    color: 0x171a20,
-    roughness: 0.92,
-    metalness: 0.03,
-  });
-  matsToDispose.push(lugMat);
-  const offroadLugMesh = new THREE.Mesh(getSharedOffroadLugGeometry(), lugMat);
-  offroadLugMesh.visible = effInitCompound === 'OFFROAD';
-  group.add(offroadLugMesh);
-
-  // 2. Rim Group (scales independently with RIM SIZE!)
   const rimGroup = new THREE.Group();
   group.add(rimGroup);
 
   const baseRimColor = new THREE.Color(spec.rimHex);
-  const baseLipColor = new THREE.Color(spec.lipHex);
-
   const rimMat = new THREE.MeshStandardMaterial({
     color: baseRimColor.clone(),
     metalness: spec.metalness,
     roughness: spec.roughness,
   });
-  const lipMat = new THREE.MeshStandardMaterial({
-    color: baseLipColor.clone(),
-    metalness: Math.min(0.98, spec.metalness + 0.08),
-    roughness: Math.max(0.08, spec.roughness - 0.04),
-  });
-  const innerBarrelMat = new THREE.MeshStandardMaterial({
+  const backDiscMat = new THREE.MeshStandardMaterial({
     color: 0x050608,
-    metalness: 0.0,
+    metalness: 0,
     roughness: 0.95,
   });
-  const hardwareMat = new THREE.MeshStandardMaterial({
-    color: spec.centerLock ? 0xdc2626 : 0xe2e8f0,
-    metalness: 0.92,
-    roughness: 0.14,
-  });
-  matsToDispose.push(rimMat, lipMat, innerBarrelMat, hardwareMat);
+  matsToDispose.push(rimMat, backDiscMat);
 
-  // Outer Stepped Lip & Inner Barrel (normalized rim radius = 1.0, outer lip sits proud at z = +0.49)
-  const faceZ = 0.46 - spec.dishDepth * 0.15;
-  const barrelPts: THREE.Vector2[] = [
-    new THREE.Vector2(0.88, -0.43),
-    new THREE.Vector2(1.01, -0.43),
-    new THREE.Vector2(1.01, 0.49),
-    new THREE.Vector2(0.94, 0.49),
-    new THREE.Vector2(0.91, faceZ),
-    new THREE.Vector2(0.88, faceZ),
-    new THREE.Vector2(0.88, -0.43),
-  ];
-  const barrelGeo = new THREE.LatheGeometry(barrelPts, 36);
-  barrelGeo.rotateX(Math.PI * 0.5);
-  barrelGeo.computeVertexNormals();
-  geosToDispose.push(barrelGeo);
-
-  const barrelMesh = new THREE.Mesh(barrelGeo, lipMat);
-  rimGroup.add(barrelMesh);
-
-  // Dark Backing Plate inside barrel (sits behind face/spokes and in front of tire bead so cutouts stay dark)
-  const backDiscGeo = new THREE.CircleGeometry(0.89, 28);
+  const backDiscGeo = new THREE.CircleGeometry(0.92, 24);
   geosToDispose.push(backDiscGeo);
-  const backDisc = new THREE.Mesh(backDiscGeo, innerBarrelMat);
-  backDisc.position.z = faceZ - 0.075;
+  const backDisc = new THREE.Mesh(backDiscGeo, backDiscMat);
+  backDisc.position.z = 0.25;
   rimGroup.add(backDisc);
 
-  // Beadlock accent ring if offroad
-  if (spec.spokeStyle === 'beadlock') {
-    const ringGeo = new THREE.TorusGeometry(0.97, 0.035, 8, 28);
-    geosToDispose.push(ringGeo);
-    const ringMesh = new THREE.Mesh(ringGeo, hardwareMat);
-    ringMesh.position.z = 0.48;
-    rimGroup.add(ringMesh);
-  }
-
-  // 3. Spokes / Face Geometry matching spokeStyle
-  const n = Math.max(3, spec.spokeCount);
-  if (spec.spokeStyle === 'steelie_holes' || spec.spokeStyle === 'aero_disc') {
-    // Deep dish face disc with radial ring of cutouts (extruded ShapeGeometry)
-    const discShape = new THREE.Shape();
-    discShape.absarc(0, 0, 0.91, 0, Math.PI * 2, false);
-    const holeR = spec.spokeStyle === 'aero_disc' ? 0.07 : 0.115;
-    const holeRingR = 0.62;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2;
-      const hole = new THREE.Path();
-      hole.absarc(Math.cos(a) * holeRingR, Math.sin(a) * holeRingR, holeR, 0, Math.PI * 2, true);
-      discShape.holes.push(hole);
-    }
-    const discGeo = new THREE.ExtrudeGeometry(discShape, {
-      depth: 0.06,
-      bevelEnabled: true,
-      bevelThickness: 0.015,
-      bevelSize: 0.015,
-      bevelSegments: 2,
-      curveSegments: 16,
-    });
-    geosToDispose.push(discGeo);
-    const discMesh = new THREE.Mesh(discGeo, rimMat);
-    discMesh.position.z = faceZ - 0.03;
-    rimGroup.add(discMesh);
-  } else {
-    // 3D Concave Spoke Assembly
-    const spokeThickZ = 0.075;
-    if (spec.spokeStyle === 'mesh_y' || spec.spokeStyle === 'split_5') {
-      const barGeo = new THREE.BoxGeometry(spec.spokeStyle === 'mesh_y' ? 0.068 : 0.095, 0.74, spokeThickZ);
-      geosToDispose.push(barGeo);
-      for (let i = 0; i < n; i++) {
-        const spokeAngle = (i / n) * Math.PI * 2;
-        const pairGroup = new THREE.Group();
-        pairGroup.rotation.z = spokeAngle;
-
-        for (const sgn of [-1, 1]) {
-          const leg = new THREE.Mesh(barGeo, rimMat);
-          leg.position.set(sgn * 0.115, 0.50, faceZ + 0.01);
-          leg.rotation.z = -sgn * 0.24;
-          leg.rotation.x = -0.10; // concave dish angle
-          pairGroup.add(leg);
-        }
-        rimGroup.add(pairGroup);
-      }
-    } else if (spec.spokeStyle === 'turbine') {
-      const bladeGeo = new THREE.BoxGeometry(0.11, 0.74, spokeThickZ);
-      geosToDispose.push(bladeGeo);
-      for (let i = 0; i < n; i++) {
-        const spoke = new THREE.Mesh(bladeGeo, rimMat);
-        const a = (i / n) * Math.PI * 2;
-        spoke.rotation.z = a + 0.24;
-        spoke.position.set(Math.cos(a + Math.PI * 0.5) * 0.52, Math.sin(a + Math.PI * 0.5) * 0.52, faceZ);
-        rimGroup.add(spoke);
-      }
-    } else {
-      const spokeWidth =
-        spec.spokeStyle === 'tri_spoke'
-          ? 0.24
-          : spec.spokeStyle === 'deep_dish_5' || spec.spokeStyle === 'star_5'
-            ? 0.165
-            : spec.spokeStyle === 'te37_6'
-              ? 0.145
-              : 0.088;
-      const spokeGeo = new THREE.BoxGeometry(spokeWidth, 0.74, spokeThickZ);
-      geosToDispose.push(spokeGeo);
-      for (let i = 0; i < n; i++) {
-        const holder = new THREE.Group();
-        holder.rotation.z = (i / n) * Math.PI * 2;
-        const spoke = new THREE.Mesh(spokeGeo, rimMat);
-        spoke.position.set(0, 0.52, faceZ + 0.01);
-        spoke.rotation.x = -spec.dishDepth * 0.16;
-        holder.add(spoke);
-        rimGroup.add(holder);
-      }
-    }
-  }
-
-  // 4. Center Forged Hub + Lug Nuts / Center Lock
-  const hubGeo = new THREE.CylinderGeometry(0.22, 0.25, 0.12, 20);
-  hubGeo.rotateX(Math.PI * 0.5);
-  geosToDispose.push(hubGeo);
-  const hubMesh = new THREE.Mesh(hubGeo, rimMat);
-  hubMesh.position.z = faceZ + 0.02;
-  rimGroup.add(hubMesh);
-
-  if (spec.centerLock) {
-    const nutGeo = new THREE.CylinderGeometry(0.095, 0.11, 0.09, 8);
-    nutGeo.rotateX(Math.PI * 0.5);
-    geosToDispose.push(nutGeo);
-    const nutMesh = new THREE.Mesh(nutGeo, hardwareMat);
-    nutMesh.position.z = faceZ + 0.07;
-    rimGroup.add(nutMesh);
-  } else {
-    const lugGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.06, 8);
-    lugGeo.rotateX(Math.PI * 0.5);
-    geosToDispose.push(lugGeo);
-    for (let b = 0; b < 5; b++) {
-      const a = (b / 5) * Math.PI * 2;
-      const lug = new THREE.Mesh(lugGeo, hardwareMat);
-      lug.position.set(Math.cos(a) * 0.14, Math.sin(a) * 0.14, faceZ + 0.065);
-      rimGroup.add(lug);
-    }
+  const spokeGeo = new THREE.BoxGeometry(0.09, 0.74, 0.075);
+  geosToDispose.push(spokeGeo);
+  const n = Math.max(5, spec.spokeCount);
+  for (let i = 0; i < n; i++) {
+    const holder = new THREE.Group();
+    holder.rotation.z = (i / n) * Math.PI * 2;
+    const spoke = new THREE.Mesh(spokeGeo, rimMat);
+    spoke.position.set(0, 0.50, 0.34);
+    holder.add(spoke);
+    rimGroup.add(holder);
   }
 
   const applyScale = (wheelSize: number, rimSize: number, widthScale: number) => {
@@ -855,14 +561,8 @@ export function buildCustom3DWheelGroup(
     const clampedWidth = Math.max(0.70, Math.min(1.50, widthScale || 1));
     const effRadius = baseTireRadius * clampedWheel;
     const effWidth = baseTireWidth * clampedWidth;
-
     tireMesh.scale.set(effRadius, effRadius, effWidth);
-    offroadLugMesh.scale.set(effRadius * 0.99, effRadius * 0.99, effWidth * 0.95);
-
-    const effRimRatio = Math.max(
-      0.52,
-      Math.min(0.86, spec.defaultRimRatio * (rimSize || 1)),
-    );
+    const effRimRatio = Math.max(0.52, Math.min(0.86, spec.defaultRimRatio * (rimSize || 1)));
     const rimRad = effRadius * effRimRatio;
     rimGroup.scale.set(rimRad, rimRad, effWidth * 0.98);
   };
@@ -870,23 +570,21 @@ export function buildCustom3DWheelGroup(
   const applyTint = (hex: string) => {
     if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
       rimMat.color.set(hex);
-      lipMat.color.set(hex).lerp(baseLipColor, 0.28);
     } else {
       rimMat.color.copy(baseRimColor);
-      lipMat.color.copy(baseLipColor);
     }
   };
 
   const applyTyreCompound = (compound: WheelTyreCompound) => {
-    const eff = resolveCompound(compound);
-    const nextMaps = getCompoundTireTextures(eff);
-    tireMat.color.setHex(eff === 'OFFROAD' ? 0x1e2228 : eff === 'SEMI-SLICK' ? 0x121419 : 0x181a1f);
-    tireMat.roughness = eff === 'SEMI-SLICK' ? 0.58 : eff === 'OFFROAD' ? 0.90 : 0.80;
+    const nextMaps = getCompoundTireTextures(compound);
+    tireMat.color.setHex(
+      compound === 'OFFROAD' ? 0x1e2228 : compound === 'SEMI-SLICK' ? 0x121419 : 0x181a1f,
+    );
+    tireMat.roughness = compound === 'SEMI-SLICK' ? 0.58 : compound === 'OFFROAD' ? 0.90 : 0.80;
     tireMat.map = nextMaps?.map ?? null;
     tireMat.bumpMap = nextMaps?.bumpMap ?? null;
-    tireMat.bumpScale = eff === 'OFFROAD' ? 0.042 : eff === 'SEMI-SLICK' ? 0.008 : 0.016;
+    tireMat.bumpScale = compound === 'OFFROAD' ? 0.042 : compound === 'SEMI-SLICK' ? 0.008 : 0.016;
     tireMat.needsUpdate = true;
-    offroadLugMesh.visible = eff === 'OFFROAD';
   };
 
   applyScale(1, 1, 1);
@@ -914,11 +612,6 @@ export interface TireSidewallTextOptions {
 
 let sharedSidewallRingGeo: THREE.BufferGeometry | null = null;
 
-/**
- * Curved annular ring matching the rounded black tire sidewall shoulder profile.
- * Outer radius = 1.0 (normalized), Z rises along the rubber bulge so text hugs the tire
- * cleanly without clipping or floating at any viewing angle.
- */
 export function getSharedTireSidewallTextGeometry(): THREE.BufferGeometry {
   if (sharedSidewallRingGeo) return sharedSidewallRingGeo;
   const innerR = 0.69;
@@ -931,7 +624,6 @@ export function getSharedTireSidewallTextGeometry(): THREE.BufferGeometry {
     const y = pos.getY(i);
     const r = Math.hypot(x, y);
     const t = Math.max(0, Math.min(1, (r - innerR) / (outerR - innerR)));
-    // Slight convex curve matching tire rubber shoulder profile (relative to unit tire half-width)
     const zCurve = Math.sin(t * Math.PI * 0.85) * 0.032 + 0.014;
     pos.setZ(i, zCurve);
     uv.setXY(i, 0.5 + (x / outerR) * 0.495, 0.5 + (y / outerR) * 0.495);
@@ -960,10 +652,6 @@ function resolveSidewallFontCss(family?: TireSidewallTextOptions['fontFamily']):
   }
 }
 
-/**
- * Draws curved racing tire lettering twice around the transparent annular sidewall canvas
- * (top arc + opposing bottom arc) so text looks authentic on the black rubber sidewall.
- */
 export function renderTireSidewallTextCanvas(
   canvas: HTMLCanvasElement,
   opts: TireSidewallTextOptions,
@@ -1019,7 +707,6 @@ export function renderTireSidewallTextCanvas(
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(flipForBottom ? a - Math.PI * 0.5 : a + Math.PI * 0.5);
-      // Thin dark rubber outline for crisp contrast against matte tire flesh
       ctx.strokeStyle = 'rgba(0,0,0,0.65)';
       ctx.lineWidth = Math.max(2, fontPx * 0.11);
       ctx.lineJoin = 'round';
@@ -1030,7 +717,6 @@ export function renderTireSidewallTextCanvas(
     }
   };
 
-  // Top arc (reads left-to-right at top of tire) + bottom arc (reads right-side-up at bottom)
   drawArcText(-Math.PI * 0.5, false);
   drawArcText(Math.PI * 0.5, true);
   ctx.restore();
