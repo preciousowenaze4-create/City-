@@ -1843,6 +1843,8 @@ export class CarAudioEngine {
     return buf;
   }
 
+  private static readonly BMW_BACKFIRE_POP_URL = '/audio/vehicles/bmw_m2_cs/pop.wav?v=bmw_s55_real1';
+
   private static readonly REAL_SFX_URLS: readonly string[] = [
     '/audio/sfx/door_open.mp3',
     '/audio/sfx/door_close_1.mp3',
@@ -1856,6 +1858,7 @@ export class CarAudioEngine {
     '/audio/sfx/prop_hit_1.mp3',
     '/audio/sfx/prop_hit_2.mp3',
     '/audio/sfx/thud_1.mp3',
+    '/audio/vehicles/bmw_m2_cs/pop.wav?v=bmw_s55_real1',
   ];
 
   private async preloadRealSfxBuffers(): Promise<void> {
@@ -2986,6 +2989,9 @@ export class CarAudioEngine {
         this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMsBmw + 68);
       }
       this.bmwLastGearNum = curGear;
+      const engineTierNow = getEngineAggressionTier(this.tuningEngineId);
+      const isLimiterCut =
+        atLimiter && loadInput > 0.78 && ((now * (6.2 + engineTierNow * 1.1)) % 1) < 0.34;
       const isShiftCut = nowMsBmw < this.shiftCutUntilMs;
 
       const targets = computeBmwRunningTargets({
@@ -2998,13 +3004,19 @@ export class CarAudioEngine {
         inGear: curGear > 0,
         outsideView,
         isShiftCut,
+        isLimiterCut,
+        engineTier: engineTierNow,
+        exhaustTier: this.tuningExhaustTier,
+        turboTier: this.tuningTurboTier,
+        ecuStage: this.tuningEcuStage,
+        exhaustBurble: this.tuningExhaustBurble,
+        exhaustShot: this.tuningExhaustShot,
         dt: safeDt,
       });
       this.bmwSmoothedLoad = targets.nextSmoothedLoad;
       this.bmwSmoothedRpmNorm = targets.nextSmoothedRpmNorm;
       this.smoothedLoad = targets.nextSmoothedLoad;
       this.prevThrottleInput = loadInput;
-      this.flameEmitter.reset();
 
       const elapsedStart =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
@@ -3051,7 +3063,11 @@ export class CarAudioEngine {
         );
       }
       if (this.bmwRunCutGain) {
-        this.bmwRunCutGain.gain.setTargetAtTime(targets.cutGain, now, isShiftCut ? 0.014 : 0.028);
+        this.bmwRunCutGain.gain.setTargetAtTime(
+          targets.cutGain,
+          now,
+          isLimiterCut ? 0.008 : isShiftCut ? 0.014 : 0.024,
+        );
       }
       if (this.bmwRunHighpass) {
         this.bmwRunHighpass.frequency.setTargetAtTime(targets.highpassHz, now, 0.028);
@@ -3083,7 +3099,8 @@ export class CarAudioEngine {
       this.debugSnapshot.speedKmh = Math.round(Math.max(0, Math.abs(speedKmh)) * 10) / 10;
       this.debugSnapshot.inGear = curGear > 0;
       this.debugSnapshot.lowpassHz = Math.round(targets.lowpassHz);
-      this.debugSnapshot.flameLevel = 0;
+      this.debugSnapshot.flameLevel = this.flameEmitter.getFlameLevel();
+      this.debugSnapshot.lastFlameEvent = this.flameEmitter.getLastEvent();
       this.debugSnapshot.timestampMs = nowMsBmw;
       return;
     }
@@ -3565,13 +3582,13 @@ export class CarAudioEngine {
    * multi-crack burble when `EXHAUST BURBLE` or ECU/exhaust is equipped, and heavier lower-pitched
    * recorded crack when `EXHAUST SHOT` is equipped (zero synthetic oscillator thump).
    */
-  public triggerShiftPop(intensity = 0.85, forceShotgun = false, cutEngine = true): boolean {
-    if (
-      this.isSilentProfile() ||
-      (this.isStartOnlyProfile() && !this.clips.pop) ||
-      (this.clips.singleRevLoop && !this.clips.pop) ||
-      this.profile === 'polestar_4_ev'
-    ) {
+  public triggerShiftPop(
+    intensity = 0.85,
+    forceShotgun = false,
+    cutEngine = true,
+    flameKind?: FlameEventKind,
+  ): boolean {
+    if (this.isSilentProfile() || this.profile === 'polestar_4_ev') {
       return false;
     }
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
@@ -3596,10 +3613,25 @@ export class CarAudioEngine {
             }
           }
         }
-        return this.clips.pop ? (this.bufferCache.get(this.clips.pop) ?? null) : null;
+        const direct = this.clips.pop ? (this.bufferCache.get(this.clips.pop) ?? null) : null;
+        if (direct) return direct;
+        if (this.profile === 'bmw_m2_competition_s55_i6') {
+          const fallback = this.bufferCache.get(CarAudioEngine.BMW_BACKFIRE_POP_URL) ?? null;
+          if (!fallback) {
+            void this.fetchAndDecode(CarAudioEngine.BMW_BACKFIRE_POP_URL);
+          }
+          return fallback;
+        }
+        return null;
       };
       const firstPopBuf = pickPopBuf();
-      if (!firstPopBuf) return false;
+      const eventKind: FlameEventKind = flameKind ?? (cutEngine ? 'upshift' : 'overrun');
+      if (!firstPopBuf) {
+        // Still keep visual burst alive if backfire WAV is still decoding on first tap
+        this.scheduleFlameBurstEvent(0, eventKind, clampNumber(intensity, 0.28, 0.92), 72);
+        this.exhaustPopSeq = (this.exhaustPopSeq + 1) % 1_000_000;
+        return false;
+      }
 
       const isShotgun = forceShotgun || this.tuningExhaustShot;
       const exhaustMul =
@@ -3641,9 +3673,9 @@ export class CarAudioEngine {
         this.emitExhaustCrack(delaySec, burstIntensity);
         this.scheduleFlameBurstEvent(
           delaySec,
-          cutEngine ? 'upshift' : 'overrun',
+          eventKind,
           burstIntensity,
-          isShotgun ? 92 : 74,
+          isShotgun ? 92 : 76,
         );
       };
 
@@ -3721,18 +3753,13 @@ export class CarAudioEngine {
   }
 
   public triggerOverrunBurble(intensity = 0.85): boolean {
-    if (
-      this.isSilentProfile() ||
-      (this.isStartOnlyProfile() && !this.clips.pop) ||
-      (this.clips.singleRevLoop && !this.clips.pop) ||
-      this.profile === 'polestar_4_ev'
-    ) {
+    if (this.isSilentProfile() || this.profile === 'polestar_4_ev') {
       return false;
     }
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
     if (this.sfxVolScale <= 0.01) return false;
     if (this.tuningExhaustShot) {
-      return this.triggerShiftPop(Math.min(1, intensity + 0.12), true, false);
+      return this.triggerShiftPop(Math.min(1, intensity + 0.12), true, false, 'overrun');
     }
     const pool = this.clips.pops;
     const resolveBurbleBuf = (): AudioBuffer | null => {
@@ -3746,7 +3773,16 @@ export class CarAudioEngine {
           }
         }
       }
-      return this.clips.pop ? (this.bufferCache.get(this.clips.pop) ?? null) : null;
+      const direct = this.clips.pop ? (this.bufferCache.get(this.clips.pop) ?? null) : null;
+      if (direct) return direct;
+      if (this.profile === 'bmw_m2_competition_s55_i6') {
+        const fallback = this.bufferCache.get(CarAudioEngine.BMW_BACKFIRE_POP_URL) ?? null;
+        if (!fallback) {
+          void this.fetchAndDecode(CarAudioEngine.BMW_BACKFIRE_POP_URL);
+        }
+        return fallback;
+      }
+      return null;
     };
     const firstBuf = resolveBurbleBuf();
     if (!firstBuf) return false;

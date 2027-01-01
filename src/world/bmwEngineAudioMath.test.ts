@@ -174,3 +174,58 @@ test('BMW dual-phase non-repetitive grain offsets and equal-power curves stay sm
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/start_idle.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/idle.wav')));
 });
+
+test('BMW upgrades amplify audio power and aggression while preserving stock baseline and limiter cut', () => {
+  const baseInput = {
+    rpm: 6200,
+    idleRpm: 780,
+    redlineRpm: 7600,
+    throttle: 0.95,
+    smoothedLoad: 0.9,
+    smoothedRpmNorm: 0.8,
+    inGear: true,
+    outsideView: true,
+    isShiftCut: false,
+    dt: 0.016,
+  };
+
+  const stock = computeBmwRunningTargets(baseInput);
+  const stockExplicitZero = computeBmwRunningTargets({
+    ...baseInput,
+    engineTier: 0,
+    exhaustTier: 0,
+    turboTier: 0,
+    ecuStage: 0,
+    exhaustBurble: false,
+    exhaustShot: false,
+    isLimiterCut: false,
+  });
+  assert.deepEqual(stock, stockExplicitZero);
+  assert.equal(stock.upgradeAggression, 0);
+  assert.equal(stock.cutGain, 1.0);
+
+  const upgraded = computeBmwRunningTargets({
+    ...baseInput,
+    engineTier: 5,
+    exhaustTier: 2,
+    turboTier: 2,
+    ecuStage: 2,
+    exhaustShot: true,
+  });
+  assert.ok(upgraded.upgradeAggression > 0.7);
+  assert.ok(upgraded.runGain > stock.runGain);
+  assert.ok(upgraded.lowShelfDb > stock.lowShelfDb);
+  assert.ok(upgraded.presenceDb > stock.presenceDb);
+  assert.ok(upgraded.driveAmt > stock.driveAmt);
+  assert.ok(upgraded.lowpassHz > stock.lowpassHz);
+  assert.ok(upgraded.playbackRate > stock.playbackRate);
+  assert.ok(upgraded.playbackRate <= 2.38);
+
+  const limiterCut = computeBmwRunningTargets({
+    ...baseInput,
+    engineTier: 3,
+    isLimiterCut: true,
+  });
+  assert.equal(limiterCut.cutGain, 0.44);
+});
+
