@@ -8,6 +8,7 @@ export type EngineIgnitionState = 'off' | 'cranking' | 'running';
 export type EngineSoundProfile =
   | 'no_audio'
   | 'bmw_m2_competition_s55_i6'
+  | 'bmw_x6_m_competition_s63_v8'
   | 'bmw_m2_cs_s58_i6'
   | 'honda_k20a_i4'
   | 'polestar_4_ev'

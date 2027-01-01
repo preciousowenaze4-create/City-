@@ -570,14 +570,19 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015), 
     0,
     'BMW M2 Competition must have 0 supercharger whine',
   );
-  // 3rd car: BMW X6 M Competition (2020) — purchasable dealership car, zero fake audio, 7 built-in body swap slots (40 parts)
+  // 3rd car: BMW X6 M Competition (2020) — purchasable dealership car, real uploaded S63 V8 audio, 7 built-in body swap slots (40 parts)
   const x6m = UPLOADED_GARAGE_CARS[2];
   assert.equal(x6m.id, 'bmw_x6_m_competition_2020');
   assert.equal(x6m.brand, 'BMW');
   assert.equal(x6m.thumbnailUrl, '/models/vehicles/thumb_bmw_x6_m_competition.jpg');
   assert.ok(x6m.priceCash > 0, 'BMW X6 M Competition must be purchasable in the dealership');
-  assert.equal(x6m.physics.engineProfile, 'no_audio');
-  assert.equal(x6m.physics.audioClips.silent, true);
+  assert.equal(x6m.physics.engineProfile, 'bmw_x6_m_competition_s63_v8');
+  assert.equal(x6m.physics.audioClips.silent, undefined);
+  assert.equal(x6m.physics.audioClips.startOnly, true);
+  assert.equal(x6m.physics.audioClips.singleRevLoop, false);
+  assert.ok(x6m.physics.audioClips.continuousStartIdle?.includes('/bmw_x6_m_competition/start_idle.wav'));
+  assert.equal(x6m.physics.audioClips.onLoops?.length ?? 0, 0, 'BMW X6 M Competition must not include fake rev onLoops');
+  assert.equal(x6m.physics.audioClips.offLoops?.length ?? 0, 0, 'BMW X6 M Competition must not include fake offLoops');
   assert.equal(x6m.capabilities?.exhaustTipCount, 4);
   assert.ok(x6m.builtInBodyKits && x6m.builtInBodyKits.slots.length === 7);
   const totalX6mOptions = x6m.builtInBodyKits.slots.reduce((sum, s) => sum + s.options.length, 0);
@@ -588,14 +593,18 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015), 
     'Every X6 M body swap option must map to its built-in Preview_* GLB animation',
   );
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/thumb_bmw_x6_m_competition.jpg')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/start.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/start_idle.wav')));
   const swappedX6m = getEffectiveVehicleSpecs(x6m, { engineId: 'v8_40_biturbo' });
-  assert.equal(swappedX6m.engineSoundProfile, 'no_audio');
-  assert.equal(swappedX6m.swapSoundProfile, 'no_audio');
-  assert.equal(swappedX6m.swapAudioClips?.silent, true);
+  assert.equal(swappedX6m.engineSoundProfile, 'bmw_x6_m_competition_s63_v8');
+  assert.equal(swappedX6m.swapSoundProfile, 'bmw_x6_m_competition_s63_v8');
+  assert.equal(swappedX6m.swapAudioClips?.startOnly, true);
+  assert.ok(swappedX6m.swapAudioClips?.continuousStartIdle?.includes('/bmw_x6_m_competition/start_idle.wav'));
   assert.equal(
     resolveProf({ brand: 'BMW', name: 'X6 M Competition (2020)' }),
-    'no_audio',
-    'BMW X6 M Competition must stay silent until real audio is uploaded',
+    'bmw_x6_m_competition_s63_v8',
+    'BMW X6 M Competition must resolve to its uploaded S63 V8 audio profile',
   );
   assert.equal(
     getOwnedVehicles().some((c) => c.id === 'bmw_x6_m_competition_2020'),
@@ -603,9 +612,9 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015), 
     'Purchasable BMW X6 M Competition must not be auto-granted on default inventory',
   );
   assert.equal(
-    calcScAgg({ profile: 'no_audio', engineId: 'stock', turboTier: 3, ecuStage: 2 }),
+    calcScAgg({ profile: 'bmw_x6_m_competition_s63_v8', engineId: 'stock', turboTier: 3, ecuStage: 2 }),
     0,
-    'Silent car must have 0 supercharger whine',
+    'BMW X6 M Competition twin-turbo V8 must have 0 supercharger whine',
   );
 });
 

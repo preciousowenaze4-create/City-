@@ -128,8 +128,9 @@ test('All 8 vehicle real-recording packs keep full multi-RPM onLoops/offLoops, r
         for (let i = i0; i < i1; i++) sum += startWav.samples[i] * startWav.samples[i];
         return Math.sqrt(sum / Math.max(1, i1 - i0));
       };
-      const barkRms = binRms(0.80, 1.00);
-      const settleRms = binRms(1.05, 1.26);
+      const isX6m = profile === 'bmw_x6_m_competition_s63_v8';
+      const barkRms = isX6m ? binRms(0.72, 1.48) : binRms(0.80, 1.00);
+      const settleRms = isX6m ? binRms(1.52, 1.95) : binRms(1.05, 1.26);
       assert.ok(
         barkRms > settleRms * 1.5,
         `${profile} start.wav must catch bark (${barkRms.toFixed(3)}) then settle into idle (${settleRms.toFixed(3)})`,

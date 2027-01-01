@@ -1755,6 +1755,7 @@ export async function createOpenWorldActors(options: {
               touch.boost ||
               phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
               phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+              phys.engineProfile === 'bmw_x6_m_competition_s63_v8' ||
               phys.engineProfile === 'dodge_hellcat_v8'
             ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
@@ -1772,6 +1773,7 @@ export async function createOpenWorldActors(options: {
             touch.boost ||
             phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
             phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+            phys.engineProfile === 'bmw_x6_m_competition_s63_v8' ||
             phys.engineProfile === 'dodge_hellcat_v8'
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
@@ -1853,6 +1855,7 @@ export async function createOpenWorldActors(options: {
               touch.boost ||
               phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
               phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+              phys.engineProfile === 'bmw_x6_m_competition_s63_v8' ||
               phys.engineProfile === 'dodge_hellcat_v8'
             ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
@@ -1870,6 +1873,7 @@ export async function createOpenWorldActors(options: {
             touch.boost ||
             phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
             phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+            phys.engineProfile === 'bmw_x6_m_competition_s63_v8' ||
             phys.engineProfile === 'dodge_hellcat_v8'
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
@@ -2856,7 +2860,9 @@ export async function createOpenWorldActors(options: {
     } else if (carState.engineState === 'running') {
       const engineTierNow = getEngineAggressionTier(upg.engineId);
       const isHellcatProfDrive = phys.engineProfile === 'dodge_hellcat_v8';
-      const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
+      const isBmwBannerDrive =
+        phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+        phys.engineProfile === 'bmw_x6_m_competition_s63_v8';
       const limiterDip = isBmwBannerDrive
         ? -195 - engineTierNow * 38
         : isHellcatProfDrive
@@ -2910,6 +2916,7 @@ export async function createOpenWorldActors(options: {
       const isBmwFlameNative =
         phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
         phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+        phys.engineProfile === 'bmw_x6_m_competition_s63_v8' ||
         phys.engineProfile === 'dodge_hellcat_v8';
       if (!isElectric) {
         const limCooldown = Math.max(

@@ -189,9 +189,9 @@ export function computeHellcatRunningTargets(
     1.0,
   );
 
-  // Snappy throttle attack, crisp drop straight back to calm V8 idle on pedal release
-  const loadTau = (gas > input.smoothedLoad ? 0.034 : 0.050) * (1 - upgradeAggression * 0.22);
-  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.019 : 0.030) * (1 - upgradeAggression * 0.18);
+  // Snappy throttle attack, instant closed-throttle drop straight back down on pedal release
+  const loadTau = (gas > input.smoothedLoad ? 0.028 : 0.028) * (1 - upgradeAggression * 0.20);
+  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.018 : 0.022) * (1 - upgradeAggression * 0.18);
   const nextSmoothedLoad =
     input.smoothedLoad + (gas - input.smoothedLoad) * (1 - Math.exp(-safeDt / loadTau));
   const nextSmoothedRpmNorm =
@@ -214,16 +214,16 @@ export function computeHellcatRunningTargets(
   const bandRpm = input.bandRpms[targetBandIndex] ?? 2100;
   const bandRate = clampVal(Math.pow(safeRpm / Math.max(900, bandRpm), 0.84), 0.74, 1.24);
 
-  // Full, aggressive HEMI V8 presence even when stock — strong on phone speakers and headphones
+  // Full, aggressive HEMI V8 presence on gas — drops immediately to a calm coast when lifting off
   const idleGain = clampVal(
     idleCurve * (1.06 + upgradeAggression * 0.08 + nextSmoothedLoad * 0.04),
     0,
     1.18,
   );
   const loadPower =
-    0.76 +
-    nextSmoothedLoad * (0.44 + upgradeAggression * 0.14) +
-    nextSmoothedRpmNorm * (0.22 + upgradeAggression * 0.10);
+    0.32 +
+    nextSmoothedLoad * (0.72 + upgradeAggression * 0.16) +
+    nextSmoothedRpmNorm * (0.08 + 0.19 * nextSmoothedLoad + upgradeAggression * 0.10);
   const driveGain = clampVal(
     driveCurve * loadPower * (input.inGear && nextSmoothedLoad > 0.08 ? 1.06 : 1.0),
     0,
@@ -255,38 +255,45 @@ export function computeHellcatRunningTargets(
   }
 
   // Phone-speaker punchy HEMI V8 EQ (152-176 Hz chest rumble + rich harmonic bite)
-  const highpassHz = clampVal(38 + nextSmoothedLoad * 18 + nextSmoothedRpmNorm * 14, 34, 72);
+  const highpassHz = clampVal(38 + nextSmoothedLoad * 18 + nextSmoothedRpmNorm * 10, 34, 72);
   const lowShelfHz = clampVal(152 + nextSmoothedLoad * 18 + upgradeAggression * 6, 146, 184);
   const lowShelfDb = clampVal(
-    5.0 + nextSmoothedLoad * 2.0 - nextSmoothedRpmNorm * 0.6 + upgradeAggression * (1.2 + nextSmoothedLoad * 0.8),
-    3.8,
+    4.6 + nextSmoothedLoad * 2.4 - nextSmoothedRpmNorm * 0.6 + upgradeAggression * (1.2 + nextSmoothedLoad * 0.8),
+    3.6,
     8.6,
   );
   const presenceHz = clampVal(660 + nextSmoothedRpmNorm * 360 + upgradeAggression * 60, 600, 1140);
   const presenceDb = clampVal(
-    1.6 + nextSmoothedLoad * 1.9 + nextSmoothedRpmNorm * 0.6 + upgradeAggression * (0.4 + nextSmoothedLoad * 0.7),
-    1.4,
+    1.4 + nextSmoothedLoad * 2.2 + nextSmoothedRpmNorm * (0.2 + 0.5 * nextSmoothedLoad) + upgradeAggression * (0.4 + nextSmoothedLoad * 0.7),
+    1.2,
     4.6,
   );
   const highShelfDb = clampVal(
-    1.1 + nextSmoothedLoad * 1.6 + nextSmoothedRpmNorm * 0.7 + upgradeAggression * 0.8,
-    0.8,
+    0.8 + nextSmoothedLoad * 2.0 + nextSmoothedRpmNorm * (0.2 + 0.6 * nextSmoothedLoad) + upgradeAggression * 0.8,
+    0.6,
     4.2,
   );
   const driveAmt = clampVal(
-    0.11 + nextSmoothedLoad * 0.10 + nextSmoothedRpmNorm * 0.03 + upgradeAggression * (0.03 + nextSmoothedLoad * 0.04),
-    0.09,
+    0.09 + nextSmoothedLoad * 0.12 + nextSmoothedRpmNorm * (0.01 + 0.03 * nextSmoothedLoad) + upgradeAggression * (0.02 + nextSmoothedLoad * 0.04),
+    0.08,
     0.28,
   );
 
+  // Instant throttle-butterfly filter shutoff on lift-off (no stuck screaming while coasting)
   const exteriorLp = clampVal(
-    3800 + nextSmoothedRpmNorm * 6200 + nextSmoothedLoad * 4200 + upgradeAggression * 1400,
-    3600,
+    2600 +
+      nextSmoothedRpmNorm * (1200 + 5000 * nextSmoothedLoad) +
+      nextSmoothedLoad * 5200 +
+      upgradeAggression * 1400,
+    2400,
     15200,
   );
   const cabinLp = clampVal(
-    1850 + nextSmoothedRpmNorm * 1350 + nextSmoothedLoad * 850 + upgradeAggression * 500,
-    1650,
+    1550 +
+      nextSmoothedRpmNorm * (550 + 1000 * nextSmoothedLoad) +
+      nextSmoothedLoad * 1050 +
+      upgradeAggression * 500,
+    1450,
     4200,
   );
   const lowpassHz = input.outsideView ? exteriorLp : cabinLp;

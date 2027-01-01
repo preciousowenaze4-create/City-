@@ -1054,6 +1054,22 @@ export const BMW_M2_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
   offLoops: [],
 };
 
+export const BMW_X6_M_COMPETITION_AUDIO_CLIPS: VehicleAudioClips = {
+  start: '/audio/vehicles/bmw_x6_m_competition/start.wav?v=x6m_real1',
+  idle: '/audio/vehicles/bmw_x6_m_competition/idle.wav?v=x6m_real1',
+  continuousStartIdle: '/audio/vehicles/bmw_x6_m_competition/start_idle.wav?v=x6m_real1',
+  idleLoopStartSec: 4.9,
+  idleLoopEndSec: 6.45,
+  onLow: '',
+  onHigh: '',
+  offLow: '',
+  offHigh: '',
+  startOnly: true,
+  singleRevLoop: false,
+  onLoops: [],
+  offLoops: [],
+};
+
 export const ENGINE_SOUND_PACKS: Record<Exclude<EngineSoundProfile, 'no_audio'>, EngineSoundPackMeta> = {
   bmw_m2_competition_s55_i6: {
     id: 'bmw_m2_competition_s55_i6',
@@ -1062,6 +1078,14 @@ export const ENGINE_SOUND_PACKS: Record<Exclude<EngineSoundProfile, 'no_audio'>,
     idleRpm: 780,
     redlineRpm: 7600,
     clips: BMW_M2_COMPETITION_AUDIO_CLIPS,
+  },
+  bmw_x6_m_competition_s63_v8: {
+    id: 'bmw_x6_m_competition_s63_v8',
+    label: 'BMW X6 M Competition (S63 4.4L Twin-Turbo V8)',
+    shortDesc: 'Authentic Uploaded Cold-Start + Balanced Boiling V8 Audio',
+    idleRpm: 750,
+    redlineRpm: 7200,
+    clips: BMW_X6_M_COMPETITION_AUDIO_CLIPS,
   },
   bmw_m2_cs_s58_i6: {
     id: 'bmw_m2_cs_s58_i6',
@@ -1252,7 +1276,7 @@ export function resolveEngineProfileForVehicle(input?: {
     return 'no_audio';
   }
   if (/bmw_x6_m|x6[\s_-]*m[\s_-]*competition/i.test(haystack)) {
-    return 'no_audio';
+    return 'bmw_x6_m_competition_s63_v8';
   }
   if (/bmw_m2_competition|m2[\s_-]*competition/i.test(haystack)) {
     return 'bmw_m2_competition_s55_i6';
@@ -2034,8 +2058,8 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
     mileageKm: 0.0,
     builtInBodyKits: BMW_X6_M_COMPETITION_BODY_KIT_CATALOG,
     physics: {
-      engineProfile: 'no_audio',
-      audioClips: SILENT_VEHICLE_AUDIO_CLIPS,
+      engineProfile: 'bmw_x6_m_competition_s63_v8',
+      audioClips: BMW_X6_M_COMPETITION_AUDIO_CLIPS,
       horsepower: 617,
       weightKg: 2370,
       topSpeedKmh: 290,
@@ -2628,6 +2652,7 @@ export function computeSuperchargerAggression(opts: {
   if (
     opts.profile === 'no_audio' ||
     opts.profile === 'bmw_m2_competition_s55_i6' ||
+    opts.profile === 'bmw_x6_m_competition_s63_v8' ||
     opts.profile === 'polestar_4_ev' ||
     opts.profile === 'librecorsa_f1_2026'
   ) {
@@ -3056,6 +3081,7 @@ export function getEffectiveVehicleSpecs(
   const keepNativeAudio =
     car.physics.engineProfile === 'dodge_hellcat_v8' ||
     car.physics.engineProfile === 'bmw_m2_competition_s55_i6' ||
+    car.physics.engineProfile === 'bmw_x6_m_competition_s63_v8' ||
     car.physics.engineProfile === 'no_audio' ||
     Boolean(car.physics.audioClips?.silent) ||
     Boolean(car.physics.audioClips?.startOnly) ||

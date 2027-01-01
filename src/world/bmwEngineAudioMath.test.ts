@@ -229,3 +229,106 @@ test('BMW upgrades amplify audio power and aggression while preserving stock bas
   assert.equal(limiterCut.cutGain, 0.44);
 });
 
+test('BMW X6 M Competition S63 V8 handoff preserves full cold start and running tone responds smoothly to throttle, shifts, and release', () => {
+  // Idle start plays full starter crank + cold-start V8 roar + settle before melting into idle.wav
+  for (const t of [0.0, 0.7, 1.2, 2.5, 4.4]) {
+    const h = computeBmwStartupHandoff({
+      elapsedStartSec: t,
+      throttle: 0,
+      startDurationSec: 6.5,
+      handoffStartSec: null,
+      variant: 'x6m_s63',
+    });
+    assert.equal(h.shouldStartRun, false, `Expected start_idle untouched at ${t}s`);
+  }
+  const hIdleStart = computeBmwStartupHandoff({
+    elapsedStartSec: 4.65,
+    throttle: 0,
+    startDurationSec: 6.5,
+    handoffStartSec: null,
+    variant: 'x6m_s63',
+  });
+  assert.equal(hIdleStart.shouldStartRun, true);
+  const hEarlyGas = computeBmwStartupHandoff({
+    elapsedStartSec: 1.56,
+    throttle: 0.75,
+    startDurationSec: 6.5,
+    handoffStartSec: null,
+    variant: 'x6m_s63',
+  });
+  assert.equal(hEarlyGas.shouldStartRun, true);
+
+  // Check equal-power handoff curve completes cleanly to 1.0
+  const hDone = computeBmwStartupHandoff({
+    elapsedStartSec: 5.9,
+    throttle: 0,
+    startDurationSec: 6.5,
+    handoffStartSec: 4.65,
+    variant: 'x6m_s63',
+  });
+  assert.equal(hDone.runBlend, 1.0);
+  assert.ok(hDone.startGainMul < 1e-5);
+
+  // Idle -> WOT climb -> instant gas-release drop
+  const idleOut = computeBmwRunningTargets({
+    rpm: 750,
+    idleRpm: 750,
+    redlineRpm: 7200,
+    throttle: 0,
+    smoothedLoad: 0,
+    smoothedRpmNorm: 0,
+    inGear: false,
+    outsideView: true,
+    isShiftCut: false,
+    variant: 'x6m_s63',
+    dt: 0.016,
+  });
+  assert.ok(idleOut.playbackRate >= 0.96 && idleOut.playbackRate <= 1.01);
+  assert.ok(idleOut.runGain >= 2.02 && idleOut.runGain <= 2.15);
+
+  const wotOut = computeBmwRunningTargets({
+    rpm: 6400,
+    idleRpm: 750,
+    redlineRpm: 7200,
+    throttle: 1.0,
+    smoothedLoad: 0.95,
+    smoothedRpmNorm: 0.86,
+    inGear: true,
+    outsideView: true,
+    isShiftCut: false,
+    variant: 'x6m_s63',
+    dt: 0.016,
+  });
+  assert.ok(wotOut.playbackRate > 1.85 && wotOut.playbackRate < 2.20);
+  assert.ok(wotOut.runGain > 3.5);
+  assert.ok(wotOut.lowpassHz > 9000);
+
+  // Releasing gas in gear immediately drops gain and lowpass brightness
+  let load = wotOut.nextSmoothedLoad;
+  let rpmN = wotOut.nextSmoothedRpmNorm;
+  let rel = wotOut;
+  for (let i = 0; i < 12; i++) {
+    rel = computeBmwRunningTargets({
+      rpm: 6000,
+      idleRpm: 750,
+      redlineRpm: 7200,
+      throttle: 0,
+      smoothedLoad: load,
+      smoothedRpmNorm: rpmN,
+      inGear: true,
+      outsideView: true,
+      isShiftCut: false,
+      variant: 'x6m_s63',
+      dt: 0.016,
+    });
+    load = rel.nextSmoothedLoad;
+    rpmN = rel.nextSmoothedRpmNorm;
+  }
+  assert.ok(rel.runGain < wotOut.runGain - 1.0, `Expected crisp release drop: ${wotOut.runGain} -> ${rel.runGain}`);
+  assert.ok(rel.lowpassHz < wotOut.lowpassHz - 4000, `Expected crisp LP drop: ${wotOut.lowpassHz} -> ${rel.lowpassHz}`);
+
+  // Verify real X6 M WAV assets exist
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/start.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/start_idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/idle.wav')));
+});

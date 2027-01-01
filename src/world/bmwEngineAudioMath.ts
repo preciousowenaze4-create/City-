@@ -23,6 +23,7 @@ export interface BmwRunningTargetInput {
   ecuStage?: number;
   exhaustBurble?: boolean;
   exhaustShot?: boolean;
+  variant?: 'm2_s55' | 'x6m_s63';
   dt: number;
 }
 
@@ -92,10 +93,29 @@ export function computeBmwStartupHandoff(params: {
   throttle: number;
   startDurationSec: number;
   handoffStartSec: number | null;
+  variant?: 'm2_s55' | 'x6m_s63';
 }): BmwStartupHandoffOutput {
   const elapsed = Math.max(0, params.elapsedStartSec);
   const dur = Math.max(1.25, params.startDurationSec);
   const gas = clampVal(params.throttle, 0, 1);
+
+  if (params.variant === 'x6m_s63') {
+    // Let X6 M crank (0..0.72s) + cold-start V8 roar (0.72..1.48s) always finish cleanly.
+    // On idle start, let the full natural settle into balanced boiling idle finish before melting into idle.wav.
+    const triggerAt = gas >= 0.08 ? 1.54 : 4.65;
+    if (params.handoffStartSec === null && elapsed < triggerAt) {
+      return { shouldStartRun: false, handoffStartSec: null, startGainMul: 1.0, runBlend: 0.0 };
+    }
+    const anchor = params.handoffStartSec ?? elapsed;
+    const fadeDur = gas >= 0.20 ? 0.32 : Math.min(1.10, Math.max(0.55, dur - anchor - 0.16));
+    const blend = clampVal((elapsed - anchor) / fadeDur, 0, 1);
+    return {
+      shouldStartRun: true,
+      handoffStartSec: anchor,
+      startGainMul: Math.cos(blend * Math.PI * 0.5),
+      runBlend: Math.sin(blend * Math.PI * 0.5),
+    };
+  }
 
   // Let the real starter crank & catch bark (0.80–1.00s) play intact
   const normalStartAt = 1.08;
@@ -174,72 +194,146 @@ export function computeBmwRunningTargets(input: BmwRunningTargetInput): BmwRunni
     1.0,
   );
 
-  // Crisp instant attack pressing gas, snappy drop straight back to calm idle on pedal release
-  const loadTau = (gas > input.smoothedLoad ? 0.036 : 0.048) * (1 - upgradeAggression * 0.25);
-  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.020 : 0.032) * (1 - upgradeAggression * 0.20);
+  // Crisp instant attack pressing gas, instant closed-throttle drop on pedal release
+  const loadTau = (gas > input.smoothedLoad ? 0.030 : 0.028) * (1 - upgradeAggression * 0.22);
+  const rpmTau = (rawRpmNorm > input.smoothedRpmNorm ? 0.018 : 0.022) * (1 - upgradeAggression * 0.18);
   const nextSmoothedLoad =
     input.smoothedLoad + (gas - input.smoothedLoad) * (1 - Math.exp(-safeDt / loadTau));
   const nextSmoothedRpmNorm =
     input.smoothedRpmNorm + (rawRpmNorm - input.smoothedRpmNorm) * (1 - Math.exp(-safeDt / rpmTau));
 
-  const rpmCurve = Math.pow(nextSmoothedRpmNorm, 0.86);
+  const isX6mV8 = input.variant === 'x6m_s63';
+  const rpmCurve = Math.pow(nextSmoothedRpmNorm, isX6mV8 ? 0.88 : 0.86);
   const loadScale = 0.25 + nextSmoothedLoad * 0.75;
-  // Natural grounded pitch: 1.00x authentic BMW idle -> up to 2.24x stock / 2.38x upgraded redline roar
-  const playbackRate = clampVal(
-    1.0 +
-      rpmCurve * (1.08 + upgradeAggression * 0.14) +
-      nextSmoothedLoad * (0.16 + upgradeAggression * 0.04) +
-      (input.inGear ? 0.0 : -0.02 * (1 - nextSmoothedLoad)),
-    0.94,
-    2.38,
-  );
+  // Natural grounded pitch: X6 M 4.4L V8 stays deeper & heavier than the M2 S55 inline-6
+  const playbackRate = isX6mV8
+    ? clampVal(
+        1.0 +
+          rpmCurve * (0.88 + upgradeAggression * 0.13) +
+          nextSmoothedLoad * (0.22 + upgradeAggression * 0.04) +
+          (input.inGear ? 0.0 : -0.02 * (1 - nextSmoothedLoad)),
+        0.94,
+        2.26,
+      )
+    : clampVal(
+        1.0 +
+          rpmCurve * (0.98 + upgradeAggression * 0.14) +
+          nextSmoothedLoad * (0.24 + upgradeAggression * 0.04) +
+          (input.inGear ? 0.0 : -0.02 * (1 - nextSmoothedLoad)),
+        0.94,
+        2.38,
+      );
 
-  // idle.wav raw RMS is ~0.071 (peak 0.218) — keep steady idle bold & mature, accelerate hard and aggressive
-  const runGain = clampVal(
-    2.06 +
-      nextSmoothedLoad * (0.86 + upgradeAggression * 0.30) +
-      nextSmoothedRpmNorm * (0.68 + upgradeAggression * 0.24) +
-      upgradeAggression * 0.18 * loadScale,
-    1.98,
-    3.92,
-  );
+  // idle.wav raw RMS is ~0.071 (M2) / ~0.072 (X6 M) — bold calm idle, huge aggressive WOT, instant drop on gas release
+  const runGain = isX6mV8
+    ? clampVal(
+        2.08 +
+          nextSmoothedLoad * (1.10 + upgradeAggression * 0.26) +
+          nextSmoothedRpmNorm * (0.22 + 0.44 * nextSmoothedLoad + upgradeAggression * 0.15) +
+          upgradeAggression * 0.16 * loadScale,
+        2.00,
+        3.95,
+      )
+    : clampVal(
+        2.04 +
+          nextSmoothedLoad * (1.12 + upgradeAggression * 0.28) +
+          nextSmoothedRpmNorm * (0.26 + 0.48 * nextSmoothedLoad + upgradeAggression * 0.16) +
+          upgradeAggression * 0.18 * loadScale,
+        1.98,
+        4.02,
+      );
   const cutGain = input.isLimiterCut ? 0.44 : input.isShiftCut ? 0.74 : 1.0;
 
-  // Phone-speaker body (172-198 Hz) + warm harmonic drive fills BMW's 250Hz/1kHz holes cleanly
-  const highpassHz = clampVal(48 + nextSmoothedLoad * 24 + nextSmoothedRpmNorm * 18, 44, 96);
-  const lowShelfHz = clampVal(172 + nextSmoothedLoad * 20 + upgradeAggression * 6, 165, 204);
-  const lowShelfDb = clampVal(
-    5.6 + nextSmoothedLoad * 2.2 - nextSmoothedRpmNorm * 0.8 + upgradeAggression * (1.2 + nextSmoothedLoad * 1.0),
-    4.0,
-    9.8,
-  );
-  const presenceHz = clampVal(680 + nextSmoothedRpmNorm * 680 + upgradeAggression * 60, 620, 1440);
-  const presenceDb = clampVal(
-    3.0 + nextSmoothedLoad * 4.8 + nextSmoothedRpmNorm * 1.6 + upgradeAggression * (0.9 + nextSmoothedLoad * 1.6),
-    2.4,
-    10.4,
-  );
-  const highShelfDb = clampVal(
-    1.8 + nextSmoothedLoad * 2.6 + nextSmoothedRpmNorm * 0.9 + upgradeAggression * 1.2,
-    1.2,
-    6.2,
-  );
-  const driveAmt = clampVal(
-    0.16 + nextSmoothedLoad * 0.28 + nextSmoothedRpmNorm * 0.14 + upgradeAggression * (0.08 + nextSmoothedLoad * 0.10),
-    0.14,
-    0.66,
-  );
+  // EQ: X6 M 4.4L V8 has richer natural mid/low balance; M2 needs stronger presence lift
+  const highpassHz = isX6mV8
+    ? clampVal(42 + nextSmoothedLoad * 20 + nextSmoothedRpmNorm * 12, 38, 86)
+    : clampVal(48 + nextSmoothedLoad * 24 + nextSmoothedRpmNorm * 14, 44, 96);
+  const lowShelfHz = isX6mV8
+    ? clampVal(148 + nextSmoothedLoad * 18 + upgradeAggression * 6, 140, 178)
+    : clampVal(172 + nextSmoothedLoad * 20 + upgradeAggression * 6, 165, 204);
+  const lowShelfDb = isX6mV8
+    ? clampVal(
+        4.8 + nextSmoothedLoad * 2.0 - nextSmoothedRpmNorm * 0.6 + upgradeAggression * (1.0 + nextSmoothedLoad * 0.8),
+        3.8,
+        8.6,
+      )
+    : clampVal(
+        5.4 + nextSmoothedLoad * 2.4 - nextSmoothedRpmNorm * 0.8 + upgradeAggression * (1.2 + nextSmoothedLoad * 1.0),
+        4.0,
+        9.8,
+      );
+  const presenceHz = isX6mV8
+    ? clampVal(520 + nextSmoothedRpmNorm * 540 + upgradeAggression * 55, 490, 1140)
+    : clampVal(660 + nextSmoothedRpmNorm * 680 + upgradeAggression * 60, 620, 1440);
+  const presenceDb = isX6mV8
+    ? clampVal(
+        1.6 + nextSmoothedLoad * 4.4 + nextSmoothedRpmNorm * (0.4 + 1.0 * nextSmoothedLoad) + upgradeAggression * (0.7 + nextSmoothedLoad * 1.3),
+        1.4,
+        8.2,
+      )
+    : clampVal(
+        2.4 + nextSmoothedLoad * 5.6 + nextSmoothedRpmNorm * (0.5 + 1.4 * nextSmoothedLoad) + upgradeAggression * (0.8 + nextSmoothedLoad * 1.6),
+        2.0,
+        10.4,
+      );
+  const highShelfDb = isX6mV8
+    ? clampVal(
+        1.0 + nextSmoothedLoad * 2.4 + nextSmoothedRpmNorm * (0.2 + 0.6 * nextSmoothedLoad) + upgradeAggression * 1.0,
+        0.8,
+        5.0,
+      )
+    : clampVal(
+        1.4 + nextSmoothedLoad * 3.0 + nextSmoothedRpmNorm * (0.3 + 0.8 * nextSmoothedLoad) + upgradeAggression * 1.2,
+        1.0,
+        6.2,
+      );
+  const driveAmt = isX6mV8
+    ? clampVal(
+        0.14 + nextSmoothedLoad * 0.28 + nextSmoothedRpmNorm * (0.04 + 0.10 * nextSmoothedLoad) + upgradeAggression * (0.05 + nextSmoothedLoad * 0.08),
+        0.12,
+        0.58,
+      )
+    : clampVal(
+        0.12 + nextSmoothedLoad * 0.34 + nextSmoothedRpmNorm * (0.04 + 0.12 * nextSmoothedLoad) + upgradeAggression * (0.06 + nextSmoothedLoad * 0.10),
+        0.10,
+        0.66,
+      );
 
-  const exteriorLp = clampVal(
-    4500 + nextSmoothedRpmNorm * 5100 + nextSmoothedLoad * 2600 + upgradeAggression * 1800,
-    4200,
-    13800,
-  );
-  const cabinLp = clampVal(
-    2000 + nextSmoothedRpmNorm * 1600 + nextSmoothedLoad * 1050 + upgradeAggression * 650,
-    1850,
-    5100,
-  );
+  // Instant throttle-butterfly filter shutoff when releasing the gas pedal (no stuck screaming at speed)
+  const exteriorLp = isX6mV8
+    ? clampVal(
+        2900 +
+          nextSmoothedRpmNorm * (1200 + 3400 * nextSmoothedLoad) +
+          nextSmoothedLoad * 3000 +
+          upgradeAggression * 1600,
+        2600,
+        12800,
+      )
+    : clampVal(
+        3100 +
+          nextSmoothedRpmNorm * (1400 + 3800 * nextSmoothedLoad) +
+          nextSmoothedLoad * 3200 +
+          upgradeAggression * 1800,
+        2800,
+        14200,
+      );
+  const cabinLp = isX6mV8
+    ? clampVal(
+        1550 +
+          nextSmoothedRpmNorm * (580 + 1000 * nextSmoothedLoad) +
+          nextSmoothedLoad * 1100 +
+          upgradeAggression * 550,
+        1450,
+        4700,
+      )
+    : clampVal(
+        1700 +
+          nextSmoothedRpmNorm * (650 + 1150 * nextSmoothedLoad) +
+          nextSmoothedLoad * 1200 +
+          upgradeAggression * 650,
+        1550,
+        5100,
+      );
   const lowpassHz = input.outsideView ? exteriorLp : cabinLp;
 
   return {
