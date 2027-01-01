@@ -1127,13 +1127,15 @@ export const GarageShowroomViews: React.FC<GarageShowroomViewsProps> = ({
                 <>
                   {(() => {
                     const torqueRange =
-                      selectedOwnedCar?.id === 'bmw_m2_competition_2018'
-                        ? '2350-5230'
-                        : selectedOwnedCar?.id === 'bmw_m2_cs_2026'
-                          ? '2650-5500'
-                          : selectedOwnedCar?.physics.peakTorqueRpm
-                            ? `${selectedOwnedCar.physics.peakTorqueRpm}`
-                            : `${Math.round(eff.maxRpm * 0.65)}`;
+                      selectedOwnedCar?.id === 'bmw_x6_m_competition_2020'
+                        ? '1800-5600'
+                        : selectedOwnedCar?.id === 'bmw_m2_competition_2018'
+                          ? '2350-5230'
+                          : selectedOwnedCar?.id === 'bmw_m2_cs_2026'
+                            ? '2650-5500'
+                            : selectedOwnedCar?.physics.peakTorqueRpm
+                              ? `${selectedOwnedCar.physics.peakTorqueRpm}`
+                              : `${Math.round(eff.maxRpm * 0.65)}`;
                     const hpRpm =
                       selectedOwnedCar?.physics.peakPowerRpm && !upg?.engineId
                         ? selectedOwnedCar.physics.peakPowerRpm

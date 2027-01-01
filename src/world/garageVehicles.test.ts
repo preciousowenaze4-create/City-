@@ -445,9 +445,13 @@ test('Dodge Challenger SRT Hellcat (2015) cannot be deleted from garage while cu
   assert.ok(getOwnedVehicles().some((c) => c.id === 'dodge_challenger_srt_hellcat'));
 });
 
-test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) and silent BMW M2 Competition (2018)', async () => {
+test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015), BMW M2 Competition (2018), and silent purchasable BMW X6 M Competition (2020)', async () => {
   const { UPLOADED_GARAGE_CARS, ENGINE_SOUND_PACKS, getEffectiveVehicleSpecs } = await import('./garageVehicles');
-  assert.equal(UPLOADED_GARAGE_CARS.length, 2, 'Catalog must contain Dodge Hellcat 2015 and BMW M2 Competition 2018');
+  assert.equal(
+    UPLOADED_GARAGE_CARS.length,
+    3,
+    'Catalog must contain Dodge Hellcat 2015, BMW M2 Competition 2018, and BMW X6 M Competition 2020',
+  );
   for (const removedId of ['polestar_4_2026', 'dodge_challenger_srt_demon_2018', 'bmw_m2_cs_2026', 'honda_civic_type_r_fd2', 'librecorsa_lc26']) {
     assert.equal(
       UPLOADED_GARAGE_CARS.some((c) => c.id === removedId),
@@ -565,6 +569,38 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
     calcScAgg({ profile: 'bmw_m2_competition_s55_i6', engineId: 'stock', turboTier: 3, ecuStage: 2 }),
     0,
     'BMW M2 Competition must have 0 supercharger whine',
+  );
+  // 3rd car: BMW X6 M Competition (2020) — purchasable dealership car, zero fake audio, 7 built-in body swap slots (40 parts)
+  const x6m = UPLOADED_GARAGE_CARS[2];
+  assert.equal(x6m.id, 'bmw_x6_m_competition_2020');
+  assert.equal(x6m.brand, 'BMW');
+  assert.equal(x6m.thumbnailUrl, '/models/vehicles/thumb_bmw_x6_m_competition.jpg');
+  assert.ok(x6m.priceCash > 0, 'BMW X6 M Competition must be purchasable in the dealership');
+  assert.equal(x6m.physics.engineProfile, 'no_audio');
+  assert.equal(x6m.physics.audioClips.silent, true);
+  assert.equal(x6m.capabilities?.exhaustTipCount, 4);
+  assert.ok(x6m.builtInBodyKits && x6m.builtInBodyKits.slots.length === 7);
+  const totalX6mOptions = x6m.builtInBodyKits.slots.reduce((sum, s) => sum + s.options.length, 0);
+  assert.equal(totalX6mOptions, 40, 'X6 M body swap catalog must cover all 40 GLB options');
+  assert.equal(
+    x6m.builtInBodyKits.slots.every((s) => s.options.every((o) => Boolean(o.animationName))),
+    true,
+    'Every X6 M body swap option must map to its built-in Preview_* GLB animation',
+  );
+  assert.ok(fs.existsSync(path.resolve('public/models/vehicles/thumb_bmw_x6_m_competition.jpg')));
+  const swappedX6m = getEffectiveVehicleSpecs(x6m, { engineId: 'v8_40_biturbo' });
+  assert.equal(swappedX6m.engineSoundProfile, 'no_audio');
+  assert.equal(swappedX6m.swapSoundProfile, 'no_audio');
+  assert.equal(swappedX6m.swapAudioClips?.silent, true);
+  assert.equal(
+    resolveProf({ brand: 'BMW', name: 'X6 M Competition (2020)' }),
+    'no_audio',
+    'BMW X6 M Competition must stay silent until real audio is uploaded',
+  );
+  assert.equal(
+    getOwnedVehicles().some((c) => c.id === 'bmw_x6_m_competition_2020'),
+    false,
+    'Purchasable BMW X6 M Competition must not be auto-granted on default inventory',
   );
   assert.equal(
     calcScAgg({ profile: 'no_audio', engineId: 'stock', turboTier: 3, ecuStage: 2 }),

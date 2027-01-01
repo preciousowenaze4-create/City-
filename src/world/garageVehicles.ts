@@ -6,6 +6,7 @@ import type {
 } from './vehicleCapabilities';
 import {
   BMW_M2_COMPETITION_BODY_KIT_CATALOG,
+  BMW_X6_M_COMPETITION_BODY_KIT_CATALOG,
   DODGE_HELLCAT_BODY_KIT_CATALOG,
   type BuiltInBodyKitCatalog,
 } from './bodyKitSwaps';
@@ -1250,6 +1251,9 @@ export function resolveEngineProfileForVehicle(input?: {
   if (input?.engineProfile === 'no_audio') {
     return 'no_audio';
   }
+  if (/bmw_x6_m|x6[\s_-]*m[\s_-]*competition/i.test(haystack)) {
+    return 'no_audio';
+  }
   if (/bmw_m2_competition|m2[\s_-]*competition/i.test(haystack)) {
     return 'bmw_m2_competition_s55_i6';
   }
@@ -1856,10 +1860,15 @@ export const BMW_M2_COMPETITION_2018_REMOTE_URL =
 export const BMW_M2_COMPETITION_2018_LOCAL_URL = '/models/vehicles/bmw_m2_competition_2018.glb';
 export const BMW_M2_COMPETITION_2018_MODEL_URL = BMW_M2_COMPETITION_2018_LOCAL_URL;
 
+export const BMW_X6_M_COMPETITION_2020_REMOTE_URL =
+  'https://lyslhrbdfqgghgpwfmth.supabase.co/storage/v1/object/public/Car%20garage/BMW_X6_M_Competition_2020%20(1).glb';
+export const BMW_X6_M_COMPETITION_2020_MODEL_URL = BMW_X6_M_COMPETITION_2020_REMOTE_URL;
+
 /**
  * Built-in uploaded user vehicles catalog.
- * Includes the Dodge Challenger SRT Hellcat (2015) and BMW M2 Competition (2018),
- * each with their own independent GLB body swap slots & built-in exhaust flame rigs.
+ * Includes Dodge Challenger SRT Hellcat (2015), BMW M2 Competition (2018),
+ * and purchasable BMW X6 M Competition (2020), each with independent GLB body swap slots
+ * and built-in exhaust flame rigs.
  */
 export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
   {
@@ -2000,6 +2009,75 @@ export const UPLOADED_GARAGE_CARS: readonly GarageVehicleSpec[] = [
       exhaustTipCount: 4,
     },
   },
+  {
+    id: 'bmw_x6_m_competition_2020',
+    name: 'X6 M Competition (2020)',
+    brand: 'BMW',
+    modelUrl: BMW_X6_M_COMPETITION_2020_MODEL_URL,
+    thumbnailUrl: '/models/vehicles/thumb_bmw_x6_m_competition.jpg',
+    priceCash: 115000,
+    priceCoins: 0,
+    horsepower: 617,
+    weightKg: 2370,
+    drivetrain: 'AWD',
+    origin: 'EUROPE',
+    bodyType: 'OFFROAD',
+    vehicleClass: 'S',
+    isNew: true,
+    isPremium: false,
+    torqueNm: 750,
+    dragCoeff: 0.36,
+    aspiration: '4.4L S63 TWIN-TURBO V8',
+    brakeForce: 1760,
+    shiftTimeSec: 0.13,
+    tyreType: 'SPORT',
+    mileageKm: 0.0,
+    builtInBodyKits: BMW_X6_M_COMPETITION_BODY_KIT_CATALOG,
+    physics: {
+      engineProfile: 'no_audio',
+      audioClips: SILENT_VEHICLE_AUDIO_CLIPS,
+      horsepower: 617,
+      weightKg: 2370,
+      topSpeedKmh: 290,
+      zeroToHundredSec: 3.8,
+      redlineRpm: 7200,
+      idleRpm: 750,
+      drivetrain: 'AWD',
+      maxSteerDeg: DEFAULT_STEER_DEG,
+      gears: 8,
+      gearRatios: [5.0, 3.2, 2.14, 1.72, 1.31, 1.0, 0.82, 0.64],
+      finalDrive: 3.15,
+      weightDistributionFront: 0.53,
+      tireRadiusM: 0.388,
+      peakTorqueRpm: 5600,
+      peakPowerRpm: 6000,
+      frontalAreaM2: 2.74,
+    },
+    capabilities: {
+      hasSteerableFrontWheels: true,
+      hasLowBeamLights: true,
+      hasHighBeamLights: true,
+      hasTurnSignals: true,
+      hasHazardLights: true,
+      hasHorn: true,
+      hasHandbrake: true,
+      hasParkingBrake: true,
+      hasSportMode: true,
+      hasNitrous: true,
+      hasDrivetrainSwitch: false,
+      hasDoorLocks: true,
+      hasManualShifter: true,
+      hasCruiseControl: true,
+      hasTractionControl: true,
+      hasOpeningDoors: true,
+      hasOpeningHood: true,
+      hasOpeningTrunk: false,
+      hasDriftMode: true,
+      hasSiren: false,
+      hasOnePedalEv: false,
+      exhaustTipCount: 4,
+    },
+  },
 ];
 
 export const STARTER_VEHICLE_ID = 'dodge_challenger_srt_hellcat';
@@ -2019,7 +2097,9 @@ export interface PersistedGarageCarsState {
 const STORAGE_KEY = 'city_online_garage_vehicles_v6';
 
 let state: PersistedGarageCarsState = {
-  ownedIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
+  ownedIds: UPLOADED_GARAGE_CARS.filter((c) => c.priceCash <= 0 && c.priceCoins <= 0).map(
+    (c) => c.id,
+  ),
   seededBuiltInIds: UPLOADED_GARAGE_CARS.map((c) => c.id),
   accountStarterSeeded: true,
   favoriteIds: [],
@@ -2120,7 +2200,8 @@ function sanitizePersistedGarageState(
   let newlyAddedBuiltIn = false;
   for (const builtIn of UPLOADED_GARAGE_CARS) {
     if (!prevSeeded.has(builtIn.id)) {
-      if (!safeOwned.includes(builtIn.id)) {
+      const isPurchasable = builtIn.priceCash > 0 || builtIn.priceCoins > 0;
+      if (!isPurchasable && !safeOwned.includes(builtIn.id)) {
         safeOwned.push(builtIn.id);
         newlyAddedBuiltIn = true;
       }

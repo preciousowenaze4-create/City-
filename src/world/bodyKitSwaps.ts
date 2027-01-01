@@ -451,17 +451,40 @@ export function discoverBuiltInBodyKitsFromNodeNames(
 
   const SWAP_GROUP_META: Record<
     string,
-    { slotId: string; label: string; shortLabel: string; previewPrefix: string; order: number }
+    {
+      slotId: string;
+      label: string;
+      shortLabel: string;
+      previewPrefix: string;
+      altPreviewPrefixes?: readonly string[];
+      order: number;
+    }
   > = {
-    FRONT: { slotId: 'front_bumper', label: 'Front Bumper', shortLabel: 'F.BUMPER', previewPrefix: 'Preview_Front_', order: 1 },
-    REAR: { slotId: 'rear_bumper', label: 'Rear Bumper', shortLabel: 'R.BUMPER', previewPrefix: 'Preview_Rear_', order: 2 },
+    FRONT: {
+      slotId: 'front_bumper',
+      label: 'Front Bumper',
+      shortLabel: 'F.BUMPER',
+      previewPrefix: 'Preview_Front_',
+      altPreviewPrefixes: ['Preview_FrontEnd_'],
+      order: 1,
+    },
+    REAR: {
+      slotId: 'rear_bumper',
+      label: 'Rear Bumper',
+      shortLabel: 'R.BUMPER',
+      previewPrefix: 'Preview_Rear_',
+      altPreviewPrefixes: ['Preview_RearEnd_'],
+      order: 2,
+    },
     SKIRTS: { slotId: 'side_skirts', label: 'Side Skirts', shortLabel: 'SKIRTS', previewPrefix: 'Preview_Skirts_', order: 3 },
     SIDE: { slotId: 'side_skirts', label: 'Side Skirts', shortLabel: 'SKIRTS', previewPrefix: 'Preview_Skirts_', order: 3 },
     WING: { slotId: 'spoiler', label: 'Rear Spoiler', shortLabel: 'SPOILER', previewPrefix: 'Preview_Spoiler_', order: 4 },
     SPOILER: { slotId: 'spoiler', label: 'Rear Spoiler', shortLabel: 'SPOILER', previewPrefix: 'Preview_Spoiler_', order: 4 },
-    HOOD: { slotId: 'hood', label: 'Bonnet / Hood', shortLabel: 'HOOD', previewPrefix: 'Preview_Hood_', order: 5 },
-    EXHAUST: { slotId: 'exhaust', label: 'Exhaust Tips', shortLabel: 'EXHAUST', previewPrefix: 'Preview_Exhaust_', order: 6 },
-    ROOF: { slotId: 'roof', label: 'Roof Gear', shortLabel: 'ROOF', previewPrefix: 'Preview_Roof_', order: 7 },
+    COVERS: { slotId: 'light_covers', label: 'Light Covers', shortLabel: 'COVERS', previewPrefix: 'Preview_Covers_', order: 5 },
+    HOOD: { slotId: 'hood', label: 'Bonnet / Hood', shortLabel: 'HOOD', previewPrefix: 'Preview_Hood_', order: 6 },
+    CORNERS: { slotId: 'fenders', label: 'Fenders / Arch', shortLabel: 'FENDERS', previewPrefix: 'Preview_Corners_', order: 7 },
+    EXHAUST: { slotId: 'exhaust', label: 'Exhaust Tips', shortLabel: 'EXHAUST', previewPrefix: 'Preview_Exhaust_', order: 8 },
+    ROOF: { slotId: 'roof', label: 'Roof Gear', shortLabel: 'ROOF', previewPrefix: 'Preview_Roof_', order: 9 },
   };
 
   interface ParsedSwapNode {
@@ -514,9 +537,16 @@ export function discoverBuiltInBodyKitsFromNodeNames(
     const upgradeItems = items.filter((it) => it !== stockItem);
     if (upgradeItems.length === 0) continue;
 
-    const stockAnim = stockItem
-      ? uniqueAnims.find((a) => a.toLowerCase() === `${meta.previewPrefix.toLowerCase()}stock`)
-      : undefined;
+    const previewPrefixes = [meta.previewPrefix, ...(meta.altPreviewPrefixes ?? [])];
+    const findPreviewAnim = (suffix: string) => {
+      const target = suffix.toLowerCase();
+      return uniqueAnims.find((a) => {
+        const lower = a.toLowerCase();
+        return previewPrefixes.some((p) => lower === `${p.toLowerCase()}${target}`);
+      });
+    };
+
+    const stockAnim = stockItem ? findPreviewAnim('Stock') : undefined;
     const stockOption: BuiltInBodyKitOption = {
       id: 'stock',
       label: `Stock ${meta.label}`,
@@ -533,10 +563,7 @@ export function discoverBuiltInBodyKitsFromNodeNames(
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '');
-      const animName = uniqueAnims.find(
-        (a) =>
-          a.toLowerCase() === `${meta.previewPrefix.toLowerCase()}${it.rawLabel.toLowerCase()}`,
-      );
+      const animName = findPreviewAnim(it.rawLabel);
       return {
         id,
         label,
@@ -781,3 +808,96 @@ export const BMW_M2_COMPETITION_BODY_KIT_CATALOG: BuiltInBodyKitCatalog =
     ],
     [],
   )!;
+
+/**
+ * Static catalog matching ALL 7 built-in body swap slots & 40 parts/options inside
+ * `BMW_X6_M_Competition_2020 (1).glb`.
+ */
+export const BMW_X6_M_COMPETITION_BODY_KIT_CATALOG: BuiltInBodyKitCatalog =
+  discoverBuiltInBodyKitsFromNodeNames(
+    [
+      'SWAP_FRONT_0_Normal',
+      'SWAP_FRONT_1_Predator',
+      'SWAP_FRONT_2_Shark',
+      'SWAP_FRONT_3_TrackAttack',
+      'SWAP_FRONT_4_Demon',
+      'SWAP_REAR_0_Normal',
+      'SWAP_REAR_1_Street',
+      'SWAP_REAR_2_Aero',
+      'SWAP_REAR_3_Race',
+      'SWAP_REAR_4_WideDiffuser',
+      'SWAP_REAR_5_Demon',
+      'SWAP_WING_0_Normal',
+      'SWAP_WING_1_Ducktail',
+      'SWAP_WING_2_BigDucktail',
+      'SWAP_WING_3_GTWing',
+      'SWAP_WING_4_SwanNeck',
+      'SWAP_WING_5_DoubleDeck',
+      'SWAP_COVERS_0_Normal',
+      'SWAP_COVERS_1_Louvres',
+      'SWAP_COVERS_2_SmokedBars',
+      'SWAP_COVERS_3_LEDLine',
+      'SWAP_HOOD_0_Normal',
+      'SWAP_HOOD_1_PowerBulge',
+      'SWAP_HOOD_2_TwinHump',
+      'SWAP_HOOD_3_Vented',
+      'SWAP_HOOD_4_CowlScoop',
+      'SWAP_HOOD_5_CarbonRace',
+      'SWAP_HOOD_6_Demon',
+      'SWAP_HOOD_7_SharkFin',
+      'SWAP_HOOD_8_Venom',
+      'SWAP_CORNERS_0_Normal',
+      'SWAP_CORNERS_1_SportArch',
+      'SWAP_CORNERS_2_WideBody',
+      'SWAP_CORNERS_3_WideVented',
+      'SWAP_EXHAUST_0_Normal',
+      'SWAP_EXHAUST_1_BigBore',
+      'SWAP_EXHAUST_2_CarbonBig',
+      'SWAP_EXHAUST_3_TitanQuad',
+      'SWAP_EXHAUST_4_OvalGT',
+      'SWAP_EXHAUST_5_SquareRace',
+    ],
+    [
+      'Preview_FrontEnd_Stock',
+      'Preview_FrontEnd_Predator',
+      'Preview_FrontEnd_Shark',
+      'Preview_FrontEnd_TrackAttack',
+      'Preview_FrontEnd_Demon',
+      'Preview_RearEnd_Stock',
+      'Preview_RearEnd_Street',
+      'Preview_RearEnd_Aero',
+      'Preview_RearEnd_Race',
+      'Preview_RearEnd_WideDiffuser',
+      'Preview_RearEnd_Demon',
+      'Preview_Spoiler_Stock',
+      'Preview_Spoiler_Ducktail',
+      'Preview_Spoiler_BigDucktail',
+      'Preview_Spoiler_GTWing',
+      'Preview_Spoiler_SwanNeck',
+      'Preview_Spoiler_DoubleDeck',
+      'Preview_Covers_Stock',
+      'Preview_Covers_Louvres',
+      'Preview_Covers_SmokedBars',
+      'Preview_Covers_LEDLine',
+      'Preview_Hood_Stock',
+      'Preview_Hood_PowerBulge',
+      'Preview_Hood_TwinHump',
+      'Preview_Hood_Vented',
+      'Preview_Hood_CowlScoop',
+      'Preview_Hood_CarbonRace',
+      'Preview_Hood_Demon',
+      'Preview_Hood_SharkFin',
+      'Preview_Hood_Venom',
+      'Preview_Corners_Stock',
+      'Preview_Corners_SportArch',
+      'Preview_Corners_WideBody',
+      'Preview_Corners_WideVented',
+      'Preview_Exhaust_Stock',
+      'Preview_Exhaust_BigBore',
+      'Preview_Exhaust_CarbonBig',
+      'Preview_Exhaust_TitanQuad',
+      'Preview_Exhaust_OvalGT',
+      'Preview_Exhaust_SquareRace',
+    ],
+  )!;
+
