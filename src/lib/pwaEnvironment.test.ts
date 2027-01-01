@@ -115,18 +115,18 @@ test('iPhone Safari, Chrome on iOS, in-app browsers, and iPadOS are detected acc
   assert.equal(ipadOS.isMobile, true);
 });
 
-test('resolveAppGateState enforces install gate on uninstalled mobile only', () => {
+test('resolveAppGateState never blocks mobile or desktop browsers behind an install gate', () => {
   assert.equal(
     resolveAppGateState({ isMobile: false, isInstalled: false, isPortrait: true }),
     'ready',
   );
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: false, isPortrait: true }),
-    'install_gate',
+    'ready',
   );
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: false, isPortrait: false }),
-    'install_gate',
+    'ready',
   );
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: true, isPortrait: true }),

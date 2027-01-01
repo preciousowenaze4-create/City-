@@ -1136,13 +1136,18 @@ export class CarAudioEngine {
     if (this.gestureUnlockBound || typeof window === 'undefined') return;
     this.gestureUnlockBound = true;
     const onFirstGesture = () => {
+      this.resumeContextSync();
       void this.unlock();
       window.removeEventListener('pointerdown', onFirstGesture, true);
       window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('touchend', onFirstGesture, true);
+      window.removeEventListener('click', onFirstGesture, true);
       window.removeEventListener('keydown', onFirstGesture, true);
     };
     window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
     window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchend', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
     window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
   }
 

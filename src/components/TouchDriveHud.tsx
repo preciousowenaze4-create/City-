@@ -2205,7 +2205,7 @@ export const TouchDriveHud: React.FC<TouchDriveHudProps> = ({
           {/* ---------------------------------------------------------------------
               BOTTOM CENTER: INSTRUMENT CLUSTER, FUEL & CAR ACTIONS (decoupled from edges)
              --------------------------------------------------------------------- */}
-          <div className="pointer-events-none absolute bottom-[max(calc(env(safe-area-inset-bottom)*0.45),6px)] inset-x-0 flex items-end justify-center gap-2 md:gap-3">
+          <div className="pointer-events-none absolute bottom-[max(calc(env(safe-area-inset-bottom)*0.45),6px)] max-[560px]:bottom-[156px] inset-x-0 flex items-end justify-center gap-2 md:gap-3">
           {/* ---------------------------------------------------------------------
               BOTTOM CENTER-LEFT: COMPACT TRANSPARENT INSTRUMENT CLUSTER & 4H
              --------------------------------------------------------------------- */}

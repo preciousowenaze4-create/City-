@@ -915,6 +915,7 @@ export class OpenWorldEngine {
 
   public unlockAudioOnGesture = (): void => {
     this.remotePlayers?.unlockAudio();
+    carAudioEngine.resumeContextSync();
     void carAudioEngine.unlock().then(() => {
       if (
         !this.disposed &&
@@ -5269,10 +5270,14 @@ export class OpenWorldEngine {
     window.addEventListener('pageshow', this.handlePageShow);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
-    window.addEventListener('pointerdown', this.unlockAudioOnGesture, { passive: true });
-    window.addEventListener('keydown', this.unlockAudioOnGesture, { passive: true });
+    window.addEventListener('pointerdown', this.unlockAudioOnGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', this.unlockAudioOnGesture, { capture: true, passive: true });
+    window.addEventListener('touchend', this.unlockAudioOnGesture, { capture: true, passive: true });
+    window.addEventListener('click', this.unlockAudioOnGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', this.unlockAudioOnGesture, { capture: true, passive: true });
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.unlockAudioOnGesture);
+    dom.addEventListener('touchstart', this.unlockAudioOnGesture, { passive: true });
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
@@ -6407,10 +6412,14 @@ export class OpenWorldEngine {
     window.removeEventListener('pageshow', this.handlePageShow);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
-    window.removeEventListener('pointerdown', this.unlockAudioOnGesture);
-    window.removeEventListener('keydown', this.unlockAudioOnGesture);
+    window.removeEventListener('pointerdown', this.unlockAudioOnGesture, true);
+    window.removeEventListener('touchstart', this.unlockAudioOnGesture, true);
+    window.removeEventListener('touchend', this.unlockAudioOnGesture, true);
+    window.removeEventListener('click', this.unlockAudioOnGesture, true);
+    window.removeEventListener('keydown', this.unlockAudioOnGesture, true);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.unlockAudioOnGesture);
+    dom.removeEventListener('touchstart', this.unlockAudioOnGesture);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 

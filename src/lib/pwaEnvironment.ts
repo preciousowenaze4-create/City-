@@ -150,18 +150,15 @@ export function buildAndroidChromeIntentUrl(currentUrl: string): string | null {
   }
 }
 
-export type AppGateState = 'ready' | 'install_gate';
+export type AppGateState = 'ready';
 
-export function resolveAppGateState(input: {
+export function resolveAppGateState(_input: {
   isMobile: boolean;
   isInstalled: boolean;
   isPortrait?: boolean;
   isTvDevice?: boolean;
   hasTvPairCode?: boolean;
 }): AppGateState {
-  if (input.isTvDevice || input.hasTvPairCode) return 'ready';
-  if (!input.isMobile) return 'ready';
-  if (!input.isInstalled) return 'install_gate';
   return 'ready';
 }
 

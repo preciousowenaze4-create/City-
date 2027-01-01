@@ -120,7 +120,7 @@ test('Smart TV browser detection and URL intent routing work across Samsung/LG/T
   );
 });
 
-test('resolveAppGateState bypasses mobile install gate for Smart TVs, ?tv=1, and ?tvpair scans', () => {
+test('resolveAppGateState allows Smart TVs, ?tv=1, ?tvpair scans, and direct mobile browsers to boot', () => {
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: false, isTvDevice: true }),
     'ready',
@@ -131,7 +131,7 @@ test('resolveAppGateState bypasses mobile install gate for Smart TVs, ?tv=1, and
   );
   assert.equal(
     resolveAppGateState({ isMobile: true, isInstalled: false, isTvDevice: false }),
-    'install_gate',
+    'ready',
   );
 });
 

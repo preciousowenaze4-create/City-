@@ -8,7 +8,6 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GarageLobbyHud } from './components/GarageLobbyHud';
 import { LoadingScreen } from './components/LoadingScreen';
-import { MobileInstallGate } from './components/MobileInstallGate';
 import type { OnlineLaunchPayload } from './components/OnlineLobbyScreen';
 import { OnlineRoomHud } from './components/OnlineRoomHud';
 import { PhoneTvController } from './components/PhoneTvController';
@@ -19,8 +18,6 @@ import { TvConsoleGarageHud, TV_CONSOLE_TABS } from './components/TvConsoleGarag
 import { TvDriveHud } from './components/TvDriveHud';
 import { TvPairingScreen } from './components/TvPairingScreen';
 import { WorldMapHud } from './components/WorldMapHud';
-import { usePWAInstall } from './hooks/usePWAInstall';
-import { resolveAppGateState } from './lib/pwaEnvironment';
 import { carAudioEngine } from './world/carAudioEngine';
 import {
   getDriverProfile,
@@ -2122,46 +2119,5 @@ function GameApp() {
 }
 
 export default function App() {
-  const {
-    env,
-    isMobile,
-    isInstalled,
-    isInstallable,
-    installPromptSettled,
-    justInstalledInBrowser,
-    isPortrait,
-    install,
-  } = usePWAInstall();
-
-  const tvIntent = useMemo(
-    () =>
-      parseTvUrlIntent(
-        typeof window !== 'undefined' ? window.location.search : '',
-        typeof navigator !== 'undefined' ? navigator.userAgent : '',
-        isSmartTvEnvironment(),
-      ),
-    [],
-  );
-
-  const gateState = resolveAppGateState({
-    isMobile,
-    isInstalled,
-    isPortrait,
-    isTvDevice: tvIntent.isTvDevice,
-    hasTvPairCode: Boolean(tvIntent.pairCodeFromUrl),
-  });
-
-  if (gateState === 'install_gate') {
-    return (
-      <MobileInstallGate
-        env={env}
-        isInstallable={isInstallable}
-        installPromptSettled={installPromptSettled}
-        justInstalledInBrowser={justInstalledInBrowser}
-        onInstall={install}
-      />
-    );
-  }
-
   return <GameApp />;
 }
