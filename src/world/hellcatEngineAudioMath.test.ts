@@ -72,7 +72,7 @@ test('Hellcat running targets escalate across RPM stems, silence SC at idle, cho
     currentBandIndex: bandIdx,
     dt: 0.016,
   });
-  assert.ok(idle.idleGain >= 1.2);
+  assert.ok(idle.idleGain >= 0.85 && idle.idleGain <= 1.2);
   assert.equal(idle.superchargerGain, 0);
   assert.equal(idle.cutGain, 1.0);
 
@@ -100,9 +100,10 @@ test('Hellcat running targets escalate across RPM stems, silence SC at idle, cho
     }
   }
   assert.equal(bandIdx, HELLCAT_BANDS.length - 1);
-  assert.ok(last.driveGain > 1.2);
-  assert.ok(last.superchargerGain > 0.12);
+  assert.ok(last.driveGain >= 0.95 && last.driveGain <= 1.5);
+  assert.ok(last.superchargerGain > 0.08 && last.superchargerGain <= 0.28);
   assert.ok(last.lowpassHz > 11000);
+  assert.ok(last.driveAmt <= 0.28);
 
   // Stock limiter cut chops aggressively (never weak 0.84)
   const stockLim = computeHellcatRunningTargets({
@@ -120,9 +121,9 @@ test('Hellcat running targets escalate across RPM stems, silence SC at idle, cho
     currentBandIndex: 6,
     dt: 0.016,
   });
-  assert.ok(stockLim.cutGain <= 0.42);
+  assert.ok(stockLim.cutGain <= 0.36);
 
-  // Upgraded Hellcat is even stronger, brighter, and chops harder
+  // Upgraded Hellcat is even stronger, brighter, and chops harder while preserving clean headroom
   const upgLim = computeHellcatRunningTargets({
     rpm: 6550,
     idleRpm: 760,
@@ -145,8 +146,8 @@ test('Hellcat running targets escalate across RPM stems, silence SC at idle, cho
   });
   assert.ok(upgLim.cutGain < stockLim.cutGain);
   assert.ok(upgLim.driveGain > stockLim.driveGain);
-  assert.ok(upgLim.presenceDb > stockLim.presenceDb);
-  assert.ok(upgLim.driveAmt > stockLim.driveAmt);
+  assert.ok(upgLim.presenceDb > stockLim.presenceDb && upgLim.presenceDb <= 4.6);
+  assert.ok(upgLim.driveAmt > stockLim.driveAmt && upgLim.driveAmt <= 0.28);
   assert.ok(upgLim.lowpassHz > stockLim.lowpassHz);
 });
 

@@ -15,7 +15,6 @@ import {
 import {
   computeHellcatRunningTargets,
   computeHellcatStartupHandoff,
-  pickNextHellcatOffset,
 } from './hellcatEngineAudioMath';
 import {
   EngineFlameEmitter,
@@ -861,26 +860,21 @@ export class CarAudioEngine {
   private static readonly BMW_XFADE_IN = buildEqualPowerFadeIn();
   private static readonly BMW_XFADE_OUT = buildEqualPowerFadeOut();
 
-  // Dedicated non-restarting dual-phase grain engine for Dodge Challenger SRT Hellcat
+  // Dedicated single full-file zero-seam loop engine for Dodge Challenger SRT Hellcat
   private hellcatIdleGainNode: GainNode | null = null;
   private hellcatDriveGainNode: GainNode | null = null;
-  private hellcatIdleVoiceA: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
-  private hellcatIdleVoiceB: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
-  private hellcatIdleSlot: 'A' | 'B' = 'A';
-  private hellcatIdleNextSwapAt = 0;
-  private hellcatIdleLastOffset = 0;
+  private hellcatIdleVoice: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private hellcatBandVoices: {
+    rpm: number;
+    url: string;
+    src: AudioBufferSourceNode;
+    gain: GainNode;
+  }[] = [];
   private hellcatIdleActive = false;
-  private hellcatDriveVoiceA: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
-  private hellcatDriveVoiceB: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
-  private hellcatDriveSlot: 'A' | 'B' = 'A';
-  private hellcatDriveNextSwapAt = 0;
-  private hellcatDriveLastOffset = 0;
   private hellcatDriveBandIdx = -1;
-  private hellcatDriveBufferUrl = '';
   private hellcatDriveActive = false;
   private hellcatScVoice: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private hellcatLastIdleRate = 1.0;
-  private hellcatLastDriveRate = 1.0;
   private hellcatLastDriveAmt = -1;
   private hellcatStartPlayedForRun = false;
   private hellcatHandoffStartSec: number | null = null;
@@ -1512,7 +1506,7 @@ export class CarAudioEngine {
     carStereoPanner.pan.value = 0;
 
     const exhaustEventsBus = ctx.createGain();
-    exhaustEventsBus.gain.value = 1.08 * this.sfxVolScale;
+    exhaustEventsBus.gain.value = 1.42 * Math.max(this.carVolScale, this.sfxVolScale);
 
     const exhaustSpatialLowpass = ctx.createBiquadFilter();
     exhaustSpatialLowpass.type = 'lowpass';
@@ -2458,7 +2452,7 @@ export class CarAudioEngine {
     return true;
   }
 
-  private ensureHellcatGrainBuses(): boolean {
+  private ensureHellcatLoopBuses(): boolean {
     if (!this.ctx || !this.bmwRunHighpass) return false;
     if (!this.hellcatIdleGainNode) {
       const g = this.ctx.createGain();
@@ -2475,52 +2469,18 @@ export class CarAudioEngine {
     return true;
   }
 
-  private spawnGrainVoice(
-    dest: AudioNode,
-    buf: AudioBuffer,
-    startSec: number,
-    endSec: number,
-    offsetSec: number,
-    rate: number,
-    startAt: number,
-    initialGain: number,
-  ): { src: AudioBufferSourceNode; gain: GainNode } | null {
-    if (!this.ctx) return null;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    src.loopStart = startSec;
-    src.loopEnd = endSec;
-    src.playbackRate.setValueAtTime(clampNumber(rate, 0.72, 1.38), startAt);
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(initialGain, startAt);
-
-    src.connect(gain);
-    gain.connect(dest);
-    src.start(startAt, clampNumber(offsetSec, startSec, Math.max(startSec, endSec - 0.04)));
-    return { src, gain };
-  }
-
   private stopHellcatRunVoices(immediate = true, tau = 0.045): void {
     this.hellcatIdleActive = false;
     this.hellcatDriveActive = false;
-    this.hellcatIdleNextSwapAt = 0;
-    this.hellcatDriveNextSwapAt = 0;
     this.hellcatDriveBandIdx = -1;
-    this.hellcatDriveBufferUrl = '';
 
-    const voices = [
-      this.hellcatIdleVoiceA,
-      this.hellcatIdleVoiceB,
-      this.hellcatDriveVoiceA,
-      this.hellcatDriveVoiceB,
+    const voices: ({ src: AudioBufferSourceNode; gain: GainNode } | null)[] = [
+      this.hellcatIdleVoice,
+      ...this.hellcatBandVoices.map((v) => ({ src: v.src, gain: v.gain })),
       this.hellcatScVoice,
     ];
-    this.hellcatIdleVoiceA = null;
-    this.hellcatIdleVoiceB = null;
-    this.hellcatDriveVoiceA = null;
-    this.hellcatDriveVoiceB = null;
+    this.hellcatIdleVoice = null;
+    this.hellcatBandVoices = [];
     this.hellcatScVoice = null;
 
     if (!this.ctx || immediate) {
@@ -2556,198 +2516,80 @@ export class CarAudioEngine {
     }
   }
 
-  private ensureHellcatIdleBed(now: number, rate: number): boolean {
-    if (!this.ctx || !this.ensureHellcatGrainBuses() || !this.hellcatIdleGainNode) return false;
+  private ensureHellcatIdleVoice(now: number, rate: number): boolean {
+    if (!this.ctx || !this.ensureHellcatLoopBuses() || !this.hellcatIdleGainNode) return false;
     const idleBuf = this.clips.idle ? this.bufferCache.get(this.clips.idle) : null;
     if (!idleBuf || idleBuf.duration < 0.25) return false;
-    const startSec = 0.01;
-    const endSec = Math.max(startSec + 0.14, idleBuf.duration - 0.01);
 
-    if (!this.hellcatIdleActive) {
-      const off = pickNextHellcatOffset({
-        minSec: startSec,
-        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
-        prevOffsetSec: this.hellcatIdleLastOffset,
-      });
-      this.hellcatIdleLastOffset = off;
-      const vA = this.spawnGrainVoice(
-        this.hellcatIdleGainNode,
-        idleBuf,
-        startSec,
-        endSec,
-        off,
-        rate,
-        now,
-        1.0,
-      );
-      if (!vA) return false;
-      this.hellcatIdleVoiceA = vA;
-      this.hellcatIdleVoiceB = null;
-      this.hellcatIdleSlot = 'A';
+    if (!this.hellcatIdleVoice) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = idleBuf;
+      src.loop = true;
+      src.loopStart = 0;
+      src.loopEnd = idleBuf.duration;
+      src.playbackRate.setValueAtTime(clampNumber(rate, 0.82, 1.24), now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(1.0, now);
+      src.connect(gain);
+      gain.connect(this.hellcatIdleGainNode);
+      src.start(now, 0);
+      this.hellcatIdleVoice = { src, gain };
       this.hellcatIdleActive = true;
-      this.hellcatIdleNextSwapAt = now + 0.24 + Math.random() * 0.12;
       this.hellcatLastIdleRate = rate;
       return true;
     }
 
-    const xfadeDur = 0.15;
-    if (now + 0.07 >= this.hellcatIdleNextSwapAt) {
-      const swapStart = Math.max(now + 0.008, this.hellcatIdleNextSwapAt);
-      const outgoing = this.hellcatIdleSlot === 'A' ? this.hellcatIdleVoiceA : this.hellcatIdleVoiceB;
-      const nextSlot: 'A' | 'B' = this.hellcatIdleSlot === 'A' ? 'B' : 'A';
-      const oldNext = nextSlot === 'A' ? this.hellcatIdleVoiceA : this.hellcatIdleVoiceB;
-      if (oldNext) this.retireBmwVoice(oldNext, 0, true);
-
-      const off = pickNextHellcatOffset({
-        minSec: startSec,
-        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
-        prevOffsetSec: this.hellcatIdleLastOffset,
-      });
-      this.hellcatIdleLastOffset = off;
-      const incoming = this.spawnGrainVoice(
-        this.hellcatIdleGainNode,
-        idleBuf,
-        startSec,
-        endSec,
-        off,
-        rate,
-        swapStart,
-        0,
-      );
-      if (incoming) {
-        try {
-          incoming.gain.gain.setValueAtTime(0, swapStart);
-          incoming.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_IN, swapStart, xfadeDur);
-        } catch {
-          incoming.gain.gain.setValueAtTime(0, swapStart);
-          incoming.gain.gain.linearRampToValueAtTime(1.0, swapStart + xfadeDur);
-        }
-        if (outgoing) {
-          try {
-            outgoing.gain.gain.cancelScheduledValues(swapStart);
-            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
-            outgoing.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_OUT, swapStart, xfadeDur);
-          } catch {
-            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
-            outgoing.gain.gain.linearRampToValueAtTime(0, swapStart + xfadeDur);
-          }
-          this.retireBmwVoice(outgoing, swapStart + xfadeDur + 0.03, false);
-        }
-        if (nextSlot === 'A') this.hellcatIdleVoiceA = incoming;
-        else this.hellcatIdleVoiceB = incoming;
-        this.hellcatIdleSlot = nextSlot;
-      }
-      this.hellcatIdleNextSwapAt = swapStart + 0.24 + Math.random() * 0.14;
-    }
-
-    const rTau = rate >= this.hellcatLastIdleRate ? 0.018 : 0.034;
-    if (this.hellcatIdleVoiceA) this.hellcatIdleVoiceA.src.playbackRate.setTargetAtTime(rate, now, rTau);
-    if (this.hellcatIdleVoiceB) this.hellcatIdleVoiceB.src.playbackRate.setTargetAtTime(rate, now, rTau);
+    const rTau = rate >= this.hellcatLastIdleRate ? 0.022 : 0.036;
+    this.hellcatIdleVoice.src.playbackRate.setTargetAtTime(clampNumber(rate, 0.82, 1.24), now, rTau);
     this.hellcatLastIdleRate = rate;
     return true;
   }
 
-  private ensureHellcatDriveBed(
+  private ensureHellcatBandVoices(
     now: number,
-    bandUrl: string | undefined,
-    bandIdx: number,
-    rate: number,
+    onBands: readonly { rpm: number; url: string }[],
+    rpm: number,
+    loadInput: number,
   ): boolean {
-    if (!this.ctx || !bandUrl || !this.ensureHellcatGrainBuses() || !this.hellcatDriveGainNode) {
+    if (!this.ctx || onBands.length === 0 || !this.ensureHellcatLoopBuses() || !this.hellcatDriveGainNode) {
       return false;
     }
-    const buf = this.bufferCache.get(bandUrl);
-    if (!buf || buf.duration < 0.25) return false;
-    const startSec = 0.01;
-    const endSec = Math.max(startSec + 0.16, buf.duration - 0.01);
 
-    if (!this.hellcatDriveActive) {
-      const off = pickNextHellcatOffset({
-        minSec: startSec,
-        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
-        prevOffsetSec: this.hellcatDriveLastOffset,
-      });
-      this.hellcatDriveLastOffset = off;
-      const vA = this.spawnGrainVoice(
-        this.hellcatDriveGainNode,
-        buf,
-        startSec,
-        endSec,
-        off,
-        rate,
-        now,
-        1.0,
-      );
-      if (!vA) return false;
-      this.hellcatDriveVoiceA = vA;
-      this.hellcatDriveVoiceB = null;
-      this.hellcatDriveSlot = 'A';
-      this.hellcatDriveActive = true;
-      this.hellcatDriveBandIdx = bandIdx;
-      this.hellcatDriveBufferUrl = bandUrl;
-      this.hellcatDriveNextSwapAt = now + 0.28 + Math.random() * 0.14;
-      this.hellcatLastDriveRate = rate;
-      return true;
+    for (const band of onBands) {
+      const existing = this.hellcatBandVoices.find((v) => v.url === band.url);
+      if (existing) continue;
+      const buf = this.bufferCache.get(band.url);
+      if (!buf || buf.duration < 0.25) continue;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.loopStart = 0;
+      src.loopEnd = buf.duration;
+      const initRate = clampNumber(Math.pow(Math.max(850, rpm) / Math.max(900, band.rpm), 0.84), 0.72, 1.28);
+      src.playbackRate.setValueAtTime(initRate, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0, now);
+      src.connect(gain);
+      gain.connect(this.hellcatDriveGainNode);
+      src.start(now, 0);
+      this.hellcatBandVoices.push({ rpm: band.rpm, url: band.url, src, gain });
     }
 
-    const bandChanged = bandUrl !== this.hellcatDriveBufferUrl;
-    const xfadeDur = bandChanged ? 0.13 : 0.16;
-    if (bandChanged || now + 0.07 >= this.hellcatDriveNextSwapAt) {
-      const swapStart = bandChanged ? now + 0.005 : Math.max(now + 0.008, this.hellcatDriveNextSwapAt);
-      const outgoing = this.hellcatDriveSlot === 'A' ? this.hellcatDriveVoiceA : this.hellcatDriveVoiceB;
-      const nextSlot: 'A' | 'B' = this.hellcatDriveSlot === 'A' ? 'B' : 'A';
-      const oldNext = nextSlot === 'A' ? this.hellcatDriveVoiceA : this.hellcatDriveVoiceB;
-      if (oldNext) this.retireBmwVoice(oldNext, 0, true);
+    if (this.hellcatBandVoices.length === 0) return false;
+    this.hellcatBandVoices.sort((a, b) => a.rpm - b.rpm);
+    this.hellcatDriveActive = true;
 
-      const off = pickNextHellcatOffset({
-        minSec: startSec,
-        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
-        prevOffsetSec: this.hellcatDriveLastOffset,
-      });
-      this.hellcatDriveLastOffset = off;
-      const incoming = this.spawnGrainVoice(
-        this.hellcatDriveGainNode,
-        buf,
-        startSec,
-        endSec,
-        off,
-        rate,
-        swapStart,
-        0,
-      );
-      if (incoming) {
-        try {
-          incoming.gain.gain.setValueAtTime(0, swapStart);
-          incoming.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_IN, swapStart, xfadeDur);
-        } catch {
-          incoming.gain.gain.setValueAtTime(0, swapStart);
-          incoming.gain.gain.linearRampToValueAtTime(1.0, swapStart + xfadeDur);
-        }
-        if (outgoing) {
-          try {
-            outgoing.gain.gain.cancelScheduledValues(swapStart);
-            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
-            outgoing.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_OUT, swapStart, xfadeDur);
-          } catch {
-            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
-            outgoing.gain.gain.linearRampToValueAtTime(0, swapStart + xfadeDur);
-          }
-          this.retireBmwVoice(outgoing, swapStart + xfadeDur + 0.03, false);
-        }
-        if (nextSlot === 'A') this.hellcatDriveVoiceA = incoming;
-        else this.hellcatDriveVoiceB = incoming;
-        this.hellcatDriveSlot = nextSlot;
-        this.hellcatDriveBandIdx = bandIdx;
-        this.hellcatDriveBufferUrl = bandUrl;
-      }
-      const cadence = clampNumber(1.05 - (rate - 0.9) * 0.14, 0.78, 1.08);
-      this.hellcatDriveNextSwapAt = swapStart + (0.28 + Math.random() * 0.14) * cadence;
+    const weights = computeMultiBandWeights(Math.max(900, rpm), this.hellcatBandVoices);
+    const gainTau = loadInput > 0.08 ? 0.024 : 0.042;
+    const rateTau = loadInput > 0.08 ? 0.020 : 0.036;
+
+    for (let i = 0; i < this.hellcatBandVoices.length; i++) {
+      const voice = this.hellcatBandVoices[i];
+      const w = weights[i] ?? 0;
+      const pitch = clampNumber(Math.pow(Math.max(850, rpm) / Math.max(900, voice.rpm), 0.84), 0.72, 1.28);
+      voice.src.playbackRate.setTargetAtTime(pitch, now, rateTau);
+      voice.gain.gain.setTargetAtTime(w, now, gainTau);
     }
-
-    const rTau = rate >= this.hellcatLastDriveRate ? 0.016 : 0.032;
-    if (this.hellcatDriveVoiceA) this.hellcatDriveVoiceA.src.playbackRate.setTargetAtTime(rate, now, rTau);
-    if (this.hellcatDriveVoiceB) this.hellcatDriveVoiceB.src.playbackRate.setTargetAtTime(rate, now, rTau);
-    this.hellcatLastDriveRate = rate;
     return true;
   }
 
@@ -2766,12 +2608,14 @@ export class CarAudioEngine {
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       src.loop = true;
+      src.loopStart = 0;
+      src.loopEnd = buf.duration;
       src.playbackRate.setValueAtTime(rate, now);
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0, now);
       src.connect(gain);
       gain.connect(this.superchargerFilter);
-      src.start(now, Math.random() * Math.max(0.05, buf.duration - 0.05));
+      src.start(now, 0);
       this.hellcatScVoice = { src, gain };
     }
     this.hellcatScVoice.src.playbackRate.setTargetAtTime(rate, now, 0.022);
@@ -2998,7 +2842,11 @@ export class CarAudioEngine {
       this.eventsBus.gain.setTargetAtTime(1.08 * this.sfxVolScale, now, 0.025);
     }
     if (this.exhaustEventsBus) {
-      this.exhaustEventsBus.gain.setTargetAtTime(1.08 * this.sfxVolScale, now, 0.025);
+      this.exhaustEventsBus.gain.setTargetAtTime(
+        1.42 * Math.max(this.carVolScale, this.sfxVolScale),
+        now,
+        0.025,
+      );
     }
   }
 
@@ -3567,18 +3415,18 @@ export class CarAudioEngine {
         handoffStartSec: this.hellcatHandoffStartSec,
       });
 
-      const targetBand = onBands[targets.targetBandIndex];
       if (handoff.shouldStartRun) {
         this.hellcatHandoffStartSec = handoff.handoffStartSec;
         this.startupComplete = true;
-        this.ensureHellcatIdleBed(now, targets.idleRate);
-        this.ensureHellcatDriveBed(now, targetBand?.url, targets.targetBandIndex, targets.bandRate);
+        this.ensureHellcatIdleVoice(now, targets.idleRate);
+        this.ensureHellcatBandVoices(now, onBands, rpm, loadInput);
       } else if (!this.startSource && !this.pendingStartPlay && this.hellcatStartPlayedForRun) {
         this.hellcatHandoffStartSec = elapsedStart;
         this.startupComplete = true;
-        this.ensureHellcatIdleBed(now, targets.idleRate);
-        this.ensureHellcatDriveBed(now, targetBand?.url, targets.targetBandIndex, targets.bandRate);
+        this.ensureHellcatIdleVoice(now, targets.idleRate);
+        this.ensureHellcatBandVoices(now, onBands, rpm, loadInput);
       }
+      this.hellcatDriveBandIdx = targets.targetBandIndex;
 
       if (this.startSource && this.startGain) {
         this.startSource.playbackRate.setTargetAtTime(1.0, now, 0.025);
@@ -4143,12 +3991,17 @@ export class CarAudioEngine {
       return false;
     }
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
-    if (this.sfxVolScale <= 0.01) return false;
+    const flameVolScale = Math.max(this.carVolScale, this.sfxVolScale);
+    if (flameVolScale <= 0.01) return false;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastPopMs < 115) return false;
     this.lastPopMs = nowMs;
+    const eventKind: FlameEventKind = flameKind ?? (cutEngine ? 'upshift' : 'overrun');
+    const isShotgun = forceShotgun || this.tuningExhaustShot;
     if (cutEngine) {
       this.shiftCutUntilMs = nowMs + 52;
+    } else if (this.profile === 'dodge_hellcat_v8' || eventKind === 'limiter' || isShotgun) {
+      this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMs + 48);
     }
 
     if (this.smoothedLoad > 0.10 || this.prevIgnition === 'running' || this.garageEngineActive) {
@@ -4176,7 +4029,6 @@ export class CarAudioEngine {
         return null;
       };
       const firstPopBuf = pickPopBuf();
-      const eventKind: FlameEventKind = flameKind ?? (cutEngine ? 'upshift' : 'overrun');
       if (!firstPopBuf) {
         // Still keep visual burst alive if backfire WAV is still decoding on first tap
         this.scheduleFlameBurstEvent(0, eventKind, clampNumber(intensity, 0.28, 0.92), 72);
@@ -4184,7 +4036,6 @@ export class CarAudioEngine {
         return false;
       }
 
-      const isShotgun = forceShotgun || this.tuningExhaustShot;
       const exhaustMul =
         1 +
         this.tuningExhaustTier * 0.16 +
@@ -4196,16 +4047,18 @@ export class CarAudioEngine {
         const crackBuf = delaySec === 0 ? firstPopBuf : (pickPopBuf() ?? firstPopBuf);
         if (!this.ctx || !popDest || !crackBuf) return;
         const t0 = this.ctx.currentTime + delaySec;
+
+        // 1. Crisp sharp exhaust flame crack (`pop.wav`)
         const src = this.ctx.createBufferSource();
         src.buffer = crackBuf;
         src.playbackRate.setValueAtTime(
-          clampNumber(0.90 + rateBias + Math.random() * 0.16, 0.72, 1.22),
+          clampNumber(0.92 + rateBias + Math.random() * 0.14, 0.74, 1.24),
           t0,
         );
 
         const g = this.ctx.createGain();
         g.gain.setValueAtTime(
-          clampNumber(intensity * 0.84 * exhaustMul * gainScale, 0.22, 1.22) * this.sfxVolScale,
+          clampNumber(intensity * 1.25 * exhaustMul * gainScale, 0.40, 1.85) * flameVolScale,
           t0,
         );
 
@@ -4220,6 +4073,35 @@ export class CarAudioEngine {
           }
         };
         src.start(t0);
+
+        // 2. Deep lowpassed fire boom / flame tail (`pop.wav` pitched down, delayed 10ms)
+        const boomT = t0 + 0.010;
+        const boomSrc = this.ctx.createBufferSource();
+        boomSrc.buffer = crackBuf;
+        boomSrc.playbackRate.setValueAtTime(0.56 + Math.random() * 0.12, boomT);
+        const boomLp = this.ctx.createBiquadFilter();
+        boomLp.type = 'lowpass';
+        boomLp.frequency.setValueAtTime(1500, boomT);
+        boomLp.Q.setValueAtTime(0.7, boomT);
+        const boomG = this.ctx.createGain();
+        boomG.gain.setValueAtTime(
+          clampNumber(intensity * 0.95 * gainScale, 0.28, 1.40) * flameVolScale,
+          boomT,
+        );
+        boomSrc.connect(boomLp);
+        boomLp.connect(boomG);
+        boomG.connect(popDest);
+        boomSrc.onended = () => {
+          try {
+            boomSrc.disconnect();
+            boomLp.disconnect();
+            boomG.disconnect();
+          } catch {
+            // Ignore
+          }
+        };
+        boomSrc.start(boomT);
+
         const burstIntensity = clampNumber(intensity * gainScale, 0.28, 0.98);
         this.emitExhaustCrack(delaySec, burstIntensity);
         this.scheduleFlameBurstEvent(
@@ -4308,7 +4190,8 @@ export class CarAudioEngine {
       return false;
     }
     if (!this.ctx || !this.eventsBus || this.muted || this.suspendedByVisibility) return false;
-    if (this.sfxVolScale <= 0.01) return false;
+    const flameVolScale = Math.max(this.carVolScale, this.sfxVolScale);
+    if (flameVolScale <= 0.01) return false;
     if (this.tuningExhaustShot) {
       return this.triggerShiftPop(Math.min(1, intensity + 0.12), true, false, 'overrun');
     }
@@ -4348,8 +4231,9 @@ export class CarAudioEngine {
     let cursorSec = 0;
     for (let i = 0; i < cracks; i++) {
       const t0 = this.ctx.currentTime + cursorSec;
+      const crackBuf = resolveBurbleBuf() ?? firstBuf;
       const src = this.ctx.createBufferSource();
-      src.buffer = resolveBurbleBuf() ?? firstBuf;
+      src.buffer = crackBuf;
       src.playbackRate.setValueAtTime(0.88 + Math.random() * 0.18, t0);
 
       // Preserve crisp dyno gunshot body on exhaust pops
@@ -4361,7 +4245,7 @@ export class CarAudioEngine {
       const g = this.ctx.createGain();
       const falloff = Math.pow(0.78, i);
       g.gain.setValueAtTime(
-        clampNumber(intensity * 0.78 * falloff, 0.22, 0.96) * this.sfxVolScale,
+        clampNumber(intensity * 1.15 * falloff, 0.35, 1.45) * flameVolScale,
         t0,
       );
 
@@ -4380,6 +4264,35 @@ export class CarAudioEngine {
         }
       };
       src.start(t0);
+
+      // Subtle low-pitch fire boom layer behind each overrun flame crack
+      const boomT = t0 + 0.010;
+      const boomSrc = this.ctx.createBufferSource();
+      boomSrc.buffer = crackBuf;
+      boomSrc.playbackRate.setValueAtTime(0.58 + Math.random() * 0.10, boomT);
+      const boomLp = this.ctx.createBiquadFilter();
+      boomLp.type = 'lowpass';
+      boomLp.frequency.setValueAtTime(1450, boomT);
+      boomLp.Q.setValueAtTime(0.68, boomT);
+      const boomG = this.ctx.createGain();
+      boomG.gain.setValueAtTime(
+        clampNumber(intensity * 0.78 * falloff, 0.22, 1.05) * flameVolScale,
+        boomT,
+      );
+      boomSrc.connect(boomLp);
+      boomLp.connect(boomG);
+      boomG.connect(popDest);
+      boomSrc.onended = () => {
+        try {
+          boomSrc.disconnect();
+          boomLp.disconnect();
+          boomG.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+      boomSrc.start(boomT);
+
       const burstIntensity = clampNumber(intensity * falloff, 0.24, 0.94);
       this.emitExhaustCrack(cursorSec, burstIntensity);
       this.scheduleFlameBurstEvent(cursorSec, 'overrun', burstIntensity, isBmwNative ? 82 : 68);
