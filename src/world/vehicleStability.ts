@@ -251,7 +251,11 @@ export function stepBicycleSubstep(input: BicycleSubstepInput): BicycleSubstepRe
       lonAccel -= vFwd * 12.0;
     }
   } else if (coastingFree && speedMag > 0.01) {
-    const coastDrag = (activeGear === 'N' || !engineRunning ? 0.16 : 0.34) + surfaceRollingDrag;
+    const engineBrake =
+      activeGear === 'N' || !engineRunning
+        ? 0.16
+        : 0.95 + Math.min(2.2, absFwd * 0.042);
+    const coastDrag = engineBrake + surfaceRollingDrag;
     lonAccel -= Math.sign(vFwd) * coastDrag;
   } else if (surfaceRollingDrag > 0 && speedMag > 0.08) {
     lonAccel -= Math.sign(vFwd) * surfaceRollingDrag * 0.72;

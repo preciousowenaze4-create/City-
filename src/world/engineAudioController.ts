@@ -424,9 +424,9 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
     const aboveTarget = input.currentRpm - targetRpm;
     const approach = clampNumber(aboveTarget / 420, 0.30, 1.0);
     const decelRpmPerSec =
-      (1450 + 0.65 * Math.max(0, input.currentRpm - idleRpm)) * approach;
+      (2250 + 0.90 * Math.max(0, input.currentRpm - idleRpm)) * approach;
     nextRpm = Math.max(targetRpm, input.currentRpm - decelRpmPerSec * safeDt);
-    rpmDampRate = 12;
+    rpmDampRate = 16;
   } else {
     const isUpshiftDrop = input.gearEngageDipTimer > 0 && targetRpm < input.currentRpm;
     rpmDampRate = isUpshiftDrop
@@ -489,7 +489,7 @@ export class EngineFlameEmitter {
             : params.kind === 'limiter'
               ? 56
               : 78;
-    const decayMs = clampNumber(params.decayMs ?? defaultDecay, 35, 130);
+    const decayMs = clampNumber(params.decayMs ?? defaultDecay, 35, 160);
     this.popSeq = (this.popSeq + 1) % 1_000_000;
     const event: FlameBurstEvent = {
       kind: params.kind,

@@ -3419,6 +3419,11 @@ export class OpenWorldEngine {
           eff.exhaustFlameIntensity,
           this.currentSettings.graphics.vfx,
           this.showroomRevPopSeq,
+          THREE.MathUtils.clamp(
+            (this.showroomRevRpm - idleRpm) / Math.max(1000, (eff.maxRpm || 7200) - idleRpm),
+            0,
+            1,
+          ),
         );
         // Keep vehicle rock-solid steady ON TOP of the active floor (never damp down to y=0 inside the checkered floor!)
         if (this.showroomGroup) {

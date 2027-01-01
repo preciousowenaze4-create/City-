@@ -298,6 +298,7 @@ export interface PlayerVehicleInstance {
     flameScale?: number,
     allowVfx?: boolean,
     popSeq?: number,
+    rpm01?: number,
   ) => void;
   setRenderOptions: (opts: {
     ambientOcclusion: boolean;
@@ -4598,6 +4599,7 @@ export interface ExhaustFlameRig {
     flameScale?: number,
     allowVfx?: boolean,
     popSeq?: number,
+    rpm01?: number,
   ) => void;
   dispose: () => void;
 }
@@ -4706,6 +4708,22 @@ export function createExhaustFlameRig(
     let oneShotTimer = 0;
     let lastPopSeq = -1;
 
+    const fireNodeLongAxis: Array<'x' | 'y' | 'z'> = fireNodes.map((node) => {
+      const m = node as THREE.Mesh;
+      if (m.isMesh && m.geometry?.attributes?.position) {
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        const bb = m.geometry.boundingBox;
+        if (bb) {
+          const dx = bb.max.x - bb.min.x;
+          const dy = bb.max.y - bb.min.y;
+          const dz = bb.max.z - bb.min.z;
+          if (dx >= dy && dx >= dz) return 'x';
+          if (dy >= dx && dy >= dz) return 'y';
+        }
+      }
+      return 'z';
+    });
+
     const setFireNodesVisible = (visible: boolean, glowScale = 0) => {
       for (let i = 0; i < fireNodes.length; i++) {
         fireNodes[i].visible = visible;
@@ -4750,16 +4768,17 @@ export function createExhaustFlameRig(
         const refreshed = buildActiveNativeTips();
         nativeTips.splice(0, nativeTips.length, ...refreshed);
       },
-      setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, popSeq) => {
+      setExhaustFx: (_heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, popSeq, rpm01 = 0.55) => {
         const dt = lastElapsed < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, elapsed - lastElapsed));
         lastElapsed = elapsed;
-        const f = allowVfx && !isElectric ? Math.min(1.3, Math.max(0, flame01)) : 0;
+        const f = allowVfx && !isElectric ? Math.min(1.35, Math.max(0, flame01)) : 0;
+        const r01 = Math.min(1, Math.max(0, rpm01));
         const seqTriggered =
           typeof popSeq === 'number' && lastPopSeq >= 0 && popSeq !== lastPopSeq;
         if (typeof popSeq === 'number') {
           lastPopSeq = popSeq;
         }
-        const flameJumped = f > 0.45 && f - prevFlame > 0.28;
+        const flameJumped = f > 0.40 && f - prevFlame > 0.24;
         prevFlame = f;
         oneShotTimer = Math.max(0, oneShotTimer - dt);
 
@@ -4776,21 +4795,23 @@ export function createExhaustFlameRig(
           return;
         }
 
-        const effectiveF = Math.max(f, seqTriggered ? 0.92 : 0);
-        const glowStrength = Math.min(1.25, effectiveF * Math.min(1.35, Math.max(0.8, flameScale)));
+        const effectiveF = Math.max(f, seqTriggered ? (0.55 + r01 * 0.52) : 0);
+        const rpmLenMul = (0.38 + r01 * 1.65) * Math.min(1.32, Math.max(0.80, flameScale));
+        const rpmWidthMul = 0.62 + r01 * 0.46;
+        const glowStrength = Math.min(1.85, effectiveF * (0.65 + r01 * 0.85) * Math.min(1.35, Math.max(0.8, flameScale)));
         setFireNodesVisible(true, glowStrength);
 
         if ((seqTriggered || flameJumped) && actBurst && actPop) {
-          // Use crisp rapid Pop flash for repeated limiter/overrun bangs without long sustained burn
-          if (seqTriggered && !flameJumped && effectiveF < 1.05) {
+          // Small crisp pop at low RPM, long roaring burst flame at high RPM
+          if (r01 < 0.52 && effectiveF < 0.92) {
             oneShotTimer = Math.min(0.14, firePopClip?.duration ?? 0.14);
             switchFireAction('pop', actPop, true);
           } else {
-            oneShotTimer = Math.min(0.24, fireBurstClip?.duration ?? 0.24);
+            oneShotTimer = Math.min(0.26, fireBurstClip?.duration ?? 0.26);
             switchFireAction('burst', actBurst, true);
           }
         } else if ((seqTriggered || flameJumped) && actBurst) {
-          oneShotTimer = Math.min(0.24, fireBurstClip?.duration ?? 0.24);
+          oneShotTimer = Math.min(0.26, fireBurstClip?.duration ?? 0.26);
           switchFireAction('burst', actBurst, true);
         } else if ((seqTriggered || flameJumped) && actPop) {
           oneShotTimer = Math.min(0.14, firePopClip?.duration ?? 0.14);
@@ -4805,6 +4826,28 @@ export function createExhaustFlameRig(
           }
         }
         fireMixer.update(dt);
+        // Scale flame length straight out of the pipe dynamically by live RPM + burst intensity
+        const flickerLen = 0.90 + 0.14 * Math.sin(elapsed * 58.0);
+        const lenScale = Math.max(0.28, rpmLenMul * (0.65 + effectiveF * 0.52) * flickerLen);
+        const widthScale = Math.max(0.42, rpmWidthMul * (0.72 + effectiveF * 0.34));
+        for (let i = 0; i < fireNodes.length; i++) {
+          const fn = fireNodes[i];
+          if (!fn.visible) continue;
+          const axis = fireNodeLongAxis[i];
+          if (axis === 'x') {
+            fn.scale.x *= lenScale;
+            fn.scale.y *= widthScale;
+            fn.scale.z *= widthScale;
+          } else if (axis === 'y') {
+            fn.scale.x *= widthScale;
+            fn.scale.y *= lenScale;
+            fn.scale.z *= widthScale;
+          } else {
+            fn.scale.x *= widthScale;
+            fn.scale.y *= widthScale;
+            fn.scale.z *= lenScale;
+          }
+        }
       },
       dispose: () => {
         fireMixer.stopAllAction();
@@ -5127,6 +5170,7 @@ export function createExhaustFlameRig(
     uFlame: { value: 0 },
     uHeat: { value: 0 },
     uFlameScale: { value: 1.0 },
+    uRpm01: { value: 0.55 },
   };
 
   const flameShaderMat = new THREE.ShaderMaterial({
@@ -5140,6 +5184,7 @@ export function createExhaustFlameRig(
       uniform float uTime;
       uniform float uFlame;
       uniform float uFlameScale;
+      uniform float uRpm01;
       varying vec2 vUv;
       varying float vAlong;
       varying float vSeed;
@@ -5150,18 +5195,21 @@ export function createExhaustFlameRig(
         float along = clamp(uv.y, 0.0, 1.0);
         vAlong = along;
 
-        // Compact axial pop jet: seated inside the real pipe opening with a crisp tapering flame tongue.
-        float expand = mix(0.76, 1.02, smoothstep(0.0, 0.22, along));
-        float taper = 1.0 - smoothstep(0.22, 1.0, along) * 0.90;
-        float widthScale = expand * taper * mix(0.62, 0.95, clamp(uFlame, 0.0, 1.05)) * mix(0.92, 1.06, clamp((uFlameScale - 0.65) / 0.8, 0.0, 1.0));
+        // Seated inside the real pipe opening with a crisp tapering shooting tongue scaled by live RPM.
+        float expand = mix(0.76, 1.04, smoothstep(0.0, 0.20, along));
+        float taper = 1.0 - smoothstep(0.20, 1.0, along) * 0.90;
+        float rpmWidth = mix(0.66, 1.22, clamp(uRpm01, 0.0, 1.0));
+        float widthScale = expand * taper * rpmWidth * mix(0.62, 1.02, clamp(uFlame, 0.0, 1.05)) * mix(0.90, 1.12, clamp((uFlameScale - 0.65) / 1.4, 0.0, 1.0));
         pos.x *= widthScale;
         pos.y *= widthScale;
 
-        // Crisp proportional length so overrun pops look like real tailpipe flashes, never oversized sheets.
+        // Small tight flash at low RPM, long aggressive shooting flame jet at high RPM / redline.
+        float rpmLen = mix(0.42, 2.35, clamp(uRpm01, 0.0, 1.0));
         float lengthPulse =
-          mix(0.32, 0.86, clamp(uFlame, 0.0, 1.05)) *
-          mix(0.84, 1.12, clamp((uFlameScale - 0.65) / 0.8, 0.0, 1.0)) *
-          (0.90 + 0.10 * sin(uTime * 44.0 + aSeed * 1.3));
+          mix(0.38, 1.15, clamp(uFlame, 0.0, 1.05)) *
+          rpmLen *
+          mix(0.84, 1.26, clamp((uFlameScale - 0.65) / 1.4, 0.0, 1.0)) *
+          (0.88 + 0.14 * sin(uTime * 52.0 + aSeed * 1.7));
         pos.z *= lengthPulse;
 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -5364,14 +5412,16 @@ export function createExhaustFlameRig(
       }
       exhaustFlameLight.position.z = avgTipZ + 0.26 * normScale + extensionZ;
     },
-    setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true) => {
+    setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, _popSeq, rpm01 = 0.55) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
-      const f = allowVfx ? Math.min(1.05, Math.max(0, flame01)) : 0;
-      const sc = Math.min(1.18, Math.max(0.65, flameScale));
+      const f = allowVfx ? Math.min(1.15, Math.max(0, flame01)) : 0;
+      const r01 = Math.min(1, Math.max(0, rpm01));
+      const sc = Math.min(1.38, Math.max(0.65, flameScale));
       flameUniforms.uTime.value = elapsed;
       flameUniforms.uHeat.value = h;
       flameUniforms.uFlame.value = f;
       flameUniforms.uFlameScale.value = sc;
+      flameUniforms.uRpm01.value = r01;
 
       const showFlame = allowVfx && f > 0.04;
       for (let i = 0; i < exhaustMeshes.length; i++) {
@@ -5385,14 +5435,15 @@ export function createExhaustFlameRig(
           mg.sprite.visible = false;
           continue;
         }
-        const mPulse = 0.90 + 0.10 * Math.sin(elapsed * 46.0 + i * 2.1);
-        const mSize = mg.baseRadius * 1.48 * mPulse;
+        const mPulse = 0.90 + 0.12 * Math.sin(elapsed * 52.0 + i * 2.1);
+        const mSize = mg.baseRadius * (1.28 + r01 * 0.55) * mPulse;
         mg.sprite.scale.set(mSize, mSize, 1);
-        mg.mat.opacity = Math.min(0.88, f * 0.84);
+        mg.mat.opacity = Math.min(0.92, f * (0.68 + r01 * 0.28));
         mg.sprite.visible = true;
       }
 
-      // Compact glow puffs tight at each real pipe centerline (never trailing far behind bumper).
+      // Shooting glow puffs extending farther out at high RPM.
+      const rpmReach = 0.55 + r01 * 1.65;
       for (let i = 0; i < puffSprites.length; i++) {
         const pf = puffSprites[i];
         if (!showFlame) {
@@ -5400,27 +5451,27 @@ export function createExhaustFlameRig(
           continue;
         }
         const tip = exhaustTips[pf.tipIdx];
-        const age = (elapsed * 9.5 + pf.phaseOffset) % 1.0;
-        const outDist = (0.01 + age * 0.14 * sc) * normScale * (0.72 + f * 0.28);
+        const age = (elapsed * (9.5 + r01 * 5.0) + pf.phaseOffset) % 1.0;
+        const outDist = (0.01 + age * 0.22 * sc * rpmReach) * normScale * (0.68 + f * 0.36);
         pf.sprite.position.set(
           tip.x,
           tip.y,
           tip.zRim + tipExtZ + outDist,
         );
-        const puffSize = pf.baseRadius * (0.95 + age * 0.45) * sc * (0.78 + f * 0.22);
+        const puffSize = pf.baseRadius * (0.85 + r01 * 0.45 + age * 0.55) * sc * (0.72 + f * 0.28);
         pf.sprite.scale.set(puffSize, puffSize, 1);
-        _colTmp.copy(_colBlue).lerp(_colOrange, Math.min(1, Math.max(0, (age - 0.16) / 0.36)));
+        _colTmp.copy(_colBlue).lerp(_colOrange, Math.min(1, Math.max(0, (age - 0.14) / 0.34)));
         pf.mat.color.copy(_colTmp);
-        const fade = Math.sin(age * Math.PI) * (1.0 - age * 0.42);
-        pf.mat.opacity = Math.min(0.68, fade * f * 0.65);
+        const fade = Math.sin(age * Math.PI) * (1.0 - age * 0.38);
+        pf.mat.opacity = Math.min(0.76, fade * f * (0.58 + r01 * 0.26));
         pf.sprite.visible = pf.mat.opacity > 0.03;
       }
 
       if (showFlame) {
-        const flickerLight = 0.78 + 0.22 * Math.sin(elapsed * 52);
-        const coreMix = Math.min(1, Math.max(0, (f - 0.55) * 1.4));
+        const flickerLight = 0.78 + 0.24 * Math.sin(elapsed * 58);
+        const coreMix = Math.min(1, Math.max(0, (f - 0.45) * 1.4));
         exhaustFlameLight.color.copy(_colOrange).lerp(_colBlue, coreMix * 0.45);
-        exhaustFlameLight.intensity = f * 3.5 * sc * flickerLight;
+        exhaustFlameLight.intensity = f * (2.6 + r01 * 2.8) * sc * flickerLight;
         exhaustFlameLight.visible = true;
       } else {
         exhaustFlameLight.intensity = 0;
@@ -6306,8 +6357,9 @@ export async function createPlayerVehicleInstance(
     flameScale = 1.0,
     allowVfx = allowVfxState,
     popSeq?: number,
+    rpm01?: number,
   ) => {
-    exhaustRig.setExhaustFx(heat01, flame01, elapsed, flameScale, allowVfx && allowVfxState, popSeq);
+    exhaustRig.setExhaustFx(heat01, flame01, elapsed, flameScale, allowVfx && allowVfxState, popSeq, rpm01);
   };
 
   const setLights = (

@@ -2828,7 +2828,7 @@ export async function createOpenWorldActors(options: {
     if (throttleInput > 0.14) {
       carState.recentThrottlePeak = Math.max(carState.recentThrottlePeak, throttleInput);
     } else {
-      carState.recentThrottlePeak = Math.max(0, carState.recentThrottlePeak - dt * 1.4);
+      carState.recentThrottlePeak = Math.max(0, carState.recentThrottlePeak - dt * 0.58);
     }
 
     if (carState.engineState === 'off') {
@@ -2943,25 +2943,36 @@ export async function createOpenWorldActors(options: {
       const coolRate = (0.042 + liveSpeedKmh * 0.0005) * carState.exhaustTemp;
       carState.exhaustTemp = clamp(carState.exhaustTemp + (heatRate - coolRate) * dt, 0, 1);
 
-      const overrunCooldown = upg.exhaustShot ? 0.18 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.24 : 0.28;
+      const baseOverrunCooldown = upg.exhaustShot ? 0.11 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.14 : 0.16;
+      const overrunCooldown = Math.max(0.09, baseOverrunCooldown + (1 - rpmNorm) * 0.14);
+      const justLiftedOff =
+        carState.prevThrottleInput > (isBmwFlameNative ? 0.20 : 0.26) &&
+        throttleInput <= 0.06;
+      const trailingOverrun =
+        throttleInput <= 0.06 &&
+        carState.recentThrottlePeak > (isBmwFlameNative ? 0.24 : 0.34) &&
+        rpmNorm > (isBmwFlameNative ? 0.30 : 0.38);
       if (
         !isElectric &&
         (hasAggressiveExhaust || isBmwFlameNative) &&
-        carState.prevThrottleInput > (isBmwFlameNative ? 0.22 : 0.28) &&
-        throttleInput <= 0.06 &&
-        rpmNorm > (isBmwFlameNative ? 0.28 : 0.36) &&
+        (justLiftedOff || trailingOverrun) &&
+        rpmNorm > (isBmwFlameNative ? 0.24 : 0.32) &&
         elapsed - carState.lastOverrunPopAt > overrunCooldown
       ) {
         carState.lastOverrunPopAt = elapsed;
         const popPower = upg.exhaustShot
-          ? 0.92
-          : clamp(0.62 + rpmNorm * 0.24 + carState.exhaustTemp * 0.12, 0.58, 0.90);
+          ? clamp(0.62 + rpmNorm * 0.38, 0.62, 1.0)
+          : clamp(0.45 + rpmNorm * 0.45 + carState.exhaustTemp * 0.10, 0.45, 0.98);
         carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
-        carState.recentThrottlePeak = 0;
-        if ((upg.exhaustBurble || isBmwFlameNative) && !upg.exhaustShot) {
-          carAudioEngine.triggerOverrunBurble(popPower);
+        if (justLiftedOff) {
+          if ((upg.exhaustBurble || isBmwFlameNative) && !upg.exhaustShot) {
+            carAudioEngine.triggerOverrunBurble(popPower);
+          } else {
+            carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot, false, 'overrun');
+          }
         } else {
-          carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot, false, 'overrun');
+          // Real-time individual flame shot crackling out as RPM sweeps back down
+          carAudioEngine.triggerShiftPop(popPower, upg.exhaustShot && rpmNorm > 0.55, false, 'overrun');
         }
       }
 
@@ -3083,6 +3094,7 @@ export async function createOpenWorldActors(options: {
         eff.exhaustFlameIntensity,
         settings.graphics.vfx,
         carState.exhaustPopSeq,
+        clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1),
       );
 
       activeVehicle.setLights(
