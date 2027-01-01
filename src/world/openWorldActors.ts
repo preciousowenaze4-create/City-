@@ -1754,7 +1754,8 @@ export async function createOpenWorldActors(options: {
               hasAggressiveExhaust ||
               touch.boost ||
               phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
-              phys.engineProfile === 'bmw_m2_competition_s55_i6'
+              phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+              phys.engineProfile === 'dodge_hellcat_v8'
             ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
               carAudioEngine.triggerShiftPop(
@@ -1770,7 +1771,8 @@ export async function createOpenWorldActors(options: {
             hasAggressiveExhaust ||
             touch.boost ||
             phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
-            phys.engineProfile === 'bmw_m2_competition_s55_i6'
+            phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+            phys.engineProfile === 'dodge_hellcat_v8'
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
@@ -1845,7 +1847,8 @@ export async function createOpenWorldActors(options: {
               hasAggressiveExhaust ||
               touch.boost ||
               phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
-              phys.engineProfile === 'bmw_m2_competition_s55_i6'
+              phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+              phys.engineProfile === 'dodge_hellcat_v8'
             ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
               carAudioEngine.triggerShiftPop(
@@ -1861,7 +1864,8 @@ export async function createOpenWorldActors(options: {
             hasAggressiveExhaust ||
             touch.boost ||
             phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
-            phys.engineProfile === 'bmw_m2_competition_s55_i6'
+            phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+            phys.engineProfile === 'dodge_hellcat_v8'
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
@@ -2013,14 +2017,20 @@ export async function createOpenWorldActors(options: {
           throttleInput > 0.80
         ) {
           const engineTierDrive = getEngineAggressionTier(upg.engineId);
-          const limHzDrive = 6.2 + engineTierDrive * 1.1;
+          const isHellcatLimDrive = phys.engineProfile === 'dodge_hellcat_v8';
+          const limHzDrive = isHellcatLimDrive
+            ? 6.8 + engineTierDrive * 1.3
+            : 6.2 + engineTierDrive * 1.1;
           limiterCutActiveNow = ((elapsed * limHzDrive) % 1) < 0.34;
           if (limiterCutActiveNow && !carState.prevLimiterCutOn) {
-            carState.chassisPitchVel -= 0.16 + engineTierDrive * 0.025;
+            carState.chassisPitchVel -= (isHellcatLimDrive ? 0.22 : 0.16) + engineTierDrive * 0.03;
+            if (isHellcatLimDrive) {
+              carState.chassisRollVel += 0.11;
+            }
           } else if (!limiterCutActiveNow && carState.prevLimiterCutOn) {
-            carState.chassisPitchVel += 0.11 + engineTierDrive * 0.018;
+            carState.chassisPitchVel += (isHellcatLimDrive ? 0.15 : 0.11) + engineTierDrive * 0.02;
           }
-          driveAccel *= limiterCutActiveNow ? 0.06 : 1.0;
+          driveAccel *= limiterCutActiveNow ? (isHellcatLimDrive ? 0.04 : 0.06) : 1.0;
         }
 
         if (touch.cruiseControl) {
@@ -2844,8 +2854,8 @@ export async function createOpenWorldActors(options: {
       const isBmwBannerDrive = phys.engineProfile === 'bmw_m2_competition_s55_i6';
       const limiterDip = isBmwBannerDrive
         ? -195 - engineTierNow * 38
-        : isHellcatProfDrive && !hasAggressiveExhaust
-          ? -110
+        : isHellcatProfDrive
+          ? -215 - engineTierNow * 42
           : -185 - engineTierNow * 45;
       const torquePowerFactor = clamp((livePeakTorqueNm / Math.max(950, mass)) / 0.34, 0.72, 1.35);
 
@@ -2894,31 +2904,33 @@ export async function createOpenWorldActors(options: {
 
       const isBmwFlameNative =
         phys.engineProfile === 'bmw_m2_cs_s58_i6' ||
-        phys.engineProfile === 'bmw_m2_competition_s55_i6';
+        phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
+        phys.engineProfile === 'dodge_hellcat_v8';
       if (!isElectric) {
         const limCooldown = Math.max(
-          0.22,
-          (upg.exhaustShot ? 0.24 : hasAggressiveExhaust || isBmwFlameNative ? 0.28 : 0.38) - engineTierNow * 0.02,
+          0.20,
+          (upg.exhaustShot ? 0.22 : hasAggressiveExhaust || isBmwFlameNative ? 0.24 : 0.32) - engineTierNow * 0.02,
         );
         if (syncRes.atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
+          // Physical V8 torque-rock kick on Neutral / Park redline bounce
+          if (activeGear === 'N' || activeGear === 'P') {
+            carState.chassisPitchVel -= isHellcatProfDrive ? 0.09 : 0.05;
+            if (isHellcatProfDrive) {
+              carState.chassisRollVel += (elapsed % 0.4 < 0.2 ? 1 : -1) * 0.10;
+            }
+          }
+          carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
           if (hasAggressiveExhaust || isBmwFlameNative) {
-            carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(
-              Math.min(0.92, 0.72 + engineTierNow * 0.04),
+              Math.min(0.96, 0.78 + engineTierNow * 0.04),
               upg.exhaustShot,
               false,
               'limiter',
             );
           } else {
-            flameEmitter.emitBurst({
-              kind: 'limiter',
-              intensity: 0.44,
-              decayMs: 52,
-              rpm: carState.rpm,
-              speedKmh: liveSpeedKmh,
-              gearLabel: carState.gearLabel,
-            });
+            // Never shoot silent exhaust fire — always route through triggerShiftPop (audio + flame burst synced)
+            carAudioEngine.triggerShiftPop(0.58, false, false, 'limiter');
           }
         }
       }

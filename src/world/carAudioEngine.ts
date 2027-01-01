@@ -13,6 +13,11 @@ import {
   pickNextBmwOffset,
 } from './bmwEngineAudioMath';
 import {
+  computeHellcatRunningTargets,
+  computeHellcatStartupHandoff,
+  pickNextHellcatOffset,
+} from './hellcatEngineAudioMath';
+import {
   EngineFlameEmitter,
   ThrottleLoadController,
   runDefaultSyncSweep,
@@ -855,6 +860,33 @@ export class CarAudioEngine {
   private mobileUnlockedPrimeDone = false;
   private static readonly BMW_XFADE_IN = buildEqualPowerFadeIn();
   private static readonly BMW_XFADE_OUT = buildEqualPowerFadeOut();
+
+  // Dedicated non-restarting dual-phase grain engine for Dodge Challenger SRT Hellcat
+  private hellcatIdleGainNode: GainNode | null = null;
+  private hellcatDriveGainNode: GainNode | null = null;
+  private hellcatIdleVoiceA: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private hellcatIdleVoiceB: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private hellcatIdleSlot: 'A' | 'B' = 'A';
+  private hellcatIdleNextSwapAt = 0;
+  private hellcatIdleLastOffset = 0;
+  private hellcatIdleActive = false;
+  private hellcatDriveVoiceA: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private hellcatDriveVoiceB: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private hellcatDriveSlot: 'A' | 'B' = 'A';
+  private hellcatDriveNextSwapAt = 0;
+  private hellcatDriveLastOffset = 0;
+  private hellcatDriveBandIdx = -1;
+  private hellcatDriveBufferUrl = '';
+  private hellcatDriveActive = false;
+  private hellcatScVoice: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private hellcatLastIdleRate = 1.0;
+  private hellcatLastDriveRate = 1.0;
+  private hellcatLastDriveAmt = -1;
+  private hellcatStartPlayedForRun = false;
+  private hellcatHandoffStartSec: number | null = null;
+  private hellcatLastGearNum = 0;
+  private hellcatSmoothedLoad = 0;
+  private hellcatSmoothedRpmNorm = 0;
 
   // Tire screech & ground surface rolling/gravel-stone noise layers (non-engine FX)
   private tireNoiseBuffer: AudioBuffer | null = null;
@@ -2193,9 +2225,12 @@ export class CarAudioEngine {
       return;
     }
 
+    const isHellcatStart = this.profile === 'dodge_hellcat_v8';
     const offset = useContinuousTail
       ? 0
-      : clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.35));
+      : isHellcatStart
+        ? clampNumber(elapsedSec, 0, Math.min(0.08, Math.max(0, buf.duration - 0.35)))
+        : clampNumber(elapsedSec, 0, Math.max(0, buf.duration - 0.35));
     this.playStartBuffer(buf, offset, useContinuousTail);
     this.pendingStartPlay = false;
   }
@@ -2423,6 +2458,326 @@ export class CarAudioEngine {
     return true;
   }
 
+  private ensureHellcatGrainBuses(): boolean {
+    if (!this.ctx || !this.bmwRunHighpass) return false;
+    if (!this.hellcatIdleGainNode) {
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0, this.ctx.currentTime);
+      g.connect(this.bmwRunHighpass);
+      this.hellcatIdleGainNode = g;
+    }
+    if (!this.hellcatDriveGainNode) {
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0, this.ctx.currentTime);
+      g.connect(this.bmwRunHighpass);
+      this.hellcatDriveGainNode = g;
+    }
+    return true;
+  }
+
+  private spawnGrainVoice(
+    dest: AudioNode,
+    buf: AudioBuffer,
+    startSec: number,
+    endSec: number,
+    offsetSec: number,
+    rate: number,
+    startAt: number,
+    initialGain: number,
+  ): { src: AudioBufferSourceNode; gain: GainNode } | null {
+    if (!this.ctx) return null;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = startSec;
+    src.loopEnd = endSec;
+    src.playbackRate.setValueAtTime(clampNumber(rate, 0.72, 1.38), startAt);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(initialGain, startAt);
+
+    src.connect(gain);
+    gain.connect(dest);
+    src.start(startAt, clampNumber(offsetSec, startSec, Math.max(startSec, endSec - 0.04)));
+    return { src, gain };
+  }
+
+  private stopHellcatRunVoices(immediate = true, tau = 0.045): void {
+    this.hellcatIdleActive = false;
+    this.hellcatDriveActive = false;
+    this.hellcatIdleNextSwapAt = 0;
+    this.hellcatDriveNextSwapAt = 0;
+    this.hellcatDriveBandIdx = -1;
+    this.hellcatDriveBufferUrl = '';
+
+    const voices = [
+      this.hellcatIdleVoiceA,
+      this.hellcatIdleVoiceB,
+      this.hellcatDriveVoiceA,
+      this.hellcatDriveVoiceB,
+      this.hellcatScVoice,
+    ];
+    this.hellcatIdleVoiceA = null;
+    this.hellcatIdleVoiceB = null;
+    this.hellcatDriveVoiceA = null;
+    this.hellcatDriveVoiceB = null;
+    this.hellcatScVoice = null;
+
+    if (!this.ctx || immediate) {
+      if (this.ctx) {
+        const t = this.ctx.currentTime;
+        if (this.hellcatIdleGainNode) {
+          this.hellcatIdleGainNode.gain.cancelScheduledValues(t);
+          this.hellcatIdleGainNode.gain.setValueAtTime(0, t);
+        }
+        if (this.hellcatDriveGainNode) {
+          this.hellcatDriveGainNode.gain.cancelScheduledValues(t);
+          this.hellcatDriveGainNode.gain.setValueAtTime(0, t);
+        }
+      }
+      for (const v of voices) {
+        this.retireBmwVoice(v, 0, true);
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (this.hellcatIdleGainNode) {
+      this.hellcatIdleGainNode.gain.cancelScheduledValues(now);
+      this.hellcatIdleGainNode.gain.setTargetAtTime(0, now, tau);
+    }
+    if (this.hellcatDriveGainNode) {
+      this.hellcatDriveGainNode.gain.cancelScheduledValues(now);
+      this.hellcatDriveGainNode.gain.setTargetAtTime(0, now, tau);
+    }
+    const stopAt = now + tau * 4.5 + 0.04;
+    for (const v of voices) {
+      this.retireBmwVoice(v, stopAt, false);
+    }
+  }
+
+  private ensureHellcatIdleBed(now: number, rate: number): boolean {
+    if (!this.ctx || !this.ensureHellcatGrainBuses() || !this.hellcatIdleGainNode) return false;
+    const idleBuf = this.clips.idle ? this.bufferCache.get(this.clips.idle) : null;
+    if (!idleBuf || idleBuf.duration < 0.25) return false;
+    const startSec = 0.01;
+    const endSec = Math.max(startSec + 0.14, idleBuf.duration - 0.01);
+
+    if (!this.hellcatIdleActive) {
+      const off = pickNextHellcatOffset({
+        minSec: startSec,
+        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
+        prevOffsetSec: this.hellcatIdleLastOffset,
+      });
+      this.hellcatIdleLastOffset = off;
+      const vA = this.spawnGrainVoice(
+        this.hellcatIdleGainNode,
+        idleBuf,
+        startSec,
+        endSec,
+        off,
+        rate,
+        now,
+        1.0,
+      );
+      if (!vA) return false;
+      this.hellcatIdleVoiceA = vA;
+      this.hellcatIdleVoiceB = null;
+      this.hellcatIdleSlot = 'A';
+      this.hellcatIdleActive = true;
+      this.hellcatIdleNextSwapAt = now + 0.24 + Math.random() * 0.12;
+      this.hellcatLastIdleRate = rate;
+      return true;
+    }
+
+    const xfadeDur = 0.15;
+    if (now + 0.07 >= this.hellcatIdleNextSwapAt) {
+      const swapStart = Math.max(now + 0.008, this.hellcatIdleNextSwapAt);
+      const outgoing = this.hellcatIdleSlot === 'A' ? this.hellcatIdleVoiceA : this.hellcatIdleVoiceB;
+      const nextSlot: 'A' | 'B' = this.hellcatIdleSlot === 'A' ? 'B' : 'A';
+      const oldNext = nextSlot === 'A' ? this.hellcatIdleVoiceA : this.hellcatIdleVoiceB;
+      if (oldNext) this.retireBmwVoice(oldNext, 0, true);
+
+      const off = pickNextHellcatOffset({
+        minSec: startSec,
+        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
+        prevOffsetSec: this.hellcatIdleLastOffset,
+      });
+      this.hellcatIdleLastOffset = off;
+      const incoming = this.spawnGrainVoice(
+        this.hellcatIdleGainNode,
+        idleBuf,
+        startSec,
+        endSec,
+        off,
+        rate,
+        swapStart,
+        0,
+      );
+      if (incoming) {
+        try {
+          incoming.gain.gain.setValueAtTime(0, swapStart);
+          incoming.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_IN, swapStart, xfadeDur);
+        } catch {
+          incoming.gain.gain.setValueAtTime(0, swapStart);
+          incoming.gain.gain.linearRampToValueAtTime(1.0, swapStart + xfadeDur);
+        }
+        if (outgoing) {
+          try {
+            outgoing.gain.gain.cancelScheduledValues(swapStart);
+            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
+            outgoing.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_OUT, swapStart, xfadeDur);
+          } catch {
+            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
+            outgoing.gain.gain.linearRampToValueAtTime(0, swapStart + xfadeDur);
+          }
+          this.retireBmwVoice(outgoing, swapStart + xfadeDur + 0.03, false);
+        }
+        if (nextSlot === 'A') this.hellcatIdleVoiceA = incoming;
+        else this.hellcatIdleVoiceB = incoming;
+        this.hellcatIdleSlot = nextSlot;
+      }
+      this.hellcatIdleNextSwapAt = swapStart + 0.24 + Math.random() * 0.14;
+    }
+
+    const rTau = rate >= this.hellcatLastIdleRate ? 0.018 : 0.034;
+    if (this.hellcatIdleVoiceA) this.hellcatIdleVoiceA.src.playbackRate.setTargetAtTime(rate, now, rTau);
+    if (this.hellcatIdleVoiceB) this.hellcatIdleVoiceB.src.playbackRate.setTargetAtTime(rate, now, rTau);
+    this.hellcatLastIdleRate = rate;
+    return true;
+  }
+
+  private ensureHellcatDriveBed(
+    now: number,
+    bandUrl: string | undefined,
+    bandIdx: number,
+    rate: number,
+  ): boolean {
+    if (!this.ctx || !bandUrl || !this.ensureHellcatGrainBuses() || !this.hellcatDriveGainNode) {
+      return false;
+    }
+    const buf = this.bufferCache.get(bandUrl);
+    if (!buf || buf.duration < 0.25) return false;
+    const startSec = 0.01;
+    const endSec = Math.max(startSec + 0.16, buf.duration - 0.01);
+
+    if (!this.hellcatDriveActive) {
+      const off = pickNextHellcatOffset({
+        minSec: startSec,
+        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
+        prevOffsetSec: this.hellcatDriveLastOffset,
+      });
+      this.hellcatDriveLastOffset = off;
+      const vA = this.spawnGrainVoice(
+        this.hellcatDriveGainNode,
+        buf,
+        startSec,
+        endSec,
+        off,
+        rate,
+        now,
+        1.0,
+      );
+      if (!vA) return false;
+      this.hellcatDriveVoiceA = vA;
+      this.hellcatDriveVoiceB = null;
+      this.hellcatDriveSlot = 'A';
+      this.hellcatDriveActive = true;
+      this.hellcatDriveBandIdx = bandIdx;
+      this.hellcatDriveBufferUrl = bandUrl;
+      this.hellcatDriveNextSwapAt = now + 0.28 + Math.random() * 0.14;
+      this.hellcatLastDriveRate = rate;
+      return true;
+    }
+
+    const bandChanged = bandUrl !== this.hellcatDriveBufferUrl;
+    const xfadeDur = bandChanged ? 0.13 : 0.16;
+    if (bandChanged || now + 0.07 >= this.hellcatDriveNextSwapAt) {
+      const swapStart = bandChanged ? now + 0.005 : Math.max(now + 0.008, this.hellcatDriveNextSwapAt);
+      const outgoing = this.hellcatDriveSlot === 'A' ? this.hellcatDriveVoiceA : this.hellcatDriveVoiceB;
+      const nextSlot: 'A' | 'B' = this.hellcatDriveSlot === 'A' ? 'B' : 'A';
+      const oldNext = nextSlot === 'A' ? this.hellcatDriveVoiceA : this.hellcatDriveVoiceB;
+      if (oldNext) this.retireBmwVoice(oldNext, 0, true);
+
+      const off = pickNextHellcatOffset({
+        minSec: startSec,
+        maxSec: Math.max(startSec + 0.04, endSec - 0.08),
+        prevOffsetSec: this.hellcatDriveLastOffset,
+      });
+      this.hellcatDriveLastOffset = off;
+      const incoming = this.spawnGrainVoice(
+        this.hellcatDriveGainNode,
+        buf,
+        startSec,
+        endSec,
+        off,
+        rate,
+        swapStart,
+        0,
+      );
+      if (incoming) {
+        try {
+          incoming.gain.gain.setValueAtTime(0, swapStart);
+          incoming.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_IN, swapStart, xfadeDur);
+        } catch {
+          incoming.gain.gain.setValueAtTime(0, swapStart);
+          incoming.gain.gain.linearRampToValueAtTime(1.0, swapStart + xfadeDur);
+        }
+        if (outgoing) {
+          try {
+            outgoing.gain.gain.cancelScheduledValues(swapStart);
+            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
+            outgoing.gain.gain.setValueCurveAtTime(CarAudioEngine.BMW_XFADE_OUT, swapStart, xfadeDur);
+          } catch {
+            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
+            outgoing.gain.gain.linearRampToValueAtTime(0, swapStart + xfadeDur);
+          }
+          this.retireBmwVoice(outgoing, swapStart + xfadeDur + 0.03, false);
+        }
+        if (nextSlot === 'A') this.hellcatDriveVoiceA = incoming;
+        else this.hellcatDriveVoiceB = incoming;
+        this.hellcatDriveSlot = nextSlot;
+        this.hellcatDriveBandIdx = bandIdx;
+        this.hellcatDriveBufferUrl = bandUrl;
+      }
+      const cadence = clampNumber(1.05 - (rate - 0.9) * 0.14, 0.78, 1.08);
+      this.hellcatDriveNextSwapAt = swapStart + (0.28 + Math.random() * 0.14) * cadence;
+    }
+
+    const rTau = rate >= this.hellcatLastDriveRate ? 0.016 : 0.032;
+    if (this.hellcatDriveVoiceA) this.hellcatDriveVoiceA.src.playbackRate.setTargetAtTime(rate, now, rTau);
+    if (this.hellcatDriveVoiceB) this.hellcatDriveVoiceB.src.playbackRate.setTargetAtTime(rate, now, rTau);
+    this.hellcatLastDriveRate = rate;
+    return true;
+  }
+
+  private ensureHellcatScVoice(now: number, targetGain: number, rate: number): void {
+    if (!this.ctx || !this.superchargerFilter) return;
+    if (targetGain <= 0.001) {
+      if (this.hellcatScVoice) {
+        this.hellcatScVoice.gain.gain.setTargetAtTime(0, now, 0.038);
+      }
+      return;
+    }
+    if (!this.hellcatScVoice) {
+      const scUrl = this.getSuperchargerClipUrl();
+      const buf = scUrl ? this.bufferCache.get(scUrl) : null;
+      if (!buf) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.playbackRate.setValueAtTime(rate, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0, now);
+      src.connect(gain);
+      gain.connect(this.superchargerFilter);
+      src.start(now, Math.random() * Math.max(0.05, buf.duration - 0.05));
+      this.hellcatScVoice = { src, gain };
+    }
+    this.hellcatScVoice.src.playbackRate.setTargetAtTime(rate, now, 0.022);
+    this.hellcatScVoice.gain.gain.setTargetAtTime(targetGain, now, 0.034);
+  }
+
   private playStartBuffer(buf: AudioBuffer, offsetSec = 0, loopIdleTail = false): void {
     if (!this.ctx || !this.startGain) return;
     this.stopStartClip(true);
@@ -2518,6 +2873,12 @@ export class CarAudioEngine {
     this.bmwLastGearNum = 0;
     this.bmwStartPlayedForRun = true;
     this.stopBmwRunVoices(true);
+    this.hellcatHandoffStartSec = null;
+    this.hellcatSmoothedLoad = 0;
+    this.hellcatSmoothedRpmNorm = 0;
+    this.hellcatLastGearNum = 0;
+    this.hellcatStartPlayedForRun = true;
+    this.stopHellcatRunVoices(true);
     this.throttleController.reset();
     this.silenceAllVoices(0.015);
 
@@ -2703,6 +3064,13 @@ export class CarAudioEngine {
       this.bmwLastGearNum = 0;
       this.bmwSmoothedLoad = 0;
       this.bmwSmoothedRpmNorm = 0;
+      this.stopHellcatRunVoices(true);
+      this.hellcatStartPlayedForRun = false;
+      this.hellcatHandoffStartSec = null;
+      this.hellcatLastGearNum = 0;
+      this.hellcatSmoothedLoad = 0;
+      this.hellcatSmoothedRpmNorm = 0;
+      this.hellcatLastDriveAmt = -1;
       this.pendingStartPlay = false;
       this.singleRevBlend = 0;
 
@@ -2943,6 +3311,7 @@ export class CarAudioEngine {
       if (this.prevIgnition !== 'off') {
         this.stopStartClip(false);
         this.stopBmwRunVoices(false, 0.055);
+        this.stopHellcatRunVoices(false, 0.055);
         this.silenceEngineLoopsOnly(0.045);
       }
       this.prevIgnition = 'off';
@@ -2956,6 +3325,12 @@ export class CarAudioEngine {
       this.bmwLastGearNum = 0;
       this.bmwSmoothedLoad = 0;
       this.bmwSmoothedRpmNorm = 0;
+      this.hellcatStartPlayedForRun = false;
+      this.hellcatHandoffStartSec = null;
+      this.hellcatLastGearNum = 0;
+      this.hellcatSmoothedLoad = 0;
+      this.hellcatSmoothedRpmNorm = 0;
+      this.hellcatLastDriveAmt = -1;
       this.throttleController.reset();
       this.flameEmitter.reset();
       this.debugSnapshot.ignition = 'off';
@@ -3105,6 +3480,181 @@ export class CarAudioEngine {
       return;
     }
 
+    // Dodge Challenger SRT Hellcat: start-once -> non-restarting dual-phase randomized-offset V8 engine
+    // with seamless band crossfade, twin-screw SC whine, upgrade scaling, and hard rev-limiter chop
+    if (this.profile === 'dodge_hellcat_v8') {
+      const wasOff = this.prevIgnition === 'off';
+      this.prevIgnition = ignition;
+      this.silenceEngineLoopsOnly(0.02);
+      if (wasOff || !this.hellcatStartPlayedForRun) {
+        this.beginStartupSequence();
+      }
+
+      const nowMsHc = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const loadInput = clampNumber(
+        nowMsHc < this.testBlipUntilMs ? Math.max(throttle, this.testBlipThrottle) : throttle,
+        0,
+        1,
+      );
+      const safeDt = clampNumber(dt, 0.004, 0.05);
+      const curGear = inGear && typeof gearNumber === 'number' && gearNumber > 0 ? gearNumber : 0;
+      if (curGear > 0 && this.hellcatLastGearNum > 0 && curGear > this.hellcatLastGearNum) {
+        this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMsHc + 68);
+      }
+      this.hellcatLastGearNum = curGear;
+
+      const engineTierNow = getEngineAggressionTier(this.tuningEngineId);
+      const isLimiterCut =
+        atLimiter && loadInput > 0.72 && ((now * (6.8 + engineTierNow * 1.3)) % 1) < 0.34;
+      const isShiftCut = nowMsHc < this.shiftCutUntilMs;
+
+      const onBands = resolveOnBands(this.clips);
+      const bandRpms = onBands.map((b) => b.rpm);
+
+      const targets = computeHellcatRunningTargets({
+        rpm,
+        idleRpm: this.idleRpm,
+        redlineRpm: this.redlineRpm,
+        throttle: loadInput,
+        smoothedLoad: this.hellcatSmoothedLoad,
+        smoothedRpmNorm: this.hellcatSmoothedRpmNorm,
+        inGear: curGear > 0,
+        outsideView,
+        isShiftCut,
+        isLimiterCut,
+        engineTier: engineTierNow,
+        exhaustTier: this.tuningExhaustTier,
+        turboTier: this.tuningTurboTier,
+        ecuStage: this.tuningEcuStage,
+        exhaustBurble: this.tuningExhaustBurble,
+        exhaustShot: this.tuningExhaustShot,
+        superchargerAggression: this.getSuperchargerAggression(),
+        bandRpms,
+        currentBandIndex: this.hellcatDriveBandIdx < 0 ? 0 : this.hellcatDriveBandIdx,
+        dt: safeDt,
+      });
+      this.hellcatSmoothedLoad = targets.nextSmoothedLoad;
+      this.hellcatSmoothedRpmNorm = targets.nextSmoothedRpmNorm;
+      this.smoothedLoad = targets.nextSmoothedLoad;
+      this.prevThrottleInput = loadInput;
+
+      // Update throttle controller for lift-off overrun backfire/flames (synced with pop.wav)
+      const tStateHc = this.throttleController.update({
+        throttle: loadInput,
+        rpmNorm: targets.nextSmoothedRpmNorm,
+        engineTier: engineTierNow,
+        inGear: curGear > 0,
+        dt: safeDt,
+        nowMs: nowMsHc,
+        overrunCooldownMs: 220,
+      });
+      if (tStateHc.liftOffOverrun && nowMsHc - this.lastPopMs >= 210) {
+        const popPower = clampNumber(tStateHc.liftOffStrength * 0.84, 0.50, 0.96);
+        if (this.tuningExhaustShot) {
+          this.triggerShiftPop(popPower, true, false, 'overrun');
+        } else {
+          this.triggerOverrunBurble(popPower);
+        }
+      }
+
+      const elapsedStart =
+        this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
+      const startDur = this.startSource?.buffer?.duration ?? 1.46;
+      const handoff = computeHellcatStartupHandoff({
+        elapsedStartSec: elapsedStart,
+        throttle: loadInput,
+        startDurationSec: startDur,
+        handoffStartSec: this.hellcatHandoffStartSec,
+      });
+
+      const targetBand = onBands[targets.targetBandIndex];
+      if (handoff.shouldStartRun) {
+        this.hellcatHandoffStartSec = handoff.handoffStartSec;
+        this.startupComplete = true;
+        this.ensureHellcatIdleBed(now, targets.idleRate);
+        this.ensureHellcatDriveBed(now, targetBand?.url, targets.targetBandIndex, targets.bandRate);
+      } else if (!this.startSource && !this.pendingStartPlay && this.hellcatStartPlayedForRun) {
+        this.hellcatHandoffStartSec = elapsedStart;
+        this.startupComplete = true;
+        this.ensureHellcatIdleBed(now, targets.idleRate);
+        this.ensureHellcatDriveBed(now, targetBand?.url, targets.targetBandIndex, targets.bandRate);
+      }
+
+      if (this.startSource && this.startGain) {
+        this.startSource.playbackRate.setTargetAtTime(1.0, now, 0.025);
+        this.startGain.gain.cancelScheduledValues(now);
+        const startTarget = this.hellcatHandoffStartSec !== null ? handoff.startGainMul : 1.0;
+        this.startGain.gain.setTargetAtTime(startTarget, now, handoff.runBlend >= 0.99 ? 0.04 : 0.032);
+        if (this.startHighpass) this.startHighpass.frequency.setTargetAtTime(20, now, 0.025);
+        if (this.startPresenceEq) this.startPresenceEq.gain.setTargetAtTime(0, now, 0.025);
+        if (this.startHighShelf) this.startHighShelf.gain.setTargetAtTime(0, now, 0.025);
+      } else if (this.startGain) {
+        this.startGain.gain.setTargetAtTime(0, now, 0.03);
+      }
+
+      const runActiveMul = (this.hellcatIdleActive || this.hellcatDriveActive)
+        ? (this.startSource ? handoff.runBlend : 1.0)
+        : 0;
+
+      if (this.hellcatIdleGainNode) {
+        this.hellcatIdleGainNode.gain.setTargetAtTime(targets.idleGain, now, 0.028);
+      }
+      if (this.hellcatDriveGainNode) {
+        this.hellcatDriveGainNode.gain.setTargetAtTime(
+          targets.driveGain,
+          now,
+          loadInput > 0.08 ? 0.018 : 0.034,
+        );
+      }
+      if (this.bmwRunGain) {
+        this.bmwRunGain.gain.setTargetAtTime(runActiveMul, now, 0.024);
+      }
+      if (this.bmwRunCutGain) {
+        this.bmwRunCutGain.gain.setTargetAtTime(
+          targets.cutGain,
+          now,
+          isLimiterCut ? 0.006 : isShiftCut ? 0.012 : 0.020,
+        );
+      }
+      if (this.bmwRunHighpass) {
+        this.bmwRunHighpass.frequency.setTargetAtTime(targets.highpassHz, now, 0.026);
+      }
+      if (this.bmwRunLowShelf) {
+        this.bmwRunLowShelf.frequency.setTargetAtTime(targets.lowShelfHz, now, 0.030);
+        this.bmwRunLowShelf.gain.setTargetAtTime(targets.lowShelfDb, now, 0.030);
+      }
+      if (this.bmwRunPresenceEq) {
+        this.bmwRunPresenceEq.frequency.setTargetAtTime(targets.presenceHz, now, 0.024);
+        this.bmwRunPresenceEq.gain.setTargetAtTime(targets.presenceDb, now, 0.024);
+      }
+      if (this.bmwRunHighShelf) {
+        this.bmwRunHighShelf.gain.setTargetAtTime(targets.highShelfDb, now, 0.028);
+      }
+      if (this.bmwRunLowpass) {
+        this.bmwRunLowpass.frequency.setTargetAtTime(targets.lowpassHz, now, 0.024);
+      }
+      if (this.bmwRunDrive && Math.abs(targets.driveAmt - this.hellcatLastDriveAmt) >= 0.03) {
+        this.bmwRunDrive.curve = makeWarmDriveCurve(targets.driveAmt);
+        this.hellcatLastDriveAmt = targets.driveAmt;
+      }
+
+      this.ensureHellcatScVoice(now, targets.superchargerGain * runActiveMul, targets.superchargerRate);
+
+      this.debugSnapshot.profile = this.profile;
+      this.debugSnapshot.ignition = ignition;
+      this.debugSnapshot.throttle = Math.round(loadInput * 1000) / 1000;
+      this.debugSnapshot.smoothedLoad = Math.round(targets.nextSmoothedLoad * 1000) / 1000;
+      this.debugSnapshot.rpm = Math.round(rpm);
+      this.debugSnapshot.speedKmh = Math.round(Math.max(0, Math.abs(speedKmh)) * 10) / 10;
+      this.debugSnapshot.inGear = curGear > 0;
+      this.debugSnapshot.activeGearNum = curGear;
+      this.debugSnapshot.lowpassHz = Math.round(targets.lowpassHz);
+      this.debugSnapshot.flameLevel = this.flameEmitter.getFlameLevel();
+      this.debugSnapshot.lastFlameEvent = this.flameEmitter.getLastEvent();
+      this.debugSnapshot.timestampMs = nowMsHc;
+      return;
+    }
+
     // Single mature continuous rev loop blended cleanly with unbroken start+idle stream (never restarts, never chops at redline)
     if (this.isSingleRevProfile()) {
       const wasOff = this.prevIgnition === 'off';
@@ -3178,7 +3728,7 @@ export class CarAudioEngine {
 
     const isEv = this.profile === 'polestar_4_ev';
     const isF1 = this.profile === 'librecorsa_f1_2026';
-    const isHellcat = this.profile === 'dodge_hellcat_v8';
+    const isHellcat = false;
     const absSpeedKmh = Math.max(0, Math.abs(speedKmh));
 
     if (ignition === 'cranking') {
@@ -3349,7 +3899,8 @@ export class CarAudioEngine {
     // Real recorded dyno exhaust crackle & pops on throttle lift-off
     if (!isEv && tState.liftOffOverrun && nowMsLive - this.lastPopMs >= 190) {
       const isBmwInline6 =
-        this.profile === 'bmw_m2_competition_s55_i6' || this.profile === 'bmw_m2_cs_s58_i6';
+        this.profile === 'bmw_m2_competition_s55_i6' ||
+        this.profile === 'bmw_m2_cs_s58_i6';
       if (isBmwInline6 || this.tuningExhaustTier >= 1 || this.tuningExhaustBurble || this.tuningExhaustShot) {
         const popPower = clampNumber(
           tState.liftOffStrength * (isBmwInline6 ? 0.86 : 0.74),
@@ -3412,7 +3963,7 @@ export class CarAudioEngine {
       }
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
-      const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
+      const isHellcatVoice = false;
       const isBmwCompVoice = this.profile === 'bmw_m2_competition_s55_i6';
       // Keep full, deep, non-tiny exhaust body even after releasing or tapping the pedal
       const baseLoadFloor = isBmwCompVoice ? 0.58 : isHellcatVoice ? 0.52 : 0.42;
@@ -3791,7 +4342,8 @@ export class CarAudioEngine {
     if (nowMs - this.lastPopMs < 140) return false;
     this.lastPopMs = nowMs;
 
-    const isBmwNative = this.profile === 'bmw_m2_competition_s55_i6';
+    const isBmwNative =
+      this.profile === 'bmw_m2_competition_s55_i6' || this.profile === 'dodge_hellcat_v8';
     const cracks = this.tuningExhaustBurble ? 4 : this.tuningExhaustTier >= 2 || isBmwNative ? 3 : 2;
     let cursorSec = 0;
     for (let i = 0; i < cracks; i++) {
@@ -4177,6 +4729,7 @@ export class CarAudioEngine {
   public dispose(): void {
     this.stopStartClip(true);
     this.stopBmwRunVoices(true);
+    this.stopHellcatRunVoices(true);
     this.silenceAllVoices(0.01);
     this.disposeLoopVoices();
     try {
