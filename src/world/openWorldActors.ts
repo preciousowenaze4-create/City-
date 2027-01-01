@@ -985,6 +985,7 @@ export async function createOpenWorldActors(options: {
   ];
 
   const toggleIgnition = () => {
+    carAudioEngine.resumeContextSync();
     void carAudioEngine.unlock();
     if (carState.health <= 5 || carState.wrecked) {
       carState.health = 100;

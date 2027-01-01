@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildEqualPowerFadeIn,
+  buildEqualPowerFadeOut,
+  computeBmwRunningTargets,
+  computeBmwStartupHandoff,
+  pickNextBmwOffset,
+} from './bmwEngineAudioMath';
+
+test('BMW startup handoff preserves crank+bark, fades smoothly from 0 to 1, and never jumps', () => {
+  // During crank & catch bark (0..1.00s) with no gas, start plays untouched at 1.0
+  for (const t of [0.0, 0.4, 0.85, 0.99, 1.05]) {
+    const h = computeBmwStartupHandoff({
+      elapsedStartSec: t,
+      throttle: 0,
+      startDurationSec: 2.091,
+      handoffStartSec: null,
+    });
+    assert.equal(h.shouldStartRun, false, `Expected start-only at ${t}s`);
+    assert.equal(h.startGainMul, 1.0);
+    assert.equal(h.runBlend, 0.0);
+  }
+
+  // After bark settles at 1.08s, crossfade starts smoothly from 0 -> 1 with equal-power energy
+  let anchor: number | null = null;
+  let prevBlend = 0;
+  for (let t = 1.08; t <= 1.95; t += 0.04) {
+    const h = computeBmwStartupHandoff({
+      elapsedStartSec: t,
+      throttle: 0,
+      startDurationSec: 2.091,
+      handoffStartSec: anchor,
+    });
+    assert.equal(h.shouldStartRun, true);
+    anchor = h.handoffStartSec;
+    assert.ok(h.runBlend >= prevBlend - 1e-6, `Crossfade must rise monotonically at ${t}s`);
+    assert.ok(h.runBlend - prevBlend <= 0.20, `Crossfade must never jump at ${t}s`);
+    const energy = h.startGainMul * h.startGainMul + h.runBlend * h.runBlend;
+    assert.ok(Math.abs(energy - 1.0) < 1e-6, `Equal-power energy drifted: ${energy}`);
+    prevBlend = h.runBlend;
+  }
+  assert.equal(prevBlend, 1.0);
+});
+
+test('BMW running engine responds powerfully to accelerator, RPM, release, re-press, and gear shifts', () => {
+  const idleRpm = 780;
+  const redlineRpm = 7600;
+  const dt = 0.016;
+
+  // 1. Steady idle stays strong, grounded at ~1.0x pitch (never weak/tiny)
+  let load = 0;
+  let rpmNorm = 0;
+  let out = computeBmwRunningTargets({
+    rpm: idleRpm,
+    idleRpm,
+    redlineRpm,
+    throttle: 0,
+    smoothedLoad: load,
+    smoothedRpmNorm: rpmNorm,
+    inGear: false,
+    outsideView: true,
+    isShiftCut: false,
+    dt,
+  });
+  assert.ok(out.playbackRate >= 0.96 && out.playbackRate <= 1.02);
+  assert.ok(out.runGain >= 1.95, `Idle gain must be powerful, got ${out.runGain}`);
+
+  // 2. Pressing accelerator in gear climbs smoothly in pitch, volume, presence EQ, drive, and filter cutoff
+  let prevRate = out.playbackRate;
+  let prevGain = out.runGain;
+  for (let rpm = 1200; rpm <= 6800; rpm += 400) {
+    for (let step = 0; step < 6; step++) {
+      out = computeBmwRunningTargets({
+        rpm,
+        idleRpm,
+        redlineRpm,
+        throttle: 0.9,
+        smoothedLoad: load,
+        smoothedRpmNorm: rpmNorm,
+        inGear: true,
+        outsideView: true,
+        isShiftCut: false,
+        dt,
+      });
+      load = out.nextSmoothedLoad;
+      rpmNorm = out.nextSmoothedRpmNorm;
+    }
+    assert.ok(out.playbackRate > prevRate, `Pitch must rise at ${rpm} RPM`);
+    assert.ok(out.runGain >= prevGain, `Volume must climb at ${rpm} RPM`);
+    prevRate = out.playbackRate;
+    prevGain = out.runGain;
+  }
+  assert.ok(out.playbackRate <= 2.24, 'Pitch must stay natural without artificial squealing');
+  assert.ok(out.runGain >= 3.0, 'Hard acceleration must sound strong and aggressive');
+
+  // 3. Upshift torque cut dips cleanly without dying
+  const shiftOut = computeBmwRunningTargets({
+    rpm: 5200,
+    idleRpm,
+    redlineRpm,
+    throttle: 0.9,
+    smoothedLoad: load,
+    smoothedRpmNorm: rpmNorm,
+    inGear: true,
+    outsideView: true,
+    isShiftCut: true,
+    dt,
+  });
+  assert.equal(shiftOut.cutGain, 0.74);
+
+  // 4. Releasing accelerator settles smoothly back to normal running idle (engine keeps running)
+  for (let step = 0; step < 80; step++) {
+    out = computeBmwRunningTargets({
+      rpm: idleRpm,
+      idleRpm,
+      redlineRpm,
+      throttle: 0,
+      smoothedLoad: load,
+      smoothedRpmNorm: rpmNorm,
+      inGear: false,
+      outsideView: true,
+      isShiftCut: false,
+      dt,
+    });
+    load = out.nextSmoothedLoad;
+    rpmNorm = out.nextSmoothedRpmNorm;
+  }
+  assert.ok(out.playbackRate >= 0.96 && out.playbackRate <= 1.02);
+  assert.ok(out.runGain >= 1.98 && out.runGain <= 2.12);
+
+  // 5. Pressing accelerator again rises naturally again
+  for (let step = 0; step < 18; step++) {
+    out = computeBmwRunningTargets({
+      rpm: 4200,
+      idleRpm,
+      redlineRpm,
+      throttle: 1.0,
+      smoothedLoad: load,
+      smoothedRpmNorm: rpmNorm,
+      inGear: true,
+      outsideView: true,
+      isShiftCut: false,
+      dt,
+    });
+    load = out.nextSmoothedLoad;
+    rpmNorm = out.nextSmoothedRpmNorm;
+  }
+  assert.ok(out.playbackRate > 1.55);
+  assert.ok(out.runGain > 2.85);
+});
+
+test('BMW dual-phase non-repetitive grain offsets and equal-power curves stay smooth and varied', () => {
+  const fadeIn = buildEqualPowerFadeIn();
+  const fadeOut = buildEqualPowerFadeOut();
+  assert.equal(fadeIn.length, fadeOut.length);
+  for (let i = 0; i < fadeIn.length; i++) {
+    const e = fadeIn[i] * fadeIn[i] + fadeOut[i] * fadeOut[i];
+    assert.ok(Math.abs(e - 1.0) < 1e-5, `Curve energy mismatch at ${i}: ${e}`);
+  }
+
+  let prev = 0.05;
+  for (let i = 0; i < 40; i++) {
+    const next = pickNextBmwOffset({ minSec: 0.02, maxSec: 1.09, prevOffsetSec: prev });
+    assert.ok(next >= 0.02 && next <= 1.09);
+    assert.ok(Math.abs(next - prev) >= 0.25, `Offset repeated too closely: ${prev} -> ${next}`);
+    prev = next;
+  }
+
+  // Verify real BMW WAV assets are intact (no deleted files restored, no unrelated audio wired)
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/start.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/start_idle.wav')));
+  assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/idle.wav')));
+});

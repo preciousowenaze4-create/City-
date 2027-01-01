@@ -6,6 +6,13 @@ import {
   type SpatialCarAudioInput,
 } from './carAudioMath';
 import {
+  buildEqualPowerFadeIn,
+  buildEqualPowerFadeOut,
+  computeBmwRunningTargets,
+  computeBmwStartupHandoff,
+  pickNextBmwOffset,
+} from './bmwEngineAudioMath';
+import {
   EngineFlameEmitter,
   ThrottleLoadController,
   runDefaultSyncSweep,
@@ -822,6 +829,33 @@ export class CarAudioEngine {
   private startPresenceEq: BiquadFilterNode | null = null;
   private startHighShelf: BiquadFilterNode | null = null;
 
+  // Dual-phase non-repetitive real-recording BMW running bus (fed exclusively by uploaded idle.wav / start_idle.wav tail)
+  private bmwRunHighpass: BiquadFilterNode | null = null;
+  private bmwRunLowShelf: BiquadFilterNode | null = null;
+  private bmwRunPresenceEq: BiquadFilterNode | null = null;
+  private bmwRunHighShelf: BiquadFilterNode | null = null;
+  private bmwRunDrive: WaveShaperNode | null = null;
+  private bmwRunLowpass: BiquadFilterNode | null = null;
+  private bmwRunGain: GainNode | null = null;
+  private bmwRunCutGain: GainNode | null = null;
+  private bmwVoiceA: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private bmwVoiceB: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private bmwActiveSlot: 'A' | 'B' = 'A';
+  private bmwNextSwapAt = 0;
+  private bmwRunActive = false;
+  private bmwRunBufferKey = '';
+  private bmwLastOffsetSec = 0;
+  private bmwLastRate = 1.0;
+  private bmwStartPlayedForRun = false;
+  private bmwHandoffStartSec: number | null = null;
+  private bmwLastGearNum = 0;
+  private bmwLastDriveAmt = -1;
+  private bmwSmoothedLoad = 0;
+  private bmwSmoothedRpmNorm = 0;
+  private mobileUnlockedPrimeDone = false;
+  private static readonly BMW_XFADE_IN = buildEqualPowerFadeIn();
+  private static readonly BMW_XFADE_OUT = buildEqualPowerFadeOut();
+
   // Tire screech & ground surface rolling/gravel-stone noise layers (non-engine FX)
   private tireNoiseBuffer: AudioBuffer | null = null;
   private tireSrc: AudioBufferSourceNode | null = null;
@@ -1067,6 +1101,27 @@ export class CarAudioEngine {
     window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
   }
 
+  private primeMobileAudioOutput(ctx: AudioContext): void {
+    if (this.mobileUnlockedPrimeDone) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      src.onended = () => {
+        try {
+          src.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+      this.mobileUnlockedPrimeDone = true;
+    } catch {
+      // Ignore if browser blocks buffer start before gesture
+    }
+  }
+
   public resumeContextSync(): boolean {
     if (typeof window === 'undefined') return false;
     const AudioCtx =
@@ -1084,9 +1139,11 @@ export class CarAudioEngine {
       this.ensureTireVoice(this.ctx);
       this.applyExhaustToneProfile();
     }
-    if (this.ctx.state === 'suspended' && !this.suspendedByVisibility) {
+    const stateStr = this.ctx.state as string;
+    if ((stateStr === 'suspended' || stateStr === 'interrupted') && !this.suspendedByVisibility) {
       void this.ctx.resume().catch(() => {});
     }
+    this.primeMobileAudioOutput(this.ctx);
     return this.ctx.state === 'running';
   }
 
@@ -1112,10 +1169,12 @@ export class CarAudioEngine {
       this.applyExhaustToneProfile();
     }
 
+    const stateStr = this.ctx.state as string;
     const resumePromise =
-      this.ctx.state === 'suspended' && !this.suspendedByVisibility
+      (stateStr === 'suspended' || stateStr === 'interrupted') && !this.suspendedByVisibility
         ? this.ctx.resume().catch(() => {})
         : Promise.resolve();
+    this.primeMobileAudioOutput(this.ctx);
 
     void this.preloadRealSfxBuffers();
     await Promise.all([
@@ -1362,6 +1421,53 @@ export class CarAudioEngine {
       .connect(startHighShelf)
       .connect(engineOutGain);
 
+    // Dedicated BMW running engine bus: powerful, warm inline-6 body + smooth throttle/RPM tone shaping
+    const bmwRunHighpass = ctx.createBiquadFilter();
+    bmwRunHighpass.type = 'highpass';
+    bmwRunHighpass.frequency.value = 32;
+    bmwRunHighpass.Q.value = 0.62;
+
+    const bmwRunLowShelf = ctx.createBiquadFilter();
+    bmwRunLowShelf.type = 'lowshelf';
+    bmwRunLowShelf.frequency.value = 108;
+    bmwRunLowShelf.gain.value = 4.2;
+
+    const bmwRunPresenceEq = ctx.createBiquadFilter();
+    bmwRunPresenceEq.type = 'peaking';
+    bmwRunPresenceEq.frequency.value = 540;
+    bmwRunPresenceEq.Q.value = 0.72;
+    bmwRunPresenceEq.gain.value = 1.6;
+
+    const bmwRunHighShelf = ctx.createBiquadFilter();
+    bmwRunHighShelf.type = 'highshelf';
+    bmwRunHighShelf.frequency.value = 2350;
+    bmwRunHighShelf.gain.value = 1.2;
+
+    const bmwRunDrive = ctx.createWaveShaper();
+    bmwRunDrive.curve = makeWarmDriveCurve(0.08);
+    bmwRunDrive.oversample = 'none';
+
+    const bmwRunLowpass = ctx.createBiquadFilter();
+    bmwRunLowpass.type = 'lowpass';
+    bmwRunLowpass.frequency.value = 4200;
+    bmwRunLowpass.Q.value = 0.65;
+
+    const bmwRunCutGain = ctx.createGain();
+    bmwRunCutGain.gain.value = 1.0;
+
+    const bmwRunGain = ctx.createGain();
+    bmwRunGain.gain.value = 0;
+
+    bmwRunHighpass
+      .connect(bmwRunLowShelf)
+      .connect(bmwRunPresenceEq)
+      .connect(bmwRunHighShelf)
+      .connect(bmwRunDrive)
+      .connect(bmwRunLowpass)
+      .connect(bmwRunCutGain)
+      .connect(bmwRunGain)
+      .connect(engineOutGain);
+
     const carSpatialLowpass = ctx.createBiquadFilter();
     carSpatialLowpass.type = 'lowpass';
     carSpatialLowpass.frequency.value = 20000;
@@ -1464,6 +1570,14 @@ export class CarAudioEngine {
     this.startHighpass = startHighpass;
     this.startPresenceEq = startPresenceEq;
     this.startHighShelf = startHighShelf;
+    this.bmwRunHighpass = bmwRunHighpass;
+    this.bmwRunLowShelf = bmwRunLowShelf;
+    this.bmwRunPresenceEq = bmwRunPresenceEq;
+    this.bmwRunHighShelf = bmwRunHighShelf;
+    this.bmwRunDrive = bmwRunDrive;
+    this.bmwRunLowpass = bmwRunLowpass;
+    this.bmwRunCutGain = bmwRunCutGain;
+    this.bmwRunGain = bmwRunGain;
     this.eventsBus = eventsBus;
     this.masterVolume = masterVolume;
 
@@ -1495,6 +1609,14 @@ export class CarAudioEngine {
       startHighpass,
       startPresenceEq,
       startHighShelf,
+      bmwRunHighpass,
+      bmwRunLowShelf,
+      bmwRunPresenceEq,
+      bmwRunHighShelf,
+      bmwRunDrive,
+      bmwRunLowpass,
+      bmwRunCutGain,
+      bmwRunGain,
       eventsBus,
       comp,
       lim,
@@ -2075,6 +2197,229 @@ export class CarAudioEngine {
     this.pendingStartPlay = false;
   }
 
+  private resolveBmwRunBuffer(): { buf: AudioBuffer; startSec: number; endSec: number; key: string } | null {
+    if (this.clips.idle) {
+      const idleBuf = this.bufferCache.get(this.clips.idle);
+      if (idleBuf && idleBuf.duration >= 0.45) {
+        return {
+          buf: idleBuf,
+          startSec: 0.02,
+          endSec: Math.max(0.25, idleBuf.duration - 0.02),
+          key: this.clips.idle,
+        };
+      }
+    }
+    if (this.clips.continuousStartIdle) {
+      const startIdleBuf = this.bufferCache.get(this.clips.continuousStartIdle);
+      if (startIdleBuf && startIdleBuf.duration >= 1.45) {
+        return {
+          buf: startIdleBuf,
+          startSec: 1.04,
+          endSec: Math.max(1.28, startIdleBuf.duration - 0.02),
+          key: `${this.clips.continuousStartIdle}#tail`,
+        };
+      }
+    }
+    return null;
+  }
+
+  private spawnBmwRunVoice(
+    buf: AudioBuffer,
+    startSec: number,
+    endSec: number,
+    offsetSec: number,
+    rate: number,
+    startAt: number,
+    initialGain: number,
+  ): { src: AudioBufferSourceNode; gain: GainNode } | null {
+    if (!this.ctx || !this.bmwRunHighpass) return null;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = startSec;
+    src.loopEnd = endSec;
+    src.playbackRate.setValueAtTime(clampNumber(rate, 0.90, 2.30), startAt);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(initialGain, startAt);
+
+    src.connect(gain);
+    gain.connect(this.bmwRunHighpass);
+    src.start(startAt, clampNumber(offsetSec, startSec, Math.max(startSec, endSec - 0.05)));
+    return { src, gain };
+  }
+
+  private retireBmwVoice(
+    voice: { src: AudioBufferSourceNode; gain: GainNode } | null,
+    stopAt: number,
+    immediate: boolean,
+  ): void {
+    if (!voice) return;
+    try {
+      if (immediate) {
+        voice.src.stop();
+        voice.src.disconnect();
+        voice.gain.disconnect();
+      } else {
+        voice.src.stop(stopAt);
+        voice.src.onended = () => {
+          try {
+            voice.src.disconnect();
+            voice.gain.disconnect();
+          } catch {
+            // Ignore
+          }
+        };
+      }
+    } catch {
+      try {
+        voice.src.disconnect();
+        voice.gain.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private stopBmwRunVoices(immediate = true, tau = 0.045): void {
+    this.bmwRunActive = false;
+    this.bmwRunBufferKey = '';
+    this.bmwNextSwapAt = 0;
+    const va = this.bmwVoiceA;
+    const vb = this.bmwVoiceB;
+    this.bmwVoiceA = null;
+    this.bmwVoiceB = null;
+
+    if (!this.ctx || immediate) {
+      if (this.bmwRunGain && this.ctx) {
+        this.bmwRunGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.bmwRunGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      }
+      this.retireBmwVoice(va, 0, true);
+      this.retireBmwVoice(vb, 0, true);
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (this.bmwRunGain) {
+      this.bmwRunGain.gain.cancelScheduledValues(now);
+      this.bmwRunGain.gain.setTargetAtTime(0, now, tau);
+    }
+    const stopAt = now + tau * 4.5 + 0.04;
+    this.retireBmwVoice(va, stopAt, false);
+    this.retireBmwVoice(vb, stopAt, false);
+  }
+
+  private ensureBmwRunBed(now: number, rate: number): boolean {
+    const resolved = this.resolveBmwRunBuffer();
+    if (!resolved || !this.ctx || !this.bmwRunHighpass) return false;
+
+    if (!this.bmwRunActive || this.bmwRunBufferKey !== resolved.key) {
+      this.stopBmwRunVoices(true);
+      const firstOffset = pickNextBmwOffset({
+        minSec: resolved.startSec,
+        maxSec: Math.max(resolved.startSec + 0.08, resolved.endSec - 0.14),
+        prevOffsetSec: this.bmwLastOffsetSec,
+      });
+      this.bmwLastOffsetSec = firstOffset;
+      const vA = this.spawnBmwRunVoice(
+        resolved.buf,
+        resolved.startSec,
+        resolved.endSec,
+        firstOffset,
+        rate,
+        now,
+        1.0,
+      );
+      if (!vA) return false;
+      this.bmwVoiceA = vA;
+      this.bmwVoiceB = null;
+      this.bmwActiveSlot = 'A';
+      this.bmwRunBufferKey = resolved.key;
+      this.bmwRunActive = true;
+      this.bmwNextSwapAt = now + 0.44 + Math.random() * 0.24;
+      this.bmwLastRate = rate;
+      return true;
+    }
+
+    // Lookahead dual-phase equal-power crossfade between randomized offsets so repetition is never audible
+    const xfadeDur = 0.20;
+    if (now + 0.09 >= this.bmwNextSwapAt) {
+      const swapStart = Math.max(now + 0.008, this.bmwNextSwapAt);
+      const outgoing = this.bmwActiveSlot === 'A' ? this.bmwVoiceA : this.bmwVoiceB;
+      const nextSlot: 'A' | 'B' = this.bmwActiveSlot === 'A' ? 'B' : 'A';
+      const oldNext = nextSlot === 'A' ? this.bmwVoiceA : this.bmwVoiceB;
+      if (oldNext) {
+        this.retireBmwVoice(oldNext, 0, true);
+      }
+
+      const freshOffset = pickNextBmwOffset({
+        minSec: resolved.startSec,
+        maxSec: Math.max(resolved.startSec + 0.08, resolved.endSec - 0.14),
+        prevOffsetSec: this.bmwLastOffsetSec,
+      });
+      this.bmwLastOffsetSec = freshOffset;
+      const incoming = this.spawnBmwRunVoice(
+        resolved.buf,
+        resolved.startSec,
+        resolved.endSec,
+        freshOffset,
+        rate,
+        swapStart,
+        0,
+      );
+      if (incoming) {
+        try {
+          incoming.gain.gain.setValueAtTime(0, swapStart);
+          incoming.gain.gain.setValueCurveAtTime(
+            CarAudioEngine.BMW_XFADE_IN,
+            swapStart,
+            xfadeDur,
+          );
+        } catch {
+          incoming.gain.gain.setValueAtTime(0, swapStart);
+          incoming.gain.gain.linearRampToValueAtTime(1.0, swapStart + xfadeDur);
+        }
+
+        if (outgoing) {
+          try {
+            outgoing.gain.gain.cancelScheduledValues(swapStart);
+            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
+            outgoing.gain.gain.setValueCurveAtTime(
+              CarAudioEngine.BMW_XFADE_OUT,
+              swapStart,
+              xfadeDur,
+            );
+          } catch {
+            outgoing.gain.gain.setValueAtTime(1.0, swapStart);
+            outgoing.gain.gain.linearRampToValueAtTime(0, swapStart + xfadeDur);
+          }
+          this.retireBmwVoice(outgoing, swapStart + xfadeDur + 0.03, false);
+        }
+
+        if (nextSlot === 'A') {
+          this.bmwVoiceA = incoming;
+        } else {
+          this.bmwVoiceB = incoming;
+        }
+        this.bmwActiveSlot = nextSlot;
+      }
+      // Slightly faster cadence at higher RPM with randomized dwell to stay completely organic
+      const cadenceScale = clampNumber(1.08 - (rate - 1.0) * 0.16, 0.78, 1.08);
+      this.bmwNextSwapAt = swapStart + (0.40 + Math.random() * 0.24) * cadenceScale;
+    }
+
+    // Keep both active voices pitch-locked to live RPM & throttle smoothly
+    const rateTau = rate >= this.bmwLastRate ? 0.018 : 0.034;
+    if (this.bmwVoiceA) {
+      this.bmwVoiceA.src.playbackRate.setTargetAtTime(rate, now, rateTau);
+    }
+    if (this.bmwVoiceB) {
+      this.bmwVoiceB.src.playbackRate.setTargetAtTime(rate, now, rateTau);
+    }
+    this.bmwLastRate = rate;
+    return true;
+  }
+
   private playStartBuffer(buf: AudioBuffer, offsetSec = 0, loopIdleTail = false): void {
     if (!this.ctx || !this.startGain) return;
     this.stopStartClip(true);
@@ -2083,7 +2428,9 @@ export class CarAudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
 
+    const isStartOnlyBanner = this.isStartOnlyProfile() && this.hasContinuousStartIdle();
     if (
+      !isStartOnlyBanner &&
       loopIdleTail &&
       typeof this.clips.idleLoopStartSec === 'number' &&
       typeof this.clips.idleLoopEndSec === 'number' &&
@@ -2121,7 +2468,7 @@ export class CarAudioEngine {
     }
 
     const safeOffset = clampNumber(offsetSec, 0, Math.max(0, buf.duration - 0.05));
-    if (!src.loop) {
+    if (!src.loop && !isStartOnlyBanner) {
       const remainingSec = Math.max(0.05, buf.duration - safeOffset);
       if (remainingSec > 0.16) {
         const fadeAt = now + remainingSec - 0.12;
@@ -2150,6 +2497,7 @@ export class CarAudioEngine {
     if (!this.ctx) return;
     if (this.isSilentProfile()) {
       this.stopStartClip(true);
+      this.stopBmwRunVoices(true);
       this.silenceEngineLoopsOnly(0.015);
       this.pendingStartPlay = false;
       this.startupComplete = true;
@@ -2161,6 +2509,12 @@ export class CarAudioEngine {
     this.startupComplete = false;
     this.singleRevBlend = 0;
     this.smoothedLoad = 0;
+    this.bmwHandoffStartSec = null;
+    this.bmwSmoothedLoad = 0;
+    this.bmwSmoothedRpmNorm = 0;
+    this.bmwLastGearNum = 0;
+    this.bmwStartPlayedForRun = true;
+    this.stopBmwRunVoices(true);
     this.throttleController.reset();
     this.silenceAllVoices(0.015);
 
@@ -2304,11 +2658,14 @@ export class CarAudioEngine {
     if (!this.ctx) return;
     if (hidden) {
       this.silenceAllVoices(0.015);
+      if (this.bmwRunGain) {
+        this.bmwRunGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.015);
+      }
       if (this.ctx.state === 'running') {
         void this.ctx.suspend().catch(() => {});
       }
     } else if (
-      this.ctx.state === 'suspended' &&
+      ((this.ctx.state as string) === 'suspended' || (this.ctx.state as string) === 'interrupted') &&
       (this.prevIgnition !== 'off' || this.garageEngineActive)
     ) {
       void this.ctx.resume().catch(() => {});
@@ -2337,6 +2694,12 @@ export class CarAudioEngine {
       this.activeClipKey = nextKey;
       this.profileLoadSeq += 1;
       this.stopStartClip(true);
+      this.stopBmwRunVoices(true);
+      this.bmwStartPlayedForRun = false;
+      this.bmwHandoffStartSec = null;
+      this.bmwLastGearNum = 0;
+      this.bmwSmoothedLoad = 0;
+      this.bmwSmoothedRpmNorm = 0;
       this.pendingStartPlay = false;
       this.singleRevBlend = 0;
 
@@ -2576,6 +2939,7 @@ export class CarAudioEngine {
     if (ignition === 'off') {
       if (this.prevIgnition !== 'off') {
         this.stopStartClip(false);
+        this.stopBmwRunVoices(false, 0.055);
         this.silenceEngineLoopsOnly(0.045);
       }
       this.prevIgnition = 'off';
@@ -2584,6 +2948,11 @@ export class CarAudioEngine {
       this.singleRevBlend = 0;
       this.smoothedLoad = 0;
       this.prevThrottleInput = 0;
+      this.bmwStartPlayedForRun = false;
+      this.bmwHandoffStartSec = null;
+      this.bmwLastGearNum = 0;
+      this.bmwSmoothedLoad = 0;
+      this.bmwSmoothedRpmNorm = 0;
       this.throttleController.reset();
       this.flameEmitter.reset();
       this.debugSnapshot.ignition = 'off';
@@ -2594,45 +2963,126 @@ export class CarAudioEngine {
       return;
     }
 
-    // Start + normal idle banner only: play start + continuous idle cleanly with zero revving/pitch-raising on throttle
+    // Real uploaded BMW start-once -> non-repetitive dual-phase running engine with full throttle, RPM, and gearbox response
     if (this.isStartOnlyProfile() && this.hasContinuousStartIdle()) {
       const wasOff = this.prevIgnition === 'off';
       this.prevIgnition = ignition;
-      this.startupComplete = true;
       this.silenceEngineLoopsOnly(0.02);
-      if (wasOff || (!this.startSource && !this.pendingStartPlay)) {
+      if (wasOff || !this.bmwStartPlayedForRun) {
         this.beginStartupSequence();
       }
 
-      this.smoothedLoad = 0;
-      this.prevThrottleInput = clampNumber(throttle, 0, 1);
-      this.throttleController.reset();
+      const nowMsBmw = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const loadInput = clampNumber(
+        nowMsBmw < this.testBlipUntilMs ? Math.max(throttle, this.testBlipThrottle) : throttle,
+        0,
+        1,
+      );
+      const safeDt = clampNumber(dt, 0.004, 0.05);
+
+      // Detect upshift torque-cut breath cleanly when gearbox shifts up under load
+      const curGear = inGear && typeof gearNumber === 'number' && gearNumber > 0 ? gearNumber : 0;
+      if (curGear > 0 && this.bmwLastGearNum > 0 && curGear > this.bmwLastGearNum) {
+        this.shiftCutUntilMs = Math.max(this.shiftCutUntilMs, nowMsBmw + 68);
+      }
+      this.bmwLastGearNum = curGear;
+      const isShiftCut = nowMsBmw < this.shiftCutUntilMs;
+
+      const targets = computeBmwRunningTargets({
+        rpm,
+        idleRpm: this.idleRpm,
+        redlineRpm: this.redlineRpm,
+        throttle: loadInput,
+        smoothedLoad: this.bmwSmoothedLoad,
+        smoothedRpmNorm: this.bmwSmoothedRpmNorm,
+        inGear: curGear > 0,
+        outsideView,
+        isShiftCut,
+        dt: safeDt,
+      });
+      this.bmwSmoothedLoad = targets.nextSmoothedLoad;
+      this.bmwSmoothedRpmNorm = targets.nextSmoothedRpmNorm;
+      this.smoothedLoad = targets.nextSmoothedLoad;
+      this.prevThrottleInput = loadInput;
       this.flameEmitter.reset();
 
-      if (this.startSource) {
-        this.startSource.playbackRate.setTargetAtTime(1.0, now, 0.025);
-      }
-      if (this.startGain && this.startSource) {
-        this.startGain.gain.setTargetAtTime(1.0, now, 0.025);
-      }
-      if (this.startHighpass) {
-        this.startHighpass.frequency.setTargetAtTime(20, now, 0.025);
-      }
-      if (this.startPresenceEq) {
-        this.startPresenceEq.gain.setTargetAtTime(0, now, 0.025);
-      }
-      if (this.startHighShelf) {
-        this.startHighShelf.gain.setTargetAtTime(0, now, 0.025);
+      const elapsedStart =
+        this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
+      const startDur = this.startSource?.buffer?.duration ?? 2.09;
+      const handoff = computeBmwStartupHandoff({
+        elapsedStartSec: elapsedStart,
+        throttle: loadInput,
+        startDurationSec: startDur,
+        handoffStartSec: this.bmwHandoffStartSec,
+      });
+
+      if (handoff.shouldStartRun) {
+        this.bmwHandoffStartSec = handoff.handoffStartSec;
+        this.startupComplete = true;
+        this.ensureBmwRunBed(now, targets.playbackRate);
+      } else if (!this.startSource && !this.pendingStartPlay && this.bmwStartPlayedForRun) {
+        // If start finished unexpectedly early (e.g. mobile background hiccup), keep running smoothly without restarting start sound
+        this.bmwHandoffStartSec = elapsedStart;
+        this.startupComplete = true;
+        this.ensureBmwRunBed(now, targets.playbackRate);
       }
 
-      const nowMsBmw = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (this.startSource && this.startGain) {
+        this.startSource.playbackRate.setTargetAtTime(1.0, now, 0.025);
+        this.startGain.gain.cancelScheduledValues(now);
+        const startTarget = this.bmwHandoffStartSec !== null
+          ? handoff.startGainMul
+          : 1.0;
+        this.startGain.gain.setTargetAtTime(startTarget, now, handoff.runBlend >= 0.99 ? 0.04 : 0.032);
+        if (this.startHighpass) this.startHighpass.frequency.setTargetAtTime(20, now, 0.025);
+        if (this.startPresenceEq) this.startPresenceEq.gain.setTargetAtTime(0, now, 0.025);
+        if (this.startHighShelf) this.startHighShelf.gain.setTargetAtTime(0, now, 0.025);
+      } else if (this.startGain) {
+        this.startGain.gain.setTargetAtTime(0, now, 0.03);
+      }
+
+      const runActiveMul = this.bmwRunActive ? (this.startSource ? handoff.runBlend : 1.0) : 0;
+      const targetRunGain = targets.runGain * runActiveMul;
+      if (this.bmwRunGain) {
+        this.bmwRunGain.gain.setTargetAtTime(
+          targetRunGain,
+          now,
+          loadInput > 0.08 ? 0.024 : 0.048,
+        );
+      }
+      if (this.bmwRunCutGain) {
+        this.bmwRunCutGain.gain.setTargetAtTime(targets.cutGain, now, isShiftCut ? 0.014 : 0.028);
+      }
+      if (this.bmwRunHighpass) {
+        this.bmwRunHighpass.frequency.setTargetAtTime(targets.highpassHz, now, 0.028);
+      }
+      if (this.bmwRunLowShelf) {
+        this.bmwRunLowShelf.frequency.setTargetAtTime(targets.lowShelfHz, now, 0.032);
+        this.bmwRunLowShelf.gain.setTargetAtTime(targets.lowShelfDb, now, 0.032);
+      }
+      if (this.bmwRunPresenceEq) {
+        this.bmwRunPresenceEq.frequency.setTargetAtTime(targets.presenceHz, now, 0.028);
+        this.bmwRunPresenceEq.gain.setTargetAtTime(targets.presenceDb, now, 0.028);
+      }
+      if (this.bmwRunHighShelf) {
+        this.bmwRunHighShelf.gain.setTargetAtTime(targets.highShelfDb, now, 0.032);
+      }
+      if (this.bmwRunLowpass) {
+        this.bmwRunLowpass.frequency.setTargetAtTime(targets.lowpassHz, now, 0.030);
+      }
+      if (this.bmwRunDrive && Math.abs(targets.driveAmt - this.bmwLastDriveAmt) >= 0.03) {
+        this.bmwRunDrive.curve = makeWarmDriveCurve(targets.driveAmt);
+        this.bmwLastDriveAmt = targets.driveAmt;
+      }
+
       this.debugSnapshot.profile = this.profile;
       this.debugSnapshot.ignition = ignition;
-      this.debugSnapshot.throttle = this.prevThrottleInput;
-      this.debugSnapshot.smoothedLoad = 0;
+      this.debugSnapshot.throttle = loadInput;
+      this.debugSnapshot.smoothedLoad = targets.nextSmoothedLoad;
       this.debugSnapshot.rpm = Math.round(rpm);
       this.debugSnapshot.speedKmh = Math.round(Math.max(0, Math.abs(speedKmh)) * 10) / 10;
-      this.debugSnapshot.inGear = inGear;
+      this.debugSnapshot.inGear = curGear > 0;
+      this.debugSnapshot.lowpassHz = Math.round(targets.lowpassHz);
       this.debugSnapshot.flameLevel = 0;
       this.debugSnapshot.timestampMs = nowMsBmw;
       return;
@@ -3690,6 +4140,7 @@ export class CarAudioEngine {
 
   public dispose(): void {
     this.stopStartClip(true);
+    this.stopBmwRunVoices(true);
     this.silenceAllVoices(0.01);
     this.disposeLoopVoices();
     try {
@@ -3767,6 +4218,14 @@ export class CarAudioEngine {
     this.startHighpass = null;
     this.startPresenceEq = null;
     this.startHighShelf = null;
+    this.bmwRunHighpass = null;
+    this.bmwRunLowShelf = null;
+    this.bmwRunPresenceEq = null;
+    this.bmwRunHighShelf = null;
+    this.bmwRunDrive = null;
+    this.bmwRunLowpass = null;
+    this.bmwRunCutGain = null;
+    this.bmwRunGain = null;
     this.throttleController.reset();
     this.flameEmitter.reset();
     this.masterVolume = null;
