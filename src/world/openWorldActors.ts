@@ -449,6 +449,8 @@ export async function createOpenWorldActors(options: {
     exhaustPopSeq: 0,
     atLimiter: false,
     prevLimiterCutOn: false,
+    wallReflection01: 0,
+    enclosure01: 0,
     chassisPitch: 0,
     chassisPitchVel: 0,
     chassisRoll: 0,
@@ -2012,12 +2014,12 @@ export async function createOpenWorldActors(options: {
       } else if (throttleInput > 0.02 && clutchDriveScale > 0.04) {
         const overSpeed = Math.max(0, carState.speed) - effectiveTopMs;
         const speedCutoff =
-          overSpeed > 0 ? Math.max(0, 1 - overSpeed / 2.2) : 1.0;
+          overSpeed > 0 ? Math.max(0.22, 1 - overSpeed / 3.4) : 1.0;
         const forwardPullMul = isOpposingShift ? 1.24 : 1.0;
         driveAccel =
           baseMaxAccel * forwardPullMul * clutchEngage * clutchDriveScale * throttleInput * speedCutoff;
 
-        // Realistic rev-limiter fuel-cut pulses and physical chassis jerking in Manual / top gear
+        // Realistic rev-limiter fuel-cut pulses & genuine speed/chassis jerking in Manual (inc. M1) / top gear
         if (
           !isElectric &&
           engineRunning &&
@@ -2027,19 +2029,26 @@ export async function createOpenWorldActors(options: {
         ) {
           const engineTierDrive = getEngineAggressionTier(upg.engineId);
           const isHellcatLimDrive = phys.engineProfile === 'dodge_hellcat_v8';
-          const limHzDrive = isHellcatLimDrive
-            ? 6.8 + engineTierDrive * 1.3
-            : 6.2 + engineTierDrive * 1.1;
-          limiterCutActiveNow = ((elapsed * limHzDrive) % 1) < 0.34;
+          const limHzDrive = (isHellcatLimDrive ? 9.8 : 9.2) + engineTierDrive * 1.1;
+          limiterCutActiveNow = ((elapsed * limHzDrive) % 1) < 0.36;
           if (limiterCutActiveNow && !carState.prevLimiterCutOn) {
-            carState.chassisPitchVel -= (isHellcatLimDrive ? 0.22 : 0.16) + engineTierDrive * 0.03;
+            carState.chassisPitchVel -= (isHellcatLimDrive ? 0.26 : 0.20) + engineTierDrive * 0.03;
             if (isHellcatLimDrive) {
-              carState.chassisRollVel += 0.11;
+              carState.chassisRollVel += (elapsed % 0.36 < 0.18 ? 1 : -1) * 0.12;
             }
           } else if (!limiterCutActiveNow && carState.prevLimiterCutOn) {
-            carState.chassisPitchVel += (isHellcatLimDrive ? 0.15 : 0.11) + engineTierDrive * 0.02;
+            carState.chassisPitchVel += (isHellcatLimDrive ? 0.18 : 0.14) + engineTierDrive * 0.02;
           }
-          driveAccel *= limiterCutActiveNow ? (isHellcatLimDrive ? 0.04 : 0.06) : 1.0;
+          if (limiterCutActiveNow) {
+            driveAccel = 0;
+            // Real ignition/fuel-cut engine braking pulse so speedometer & speed physically jerk at redline
+            brakeDecel = Math.max(
+              brakeDecel,
+              (isHellcatLimDrive ? 2.8 : 2.2) + engineTierDrive * 0.24,
+            );
+          } else if (overSpeed > 2.4) {
+            driveAccel = 0;
+          }
         }
 
         if (touch.cruiseControl) {
@@ -2928,8 +2937,8 @@ export async function createOpenWorldActors(options: {
         phys.engineProfile === 'dodge_hellcat_v8';
       if (!isElectric) {
         const limCooldown = Math.max(
-          0.20,
-          (upg.exhaustShot ? 0.22 : hasAggressiveExhaust || isBmwFlameNative ? 0.24 : 0.32) - engineTierNow * 0.02,
+          0.145,
+          (upg.exhaustShot ? 0.155 : hasAggressiveExhaust || isBmwFlameNative ? 0.170 : 0.25) - engineTierNow * 0.012,
         );
         if (syncRes.atLimiter && elapsed - carState.lastLimiterPopAt > limCooldown) {
           carState.lastLimiterPopAt = elapsed;
@@ -3107,6 +3116,11 @@ export async function createOpenWorldActors(options: {
         dt: frameDt,
       });
 
+      const rpm01Now = clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1);
+      const airflow01Now =
+        settings.graphics.vfx && engineRunning && !isElectric
+          ? clamp(0.24 + throttleInput * 0.44 + rpm01Now * 0.36 + carState.exhaustFlame * 0.25, 0.20, 1.0)
+          : 0;
       activeVehicle.setExhaustFx(
         settings.graphics.vfx ? carState.exhaustTemp : 0,
         settings.graphics.vfx ? carState.exhaustFlame : 0,
@@ -3114,7 +3128,8 @@ export async function createOpenWorldActors(options: {
         eff.exhaustFlameIntensity,
         settings.graphics.vfx,
         carState.exhaustPopSeq,
-        clamp((carState.rpm - phys.idleRpm) / Math.max(1000, eff.maxRpm - phys.idleRpm), 0, 1),
+        rpm01Now,
+        airflow01Now,
       );
 
       activeVehicle.setLights(
@@ -4176,6 +4191,32 @@ export async function createOpenWorldActors(options: {
       camModeAudio === 2 &&
       !carState.doorsOpen &&
       !Boolean(touch.roofOpen);
+    // Lightweight acoustic probe: detect nearby walls, tight alleys, or inside garage bay
+    const inGarageInterior =
+      carState.x >= -215 &&
+      carState.x <= -145 &&
+      carState.z >= 182 &&
+      carState.z <= 236;
+    let wallHits = 0;
+    const probeR = 2.6;
+    const probeDist = 5.4;
+    const dirsX = [1, -1, 0, 0, 0.707, -0.707];
+    const dirsZ = [0, 0, 1, -1, 0.707, -0.707];
+    if (worldState) {
+      for (let d = 0; d < 6; d++) {
+        const px = carState.x + dirsX[d] * probeDist;
+        const pz = carState.z + dirsZ[d] * probeDist;
+        const [rx, rz] = resolveCircleSafe(px, pz, probeR, null, carState.y);
+        if (Math.hypot(rx - px, rz - pz) > 0.12) {
+          wallHits++;
+        }
+      }
+    }
+    const targetWallRefl = inGarageInterior ? 0.85 : clamp(wallHits / 3.5, 0, 1);
+    const targetEnclosure = inGarageInterior ? 0.90 : clamp((wallHits - 2) / 3.0, 0, 0.85);
+    carState.wallReflection01 = damp(carState.wallReflection01, targetWallRefl, 6.0, 0.016);
+    carState.enclosure01 = damp(carState.enclosure01, targetEnclosure, 5.0, 0.016);
+
     carAudioEngine.updateSpatialAudio({
       listenerPos: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
       listenerRight: { x: _audCamRight.x, y: _audCamRight.y, z: _audCamRight.z },
@@ -4184,6 +4225,8 @@ export async function createOpenWorldActors(options: {
       centerPos: { x: _audCenterPos.x, y: _audCenterPos.y, z: _audCenterPos.z },
       exhaustOutDir: { x: _audExhaustDir.x, y: _audExhaustDir.y, z: _audExhaustDir.z },
       insideCabin,
+      wallReflection01: carState.wallReflection01,
+      enclosure01: carState.enclosure01,
     });
   };
 

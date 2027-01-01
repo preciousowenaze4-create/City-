@@ -7,6 +7,7 @@ import {
   buildEqualPowerFadeOut,
   computeBmwRunningTargets,
   computeBmwStartupHandoff,
+  computeZeroWrapGrainWindow,
   pickNextBmwOffset,
 } from './bmwEngineAudioMath';
 
@@ -331,4 +332,49 @@ test('BMW X6 M Competition S63 V8 handoff preserves full cold start and running 
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/start.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/start_idle.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_x6_m_competition/idle.wav')));
+});
+
+test('computeZeroWrapGrainWindow prevents loop wrapping at M2 high RPM and X6 M spans and preserves offset separation', () => {
+  const m2Rate = 2.38;
+  const m2End = 1.23;
+  const m2Win = computeZeroWrapGrainWindow({
+    startSec: 0.02,
+    endSec: m2End,
+    xfadeDurSec: 0.22,
+    playbackRate: m2Rate,
+    targetDwellSec: 0.56,
+  });
+  assert.ok(m2Win.safeMaxSec > m2Win.safeMinSec);
+  assert.ok(
+    m2Win.safeMaxSec + (m2Win.dwellSec + m2Win.xfadeDurSec) * m2Rate <= m2End,
+    'M2 high-RPM grain must finish crossfade before reaching endSec',
+  );
+
+  const x6mRate = 2.15;
+  const x6mEnd = 6.40;
+  const x6mWin = computeZeroWrapGrainWindow({
+    startSec: 1.04,
+    endSec: x6mEnd,
+    xfadeDurSec: 0.28,
+    playbackRate: x6mRate,
+    targetDwellSec: 0.95,
+  });
+  assert.ok(x6mWin.safeMaxSec > x6mWin.safeMinSec + 0.5);
+  assert.ok(
+    x6mWin.safeMaxSec + (x6mWin.dwellSec + x6mWin.xfadeDurSec) * x6mRate <= x6mEnd,
+    'X6 M grain must finish crossfade before reaching endSec',
+  );
+
+  let prev = 0.04;
+  const minSep = Math.min((m2Win.safeMaxSec - m2Win.safeMinSec) * 0.35, 0.28);
+  for (let i = 0; i < 100; i++) {
+    const next = pickNextBmwOffset({
+      minSec: m2Win.safeMinSec,
+      maxSec: m2Win.safeMaxSec,
+      prevOffsetSec: prev,
+    });
+    assert.ok(next >= m2Win.safeMinSec && next <= m2Win.safeMaxSec);
+    assert.ok(Math.abs(next - prev) >= minSep - 1e-6, `Insufficient separation: ${prev} -> ${next}`);
+    prev = next;
+  }
 });

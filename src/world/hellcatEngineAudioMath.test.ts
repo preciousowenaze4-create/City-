@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { computeZeroWrapGrainWindow } from './bmwEngineAudioMath';
 import {
   computeHellcatRunningTargets,
   computeHellcatStartupHandoff,
@@ -167,4 +168,22 @@ test('Hellcat grain offset picker avoids repeating offsets and band selector app
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/start.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/idle.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/dodge_challenger_srt_hellcat/pop.wav')));
+});
+
+test('Hellcat short 0.520s stem uses safe zero-wrap grain bounds under pitch boost', () => {
+  const rate = 1.24;
+  const endSec = 0.498;
+  const win = computeZeroWrapGrainWindow({
+    startSec: 0.022,
+    endSec,
+    xfadeDurSec: 0.14,
+    playbackRate: rate,
+    targetDwellSec: 0.24,
+    minDwellSec: 0.10,
+  });
+  assert.ok(win.safeMaxSec > win.safeMinSec);
+  assert.ok(
+    win.safeMaxSec + (win.dwellSec + win.xfadeDurSec) * rate <= endSec,
+    'Short Hellcat grain must crossfade out before buffer end',
+  );
 });

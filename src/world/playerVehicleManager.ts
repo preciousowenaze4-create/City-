@@ -301,6 +301,7 @@ export interface PlayerVehicleInstance {
     allowVfx?: boolean,
     popSeq?: number,
     rpm01?: number,
+    airflow01?: number,
   ) => void;
   setRenderOptions: (opts: {
     ambientOcclusion: boolean;
@@ -5460,6 +5461,7 @@ export interface ExhaustFlameRig {
     allowVfx?: boolean,
     popSeq?: number,
     rpm01?: number,
+    airflow01?: number,
   ) => void;
   dispose: () => void;
 }
@@ -5973,6 +5975,30 @@ export function createExhaustFlameRig(
   };
   const flamePuffTex = makeFlamePuffTexture();
 
+  // Subtle translucent vapor/air-motion texture for directional exhaust breeze streaming out of each tailpipe
+  const makeAirflowTexture = (): THREE.CanvasTexture | null => {
+    if (typeof document === 'undefined') return null;
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const c = size * 0.5;
+    const grad = ctx.createRadialGradient(c, c, size * 0.06, c, c, c);
+    grad.addColorStop(0.0, 'rgba(241, 245, 249, 0.72)');
+    grad.addColorStop(0.45, 'rgba(226, 232, 240, 0.36)');
+    grad.addColorStop(0.80, 'rgba(203, 213, 225, 0.10)');
+    grad.addColorStop(1.0, 'rgba(203, 213, 225, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  const airflowTex = exhaustTips.length > 0 ? makeAirflowTexture() : null;
+
   const buildCrossedFlameGeo = (
     width: number,
     length: number,
@@ -6167,6 +6193,15 @@ export function createExhaustFlameRig(
     baseRadius: number;
   }> = [];
   const PUFFS_PER_TIP = 2;
+  const AIR_PUFFS_PER_TIP = 3;
+  const airflowSprites: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    tipIdx: number;
+    phaseOffset: number;
+    baseRadius: number;
+    driftDirX: number;
+  }> = [];
 
   for (let i = 0; i < exhaustTips.length; i++) {
     const tip = exhaustTips[i];
@@ -6183,6 +6218,31 @@ export function createExhaustFlameRig(
 
     chassisGroup.add(flameMesh);
     exhaustMeshes.push(flameMesh);
+
+    if (airflowTex) {
+      for (let a = 0; a < AIR_PUFFS_PER_TIP; a++) {
+        const aMat = new THREE.SpriteMaterial({
+          map: airflowTex,
+          color: 0xdbe4ee,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.NormalBlending,
+        });
+        const aSprite = new THREE.Sprite(aMat);
+        aSprite.visible = false;
+        aSprite.frustumCulled = false;
+        chassisGroup.add(aSprite);
+        airflowSprites.push({
+          sprite: aSprite,
+          mat: aMat,
+          tipIdx: i,
+          phaseOffset: (a / AIR_PUFFS_PER_TIP) + i * 0.27,
+          baseRadius: Math.max(0.036 * normScale, tip.radius),
+          driftDirX: (tip.x >= 0 ? 1 : -1) * (0.35 + a * 0.22) * ((i % 2 === 0 ? 1 : -1) * 0.4 + 0.6),
+        });
+      }
+    }
 
     if (flamePuffTex) {
       // Soft radial core seated inside the circular tailpipe opening to hide cross-plane spokes when viewed straight-on.
@@ -6252,11 +6312,23 @@ export function createExhaustFlameRig(
         mg.sprite.position.z = tip.zRim - Math.min(0.014, tip.radius * 0.22) + extensionZ;
       }
     },
-    setExhaustFx: (heat01, flame01, elapsed, flameScale = 1.0, allowVfx = true, _popSeq, rpm01 = 0.55) => {
+    setExhaustFx: (
+      heat01,
+      flame01,
+      elapsed,
+      flameScale = 1.0,
+      allowVfx = true,
+      _popSeq,
+      rpm01 = 0.55,
+      airflow01,
+    ) => {
       const h = allowVfx ? Math.min(1, Math.max(0, heat01)) : 0;
       const f = allowVfx ? Math.min(1.15, Math.max(0, flame01)) : 0;
       const r01 = Math.min(1, Math.max(0, rpm01));
       const sc = Math.min(1.38, Math.max(0.65, flameScale));
+      const airDrive = allowVfx
+        ? Math.min(1.1, Math.max(0, airflow01 ?? Math.max(h * 0.85, f)))
+        : 0;
       flameUniforms.uTime.value = elapsed;
       flameUniforms.uHeat.value = h;
       flameUniforms.uFlame.value = f;
@@ -6307,10 +6379,42 @@ export function createExhaustFlameRig(
         pf.sprite.visible = pf.mat.opacity > 0.03;
       }
 
+      // Physical exhaust breeze / heat-vapor motion streaming backward out of every tailpipe
+      const showAirflow = allowVfx && airDrive > 0.04;
+      const flowSpeed = 2.4 + airDrive * 5.6 + f * 3.4;
+      const flowReach = (0.28 + airDrive * 0.68 + f * 0.38) * normScale;
+      for (let i = 0; i < airflowSprites.length; i++) {
+        const af = airflowSprites[i];
+        if (!showAirflow) {
+          af.sprite.visible = false;
+          continue;
+        }
+        const tip = exhaustTips[af.tipIdx];
+        const age = (elapsed * flowSpeed + af.phaseOffset) % 1.0;
+        const outZ = (0.03 + age * flowReach);
+        const riseY = Math.pow(age, 1.35) * (0.09 + (1 - airDrive) * 0.07) * normScale;
+        const swayX =
+          af.driftDirX * age * 0.055 * normScale +
+          Math.sin(elapsed * 14.0 + i * 2.3 + age * 5.0) * 0.016 * normScale;
+        af.sprite.position.set(
+          tip.x + swayX,
+          tip.y + riseY,
+          tip.zRim + tipExtZ + outZ,
+        );
+        const sz = af.baseRadius * (1.25 + age * (2.25 + airDrive * 1.15));
+        af.sprite.scale.set(sz * (1 + age * 0.22), sz, 1);
+        const env = Math.sin(age * Math.PI) * (1.0 - age * 0.45);
+        af.mat.opacity = Math.min(0.24, env * (0.09 + airDrive * 0.14 + f * 0.09));
+        af.sprite.visible = af.mat.opacity > 0.012;
+      }
+
     },
     dispose: () => {
       for (const geo of exhaustGeos) {
         geo.dispose();
+      }
+      for (const af of airflowSprites) {
+        af.mat.dispose();
       }
       for (const mg of mouthGlowSprites) {
         mg.mat.dispose();
@@ -6318,6 +6422,7 @@ export function createExhaustFlameRig(
       for (const pf of puffSprites) {
         pf.mat.dispose();
       }
+      airflowTex?.dispose();
       flamePuffTex?.dispose();
       flameShaderMat.dispose();
     },
@@ -7188,8 +7293,18 @@ export async function createPlayerVehicleInstance(
     allowVfx = allowVfxState,
     popSeq?: number,
     rpm01?: number,
+    airflow01?: number,
   ) => {
-    exhaustRig.setExhaustFx(heat01, flame01, elapsed, flameScale, allowVfx && allowVfxState, popSeq, rpm01);
+    exhaustRig.setExhaustFx(
+      heat01,
+      flame01,
+      elapsed,
+      flameScale,
+      allowVfx && allowVfxState,
+      popSeq,
+      rpm01,
+      airflow01,
+    );
   };
 
   const setLights = (

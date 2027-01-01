@@ -153,8 +153,9 @@ export function pickNextBmwOffset(params: {
   const span = max - min;
   const minSeparation = Math.min(span * 0.35, 0.28);
 
+  const prevNorm = clampVal((params.prevOffsetSec - min) / span, 0, 1);
   let best = min + rng() * span;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < 8; attempt++) {
     const candidate = min + rng() * span;
     const dist = Math.abs(candidate - params.prevOffsetSec);
     if (dist >= minSeparation) {
@@ -164,7 +165,71 @@ export function pickNextBmwOffset(params: {
       best = candidate;
     }
   }
-  return best;
+  const shifted = (prevNorm + 0.44 + rng() * 0.14) % 1;
+  const wrapped = min + shifted * span;
+  if (Math.abs(wrapped - params.prevOffsetSec) >= minSeparation) {
+    return wrapped;
+  }
+  // Guaranteed farthest opposite end if prevOffsetSec sat near the edge or center
+  const lowEnd = min + rng() * Math.min(span * 0.15, 0.04);
+  const highEnd = max - rng() * Math.min(span * 0.15, 0.04);
+  return Math.abs(highEnd - params.prevOffsetSec) >= Math.abs(lowEnd - params.prevOffsetSec)
+    ? highEnd
+    : lowEnd;
+}
+
+export interface ZeroWrapGrainWindow {
+  safeMinSec: number;
+  safeMaxSec: number;
+  dwellSec: number;
+  xfadeDurSec: number;
+}
+
+/**
+ * Computes safe start-offset bounds, dwell duration, and crossfade duration scaled
+ * by the active playbackRate so an active grain finishes crossfading out BEFORE
+ * ever reaching `endSec` and wrapping back to `loopStart`.
+ */
+export function computeZeroWrapGrainWindow(params: {
+  startSec: number;
+  endSec: number;
+  xfadeDurSec: number;
+  playbackRate: number;
+  targetDwellSec: number;
+  minDwellSec?: number;
+}): ZeroWrapGrainWindow {
+  const startSec = Math.max(0, params.startSec);
+  const endSec = Math.max(startSec + 0.12, params.endSec);
+  const availSpan = endSec - startSec;
+  const rate = clampVal(params.playbackRate, 0.65, 2.55);
+
+  // Reserve a comfortable interior slice for randomizing start offsets without wrapping
+  const minRoomRatio = availSpan >= 1.8 ? 0.50 : 0.36;
+  const maxUsableBufferSec = Math.max(0.14, availSpan * (1 - minRoomRatio));
+  const maxWallWindowSec = Math.max(0.10, (maxUsableBufferSec - 0.025) / rate);
+
+  const xfadeDurSec = clampVal(
+    Math.min(params.xfadeDurSec, maxWallWindowSec * 0.38),
+    0.075,
+    0.32,
+  );
+  const minDwell = clampVal(params.minDwellSec ?? 0.14, 0.10, maxWallWindowSec);
+  const dwellSec = clampVal(
+    Math.min(params.targetDwellSec, Math.max(minDwell, maxWallWindowSec - xfadeDurSec)),
+    minDwell,
+    1.60,
+  );
+
+  // Total buffer audio consumed by this grain before the outgoing fade hits 0
+  const bufferConsumed = (dwellSec + xfadeDurSec + 0.025) * rate;
+  const safeMaxSec = Math.max(startSec + 0.06, endSec - bufferConsumed);
+
+  return {
+    safeMinSec: startSec,
+    safeMaxSec: Math.min(endSec - 0.05, safeMaxSec),
+    dwellSec,
+    xfadeDurSec,
+  };
 }
 
 /**

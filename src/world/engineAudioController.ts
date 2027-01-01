@@ -252,33 +252,33 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
     const nextWheel =
       input.rearWheelSpeedKmh +
       (liveSpeedKmh - input.rearWheelSpeedKmh) * (1 - Math.exp(-8 * safeDt));
-    const atNeutralLimiter = throttle > 0.84 && input.currentRpm > redlineRpm - 340;
-    const limHz = 6.6 + input.engineTier * 1.1;
+    const atNeutralLimiter = throttle > 0.80 && input.currentRpm > redlineRpm - 360;
+    const limHz = 9.4 + input.engineTier * 1.1;
     const limCyc = (input.elapsedSec * limHz) % 1;
-    const dip = input.limiterAggressionDip ?? (-175 - input.engineTier * 40);
-    const limiterRippleRpm = atNeutralLimiter ? (limCyc < 0.30 ? dip : 28) : 0;
+    const dip = input.limiterAggressionDip ?? (-280 - input.engineTier * 45);
+    const limiterRippleRpm = atNeutralLimiter ? (limCyc < 0.36 ? dip : 42) : 0;
 
     // Throttle climb rate & span proportional to pedal depression (blips snap cleanly)
     const targetRpm = clampNumber(
-      idleRpm + throttle * (redlineRpm - idleRpm) * 0.98 + limiterRippleRpm,
+      idleRpm + throttle * (redlineRpm - idleRpm) * 0.99 + limiterRippleRpm,
       idleRpm * 0.92,
       redlineRpm,
     );
 
     let nextRpm = input.currentRpm;
-    let rpmDampRate = 22;
+    let rpmDampRate = 24;
     if (throttle <= 0.04 && input.currentRpm > targetRpm) {
       const aboveTarget = input.currentRpm - targetRpm;
-      const approach = clampNumber(aboveTarget / 420, 0.30, 1.0);
+      const approach = clampNumber(aboveTarget / 400, 0.32, 1.0);
       const decelRpmPerSec =
-        (3850 + 1.15 * Math.max(0, input.currentRpm - idleRpm)) * approach;
+        (4350 + 1.32 * Math.max(0, input.currentRpm - idleRpm)) * approach;
       nextRpm = Math.max(targetRpm, input.currentRpm - decelRpmPerSec * safeDt);
-      rpmDampRate = 22;
+      rpmDampRate = 24;
     } else {
       rpmDampRate =
         targetRpm >= input.currentRpm
-          ? 20.5 + throttle * 9.5 + input.engineTier * 3.0
-          : 9.5 + input.engineTier * 1.5;
+          ? 22.5 + throttle * 10.5 + input.engineTier * 3.2
+          : 11.5 + input.engineTier * 1.6;
       nextRpm =
         input.currentRpm +
         (targetRpm - input.currentRpm) * (1 - Math.exp(-rpmDampRate * safeDt));
@@ -404,38 +404,45 @@ export function computeSynchronizedDriveRpm(input: DriveRpmSyncInput): DriveRpmS
     ((input.gearMode === 'M' ||
       input.activeGearNum >= input.liveGears ||
       input.airborne) &&
-      throttle > 0.86 &&
-      input.currentRpm > redlineRpm - 240);
+      throttle > 0.82 &&
+      (coupledWheelRpm >= redlineRpm - 180 || input.currentRpm > redlineRpm - 210));
 
-  const limHzDrive = 6.2 + input.engineTier * 1.1;
+  const limHzDrive = 9.2 + input.engineTier * 1.1;
   const limCyc = (input.elapsedSec * limHzDrive) % 1;
-  const driveDip = input.limiterAggressionDip ?? (-160 - input.engineTier * 40);
-  const limiterRippleRpm = atLimiter ? (limCyc < 0.30 ? driveDip : 26) : 0;
+  const driveDip = input.limiterAggressionDip ?? (-280 - input.engineTier * 45);
+  const limiterRippleRpm = atLimiter ? (limCyc < 0.36 ? driveDip : 38) : 0;
 
+  // Allow negative limiter cut ripple to dip RPM cleanly even when wheels are at gearTopMs
+  const preLimiterRpm = Math.min(
+    redlineRpm,
+    baseDriveRpm + launchFlareRpm + driftFlareRpm + freeRevBlend,
+  );
   const targetRpm = clampNumber(
-    baseDriveRpm + launchFlareRpm + driftFlareRpm + freeRevBlend + limiterRippleRpm,
+    preLimiterRpm + limiterRippleRpm,
     idleRpm * 0.92,
     redlineRpm,
   );
 
   let nextRpm = input.currentRpm;
-  let rpmDampRate = 16;
+  let rpmDampRate = 18;
   if (throttle <= 0.03 && input.currentRpm > targetRpm) {
     const aboveTarget = input.currentRpm - targetRpm;
-    const approach = clampNumber(aboveTarget / 420, 0.30, 1.0);
+    const approach = clampNumber(aboveTarget / 400, 0.32, 1.0);
     const decelRpmPerSec =
-      (2650 + 1.05 * Math.max(0, input.currentRpm - idleRpm)) * approach;
+      (3100 + 1.25 * Math.max(0, input.currentRpm - idleRpm)) * approach;
     nextRpm = Math.max(targetRpm, input.currentRpm - decelRpmPerSec * safeDt);
-    rpmDampRate = 19;
+    rpmDampRate = 21;
   } else {
     const isUpshiftDrop = input.gearEngageDipTimer > 0 && targetRpm < input.currentRpm;
     rpmDampRate = isUpshiftDrop
       ? 42
-      : targetRpm >= input.currentRpm
-        ? throttle > 0.25
-          ? 20.5 + input.engineTier * 2.5
-          : 13.5 + input.engineTier * 1.5
-        : 8.5 + input.engineTier * 1.2;
+      : atLimiter
+        ? 30 + input.engineTier * 2.5
+        : targetRpm >= input.currentRpm
+          ? throttle > 0.25
+            ? 22.5 + input.engineTier * 2.8
+            : 14.5 + input.engineTier * 1.6
+          : 10.5 + input.engineTier * 1.4;
     nextRpm =
       input.currentRpm + (targetRpm - input.currentRpm) * (1 - Math.exp(-rpmDampRate * safeDt));
   }

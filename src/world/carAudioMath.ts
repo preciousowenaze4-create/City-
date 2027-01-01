@@ -238,6 +238,8 @@ export interface SpatialCarAudioInput {
   centerPos: SpatialVec3;
   exhaustOutDir: SpatialVec3;
   insideCabin: boolean;
+  wallReflection01?: number;
+  enclosure01?: number;
 }
 
 export interface SpatialCarAudioMix {
@@ -250,6 +252,10 @@ export interface SpatialCarAudioMix {
   enginePan: number;
   exhaustPan: number;
   bodyPan: number;
+  frontPresenceDb: number;
+  rearBassDb: number;
+  reverbWetGain: number;
+  reverbCutoffHz: number;
 }
 
 function dist3(a: SpatialVec3, b: SpatialVec3): number {
@@ -286,7 +292,7 @@ function computeStereoPan(
 
 /**
  * Computes real-time 3D positional audio gains, stereo pans, directional rear-exhaust
- * vs front-hood radiation, and distance air-absorption filtering between camera and car.
+ * vs front-hood radiation, wall/enclosure acoustic reflection, and air-absorption filtering.
  */
 export function computeSpatialCarAudio(input: SpatialCarAudioInput): SpatialCarAudioMix {
   const {
@@ -299,17 +305,24 @@ export function computeSpatialCarAudio(input: SpatialCarAudioInput): SpatialCarA
     insideCabin,
   } = input;
 
+  const wall = clampNumber(input.wallReflection01 ?? 0, 0, 1);
+  const enclosure = clampNumber(input.enclosure01 ?? 0, 0, 1);
+
   if (insideCabin) {
     return {
-      engineGain: 0.94,
-      exhaustPopGain: 0.72,
+      engineGain: clampNumber(0.94 * (1 + wall * 0.06 + enclosure * 0.08), 0.9, 1.1),
+      exhaustPopGain: clampNumber(0.72 * (1 + wall * 0.12 + enclosure * 0.18), 0.7, 1.0),
       superchargerMul: 0.92,
       bodySfxGain: 0.86,
       airLowpassHz: 20000,
-      exhaustLowpassHz: 4200,
+      exhaustLowpassHz: 4200 + enclosure * 1200,
       enginePan: 0,
       exhaustPan: 0,
       bodyPan: 0,
+      frontPresenceDb: 1.0,
+      rearBassDb: clampNumber(1.2 + wall * 1.1 + enclosure * 1.8, 0, 4.5),
+      reverbWetGain: clampNumber(0.04 + wall * 0.12 + enclosure * 0.20, 0, 0.36),
+      reverbCutoffHz: 2200 + enclosure * 900,
     };
   }
 
@@ -337,28 +350,51 @@ export function computeSpatialCarAudio(input: SpatialCarAudioInput): SpatialCarA
     1,
   );
   const rearFactor01 = (rearCos + 1) * 0.5;
+  const frontFactor01 = 1 - rearFactor01;
 
   const exhRolloff = computeDistanceRolloff(dExh, 4.4, 8.8);
   const engRolloff = computeDistanceRolloff(dEng, 4.4, 8.8);
   const bodyRolloff = computeDistanceRolloff(dCar, 4.8, 9.2);
 
+  // Wall/enclosure bounces sound back bolder & deeper like CPM alleys/garages/walls
+  const spaceEnergyBoost = 1 + wall * 0.11 + enclosure * 0.15;
+
   // Main engine/exhaust blend responds closely to tailpipe proximity behind & engine proximity ahead
   const exhComponent = exhRolloff * (0.76 + 0.30 * rearFactor01);
   const engComponent = engRolloff * (0.90 - 0.16 * rearFactor01);
-  const engineGain = clampNumber(Math.max(exhComponent, engComponent), 0, 1.18);
+  const engineGain = clampNumber(Math.max(exhComponent, engComponent) * spaceEnergyBoost, 0, 1.32);
 
-  // Exhaust crackles / pops radiate most crisply out the tailpipes
+  // Exhaust crackles / pops radiate most crisply out the tailpipes and crack louder against nearby walls
   const popDirWeight = 0.72 + 0.38 * rearFactor01;
-  const exhaustPopGain = clampNumber(exhRolloff * popDirWeight, 0, 1.22);
+  const exhaustPopGain = clampNumber(
+    exhRolloff * popDirWeight * (1 + wall * 0.16 + enclosure * 0.24),
+    0,
+    1.45,
+  );
 
-  // Supercharger / front engine whine stands out more clearly near front hood
-  const frontFactor01 = 1 - rearFactor01;
-  const blowerFrontBoost = 0.88 + 0.36 * frontFactor01;
+  // Supercharger / front mechanical engine bark stands out clearly when walking in front of hood
+  const blowerFrontBoost = 0.88 + 0.42 * frontFactor01;
   const superchargerMul = clampNumber(
     (engRolloff / Math.max(0.05, Math.max(engineGain, 0.05))) * blowerFrontBoost,
     0.72,
-    1.28,
+    1.36,
   );
+
+  // Spectral split: front-of-hood gets crisp mechanical/intake bite, rear-of-exhaust gets deep bass rumble
+  const frontPresenceDb = clampNumber((frontFactor01 - 0.38) * 6.4, -1.6, 4.2);
+  const rearBassDb = clampNumber(
+    (rearFactor01 - 0.25) * 5.2 + wall * 1.5 + enclosure * 2.4,
+    -1.2,
+    7.8,
+  );
+
+  const nearbyFactor = Math.max(exhRolloff, engRolloff);
+  const reverbWetGain = clampNumber(
+    (0.04 + wall * 0.26 + enclosure * 0.28) * nearbyFactor,
+    0,
+    0.58,
+  );
+  const reverbCutoffHz = clampNumber(2600 + enclosure * 1600 + wall * 950, 2200, 5600);
 
   // Air absorption lowpass rolls off highs smoothly as listener moves far away
   const distNorm = clampNumber(Math.max(0, dEff - 4.5) / 72, 0, 1);
@@ -380,12 +416,16 @@ export function computeSpatialCarAudio(input: SpatialCarAudioInput): SpatialCarA
     engineGain,
     exhaustPopGain,
     superchargerMul,
-    bodySfxGain: clampNumber(bodyRolloff, 0, 1.12),
+    bodySfxGain: clampNumber(bodyRolloff * (1 + wall * 0.08 + enclosure * 0.12), 0, 1.25),
     airLowpassHz,
     exhaustLowpassHz,
     enginePan,
     exhaustPan,
     bodyPan,
+    frontPresenceDb,
+    rearBassDb,
+    reverbWetGain,
+    reverbCutoffHz,
   };
 }
 

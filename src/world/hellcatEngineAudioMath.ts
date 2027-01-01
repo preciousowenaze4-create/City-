@@ -132,7 +132,18 @@ export function pickNextHellcatOffset(params: {
   }
   const shifted = (prevNorm + 0.42 + rng() * 0.16) % 1;
   const wrapped = min + shifted * span;
-  return Math.abs(wrapped - params.prevOffsetSec) >= minSeparation ? wrapped : best;
+  if (Math.abs(wrapped - params.prevOffsetSec) >= minSeparation) {
+    return wrapped;
+  }
+  const lowEnd = min + rng() * Math.min(span * 0.12, 0.03);
+  const highEnd = max - rng() * Math.min(span * 0.12, 0.03);
+  const farthest =
+    Math.abs(highEnd - params.prevOffsetSec) >= Math.abs(lowEnd - params.prevOffsetSec)
+      ? highEnd
+      : lowEnd;
+  return Math.abs(farthest - params.prevOffsetSec) >= Math.abs(best - params.prevOffsetSec)
+    ? farthest
+    : best;
 }
 
 /**

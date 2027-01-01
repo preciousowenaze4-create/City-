@@ -474,6 +474,21 @@ test('computeSpatialCarAudio attenuates smoothly with walking distance, highligh
   assert.equal(cabin.enginePan, 0);
   assert.equal(cabin.exhaustPan, 0);
   assert.ok(cabin.engineGain > 0.85);
+
+  // CPM wall/enclosure resonance boosts exhaust bass, pop gain, and reverb wet mix
+  const nearWallRear = computeSpatialCarAudio({
+    ...baseCar,
+    listenerPos: { x: 0, y: 1.2, z: 4.4 },
+    wallReflection01: 0.85,
+    enclosure01: 0.75,
+  });
+  assert.ok(nearWallRear.reverbWetGain > nearRear.reverbWetGain);
+  assert.ok(nearWallRear.exhaustPopGain > nearRear.exhaustPopGain);
+  assert.ok(nearWallRear.rearBassDb > nearRear.rearBassDb);
+
+  // Front hood accentuates front engine presence vs rear exhaust accentuating deep tailpipe bass
+  assert.ok(frontHood.frontPresenceDb > nearRear.frontPresenceDb);
+  assert.ok(nearRear.rearBassDb > frontHood.rearBassDb);
 });
 
 test('ThrottleLoadController responds crisply to quick blips and fires single lift-off overrun per release', () => {
@@ -665,6 +680,78 @@ test('computeSynchronizedDriveRpm prevents low-speed redline pinning, climbs mon
   assert.ok(sweep.length >= 15);
   assert.ok(sweep[0].coupledRpm < 1000);
   assert.ok(sweep[sweep.length - 1].gear >= 3, 'Sweep from 0..190 km/h must progress through multiple gears');
+
+  // Manual Gear 1 (M) hits tight redline limiter bounce (never pins flat) and drops crisply on release
+  const redlineRpm = 7600;
+  let manualRpm = 7480;
+  let sawNegativeRipple = false;
+  let sawLimiterActive = false;
+  for (let i = 0; i < 16; i++) {
+    const out = computeSynchronizedDriveRpm({
+      gearMode: 'M',
+      activeGearNum: 1,
+      liveGears: 7,
+      currentRpm: manualRpm,
+      speedMs: 22.0,
+      rearWheelSpeedKmh: 79.2,
+      throttle: 1.0,
+      brake: false,
+      clutchDisengaged: 0,
+      idleRpm: 780,
+      redlineRpm,
+      activeRatio: 4.81,
+      finalDrive: 3.46,
+      tireRadiusM: 0.333,
+      rearWheelSpinSlip: 0.04,
+      torquePowerFactor: 1.0,
+      gearEngageDipTimer: 0,
+      airborne: false,
+      driftMode: false,
+      isElectric: false,
+      topSpeedKmh: 280,
+      engineTier: 2,
+      elapsedSec: 5.0 + i * 0.015,
+      dt: 0.015,
+    });
+    manualRpm = out.nextRpm;
+    if (out.atLimiter) sawLimiterActive = true;
+    if (out.limiterRippleRpm < -100) sawNegativeRipple = true;
+  }
+  assert.ok(sawLimiterActive, 'Manual Gear 1 at redline must flag atLimiter');
+  assert.ok(sawNegativeRipple, 'Manual Gear 1 limiter must actively bounce RPM down on fuel cuts');
+
+  const manualPeak = manualRpm;
+  for (let i = 0; i < 18; i++) {
+    const decelSpeedMs = Math.max(6.0, 18.0 - i * 0.72);
+    const rel = computeSynchronizedDriveRpm({
+      gearMode: 'M',
+      activeGearNum: 1,
+      liveGears: 7,
+      currentRpm: manualRpm,
+      speedMs: decelSpeedMs,
+      rearWheelSpeedKmh: decelSpeedMs * 3.6,
+      throttle: 0,
+      brake: false,
+      clutchDisengaged: 0,
+      idleRpm: 780,
+      redlineRpm,
+      activeRatio: 4.81,
+      finalDrive: 3.46,
+      tireRadiusM: 0.333,
+      rearWheelSpinSlip: 0,
+      torquePowerFactor: 1.0,
+      gearEngageDipTimer: 0,
+      airborne: false,
+      driftMode: false,
+      isElectric: false,
+      topSpeedKmh: 280,
+      engineTier: 2,
+      elapsedSec: 5.3 + i * 0.02,
+      dt: 0.02,
+    });
+    manualRpm = rel.nextRpm;
+  }
+  assert.ok(manualRpm < manualPeak - 2500, `Expected crisp off-gas RPM drop in M1 (${manualPeak} -> ${manualRpm})`);
 });
 
 test('EngineFlameEmitter emits crisp transient pops and decays to zero within 250ms', () => {
