@@ -495,7 +495,7 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
     'Hellcat start must NOT use BMW audio',
   );
 
-  // 2nd car: BMW M2 Competition (2018) with uploaded cold-start + live banner sound (last rev.wav removed) and its own 8-slot body swap catalog
+  // 2nd car: BMW M2 Competition (2018) with uploaded cold-start + live banner sound only (zero rev loops or pops)
   const m2Comp = UPLOADED_GARAGE_CARS[1];
   assert.equal(m2Comp.id, 'bmw_m2_competition_2018');
   assert.equal(m2Comp.brand, 'BMW');
@@ -504,7 +504,7 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
   assert.equal(m2Comp.priceCoins, 0);
   assert.equal(m2Comp.physics.engineProfile, 'bmw_m2_competition_s55_i6');
   assert.equal(m2Comp.physics.audioClips.silent, undefined);
-  assert.equal(m2Comp.physics.audioClips.startOnly, false);
+  assert.equal(m2Comp.physics.audioClips.startOnly, true);
   assert.equal(m2Comp.physics.audioClips.singleRevLoop, false);
   assert.ok(m2Comp.physics.audioClips.continuousStartIdle?.includes('/bmw_m2_competition/start_idle.wav'));
   assert.ok(
@@ -512,9 +512,10 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
       typeof m2Comp.physics.audioClips.idleLoopEndSec === 'number' &&
       m2Comp.physics.audioClips.idleLoopEndSec > m2Comp.physics.audioClips.idleLoopStartSec,
   );
-  assert.ok((m2Comp.physics.audioClips.onLoops?.length ?? 0) >= 7, 'BMW M2 Competition must use real multi-RPM inline-6 rev stems');
-  assert.ok((m2Comp.physics.audioClips.offLoops?.length ?? 0) >= 5, 'BMW M2 Competition must catalog real off-throttle decel stems');
-  assert.ok(m2Comp.physics.audioClips.pop?.includes('/bmw_m2_competition/pop.wav'), 'BMW M2 Competition must include real exhaust pop stem');
+  assert.equal(m2Comp.physics.audioClips.onLoops?.length ?? 0, 0, 'BMW M2 Competition must not include rev onLoops');
+  assert.equal(m2Comp.physics.audioClips.offLoops?.length ?? 0, 0, 'BMW M2 Competition must not include offLoops');
+  assert.equal(m2Comp.physics.audioClips.limiter, undefined, 'BMW M2 Competition must not include limiter stem');
+  assert.equal(m2Comp.physics.audioClips.pop, undefined, 'BMW M2 Competition must not include pop stem');
   assert.equal(m2Comp.capabilities?.exhaustTipCount, 4);
   assert.ok(m2Comp.builtInBodyKits && m2Comp.builtInBodyKits.slots.length === 8);
   assert.ok(fs.existsSync(path.resolve('public/models/vehicles/bmw_m2_competition_2018.glb')));
@@ -523,13 +524,15 @@ test('Old cars are removed and catalog has Dodge Challenger SRT Hellcat (2015) a
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/idle.wav')));
   assert.ok(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/start_idle.wav')));
   assert.equal(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/rev.wav')), false, 'Removed rev.wav must stay deleted');
+  assert.equal(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/on_1600.wav')), false, 'Removed rev loop WAVs must stay deleted');
+  assert.equal(fs.existsSync(path.resolve('public/audio/vehicles/bmw_m2_competition/pop.wav')), false, 'Removed pop.wav must stay deleted');
   assert.equal('no_audio' in ENGINE_SOUND_PACKS, false, 'ENGINE_SOUND_PACKS must not contain empty no_audio entry');
 
   // Engine swaps on BMW M2 Competition keep its uploaded banner start+idle audio intact
   const swappedM2 = getEffectiveVehicleSpecs(m2Comp, { engineId: 'v8_40_biturbo' });
   assert.equal(swappedM2.engineSoundProfile, 'bmw_m2_competition_s55_i6');
   assert.equal(swappedM2.swapSoundProfile, 'bmw_m2_competition_s55_i6');
-  assert.equal(swappedM2.swapAudioClips?.startOnly, false);
+  assert.equal(swappedM2.swapAudioClips?.startOnly, true);
   assert.ok(swappedM2.swapAudioClips?.continuousStartIdle?.includes('/bmw_m2_competition/start_idle.wav'));
 
   // Older save that only seeded Hellcat must immediately grant bmw_m2_competition_2018 in ownedIds

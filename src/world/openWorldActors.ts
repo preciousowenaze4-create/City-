@@ -1749,10 +1749,10 @@ export async function createOpenWorldActors(options: {
           if (throttleInput > 0.34 && rpmNormLive > 0.45) {
             carState.chassisPitchVel -= 0.14;
             if (
-              hasAggressiveExhaust ||
-              touch.boost ||
-              phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
-              phys.engineProfile === 'bmw_m2_cs_s58_i6'
+              !phys.audioClips?.startOnly &&
+              (hasAggressiveExhaust ||
+                touch.boost ||
+                phys.engineProfile === 'bmw_m2_cs_s58_i6')
             ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
               carAudioEngine.triggerShiftPop(clamp(0.45 + throttleInput * 0.34, 0.45, 0.85), upg.exhaustShot, false);
@@ -1760,10 +1760,10 @@ export async function createOpenWorldActors(options: {
           }
         } else if (activeGearNum < carState.prevGearNum && speedKmh > 24 && rpmNormLive > 0.42) {
           if (
-            hasAggressiveExhaust ||
-            touch.boost ||
-            phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
-            phys.engineProfile === 'bmw_m2_cs_s58_i6'
+            !phys.audioClips?.startOnly &&
+            (hasAggressiveExhaust ||
+              touch.boost ||
+              phys.engineProfile === 'bmw_m2_cs_s58_i6')
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(clamp(0.46 + rpmNormLive * 0.28, 0.46, 0.80), upg.exhaustShot, false);
@@ -1830,10 +1830,10 @@ export async function createOpenWorldActors(options: {
           if (throttleInput > 0.34 && rpmNormLive > 0.45) {
             carState.chassisPitchVel -= 0.12;
             if (
-              hasAggressiveExhaust ||
-              touch.boost ||
-              phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
-              phys.engineProfile === 'bmw_m2_cs_s58_i6'
+              !phys.audioClips?.startOnly &&
+              (hasAggressiveExhaust ||
+                touch.boost ||
+                phys.engineProfile === 'bmw_m2_cs_s58_i6')
             ) {
               carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
               carAudioEngine.triggerShiftPop(clamp(0.44 + throttleInput * 0.34, 0.44, 0.84), upg.exhaustShot, false);
@@ -1841,10 +1841,10 @@ export async function createOpenWorldActors(options: {
           }
         } else if (g < carState.prevGearNum && speedKmh > 24 && rpmNormLive > 0.42) {
           if (
-            hasAggressiveExhaust ||
-            touch.boost ||
-            phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
-            phys.engineProfile === 'bmw_m2_cs_s58_i6'
+            !phys.audioClips?.startOnly &&
+            (hasAggressiveExhaust ||
+              touch.boost ||
+              phys.engineProfile === 'bmw_m2_cs_s58_i6')
           ) {
             carState.exhaustPopSeq = (carState.exhaustPopSeq + 1) % 1_000_000;
             carAudioEngine.triggerShiftPop(clamp(0.44 + rpmNormLive * 0.28, 0.44, 0.78), upg.exhaustShot, false);
@@ -2848,10 +2848,8 @@ export async function createOpenWorldActors(options: {
         1,
       );
 
-      const isBmwFlameNative =
-        phys.engineProfile === 'bmw_m2_competition_s55_i6' ||
-        phys.engineProfile === 'bmw_m2_cs_s58_i6';
-      if (!isElectric) {
+      const isBmwFlameNative = phys.engineProfile === 'bmw_m2_cs_s58_i6';
+      if (!isElectric && !phys.audioClips?.startOnly) {
         const limCooldown = Math.max(
           0.22,
           (upg.exhaustShot ? 0.24 : hasAggressiveExhaust || isBmwFlameNative ? 0.28 : 0.38) - engineTierNow * 0.02,
@@ -2889,6 +2887,7 @@ export async function createOpenWorldActors(options: {
       const overrunCooldown = upg.exhaustShot ? 0.18 : upg.exhaustTier >= 2 || upg.exhaustBurble ? 0.24 : 0.28;
       if (
         !isElectric &&
+        !phys.audioClips?.startOnly &&
         (hasAggressiveExhaust || isBmwFlameNative) &&
         carState.prevThrottleInput > (isBmwFlameNative ? 0.22 : 0.28) &&
         throttleInput <= 0.06 &&

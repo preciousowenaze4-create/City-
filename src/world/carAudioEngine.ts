@@ -2594,85 +2594,47 @@ export class CarAudioEngine {
       return;
     }
 
-    // Legacy fallback if a custom vehicle only provides a single start+idle file without multi-band loops
+    // Start + normal idle banner only: play start + continuous idle cleanly with zero revving/pitch-raising on throttle
     if (this.isStartOnlyProfile() && this.hasContinuousStartIdle()) {
       const wasOff = this.prevIgnition === 'off';
       this.prevIgnition = ignition;
       this.startupComplete = true;
+      this.silenceEngineLoopsOnly(0.02);
       if (wasOff || (!this.startSource && !this.pendingStartPlay)) {
         this.beginStartupSequence();
       }
 
-      const safeDt = clampNumber(dt, 0.004, 0.05);
-      const engineTier = getEngineAggressionTier(this.tuningEngineId);
-      const effectiveExh = Math.max(
-        this.tuningExhaustTier,
-        this.tuningExhaustShot ? 2 : this.tuningExhaustBurble ? 1 : 0,
-      );
-      const nowMsBmw = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const loadInput = clampNumber(
-        nowMsBmw < this.testBlipUntilMs ? Math.max(throttle, this.testBlipThrottle) : throttle,
-        0,
-        1,
-      );
-      const baseIdle = Math.max(500, this.idleRpm);
-      const safeRpm = clampNumber(rpm, baseIdle * 0.94, this.redlineRpm + 250);
-      const rpmNorm = clampNumber(
-        (safeRpm - baseIdle) / Math.max(1200, this.redlineRpm - baseIdle),
-        0,
-        1,
-      );
-      const tState = this.throttleController.update({
-        throttle: loadInput,
-        rpmNorm,
-        engineTier,
-        inGear,
-        dt: safeDt,
-        nowMs: nowMsBmw,
-      });
-      this.smoothedLoad = tState.smoothedLoad;
-      this.prevThrottleInput = loadInput;
-
-      const elapsedStart =
-        this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 10;
-      const barkStart = 1.08 - this.smoothedLoad * 0.30;
-      const barkGuard = clampNumber((elapsedStart - barkStart) / 0.16, 0, 1);
-
-      if (barkGuard > 0.65 && tState.liftOffOverrun) {
-        this.triggerShiftPop(tState.liftOffStrength * 0.72, effectiveExh >= 2 || this.tuningExhaustShot, false);
-      }
-
-      const onThrottleBark = tState.onThrottleBark * barkGuard;
-      const overrunAmt = tState.overrunAmount * barkGuard;
-      const isShiftBreath = nowMsBmw < this.shiftCutUntilMs;
+      this.smoothedLoad = 0;
+      this.prevThrottleInput = clampNumber(throttle, 0, 1);
+      this.throttleController.reset();
+      this.flameEmitter.reset();
 
       if (this.startSource) {
-        const targetRate = clampNumber(
-          1.0 + (Math.pow(rpmNorm, 0.90) * 1.15 + this.smoothedLoad * 0.08) * barkGuard,
-          1.0,
-          2.25,
-        );
-        this.startSource.playbackRate.setTargetAtTime(
-          targetRate,
-          now,
-          isShiftBreath ? 0.015 : loadInput > 0.08 ? 0.020 : 0.045,
-        );
+        this.startSource.playbackRate.setTargetAtTime(1.0, now, 0.025);
       }
       if (this.startGain && this.startSource) {
-        const fullGain = 0.96 - overrunAmt * 0.16 + onThrottleBark * 0.62;
-        const targetGain = isShiftBreath ? Math.max(0.70, fullGain * 0.74) : fullGain;
-        this.startGain.gain.setTargetAtTime(targetGain, now, loadInput > 0.08 ? 0.020 : 0.032);
+        this.startGain.gain.setTargetAtTime(1.0, now, 0.025);
       }
       if (this.startHighpass) {
-        this.startHighpass.frequency.setTargetAtTime(24 + onThrottleBark * 95, now, 0.028);
+        this.startHighpass.frequency.setTargetAtTime(20, now, 0.025);
       }
       if (this.startPresenceEq) {
-        this.startPresenceEq.frequency.setTargetAtTime(560 + rpmNorm * 720, now, 0.028);
-        this.startPresenceEq.gain.setTargetAtTime(onThrottleBark * 4.2 - overrunAmt * 1.8, now, 0.024);
+        this.startPresenceEq.gain.setTargetAtTime(0, now, 0.025);
       }
       if (this.startHighShelf) {
-        this.startHighShelf.gain.setTargetAtTime(onThrottleBark * 2.8 - overrunAmt * 3.2, now, 0.024);
+        this.startHighShelf.gain.setTargetAtTime(0, now, 0.025);
       }
+
+      const nowMsBmw = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.debugSnapshot.profile = this.profile;
+      this.debugSnapshot.ignition = ignition;
+      this.debugSnapshot.throttle = this.prevThrottleInput;
+      this.debugSnapshot.smoothedLoad = 0;
+      this.debugSnapshot.rpm = Math.round(rpm);
+      this.debugSnapshot.speedKmh = Math.round(Math.max(0, Math.abs(speedKmh)) * 10) / 10;
+      this.debugSnapshot.inGear = inGear;
+      this.debugSnapshot.flameLevel = 0;
+      this.debugSnapshot.timestampMs = nowMsBmw;
       return;
     }
 
