@@ -857,7 +857,6 @@ export class CarAudioEngine {
   private prevThrottleInput = 0;
   private shiftCutUntilMs = 0;
   private lastPopMs = 0;
-  private lastBlipShotMs = 0;
   private popVariantIdx = 0;
   private exhaustPopSeq = 0;
   private lastScrapeSoundMs = 0;
@@ -2054,8 +2053,7 @@ export class CarAudioEngine {
       this.startupComplete = true;
       return;
     }
-    const useContinuousTail =
-      (this.isStartOnlyProfile() || this.isSingleRevProfile()) && this.hasContinuousStartIdle();
+    const useContinuousTail = this.hasContinuousStartIdle();
     const startUrl = this.hasContinuousStartIdle()
       ? this.clips.continuousStartIdle!
       : this.clips.start;
@@ -2159,8 +2157,7 @@ export class CarAudioEngine {
       this.throttleController.reset();
       return;
     }
-    const useContinuousTail =
-      (this.isStartOnlyProfile() || this.isSingleRevProfile()) && this.hasContinuousStartIdle();
+    const useContinuousTail = this.hasContinuousStartIdle();
     this.startupComplete = false;
     this.singleRevBlend = 0;
     this.smoothedLoad = 0;
@@ -2770,7 +2767,7 @@ export class CarAudioEngine {
       const crankElapsed =
         this.startSeqStartedAt >= 0 ? Math.max(0, now - this.startSeqStartedAt) : 0;
       const preWarmStart = isHellcat ? 1.02 : 0.36;
-      if (isHellcat || (this.startSource && crankElapsed < preWarmStart)) {
+      if (isHellcat || this.hasContinuousStartIdle() || (this.startSource && crankElapsed < preWarmStart)) {
         this.silenceEngineLoopsOnly(0.012);
       } else if (this.voiceSet?.idle) {
         const preWarm = clampNumber((crankElapsed - preWarmStart) / 0.28, 0, 1);
@@ -2813,7 +2810,7 @@ export class CarAudioEngine {
           : isHellcat
             ? Math.max(1.22, startDur - 0.05)
             : isBmwBannerStart
-              ? 2.00
+              ? 1.48
               : 0.78;
       if (
         earlyHandoff ||
@@ -2821,20 +2818,16 @@ export class CarAudioEngine {
         (!this.startSource && !this.pendingStartPlay)
       ) {
         this.startupComplete = true;
-        if (this.startGain && (earlyHandoff || isBmwBannerStart)) {
+        if (this.startGain && !isBmwBannerStart && earlyHandoff) {
           this.startGain.gain.setTargetAtTime(0, now, isEv ? 0.09 : 0.042);
         }
       } else {
         const fadeStart = isHellcat
           ? Math.max(0.98, startDur - 0.42)
-          : isBmwBannerStart
-            ? 1.52
-            : 0.24;
+          : 0.24;
         const fadeDur = isHellcat
           ? Math.max(0.28, handoffSec - fadeStart)
-          : isBmwBannerStart
-            ? 0.48
-            : 0.54;
+          : 0.54;
         const idleFade = Math.sin(clampNumber((elapsedStart - fadeStart) / fadeDur, 0, 1) * 0.5 * Math.PI);
         if (this.voiceSet) {
           if (isEv) {
@@ -2854,13 +2847,8 @@ export class CarAudioEngine {
               0.036,
             );
           } else if (isBmwBannerStart) {
-            this.applyVoiceTarget(
-              this.voiceSet.idle,
-              idleFade * 0.96,
-              1.0,
-              now,
-              0.045,
-            );
+            // Keep start_idle.wav boiling cleanly on startGain without mixing a second idle voice
+            this.applyVoiceTarget(this.voiceSet.idle, 0, 1.0, now, 0.025);
           } else {
             this.applyVoiceTarget(
               this.voiceSet.idle,
@@ -2921,46 +2909,6 @@ export class CarAudioEngine {
       nowMs: nowMsLive,
       overrunCooldownMs: 220,
     });
-    // Real un-looped recorded rev-attack punch when tapping/stabbing the gas pedal (CPM-style transient)
-    const sharpPedalTap =
-      !isEv &&
-      !isF1 &&
-      Boolean(this.clips.revBlip) &&
-      (tState.blipSnapActive || (loadInput > 0.24 && this.prevThrottleInput <= 0.12)) &&
-      nowMsLive - this.lastBlipShotMs >= 320 &&
-      (this.smoothedLoad < 0.45 || !inGear);
-    if (sharpPedalTap && this.clips.revBlip && this.engineBus) {
-      const blipBuf = this.bufferCache.get(this.clips.revBlip);
-      if (blipBuf) {
-        this.lastBlipShotMs = nowMsLive;
-        const bSrc = this.ctx.createBufferSource();
-        bSrc.buffer = blipBuf;
-        bSrc.loop = false;
-        bSrc.playbackRate.setValueAtTime(
-          clampNumber(0.88 + rpmNorm * 0.24 + loadInput * 0.08, 0.84, 1.18),
-          now,
-        );
-        const bGain = this.ctx.createGain();
-        const peakBlipGain = clampNumber(0.32 + loadInput * 0.24, 0.28, 0.56);
-        bGain.gain.setValueAtTime(0.02, now);
-        bGain.gain.linearRampToValueAtTime(peakBlipGain, now + 0.022);
-        const fadeOutAt = now + Math.max(0.18, blipBuf.duration - 0.11);
-        bGain.gain.setValueAtTime(peakBlipGain * 0.85, fadeOutAt);
-        bGain.gain.linearRampToValueAtTime(0, fadeOutAt + 0.10);
-        bSrc.connect(bGain);
-        bGain.connect(this.engineBus);
-        bSrc.onended = () => {
-          try {
-            bSrc.disconnect();
-            bGain.disconnect();
-          } catch {
-            // Ignore
-          }
-        };
-        bSrc.start(now);
-      }
-    }
-
     this.prevThrottleInput = loadInput;
     if (isEv) {
       const evRate = 6.0;
@@ -3016,13 +2964,23 @@ export class CarAudioEngine {
       const idleRate = isEv
         ? 1.0
         : clampNumber(1.0 + Math.max(0, (safeRpm - baseIdle) / baseIdle) * 0.22, 1.0, 1.16);
-      this.applyVoiceTarget(
-        this.voiceSet.idle,
-        idleWeight * (isHellcat ? 0.90 : 0.98) * evIdleScale,
-        idleRate,
-        now,
-        isEv ? 0.065 : 0.024,
-      );
+      const useSeamlessStartIdle =
+        this.hasContinuousStartIdle() &&
+        !this.isStartOnlyProfile() &&
+        Boolean(this.startSource) &&
+        Boolean(this.startGain);
+      if (useSeamlessStartIdle && this.startGain) {
+        this.applyVoiceTarget(this.voiceSet.idle, 0, 1.0, now, 0.022);
+        this.startGain.gain.setTargetAtTime(idleWeight * 0.98, now, 0.026);
+      } else {
+        this.applyVoiceTarget(
+          this.voiceSet.idle,
+          idleWeight * (isHellcat ? 0.90 : 0.98) * evIdleScale,
+          idleRate,
+          now,
+          isEv ? 0.065 : 0.024,
+        );
+      }
 
       const onWeights = computeMultiBandWeights(safeRpm, this.voiceSet.on);
       const isHellcatVoice = this.profile === 'dodge_hellcat_v8';
