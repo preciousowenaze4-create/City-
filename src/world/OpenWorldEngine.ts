@@ -33,6 +33,8 @@ import {
   getWebGLInitAttempts,
   hasWebGL2Support,
   setForcedSmartTvMode,
+  TV_MAX_FRAMEBUFFER_WIDTH,
+  TV_MAX_FRAMEBUFFER_HEIGHT,
 } from './tvGraphicsProfile';
 import {
   isChunkVisibleFromCamera,
@@ -530,7 +532,19 @@ export class OpenWorldEngine {
       );
     });
 
-    // Create WebGLRenderer using safe fallback tiers (never waste a throwaway WebGL probe context on Smart TVs).
+    // Clean any prior children in container to prevent duplicate canvas leaks
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+
+    const initialViewportW =
+      container.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 800) || 800;
+    const initialViewportH =
+      container.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 600) || 600;
+    this.lastViewportW = initialViewportW;
+    this.lastViewportH = initialViewportH;
+
+    // Create WebGLRenderer using safe fallback tiers (pre-acquire WebGL2 context so TV drivers never reject context attributes).
     let createdRenderer: THREE.WebGLRenderer | null = null;
     let lastInitError: unknown = null;
     const initAttempts = getWebGLInitAttempts({
@@ -539,19 +553,76 @@ export class OpenWorldEngine {
       isIOS: this.isIOS,
     });
     for (const attempt of initAttempts) {
+      let canvas: HTMLCanvasElement | null = null;
+      let acquiredGl: WebGL2RenderingContext | null = null;
+      let creationStatusMsg = '';
+      const onCreateError = (e: Event) => {
+        const msg = (e as WebGLContextEvent).statusMessage;
+        if (msg) creationStatusMsg = msg;
+      };
       try {
-        const candidate = new THREE.WebGLRenderer(attempt.options);
+        canvas = document.createElement('canvas');
+        canvas.addEventListener('webglcontextcreationerror', onCreateError, false);
+        if (attempt.initialSize) {
+          canvas.width = attempt.initialSize[0];
+          canvas.height = attempt.initialSize[1];
+        } else if (this.isSmartTv) {
+          canvas.width = TV_MAX_FRAMEBUFFER_WIDTH;
+          canvas.height = TV_MAX_FRAMEBUFFER_HEIGHT;
+        } else {
+          canvas.width = Math.min(1920, initialViewportW);
+          canvas.height = Math.min(1080, initialViewportH);
+        }
+
+        if (attempt.attachToDomFirst) {
+          canvas.style.width = '100%';
+          canvas.style.height = '100%';
+          container.appendChild(canvas);
+        }
+
+        if (attempt.rawContext || attempt.contextAttributes) {
+          acquiredGl = (
+            attempt.rawContext
+              ? canvas.getContext('webgl2')
+              : canvas.getContext('webgl2', attempt.contextAttributes)
+          ) as WebGL2RenderingContext | null;
+          if (!acquiredGl || acquiredGl.isContextLost()) {
+            throw new Error(
+              creationStatusMsg || `WebGL2 context rejected (${attempt.label})`,
+            );
+          }
+        }
+
+        const candidate = new THREE.WebGLRenderer({
+          canvas,
+          context: acquiredGl ?? undefined,
+          ...attempt.options,
+        });
         const testGl = candidate.getContext();
         if (!testGl || testGl.isContextLost()) {
           candidate.dispose();
-          candidate.domElement.width = 0;
-          candidate.domElement.height = 0;
-          throw new Error('WebGL context unavailable');
+          throw new Error(creationStatusMsg || 'WebGL context unavailable');
         }
+        canvas.removeEventListener('webglcontextcreationerror', onCreateError, false);
         createdRenderer = candidate;
         break;
       } catch (err) {
         lastInitError = err;
+        if (acquiredGl) {
+          try {
+            acquiredGl.getExtension('WEBGL_lose_context')?.loseContext();
+          } catch {
+            // Ignore context loss error
+          }
+        }
+        if (canvas) {
+          canvas.removeEventListener('webglcontextcreationerror', onCreateError, false);
+          canvas.width = 0;
+          canvas.height = 0;
+          if (canvas.parentNode === container) {
+            container.removeChild(canvas);
+          }
+        }
       }
     }
     if (!createdRenderer) {

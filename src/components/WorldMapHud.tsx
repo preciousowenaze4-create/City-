@@ -61,7 +61,7 @@ import {
 const METROPOLIS_NAV_GRID = buildMetropolisMapGrid();
 
 interface WorldMapHudProps {
-  engineRef: React.RefObject<OpenWorldEngine | null>;
+  engineRef: React.RefObject<Pick<OpenWorldEngine, 'getOpenWorldMapData' | 'getCameraPose'> | null>;
   stats: WorldStats;
   onSelectZone: (zone: WorldZoneId) => void;
   onSelectCoordinates: (x: number, z: number) => void;

@@ -6,22 +6,28 @@ import {
   getWebGLInitAttempts,
 } from './tvGraphicsProfile';
 
-test('Smart TV WebGL init attempts disable antialias, stencil, and high-performance powerPreference', () => {
+test('Smart TV WebGL init attempts disable antialias and high-performance powerPreference across safe tiers', () => {
   const tvAttempts = getWebGLInitAttempts({
     isSmartTv: true,
     isMobile: false,
     isIOS: false,
   });
-  assert.ok(tvAttempts.length >= 2);
+  assert.ok(tvAttempts.length >= 5);
   for (const attempt of tvAttempts) {
     assert.equal(attempt.options.antialias, false);
-    assert.equal(attempt.options.stencil, false);
-    assert.equal(attempt.options.failIfMajorPerformanceCaveat, false);
     assert.notEqual(attempt.options.powerPreference, 'high-performance');
-    assert.equal(attempt.options.precision, 'mediump');
   }
-  assert.equal(tvAttempts[0].options.powerPreference, 'low-power');
-  assert.equal(tvAttempts[1].options.powerPreference, 'default');
+  assert.equal(tvAttempts[0].label, 'tv_standard');
+  assert.equal(tvAttempts[0].options.alpha, false);
+  assert.equal(tvAttempts[0].options.stencil, false);
+  assert.equal(tvAttempts[1].label, 'tv_no_attrs');
+  assert.equal(tvAttempts[1].rawContext, true);
+  assert.equal(tvAttempts[2].label, 'tv_dom_320');
+  assert.equal(tvAttempts[2].attachToDomFirst, true);
+  assert.equal(tvAttempts[3].label, 'tv_dom_tiny');
+  assert.equal(tvAttempts[3].attachToDomFirst, true);
+  assert.equal(tvAttempts[4].label, 'tv_low_power');
+  assert.equal(tvAttempts[4].options.powerPreference, 'low-power');
 });
 
 test('Desktop WebGL init attempts step down to safe low-power fallback if primary fails', () => {

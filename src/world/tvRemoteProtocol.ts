@@ -228,7 +228,7 @@ export function detectPlatformClass(
 
 export function isSmartTvEnvironment(
   ua: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
-  search: string = typeof window !== 'undefined' ? window.location.search : '',
+  search: string = typeof window !== 'undefined' ? (window.location?.search ?? '') : '',
 ): boolean {
   if (search) {
     try {

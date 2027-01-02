@@ -4,14 +4,18 @@ export interface WebGLInitAttempt {
   label: string;
   options: {
     antialias: boolean;
-    powerPreference: 'default' | 'low-power' | 'high-performance';
-    alpha: boolean;
-    depth: boolean;
-    stencil: boolean;
-    preserveDrawingBuffer: boolean;
-    failIfMajorPerformanceCaveat: boolean;
-    precision: 'highp' | 'mediump';
+    powerPreference?: 'default' | 'low-power' | 'high-performance';
+    alpha?: boolean;
+    depth?: boolean;
+    stencil?: boolean;
+    preserveDrawingBuffer?: boolean;
+    failIfMajorPerformanceCaveat?: boolean;
+    precision?: 'highp' | 'mediump';
   };
+  contextAttributes?: WebGLContextAttributes;
+  rawContext?: boolean;
+  attachToDomFirst?: boolean;
+  initialSize?: readonly [number, number];
 }
 
 export const SOFTWARE_GL_RENDERER_PATTERN =
@@ -26,6 +30,8 @@ export const TV_MAX_TEXTURE_COLOR_DIM = 128;
 export const TV_MAX_TEXTURE_DATA_DIM = 64;
 export const TV_MAX_FRAMEBUFFER_WIDTH = 720;
 export const TV_MAX_FRAMEBUFFER_HEIGHT = 405;
+export const TV_BOOT_CANVAS_WIDTH = 480;
+export const TV_BOOT_CANVAS_HEIGHT = 270;
 
 let forcedSmartTvMode = false;
 
@@ -63,7 +69,76 @@ export function getWebGLInitAttempts(params: {
   if (isSmartTv) {
     return [
       {
+        label: 'tv_standard',
+        initialSize: [TV_BOOT_CANVAS_WIDTH, TV_BOOT_CANVAS_HEIGHT],
+        contextAttributes: {
+          antialias: false,
+          alpha: false,
+          depth: true,
+          stencil: false,
+          preserveDrawingBuffer: false,
+          failIfMajorPerformanceCaveat: false,
+          powerPreference: 'default',
+        },
+        options: {
+          antialias: false,
+          powerPreference: 'default',
+          alpha: false,
+          depth: true,
+          stencil: false,
+          preserveDrawingBuffer: false,
+          failIfMajorPerformanceCaveat: false,
+        },
+      },
+      {
+        label: 'tv_no_attrs',
+        initialSize: [320, 180],
+        rawContext: true,
+        options: {
+          antialias: false,
+          powerPreference: 'default',
+          alpha: false,
+          depth: true,
+          stencil: false,
+          failIfMajorPerformanceCaveat: false,
+        },
+      },
+      {
+        label: 'tv_dom_320',
+        initialSize: [320, 180],
+        rawContext: true,
+        attachToDomFirst: true,
+        options: {
+          antialias: false,
+          powerPreference: 'default',
+          failIfMajorPerformanceCaveat: false,
+        },
+      },
+      {
+        label: 'tv_dom_tiny',
+        initialSize: [64, 64],
+        attachToDomFirst: true,
+        contextAttributes: {
+          antialias: false,
+          depth: true,
+        },
+        options: {
+          antialias: false,
+          powerPreference: 'default',
+          alpha: false,
+          depth: true,
+          stencil: false,
+          failIfMajorPerformanceCaveat: false,
+        },
+      },
+      {
         label: 'tv_low_power',
+        initialSize: [320, 180],
+        contextAttributes: {
+          antialias: false,
+          powerPreference: 'low-power',
+          depth: true,
+        },
         options: {
           antialias: false,
           powerPreference: 'low-power',
@@ -76,16 +151,12 @@ export function getWebGLInitAttempts(params: {
         },
       },
       {
-        label: 'tv_default',
+        label: 'tv_pure_canvas_fallback',
+        initialSize: [320, 180],
         options: {
           antialias: false,
           powerPreference: 'default',
-          alpha: false,
-          depth: true,
-          stencil: false,
-          preserveDrawingBuffer: false,
           failIfMajorPerformanceCaveat: false,
-          precision: 'mediump',
         },
       },
     ];
@@ -129,6 +200,14 @@ export function getWebGLInitAttempts(params: {
         preserveDrawingBuffer: false,
         failIfMajorPerformanceCaveat: false,
         precision: 'mediump',
+      },
+    },
+    {
+      label: 'safe_bare_defaults',
+      contextAttributes: {},
+      options: {
+        antialias: false,
+        powerPreference: 'default',
       },
     },
   ];

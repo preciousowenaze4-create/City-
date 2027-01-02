@@ -4,7 +4,7 @@ import type { OpenWorldEngine, WorldStats } from '../world/OpenWorldEngine';
 import type { TvRemoteState } from '../world/tvRemoteSession';
 
 interface TvDriveHudProps {
-  engineRef?: React.RefObject<OpenWorldEngine | null>;
+  engineRef?: React.RefObject<Pick<OpenWorldEngine, 'getDriveTelemetry'> | null>;
   stats: WorldStats;
   remoteState: TvRemoteState;
   boostReserve: number;

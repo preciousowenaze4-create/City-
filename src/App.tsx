@@ -60,6 +60,7 @@ import {
   OpenWorldEngine,
   type WorldStats,
 } from './world/OpenWorldEngine';
+import { TvLiteEngine } from './world/TvLiteEngine';
 import type { TouchControlInput } from './world/openWorldActors';
 import type { OpenGeoWorldCityEntry } from './world/openGeoWorldTiles';
 import type { CityId } from './all_world/mountAllWorld';
@@ -133,6 +134,13 @@ const INITIAL_STATS: WorldStats = {
 function GameApp() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<OpenWorldEngine | null>(null);
+  const tvLiteEngineRef = useRef<TvLiteEngine | null>(null);
+  const tvActiveEngineRef = useRef<OpenWorldEngine | TvLiteEngine | null>(null);
+  const getAnyEngine = useCallback(
+    (): OpenWorldEngine | TvLiteEngine | null =>
+      engineRef.current ?? tvLiteEngineRef.current,
+    [],
+  );
 
   const tvIntent = useMemo(
     () =>
@@ -170,6 +178,8 @@ function GameApp() {
   const [tvEngineReadyToBoot, setTvEngineReadyToBoot] = useState<boolean>(
     () => !tvIntent.startInTvHost,
   );
+  const [tvEngineBootAttempt, setTvEngineBootAttempt] = useState(0);
+  const [forceTvLiteMode, setForceTvLiteMode] = useState(false);
   const [syncedTvProfile, setSyncedTvProfile] = useState<TvProfileSyncPayload | null>(null);
   const pendingTvProfileRef = useRef<TvProfileSyncPayload | null>(null);
 
@@ -263,6 +273,7 @@ function GameApp() {
   }, []);
 
   const canvasFilterStyle = useMemo(() => {
+    if (deviceRole === 'tv_host' || tvIntent.isTvDevice) return undefined;
     const isMobileDevice =
       typeof navigator !== 'undefined' &&
       /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -284,35 +295,27 @@ function GameApp() {
       parts.push('brightness(106%) saturate(114%) contrast(103%)');
     }
     return parts.join(' ');
-  }, [gameSettings.graphics.colorCorrection, gameSettings.graphics.bloom]);
+  }, [
+    deviceRole,
+    tvIntent.isTvDevice,
+    gameSettings.graphics.colorCorrection,
+    gameSettings.graphics.bloom,
+  ]);
 
   useEffect(() => {
     if (!tvEngineReadyToBoot) return;
     const container = mountRef.current;
     if (!container) return;
 
-    try {
-      const pendingBoot = pendingTvBootActionRef.current;
-      const engine = new OpenWorldEngine(container, {
-        onStatsChange: setStats,
-        onContextLost: setContextLost,
-        onError: setErrorMessage,
-        forceSmartTv: deviceRole === 'tv_host',
-        skipInitialShowroom:
-          deviceRole === 'tv_host' && (!pendingBoot || pendingBoot.kind !== 'view3d'),
-      });
-      const autostartParam =
-        typeof window !== 'undefined' &&
-        new URLSearchParams(window.location.search).get('autostart') === '1';
-      engine.setOverlayVisible(!autostartParam && deviceRole !== 'tv_host');
-      if (typeof window !== 'undefined') {
-        (window as unknown as { __engine?: unknown }).__engine = engine;
-      }
-      engineRef.current = engine;
+    const isTvSession = deviceRole === 'tv_host' || tvIntent.isTvDevice;
+    let mountedWebGL: OpenWorldEngine | null = null;
+    let mountedLite: TvLiteEngine | null = null;
 
+    const wirePendingTvLaunch = (activeEngine: OpenWorldEngine | TvLiteEngine) => {
+      const pendingBoot = pendingTvBootActionRef.current;
       if (deviceRole === 'tv_host' && pendingBoot && pendingBoot.kind !== 'view3d') {
         pendingTvBootActionRef.current = null;
-        engine.unlockAudioOnGesture();
+        activeEngine.unlockAudioOnGesture();
         if (!tvAudioMutedRef.current) {
           carAudioEngine.setMuted(false);
         }
@@ -380,10 +383,10 @@ function GameApp() {
           if (chosen) {
             const applied = receiveExchangedVehicle(chosen.vehicle);
             if (applied) {
-              void engine.setActiveGarageVehicle(applied).then(() => {
-                void engine.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+              void activeEngine.setActiveGarageVehicle(applied).then(() => {
+                void activeEngine.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
                   if (deviceRole === 'tv_host') {
-                    engine.snapShowroomToShowcase();
+                    activeEngine.snapShowroomToShowcase();
                   }
                 });
               });
@@ -391,65 +394,162 @@ function GameApp() {
           }
         } else if (deviceRole === 'tv_host') {
           const selected = getSelectedVehicleSpec();
-          void engine.previewShowroomCar(selected.modelUrl, selected.id).then(() => {
-            engine.snapShowroomToShowcase();
+          void activeEngine.previewShowroomCar(selected.modelUrl, selected.id).then(() => {
+            activeEngine.snapShowroomToShowcase();
           });
         }
       }
+    };
+
+    try {
+      const pendingBoot = pendingTvBootActionRef.current;
+      if (isTvSession && forceTvLiteMode) {
+        throw new Error('TV_LITE_FORCED');
+      }
+      const engine = new OpenWorldEngine(container, {
+        onStatsChange: setStats,
+        onContextLost: (lost) => {
+          if (lost && isTvSession) {
+            if (!pendingTvBootActionRef.current) {
+              pendingTvBootActionRef.current = {
+                kind: 'drive_solo',
+                cityId: tvSelectedCityIdRef.current || 'nyc',
+              };
+            }
+            setForceTvLiteMode(true);
+            setContextLost(false);
+            return;
+          }
+          setContextLost(lost);
+        },
+        onError: (msg) => {
+          if (isTvSession) {
+            console.warn('[App] WebGL error on Smart TV, switching to TV Lite mode:', msg);
+            if (!pendingTvBootActionRef.current) {
+              pendingTvBootActionRef.current = {
+                kind: 'drive_solo',
+                cityId: tvSelectedCityIdRef.current || 'nyc',
+              };
+            }
+            setForceTvLiteMode(true);
+            return;
+          }
+          setErrorMessage(msg);
+        },
+        forceSmartTv: deviceRole === 'tv_host',
+        skipInitialShowroom:
+          deviceRole === 'tv_host' && (!pendingBoot || pendingBoot.kind !== 'view3d'),
+      });
+      mountedWebGL = engine;
+      const autostartParam =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('autostart') === '1';
+      engine.setOverlayVisible(!autostartParam && deviceRole !== 'tv_host');
+      if (typeof window !== 'undefined') {
+        (window as unknown as { __engine?: unknown }).__engine = engine;
+      }
+      engineRef.current = engine;
+      tvLiteEngineRef.current = null;
+      tvActiveEngineRef.current = engine;
+      wirePendingTvLaunch(engine);
 
       return () => {
         engine.dispose();
         engineRef.current = null;
+        if (tvActiveEngineRef.current === engine) {
+          tvActiveEngineRef.current = null;
+        }
       };
     } catch (err) {
+      if (isTvSession) {
+        console.warn('[App] WebGL2 unavailable on Smart TV, starting TV Lite Drive engine:', err);
+        const lite = new TvLiteEngine(container, {
+          onStatsChange: setStats,
+          onContextLost: setContextLost,
+          onError: setErrorMessage,
+          forceSmartTv: true,
+          skipInitialShowroom: true,
+        });
+        mountedLite = lite;
+        engineRef.current = null;
+        tvLiteEngineRef.current = lite;
+        tvActiveEngineRef.current = lite;
+        setErrorMessage(null);
+        setContextLost(false);
+        if (typeof window !== 'undefined') {
+          (window as unknown as { __engine?: unknown }).__engine = lite;
+        }
+        wirePendingTvLaunch(lite);
+        flashTvNotice('TV Compatibility Mode active — ready to drive!', 3200);
+        return () => {
+          lite.dispose();
+          tvLiteEngineRef.current = null;
+          if (tvActiveEngineRef.current === lite) {
+            tvActiveEngineRef.current = null;
+          }
+        };
+      }
       console.error('[App] Failed to initialize 3D engine:', err);
       setErrorMessage(err instanceof Error ? err.message : 'Failed to initialize 3D graphics');
+      void mountedWebGL;
+      void mountedLite;
       return undefined;
     }
-  }, [tvEngineReadyToBoot]);
+  }, [tvEngineReadyToBoot, tvEngineBootAttempt, forceTvLiteMode]);
 
-  const handleSelectZone = useCallback((zone: WorldZoneId) => {
-    engineRef.current?.ensureWorkshopHidden();
-    engineRef.current?.flyToZone(zone);
-  }, []);
+  const handleSelectZone = useCallback(
+    (zone: WorldZoneId) => {
+      const engine = getAnyEngine();
+      engine?.ensureWorkshopHidden();
+      engine?.flyToZone(zone);
+    },
+    [getAnyEngine],
+  );
 
-  const handleSelectCoordinates = useCallback((x: number, z: number) => {
-    engineRef.current?.ensureWorkshopHidden();
-    engineRef.current?.flyToCoordinates(x, z);
-  }, []);
+  const handleSelectCoordinates = useCallback(
+    (x: number, z: number) => {
+      const engine = getAnyEngine();
+      engine?.ensureWorkshopHidden();
+      engine?.flyToCoordinates(x, z);
+    },
+    [getAnyEngine],
+  );
 
   const waitTwoFrames = () =>
     new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
 
-  const handleSelectWorldCity = useCallback(async (city: OpenGeoWorldCityEntry) => {
-    const engine = engineRef.current;
-    if (!engine) return null;
-    setSpawnLoadingLabel(`Loading ${city.name}...`);
-    setSpawnLoadingProgress(undefined);
-    setCityTravelLoading(true);
-    try {
-      engine.ensureWorkshopHidden();
-      engine.setOverlayVisible(true);
-      await waitTwoFrames();
-      const res = await Promise.race([
-        engine.travelToOpenGeoWorldCity(city),
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 45_000)),
-      ]);
-      engine.setOverlayVisible(false);
-      engine.renderImmediateFrame();
-      await waitTwoFrames();
-      return res;
-    } finally {
-      engine.setOverlayVisible(false);
-      setCityTravelLoading(false);
+  const handleSelectWorldCity = useCallback(
+    async (city: OpenGeoWorldCityEntry) => {
+      const engine = getAnyEngine();
+      if (!engine) return null;
+      setSpawnLoadingLabel(`Loading ${city.name}...`);
       setSpawnLoadingProgress(undefined);
-    }
-  }, []);
+      setCityTravelLoading(true);
+      try {
+        engine.ensureWorkshopHidden();
+        engine.setOverlayVisible(true);
+        await waitTwoFrames();
+        const res = await Promise.race([
+          engine.travelToOpenGeoWorldCity(city),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 45_000)),
+        ]);
+        engine.setOverlayVisible(false);
+        engine.renderImmediateFrame();
+        await waitTwoFrames();
+        return res;
+      } finally {
+        engine.setOverlayVisible(false);
+        setCityTravelLoading(false);
+        setSpawnLoadingProgress(undefined);
+      }
+    },
+    [getAnyEngine],
+  );
 
   const handleStartExplore = useCallback(async () => {
-    const engine = engineRef.current;
+    const engine = getAnyEngine();
     if (!engine) return;
     setSpawnLoadingLabel('Loading city...');
     setSpawnLoadingProgress(0.04);
@@ -479,10 +579,11 @@ function GameApp() {
       setSpawnLoadingVisible(false);
       setSpawnLoadingProgress(undefined);
     }
-  }, []);
+  }, [getAnyEngine]);
 
-  const handleLaunchSpawn = useCallback(async (dest: SpawnDestination) => {
-    const engine = engineRef.current;
+  const handleLaunchSpawn = useCallback(
+    async (dest: SpawnDestination) => {
+      const engine = getAnyEngine();
     const labelName =
       dest.areaLabel?.trim() ||
       (dest.cityId === 'miami'
@@ -538,6 +639,14 @@ function GameApp() {
       }
     } catch (err) {
       console.error('[App] Failed to launch spawn destination:', err);
+      if ((deviceRole === 'tv_host' || tvIntent.isTvDevice) && !forceTvLiteMode) {
+        pendingTvBootActionRef.current = {
+          kind: 'drive_solo',
+          cityId: dest.cityId ?? tvSelectedCityIdRef.current ?? 'nyc',
+        };
+        setForceTvLiteMode(true);
+        return;
+      }
       setErrorMessage(
         err instanceof Error ? err.message : `Unable to load ${labelName}. Please try again.`,
       );
@@ -546,7 +655,7 @@ function GameApp() {
       setSpawnLoadingVisible(false);
       setSpawnLoadingProgress(undefined);
     }
-  }, []);
+  }, [deviceRole, forceTvLiteMode, getAnyEngine, tvIntent.isTvDevice]);
 
   const handleSelectCity = useCallback(
     async (cityOrSpawnId: string) => {
@@ -599,11 +708,12 @@ function GameApp() {
         }
       }
 
-      engineRef.current?.setOnlineRoomActive(true, payload.room.showCustomBody);
+      getAnyEngine()?.setOnlineRoomActive(true, payload.room.showCustomBody);
       await handleLaunchSpawn(finalDest);
 
       // Snap beside the friend's latest real-time position in case they drove while the city loaded
-      if (payload.followFriendId && engineRef.current) {
+      const activeEngineAfterSpawn = getAnyEngine();
+      if (payload.followFriendId && activeEngineAfterSpawn) {
         const latestRec = onlineMultiplayer.getRemotePlayersMap().get(payload.followFriendId);
         if (latestRec) {
           const offset = computeSpawnOffsetNearFriend(
@@ -611,31 +721,34 @@ function GameApp() {
             latestRec.state.z,
             latestRec.state.yaw,
           );
-          engineRef.current.teleportPlayer(offset.x, offset.z, offset.yaw);
+          activeEngineAfterSpawn.teleportPlayer(offset.x, offset.z, offset.yaw);
         }
       }
     },
-    [handleLaunchSpawn],
+    [getAnyEngine, handleLaunchSpawn],
   );
 
-  const handleTeleportToFriend = useCallback((friendId: string) => {
-    const rec = onlineMultiplayer.getRemotePlayersMap().get(friendId);
-    const engine = engineRef.current;
-    if (!engine) return;
-    if (rec) {
-      const offset = computeSpawnOffsetNearFriend(rec.state.x, rec.state.z, rec.state.yaw);
-      engine.teleportPlayer(offset.x, offset.z, offset.yaw);
-      return;
-    }
-    const lobby = onlineMultiplayer.findOnlinePlayerById(friendId);
-    if (lobby && typeof lobby.x === 'number' && typeof lobby.z === 'number') {
-      const offset = computeSpawnOffsetNearFriend(lobby.x, lobby.z, 0);
-      engine.teleportPlayer(offset.x, offset.z, offset.yaw);
-    }
-  }, []);
+  const handleTeleportToFriend = useCallback(
+    (friendId: string) => {
+      const rec = onlineMultiplayer.getRemotePlayersMap().get(friendId);
+      const engine = getAnyEngine();
+      if (!engine) return;
+      if (rec) {
+        const offset = computeSpawnOffsetNearFriend(rec.state.x, rec.state.z, rec.state.yaw);
+        engine.teleportPlayer(offset.x, offset.z, offset.yaw);
+        return;
+      }
+      const lobby = onlineMultiplayer.findOnlinePlayerById(friendId);
+      if (lobby && typeof lobby.x === 'number' && typeof lobby.z === 'number') {
+        const offset = computeSpawnOffsetNearFriend(lobby.x, lobby.z, 0);
+        engine.teleportPlayer(offset.x, offset.z, offset.yaw);
+      }
+    },
+    [getAnyEngine],
+  );
 
   const handleReturnToGarage = useCallback(async () => {
-    const engine = engineRef.current;
+    const engine = getAnyEngine();
     engine?.setOnlineRoomActive(false);
     void onlineMultiplayer.leaveRoom(true);
     if (!engine) {
@@ -665,35 +778,38 @@ function GameApp() {
       setSpawnLoadingVisible(false);
       setSpawnLoadingProgress(undefined);
     }
-  }, [deviceRole]);
+  }, [deviceRole, getAnyEngine]);
 
   const handleCycleGarageView = useCallback(() => {
-    engineRef.current?.cycleGarageCornerView();
-  }, []);
+    getAnyEngine()?.cycleGarageCornerView();
+  }, [getAnyEngine]);
 
   const handleResetGarageCamera = useCallback(() => {
-    engineRef.current?.resetGarageShowcase();
-  }, []);
+    getAnyEngine()?.resetGarageShowcase();
+  }, [getAnyEngine]);
 
   const handleToggleVoices = useCallback(() => {
-    engineRef.current?.toggleVoices();
-  }, []);
+    getAnyEngine()?.toggleVoices();
+  }, [getAnyEngine]);
 
-  const handleTouchChange = useCallback((next: Partial<TouchControlInput>) => {
-    engineRef.current?.setTouchControl(next);
-  }, []);
+  const handleTouchChange = useCallback(
+    (next: Partial<TouchControlInput>) => {
+      getAnyEngine()?.setTouchControl(next);
+    },
+    [getAnyEngine],
+  );
 
   const handleToggleIgnition = useCallback(() => {
-    engineRef.current?.toggleVehicleIgnition();
-  }, []);
+    getAnyEngine()?.toggleVehicleIgnition();
+  }, [getAnyEngine]);
 
   const handleRepairVehicle = useCallback(() => {
-    engineRef.current?.repairPlayerVehicle();
-  }, []);
+    getAnyEngine()?.repairPlayerVehicle();
+  }, [getAnyEngine]);
 
   const handleToggleFreeCam = useCallback(() => {
-    engineRef.current?.toggleFreeCam();
-  }, []);
+    getAnyEngine()?.toggleFreeCam();
+  }, [getAnyEngine]);
 
   const isAutostart =
     typeof window !== 'undefined' &&
@@ -988,7 +1104,7 @@ function GameApp() {
 
   const returnTvToConsoleHome = useCallback(() => {
     vehicleHornAudio.setActive(false);
-    engineRef.current?.setOnlineRoomActive(false);
+    getAnyEngine()?.setOnlineRoomActive(false);
     void onlineMultiplayer.leaveRoom(true);
     pendingTvBootActionRef.current = null;
     tvLaunchErrorRef.current = null;
@@ -1000,7 +1116,7 @@ function GameApp() {
     setInGarageLobby(true);
     // Dispose WebGL cleanly so low-memory Smart TVs return to 0 MB GPU VRAM
     setTvEngineReadyToBoot(false);
-  }, []);
+  }, [getAnyEngine]);
 
   const selectTvConsoleCar = useCallback(
     (car: TvOwnedCarSummary) => {
@@ -1012,16 +1128,17 @@ function GameApp() {
           selectedCarId: car.carId,
         };
       }
-      if (applied && engineRef.current) {
-        void engineRef.current.setActiveGarageVehicle(applied).then(() => {
-          void engineRef.current?.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
-            engineRef.current?.snapShowroomToShowcase();
+      const activeEng = getAnyEngine();
+      if (applied && activeEng) {
+        void activeEng.setActiveGarageVehicle(applied).then(() => {
+          void activeEng.previewShowroomCar(applied.modelUrl, applied.id).then(() => {
+            activeEng.snapShowroomToShowcase();
           });
         });
       }
       flashTvNotice(`Selected ${car.name}`);
     },
-    [flashTvNotice],
+    [flashTvNotice, getAnyEngine],
   );
 
   const enterTvView3d = useCallback(() => {
@@ -1031,6 +1148,7 @@ function GameApp() {
     setTvScreenMode('view3d');
     setInGarageLobby(true);
     setTvEngineReadyToBoot(true);
+    setTvEngineBootAttempt((n) => n + 1);
   }, []);
 
   const launchTvDrive = useCallback(
@@ -1056,14 +1174,15 @@ function GameApp() {
       setSpawnLoadingLabel(`Loading ${cityLabel}...`);
       setSpawnLoadingProgress(0.04);
       setSpawnLoadingVisible(true);
-      engineRef.current?.unlockAudioOnGesture();
+      const activeEng = getAnyEngine();
+      activeEng?.unlockAudioOnGesture();
       if (!tvAudioMutedRef.current) {
         carAudioEngine.setMuted(false);
       }
       setTvScreenMode('driving');
       setInGarageLobby(false);
 
-      if (engineRef.current) {
+      if (activeEng) {
         if (mode === 'online' || followFriendId) {
           const myId = onlineMultiplayer.getSnapshot().myPlayerId;
           const roomId = friendsOnly
@@ -1105,7 +1224,7 @@ function GameApp() {
         return;
       }
 
-      // Lazy-boot 3D engine and run launch immediately once ready
+      // Lazy-boot 3D engine (or TV Lite fallback) and run launch immediately once ready
       pendingTvBootActionRef.current =
         mode === 'online' || followFriendId
           ? {
@@ -1118,8 +1237,9 @@ function GameApp() {
             }
           : { kind: 'drive_solo', cityId: loc.id };
       setTvEngineReadyToBoot(true);
+      setTvEngineBootAttempt((n) => n + 1);
     },
-    [flashTvNotice],
+    [flashTvNotice, getAnyEngine],
   );
 
   const handleTvMenuNav = useCallback(
@@ -1358,7 +1478,7 @@ function GameApp() {
   useEffect(() => {
     if (deviceRole !== 'tv_host' || tvAudioUnlocked) return;
     const unlock = () => {
-      engineRef.current?.unlockAudioOnGesture();
+      getAnyEngine()?.unlockAudioOnGesture();
       setTvAudioUnlocked(true);
     };
     window.addEventListener('pointerdown', unlock, { once: true });
@@ -1367,7 +1487,7 @@ function GameApp() {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
     };
-  }, [deviceRole, tvAudioUnlocked]);
+  }, [deviceRole, tvAudioUnlocked, getAnyEngine]);
 
   // Start Smart TV Host listener room while deviceRole === 'tv_host'
   useEffect(() => {
@@ -1391,7 +1511,7 @@ function GameApp() {
       onPeerDisconnected: () => {
         if (cancelled) return;
         vehicleHornAudio.setActive(false);
-        engineRef.current?.setTouchControl({
+        getAnyEngine()?.setTouchControl({
           steer: 0,
           throttle: 0,
           brake: false,
@@ -1403,7 +1523,7 @@ function GameApp() {
       },
       onInput: (pkt) => {
         if (cancelled) return;
-        const eng = engineRef.current;
+        const eng = getAnyEngine();
         if (eng) {
           if (
             pkt.throttle > 0.15 &&
@@ -1440,7 +1560,7 @@ function GameApp() {
       },
       onAction: (act) => {
         if (cancelled) return;
-        const eng = engineRef.current;
+        const eng = getAnyEngine();
         if (act.type === 'sync_profile') {
           const safe = sanitizeTvProfileSyncPayload(act.profile);
           if (!safe) return;
@@ -1595,7 +1715,7 @@ function GameApp() {
       const now = performance.now();
       const dt = Math.min(0.25, Math.max(0.01, (now - lastTick) / 1000));
       lastTick = now;
-      const eng = engineRef.current;
+      const eng = getAnyEngine();
       const boosting = Boolean(eng?.isBoostHeld());
       const nextReserve = Math.max(
         0,
@@ -1776,16 +1896,16 @@ function GameApp() {
   }, []);
 
   const handleUnlockTvAudio = useCallback(() => {
-    engineRef.current?.unlockAudioOnGesture();
+    getAnyEngine()?.unlockAudioOnGesture();
     setTvAudioUnlocked(true);
     if (tvAudioMutedRef.current) {
       carAudioEngine.setMuted(false);
       setTvAudioMuted(false);
     }
-  }, []);
+  }, [getAnyEngine]);
 
   const handleToggleTvMute = useCallback(() => {
-    engineRef.current?.unlockAudioOnGesture();
+    getAnyEngine()?.unlockAudioOnGesture();
     setTvAudioUnlocked(true);
     const nextMuted = !tvAudioMutedRef.current;
     setTvAudioMuted(nextMuted);
@@ -1793,7 +1913,7 @@ function GameApp() {
     if (nextMuted) {
       vehicleHornAudio.setActive(false);
     }
-  }, []);
+  }, [getAnyEngine]);
 
   return (
     <div className="fixed inset-0 h-full w-full overflow-hidden bg-[#0b1220]">
@@ -1914,7 +2034,7 @@ function GameApp() {
         ) : (
           <>
             <WorldMapHud
-              engineRef={engineRef}
+              engineRef={tvActiveEngineRef}
               stats={stats}
               tvMode={true}
               onSelectZone={handleSelectZone}
@@ -1924,7 +2044,7 @@ function GameApp() {
             />
             <OnlineRoomHud onTeleportToFriend={handleTeleportToFriend} />
             <TvDriveHud
-              engineRef={engineRef}
+              engineRef={tvActiveEngineRef}
               stats={stats}
               remoteState={tvRemoteState}
               boostReserve={tvBoostReserve}
@@ -2080,14 +2200,28 @@ function GameApp() {
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               {deviceRole === 'tv_host' && (
-                <button
-                  type="button"
-                  data-testid="error-back-tv-garage"
-                  onClick={returnTvToConsoleHome}
-                  className="rounded-lg bg-emerald-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-emerald-500"
-                >
-                  Back to TV Garage
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="error-retry-tv-drive"
+                    onClick={() => {
+                      setErrorMessage(null);
+                      setForceTvLiteMode(true);
+                      launchTvDrive();
+                    }}
+                    className="rounded-lg bg-amber-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-amber-500"
+                  >
+                    Start TV Lite Drive
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="error-back-tv-garage"
+                    onClick={returnTvToConsoleHome}
+                    className="rounded-lg bg-emerald-600 px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white hover:bg-emerald-500"
+                  >
+                    Back to TV Garage
+                  </button>
+                </>
               )}
               <button
                 type="button"
